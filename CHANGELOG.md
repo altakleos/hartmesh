@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.2.0+hartmesh.86] - 2026-11-28
+
+### Sandbox network approvals
+
+- In an interactive chat, when the sandbox network policy refuses a connection during a command, the agent receives the command's own result followed by the notice. The approval notice used to replace that result, so the agent could report a finished command as failed.
+- The notice says whether the call returned its result or an error, and names the refused destination. Its wording has changed. Anything that matches the previous text needs updating.
+- Approval options, addresses that can never be approved, scheduled tasks and helpers work as before. Existing conversations open unchanged.
+
+### Documentation
+
+- The Compose guide explains how to choose the `app` subnet in general terms. The default subnet is unchanged. Check the guest's own routes and set `HARTMESH_APP_SUBNET` if the default collides.
+
+### Schema changes
+
+No database schema changes since v2.2.0+hartmesh.85.
+
 ## [2.2.0+hartmesh.85] - 2026-11-28
 
 ### Chat workspace
