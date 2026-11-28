@@ -6,7 +6,8 @@ from typing import NotRequired, override
 
 from langchain.agents import AgentState
 from langchain.agents.middleware import AgentMiddleware
-from langchain_core.messages import HumanMessage, ToolMessage
+from langchain.agents.middleware.types import ModelCallResult, ModelRequest, ModelResponse
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.graph import END
 from langgraph.prebuilt.tool_node import ToolCallRequest
 from langgraph.runtime import Runtime
@@ -15,6 +16,7 @@ from langgraph.types import Command, Overwrite
 from deerflow.agent_instances.runtime import check_network_decision, current_environment, network_card_allowed, network_denial_artifact
 from deerflow.agents.human_input import read_human_input_response
 from deerflow.agents.interaction_policy import resolve_run_interaction_policy
+from deerflow.agents.middlewares.tool_result_meta import TOOL_META_KEY, append_notice_for_model
 from deerflow.agents.thread_state import SandboxStateField, ThreadDataState
 from deerflow.authz.sandbox_authz import (
     authorize_sandbox_execution,
@@ -41,6 +43,74 @@ logger = logging.getLogger(__name__)
 
 NETWORK_POLICY_HUMAN_INPUT_SOURCE = "sandbox_network"
 _NETWORK_POLICY_DECISIONS = frozenset({"deny", "allow_temporary", "allow_sandbox"})
+_NETWORK_NOTICE_ID_PREFIX = "sandbox-network:"
+
+
+def _result_messages(result: ToolMessage | Command) -> list:
+    """The messages a tool call returned, whatever shape carried them."""
+    if isinstance(result, ToolMessage):
+        return [result]
+    update = getattr(result, "update", None)
+    messages = update.get("messages") if isinstance(update, dict) else None
+    if messages is None:
+        return []
+    return list(messages) if isinstance(messages, (list, tuple)) else [messages]
+
+
+def _own_result(messages: list, tool_call_id: str) -> ToolMessage | None:
+    """The call's own result among the messages it returned.
+
+    A provider can omit the call id, and result producers then spell it
+    differently, so a lone result is the call's own whatever it carries.
+    """
+    results = [message for message in messages if isinstance(message, ToolMessage)]
+    matching = [message for message in results if message.tool_call_id == tool_call_id]
+    if matching:
+        return matching[0]
+    return results[0] if len(results) == 1 else None
+
+
+def _returned_error(result: ToolMessage | None) -> bool:
+    """Whether the call's own result reports an error, from typed status only."""
+    if result is None:
+        return False
+    meta = result.additional_kwargs.get(TOOL_META_KEY)
+    return result.status == "error" or (isinstance(meta, Mapping) and meta.get("status") == "error")
+
+
+def _is_network_notice(message: object) -> bool:
+    if not isinstance(message, ToolMessage) or not isinstance(message.artifact, Mapping):
+        return False
+    human_input = message.artifact.get("human_input")
+    return isinstance(human_input, Mapping) and human_input.get("source") == NETWORK_POLICY_HUMAN_INPUT_SOURCE and message.id == f"{_NETWORK_NOTICE_ID_PREFIX}{human_input.get('request_id')}"
+
+
+def _fold_network_notices(request: ModelRequest) -> ModelRequest:
+    """Give the model each refused call's result and then its notice as one tool result.
+
+    The conversation stores two messages for the call: its own result and the
+    notice that carries the approval card. A provider accepts one result per
+    call, and the pairing pass inside this middleware keeps only the first, so
+    the request copy joins them. Stored messages are never changed, and the
+    joined copy carries both so the journal still records the card. A notice
+    stored without a result, as earlier versions did, stays the call's result.
+    """
+    if not any(_is_network_notice(message) for message in request.messages):
+        return request
+    folded: list = []
+    # Results of the latest AIMessage only: call ids can repeat across turns.
+    results: dict[str, int] = {}
+    for message in request.messages:
+        if isinstance(message, AIMessage):
+            results = {}
+        elif isinstance(message, ToolMessage):
+            position = results.get(message.tool_call_id)
+            if position is not None and _is_network_notice(message):
+                folded[position] = append_notice_for_model(folded[position], message)
+                continue
+            results[message.tool_call_id] = len(folded)
+        folded.append(message)
+    return request.override(messages=folded)
 
 
 def _network_approval_is_non_interactive(context: Mapping[str, object]) -> bool:
@@ -694,9 +764,16 @@ class SandboxMiddleware(AgentMiddleware[SandboxMiddlewareState]):
         tool_name = str(request.tool_call.get("name") or "sandbox")
         ttl_seconds = get_sandbox_provider().sandbox_network_temporary_grant_ttl()
         ttl_label = f"{ttl_seconds // 60} minutes" if ttl_seconds % 60 == 0 else f"{ttl_seconds} seconds"
+        result_messages = _result_messages(result)
+        own_result = _own_result(result_messages, tool_call_id)
+        if own_result is not None:
+            tool_call_id = own_result.tool_call_id
+        outcome = "returned an error" if _returned_error(own_result) else "ran and returned its result"
         message = ToolMessage(
-            id=f"sandbox-network:{request_id}",
-            content=(f"Sandbox network policy blocked {host}:{port}. The command was not retried. Choose whether this destination should be available, then ask the agent to retry if appropriate."),
+            id=f"{_NETWORK_NOTICE_ID_PREFIX}{request_id}",
+            content=(
+                f"The {tool_name} call {outcome}. A connection to {host}:{port} was refused by the sandbox network policy. Choose whether this destination should be available. Ask the agent to run it again only if it needs that connection."
+            ),
             tool_call_id=tool_call_id,
             name=tool_name,
             artifact={
@@ -720,8 +797,25 @@ class SandboxMiddleware(AgentMiddleware[SandboxMiddlewareState]):
                 }
             },
         )
-        update: dict = {"messages": [message], "sandbox": {"sandbox_id": sandbox_id}}
+        # The call's own result stays first; the notice with its card is last.
+        update: dict = {"messages": [*result_messages, message], "sandbox": {"sandbox_id": sandbox_id}}
         if isinstance(result, Command) and isinstance(result.update, dict):
-            update = {**result.update, "messages": [message]}
+            update = {**result.update, "messages": [*result_messages, message]}
             update.setdefault("sandbox", {"sandbox_id": sandbox_id})
         return Command(update=update, goto=END)
+
+    @override
+    def wrap_model_call(
+        self,
+        request: ModelRequest,
+        handler: Callable[[ModelRequest], ModelResponse],
+    ) -> ModelCallResult:
+        return handler(_fold_network_notices(request))
+
+    @override
+    async def awrap_model_call(
+        self,
+        request: ModelRequest,
+        handler: Callable[[ModelRequest], Awaitable[ModelResponse]],
+    ) -> ModelCallResult:
+        return await handler(_fold_network_notices(request))

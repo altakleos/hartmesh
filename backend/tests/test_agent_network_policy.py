@@ -145,14 +145,14 @@ def test_unprepared_instance_never_reads_the_process_provider():
 @pytest.mark.parametrize("instance_provider", [False, True])
 def test_network_card_for_an_agent_offers_deny_and_temporary_only(async_path, instance_provider):
     _, _, result = blocked_tool(agent_context(), async_path=async_path, instance_provider=instance_provider)
-    payload = result.update["messages"][0].artifact["human_input"]
+    payload = result.update["messages"][-1].artifact["human_input"]
     assert [item["id"] for item in payload["options"]] == ["deny", "allow_temporary"]
 
 
 @pytest.mark.parametrize("context", [{}, agent_context()])
 def test_every_network_request_carries_details_with_host_port_and_ttl(context):
     _, _, result = blocked_tool(context)
-    payload = result.update["messages"][0].artifact["human_input"]
+    payload = result.update["messages"][-1].artifact["human_input"]
     assert payload["details"] == {"host": "example.org", "port": 443, "ttl_seconds": 300}
     if not context:
         assert [item["id"] for item in payload["options"]] == ["deny", "allow_temporary", "allow_sandbox"]

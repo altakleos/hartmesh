@@ -38,7 +38,7 @@ from langgraph.types import Command
 from deerflow.agents.human_input import read_human_input_response
 from deerflow.agents.middlewares.skill_usage import MAX_SKILL_SNAPSHOT_CHARS, SKILL_USAGES_KEY
 from deerflow.agents.middlewares.tool_receipt import TOOL_RECEIPT_KEY
-from deerflow.agents.middlewares.tool_result_meta import TOOL_META_KEY, restore_tool_result_for_journal
+from deerflow.agents.middlewares.tool_result_meta import TOOL_META_KEY, restore_tool_results_for_journal
 from deerflow.runtime.events.catalog import (
     LLM_AI_RESPONSE_EVENT,
     LLM_ERROR_EVENT,
@@ -1278,10 +1278,8 @@ class RunJournal(BaseCallbackHandler):
         return identity is None or identity not in self._persisted_tool_message_identities
 
     def _reconcile_tool_messages(self, messages: Iterable[Any]) -> None:
-        for message in messages:
-            if not isinstance(message, ToolMessage):
-                continue
-            message = restore_tool_result_for_journal(message)
+        stored = (original for message in messages if isinstance(message, ToolMessage) for original in restore_tool_results_for_journal(message))
+        for message in stored:
             if self._should_reconcile_tool_message(message):
                 self._persist_tool_result_message(message)
             elif not message.additional_kwargs.get("hide_from_ui") and message.tool_call_id in self._current_run_tool_call_names:

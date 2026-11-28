@@ -1719,6 +1719,30 @@ class TestFinalToolMessageReconciliation:
         assert tool_results[0]["content"]["additional_kwargs"] == raw["additional_kwargs"]
 
     @pytest.mark.anyio
+    async def test_model_start_persists_a_notice_joined_to_its_call_result(self, journal_setup):
+        from langchain_core.messages import AIMessage, ToolMessage
+
+        from deerflow.agents.middlewares.tool_result_meta import TOOL_META_KEY, append_notice_for_model
+
+        j, store = journal_setup
+        calls = [{"id": "call_bash", "name": "bash", "args": {}}]
+        j.on_llm_end(_make_llm_response("", tool_calls=calls), run_id=uuid4(), parent_run_id=None, tags=["lead_agent"])
+        result = ToolMessage(content="output", tool_call_id="call_bash", name="bash", additional_kwargs={TOOL_META_KEY: {"status": "success", "source": "tool_return"}})
+        j.on_tool_end(result, run_id=uuid4())
+        notice = ToolMessage(id="sandbox-network:req-1", content="refused", tool_call_id="call_bash", name="bash", artifact={"human_input": {"kind": "human_input_request"}})
+
+        request = [AIMessage(content="", tool_calls=calls), append_notice_for_model(result, notice)]
+        j.on_chat_model_start({}, [request], run_id=uuid4(), tags=["lead_agent"])
+        j.on_chat_model_start({}, [request], run_id=uuid4(), tags=["lead_agent"])
+        # The card must be in the feed even if the run then calls more tools or fails.
+        j.on_chain_error(RuntimeError("provider failed"), run_id=uuid4())
+        await j.flush()
+
+        tool_results = [event["content"] for event in await store.list_messages("t1") if event["event_type"] == "llm.tool.result"]
+        assert [(content["id"], content["content"]) for content in tool_results] == [(result.id, "output"), ("sandbox-network:req-1", "refused")]
+        assert tool_results[1]["artifact"] == notice.artifact
+
+    @pytest.mark.anyio
     async def test_model_start_does_not_duplicate_tool_result_captured_by_on_tool_end(self, journal_setup):
         from langchain_core.messages import AIMessage, ToolMessage
 
