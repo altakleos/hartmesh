@@ -72,9 +72,9 @@ def declared_error_attrs(exc: BaseException) -> dict[str, object] | None:
 class _ModelToolResultText(str):
     """Request-local encoding marker; copied or persisted text is never trusted."""
 
-    def __new__(cls, value: str, original: ToolMessage):
+    def __new__(cls, value: str, *originals: ToolMessage):
         instance = super().__new__(cls, value)
-        instance.original = original
+        instance.originals = originals
         return instance
 
     def __copy__(self):
@@ -84,10 +84,37 @@ class _ModelToolResultText(str):
         return self
 
 
-def restore_tool_result_for_journal(message: ToolMessage) -> ToolMessage:
-    """Recover exact host-owned input; plain or persisted envelopes grant no trust."""
+def is_model_tool_result(message: object) -> bool:
+    """Whether *message* is a request-local projection rather than stored input."""
+    return isinstance(message, ToolMessage) and type(message.content) is _ModelToolResultText
+
+
+def restore_tool_results_for_journal(message: ToolMessage) -> tuple[ToolMessage, ...]:
+    """Recover exact host-owned input; plain or persisted envelopes grant no trust.
+
+    One request message can stand for several stored ones: a call's own result
+    and a notice appended to it.
+    """
     content = message.content
-    return content.original if type(content) is _ModelToolResultText else message
+    if isinstance(content, list) and content and isinstance(content[-1], dict):
+        content = content[-1].get("text")
+    return content.originals if type(content) is _ModelToolResultText else (message,)
+
+
+def append_notice_for_model(result: ToolMessage, notice: ToolMessage) -> ToolMessage:
+    """Request copy of *result*, as the model would see it, followed by *notice*.
+
+    The notice stays outside the result's envelope: text inside is data the
+    tool returned, and the host wrote the notice.
+    """
+    projected = tool_result_for_model(result)
+    originals = (*restore_tool_results_for_journal(projected), notice)
+    if isinstance(projected.content, str):
+        content = _ModelToolResultText(f"{projected.content}\n\n{notice.content}" if projected.content else notice.content, *originals)
+    else:
+        # Some providers join text blocks without a separator.
+        content = [*projected.content, {"type": "text", "text": _ModelToolResultText(f"\n\n{notice.content}", *originals)}]
+    return projected.model_copy(update={"content": content})
 
 
 def tool_result_for_model(message: ToolMessage) -> ToolMessage:

@@ -25,6 +25,7 @@ from deerflow.agents.middlewares.skill_context import (
 from deerflow.agents.middlewares.skill_usage import SKILL_USAGE_KEY, build_skill_usage
 from deerflow.agents.middlewares.tool_result_meta import (
     TOOL_META_KEY,
+    is_model_tool_result,
     normalize_tool_result,
     stamp_exception_meta,
     tool_result_for_model,
@@ -107,9 +108,12 @@ class ToolErrorHandlingMiddleware(AgentMiddleware[AgentState]):
     @staticmethod
     def _model_request(request: ModelRequest) -> ModelRequest:
         messages = [tool_result_for_model(message) if isinstance(message, ToolMessage) else message for message in request.messages]
-        if all(projected is original for projected, original in zip(messages, request.messages, strict=True)):
-            return request
         system = request.system_message
+        unchanged = all(projected is original for projected, original in zip(messages, request.messages, strict=True))
+        explained = system is not None and system.additional_kwargs.get(_TOOL_RESULT_CONTRACT_KEY)
+        # An outer middleware can hand over a result it already projected.
+        if unchanged and (explained or not any(is_model_tool_result(message) for message in messages)):
+            return request
         if system is None:
             system = SystemMessage(content=_TOOL_RESULT_CONTRACT, additional_kwargs={_TOOL_RESULT_CONTRACT_KEY: True})
         elif not system.additional_kwargs.get(_TOOL_RESULT_CONTRACT_KEY):

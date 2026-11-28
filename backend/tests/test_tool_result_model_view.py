@@ -143,12 +143,41 @@ def test_static_status_contract_preserves_existing_system_and_is_request_local(c
 def test_journal_restoration_requires_exact_request_local_carrier():
     from copy import deepcopy
 
-    from deerflow.agents.middlewares.tool_result_meta import restore_tool_result_for_journal
+    from deerflow.agents.middlewares.tool_result_meta import restore_tool_results_for_journal
 
     raw = ToolMessage(content="Original refusal", tool_call_id="call", additional_kwargs={TOOL_META_KEY: {"status": "error", "source": "exception"}})
     projected = _project(raw).messages[0]
-    assert restore_tool_result_for_journal(projected) is raw
-    assert restore_tool_result_for_journal(deepcopy(projected)) is raw
+    assert restore_tool_results_for_journal(projected) == (raw,)
+    assert restore_tool_results_for_journal(projected)[0] is raw
+    assert restore_tool_results_for_journal(deepcopy(projected))[0] is raw
     wire_copy = ToolMessage.model_validate_json(projected.model_dump_json())
-    assert restore_tool_result_for_journal(wire_copy) is wire_copy
+    assert restore_tool_results_for_journal(wire_copy)[0] is wire_copy
     assert wire_copy.content != raw.content
+
+
+@pytest.mark.parametrize("content", ["output", [{"type": "text", "text": "output"}]])
+def test_joined_result_and_notice_restore_both_stored_messages(content):
+    from copy import deepcopy
+
+    from deerflow.agents.middlewares.tool_result_meta import append_notice_for_model, restore_tool_results_for_journal
+
+    raw = ToolMessage(content=content, tool_call_id="call", additional_kwargs={TOOL_META_KEY: {"status": "success", "source": "tool_return"}})
+    notice = ToolMessage(content="One connection was refused.", tool_call_id="call")
+    joined = append_notice_for_model(raw, notice)
+
+    for copy in (joined, deepcopy(joined)):
+        restored = restore_tool_results_for_journal(copy)
+        assert restored[0] is raw and restored[1] is notice and len(restored) == 2
+    wire_copy = ToolMessage.model_validate_json(joined.model_dump_json())
+    assert restore_tool_results_for_journal(wire_copy)[0] is wire_copy
+
+
+def test_an_already_projected_result_still_gets_the_envelope_contract():
+    from deerflow.agents.middlewares.tool_result_meta import append_notice_for_model
+
+    raw = ToolMessage(content="output", tool_call_id="call", additional_kwargs={TOOL_META_KEY: {"status": "success", "source": "tool_return"}})
+    joined = append_notice_for_model(raw, ToolMessage(content="One connection was refused.", tool_call_id="call"))
+    prepared = _project(joined)
+
+    assert prepared.messages[0] is joined
+    assert "Tool-result JSON envelopes" in str(prepared.system_message.content)

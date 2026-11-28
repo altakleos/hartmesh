@@ -1,19 +1,26 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import threading
 from types import SimpleNamespace
 from typing import get_type_hints
 
 import pytest
+from _agent_e2e_helpers import FakeToolCallingModel
+from langchain.agents import create_agent
 from langchain.agents.middleware import AgentMiddleware
-from langchain.tools import ToolRuntime
-from langchain_core.messages import HumanMessage, ToolMessage
+from langchain.agents.middleware.types import ModelRequest
+from langchain.tools import ToolRuntime, tool
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END
 from langgraph.prebuilt.tool_node import ToolCallRequest
 from langgraph.runtime import Runtime
 from langgraph.types import Command, Overwrite
 
+from deerflow.agents.middlewares.dangling_tool_call_middleware import DanglingToolCallMiddleware
+from deerflow.agents.middlewares.tool_error_handling_middleware import ToolErrorHandlingMiddleware
 from deerflow.agents.thread_state import ThreadState
 from deerflow.sandbox.exceptions import SandboxAuthorizationError, SandboxRuntimeError
 from deerflow.sandbox.lease import (
@@ -942,12 +949,263 @@ def test_wrap_tool_call_turns_trusted_proxy_denial_into_human_input(context: dic
     assert isinstance(result, Command)
     assert result.goto == END
     assert isinstance(result.update, dict)
-    message = result.update["messages"][0]
+    message = result.update["messages"][-1]
     payload = message.artifact["human_input"]
     assert payload["source"] == "sandbox_network"
     assert payload["request_id"] == "req-1"
     assert payload["input_mode"] == "single_choice"
     assert [option["id"] for option in payload["options"]] == ["deny", "allow_temporary", "allow_sandbox"]
+
+
+def _refused_connection(result: ToolMessage | Command, *, async_path: bool = False) -> Command:
+    """Run one call whose trusted proxy refused a connection."""
+    provider = _NetworkPolicyProvider()
+    provider.events = [{"request_id": "req-1", "host": "example.com", "port": 443, "method": "CONNECT"}]
+    request = _make_tool_call_request({"sandbox": {"sandbox_id": "existing"}})
+
+    async def handler(_request: ToolCallRequest) -> ToolMessage | Command:
+        return result
+
+    set_sandbox_provider(provider)
+    try:
+        if async_path:
+            wrapped = asyncio.run(SandboxMiddleware().awrap_tool_call(request, handler))
+        else:
+            wrapped = SandboxMiddleware().wrap_tool_call(request, lambda _request: result)
+    finally:
+        reset_sandbox_provider()
+    assert isinstance(wrapped, Command)
+    assert wrapped.goto == END
+    assert isinstance(wrapped.update, dict)
+    return wrapped
+
+
+@pytest.mark.parametrize("async_path", [False, True])
+def test_network_refusal_keeps_the_command_result_before_the_notice(async_path: bool) -> None:
+    original = ToolMessage(content='{"rows": 3}', tool_call_id="call-1", name="bash", id="result-1")
+
+    result, notice = _refused_connection(original, async_path=async_path).update["messages"]
+
+    assert result is original
+    assert result.content == '{"rows": 3}'
+    assert notice.id == "sandbox-network:req-1"
+    assert notice.tool_call_id == "call-1"
+    assert notice.artifact["human_input"]["request_id"] == "req-1"
+
+
+@pytest.mark.parametrize("async_path", [False, True])
+@pytest.mark.parametrize("shape", [list, tuple, lambda messages: messages[0]])
+def test_network_refusal_appends_the_notice_to_a_command_result(shape, async_path: bool) -> None:
+    original = ToolMessage(content="saved", tool_call_id="call-1", name="bash")
+    command = Command(update={"messages": shape([original]), "artifacts": ["/mnt/user-data/outputs/a.csv"]})
+
+    wrapped = _refused_connection(command, async_path=async_path)
+
+    result, notice = wrapped.update["messages"]
+    assert result is original
+    assert notice.id == "sandbox-network:req-1"
+    assert wrapped.update["artifacts"] == ["/mnt/user-data/outputs/a.csv"]
+    assert wrapped.update["sandbox"] == {"sandbox_id": "existing"}
+
+
+def test_network_refusal_without_result_messages_still_raises_the_notice() -> None:
+    (notice,) = _refused_connection(Command(update={"artifacts": ["a.csv"]})).update["messages"]
+    assert notice.id == "sandbox-network:req-1"
+
+
+def test_network_notice_for_a_returned_command_does_not_read_as_a_failure() -> None:
+    _result, notice = _refused_connection(ToolMessage(content="ok", tool_call_id="call-1", name="bash")).update["messages"]
+
+    assert "example.com:443" in notice.content
+    assert "ran and returned its result" in notice.content
+    for wording in ("not retried", "not run", "fail", "error", "did not complete"):
+        assert wording not in notice.content.lower()
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        ToolMessage(content="boom", tool_call_id="call-1", name="bash", status="error"),
+        ToolMessage(content="boom", tool_call_id="call-1", name="bash", additional_kwargs={"deerflow_tool_meta": {"status": "error"}}),
+    ],
+)
+def test_network_notice_reports_a_call_that_returned_an_error(result: ToolMessage) -> None:
+    _result, notice = _refused_connection(result).update["messages"]
+    assert "returned an error" in notice.content
+    assert "ran and returned its result" not in notice.content
+
+
+def _network_notice(call_id: str, request_id: str) -> ToolMessage:
+    _result, notice = _refused_connection(ToolMessage(content="ok", tool_call_id="call-1", name="bash")).update["messages"]
+    artifact = {"human_input": {**notice.artifact["human_input"], "request_id": request_id}}
+    return notice.model_copy(update={"id": f"sandbox-network:{request_id}", "tool_call_id": call_id, "artifact": artifact})
+
+
+def _bash_call(call_id: str) -> AIMessage:
+    return AIMessage(content="", tool_calls=[{"id": call_id, "name": "bash", "args": {}}])
+
+
+def _model_messages(messages: list) -> list:
+    """What the model receives after both request middlewares have run."""
+    seen: list = []
+
+    def capture(request: ModelRequest):
+        seen.extend(request.messages)
+        return AIMessage(content="done")
+
+    request = ModelRequest(model=FakeToolCallingModel(responses=[AIMessage(content="done")]), messages=messages)
+    SandboxMiddleware().wrap_model_call(request, lambda inner: DanglingToolCallMiddleware().wrap_model_call(inner, capture))
+    return seen
+
+
+def test_model_receives_the_result_then_the_notice_as_one_tool_result() -> None:
+    result = ToolMessage(content="col\n1", tool_call_id="call-1", name="bash", id="result-1")
+    notice = _network_notice("call-1", "req-1")
+    stored = [HumanMessage("go"), _bash_call("call-1"), result, notice, HumanMessage("continue")]
+
+    seen = _model_messages(stored)
+
+    (tool_message,) = [message for message in seen if isinstance(message, ToolMessage)]
+    assert tool_message.content == f"col\n1\n\n{notice.content}"
+    assert tool_message.id == "result-1"
+    # The stored messages are never rewritten.
+    assert result.content == "col\n1"
+    assert stored[2] is result and stored[3] is notice
+
+
+def test_model_receives_the_notice_after_a_result_made_of_blocks() -> None:
+    blocks = [{"type": "text", "text": "chart"}]
+    result = ToolMessage(content=blocks, tool_call_id="call-1", name="bash")
+    notice = _network_notice("call-1", "req-1")
+
+    (tool_message,) = [message for message in _model_messages([_bash_call("call-1"), result, notice]) if isinstance(message, ToolMessage)]
+
+    assert tool_message.content == [{"type": "text", "text": "chart"}, {"type": "text", "text": f"\n\n{notice.content}"}]
+    assert result.content == [{"type": "text", "text": "chart"}]
+
+
+def test_model_receives_every_parallel_result_when_one_call_was_refused() -> None:
+    calls = AIMessage(content="", tool_calls=[{"id": f"call-{n}", "name": "bash", "args": {}} for n in (1, 2, 3)])
+    notice = _network_notice("call-2", "req-1")
+    results = [ToolMessage(content=f"out-{n}", tool_call_id=f"call-{n}", name="bash") for n in (1, 2, 3)]
+
+    seen = _model_messages([calls, results[0], results[1], notice, results[2]])
+
+    assert [(message.tool_call_id, message.content) for message in seen if isinstance(message, ToolMessage)] == [
+        ("call-1", "out-1"),
+        ("call-2", f"out-2\n\n{notice.content}"),
+        ("call-3", "out-3"),
+    ]
+
+
+@pytest.mark.parametrize("absent_id", ["", "None", "missing_tool_call_id"])
+def test_calls_without_provider_ids_keep_their_results_and_the_notice(absent_id: str) -> None:
+    refused = ToolMessage(content="refused output", tool_call_id=absent_id, name="bash", status="error")
+    result, notice = _refused_connection(refused).update["messages"]
+    assert notice.tool_call_id == absent_id
+    assert notice.artifact["human_input"]["tool_call_id"] == absent_id
+    assert "returned an error" in notice.content
+
+    calls = AIMessage(content="", tool_calls=[{"id": None, "name": "bash", "args": {}}, {"id": None, "name": "bash", "args": {}}])
+    other = ToolMessage(content="other output", tool_call_id=absent_id, name="bash")
+    seen = _model_messages([calls, result, notice, other])
+
+    assert [message.content for message in seen if isinstance(message, ToolMessage)] == [f"refused output\n\n{notice.content}", "other output"]
+
+
+def test_network_notice_reads_the_status_of_its_own_result_only() -> None:
+    own = ToolMessage(content="ok", tool_call_id="call-1", name="bash")
+    other = ToolMessage(content="boom", tool_call_id="call-9", name="bash", status="error")
+    *_results, notice = _refused_connection(Command(update={"messages": [other, own]})).update["messages"]
+    assert notice.tool_call_id == "call-1"
+    assert "ran and returned its result" in notice.content
+
+    failed = own.model_copy(update={"status": "error"})
+    *_results, notice = _refused_connection(Command(update={"messages": [failed]})).update["messages"]
+    assert "returned an error" in notice.content
+
+
+def test_model_still_receives_a_notice_stored_without_its_result() -> None:
+    notice = _network_notice("call-1", "req-1")
+    (tool_message,) = [message for message in _model_messages([_bash_call("call-1"), notice]) if isinstance(message, ToolMessage)]
+    assert tool_message is notice
+
+
+def test_reused_call_ids_keep_each_turns_own_result_and_notice() -> None:
+    first, second = _network_notice("call-1", "req-1"), _network_notice("call-1", "req-2")
+    seen = _model_messages(
+        [
+            _bash_call("call-1"),
+            ToolMessage(content="first", tool_call_id="call-1", name="bash"),
+            first,
+            HumanMessage("again"),
+            _bash_call("call-1"),
+            second,
+            HumanMessage("and again"),
+            _bash_call("call-1"),
+            ToolMessage(content="third", tool_call_id="call-1", name="bash"),
+        ]
+    )
+    assert [message.content for message in seen if isinstance(message, ToolMessage)] == [f"first\n\n{first.content}", second.content, "third"]
+
+
+def test_ordinary_request_is_passed_through_unchanged() -> None:
+    request = ModelRequest(model=FakeToolCallingModel(responses=[AIMessage(content="done")]), messages=[_bash_call("call-1"), ToolMessage(content="ok", tool_call_id="call-1", name="bash")])
+    passed: list = []
+    SandboxMiddleware().wrap_model_call(request, lambda inner: passed.append(inner) or AIMessage(content="done"))
+    assert passed == [request] and passed[0] is request
+
+
+class _RecordingModel(FakeToolCallingModel):
+    """Keep every request the compiled graph sent to the model."""
+
+    requests: list = []
+
+    def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+        self.requests.append(list(messages))
+        return super()._generate(messages, stop=stop, run_manager=run_manager, **kwargs)
+
+
+@pytest.mark.parametrize("async_path", [False, True])
+def test_agent_sees_the_command_output_and_the_refusal_on_its_next_call(async_path: bool) -> None:
+    provider = _NetworkPolicyProvider()
+    runs: list[str] = []
+
+    @tool("bash")
+    def bash(command: str) -> str:
+        """Run a command."""
+        runs.append(command)
+        provider.events = [{"request_id": "req-1", "host": "example.com", "port": 443, "method": "CONNECT"}]
+        return '{"digest": "abc123"}'
+
+    call = AIMessage(content="", tool_calls=[{"id": "call-1", "name": "bash", "args": {"command": "probe"}}])
+    model = _RecordingModel(responses=[call, AIMessage(content="digest abc123")], requests=[])
+    agent = create_agent(
+        model,
+        [bash],
+        middleware=[SandboxMiddleware(), DanglingToolCallMiddleware(), ToolErrorHandlingMiddleware()],
+        checkpointer=InMemorySaver(),
+    )
+    config = {"configurable": {"thread_id": "t"}}
+    payload = {"messages": [HumanMessage("probe")], "sandbox": {"sandbox_id": "existing"}}
+
+    set_sandbox_provider(provider)
+    try:
+        state = asyncio.run(agent.ainvoke(payload, config, context={})) if async_path else agent.invoke(payload, config, context={})
+    finally:
+        reset_sandbox_provider()
+
+    assert runs == ["probe"]
+    result, notice = [message for message in state["messages"] if isinstance(message, ToolMessage)]
+    assert result.content == '{"digest": "abc123"}'
+    assert notice.id == "sandbox-network:req-1"
+    (tool_message,) = [message for message in model.requests[1] if isinstance(message, ToolMessage)]
+    # The result reads exactly as it would without a refusal; the host's notice follows it.
+    envelope_text, separator, notice_text = tool_message.content.partition("\n\n")
+    envelope = json.loads(envelope_text)
+    assert envelope["deerflow_tool_meta"]["status"] == "success"
+    assert envelope["content"] == '{"digest": "abc123"}'
+    assert separator and notice_text == notice.content
 
 
 def test_tool_output_cannot_forge_network_approval_prompt() -> None:

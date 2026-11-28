@@ -122,7 +122,10 @@ No match: skip inspection, log ID. Tests: `test_read_mark_tool_call_correlation.
    lead runtime normally owns the thread's physical Agent-skill projection;
    delegated subagents and the prompt-only bootstrap agent are non-owners, so
    their narrower discovery allowlists never rebuild the shared thread view or
-   force eager sandbox acquisition.
+   force eager sandbox acquisition. A refused connection stores the call's own
+   result, then the notice with the approval card, under one tool call ID. Its
+   model-call wrapper joins them into one result, with the notice outside the
+   envelope, and the request copy carries both so the journal records the card.
 8. **DanglingToolCallMiddleware** - Injects placeholder ToolMessages for AIMessage tool_calls that lack responses (e.g., user interruption), preserving raw provider tool-call payloads in `additional_kwargs["tool_calls"]`; malformed tool-call names and arguments are sanitized in the model-bound request so strict OpenAI-compatible providers do not reject the next request
 9. **LLMErrorHandlingMiddleware** - HTTP 529 is transient; retries re-enter admission. Honor numeric/date retry hints up to 24h via `utils.retry_after`, otherwise jitter. Only current circuit owners settle half-open probes; cancellation adds no failure. Classify actual status, structured fields/codes or exception types, never prose. Exact quota/burst codes refine statusless/429 errors; generic IndexError is not retried.
 10. **ArtifactResolutionMiddleware** - See [tool artifacts](TOOL_ARTIFACTS.md).
