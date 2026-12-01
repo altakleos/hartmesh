@@ -32,7 +32,19 @@ rs.mock("@/core/features", () => ({
   useBranding: () => ({}),
   useStorage: () => null,
 }));
-rs.mock("@/core/agent-instances/api", { spy: true });
+rs.mock("@/components/workspace/person-name", () => ({
+  usePersonName: () => "Kim",
+}));
+// The real error class, so that a refusal is still read as one.
+rs.mock("@/core/agent-instances/api", () => ({
+  ...rs.requireActual<typeof api>("@/core/agent-instances/api"),
+  getInstanceMemory: rs.fn(),
+  clearInstanceMemory: rs.fn(),
+  importInstanceMemory: rs.fn(),
+  createInstanceFact: rs.fn(),
+  deleteInstanceFact: rs.fn(),
+  changeInstanceLifecycle: rs.fn(),
+}));
 rs.mock("@/core/agent-instances/synths", { spy: true });
 
 import { LifecycleActionsProvider } from "@/components/workspace/instances/lifecycle-actions";
@@ -68,7 +80,7 @@ const memory: UserMemory = {
       category: "preference",
       confidence: 1,
       createdAt: "2026-10-01",
-      source: "user",
+      source: "manual",
     },
   ],
 };
@@ -165,6 +177,28 @@ test("removes the kept summary once, after its own confirmation", async () => {
   await waitFor(() =>
     expect(screen.queryByText(enUS.synths.memory.profileTitle)).toBeNull(),
   );
+});
+test("a synth that lost its owner, or whose owner changed meanwhile, says so in place of its memory", async () => {
+  rs.mocked(api.getInstanceMemory).mockRejectedValue(
+    new api.InstanceApiError(409, "DIAGNOSTIC", "ownerless"),
+  );
+  const view = show();
+  await screen.findByText(enUS.synths.refusals.ownerless("Researcher"));
+  view.unmount();
+  rs.mocked(api.getInstanceMemory).mockResolvedValue(memory);
+  rs.mocked(api.deleteInstanceFact).mockRejectedValueOnce(
+    new api.InstanceApiError(403, "DIAGNOSTIC", "not-owner"),
+  );
+  show();
+  fireEvent.click(
+    await screen.findByRole("button", {
+      name: enUS.agentInstances.removeFact,
+    }),
+  );
+  await screen.findByText(
+    enUS.synths.refusals["not-owner"]("Researcher", "Kim"),
+  );
+  expect(document.body.textContent).not.toContain("DIAGNOSTIC");
 });
 test("a synth with no kept summary shows no summary and no way to write one", async () => {
   rs.mocked(api.getInstanceMemory).mockResolvedValue(emptyProfile);

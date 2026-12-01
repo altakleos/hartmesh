@@ -15,7 +15,9 @@ import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import * as api from "@/core/agent-instances/api";
+import { readRefusal } from "@/core/agent-instances/errors";
 import { hasCeiling } from "@/core/agent-instances/presentation";
+import { synthRefusal } from "@/core/agent-instances/refusals";
 import {
   isOwner,
   removeMemoryProfile,
@@ -28,6 +30,7 @@ import { useSpaceActionSignal } from "@/core/spaces/lifetime";
 
 import { useDefinition } from "./brief-settings";
 import { useLifecycleActions } from "./lifecycle-actions";
+import { useRefusalReader } from "./refusal-reader";
 
 type Props = {
   instance: SynthView;
@@ -143,6 +146,10 @@ function MemoryContent({ instance, lifecyclePending = false }: Props) {
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
   const [error, setError] = useState<string>();
+  const reader = useRefusalReader(instance);
+  // A synth whose owner changed, or that lost its owner, refuses in words of its own.
+  const refusal = (failure: unknown) =>
+    synthRefusal(t, readRefusal(failure)?.reason, reader);
   async function run(work: (signal: AbortSignal) => Promise<unknown>) {
     if (!writable || busyRef.current) return;
     busyRef.current = true;
@@ -155,8 +162,8 @@ function MemoryContent({ instance, lifecyclePending = false }: Props) {
       setConfirmation(undefined);
       setFact("");
       await client.invalidateQueries({ queryKey: key });
-    } catch {
-      if (!signal.aborted) setError(copy.operationError);
+    } catch (failure) {
+      if (!signal.aborted) setError(refusal(failure) ?? copy.operationError);
     } finally {
       if (!signal.aborted) {
         busyRef.current = false;
@@ -209,7 +216,9 @@ function MemoryContent({ instance, lifecyclePending = false }: Props) {
       {memory.isPending && <p role="status">{copy.loading}</p>}
       {memory.isError && (
         <div role="alert">
-          <p>{copy.memoryUnavailable(instance.name)}</p>
+          <p>
+            {refusal(memory.error) ?? copy.memoryUnavailable(instance.name)}
+          </p>
           <Button
             type="button"
             variant="outline"
