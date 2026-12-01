@@ -117,11 +117,6 @@ export function createEnUS(product: string): Translations {
       audiencePrivate:
         "Files of this conversation named here are copied to the assignment.",
     },
-    synths: {
-      refusals: {
-        unavailable: "This synth is not available to you.",
-      },
-    },
     agentWork: {
       stopPending: (name) => `Stopping ${name}. This can take up to a minute.`,
       stopNothing: (name) =>
