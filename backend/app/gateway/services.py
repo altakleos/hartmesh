@@ -2891,6 +2891,8 @@ async def _start_run(
         async def own_changes():
             if instance_execution is None or is_internal_caller or work_attempt is not None:
                 return False
+            if idempotency_key is not None and await run_mgr.find_idempotent_run(thread_id, idempotency_key, user_id=instance_execution.requester.subject_id) is not None:
+                return False  # A retry changes nothing: it is answered with the run it made.
             from app.gateway.message_senders import require_own_changes
 
             return await require_own_changes(request, thread_id, instance_execution.requester.subject_id, body=body, config=config, metadata=run_metadata, graph_input=graph_input, given_ids=given_message_ids)

@@ -285,11 +285,18 @@ async def test_the_sender_replays_their_last_message_and_its_run_says_who_sent_i
     async with case.client(CAROL) as client:
         prepared = (await client.post(f"/api/threads/{chat}/runs/{suffix}/prepare", json=body)).json()
     run = {key: prepared[key] for key in ("input", "checkpoint", "metadata")}
-    answer = await send(case, CAROL, chat, run)
-    assert answer.status_code == 200, answer.text
+    await refuses(case, BOB, chat, run)
+    async with case.client(CAROL) as client:
+        answer = await client.post(f"/api/threads/{chat}/runs", json=run, headers={"Idempotency-Key": "replay"})
+        assert answer.status_code == 200, answer.text
+        await (await case.app.state.run_manager.get(answer.json()["run_id"])).task
+        # The turn it replaced is gone from the head by now, and a retry is the same run.
+        await _write_checkpoint(case.app.state.checkpointer, chat, str(uuid6()), [HumanMessage(id="later", content="x", additional_kwargs=stamp(BOB)), AIMessage(id="z", content="z")], step=9)
+        again = await client.post(f"/api/threads/{chat}/runs", json=run, headers={"Idempotency-Key": "replay"})
+        assert (again.status_code, again.json()["run_id"]) == (200, answer.json()["run_id"])
+    assert len(case.inputs) == 1
     [message] = case.inputs[-1]["messages"]
     assert {key: message.additional_kwargs[key] for key in ("sender_id", "sender_name")} == stamp(CAROL)
-    await refuses(case, BOB, chat, run)
 
 
 @pytest.mark.asyncio
