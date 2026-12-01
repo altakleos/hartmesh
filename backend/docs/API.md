@@ -1726,6 +1726,30 @@ POST /api/trash/purge
 
 **Response:** `{"purged": <int>}` — permanently deletes every trashed document of the caller, regardless of age: the confirmation covers the whole listing, so the retention cutoff never gates this route. Each row goes through the same guarded row-locked transaction as the single-document purge — bytes first, then the row. A file-cleanup failure other than already-absent content answers `500` with a retryable message, leaving that row and every row not yet visited trashed. Retention expiry is enforced only by the sweep (lazily before `GET /api/trash/documents` and once at gateway startup).
 
+### A synth's files
+
+Nobody holds a right on a synth's storage. Each route below names one place of it, checks that place's rule, then acts as the synth, confined to that place; `/api/spaces/{space_id}/...` answers a synth's storage as an unknown Space. Paths are relative to the place named, canonical, with no leading slash. Prefix: `/api/agent-instances/{id}`. While the synth's earlier files are being moved into `before-upgrade/` (at the first start after the upgrade), every route here except the two recovery routes answers `409 storage-busy`.
+
+| Route | Who | Notes |
+| --- | --- | --- |
+| `GET /conversations/{thread_id}/files`, `.../files/content` | People in the conversation | List one folder (`path`, `limit`) or read one file (`path`, `download`) of `conversations/<thread>/`. |
+| `POST /conversations/{thread_id}/files`, `.../files/operations` | People in the conversation, synth active | Attach (multipart `file`, query `operation_id`); lands in `conversations/<thread>/uploads/`; `sandbox_path` is the real path. |
+| `POST /conversations/{thread_id}/files/from-conversation`, `.../files/from-library` | People in the conversation, synth active | Copy a file into `uploads/`; `from-library` takes `{"operation_id", "path"}` relative to `library/`. |
+| `POST /conversations/{thread_id}/files/remove` | People in the conversation, synth not paused | `{"operation_id", "path"}`. |
+| `POST /conversations/{thread_id}/files/save-to-library` | People in the conversation, synth active | `{"operation_id", "path", "library_path"?}` → `201 {"library_path", "saved_by", "saved_at"}`. An independent copy under a free numbered name; `library_path` is the name actually used. |
+| `GET /work/{work_id}/files`, `.../files/content` | Everyone with access | One assignment's folder. |
+| `POST /work/{work_id}/files/save-to-library` | Everyone with access, synth active | As above, recorded as from that assignment. |
+| `GET /api/file-browser/v1/agents/{id}/folder`, `/selection`, `/text`, `/content` | Everyone with access | The library; each entry carries `saved_by`, `saved_at`, `source_kind` (all `null`: the synth wrote it). |
+| `PUT /home/content`, `/home/operations/content`; `POST /home/files`, `/home/operations` | The owner, synth not paused | Write, upload, `mkdir`, `rename`, `remove` in the library. |
+| `POST /library/remove-mine` | Everyone with access, synth not paused, also without an owner | Delete a library file whose own record names the caller as its saver; otherwise `403 not-yours`. |
+| `GET /before-upgrade/files`, `.../files/content` | The owner | Files the synth held before the upgrade. Anyone else with access: `403 not-owner`; without an owner: `409 ownerless`. |
+| `POST /before-upgrade/files/save-to-library` | The owner, synth not paused | A file or a whole folder; copies, the original stays. |
+| `POST /before-upgrade/files/remove` | The owner, synth not paused | A file or a folder with everything in it; the folder of earlier files goes when it is empty. |
+| `POST /files/copy-to-my-files` | The source's rule | `{"source", "folder"?}`: a `synth_library`, `synth_assignment` or `synth_working_file` source, copied into the caller's My files. |
+| `GET /files/recovery`, `POST /files/recovery` | Everyone with access, for the places they read; the owner for every file change | List and accept interrupted file changes (`{"operation_id", "generation", "acknowledge_uncertain_outcome": true}`). `place` is `library`, `assignment`, `conversation`, `before-upgrade` or `other-conversation`. |
+
+A synth's run works in `conversations/<thread>/` (an assignment's attempt in `assignments/<work>/`), presents only files there or in `library/`, and stores them by their real path under `/mnt/spaces/home`; its tool `save_to_library` makes the same save as the button for the run's requester. Deleting a conversation removes its folder. A full storage answers `files-full` (`409` for a run, `507` for a file route) with a sentence for its reader and the `owner_id`.
+
 ### Artifacts
 
 #### Get Artifact

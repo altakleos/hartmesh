@@ -291,6 +291,12 @@ a complete record. `earlier_files.py` resolves what was stored before: old prese
 stored Work sources through `landed`, except `library/` and `assignments/`. Stored
 paths are never rewritten.
 
+A run works in its own folder (`AgentExecution.thread_paths`: `conversations/<thread>`,
+or `assignments/<work>` for an attempt, plus `library_path`); it presents and stores
+real paths there or in the library only. `library_save.save` is the one host save
+behind the button, the `save_to_library` tool and the owner's earlier-files save.
+`conversation_folders.py` removes a deleted conversation's folder, by binding only.
+
 `agent_files.py` owns direct host Home mutations through existing `SpaceFiles`:
 resident actor, human provenance, bounded bytes and immutable operation receipts.
 Read file outcomes only for the current Home generation and original requester.
