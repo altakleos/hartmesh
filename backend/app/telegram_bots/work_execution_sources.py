@@ -256,7 +256,7 @@ class WorkExecutionProjection:
         self.allow_empty = allow_empty
         self.expected_act = None
         self.detail = detail or detail_read(source.work["detail"])
-        self.projection = None if origin_only else WorkDetailProjection(reader, link, self.detail.record, self.detail.request, reusable=self.detail.can_reuse_conversation, expected=self.detail)
+        self.projection = None if origin_only else WorkDetailProjection(reader, link, self.detail.record, self.detail.request, expected=self.detail)
         self.capacity = getattr(clock, "capacity", None)
         self.capacity_projection = None
         self.activation_parent = None
@@ -491,9 +491,9 @@ class WorkExecutionProjection:
 
             if not isinstance(self.clock, RefusalClock) or self.clock.signature != readiness_signature(act, effective) or any(rows[0][self.readiness_column : self.readiness_column + 2]):
                 raise ProductSourceRetired()
-            from app.telegram_bots.work_views import work_start_permissions
+            from app.telegram_bots.work_views import START_PERMISSIONS
 
-            if work_start_permissions(detail.record, can_reuse_conversation=detail.can_reuse_conversation).issubset(held):
+            if START_PERMISSIONS.issubset(held):
                 failure = self.clock.failure
                 readiness = {"key": failure.text_key, "values": failure.values} if failure is not None else {"key": "ready", "values": {}}
                 notice = replace(notice, key=failure.text_key if failure is not None else "tap.failed", preview=failure is None)

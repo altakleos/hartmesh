@@ -22,7 +22,7 @@ from app.telegram_bots.work_request_continuation_sources import RequestPrimaryPr
 from app.telegram_bots.work_request_continuations import request_activation
 from app.telegram_bots.work_result_identity import digest
 from app.telegram_bots.work_saved_refusals import _UNAVAILABLE, SavedStartProof
-from app.telegram_bots.work_views import work_start_permissions
+from app.telegram_bots.work_views import START_PERMISSIONS
 from deerflow.agent_instances import agent_access
 from deerflow.agent_instances.contract import AgentDenied
 from deerflow.persistence.agent_instances.work import AgentWorkEventRow, AgentWorkRow
@@ -110,8 +110,8 @@ class SavedCompositeProof(SavedStartProof):
             except (AgentDenied, CeilingRefused, AccessOff):
                 pass
             else:
-                proof.required_routes = frozenset({"agents:read", *work_start_permissions(detail.record, can_reuse_conversation=detail.can_reuse_conversation)})
-                proof.detail = WorkDetailProjection(owner.chat.views.reader, link, detail.record, detail.request, reusable=detail.can_reuse_conversation, expected=detail)
+                proof.required_routes = frozenset({"agents:read", *START_PERMISSIONS})
+                proof.detail = WorkDetailProjection(owner.chat.views.reader, link, detail.record, detail.request, expected=detail)
                 if proof.required_routes.issubset(detail.held):
                     proof.execution_failure = await current_execution_failure(owner.chat.views.reader, link)
                     proof.readiness_checked = True

@@ -51,9 +51,7 @@ def offer_intent(item):
 def startable_detail(detail, link):
     return any(
         item.get("kind") == "work_start"
-        for row in work_buttons(
-            detail.record, owner_id=link.owner_user_id, permissions=detail.permissions, held=detail.held, request=detail.request, lifecycle_pending=detail.lifecycle_pending, can_reuse_conversation=detail.can_reuse_conversation
-        )
+        for row in work_buttons(detail.record, owner_id=link.owner_user_id, permissions=detail.permissions, held=detail.held, request=detail.request, lifecycle_pending=detail.lifecycle_pending)
         for item in row
     )
 
@@ -121,7 +119,7 @@ class WorkCapacityOfferProjection:
         self.origin_only, self.activation_id = origin_only, activation_id
         self.intent = offer_intent(item)
         self.detail = detail or detail_read(source.work["detail"])
-        self.projection = None if origin_only else WorkDetailProjection(reader, link, self.detail.record, self.detail.request, reusable=self.detail.can_reuse_conversation, expected=self.detail, ignore_activation=self.intent["act_id"])
+        self.projection = None if origin_only else WorkDetailProjection(reader, link, self.detail.record, self.detail.request, expected=self.detail, ignore_activation=self.intent["act_id"])
         self.activation_parent = None
 
     async def prepare_source(self):

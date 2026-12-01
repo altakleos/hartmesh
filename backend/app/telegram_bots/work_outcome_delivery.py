@@ -588,7 +588,7 @@ class _ContextProjection(_OutcomeProjection):
         self.read, self.references = read, references
         from app.telegram_bots.work_details import WorkDetailProjection
 
-        self.detail = WorkDetailProjection(read.detail_reader, read.detail_link, read.detail.record, read.detail.request, reusable=read.detail.can_reuse_conversation, expected=read.detail) if read.detail is not None else None
+        self.detail = WorkDetailProjection(read.detail_reader, read.detail_link, read.detail.record, read.detail.request, expected=read.detail) if read.detail is not None else None
 
     def extend(self, query):
         result = super().extend(query)

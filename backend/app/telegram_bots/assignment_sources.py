@@ -18,6 +18,7 @@ from app.telegram_bots.work_news_sources import WorkNewsRead
 from app.telegram_bots.work_result_identity import digest
 from app.telegram_bots.work_stop_news import NewsClock
 from app.telegram_bots.work_view_sources import WorkViewReader
+from app.telegram_bots.work_views import START_PERMISSIONS
 from deerflow.persistence.agent_instances.work import AgentWorkEventRow
 from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramOutboxRow, TelegramPersonSettingsRow
 from deerflow.utils.file_io import await_drained, run_file_io
@@ -70,7 +71,7 @@ def private_source(link, root, *, instance, permissions, policy, held, clock, co
         "expires_at": expires.isoformat(),
         "timezone": clock.settings.timezone,
         "can_save": "agents:write" in held,
-        "can_start": {"agents:write", "runs:create", "threads:write"}.issubset(held),
+        "can_start": START_PERMISSIONS.issubset(held),
     }
     values = {"name": instance.name, "due": due}
     if phase == "draft" and transcripts:
@@ -195,7 +196,7 @@ class AssignmentProjection:
             from app.telegram_bots.assignment_lineage import FreshDraft
 
             self.fresh = FreshDraft(root.id, item.id)
-        self.detail_projection = WorkDetailProjection(reader, link, detail.record, detail.request, reusable=detail.can_reuse_conversation, expected=detail) if detail is not None and not origin_only else None
+        self.detail_projection = WorkDetailProjection(reader, link, detail.record, detail.request, expected=detail) if detail is not None and not origin_only else None
         self.projection = DraftProjection(link, root.body["origin"], saved=root)
         from app.telegram_bots.assignment_proposal_records import ProposalInputs, proposal_primary
 

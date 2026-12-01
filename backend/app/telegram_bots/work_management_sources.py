@@ -209,7 +209,7 @@ class WorkManagementProjection:
         if detail is None:
             raise ProductSourceRetired()
         self.displayed_detail = detail
-        self.detail = None if origin_only else WorkDetailProjection(reader, link, detail.record, detail.request, reusable=detail.can_reuse_conversation, expected=detail)
+        self.detail = None if origin_only else WorkDetailProjection(reader, link, detail.record, detail.request, expected=detail)
         self.opening, self.source = ManagementOpening(link, item, self.intent), None
         self.navigation = ManagementNavigationProof(link, item)
         self.recovery = ManagementRecoveryProof(link, item)

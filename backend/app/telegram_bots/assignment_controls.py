@@ -12,6 +12,7 @@ from app.telegram_bots.links import prepare_publication_guard
 from app.telegram_bots.work_actions import request_for, same_body, thaw
 from app.telegram_bots.work_delegate_actions import delegate_source, draft_body_signature, require_delegate_scope
 from app.telegram_bots.work_view_origins import acknowledged_view, anchor_signature
+from app.telegram_bots.work_views import START_PERMISSIONS
 from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramCallbackRow, TelegramOutboxRow
 from deerflow.utils.file_io import await_drained
 
@@ -134,7 +135,7 @@ class AssignmentAdmissions:
 
 
 def assignment_permissions(*, start):
-    return frozenset({"agents:write", "runs:create", "threads:write"} if start else {"agents:write"})
+    return START_PERMISSIONS if start else frozenset({"agents:write"})
 
 
 class SaveProjection(DraftProjection):

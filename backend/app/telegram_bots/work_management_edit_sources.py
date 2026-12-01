@@ -31,7 +31,7 @@ class ManagementEditFrame:
     def __init__(self, reader, link, parent_id, editor, detail, *, opening_intent, topic, history, dedupe_key, opening=False, replacement=None):
         self.reader, self.link, self.parent_id, self.editor = reader, link, parent_id, editor
         self.opening, self.replacement = opening, replacement
-        self.detail = WorkDetailProjection(reader, link, detail.record, detail.request, reusable=detail.can_reuse_conversation, expected=detail)
+        self.detail = WorkDetailProjection(reader, link, detail.record, detail.request, expected=detail)
         self.origin = ManagementOpening(link, SimpleNamespace(id=parent_id, message_thread_id=topic), opening_intent)
         from app.telegram_bots.work_management_edit_lineage import ManagementEditLineage
 

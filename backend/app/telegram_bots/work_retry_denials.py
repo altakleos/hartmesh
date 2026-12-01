@@ -54,7 +54,7 @@ def validate_intent(value):
         or not 1 <= len(value["query_id"]) <= 256
         or type(value["required"]) is not list
         or value["required"] != sorted(set(value["required"]))
-        or not set(value["required"]) <= {"agents:write", "runs:create", "runs:cancel", "threads:write"}
+        or not set(value["required"]) <= {"agents:write", "runs:create", "runs:cancel"}
         or any(type(value[key]) is not str or len(value[key]) != size or any(char not in "0123456789abcdef" for char in value[key]) for key, size in (("act_id", 32), ("signature", 64), ("act_signature", 64)))
     ):
         raise ProductSourceRetired()
@@ -94,8 +94,6 @@ def action_requirements(source, act, owner_id, requester_id=None):
     manage = act.kind in {"edit", "cancel"}
     if act.kind == "activate":
         required.add("runs:create")
-        if act.operation_ids or "activation_context" in (act.continuation or {}):
-            required.add("threads:write")
     if act.kind == "stop" or act.kind in {"edit", "cancel"} and act.stop_dispatch is not None:
         required.add("runs:cancel")
     if act.kind == "stop":

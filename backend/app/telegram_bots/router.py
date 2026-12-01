@@ -570,7 +570,6 @@ async def _policy_response(policy, instance_id):
 @router.get("/instances/{instance_id}/policy")
 async def read_policy(instance_id: str, request: Request, owner: str = Depends(_caller)) -> dict:
     from app.telegram_bots.policy import InstancePolicy
-
     from deerflow.agent_instances import agent_access
 
     await _require(request, "agents:read")

@@ -21,16 +21,15 @@ def _button(label, kind, target_kind, target_id, payload):
     return {"label": label, "kind": kind, "target_kind": target_kind, "target_id": target_id, "payload": payload}
 
 
-def work_start_permissions(record, *, can_reuse_conversation=False):
-    reusable = can_reuse_conversation is True and (record.get("attempt") or {}).get("thread_id")
-    return frozenset({"agents:write", "runs:create"} | (set() if reusable else {"threads:write"}))
+# Work runs in the assignment's own conversation, which the host starts.
+START_PERMISSIONS = frozenset({"agents:write", "runs:create"})
 
 
 def work_management_permissions(record):
     return frozenset({"agents:write"} | ({"runs:cancel"} if (record.get("attempt") or {}).get("status") in UNRESOLVED else set()))
 
 
-def work_buttons(record, *, owner_id, permissions, held, request=None, lifecycle_pending=False, can_reuse_conversation=False):
+def work_buttons(record, *, owner_id, permissions, held, request=None, lifecycle_pending=False):
     """Caller supplies a source-qualified record and current owner ceilings."""
     if not agent_access.meets(permissions) or "agents:read" not in held:
         raise AgentDenied("Work details require current access")
@@ -60,7 +59,7 @@ def work_buttons(record, *, owner_id, permissions, held, request=None, lifecycle
         and record["execution_available"]
         and not record["needs_mandate_reconciliation"]
         and not lifecycle_pending
-        and work_start_permissions(record, can_reuse_conversation=can_reuse_conversation).issubset(held)
+        and START_PERMISSIONS.issubset(held)
     ):
         keyboard.append([_button("label.resume" if attempt else "label.start_now", "work_start", "work", work_id, {"work_id": work_id, "assignment_revision": record["assignment_revision"]})])
     if manager and not closed and work_management_permissions(record).issubset(held):
@@ -102,8 +101,8 @@ def work_status_key(record, *, request=None):
     }.get(attempt.get("status"), "work.status.not_started")
 
 
-def present_work_detail(record, *, owner_id, permissions, held, locale, person, date, request=None, recipient=None, due=None, protected=False, lifecycle_pending=False, can_reuse_conversation=False, link=None, public_base_url=None):
-    keyboard = work_buttons(record, owner_id=owner_id, permissions=permissions, held=held, request=request, lifecycle_pending=lifecycle_pending, can_reuse_conversation=can_reuse_conversation)
+def present_work_detail(record, *, owner_id, permissions, held, locale, person, date, request=None, recipient=None, due=None, protected=False, lifecycle_pending=False, link=None, public_base_url=None):
+    keyboard = work_buttons(record, owner_id=owner_id, permissions=permissions, held=held, request=request, lifecycle_pending=lifecycle_pending)
     status = render_plain(work_status_key(record, request=request), locale, person=recipient)
     lines = [render("work.detail", locale, objective_full=record["objective"], status=status)]
     if record.get("progress"):

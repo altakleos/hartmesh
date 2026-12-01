@@ -23,7 +23,7 @@ from app.telegram_bots.work_result_identity import digest
 from app.telegram_bots.work_start_controls import displayed_start
 from app.telegram_bots.work_stop_controls import displayed_stop
 from app.telegram_bots.work_view_origins import acknowledged_view, anchor_signature
-from app.telegram_bots.work_views import work_management_permissions, work_start_permissions
+from app.telegram_bots.work_views import START_PERMISSIONS, work_management_permissions
 from deerflow.agent_instances import agent_access
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow, AgentWorkRow
 from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramCallbackRow, TelegramOutboxRow, TelegramPersonSettingsRow
@@ -66,7 +66,7 @@ def permissions_for(kind, detail):
     if kind == "stop_attempt":
         return frozenset({"agents:write", "runs:cancel"})
     if kind == "work_start":
-        return work_start_permissions(detail.record, can_reuse_conversation=detail.can_reuse_conversation)
+        return START_PERMISSIONS
     if kind in _MANAGEMENT:
         return work_management_permissions(detail.record)
     return assignment_permissions(start=kind == "assign_start")
@@ -105,7 +105,7 @@ def validate_intent(intent):
         if required or kind not in _MANAGEMENT | {"stop_attempt"}:
             raise ProductSourceRetired()
     elif kind == "work_start":
-        if set(required) not in ({"agents:write", "runs:create"}, {"agents:write", "runs:create", "threads:write"}):
+        if set(required) != START_PERMISSIONS:
             raise ProductSourceRetired()
     elif kind == "stop_attempt":
         if set(required) != {"agents:write", "runs:cancel"}:
@@ -156,7 +156,7 @@ class DenialProjection:
         self.captured, self.metadata = captured, metadata
         self.preferences = preferences
         self.person = person
-        self.detail = WorkDetailProjection(owner.chat.views.reader, link, detail.record, detail.request, reusable=detail.can_reuse_conversation, expected=detail) if detail is not None else None
+        self.detail = WorkDetailProjection(owner.chat.views.reader, link, detail.record, detail.request, expected=detail) if detail is not None else None
 
     def extend(self, query):
         if self.detail is not None:

@@ -52,7 +52,7 @@ class WorkPageProjection:
     def __init__(self, reader, link, frame, details, snapshot, *, expected=None):
         self.reader, self.link = reader, link
         self.frame, self.snapshot, self.expected = deepcopy(frame), snapshot if type(snapshot) is str else snapshot_signature(snapshot), deepcopy(expected)
-        self.details = {source.record["id"]: WorkDetailProjection(reader, link, source.record, source.request, reusable=source.can_reuse_conversation, expected=source) for source in details}
+        self.details = {source.record["id"]: WorkDetailProjection(reader, link, source.record, source.request, expected=source) for source in details}
         self.source = None
 
     def extend(self, query):
