@@ -36,11 +36,6 @@ def prepared_as(custody):
     return AgentInstanceRow.creation_request["custody"].as_string() == custody
 
 
-def slot_kind(row) -> str:
-    """The kind of prepared storage this synth asked for when it was created."""
-    return "assistant" if row.creation_request.get("custody") == "personal" else "employee"
-
-
 class _BoundHome(Exception):
     """Rollback an unused allocation after another creator bound the home."""
 

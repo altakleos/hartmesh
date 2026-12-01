@@ -27,11 +27,11 @@ from deerflow.spaces.principals import HostPrincipalResolver
 
 async def agents(account_storage, monkeypatch):
     app, repo, sf, files, catalog, _company = account_storage
-    monkeypatch.setattr(agents_api_config, "_agents_api_config", AgentsApiConfig(enabled=True, ai_assistants_per_user=10, ai_employees=10))
+    monkeypatch.setattr(agents_api_config, "_agents_api_config", AgentsApiConfig(enabled=True, synths=10, synths_per_user=10))
     async with sf.kw["bind"].begin() as connection:
         for model in (AgentDefinitionRevisionRow, AgentInstanceRow, AgentInstanceGrantRow, AgentLifecycleRow):
             await connection.run_sync(model.__table__.create, checkfirst=True)
-    for spec, kind in zip(catalog.volumes.values(), ("assistant", "assistant", "employee", "company"), strict=True):
+    for spec, kind in zip(catalog.volumes.values(), ("synth", "synth", "synth", "company"), strict=True):
         spec.kind = kind
     human = ss.human_lookup(repo)
     directory = InstanceDirectory(sf, human=human)
@@ -267,4 +267,4 @@ async def test_released_assistant_slot_stays_charged_until_offline_containment_p
     async with sf() as session:
         next_home = await session.get(SpaceRow, next_instance.home_id)
         next_slot = (await session.get(SpaceBackingRow, next_home.backing_handle)).slot_id
-    assert next_slot == slot and catalog.volumes[next_slot].kind == "assistant"
+    assert next_slot == slot and catalog.volumes[next_slot].kind == "synth"

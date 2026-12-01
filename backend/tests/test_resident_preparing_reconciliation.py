@@ -39,7 +39,7 @@ async def test_preparation_snapshot_waits_for_exact_completion_before_readiness(
     host.apply_hold = AsyncMock()
     app.state.chat_storage_host = SimpleNamespace(admission=host.admission)
     monkeypatch.setattr(module, "storage_state", AsyncMock(return_value=module.StorageState("ready")))
-    monkeypatch.setattr(module, "get_agents_api_config", lambda: SimpleNamespace(enabled=True, ai_assistants_per_user=1, ai_employees=1))
+    monkeypatch.setattr(module, "get_agents_api_config", lambda: SimpleNamespace(enabled=True, synths=2, synths_per_user=1))
     monkeypatch.setattr(module, "hold_present", lambda: False)
     running = None
     if outcome == "busy":

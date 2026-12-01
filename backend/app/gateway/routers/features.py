@@ -25,7 +25,7 @@ from app.gateway.routers.thread_activity import thread_activity_available
 from app.gateway.run_models import MAX_CONVERSATION_REFERENCES
 from app.gateway.search_corpus import available_message_search_provider
 from app.telegram_bots.router import telegram_feature
-from deerflow.agent_instances.service import NOT_DELETED, prepared_as
+from deerflow.agent_instances.service import NOT_DELETED
 from deerflow.config.app_config import AppConfig
 from deerflow.config.tenant_bundle import MAX_COMPANY_NAME_CHARS, MAX_SUPPORT_URL_CHARS, TenantBundle, configured_tenant_bundle
 from deerflow.config.ui_config import MAX_ABOUT_MARKDOWN_CHARS, MAX_STARTER_PROMPT_CHARS, MAX_STARTER_TITLE_CHARS, MAX_STARTERS, UiConfig
@@ -67,7 +67,9 @@ class AccountsFeature(BaseModel):
     seats: SeatCount = Field(default_factory=SeatCount)
 
 
-class AssistantAllowance(SeatCount):
+class SynthAllowance(SeatCount):
+    """How many synths the company may have and one person may own; `allowed` is the value of `HARTMESH_SYNTHS`."""
+
     per_user: int = 0
     mine: int = 0
 
@@ -78,8 +80,7 @@ class AgentInstancesFeature(BaseModel):
     enabled: bool = False
     execution: Literal["ready", "unavailable"] = "unavailable"
     reason: str | None = None
-    ai_assistants: AssistantAllowance = Field(default_factory=AssistantAllowance)
-    ai_employees: SeatCount = Field(default_factory=SeatCount)
+    synths: SynthAllowance = Field(default_factory=SynthAllowance)
 
 
 class FileBrowserOperations(BaseModel):
@@ -401,12 +402,13 @@ async def _storage_features(request, config):
             return StorageSpacesFeature(), AccountsFeature(), AgentInstancesFeature()
         files = app.state.storage_spaces
         execution = await ss.execution_state(app)
-        counts = {kind: await ss.allowance(app, kind) for kind in ("user", "assistant", "employee")}
+        counts = {kind: await ss.allowance(app, kind) for kind in ("user", "synth")}
         owner = await _feature_owner(request)
         mine, own = 0, "ready"
         if owner is not None:
             async with files.registry._sf() as session:
-                mine = await session.scalar(select(func.count()).select_from(AgentInstanceRow).where(prepared_as("personal"), AgentInstanceRow.owner_id == owner, AgentInstanceRow.status.in_(NOT_DELETED)))
+                # The synths this person owns that are not deleted; ownerless synths count toward nobody.
+                mine = await session.scalar(select(func.count()).select_from(AgentInstanceRow).where(AgentInstanceRow.owner_id == owner, AgentInstanceRow.status.in_(NOT_DELETED)))
                 link = await session.get(StorageFeatureLinkRow, ("hm.user-space", "human:" + owner))
                 space_id = link.space_id if link is not None else None
             if state.state not in ("off", "unavailable"):
@@ -422,8 +424,7 @@ async def _storage_features(request, config):
             connections=config.agents_api.enabled and getattr(getattr(config, "agent_connections", None), "enabled", False) is True,
             execution=execution.execution,
             reason=execution.reason,
-            ai_assistants=AssistantAllowance(per_user=getattr(config.agents_api, "ai_assistants_per_user", 1), allowed=counts["assistant"].allowed, in_use=counts["assistant"].in_use, mine=mine),
-            ai_employees=SeatCount(allowed=counts["employee"].allowed, in_use=counts["employee"].in_use),
+            synths=SynthAllowance(per_user=config.agents_api.synths_per_user, allowed=counts["synth"].allowed_key, in_use=counts["synth"].in_use, mine=mine),
         )
         return storage, accounts, instances
     except Exception:

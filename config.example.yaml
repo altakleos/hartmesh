@@ -20,7 +20,7 @@
 # ============================================================================
 # Bump this number when the config schema changes.
 # Run `make config-upgrade` to merge new fields into your local config.yaml.
-config_version: 66
+config_version: 67
 
 # Generic storage requires persistent SQLite/PostgreSQL and provider-prepared
 # fixed ext4 filesystems; see docs/STORAGE_SPACES.md. Restart after changes.
@@ -2762,8 +2762,8 @@ blob_storage:
 # Keep this disabled unless the gateway is behind a trusted authenticated admin boundary.
 agents_api:
   enabled: false
-  ai_assistants_per_user: 1
-  ai_employees: 10
+  synths: 10 # Synths the company may have; 0 turns synths off
+  synths_per_user: 5 # Synths one person may own, administrators included
 
 # Managers can grant company HTTP/SSE connections to individual agent instances.
 # List trusted extension package names explicitly to permit their runs to use grants.

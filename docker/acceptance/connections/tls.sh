@@ -17,7 +17,7 @@ if [[ -n "${SOURCE_JOB_REVISION:-}" ]]; then
 else
   [[ "$image" =~ ^ghcr\.io/altakleos/hartmesh-backend@sha256:[a-f0-9]{64}$ ]]
 fi
-[[ "$bundle" == /opt/hartmesh || "$bundle" =~ ^/opt/hartmesh-rollback-(60|61|66)$ ]]
+[[ "$bundle" == /opt/hartmesh ]]
 tls_dir="$RUNNER_TEMP/connection-fixture-tls"
 if [[ ! -f "$tls_dir/ca.pem" ]]; then
   mkdir -m 0700 "$tls_dir"

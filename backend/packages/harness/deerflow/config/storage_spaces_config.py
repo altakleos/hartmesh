@@ -13,10 +13,8 @@ class StoragePlan(BaseModel):
 
     users: int = Field(ge=1, le=100)
     user_gib: int = Field(ge=1, le=1024)
-    ai_assistants_per_user: int = Field(ge=0, le=10)
-    ai_assistant_gib: int = Field(ge=1, le=1024)
-    ai_employees: int = Field(ge=0, le=100)
-    ai_employee_gib: int = Field(ge=1, le=1024)
+    synths: int = Field(ge=0, le=100)
+    synth_gib: int = Field(ge=1, le=1024)
     company_gib: int = Field(ge=1, le=1024)
 
 

@@ -117,18 +117,21 @@ SIGN_ON_DEFAULT_CLOCK_SKEW = 60
 _WHOLE_SECONDS = re.compile(r"\A[0-9]+\Z")
 USERS_ENV = "HARTMESH_USERS"
 USER_STORAGE_ENV = "HARTMESH_USER_STORAGE_GIB"
-AI_ASSISTANTS_PER_USER_ENV = "HARTMESH_AI_ASSISTANTS_PER_USER"
-AI_ASSISTANT_STORAGE_ENV = "HARTMESH_AI_ASSISTANT_STORAGE_GIB"
-AI_EMPLOYEES_ENV = "HARTMESH_AI_EMPLOYEES"
-AI_EMPLOYEE_STORAGE_ENV = "HARTMESH_AI_EMPLOYEE_STORAGE_GIB"
+SYNTHS_ENV = "HARTMESH_SYNTHS"
+SYNTHS_PER_USER_ENV = "HARTMESH_SYNTHS_PER_USER"
+SYNTH_STORAGE_ENV = "HARTMESH_SYNTH_STORAGE_GIB"
 COMPANY_STORAGE_ENV = "HARTMESH_COMPANY_STORAGE_GIB"
+# The four keys the synth keys replaced. They are never validated, translated or
+# read: a key still in the tenant .env sets nothing and is named in a warning.
+REMOVED_AGENT_ENVS = ("HARTMESH_AI_ASSISTANTS_PER_USER", "HARTMESH_AI_EMPLOYEES", "HARTMESH_AI_ASSISTANT_STORAGE_GIB", "HARTMESH_AI_EMPLOYEE_STORAGE_GIB")
 USERS_RANGE = (1, 100)
-ASSISTANTS_PER_USER_RANGE = (0, 10)
-EMPLOYEES_RANGE = (0, 100)
+SYNTHS_RANGE = (0, 100)
+SYNTHS_PER_USER_RANGE = (0, 100)
 CAPACITY_RANGE = (1, 1024)
+DEFAULT_SYNTHS = 10
+DEFAULT_SYNTHS_PER_USER = 5
 # This renderer stays independent of backend imports. Offline tests check the
 # mirrors, including the defaults when an environment key is absent.
-MAX_SPACES = 256  # mirrors deerflow.spaces.provision
 ABSENT_MEANS_DEFAULT = True  # mirrors app.gateway.storage_init
 AGENT_COUNTS_ACTIVE = True
 TELEGRAM_ABSENT_MEANS_ON = True
@@ -492,7 +495,7 @@ def _select_storage_integer(environ: Mapping[str, str], key: str, bounds: tuple[
     low, high = bounds
     unit = " of GiB" if capacity else ""
     error = f"{key} must be a whole number{unit} from {low} to {high} (or absent)"
-    if key == AI_EMPLOYEES_ENV:
+    if key == SYNTHS_ENV:
         error += "; on and off are not values of this key"
     if not _WHOLE_SECONDS.fullmatch(raw) or len(raw) > 6 or not low <= int(raw) <= high:
         raise RenderError(error)
@@ -507,20 +510,37 @@ def select_user_storage_gib(environ: Mapping[str, str]) -> int | None:
     return _select_storage_integer(environ, USER_STORAGE_ENV, CAPACITY_RANGE, capacity=True)
 
 
-def select_ai_assistants_per_user(environ: Mapping[str, str]) -> int | None:
-    return _select_storage_integer(environ, AI_ASSISTANTS_PER_USER_ENV, ASSISTANTS_PER_USER_RANGE)
+def select_synths(environ: Mapping[str, str]) -> int | None:
+    return _select_storage_integer(environ, SYNTHS_ENV, SYNTHS_RANGE)
 
 
-def select_ai_assistant_storage_gib(environ: Mapping[str, str]) -> int | None:
-    return _select_storage_integer(environ, AI_ASSISTANT_STORAGE_ENV, CAPACITY_RANGE, capacity=True)
+def select_synths_per_user(environ: Mapping[str, str]) -> int | None:
+    return _select_storage_integer(environ, SYNTHS_PER_USER_ENV, SYNTHS_PER_USER_RANGE)
 
 
-def select_ai_employees(environ: Mapping[str, str]) -> int | None:
-    return _select_storage_integer(environ, AI_EMPLOYEES_ENV, EMPLOYEES_RANGE)
+def select_synth_storage_gib(environ: Mapping[str, str]) -> int | None:
+    return _select_storage_integer(environ, SYNTH_STORAGE_ENV, CAPACITY_RANGE, capacity=True)
 
 
-def select_ai_employee_storage_gib(environ: Mapping[str, str]) -> int | None:
-    return _select_storage_integer(environ, AI_EMPLOYEE_STORAGE_ENV, CAPACITY_RANGE, capacity=True)
+def removed_agent_keys(environ: Mapping[str, str]) -> list[str]:
+    """The removed agent keys the tenant .env still holds, in the order they were documented."""
+    return [key for key in REMOVED_AGENT_ENVS if key in environ]
+
+
+def removed_keys_warning(environ: Mapping[str, str]) -> str | None:
+    """One line naming the removed keys the .env still holds and what the synth keys are, or None when it holds none."""
+    held = removed_agent_keys(environ)
+    if not held:
+        return None
+    synths, per_user, capacity = select_synths(environ), select_synths_per_user(environ), select_synth_storage_gib(environ)
+    effective = (DEFAULT_SYNTHS if synths is None else synths, DEFAULT_SYNTHS_PER_USER if per_user is None else per_user, 1 if capacity is None else capacity)
+    env_file = Path(environ.get("HARTMESH_DATA_DIR", "/srv/hartmesh")) / ".env"
+    one = len(held) == 1
+    return (
+        f"{', '.join(held)} {'is' if one else 'are'} no longer read and {'is' if one else 'are'} ignored; "
+        f"synths follow {SYNTHS_ENV} ({effective[0]}), {SYNTHS_PER_USER_ENV} ({effective[1]}) and {SYNTH_STORAGE_ENV} ({effective[2]}); "
+        f"remove the old {'key' if one else 'keys'} from {env_file}"
+    )
 
 
 def select_company_storage_gib(environ: Mapping[str, str]) -> int | None:
@@ -528,29 +548,28 @@ def select_company_storage_gib(environ: Mapping[str, str]) -> int | None:
 
 
 def _storage_sections(document: dict[str, Any], environ: Mapping[str, str]) -> None:
-    for section, keys in (("agents_api", "HARTMESH_AI_ASSISTANTS_PER_USER and HARTMESH_AI_EMPLOYEES"), ("storage_spaces", "HARTMESH_USERS and the capacity keys")):
+    for section, keys in (("agents_api", "HARTMESH_SYNTHS and HARTMESH_SYNTHS_PER_USER"), ("storage_spaces", "HARTMESH_USERS and the capacity keys")):
         if section in document:
             raise RenderError(f"template `{section}` must be absent; {keys} select it")
     values = {
         "users": select_users(environ),
         "user_gib": select_user_storage_gib(environ),
-        "ai_assistants_per_user": select_ai_assistants_per_user(environ),
-        "ai_assistant_gib": select_ai_assistant_storage_gib(environ),
-        "ai_employees": select_ai_employees(environ),
-        "ai_employee_gib": select_ai_employee_storage_gib(environ),
+        "synths": select_synths(environ),
+        "synth_gib": select_synth_storage_gib(environ),
         "company_gib": select_company_storage_gib(environ),
     }
+    per_user = select_synths_per_user(environ)
     enabled = values["users"] is not None or ABSENT_MEANS_DEFAULT
-    defaults = {"users": 10, "user_gib": 1, "ai_assistants_per_user": 1 if ABSENT_MEANS_DEFAULT else 0, "ai_assistant_gib": 1, "ai_employees": 10 if ABSENT_MEANS_DEFAULT else 0, "ai_employee_gib": 1, "company_gib": 1}
+    defaults = {"users": 10, "user_gib": 1, "synths": DEFAULT_SYNTHS if ABSENT_MEANS_DEFAULT else 0, "synth_gib": 1, "company_gib": 1}
+    # The keys call for at most 201 Spaces (100 users, 100 synths, the company), so no plan is too large for one VM.
     plan = {key: default if values[key] is None else values[key] for key, default in defaults.items()} if enabled else None
-    if plan is not None:
-        users, assistants, employees = plan["users"], plan["ai_assistants_per_user"], plan["ai_employees"]
-        count = users * (1 + assistants) + employees + 1
-        if count > MAX_SPACES:
-            raise RenderError(f"the keys call for {count} Spaces ({users} users, {users} x {assistants} AI assistants, {employees} AI employees, the company); at most {MAX_SPACES} can be prepared on one VM")
     inventory = str(Path(environ.get("HARTMESH_DATA_DIR", "/srv/hartmesh")) / "spaces" / "inventory.v2.json")
     document["storage_spaces"] = {"enabled": enabled, "inventory_path": inventory, "user_spaces": False, "plan": plan}
-    document["agents_api"] = {"enabled": enabled, "ai_assistants_per_user": plan["ai_assistants_per_user"] if enabled and AGENT_COUNTS_ACTIVE else 0, "ai_employees": plan["ai_employees"] if enabled and AGENT_COUNTS_ACTIVE else 0}
+    document["agents_api"] = {
+        "enabled": enabled,
+        "synths": plan["synths"] if enabled and AGENT_COUNTS_ACTIVE else 0,
+        "synths_per_user": (DEFAULT_SYNTHS_PER_USER if per_user is None else per_user) if enabled and AGENT_COUNTS_ACTIVE else 0,
+    }
 
 
 def storage_summary(document: Mapping[str, Any]) -> str:
@@ -558,13 +577,8 @@ def storage_summary(document: Mapping[str, Any]) -> str:
     if not storage["enabled"]:
         return "spaces=off; "
     plan, agents = storage["plan"], document["agents_api"]
-    state = "on" if agents["ai_assistants_per_user"] or agents["ai_employees"] else "none"
-    return (
-        f"spaces: users {plan['users']} x {plan['user_gib']} GiB, "
-        f"assistants {plan['ai_assistants_per_user']} per user x {plan['ai_assistant_gib']} GiB, "
-        f"employees {plan['ai_employees']} x {plan['ai_employee_gib']} GiB, "
-        f"company {plan['company_gib']} GiB; agents={state}; "
-    )
+    state = "on" if agents["synths"] else "none"
+    return f"spaces: users {plan['users']} x {plan['user_gib']} GiB, synths {plan['synths']} x {plan['synth_gib']} GiB, {agents['synths_per_user']} per person, company {plan['company_gib']} GiB; agents={state}; "
 
 
 def select_egress(environ: Mapping[str, str]) -> str:
@@ -1147,6 +1161,9 @@ def main(argv: list[str] | None = None) -> int:
     bundle_line, bundle_problems = bundle_report(document)
     for problem in bundle_problems:
         print(f"render_config: warning: tenant bundle: {problem}", file=sys.stderr)
+    removed = removed_keys_warning(os.environ)
+    if removed is not None:
+        print(f"render_config: warning: {removed}", file=sys.stderr)
     sign_in = select_sign_in(os.environ)
     sign_in_line = f"sign-in={sign_in}"
     if sign_in == "sign_on_only":

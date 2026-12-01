@@ -14,13 +14,13 @@ from app.gateway.agent_operator_actions import OperatorActions
 from app.gateway.agent_operator_contract import CommandRefused
 from app.gateway.agent_operator_pending import pending_count, pending_page
 from app.gateway.agent_operator_settlement import OperatorSettlement
-from deerflow.agent_instances.service import slot_kind
 from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentInstanceRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow, AgentWorkRow
 from deerflow.persistence.run.model import RunRow
 from deerflow.persistence.spaces.files import SpaceBackingRow, SpaceFileOperationRow
 from deerflow.persistence.spaces.lifecycle import SpaceAttachmentRow, SpaceMountRow, StorageHostReplacementRow
 from deerflow.persistence.spaces.model import SpaceRow
+from deerflow.spaces.backings import canonical_kind
 from deerflow.spaces.incarnations import verify_bound
 from deerflow.spaces.provision import KINDS, plan_capacities, storage_fit
 from deerflow.spaces.settlement import HOST_RESOLUTIONS, host_settlement_time
@@ -134,13 +134,15 @@ class OperatorCommands(OperatorActions, OperatorSettlement):
         free = Counter()
         output = []
         allowances = snapshot["allowances"]
-        bound_counts = Counter(getattr(self.files.catalog.volumes.get(row.slot_id), "kind", None) for row in bindings.values())
+        bound_counts = Counter(canonical_kind(getattr(self.files.catalog.volumes.get(row.slot_id), "kind", None)) for row in bindings.values())
         for slot in sorted(set(self.files.catalog.volumes) | set(bindings)):
             spec, binding = self.files.catalog.volumes.get(slot), bindings.get(slot)
             space = spaces.get(binding.space_id) if binding is not None else None
             agent = agents.get(space.id) if space is not None else None
             link = links.get(space.id) if space is not None else None
+            # `kind` is what the inventory records; a slot not yet relabelled serves as a synth slot.
             kind = getattr(spec, "kind", None)
+            served = canonical_kind(kind)
             holder = agent.id if agent else "company" if link and link.namespace == "hm.company-space" else space.custodian_id if space else None
             entry = dict(
                 slot_id=slot,
@@ -148,7 +150,7 @@ class OperatorCommands(OperatorActions, OperatorSettlement):
                 listed=spec is not None,
                 state="verified",
                 reason=None,
-                use=kind or (slot_kind(agent) if agent else "company" if holder == "company" else "user"),
+                use=served or ("synth" if agent else "company" if holder == "company" else "user"),
                 holder_id=holder,
                 space_id=space.id if space else None,
                 space_status=space.status if space else None,
@@ -168,8 +170,8 @@ class OperatorCommands(OperatorActions, OperatorSettlement):
             elif entry["state"] == "unverified" or not entry["empty"]:
                 entry["use"] = "unclaimed"
             else:
-                free[kind] += 1
-                entry["use"] = "surplus" if kind in allowances and bound_counts[kind] + free[kind] > allowances[kind].allowed_key else "free"
+                free[served] += 1
+                entry["use"] = "surplus" if served in allowances and bound_counts[served] + free[served] > allowances[served].allowed_key else "free"
             output.append(entry)
         return output, allowances
 
@@ -333,9 +335,7 @@ class OperatorCommands(OperatorActions, OperatorSettlement):
         storage = "unavailable" if reason else "incomplete" if failing or any(fit.missing.values()) else "ready"
         hold = await run_file_io(_hold)
         plan = self.config.storage_spaces.plan
-        execution, execution_reason = (
-            ("unavailable", "storage-unavailable") if storage == "unavailable" else ("none", "agents-none") if plan.ai_assistants_per_user == plan.ai_employees == 0 else ("held", "operator-hold") if hold else ("ready", None)
-        )
+        execution, execution_reason = ("unavailable", "storage-unavailable") if storage == "unavailable" else ("none", "agents-none") if plan.synths == 0 else ("held", "operator-hold") if hold else ("ready", None)
         instances = dict.fromkeys(("provisioning", "active", "suspended", "deleted", "ownerless", "private", "shared"), 0)
         for row in snapshot["instances"]:
             instances[row.status] += 1
@@ -360,10 +360,10 @@ class OperatorCommands(OperatorActions, OperatorSettlement):
             execution=execution,
             reason=execution_reason,
             reason_text=text,
-            spaces={kind: {**asdict(value), "unverified": sum(row["kind"] == kind and row["state"] == "unverified" for row in slots), "capacity_bytes": capacities[kind]} for kind, value in allowances.items()},
-            per_user=plan.ai_assistants_per_user,
-            unclaimed={kind: sum(row["kind"] == kind and row["use"] == "unclaimed" for row in slots) for kind in KINDS},
-            surplus={kind: sum(row["kind"] == kind and row["use"] == "surplus" for row in slots) for kind in KINDS},
+            spaces={kind: {**asdict(value), "unverified": sum(canonical_kind(row["kind"]) == kind and row["state"] == "unverified" for row in slots), "capacity_bytes": capacities[kind]} for kind, value in allowances.items()},
+            per_user=self.config.agents_api.synths_per_user,
+            unclaimed={kind: sum(canonical_kind(row["kind"]) == kind and row["use"] == "unclaimed" for row in slots) for kind in KINDS},
+            surplus={kind: sum(canonical_kind(row["kind"]) == kind and row["use"] == "surplus" for row in slots) for kind in KINDS},
             reserved_bytes=sum(spec.max_bytes for spec in self.files.catalog.volumes.values()),
             required_bytes=sum(fit.required[kind] * capacities[kind] for kind in KINDS),
             headroom_bytes=fit.headroom_bytes,

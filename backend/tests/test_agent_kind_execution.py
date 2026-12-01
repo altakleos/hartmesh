@@ -24,7 +24,7 @@ from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow
 def enabled_api(monkeypatch, request):
     from deerflow.config import agents_api_config
 
-    monkeypatch.setattr(agents_api_config, "_agents_api_config", agents_api_config.AgentsApiConfig(enabled=True, ai_assistants_per_user=10, ai_employees=10))
+    monkeypatch.setattr(agents_api_config, "_agents_api_config", agents_api_config.AgentsApiConfig(enabled=True, synths=10, synths_per_user=10))
     if "single_connection" in request.node.name:
         import _storage_spaces_test_support as support
 

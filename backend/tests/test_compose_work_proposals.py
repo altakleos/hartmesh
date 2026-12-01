@@ -18,7 +18,7 @@ def test_rendered_employee_storage_selects_the_packaged_form(render_config, cata
     (proposal,) = (plugin for plugin in template["plugins"] if plugin["name"] == "work-proposals")
     assert proposal["enabled"] is True and proposal["package"] == "hartmesh-work-proposals"
     proposal["enabled"] = enabled
-    rendered, _ = render_config.render(template, catalog, _base_environ(HARTMESH_AI_EMPLOYEES="3", HARTMESH_AI_EMPLOYEE_STORAGE_GIB="1", HARTMESH_COMPANY_STORAGE_GIB="1"))
+    rendered, _ = render_config.render(template, catalog, _base_environ(HARTMESH_SYNTHS="3", HARTMESH_SYNTH_STORAGE_GIB="1", HARTMESH_COMPANY_STORAGE_GIB="1"))
     assert rendered["agents_api"]["enabled"] is True
     assert rendered["plugins"] == template["plugins"]
     assert any(plugin["name"] == "legacy-report" for plugin in rendered["plugins"])

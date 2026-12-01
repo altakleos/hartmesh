@@ -415,3 +415,36 @@ async def test_backfill_commit_failure_retains_existing_binding_and_evidence(spa
     assert receipt.read_bytes() == b"pending evidence"
     descriptors = await asyncio.to_thread(acquire, {space.id: catalog.verified[volume.spec.slot_id]})
     await asyncio.to_thread(close, descriptors)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind,checked", [("synth", True), ("assistant", True), ("employee", True), ("user", False), ("company", False)])
+async def test_a_bound_agent_slot_keeps_its_owner_check_whichever_agent_kind_the_inventory_records(space_file_storage, monkeypatch, kind, checked):
+    """An existing binding verifies the same before and after storage preparation relabels its slot as a synth slot."""
+    from deerflow.spaces import incarnations
+
+    files, sf, _ = space_file_storage
+    space = await home(files)
+    volume = await bound(files, sf, space)
+    volume.spec.kind = kind
+    target = volume.data_path.stat()
+
+    class OtherOwner:
+        def __getattr__(self, name):
+            return getattr(os, name)
+
+        def fstat(self, fd):
+            observed = os.fstat(fd)
+            if (observed.st_dev, observed.st_ino) != (target.st_dev, target.st_ino):
+                return observed
+            fields = list(observed)
+            fields[4] = target.st_uid + 1
+            return os.stat_result(fields)
+
+    # The fixture process cannot chown a directory: only the UID read from the Home's data descriptor differs.
+    monkeypatch.setattr(incarnations, "os", OtherOwner())
+    if checked:
+        with pytest.raises(incarnations.BackingUnavailable, match="unqualified owner"):
+            volume.filesystem()
+    else:
+        volume.filesystem().close()

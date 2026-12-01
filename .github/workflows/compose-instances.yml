@@ -34,10 +34,6 @@ on:
         description: Qualify the managed workspace browser and a lost upload using both source-built or both signed images
         type: boolean
         default: false
-      verify_home_rollback:
-        description: Rehearse in-place Home rollback against the two supported older builds
-        type: boolean
-        default: false
 
 concurrency:
   group: compose-instances-${{ github.event.pull_request.number || github.ref }}${{ inputs.verify_file_browser && '-file-browser' || '' }}${{ inputs.verify_shared_snapshots && '-shared-snapshots' || '' }}${{ inputs.verify_agent_jobs && '-agent-jobs' || '' }}${{ inputs.verify_configuration_proposals && '-proposals' || '' }}
@@ -53,7 +49,7 @@ jobs:
     name: Storage and agents in the Compose bundle (Linux Docker)
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-26.04
-    timeout-minutes: ${{ (inputs.verify_configuration_proposals || inputs.verify_agent_jobs || inputs.verify_file_browser || inputs.verify_shared_snapshots || inputs.verify_home_rollback || (github.event_name == 'workflow_dispatch' && inputs.connections != 'skip')) && 110 || 60 }}
+    timeout-minutes: ${{ (inputs.verify_configuration_proposals || inputs.verify_agent_jobs || inputs.verify_file_browser || inputs.verify_shared_snapshots || (github.event_name == 'workflow_dispatch' && inputs.connections != 'skip')) && 110 || 60 }}
     env:
       C: docker compose --project-directory /opt/hartmesh --env-file /srv/hartmesh/.env
       EVIDENCE: ${{ github.workspace }}/bundle-evidence
@@ -63,7 +59,7 @@ jobs:
       - name: Check employee proposal mode
         if: inputs.verify_configuration_proposals
         env:
-          OTHER_MODE: ${{ inputs.connections != 'skip' || inputs.verify_home_rollback || inputs.verify_file_browser || inputs.verify_shared_snapshots || inputs.verify_agent_jobs }}
+          OTHER_MODE: ${{ inputs.connections != 'skip' || inputs.verify_file_browser || inputs.verify_shared_snapshots || inputs.verify_agent_jobs }}
           BACKEND: ${{ inputs.backend_image }}
           FRONTEND: ${{ inputs.frontend_image }}
         run: |
@@ -73,7 +69,7 @@ jobs:
       - name: Check employee job mode
         if: inputs.verify_agent_jobs
         env:
-          OTHER_MODE: ${{ inputs.connections != 'skip' || inputs.verify_home_rollback || inputs.verify_file_browser || inputs.verify_shared_snapshots }}
+          OTHER_MODE: ${{ inputs.connections != 'skip' || inputs.verify_file_browser || inputs.verify_shared_snapshots }}
           BACKEND: ${{ inputs.backend_image }}
           FRONTEND: ${{ inputs.frontend_image }}
         run: |
@@ -84,23 +80,21 @@ jobs:
         if: github.event_name == 'workflow_dispatch' && inputs.verify_file_browser
         env:
           CONNECTIONS: ${{ inputs.connections }}
-          HOME_ROLLBACK: ${{ inputs.verify_home_rollback }}
           BACKEND: ${{ inputs.backend_image }}
           FRONTEND: ${{ inputs.frontend_image }}
         run: |
-          test "$CONNECTIONS" = skip && test "$HOME_ROLLBACK" = false
+          test "$CONNECTIONS" = skip
           test -n "$BACKEND" || test -z "$FRONTEND"
 
       - name: Check snapshot qualification mode
         if: github.event_name == 'workflow_dispatch' && inputs.verify_shared_snapshots
         env:
           CONNECTIONS: ${{ inputs.connections }}
-          HOME_ROLLBACK: ${{ inputs.verify_home_rollback }}
           FILE_BROWSER: ${{ inputs.verify_file_browser }}
           FRONTEND: ${{ inputs.frontend_image }}
           BACKEND: ${{ inputs.backend_image }}
         run: |
-          test "$CONNECTIONS" = skip && test "$HOME_ROLLBACK" = false && test "$FILE_BROWSER" = false && test -z "$FRONTEND"
+          test "$CONNECTIONS" = skip && test "$FILE_BROWSER" = false && test -z "$FRONTEND"
           if [ -z "$BACKEND" ]; then
             echo "SNAPSHOT_BACKEND_REVISION=$GITHUB_SHA" >> "$GITHUB_ENV"
             echo "SNAPSHOT_QUALIFICATION_MODE=source" >> "$GITHUB_ENV"
@@ -168,7 +162,7 @@ jobs:
         run: docker build --build-arg UV_EXTRAS=postgres --tag localhost:80/hartmesh-backend:ci --file backend/Dockerfile --label "org.opencontainers.image.revision=$GITHUB_SHA" --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" .
 
       - name: Start the registry for locally built images
-        if: inputs.backend_image == '' || inputs.verify_home_rollback
+        if: inputs.backend_image == ''
         run: |
           docker run -d --name ci-registry -p 127.0.0.1:80:5000 registry:2
           for attempt in $(seq 1 20); do curl -fsS http://127.0.0.1/v2/ && break; sleep 0.5; done
@@ -216,9 +210,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           BACKEND: ${{ inputs.backend_image }}
           FRONTEND: ${{ inputs.frontend_image }}
-          HOME_ROLLBACK: ${{ inputs.verify_home_rollback }}
         run: |
-          test "$HOME_ROLLBACK" != true
           version=$(python3 -c 'import json; print(json.load(open("frontend-hm/package.json"))["version"])')
           for component in backend frontend; do
             case "$component" in backend) image="$BACKEND" ;; frontend) image="$FRONTEND" ;; esac
@@ -276,7 +268,7 @@ jobs:
           test "$(grep -c -F "$BACKEND_REF" /opt/hartmesh/compose.yaml)" = 3
 
       - name: Build the candidate product UI and install its browser rehearsal
-        if: github.event_name == 'workflow_dispatch' && (inputs.verify_home_rollback || ((inputs.verify_file_browser || inputs.verify_agent_jobs || inputs.verify_configuration_proposals) && inputs.backend_image == ''))
+        if: github.event_name == 'workflow_dispatch' && (inputs.verify_file_browser || inputs.verify_agent_jobs || inputs.verify_configuration_proposals) && inputs.backend_image == ''
         run: |
           docker build --target prod --tag localhost:80/hartmesh-frontend:ci --file frontend-hm/Dockerfile --label "org.opencontainers.image.revision=$GITHUB_SHA" --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" .
           docker push localhost:80/hartmesh-frontend:ci
@@ -322,10 +314,9 @@ jobs:
           ACCEPTANCE_API_KEY=synthetic-local-only
           HARTMESH_USERS=3
           HARTMESH_USER_STORAGE_GIB=1
-          HARTMESH_AI_ASSISTANTS_PER_USER=1
-          HARTMESH_AI_ASSISTANT_STORAGE_GIB=1
-          HARTMESH_AI_EMPLOYEES=2
-          HARTMESH_AI_EMPLOYEE_STORAGE_GIB=1
+          HARTMESH_SYNTHS=5
+          HARTMESH_SYNTHS_PER_USER=1
+          HARTMESH_SYNTH_STORAGE_GIB=1
           HARTMESH_COMPANY_STORAGE_GIB=1
           ENV
           sudo chmod 0644 /srv/hartmesh/.env /srv/hartmesh/operator/models.yaml
@@ -365,7 +356,7 @@ jobs:
         run: |
           $C pull --quiet
           $C run --rm -T storage-init status | tee "$EVIDENCE/status-before.json"
-          tail -n 1 "$EVIDENCE/status-before.json" | jq -e '.command == "status" and .returncode == 0 and .inventory == false and (.spaces | length) == 0 and .fits == true and .data_disk.propagation == "shared" and .required_bytes == 9663676416 and .plan.user.count == 3 and .plan.assistant.count == 3 and .plan.employee.count == 2 and .plan.company.count == 1'
+          tail -n 1 "$EVIDENCE/status-before.json" | jq -e '.command == "status" and .returncode == 0 and .inventory == false and (.spaces | length) == 0 and .fits == true and .data_disk.propagation == "shared" and .required_bytes == 9663676416 and .plan.user.count == 3 and .plan.synth.count == 5 and .plan.company.count == 1'
 
       - name: 11 Start the bundle, whose first start prepares every Space
         run: |
@@ -376,8 +367,8 @@ jobs:
           $C logs --no-log-prefix storage-init > "$EVIDENCE/storage-init.log" 2>&1
           test "$(grep -c '^storage-init: prepared ' "$EVIDENCE/storage-init.log")" = 9
           # Two streams interleave in the container log, so the result is not always the last line.
-          grep '^{' "$EVIDENCE/storage-init.log" | tail -n 1 | jq -e '.command == "prepare" and .returncode == 0 and .verdict == "complete" and .fits == true and .prepared == {"user": 3, "assistant": 3, "employee": 2, "company": 1} and .prepared_now == .prepared and (.missing | add) == 0 and (.spaces | length) == 9 and .fstab.entries == 9 and (.problems | length) == 0'
-          sudo jq -e '.schema_version == 2 and ([.volumes[].kind] | sort) == ["assistant", "assistant", "assistant", "company", "employee", "employee", "user", "user", "user"] and all(.volumes[]; .max_bytes == 1073741824 and .max_inodes == 131072)' /srv/hartmesh/spaces/inventory.v2.json
+          grep '^{' "$EVIDENCE/storage-init.log" | tail -n 1 | jq -e '.command == "prepare" and .returncode == 0 and .verdict == "complete" and .fits == true and .prepared == {"user": 3, "synth": 5, "company": 1} and .prepared_now == .prepared and (.missing | add) == 0 and (.spaces | length) == 9 and .fstab.entries == 9 and (.problems | length) == 0'
+          sudo jq -e '.schema_version == 2 and ([.volumes[].kind] | sort) == ["company", "synth", "synth", "synth", "synth", "synth", "user", "user", "user"] and all(.volumes[]; .max_bytes == 1073741824 and .max_inodes == 131072)' /srv/hartmesh/spaces/inventory.v2.json
           test "$(sudo stat -c '%U:%g %a' /srv/hartmesh/spaces)" = "root:1000 750"
           test "$(sudo stat -c '%u:%g %a' /srv/hartmesh/spaces/inventory.v2.json)" = "1000:1000 440"
           test "$(findmnt -rn -o TARGET | grep -c '^/srv/hartmesh/spaces/.*\.volume$')" = 9
@@ -394,7 +385,7 @@ jobs:
       - name: 12 Run prepare by hand, which finds nothing to do
         run: |
           $C run --rm -T storage-init prepare | tee "$EVIDENCE/prepare-again.json"
-          tail -n 1 "$EVIDENCE/prepare-again.json" | jq -e '.command == "prepare" and .returncode == 0 and .verdict == "nothing-to-do" and (.prepared_now | add) == 0 and .prepared == {"user": 3, "assistant": 3, "employee": 2, "company": 1} and .fstab.changed == false and (.problems | length) == 0'
+          tail -n 1 "$EVIDENCE/prepare-again.json" | jq -e '.command == "prepare" and .returncode == 0 and .verdict == "nothing-to-do" and (.prepared_now | add) == 0 and .prepared == {"user": 3, "synth": 5, "company": 1} and .fstab.changed == false and (.problems | length) == 0'
 
       - name: 13 Run the acceptance tests
         if: github.event_name != 'workflow_dispatch' || (inputs.connections == 'skip' && !inputs.verify_file_browser && !inputs.verify_shared_snapshots && !inputs.verify_agent_jobs && !inputs.verify_configuration_proposals)
@@ -451,22 +442,6 @@ jobs:
           assert not tree.findall(".//failure") and not tree.findall(".//error")
           PY
 
-      - name: Install the earlier conversation reader for in-place qualification
-        if: github.event_name == 'workflow_dispatch' && inputs.verify_shared_snapshots
-        run: |
-          tag='v2.2.0+hartmesh.71'
-          commit=86958361cd790e47d239d2f964fc25e9a76d93bc
-          git fetch --no-tags --depth=1 origin "refs/tags/$tag"
-          test "$(git rev-parse 'FETCH_HEAD^{commit}')" = "$commit"
-          directory=/opt/hartmesh-conversation-reader
-          sudo install -d -m 0755 "$directory"
-          git archive "$commit:deploy/compose" | sudo tar -x -C "$directory"
-          sudo find "$directory" -type d -exec chmod 0755 {} +
-          sudo find "$directory" -type f -exec chmod 0644 {} +
-          image=$(grep -Ex 'ghcr\.io/altakleos/hartmesh-backend@sha256:[0-9a-f]{64}' "$directory/images.txt")
-          docker pull "$image"
-          echo "SNAPSHOT_FLOOR_DIR=$directory" >> "$GITHUB_ENV"
-
       - name: Recover each interrupted snapshot publication
         if: github.event_name == 'workflow_dispatch' && inputs.verify_shared_snapshots
         env:
@@ -482,7 +457,7 @@ jobs:
         run: |
           PYTHONPATH="$PWD" PYTHON_DOTENV_DISABLED=1 .venv/bin/python -m pytest tests/test_compose_snapshot_publications.py tests/test_compose_employee_sharing.py -p no:randomly -q --tb=short --maxfail=1 --junitxml="$EVIDENCE/snapshot-publications.xml"
           jq -e --arg image "$BACKEND_REF" --arg mode "$SNAPSHOT_QUALIFICATION_MODE" --arg rev "$SNAPSHOT_BACKEND_REVISION" '.backend.ref == $image and .mode == $mode and .revision == $rev and .pending_after == 0 and .retried_without_duplicates and .continuation.file_count == 1 and .continuation.seed_count == .visible_messages and .continuation.artifact_sha256 == .operations[0].sha256 and (.operations | length) == 3 and all(.operations[]; .settled == "complete|host-reconciled" and .publication_order == "fact-before-name")' "$EVIDENCE/snapshot-publications.json"
-          jq -e --arg image "$BACKEND_REF" --arg mode "$SNAPSHOT_QUALIFICATION_MODE" '.complete and .backend.ref == $image and .first_turn.via == (if $mode == "signed" then "browser" else "api" end) and .first_turn.file_path == "/mnt/user-data/uploads/acceptance (2).txt" and .floor.ref != $image and .message_count >= 2 and .source != .destination and .floor_resolution == "complete|host-reconciled" and .copied_bytes_survived_removal' "$EVIDENCE/agent-sharing.json"
+          jq -e --arg image "$BACKEND_REF" --arg mode "$SNAPSHOT_QUALIFICATION_MODE" '.complete and .backend.ref == $image and .first_turn.via == (if $mode == "signed" then "browser" else "api" end) and .first_turn.file_path == "/mnt/user-data/uploads/acceptance (2).txt" and .message_count >= 2 and .source != .destination and .resolution == "complete|host-reconciled" and .copied_bytes_survived_removal' "$EVIDENCE/agent-sharing.json"
 
       - name: Qualify interrupted Shared operations
         if: github.event_name != 'workflow_dispatch' || (inputs.connections == 'skip' && !inputs.verify_file_browser && !inputs.verify_shared_snapshots && !inputs.verify_agent_jobs && !inputs.verify_configuration_proposals)
@@ -527,50 +502,6 @@ jobs:
           done
           jq -e '.active_chat.status == "success" and (.active_chat.run_id | length) > 0 and .active_chat.run_id != .run_id and .closure_reason == "outcome-uncertain"' "$EVIDENCE/workspace-settlement-chat.json"
 
-      - name: Qualify in-place Home rollback on both older builds
-        if: github.event_name == 'workflow_dispatch' && inputs.verify_home_rollback
-        env:
-          HARTMESH_REQUIRE_BUNDLE_INSTANCES: '1'
-          HARTMESH_VERIFY_HOME_ROLLBACK: '1'
-          HARTMESH_BUNDLE_URL: http://localhost:2026
-          HARTMESH_BUNDLE_PROJECT_DIR: /opt/hartmesh
-          HARTMESH_BUNDLE_ENV_FILE: /srv/hartmesh/.env
-          HARTMESH_BUNDLE_ADMIN_EMAIL: admin@example.com
-          HARTMESH_BUNDLE_ADMIN_PASSWORD: 'Acceptance-Admin-2026!'
-          HARTMESH_BUNDLE_RUNTIME: hartmesh-ci
-        run: |
-          test -s "$EVIDENCE/attachment-browser-interrupted.png"
-          test -s "$EVIDENCE/attachment-browser-recovered.png"
-          jq -e --arg image "$HARTMESH_BROWSER_FRONTEND" '.frontend == $image and (.requests | length) >= 2 and .interrupted != .recovered' "$EVIDENCE/attachment-browser.json"
-          for version in 61 60; do
-            tag="v2.2.0+hartmesh.$version"
-            git fetch --no-tags origin "refs/tags/$tag:refs/tags/$tag"
-            case "$version" in
-              61) commit=40aa905acbb4e7d890b0a4840a9915de0a710ea9 ;;
-              60) commit=b2548de9ae0ee664c526fcbad294aec5f1ad75f9 ;;
-            esac
-            test "$(git rev-parse "$tag^{commit}")" = "$commit"
-            directory="/opt/hartmesh-rollback-$version"
-            sudo install -d -m 0755 "$directory"
-            git archive "$commit:deploy/compose" | sudo tar -x -C "$directory"
-            sudo find "$directory" -type d -exec chmod 0755 {} +
-            sudo find "$directory" -type f -exec chmod 0644 {} +
-            while IFS= read -r image; do docker pull "$image"; done < "$directory/images.txt"
-            echo "$tag $commit" >> "$EVIDENCE/rollback-builds.txt"
-          done
-          cd backend
-          PYTHONPATH="$PWD" PYTHON_DOTENV_DISABLED=1 .venv/bin/python -m pytest tests/test_compose_home_rollback.py \
-            -q --tb=short --maxfail=1 -p no:randomly --junitxml="$EVIDENCE/rollback.xml"
-          python - "$EVIDENCE/rollback.xml" <<'PY'
-          import sys
-          import xml.etree.ElementTree as ET
-          tree = ET.parse(sys.argv[1])
-          assert [case.get("name") for case in tree.findall(".//testcase")] == [
-              "test_reuse_checked_home_data_on_older_build[61]", "test_reuse_checked_home_data_on_older_build[60]"
-          ]
-          assert not any(tree.findall(".//" + outcome) for outcome in ["skipped", "failure", "error"])
-          PY
-
       - name: Observe manager acceptance during the last model call
         if: github.event_name != 'workflow_dispatch' || (inputs.connections == 'skip' && !inputs.verify_file_browser && !inputs.verify_shared_snapshots && !inputs.verify_agent_jobs && !inputs.verify_configuration_proposals)
         working-directory: backend
@@ -587,34 +518,6 @@ jobs:
             -q --tb=short --maxfail=1 --junitxml="$EVIDENCE/manager-recovery.xml"
           for workload in idle chat assignment; do
             jq -e --arg image "$BACKEND_REF" --arg workload "$workload" '.backend == $image and .workload == $workload and .attachment == "fenced" and .fresh_run != null' "$EVIDENCE/manager-recovery-$workload.json"
-          done
-
-      - name: Install connection rollback bundles
-        if: github.event_name == 'workflow_dispatch' && inputs.connections != 'skip'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          for version in 66 61 60; do
-            tag="v2.2.0+hartmesh.$version"
-            case "$version" in
-              66) commit=d9d1a21a4451b13d0919c665b51b7635aba9fc91 ;;
-              61) commit=40aa905acbb4e7d890b0a4840a9915de0a710ea9 ;;
-              60) commit=b2548de9ae0ee664c526fcbad294aec5f1ad75f9 ;;
-            esac
-            git fetch --no-tags origin "refs/tags/$tag:refs/tags/$tag"
-            test "$(git rev-parse "$tag^{commit}")" = "$commit"
-            directory="/opt/hartmesh-rollback-$version"
-            sudo install -d -m 0755 "$directory"
-            git archive "$commit:deploy/compose" | sudo tar -x -C "$directory"
-            backend=$(grep -E '^ghcr\.io/altakleos/hartmesh-backend@sha256:[0-9a-f]{64}$' "$directory/images.txt")
-            for component in backend frontend; do
-              image=$(grep -E "^ghcr\.io/altakleos/hartmesh-${component}@sha256:[0-9a-f]{64}$" "$directory/images.txt")
-              python3 scripts/release_artifacts.py verify-candidate --repository "$GITHUB_REPOSITORY" \
-                --component "$component" --version "${tag#v}" --image "$image" --revision "$commit"
-              docker pull "$image"
-            done
-            bash docker/acceptance/connections/tls.sh "$backend" "$directory"
-            echo "$tag $commit $backend" >> "$EVIDENCE/connection-rollback-builds.txt"
           done
 
       - name: Qualify employee configuration proposals in the installed browser
@@ -666,7 +569,7 @@ jobs:
         run: |
           PYTHONPATH="$PWD" PYTHON_DOTENV_DISABLED=1 .venv/bin/python -m pytest tests/test_compose_agent_connections.py \
             -q --tb=short --maxfail=1 -p no:randomly --junitxml="$EVIDENCE/connections.xml"
-          jq -e '.complete == true and (.rollback | keys) == ["60","61","66"]' "$EVIDENCE/connections.json"
+          jq -e '.complete == true' "$EVIDENCE/connections.json"
 
       - name: Qualify the workspace browser on the installed managed bundle
         if: github.event_name == 'workflow_dispatch' && inputs.verify_file_browser

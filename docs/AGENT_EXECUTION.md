@@ -83,8 +83,9 @@ execution readiness. AI assistant creation can refuse `ai-assistant-limit` with
 `{per_user, mine, allowed, in_use}` or `ai-assistant-none-free`. AI employee
 creation can refuse `ai-employee-limit` with `{allowed, in_use}`; a caller without
 current company provisioning authority gets 403. The instance list also returns
-`ai_assistants` personal counts. `custody` in the creation request selects only the
-kind of slot: `personal` takes an assistant slot and `company` an employee slot. Unfinished and inactive instances
+`ai_assistants` personal counts. Every instance takes a `synth` slot, whatever the
+`custody` its creation request records, and all share one company allowance
+(`HARTMESH_SYNTHS`); the personal limit is `HARTMESH_SYNTHS_PER_USER`. Unfinished and inactive instances
 count toward allowances; exact creation retries preserve admitted identities.
 
 

@@ -13,7 +13,7 @@ from deerflow.config.storage_spaces_config import StoragePlan, StorageSpacesConf
 def test_offline_add_user_enforces_prepared_seats_without_runtime(deployment, capsys, monkeypatch, tmp_path, available):
     from app.gateway import storage_spaces as ss
 
-    plan = StoragePlan(users=1, user_gib=1, ai_assistants_per_user=0, ai_assistant_gib=1, ai_employees=0, ai_employee_gib=1, company_gib=1)
+    plan = StoragePlan(users=1, user_gib=1, synths=0, synth_gib=1, company_gib=1)
     config = _local(open_=False).model_copy(update={"storage_spaces": StorageSpacesConfig(enabled=True, inventory_path=str(tmp_path / "inventory.json"), plan=plan)})
     deployment(config)
 

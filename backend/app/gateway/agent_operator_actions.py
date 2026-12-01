@@ -14,7 +14,6 @@ from sqlalchemy.orm import load_only
 from app.gateway.agent_operator_contract import CommandFailed, CommandRefused
 from deerflow.agent_instances.contract import AgentConflict, Refusal
 from deerflow.agent_instances.host_operations import require_orphaned
-from deerflow.agent_instances.service import slot_kind
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkRow
 from deerflow.persistence.run.model import RunRow
@@ -279,7 +278,7 @@ class OperatorActions:
         slot = original.slot_id if original else None
         owner = await self.repository.get_user_by_id(instance.owner_id) if instance.owner_id else None
         owner_document = {"id": instance.owner_id, "email": owner.email if owner else None} if instance.owner_id else None
-        kind = slot_kind(instance)
+        kind = "synth"
 
         async def admission(session):
             current = await session.scalar(select(AgentInstanceRow).where(AgentInstanceRow.id == instance_id).with_for_update().execution_options(populate_existing=True))
@@ -310,7 +309,7 @@ class OperatorActions:
                     kind=kind,
                     verdict="workspace_closed",
                     owner=owner_document,
-                    space={"space_id": instance.home_id, "slot_id": slot, "release": None, "use": kind if slot else None},
+                    space={"space_id": instance.home_id, "slot_id": slot, "release": None, "use": "synth" if slot else None},
                     workspace_closed=workspace_closed,
                     **closure,
                 )
@@ -413,7 +412,7 @@ class OperatorActions:
                 returncode=code,
                 instance_id=instance_id,
                 verdict="exported",
-                space={"space_id": instance.home_id, "slot_id": binding.slot_id, "kind": slot_kind(instance)},
+                space={"space_id": instance.home_id, "slot_id": binding.slot_id, "kind": "synth"},
                 workspace_closed=bool(closure["attachments"]),
                 **archive,
                 **closure,

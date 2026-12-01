@@ -74,8 +74,9 @@ new intents serialize allocation → kind → personal count locks on PostgreSQL
 or the SQLite writer. Bundle allowance lookup and human validation borrow the
 owning session. Per-user limits also apply to administrators; unfinished,
 suspended rows count. Exact retries bypass counts, never current
-authority. Homes use assistant/employee slots by the `custody` the creation
-request records, which names only the slot's kind; refresh authority before
+authority. Homes use `synth` slots whatever the `custody` the creation request
+records (the limits come from `config.agents_api.synths` and `synths_per_user`,
+read with `company_synth_limit()` and `per_person_synth_limit()`); refresh authority before
 binding effects and active publication. Generic `space_owner` is metadata only;
 the caller must admit current Space ADMIN before an ownership refusal.
 Only `CompanyProvisioningDenied` maps company copying to 403; hidden or revoked

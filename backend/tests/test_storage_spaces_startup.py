@@ -50,6 +50,10 @@ async def test_unfinished_expiry_keeps_younger_intent_and_releases_the_old_home_
         (await session.get(AgentInstanceRow, old.id)).created_at = datetime.now(UTC) - timedelta(hours=25)
         if with_home:
             slot = (await session.execute(select(SpaceBackingRow.slot_id).where(SpaceBackingRow.space_id == old.home_id))).scalar_one()
+    if with_home:
+        # The slot is bound under the kind the inventory records for it before the pass, so its absence afterwards is a release.
+        recorded = catalog.volumes[slot].kind
+        assert recorded == "synth" and slot in agents.files.bound_slots[recorded]
     await ss._maintenance_step(app, timeout=30)
     async with sf() as session:
         row = await session.get(AgentInstanceRow, old.id)
@@ -60,10 +64,9 @@ async def test_unfinished_expiry_keeps_younger_intent_and_releases_the_old_home_
         assert (await session.get(AgentInstanceRow, young.id)).status == "provisioning"
         if with_home:
             assert (await session.execute(select(SpaceBackingRow).where(SpaceBackingRow.space_id == old.home_id))).scalar_one_or_none() is None
-    kind = "assistant" if custody == "personal" else "employee"
     assert f"agents: unfinished synth {old.id} removed after 24 hours" in caplog.text
     if with_home:
-        assert slot not in agents.files.bound_slots[kind] and slot not in agents.files.unclaimed_slots[kind]
+        assert slot not in agents.files.bound_slots[recorded] and slot not in agents.files.unclaimed_slots[recorded]
         replacement = await pending_creation(agents, with_home=True, custody=custody)
         async with sf() as session:
             assert (await session.execute(select(SpaceBackingRow.slot_id).where(SpaceBackingRow.space_id == replacement.home_id))).scalar_one() == slot
@@ -140,15 +143,13 @@ async def startup(instances, monkeypatch, tmp_path):
         await connection.run_sync(StorageFeatureLinkRow.__table__.create)
     async with sf() as session, session.begin():
         session.add_all([UserRow(id="alice", email="alice@example.invalid", system_role="admin"), UserRow(id="bob", email="bob@example.invalid")])
-    config = StorageSpacesConfig(
-        enabled=True, inventory_path=str(tmp_path / "inventory.v2.json"), user_spaces=False, plan=StoragePlan(users=1, user_gib=1, ai_assistants_per_user=1, ai_assistant_gib=1, ai_employees=1, ai_employee_gib=1, company_gib=1)
-    )
+    config = StorageSpacesConfig(enabled=True, inventory_path=str(tmp_path / "inventory.v2.json"), user_spaces=False, plan=StoragePlan(users=1, user_gib=1, synths=2, synth_gib=1, company_gib=1))
     catalog.data_disk = tmp_path
-    for spec, kind in zip(catalog.volumes.values(), KINDS, strict=True):
+    for spec, kind in zip(catalog.volumes.values(), ("company", "user", "synth", "synth"), strict=True):
         spec.kind = kind
     monkeypatch.setattr(ss.PreparedVolumeCatalog, "from_manifest", lambda path: catalog)
     monkeypatch.setattr(ss, "human_lookup", lambda _repository: files.registry._resolver._human)
-    monkeypatch.setattr(ss, "get_agents_api_config", lambda: AgentsApiConfig(enabled=True, ai_assistants_per_user=1, ai_employees=1))
+    monkeypatch.setattr(ss, "get_agents_api_config", lambda: AgentsApiConfig(enabled=True, synths=2, synths_per_user=1))
 
     def fit(pool, plan, inventory):
         required = plan_counts(plan)
@@ -230,6 +231,91 @@ async def test_incomplete_and_empty_nonfitting_plans_have_distinct_states(startu
 
 
 @pytest.mark.asyncio
+async def test_the_start_names_the_synth_key_when_more_synths_are_in_use_than_it_allows(startup, caplog):
+    from test_agent_instances import create
+
+    ss, app, config, sf, catalog, _, agents = startup
+    for spec in catalog.volumes.values():
+        spec.kind = None
+    await create(agents, custody="company")
+    await create(agents, custody="personal")
+    for spec, kind in zip(catalog.volumes.values(), ("company", "user", "synth", "synth"), strict=True):
+        spec.kind = kind
+    config.plan = config.plan.model_copy(update={"synths": 1})
+    caplog.set_level(logging.INFO, logger=ss.__name__)
+    await ss.initialize_storage_spaces(app, config, session_factory=sf)
+    messages = [record.getMessage() for record in caplog.records]
+    assert "storage: HARTMESH_SYNTHS=1 is below the 2 synths in use; no synth can be added until the key is raised or 2 are deleted" in messages
+    assert not any("HARTMESH_AI" in message or "AI assistant" in message or "AI employee" in message for message in messages)
+    # "Of" is the key's value, not the allowance, which never falls below the synths in use.
+    assert any(message.startswith("storage: ready (") and "synths 2 of 1," in message for message in messages)
+
+
+@pytest.mark.asyncio
+async def test_the_start_names_the_free_synth_spaces_beyond_the_key_and_the_synths_in_use(startup, caplog):
+    ss, app, config, sf, catalog, _, _ = startup
+    config.plan = config.plan.model_copy(update={"synths": 1})
+    caplog.set_level(logging.INFO, logger=ss.__name__)
+    await ss.initialize_storage_spaces(app, config, session_factory=sf)
+    messages = [record.getMessage() for record in caplog.records]
+    assert "storage: 1 free synth space beyond the larger of HARTMESH_SYNTHS=1 and the 0 synths in use is kept; remove one with forget <slot> when it is free" in messages
+    assert not any(message.startswith("storage: ") and "below the" in message for message in messages)
+
+
+@pytest.mark.asyncio
+async def test_the_start_with_the_key_at_zero_offers_no_deletion_and_shows_the_key_as_allowed(startup, caplog):
+    """With synths off no deletion makes room, so the line says only that the key must be raised."""
+    from test_agent_instances import create
+
+    ss, app, config, sf, catalog, _, agents = startup
+    for spec in catalog.volumes.values():
+        spec.kind = None
+    await create(agents, custody="company")
+    await create(agents, custody="personal")
+    for spec, kind in zip(catalog.volumes.values(), ("company", "user", "synth", "synth"), strict=True):
+        spec.kind = kind
+    config.plan = config.plan.model_copy(update={"synths": 0})
+    caplog.set_level(logging.INFO, logger=ss.__name__)
+    await ss.initialize_storage_spaces(app, config, session_factory=sf)
+    messages = [record.getMessage() for record in caplog.records]
+    assert "storage: HARTMESH_SYNTHS=0 is below the 2 synths in use; no synth can be added until the key is raised" in messages
+    assert not any("are deleted" in message for message in messages)
+    assert any(message.startswith("storage: ready (") and "synths 2 of 0," in message for message in messages)
+
+
+@pytest.mark.asyncio
+async def test_the_slot_of_a_deleted_synth_that_is_still_bound_is_not_a_free_space(startup, caplog):
+    from test_agent_instances import create
+
+    from deerflow.persistence.agent_instances.model import AgentInstanceRow
+
+    ss, app, config, sf, catalog, _, agents = startup
+    gone = await create(agents)
+    async with sf() as session, session.begin():
+        (await session.get(AgentInstanceRow, gone.id)).status = "deleted"
+    config.plan = config.plan.model_copy(update={"synths": 0})
+    caplog.set_level(logging.INFO, logger=ss.__name__)
+    await ss.initialize_storage_spaces(app, config, session_factory=sf)
+    messages = [record.getMessage() for record in caplog.records]
+    # Two synth slots are prepared and the key and the synths in use are both 0, but one slot is still held until it is released.
+    assert "storage: 1 free synth space beyond the larger of HARTMESH_SYNTHS=0 and the 0 synths in use is kept; remove one with forget <slot> when it is free" in messages
+    assert not any("2 free synth spaces" in message for message in messages)
+
+
+@pytest.mark.asyncio
+async def test_the_start_says_synths_are_off_when_the_key_is_zero(startup, monkeypatch, caplog):
+    from deerflow.config.agents_api_config import AgentsApiConfig
+
+    ss, app, config, sf, _, _, _ = startup
+    monkeypatch.setattr(ss, "get_agents_api_config", lambda: AgentsApiConfig(enabled=True, synths=0))
+    caplog.set_level(logging.INFO, logger=ss.__name__)
+    await ss.initialize_storage_spaces(app, config, session_factory=sf)
+    messages = [record.getMessage() for record in caplog.records]
+    assert "agents: none (HARTMESH_SYNTHS=0)" in messages
+    assert "agents: ready" not in " ".join(messages)
+
+
+@pytest.mark.asyncio
 async def test_admission_failure_recovers_without_a_second_pending_adapter(startup, monkeypatch):
     from deerflow.spaces.docker import StorageAdapterUnsupported
 
@@ -306,8 +392,11 @@ async def test_execution_precedence_and_structured_refusal(startup, monkeypatch)
 
     ss, app, config, sf, _, _, _ = startup
     await ss.initialize_storage_spaces(app, config, session_factory=sf)
-    monkeypatch.setattr(ss, "get_agents_api_config", lambda: AgentsApiConfig(enabled=True, ai_assistants_per_user=0, ai_employees=0))
+    monkeypatch.setattr(ss, "get_agents_api_config", lambda: AgentsApiConfig(enabled=True, synths=0, synths_per_user=0))
     assert (await ss.execution_state(app)).reason == "agents-none"
+    # Only the number of synths turns them off: no room for a person's own is another matter.
+    monkeypatch.setattr(ss, "get_agents_api_config", lambda: AgentsApiConfig(enabled=True, synths=2, synths_per_user=0))
+    assert (await ss.execution_state(app)).reason is None
     app.state.agent_execution.storage_reason = "admission-failed"
     assert (await ss.execution_state(app)).reason == "storage-unavailable"
     with pytest.raises(ExecutionUnavailable) as refusal:
@@ -330,7 +419,7 @@ async def test_execution_checks_only_the_requested_home_and_ignores_a_freed_bind
         spec.kind = None
     first, second = await create(agents), await create(agents)
     for spec in catalog.volumes.values():
-        spec.kind = "assistant"
+        spec.kind = "synth"
     await _without_background_passes(ss, app, config, sf)
     async with sf() as session:
         bad_slot = await session.scalar(select(SpaceBackingRow.slot_id).where(SpaceBackingRow.space_id == first.home_id))
@@ -363,13 +452,54 @@ async def test_allowance_counts_every_non_deleted_agent_status(startup, status):
         spec.kind = None
     agent = await create(agents, custody="company")
     for spec in catalog.volumes.values():
-        spec.kind = "employee"
+        spec.kind = "synth"
     async with sf() as session, session.begin():
         (await session.get(AgentInstanceRow, agent.id)).status = status
     await ss.initialize_storage_spaces(app, config, session_factory=sf)
-    count = await ss.allowance(app, "employee")
+    count = await ss.allowance(app, "synth")
     assert count.prepared == 4 and count.in_use == (0 if status == "deleted" else 1)
-    assert count.allowed == 1 and count.free == count.allowed - count.in_use
+    assert count.allowed == count.allowed_key == 2 and count.free == count.allowed - count.in_use
+
+
+@pytest.mark.asyncio
+async def test_the_synth_allowance_counts_every_synth_of_the_company_and_old_slot_kinds_as_synth_slots(startup):
+    """One allowance covers private and shared synths alike; a slot not yet relabelled is a synth slot."""
+    from test_agent_instances import create
+
+    ss, app, config, sf, catalog, _, agents = startup
+    for spec in catalog.volumes.values():
+        spec.kind = None
+    await create(agents, custody="company")
+    await create(agents, custody="personal")
+    for spec, kind in zip(catalog.volumes.values(), ("company", "user", "assistant", "employee"), strict=True):
+        spec.kind = kind
+    await ss.initialize_storage_spaces(app, config, session_factory=sf)
+    count = await ss.allowance(app, "synth")
+    assert (count.prepared, count.in_use, count.allowed_key) == (2, 2, 2)
+    assert count.allowed == 2 and count.free == 0
+    # The creation path still names the older kinds; each reaches the one allowance.
+    for old in ("assistant", "employee"):
+        assert await app.state.agent_instances.allowance_of(old) == count
+    with pytest.raises(ValueError):
+        await ss.allowance(app, "assistant")
+
+
+@pytest.mark.asyncio
+async def test_a_company_over_the_key_keeps_every_synth_and_the_allowance_is_never_below_use(startup):
+    from test_agent_instances import create
+
+    ss, app, config, sf, catalog, _, agents = startup
+    for spec in catalog.volumes.values():
+        spec.kind = None
+    await create(agents, custody="company")
+    await create(agents, custody="personal")
+    for spec, kind in zip(catalog.volumes.values(), ("company", "user", "synth", "synth"), strict=True):
+        spec.kind = kind
+    config.plan = config.plan.model_copy(update={"synths": 1})
+    await ss.initialize_storage_spaces(app, config, session_factory=sf)
+    count = await ss.allowance(app, "synth")
+    assert (count.allowed_key, count.in_use, count.prepared) == (1, 2, 2)
+    assert count.allowed == 2 and count.free == 0
 
 
 @pytest.mark.asyncio
@@ -480,12 +610,13 @@ async def test_bound_verification_timeout_leaves_database_writable(startup, monk
 
 
 @pytest.mark.asyncio
-async def test_oversized_plan_keeps_startup_and_existing_authority(startup, monkeypatch):
-    from deerflow.spaces.provision import storage_fit
-
+async def test_a_fit_that_cannot_be_computed_with_a_missing_inventory_keeps_startup_and_existing_authority(startup, monkeypatch):
     ss, app, config, sf, _, _, _ = startup
-    config.plan = config.plan.model_copy(update={"users": 100, "ai_assistants_per_user": 10})
-    monkeypatch.setattr(ss, "storage_fit", storage_fit)
+
+    def unreadable(*_args, **_kwargs):
+        raise OSError("fixture pool unreadable")
+
+    monkeypatch.setattr(ss, "storage_fit", unreadable)
 
     def missing(_path):
         raise FileNotFoundError("fixture missing inventory")
@@ -493,6 +624,26 @@ async def test_oversized_plan_keeps_startup_and_existing_authority(startup, monk
     monkeypatch.setattr(ss.PreparedVolumeCatalog, "from_manifest", missing)
     await ss.initialize_storage_spaces(app, config, session_factory=sf)
     assert app.state.agent_execution.fit is None
+    assert (await ss.storage_state(app)).reason == "storage-pool-missing"
+    assert app.state.agent_instances is not None
+
+
+@pytest.mark.asyncio
+async def test_the_largest_plan_is_fitted_like_any_other_and_never_refused_for_its_number_of_spaces(startup, monkeypatch):
+    """The keys call for at most 201 Spaces, so the plan alone cannot exceed what one VM may hold."""
+    from deerflow.spaces.provision import MAX_SPACES, storage_fit
+
+    ss, app, config, sf, _, _, _ = startup
+    config.plan = config.plan.model_copy(update={"users": 100, "synths": 100})
+    monkeypatch.setattr(ss, "storage_fit", storage_fit)
+
+    def missing(_path):
+        raise FileNotFoundError("fixture missing inventory")
+
+    monkeypatch.setattr(ss.PreparedVolumeCatalog, "from_manifest", missing)
+    await ss.initialize_storage_spaces(app, config, session_factory=sf)
+    fit = app.state.agent_execution.fit
+    assert fit is not None and sum(fit.required.values()) == 201 <= MAX_SPACES
     assert (await ss.storage_state(app)).reason == "storage-pool-missing"
     assert app.state.agent_instances is not None
 
@@ -570,7 +721,7 @@ async def test_public_health_reports_words_only_and_storage_failure_precedes_age
     health = next(route.endpoint for route in app.routes if getattr(route, "path", None) == "/health")
     result = await health()
     assert result == {"status": "healthy", "service": "deer-flow-gateway", "auth_mode": "local", "registration": "closed", "storage": "ready", "agents": "ready"}
-    monkeypatch.setattr(ss, "get_agents_api_config", lambda: AgentsApiConfig(ai_assistants_per_user=0, ai_employees=0))
+    monkeypatch.setattr(ss, "get_agents_api_config", lambda: AgentsApiConfig(synths=0))
     assert (await health())["agents"] == "none"
     app.state.agent_execution.storage_reason = "admission-failed"
     result = await health()

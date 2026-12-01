@@ -26,7 +26,7 @@ from deerflow.agent_instances.contract import ExecutionUnavailable
 from deerflow.agent_instances.conversations import AgentConversations
 from deerflow.agent_instances.directory import InstanceDirectory
 from deerflow.agent_instances.runtime import qualified_attachments
-from deerflow.agent_instances.service import NOT_DELETED, AgentInstances, prepared_as
+from deerflow.agent_instances.service import NOT_DELETED, AgentInstances
 from deerflow.config.agents_api_config import get_agents_api_config
 from deerflow.config.storage_spaces_config import StorageSpacesConfig
 from deerflow.features.resources import StorageFeatureLinkRow
@@ -35,7 +35,7 @@ from deerflow.persistence.spaces.files import SpaceBackingRow
 from deerflow.persistence.spaces.model import SpaceRow
 from deerflow.persistence.user.model import UserRow
 from deerflow.sandbox.lease import run_sync_lifecycle_operation
-from deerflow.spaces.backings import RESERVE_BYTES, RESERVE_INODES, BackingUnavailable, PreparedVolumeCatalog
+from deerflow.spaces.backings import LEGACY_SLOT_KINDS, RESERVE_BYTES, RESERVE_INODES, BackingUnavailable, PreparedVolumeCatalog, canonical_kind
 from deerflow.spaces.contract import Custody, InvalidPrincipal, MutationMode, Permission, PrincipalRef, ResolvedPrincipal, SpaceConflict
 from deerflow.spaces.docker import StorageHostUnqualified
 from deerflow.spaces.principals import HostPrincipalResolver
@@ -184,11 +184,13 @@ async def _allowance(config, catalog, session_factory, kind: str, *, session=Non
         raise ValueError("Unknown storage kind")
     plan = config.plan
     key = plan_counts(plan)[kind] if plan is not None else 0
-    prepared = sum(getattr(spec, "kind", None) == kind for spec in catalog.volumes.values())
+    # A slot not yet relabelled by storage preparation is a synth slot.
+    prepared = sum(canonical_kind(getattr(spec, "kind", None)) == kind for spec in catalog.volumes.values())
     if kind == "company":
         query = select(func.count()).select_from(StorageFeatureLinkRow).where(StorageFeatureLinkRow.namespace == "hm.company-space", StorageFeatureLinkRow.key == "company")
     elif kind != "user":
-        query = select(func.count()).select_from(AgentInstanceRow).where(prepared_as("personal" if kind == "assistant" else "company"), AgentInstanceRow.status.in_(NOT_DELETED))
+        # Every synth that is not deleted uses a slot, whatever its status.
+        query = select(func.count()).select_from(AgentInstanceRow).where(AgentInstanceRow.status.in_(NOT_DELETED))
     if kind == "user":
         in_use = await SQLiteUserRepository(session_factory).count_seated_users(session=session)
     elif session is not None:
@@ -243,7 +245,7 @@ async def execution_state(app, instance_id: str | None = None) -> ExecutionState
     if (await storage_state(app)).state == "unavailable":
         reason = "storage-unavailable"
         _execution_refusal(app, "storage-state")
-    elif config.ai_assistants_per_user == config.ai_employees == 0:
+    elif config.synths == 0:
         reason = "agents-none"
     elif await run_file_io(hold_present):
         reason = "operator-hold"
@@ -281,7 +283,7 @@ async def storage_health(app):
     return {"storage": storage.state, "agents": agents}
 
 
-STORAGE_KEYS = ("HARTMESH_USERS", "HARTMESH_USER_STORAGE_GIB", "HARTMESH_AI_ASSISTANTS_PER_USER", "HARTMESH_AI_ASSISTANT_STORAGE_GIB", "HARTMESH_AI_EMPLOYEES", "HARTMESH_AI_EMPLOYEE_STORAGE_GIB", "HARTMESH_COMPANY_STORAGE_GIB")
+STORAGE_KEYS = ("HARTMESH_USERS", "HARTMESH_USER_STORAGE_GIB", "HARTMESH_SYNTHS", "HARTMESH_SYNTH_STORAGE_GIB", "HARTMESH_COMPANY_STORAGE_GIB")
 STORAGE_INIT_VERBS = {"mount-all": 60}
 STORAGE_INIT_CLEANUP_SECONDS = 5
 
@@ -617,12 +619,8 @@ async def _startup_lines(app, *, counts=None):
             counts = {kind: await allowance(app, kind) for kind in KINDS}
         n = len(files.catalog.volumes)
         noun = "space" if n == 1 else "spaces"
-        details = (
-            f"users {counts['user'].in_use} of {counts['user'].allowed} seats, "
-            f"AI assistants {counts['assistant'].in_use} of {counts['assistant'].allowed}, "
-            f"AI employees {counts['employee'].in_use} of {counts['employee'].allowed}, "
-            f"company {counts['company'].in_use} of {counts['company'].allowed}"
-        )
+        # The synths' "allowed" is the key's value; the allowance itself never falls below the synths in use.
+        details = f"users {counts['user'].in_use} of {counts['user'].allowed} seats, synths {counts['synth'].in_use} of {counts['synth'].allowed_key}, company {counts['company'].in_use} of {counts['company'].allowed}"
         reserved = sum(spec.max_bytes for spec in files.catalog.volumes.values()) / (1 << 30)
         fit = status.fit
         if fit is not None and any(fit.missing.values()):
@@ -643,27 +641,45 @@ async def _startup_lines(app, *, counts=None):
             logger.info("storage: ready (%s %s prepared, %s verified; %s; %.1f GiB reserved; %s; runtime %s)", n, noun, verified, details, reserved, capacity, os.environ.get("DEER_FLOW_SANDBOX_RUNTIME", "default"))
         logger.info("storage: file operations settled %s", status.file_operations_settled)
         config = await run_file_io(get_agents_api_config)
-        if config.ai_assistants_per_user == config.ai_employees == 0:
-            logger.info("agents: none (HARTMESH_AI_ASSISTANTS_PER_USER=0, HARTMESH_AI_EMPLOYEES=0)")
+        if config.synths == 0:
+            logger.info("agents: none (HARTMESH_SYNTHS=0)")
         else:
             execution = await execution_state(app)
             if execution.execution == "unavailable":
                 logger.warning("agents: unavailable (%s)", execution.reason)
             else:
                 _agents_ready_line(app)
-        keys = {"user": "HARTMESH_USERS", "assistant": "HARTMESH_USERS x HARTMESH_AI_ASSISTANTS_PER_USER", "employee": "HARTMESH_AI_EMPLOYEES", "company": "company allowance"}
+        keys = {"user": "HARTMESH_USERS", "synth": "HARTMESH_SYNTHS", "company": "company allowance"}
         for kind, count in counts.items():
-            if count.allowed_key < count.in_use and kind in ("assistant", "employee"):
-                logger.warning(
-                    "storage: %s=%s is below the %s AI %s in use; %s stays in force until the key is raised or %s are deleted",
-                    keys[kind],
-                    count.allowed_key,
-                    count.in_use,
-                    "assistants" if kind == "assistant" else "employees",
-                    count.allowed,
-                    count.in_use - count.allowed_key,
-                )
-            if count.prepared > count.allowed_key:
+            if kind == "synth":
+                used = count.in_use
+                if count.allowed_key < used:
+                    # The allowance never falls below the synths in use, so the key alone says the company is over it.
+                    # With the key at 0 synths are off: no deletion makes room, only raising the key does.
+                    way_out = "the key is raised" if count.allowed_key == 0 else f"the key is raised or {used - count.allowed_key + 1} are deleted"
+                    logger.warning(
+                        "storage: %s=%s is below the %s %s in use; no synth can be added until %s",
+                        keys[kind],
+                        count.allowed_key,
+                        used,
+                        "synth" if used == 1 else "synths",
+                        way_out,
+                    )
+                # Only a slot nobody holds is free: the slot of a deleted synth stays bound until it is released.
+                free = len(files.assignable_slots("synth", unverified=status.unverified))
+                surplus = min(count.prepared - max(count.allowed_key, used), free)
+                if surplus > 0:
+                    logger.info(
+                        "storage: %s free synth %s beyond the larger of %s=%s and the %s %s in use %s kept; remove one with forget <slot> when it is free",
+                        surplus,
+                        "space" if surplus == 1 else "spaces",
+                        keys[kind],
+                        count.allowed_key,
+                        used,
+                        "synth" if used == 1 else "synths",
+                        "is" if surplus == 1 else "are",
+                    )
+            elif count.prepared > count.allowed_key:
                 logger.info("storage: %s %s spaces beyond %s=%s are kept; remove one with forget <slot> when it is free", count.prepared - count.allowed_key, kind, keys[kind], count.allowed_key)
         if counts["user"].in_use > counts["user"].prepared:
             logger.warning("storage: accounts %s, seats %s; %s accounts have no files until HARTMESH_USERS is raised", counts["user"].in_use, counts["user"].prepared, counts["user"].in_use - counts["user"].prepared)
@@ -1401,7 +1417,8 @@ async def initialize_storage_spaces(app, config: StorageSpacesConfig, *, session
         thread_store.instance_authority = app.state.agent_conversations
     counts = None if status.mount_pending else await _metadata_step(app, timeout=max(0, entered + STARTUP_BUDGET_SECONDS - time.monotonic()))
     app.state.agent_instances.execution_probe = lambda instance_id=None: execution_state(app, instance_id)
-    app.state.agent_instances.allowance_of = lambda kind, *, session=None: allowance(app, kind, session=session)
+    # The creation path still asks by the older agent kinds; there is one synth allowance.
+    app.state.agent_instances.allowance_of = lambda kind, *, session=None: allowance(app, "synth" if kind in LEGACY_SLOT_KINDS else kind, session=session)
     if status.storage_reason is None and status.metadata_task is None and not status.mount_pending:
         await _adapter_step(app, timeout=min(ADAPTER_LIMIT_SECONDS, max(0, entered + STARTUP_BUDGET_SECONDS - time.monotonic())))
     await _resident_step(app, timeout=None)

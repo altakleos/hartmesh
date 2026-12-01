@@ -118,8 +118,8 @@ Resume. Attention routes questions to eligible people by name; a reply starts no
 Qualified workspaces support the provider's restricted network and read-only
 Shared binding alongside Home, without publishing a sandbox or relay port.
 The Compose bundle enables managed storage and agent creation by default: ten
-account seats, one AI assistant per person and ten company AI employee places.
-It prepares 31 GiB plus disk headroom; these are allowances, not created agents.
+account seats and ten places for agents, at most five of them owned by one person.
+It prepares 21 GiB plus disk headroom; these are allowances, not created agents.
 Read the [upgrade preflight](deploy/compose/README.md#upgrading-from-release-45) before upgrading.
 Required CI now checks 27 shipped-bundle storage and agent journeys,
 including Work outcomes, concurrent ordinary chat, idle workspace reuse and
