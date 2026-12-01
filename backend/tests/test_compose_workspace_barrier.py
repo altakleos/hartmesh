@@ -120,6 +120,7 @@ def captured(api, **changes):
         container_name="/hartmesh-space-fixture",
         relay_id="6" * 64,
         relay_name="/deer-flow-netproxy-fixture",
+        sharing="private",
     )
     return api.CapturedWorkspace(**(values | changes))
 
@@ -136,7 +137,7 @@ def observation(c, phase="fenced"):
         instance_owner_id=c.owner_id,
         instance_generation=c.instance_generation,
         instance_status="active",
-        instance_sharing="shared",
+        instance_sharing=c.sharing,
         home_id=c.home_id,
         home_generation=c.home_generation,
         home_status="active",
@@ -223,6 +224,7 @@ def test_capture_validates_real_personal_home_and_nonhuman_actor_without_mutatio
         ("relay_name", "/hartmesh-space-fixture"),
         ("container_name", "/" + "5" * 64),
         ("relay_name", "/" + "5" * 64),
+        ("sharing", "personal"),
     ],
 )
 def test_capture_rejects_malformed_or_duplicate_primitive_identity(api, field, value):
@@ -237,7 +239,7 @@ def test_capture_rejects_malformed_or_duplicate_primitive_identity(api, field, v
         ("instance_owner_id", "other"),
         ("instance_generation", True),
         ("instance_status", "suspended"),
-        ("instance_sharing", "private"),
+        ("instance_sharing", "shared"),
         ("home_id", "9" * 32),
         ("home_generation", True),
         ("home_status", "deleted"),

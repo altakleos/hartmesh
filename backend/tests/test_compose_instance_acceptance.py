@@ -451,6 +451,7 @@ def capture_workspace_retirement(compose, employee):
         container_name=primary["Name"],
         relay_id=relay["Id"],
         relay_name=relay["Name"],
+        sharing=instance["sharing"],
     )
     validate_workspace_capture(captured, row)
     return captured
