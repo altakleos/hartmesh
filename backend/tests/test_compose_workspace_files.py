@@ -135,7 +135,9 @@ def measure(bundle, user, page, agent, evidence, record):
     start = time.monotonic()
     window = record["measurement_window"] = {"budget_seconds": 300}
     previous = "My files"
-    locations = (("shared", "Company shared", LIBRARY), ("agent", TITLE, "Uploads"), ("personal", "My files", LIBRARY))
+    # A synth is listed under its name with its two places; its library opens on
+    # the folder the seed made there.
+    locations = (("shared", "Company shared", LIBRARY), ("agent", TITLE, "uploads"), ("personal", "My files", LIBRARY))
     try:
         for _ in range(20):
             for key, title, first_folder in locations:
@@ -143,7 +145,11 @@ def measure(bundle, user, page, agent, evidence, record):
                 if key == "agent" or not source.get_by_role("link", name=title, exact=True).is_visible():
                     source.get_by_role("button", name="Locations", exact=True).click(timeout=10000)
                     source = page.get_by_role("dialog", name="Locations")
-                link = source.get_by_role("link", name=title, exact=True)
+                if key == "agent":
+                    source.locator("summary").filter(has_text=TITLE).click(timeout=10000)
+                    link = source.get_by_role("link", name=TITLE + " · Library", exact=True)
+                else:
+                    link = source.get_by_role("link", name=title, exact=True)
                 expect(link).to_be_visible(timeout=10000)
 
                 def visit():
