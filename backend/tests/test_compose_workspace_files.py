@@ -192,7 +192,7 @@ def measure(bundle, user, page, agent, evidence, record):
             eventually(lambda: waiting.is_file() or run.done(), timeout=120, interval=0.25)
             assert waiting.is_file() and not run.done(), "normal chat did not reach its final model call"
             overlap = time.monotonic()
-            for key, path, params, count in (folders[0], folders[2], controls[0], controls[3]):
+            for key, path, params, count in (folders[0], folders[2], controls[0], controls[2]):
                 held["concurrent"][key] = {}
                 observe(held["concurrent"], key, lambda: http_sample(user, path, params, count))
                 assert not run.done() and time.monotonic() - overlap < 60
