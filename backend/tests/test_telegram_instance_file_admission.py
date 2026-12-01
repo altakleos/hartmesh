@@ -63,7 +63,7 @@ async def prepare_file_home(e, tmp_path, monkeypatch):
     agents.files = files
 
     async def quota(**kwargs):
-        return {"available_bytes": 8 << 20, "available_inodes": 100}
+        return {"available_bytes": 64 << 20, "available_inodes": 1024}
 
     monkeypatch.setattr(files, "quota", quota)
 

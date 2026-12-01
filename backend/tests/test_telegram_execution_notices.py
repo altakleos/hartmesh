@@ -15,6 +15,7 @@ def act(kind="activate", state="pending", reason=None, **values):
         ("run-limit", "start.refused.run-limit"),
         ("restarting", "start.refused.restarting"),
         ("storage-busy", "start.refused.storage-busy"),
+        ("files-full", "start.refused.files-full"),
         ("brief-changed", "start.brief_changed"),
         ("work-closed", "start.closed"),
         ("attempt-running", "start.already"),
@@ -26,7 +27,7 @@ def test_start_refusals_keep_their_own_reason(reason, key):
 
     shown = execution_notice(act(state="refused", reason=reason))
     assert shown.key == key
-    assert shown.restart is (reason in {"run-limit", "restarting", "storage-busy"})
+    assert shown.restart is (reason in {"run-limit", "restarting", "storage-busy", "files-full"})
 
 
 def test_busy_wait_cancel_and_retry_controls_are_separate_from_fresh_start():

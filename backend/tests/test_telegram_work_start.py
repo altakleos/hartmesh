@@ -304,8 +304,8 @@ async def test_conclusive_start_refusals_never_repeat(startable, monkeypatch, re
 def test_start_refusals_only_describe_call_refusals():
     from app.telegram_bots.work_start_actions import START_REFUSALS
 
-    assert START_REFUSALS == {"busy", "work-limit", "run-limit", "restarting", "execution-unavailable", "storage-busy"}
-    assert not START_REFUSALS & {"starting-elsewhere", "start-failed", "files-full"}
+    assert START_REFUSALS == {"busy", "work-limit", "run-limit", "restarting", "execution-unavailable", "storage-busy", "files-full"}
+    assert not START_REFUSALS & {"starting-elsewhere", "start-failed"}
 
 
 @pytest.mark.asyncio

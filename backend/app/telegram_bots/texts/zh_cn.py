@@ -23,6 +23,7 @@ TEXTS: dict[str, str] = {
     "start.refused.run-limit": "{name}已经同时在两个对话中工作。请在其中一个结束后开始“{objective}”。",
     "start.refused.restarting": "{name}的工作区正在重启。请几分钟后重新开始“{objective}”。",
     "start.refused.storage-busy": "{name}的文件正在更改。请几分钟后重新开始“{objective}”。",
+    "start.refused.files-full": "{name}的文件空间已满。请在有空间后重新开始“{objective}”。",
     "start.wait_seconds": "{n}秒",
     "start.wait_two_minutes": "两分钟",
     "busy.work_limit_over": "“{objective}”已保存。当前有{n}个任务正在运行，超过目前的{maximum}个任务上限。此任务可以开始时，会在此聊天中通知你。",
