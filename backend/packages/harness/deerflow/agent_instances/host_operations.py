@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 
 from sqlalchemy import select
 
+from deerflow.agent_instances import ownership
 from deerflow.agent_instances.contract import PRIVATE, AgentConflict, AgentDenied, Refusal
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.spaces.contract import PrincipalRef
@@ -33,7 +34,7 @@ async def host_delete(agents, instance_id, *, host_id, dry_run):
             original = await session.get(AgentInstanceRow, instance_id)
             if original is None:
                 raise AgentDenied("Agent instance is unavailable")
-            home_id = original.home_id
+            home_id, owner_id = original.home_id, original.owner_id
         if home_id is None:
             async with agents._sf() as session, session.begin():
                 await agents._reserve_writer(session)
@@ -42,9 +43,12 @@ async def host_delete(agents, instance_id, *, host_id, dry_run):
                     continue
                 await require_orphaned(agents, session, row)
                 raise AgentConflict("The agent is not set up; the host removes an unfinished creation after 24 hours")
-        async with agents.files.registry.host_locked([home_id]) as (session, homes):
-            row = (await session.scalars(select(AgentInstanceRow).where(AgentInstanceRow.id == instance_id).with_for_update())).one_or_none()
-            if row is not None and row.home_id != home_id:
+        # The owner's key comes before the Home's row: turning the owner's account on
+        # holds the same key, so it commits wholly before the check below or after the deletion.
+        before = None if owner_id is None else (lambda session: ownership.hold_people(session, [owner_id]))
+        async with agents.files.registry.host_locked([home_id], _before_lock=before) as (session, homes):
+            row = (await session.scalars(select(AgentInstanceRow).where(AgentInstanceRow.id == instance_id).with_for_update().execution_options(populate_existing=True))).one_or_none()
+            if row is not None and (row.home_id != home_id or row.owner_id != owner_id):
                 continue
             await require_orphaned(agents, session, row)
             if row.status == "provisioning":

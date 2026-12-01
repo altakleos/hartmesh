@@ -12,8 +12,10 @@ from sqlalchemy.orm import load_only
 
 from app.gateway.agent_operator_actions import OperatorActions
 from app.gateway.agent_operator_contract import CommandRefused
+from app.gateway.agent_operator_owners import OperatorOwners
 from app.gateway.agent_operator_pending import pending_count, pending_page
 from app.gateway.agent_operator_settlement import OperatorSettlement
+from app.gateway.synth_owner_lines import owner_counts
 from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentInstanceRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow, AgentWorkRow
 from deerflow.persistence.run.model import RunRow
@@ -58,7 +60,19 @@ def inspect_operator_volume(files, binding=None, *, slot=None, managed_home=Fals
     return volume, (usage.f_blocks - usage.f_bfree) * usage.f_frsize, empty
 
 
-class OperatorCommands(OperatorActions, OperatorSettlement):
+def upgrade_moved(volume) -> bool:
+    """Whether a synth Home's earlier files are in its before-upgrade folder; an unreadable record is not moved."""
+    from deerflow.spaces import upgrade_record
+
+    try:
+        with volume.filesystem() as filesystem:
+            found = upgrade_record.read(filesystem)
+    except upgrade_record.RecordUnreadable:
+        return False
+    return found is not None and found["phase"] == upgrade_record.COMPLETE
+
+
+class OperatorCommands(OperatorActions, OperatorSettlement, OperatorOwners):
     def __init__(self, *, files, agents, repository, runs, config, adapter=None, adapter_error=None, probe_error=None, fit=None, storage_reason=None, storage_text=None, home):
         self.files, self.agents, self.repository, self.runs, self.config = files, agents, repository, runs, config
         self.adapter, self.adapter_error, self.probe_error = adapter, adapter_error, probe_error
@@ -119,6 +133,8 @@ class OperatorCommands(OperatorActions, OperatorSettlement):
                 result["file_operations_pending"] = await pending_count(session)
                 result["pending_operations"], cursor = await pending_page(session)
                 result["pending_operations_truncated"] = cursor is not None
+                _ownerless, above = await owner_counts(session, self.config.agents_api.synths_per_user)
+                result["owners_over_limit"] = len(above)
                 result["work_attempts_settled"] = await session.scalar(select(func.count()).select_from(AgentWorkEventRow).where(AgentWorkEventRow.action == "attempt_contained", AgentWorkEventRow.created_at >= since))
                 resolution = SpaceFileOperationRow.result["resolution"].as_string()
                 stamp = SpaceFileOperationRow.result["host_settled_at"].as_string()
@@ -126,7 +142,8 @@ class OperatorCommands(OperatorActions, OperatorSettlement):
                 result["file_operations_settled"] = sum(host_settlement_time({"resolution": value, "host_settled_at": at}) >= since for value, at in (await session.execute(terminal)).all())
         return result
 
-    async def _slots(self, snapshot):
+    async def _slots(self, snapshot, moves=None):
+        """The slots as ``verify`` shows them; ``moves`` receives, per synth Home that verifies, whether its move is complete."""
         bindings = {row.slot_id: row for row in snapshot["bindings"]}
         spaces = {row.id: row for row in snapshot["spaces"]}
         agents = {row.home_id: row for row in snapshot["instances"]}
@@ -159,7 +176,9 @@ class OperatorCommands(OperatorActions, OperatorSettlement):
                 empty=None,
             )
             try:
-                _proven, entry["used_bytes"], entry["empty"] = await run_file_io(inspect_operator_volume, self.files, binding, slot=slot, managed_home=agent is not None)
+                proven, entry["used_bytes"], entry["empty"] = await run_file_io(inspect_operator_volume, self.files, binding, slot=slot, managed_home=agent is not None)
+                if moves is not None and agent is not None:
+                    moves[agent.id] = await run_file_io(upgrade_moved, proven)
             except Exception as exc:
                 entry.update(state="unverified", reason=str(exc))
             if binding is not None:
@@ -200,7 +219,8 @@ class OperatorCommands(OperatorActions, OperatorSettlement):
     async def _list(self, *, all=False):
         await self._require_daemon()
         snapshot = await self._snapshot()
-        slots, _allowances = await self._slots(snapshot)
+        moves = {}
+        slots, _allowances = await self._slots(snapshot, moves)
         by_space = {row["space_id"]: row for row in slots if row["space_id"] is not None}
         homes = {row.id: row for row in snapshot["spaces"]}
         unresolved = snapshot["attempt_counts"]
@@ -230,7 +250,7 @@ class OperatorCommands(OperatorActions, OperatorSettlement):
             )
             open_rows = [item for item in snapshot["attachments"] if item.phase != "fenced" and any(mount.space_id == row.home_id and mount.attachment_id == item.id for mount in snapshot["mounts"])]
             if len(open_rows) > 1:
-                raise RuntimeError("The AI agent has multiple open workspace records")
+                raise RuntimeError("The synth has multiple open workspace records")
             workspace = await self._workspace(open_rows[0]) if open_rows else None
             execution = reason = None
             if row.status not in ("provisioning", "deleted"):
@@ -257,6 +277,7 @@ class OperatorCommands(OperatorActions, OperatorSettlement):
                     ownerless_reason=row.ownerless_reason,
                     ownerless_since=utc_isoformat(row.ownerless_since) if row.ownerless_since is not None else None,
                     shared_with=snapshot["shared_with"].get(row.id, 0),
+                    upgrade_moved=moves.get(row.id, False),
                     space=space,
                     workspace=workspace,
                     execution=execution,
@@ -267,7 +288,7 @@ class OperatorCommands(OperatorActions, OperatorSettlement):
                 )
             )
         await self._require_daemon()
-        return self._answer("list", f"{len(instances)} AI agents listed; {deleted_released} deleted and released", count=len(instances), deleted_released=deleted_released, instances=instances)
+        return self._answer("list", f"{len(instances)} synths listed; {deleted_released} deleted and released", count=len(instances), deleted_released=deleted_released, instances=instances)
 
     async def _verify(self):
         if self.storage_reason == "storage-pool-missing":
@@ -304,7 +325,8 @@ class OperatorCommands(OperatorActions, OperatorSettlement):
 
         observed = await run_file_io(read, self.home)
         snapshot = await self._snapshot(mode="status", since=observed.started_at)
-        slots, allowances = await self._slots(snapshot)
+        moves = {}
+        slots, allowances = await self._slots(snapshot, moves)
         reason, text = self.storage_reason, self.storage_text
         host, workspaces, chats = None, None, None
         try:
@@ -354,7 +376,7 @@ class OperatorCommands(OperatorActions, OperatorSettlement):
         await run_file_io(observed.require_current, self.home)
         return self._answer(
             "status",
-            f"storage {storage}; AI agents {execution}; {len(runs)} runs in flight",
+            f"storage {storage}; synths {execution}; {len(runs)} runs in flight",
             storage=storage,
             storage_reason=reason,
             execution=execution,
@@ -371,6 +393,9 @@ class OperatorCommands(OperatorActions, OperatorSettlement):
             shortfall={"missing": fit.missing, "missing_bytes": fit.missing_bytes, "fits": fit.fits} if any(fit.missing.values()) else None,
             hold=hold,
             instances=instances,
+            owners_over_limit=snapshot["owners_over_limit"],
+            # A Home that cannot be read now counts as not yet moved, as the Gateway treats it.
+            upgrade_moves_pending=sum(row.status != "deleted" and row.home_id is not None and not moves.get(row.id, False) for row in snapshot["instances"]),
             releases={"pending": sum(row["use"] == "releasing" for row in slots)},
             sandbox_slots={"limit": self.config.sandbox.replicas, "workspaces_running": workspaces, "chat_sandboxes_running": chats},
             runs_in_flight=len(runs),
