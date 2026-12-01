@@ -248,6 +248,22 @@ async def test_a_synth_that_is_not_the_callers_to_give_is_refused_in_that_order(
 
 
 @pytest.mark.asyncio
+async def test_a_running_reply_reads_the_owner_again_after_a_hand_over(instances):
+    """A reply's own copy of the synth predates the hand-over; the owner it reads now is the new one."""
+    agents, authority, sf, _lifecycle, _attachments, _provider, _memory = await lifecycle_fixture(instances)
+    people(agents)
+    agent = await create(agents)
+    chat = await authority.create(actor=ALICE, instance_id=agent.id)
+    reply = await authority.execution(actor=ALICE, thread_id=chat["thread_id"])
+    assert reply.owner_loop is asyncio.get_running_loop()
+    assert await asyncio.to_thread(reply.owner_now_sync) == "alice"
+    await hand_over(agents, actor=ALICE, instance_id=agent.id, operation_id=operation(), owner_id="bob")
+    assert reply.instance.owner_id == "alice" and await asyncio.to_thread(reply.owner_now_sync) == "bob"
+    with pytest.raises(AgentDenied):
+        reply.owner_now_sync()
+
+
+@pytest.mark.asyncio
 async def test_hand_overs_beside_a_running_reply_never_wait_for_each_other_in_a_circle(instances):
     """A reply checks the Home's row and then the synth's; a hand-over takes them in the same order."""
     from sqlalchemy.exc import DBAPIError

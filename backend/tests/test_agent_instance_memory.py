@@ -192,7 +192,7 @@ async def test_distinct_instances_share_neither_facts_nor_summaries_and_new_chat
         content = await asyncio.to_thread(retained.get_context, actor.subject_id, agent_name="analyst")
         # A synth's runs are given what it learned and no summary of anyone, which the owner still reads and removes.
         assert "Company summary" not in content and "Company preference" in content and "personal secret" not in content
-    with pytest.raises((NotOwner, AgentDenied)):
+    with pytest.raises(NotOwner):
         await memory.bind(actor=BOB, instance_id=two.id)
     empty = base.with_storage(await memory.bind(actor=ALICE, instance_id=two.id))
     assert (await asyncio.to_thread(empty.get_memory, agent_name="analyst", user_id="alice"))["facts"] == []
