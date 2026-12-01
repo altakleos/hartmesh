@@ -29,6 +29,7 @@ _START_REASONS = {
     "run-limit": "start.refused.run-limit",
     "restarting": "start.refused.restarting",
     "storage-busy": "start.refused.storage-busy",
+    "files-full": "start.refused.files-full",
     "superseded": "start.superseded",
 }
 
@@ -56,9 +57,8 @@ def execution_notice(act, *, original=None, dispatch=None):
             if act.reason == "busy":
                 return ExecutionNotice("start.busy_gave_up", restart=True, preview=True)
             key = _START_REASONS.get(act.reason, "denied.start" if act.reason in {"denied", "grant-required", "not-visible"} else "unavailable.fix" if act.reason == "execution-unavailable" else "tap.failed")
-            return ExecutionNotice(
-                key, restart=act.reason in {"run-limit", "restarting", "storage-busy", "lifecycle-pending"}, preview=key == "start.changed" or act.reason in {"run-limit", "restarting", "storage-busy", "lifecycle-pending"}
-            )
+            again = act.reason in {"run-limit", "restarting", "storage-busy", "files-full", "lifecycle-pending"}
+            return ExecutionNotice(key, restart=again, preview=key == "start.changed" or again)
     elif act.kind == "stop":
         if act.state == "done":
             if original is not None and original.get("status") in {"succeeded", "failed", "cancelled"} and original.get("settled_at"):

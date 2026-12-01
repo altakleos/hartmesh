@@ -69,7 +69,11 @@ async def instance_environment(db, monkeypatch):
     e.channel, e.link, e.current[0] = transport.channel, link, transport.channel
     e.live.authority.app = e.http_app
     agents = e.http_app.state.agent_conversations.instances
-    agents.files = SimpleNamespace(_operation_id=lambda value: value)
+
+    async def quota(*, actor, space_id):
+        return {"available_bytes": 1 << 30, "available_inodes": 1 << 16}
+
+    agents.files = SimpleNamespace(_operation_id=lambda value: value, quota=quota)
     e.http_app.state.agent_instances = agents
     e.admissions = []
 

@@ -54,7 +54,15 @@ async def busy(admission):
 
 @pytest.mark.parametrize(
     "reason,key,retry",
-    [(None, "busy.thread", True), ("execution-unavailable", "unavailable.paused", False), ("restarting", "refused.restarting", False), ("storage-busy", "refused.files_busy", False), ("run-limit", "busy.two_conversations", True)],
+    [
+        (None, "busy.thread", True),
+        ("execution-unavailable", "unavailable.paused", False),
+        ("restarting", "refused.restarting", False),
+        ("storage-busy", "refused.files_busy", False),
+        ("run-limit", "busy.two_conversations", True),
+        ("files-full", "refused.files_full", False),
+        ("start-failed", "start.ws_failed", False),
+    ],
 )
 async def test_recheck_uses_actual_execution_then_resident_admission(busy, reason, key, retry):
     from app.telegram_bots.instance_refusals import recheck_creation_refusal, validate_rechecked_refusal
@@ -82,7 +90,7 @@ async def test_recheck_uses_actual_execution_then_resident_admission(busy, reaso
         validate_rechecked_refusal(proof, replace(e.scope, publication_id="a" * 32))
 
 
-@pytest.mark.parametrize("reason", ["start-failed", "starting-elsewhere", "files-full", "work-limit"])
+@pytest.mark.parametrize("reason", ["starting-elsewhere", "work-limit"])
 async def test_run_only_refusals_do_not_become_creating_evidence(busy, reason):
     from app.telegram_bots.instance_refusals import recheck_creation_refusal
 
