@@ -18,7 +18,7 @@ from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramBot
 from deerflow.spaces.contract import PrincipalRef
 from deerflow.utils.file_io import await_drained
 
-START_REFUSALS = frozenset({"busy", "work-limit", "run-limit", "restarting", "execution-unavailable", "storage-busy"})
+START_REFUSALS = frozenset({"busy", "work-limit", "run-limit", "restarting", "execution-unavailable", "storage-busy", "files-full"})
 
 
 class ActivationActionMethods:

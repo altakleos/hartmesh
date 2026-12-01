@@ -23,6 +23,7 @@ TEXTS: dict[str, str] = {
     "start.refused.run-limit": '{name} is already working in two conversations. Start "{objective}" when one of them finishes.',
     "start.refused.restarting": '{name}\'s workspace is restarting. Start "{objective}" again in a few minutes.',
     "start.refused.storage-busy": '{name}\'s files are being changed right now. Start "{objective}" again in a few minutes.',
+    "start.refused.files-full": '{name}\'s files are full. Start "{objective}" again when there is room.',
     "start.wait_seconds": "{n} seconds",
     "start.wait_two_minutes": "two minutes",
     "busy.work_limit_over": '"{objective}" is saved. {n} assignments are running, above the current limit of {maximum}. A message arrives in this chat when this one can start.',
