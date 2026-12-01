@@ -67,6 +67,10 @@ test("shows who is in each conversation, the reader first, and that only they ca
   expect(screen.getByText("You, Kim and 3 others")).toBeDefined();
   expect(screen.getByText("Working")).toBeDefined();
   expect(screen.getByText(copy.note)).toBeDefined();
+  // A conversation leaves a person's lists from inside it and nowhere else.
+  expect(
+    screen.getAllByRole("button").map((button) => button.textContent),
+  ).toEqual(["Refresh"]);
   expect(
     screen.getByRole("link", { name: "Research" }).getAttribute("href"),
   ).toBe("/workspace/chats/pair");

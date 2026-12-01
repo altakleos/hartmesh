@@ -60,7 +60,7 @@ export function FilesTab({
                 ? "page"
                 : undefined
             }
-            className="aria-current-page:bg-muted rounded border px-3 py-2 text-sm aria-[current=page]:font-semibold"
+            className="aria-[current=page]:bg-muted rounded border px-3 py-2 text-sm aria-[current=page]:font-semibold"
             href={synthURL(instance.id, { tab: "files", place: value })}
           >
             {label}

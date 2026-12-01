@@ -76,7 +76,7 @@ function panel(
   return (
     <WorkPanel
       instance={{ ...instance, ...overrides }}
-      policy={{ enabled: false, review_required: true }}
+      policy={{ review_required: true }}
       canRead
       canActivate={canWrite}
       canStop={canWrite}

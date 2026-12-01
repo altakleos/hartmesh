@@ -22,6 +22,10 @@ rs.mock("@/components/workspace/browser-view", () => ({
 rs.mock("@/components/workspace/messages/markdown-content", () => ({
   MarkdownContent: () => null,
 }));
+rs.mock("@/components/workspace/messages/connection-use", () => ({
+  ConnectionUse: ({ callId, runId }: { callId: string; runId: string }) =>
+    `Connection of ${callId} in ${runId}`,
+}));
 rs.mock("@/core/auth/AuthProvider", () => ({
   useAuth: () => ({ user: { id: "reader", system_role: state.role } }),
 }));
@@ -199,7 +203,32 @@ test("the synth's own save names the file, and a refused save does not claim it"
     saving("Refused: the files are full."),
     false,
   );
-  expect(screen.queryByText(/saved plan\.md/)).toBeNull();
+  expect(screen.queryByText(/saved notes\.md/)).toBeNull();
+});
+test("a step of a synth asks which connection it used, and one of an ordinary chat does not", () => {
+  const call = [
+    {
+      id: "calendar",
+      type: "ai",
+      content: "",
+      run_id: "run",
+      tool_calls: [{ id: "call", name: "calendar_list", args: {} }],
+    },
+    {
+      type: "tool",
+      id: "listed",
+      tool_call_id: "call",
+      name: "calendar_list",
+      content: "Done",
+    },
+  ] as unknown as Message[];
+  for (const agent of [binding, null]) {
+    const view = show({ locked: false, sentence: null, agent }, call, false);
+    expect(screen.queryByText("Connection of call in run") !== null).toBe(
+      agent !== null,
+    );
+    view.unmount();
+  }
 });
 beforeEach(() => {
   state.select.mockReset();

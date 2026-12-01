@@ -108,6 +108,7 @@ import { ConversationFileDropHint } from "./conversation-file-drop-hint";
 import { ConversationFilesContext } from "./conversation-files";
 import { ConversationFilesPanel } from "./conversation-files-panel";
 import { ConversationPeople } from "./conversation-people";
+import { ConversationPrivacy } from "./conversation-privacy";
 import { FilesStateNotice } from "./files-state-notice";
 import { InstanceRunNotice } from "./instance-run-notice";
 import { useSpecificChatMode } from "./use-chat-mode";
@@ -1001,15 +1002,12 @@ export default function ChatPage() {
                               : undefined
                           }
                         />
-                        {binding &&
-                          instance &&
-                          people.kind !== "assignment" && (
-                            <p className="text-muted-foreground mt-2 text-center text-xs">
-                              {instance.sharing === "private"
-                                ? t.synths.privateNotice(binding.name)
-                                : t.synths.conversation.privacy(binding.name)}
-                            </p>
-                          )}
+                        {binding && instance && (
+                          <ConversationPrivacy
+                            synth={instance}
+                            kind={people.kind}
+                          />
+                        )}
                       </>
                     ) : (
                       <div
