@@ -136,7 +136,7 @@ async def test_missing_or_failing_instance_service_never_means_deletion(lifecycl
         async def failed(*args):
             raise RuntimeError("Synthetic service read failure")
 
-        monkeypatch.setattr(e.live.authority, "instance_identity", failed)
+        monkeypatch.setattr(e.live.authority, "_instance_read", failed)
     await e.supervisor.reconcile()
     assert await e.db.links.get(e.link.id) is not None
     assert not await e.db.links.removed_for_owner(e.link.owner_user_id)
@@ -383,7 +383,8 @@ async def test_lifecycle_grant_read_drains_repeated_cancellation(lifecycle):
         release.set()
         with pytest.raises(asyncio.CancelledError):
             await task
-        assert completed == [True]
+        # The lifecycle reads the grant twice (access to the synth, then its view); each completes.
+        assert completed and set(completed) == {True}
     finally:
         release.set()
         await asyncio.gather(task, return_exceptions=True)

@@ -265,6 +265,16 @@ uses a durable one-hour claim; `agent.deleted` claims once before the last dispo
 send, then removal records the captured public target/username in `agent_removed`.
 The browser lists only its owner's unseen events; reads do not mark them seen.
 
+Access settles first. `instance_lifecycle` asks what the person holds of the synth
+(a deleted synth keeps its relations) before it reads deletion, so a person without
+access is told `access.agent_off`, never `agent.deleted`, and their link is not
+removed with the synth's name. `instance_identity` gives the name only with access
+(`WITHHELD_NAME` otherwise), so no ingress value, profile push or notice names a synth
+the person cannot read; `ProfileSync` and `RejectedNotices` send nothing for such a
+link, a policy notice becomes the generic `access.agent_off` one, `protect_notice`
+refuses a policy notice without access, and `removed_for_owner` leaves the name out.
+The final send check orders access, deletion, then the account's ceiling, as the read does.
+
 `notices.profile_target` records the full public name after a successful
 profile push. Reconciliation compares this, rather than Telegram's truncated name,
 marks changed links owed, and schedules an owner profile pass. Existing pending

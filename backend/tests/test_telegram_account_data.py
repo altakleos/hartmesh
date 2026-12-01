@@ -417,3 +417,40 @@ async def test_export_omits_telegram_for_a_person_with_nothing_there(db, monkeyp
     assert await telegram_export_document("no-telegram") is None
     await db.settings.ensure("settings-only", timezone="UTC", locale="zh-CN")
     assert (await telegram_export_document("settings-only"))["bots"] == []
+
+
+@pytest.mark.asyncio
+async def test_export_names_no_synth_the_person_can_no_longer_use(db, monkeypatch):
+    """What a person downloads about their bots and actions names a synth only while they have access to it."""
+    from test_telegram_instance import instance_environment
+    from test_telegram_threads import close
+
+    from deerflow.persistence.agent_instances.model import AgentInstanceRow
+
+    e = await instance_environment(db, monkeypatch)
+    try:
+        monkeypatch.setattr("deerflow.persistence.engine.get_session_factory", lambda: db.sessions)
+        person, agent = e.link.owner_user_id, e.link.agent_ref
+        await seed(db, act(e.link, days=1, instance_id=agent, work_id=uuid4().hex), act(e.link, days=1))
+        document = await telegram_export_document(person)
+        assert [bot["agent_ref"] for bot in document["bots"]] == [agent]
+        assert sorted(str(row["instance_id"]) for row in document["acts"]) == sorted([agent, "None"])
+        async with db.sessions.begin() as writer:
+            await db.hold(writer, agent, person, None, next_owner=str(uuid4()))
+        document = await telegram_export_document(person)
+        # The person's own bot stays in what they download; what it was for does not.
+        assert [(bot["id"], bot["agent_ref"]) for bot in document["bots"]] == [(e.link.id, None)]
+        assert [row["instance_id"] for row in document["acts"]] == [None]
+        assert agent not in json.dumps(document)
+        async with db.sessions.begin() as writer:
+            await db.hold(writer, agent, person, "shared")
+        assert agent in json.dumps(await telegram_export_document(person))
+        # A synth deleted while they had access stays named; one they had lost before it was deleted does not.
+        async with db.sessions.begin() as writer:
+            (await writer.get(AgentInstanceRow, agent)).status = "deleted"
+        assert agent in json.dumps(await telegram_export_document(person))
+        async with db.sessions.begin() as writer:
+            await db.hold(writer, agent, person, None, next_owner=str(uuid4()))
+        assert agent not in json.dumps(await telegram_export_document(person))
+    finally:
+        await close(e)

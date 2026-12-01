@@ -148,6 +148,9 @@ class RejectedNotices:
         if not self.available() or rejected.state != "connected" or rejected.health != "token_rejected" or rejected.telegram_user_id is None:
             return None
         host = self.services
+        if rejected.agent_kind == "instance" and (await host.authority.instance_lifecycle(rejected))[0] == "access.agent_off":
+            # The notice names the stopped bot's synth, and goes to the person's other bots, so a person who lost it is told nothing.
+            return None
         key = f"rejected:{rejected.id}:{rejected.token_revision}"
         async with host.links.session_factory() as reader:
             rows = list(

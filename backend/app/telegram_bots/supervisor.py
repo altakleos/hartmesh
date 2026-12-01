@@ -60,6 +60,8 @@ HEALTH_WAIT_SECONDS, HEALTH_WAIT_INTERVAL_SECONDS = 60.0, 0.5
 STOP_TIMEOUT_SECONDS = 5.0
 NOTICE_EVERY_HOURS = 24
 RETENTION_SWEEP_SECONDS = 86400
+# Notices of a synth's Telegram setting, which name the synth.
+POLICY_NOTICES = frozenset({"policy.off", "policy.on", "policy.on_protected", "policy.protected", "policy.unprotected"})
 
 logger = logging.getLogger(__name__)
 _current: TelegramSupervisor | None = None
@@ -1457,6 +1459,9 @@ class TelegramSupervisor:
         try:
             if not await self._wait_send_release() or self.channel(link.id) is not channel:
                 return
+            if link.agent_kind == "instance" and key in POLICY_NOTICES and (await self.authority.instance_lifecycle(link))[0] == "access.agent_off":
+                # Access settles first: nothing about the synth's setting or name reaches a person without it.
+                key = "access.agent_off"
             async with self._locks[link.id]:
                 if not self._send_ready or self.channel(link.id) is not channel:
                     return

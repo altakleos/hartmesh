@@ -441,7 +441,8 @@ project definitions, their conversation membership and active shelf documents,
 plus saved server-side notification, model, chat-mode and reasoning preferences.
 These accompany conversations, personal files, custom skills, memory, schedules
 and agents. If you used Telegram, `telegram.json` holds your settings, your bots
-without their tokens, and a list of what you did from them without its content.
+without their tokens, and a list of what you did from them without its content;
+a synth appears there only while you have access to it.
 Deleted projects, trashed documents and other users' work are excluded. The
 archive's README and manifest identify skipped files and the contents of each
 download part.

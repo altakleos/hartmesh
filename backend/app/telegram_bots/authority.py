@@ -18,6 +18,10 @@ if TYPE_CHECKING:
     from deerflow.persistence.channel_connections.sql import ChannelConnectionRepository
 
 
+# What a person without access is given in place of the synth's name.
+WITHHELD_NAME = "Synth"
+
+
 class AccessOff(Exception):
     """The human account is missing, disabled, released or inert."""
 
@@ -156,19 +160,28 @@ class TelegramAuthority:
         self.connections = connections
         self.app = app
 
-    async def instance_identity(self, link: BotLink):
-        """Host lifecycle metadata; this does not grant access to private data."""
+    async def _instance_read(self, link: BotLink):
+        """The synth's row and what this person holds of it. A deleted synth keeps the relations it had."""
+        from deerflow.agent_instances import agent_access
         from deerflow.agent_instances.contract import InstanceIdentity
         from deerflow.persistence.agent_instances.model import AgentInstanceRow
 
-        async def read():
-            async with self.links.session_factory() as session:
-                row = await session.get(AgentInstanceRow, link.agent_ref)
-                if row is None:
-                    raise AuthorityUnavailable
-                return InstanceIdentity.from_row(row)
+        async with self.links.session_factory() as session:
+            row = await session.get(AgentInstanceRow, link.agent_ref)
+            if row is None:
+                raise AuthorityUnavailable
+            return InstanceIdentity.from_row(row), await agent_access.access(session, row.id, link.owner_user_id, deleted=True)
 
-        return await await_drained(read())
+    async def instance_identity(self, link: BotLink):
+        """Host lifecycle metadata. The name is given only to a person who has access to the synth.
+
+        What a person without access reads here is as generic as what the bot tells them: the synth's
+        current name never reaches a notice, a profile or a list through this.
+        """
+        from dataclasses import replace
+
+        identity, held = await await_drained(self._instance_read(link))
+        return identity if held is not None else replace(identity, name=WITHHELD_NAME)
 
     async def instance_policy(self, link: BotLink) -> str:
         from app.telegram_bots.policy import InstancePolicy
@@ -190,9 +203,14 @@ class TelegramAuthority:
         agents = getattr(getattr(self.app, "state", None), "agent_instances", None)
         if type(agents) is not AgentInstances or agents.directory.session_factory.kw.get("bind") is not self.links.session_factory.kw.get("bind"):
             raise AuthorityUnavailable
-        identity = await self.instance_identity(link)
+        identity, held = await self._instance_read(link)
         if getattr(self.app.state, "agent_instances", None) is not agents:
             raise AuthorityUnavailable
+        # Access settles first: a person without it is told the generic text, whatever became of the synth.
+        if held is None:
+            from dataclasses import replace
+
+            return "access.agent_off", replace(identity, name=WITHHELD_NAME)
         if identity.status == "deleted":
             return "agent.deleted", identity
         try:
@@ -215,7 +233,17 @@ class TelegramAuthority:
         return await agents.get(actor=PrincipalRef("human", link.owner_user_id), instance_id=link.agent_ref)
 
     async def instance_send_policy(
-        self, link: BotLink, *, require_use: bool, bound: bool = True, require_inspect: bool = False, require_manage: bool = False, expected_lifecycle: str | None = None, projection=None, before_snapshot=None
+        self,
+        link: BotLink,
+        *,
+        require_use: bool,
+        bound: bool = True,
+        require_inspect: bool = False,
+        require_manage: bool = False,
+        require_access: bool = False,
+        expected_lifecycle: str | None = None,
+        projection=None,
+        before_snapshot=None,
     ) -> str:
         """Final point-in-time grant, target, policy and discard decision.
 
@@ -281,9 +309,12 @@ class TelegramAuthority:
                 if require_use and (not agent_access.meets(permissions) or status != "active" or pending_discard(current) is not None):
                     raise AgentDenied("The current Telegram send is unavailable")
                 if expected_lifecycle is not None:
-                    actual = "agent.deleted" if status == "deleted" else "access.agent_off" if not lifecycle_ceiling or not agent_access.meets(permissions) else {"suspended": "agent.paused"}.get(status)
+                    # The same order as `instance_lifecycle`: access, then deletion, then the account's ceiling.
+                    actual = "access.agent_off" if not agent_access.meets(permissions) else "agent.deleted" if status == "deleted" else "access.agent_off" if not lifecycle_ceiling else {"suspended": "agent.paused"}.get(status)
                     if actual != expected_lifecycle or getattr(getattr(self.app, "state", None), "agent_instances", None) is not agents:
                         raise AuthorityUnavailable
+                if require_access and not agent_access.meets(permissions):
+                    raise AgentDenied("The current Telegram notice is unavailable")
                 if require_manage and not agent_access.manages(permissions):
                     raise AgentDenied("The current Telegram manager action is unavailable")
                 if require_inspect and not agent_access.meets(permissions):
@@ -517,7 +548,10 @@ class TelegramAuthority:
         if link.agent_kind != "instance":
             return False
         try:
-            policy = await self.instance_send_policy(link, require_use=context.purpose == "bound_message", bound=context.purpose == "bound_message", expected_lifecycle=context.expected_lifecycle)
+            # A notice about the synth's setting is sent only to a person who still has access to it.
+            policy = await self.instance_send_policy(
+                link, require_use=context.purpose == "bound_message", bound=context.purpose == "bound_message", require_access=context.expected_policy is not None, expected_lifecycle=context.expected_lifecycle
+            )
             if context.expected_policy is not None and policy != context.expected_policy:
                 raise DeliveryClaimRetired
             if context.purpose == "bound_message" and policy in {"off", "restoring"}:
