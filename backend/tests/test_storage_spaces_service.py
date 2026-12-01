@@ -139,22 +139,23 @@ async def test_provisioning_skips_wrong_kind_failed_and_nonempty_slots(space_fil
 
 
 @pytest.mark.asyncio
-async def test_the_creation_path_that_still_asks_for_an_older_agent_kind_gets_a_synth_slot(space_file_storage):
+async def test_a_slot_not_yet_relabelled_serves_a_synth_and_an_older_kind_is_asked_for_by_nobody(space_file_storage):
     from deerflow.persistence.spaces.files import SpaceBackingRow
 
     files, sf, catalog = space_file_storage
-    for slot, kind in zip(catalog.volumes, ["company", "user", "synth", "synth"], strict=True):
+    for slot, kind in zip(catalog.volumes, ["company", "user", "assistant", "employee"], strict=True):
         catalog.volumes[slot].kind = kind
     bound = []
-    for asked in ("assistant", "employee"):
-        async with files.provisioning(actor=ALICE, name=asked, custody=Custody.personal(ALICE), mode=MutationMode.NATIVE, kind=asked) as (_session, space):
+    for name in ("first", "second"):
+        async with files.provisioning(actor=ALICE, name=name, custody=Custody.personal(ALICE), mode=MutationMode.NATIVE, kind="synth") as (_session, space):
             bound.append(space.id)
     async with sf() as session:
         slots = [(await session.execute(select(SpaceBackingRow.slot_id).where(SpaceBackingRow.space_id == space_id))).scalar_one() for space_id in bound]
-    assert [catalog.volumes[slot].kind for slot in slots] == ["synth", "synth"]
-    with pytest.raises(ValueError, match="Unknown storage kind"):
-        async with files.provisioning(actor=ALICE, name="Nothing", custody=Custody.personal(ALICE), mode=MutationMode.NATIVE, kind="gateway"):
-            pass
+    assert sorted(catalog.volumes[slot].kind for slot in slots) == ["assistant", "employee"]
+    for asked in ("assistant", "employee", "gateway"):
+        with pytest.raises(ValueError, match="Unknown storage kind"):
+            async with files.provisioning(actor=ALICE, name="Nothing", custody=Custody.personal(ALICE), mode=MutationMode.NATIVE, kind=asked):
+                pass
 
 
 @pytest.mark.asyncio
@@ -162,7 +163,7 @@ async def test_untyped_inventory_can_assign_each_kind_and_reload_bound_slots(spa
     files, _, catalog = space_file_storage
     for spec in catalog.volumes.values():
         spec.kind = None
-    for kind in ("user", "synth", "assistant", "company"):
+    for kind in ("user", "synth", "synth", "company"):
         async with files.provisioning(actor=ALICE, name=kind, custody=Custody.personal(ALICE), mode=MutationMode.NATIVE, kind=kind):
             pass
     restarted = SpaceFiles(files.registry, catalog)
