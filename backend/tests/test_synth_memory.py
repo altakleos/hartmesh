@@ -386,3 +386,59 @@ async def test_the_marker_the_gateway_sets_itself_leaves_the_memory_out_of_a_rea
     # Somebody with access to the synth who is not in the conversation is told it is not there, never its content.
     outsider = await page(BOB)
     assert (outsider.status_code, outsider.json()["reason"]) == (404, "unavailable")
+
+
+@pytest.mark.asyncio
+async def test_a_run_streamed_without_a_thread_in_its_address_never_streams_the_synths_memory(instances, monkeypatch):
+    """``POST /api/runs/stream`` names its thread in the body, so no thread gate marks the request: starting the run does."""
+    from langgraph.checkpoint.memory import InMemorySaver
+    from langgraph.store.memory import InMemoryStore
+    from test_agent_conversations import conversations
+
+    from app.gateway import services
+    from deerflow.agent_instances import runtime
+    from deerflow.config.app_config import reset_app_config, set_app_config
+    from deerflow.runtime.runs import worker
+    from deerflow.runtime.stream_bridge.memory import MemoryStreamBridge
+    from deerflow.runtime.user_context import reset_current_user, set_current_user
+
+    agents, authority, threads, sf = await conversations(instances)
+    agent = await create(agents, shared_with=BOB)
+    chat = await authority.create(actor=BOB, instance_id=agent.id, creation_id=operation())
+    app = app_for(agents, authority, threads, monkeypatch, actor=BOB)
+    app.state.stream_bridge = MemoryStreamBridge()
+    app.state.checkpointer, app.state.store = InMemorySaver(), InMemoryStore()
+    app.state.run_events_config, app.state.scheduled_task_service, app.state.checkpoint_channel_mode = None, None, "full"
+    config = AppConfig.model_validate({"sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}})
+    provider = SimpleNamespace(app_config=config, skill_revision="e" * 64, close=lambda: None)
+
+    async def prepare(execution, **kwargs):
+        return provider
+
+    async def no_scan(*args, **kwargs):
+        return None
+
+    class Graph:
+        async def aget_state(self, config):
+            return SimpleNamespace(config={}, values={}, metadata={}, next=())
+
+        async def astream(self, graph_input, config=None, **kwargs):
+            memory = HumanMessage(content="<memory>Ana's salary is secret.</memory>", id="m1__memory", additional_kwargs={"hide_from_ui": True, "dynamic_context_reminder": True})
+            yield {"messages": [memory, HumanMessage(content="work", id="m1__user"), AIMessage(content="Work complete", id="a1")]}
+
+    monkeypatch.setattr(runtime, "prepare_environment", prepare)
+    monkeypatch.setattr(services, "resolve_agent_factory", lambda *_: lambda **kwargs: Graph())
+    monkeypatch.setattr(worker, "capture_output_snapshot", no_scan)
+    monkeypatch.setattr(worker, "capture_workspace_snapshot", no_scan)
+    set_app_config(config)
+    token = set_current_user(SimpleNamespace(id="bob", system_role="user", role="user"))
+    try:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test", cookies={"access_token": "fixture"}) as client:
+            body = {"input": {"messages": [{"role": "user", "content": "work"}]}, "config": {"configurable": {"thread_id": chat["thread_id"]}}}
+            answer = await asyncio.wait_for(client.post("/api/runs/stream", json=body), 60)
+    finally:
+        reset_current_user(token)
+        reset_app_config()
+    assert answer.status_code == 200, answer.text
+    assert "event: values" in answer.text and "Work complete" in answer.text
+    assert "salary is secret" not in answer.text and "m1__memory" not in answer.text
