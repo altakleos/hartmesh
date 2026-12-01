@@ -17,6 +17,7 @@ from uuid import uuid4
 import pytest
 
 from app.gateway import storage_init as si
+from deerflow.spaces.provision import plan_counts
 
 PREFLIGHT = si.StorageInitializer.preflight
 MOUNT_FACTS = si.StorageInitializer.mounted_image_facts
@@ -50,14 +51,41 @@ def test_malformed_command_line_prints_the_document_and_exits_one(argv, capsys):
     assert lines[0] == json.dumps(doc, sort_keys=True)
 
 
-def test_absent_keys_use_ten_seats_one_assistant_per_user_and_ten_employees():
+def test_absent_keys_use_ten_seats_ten_synths_and_one_gib_each():
     default = si.parse_plan({})
     assert default is not None and default.users == 10
-    assert default.ai_assistants_per_user == 1 and default.ai_employees == 10
+    assert default.synths == 10 and default.synth_gib == 1
+    assert plan_counts(default) == {"user": 10, "synth": 10, "company": 1}
     assert all(value == 1 << 30 for value in si.plan_capacities(default).values())
+    assert sum(plan_counts(default).values()) == 21
     p = si.parse_plan({"HARTMESH_USERS": " 2 "})
     assert p.users == 2 and p.user_gib == p.company_gib == 1
-    assert p.ai_assistants_per_user == 1 and p.ai_employees == 10
+    assert p.synths == 10 and p.synth_gib == 1
+
+
+def test_the_keys_set_the_synth_count_and_capacity_and_the_old_agent_keys_are_never_read():
+    plan = si.parse_plan({"HARTMESH_USERS": "3", "HARTMESH_SYNTHS": "7", "HARTMESH_SYNTH_STORAGE_GIB": " 4 "})
+    assert (plan.users, plan.synths, plan.synth_gib) == (3, 7, 4)
+    # The old keys set nothing, and a value that was invalid for one of them refuses nothing.
+    old = {"HARTMESH_AI_ASSISTANTS_PER_USER": "10", "HARTMESH_AI_EMPLOYEES": "on", "HARTMESH_AI_ASSISTANT_STORAGE_GIB": "0", "HARTMESH_AI_EMPLOYEE_STORAGE_GIB": "5000"}
+    assert si.parse_plan({"HARTMESH_USERS": "3", **old}) == si.parse_plan({"HARTMESH_USERS": "3"})
+    assert set(si.KEYS) == {"HARTMESH_USERS", "HARTMESH_USER_STORAGE_GIB", "HARTMESH_SYNTHS", "HARTMESH_SYNTH_STORAGE_GIB", "HARTMESH_COMPANY_STORAGE_GIB"}
+
+
+@pytest.mark.parametrize("raw,low,high", [("HARTMESH_SYNTHS", 0, 100), ("HARTMESH_SYNTH_STORAGE_GIB", 1, 1024)])
+def test_each_synth_key_is_checked_against_its_bounds(raw, low, high):
+    for value in (low, high):
+        assert si.parse_plan({"HARTMESH_USERS": "2", raw: str(value)}) is not None
+    for value in (str(low - 1), str(high + 1), "1.5", "on", "off", "x"):
+        with pytest.raises(si.Refused, match=f"{raw} must be a whole number"):
+            si.parse_plan({"HARTMESH_USERS": "2", raw: value})
+
+
+def test_the_synth_count_refusal_says_on_and_off_are_not_values():
+    with pytest.raises(si.Refused, match=r"HARTMESH_SYNTHS must be a whole number from 0 to 100 \(or absent\); on and off are not values of this key"):
+        si.parse_plan({"HARTMESH_SYNTHS": "on"})
+    with pytest.raises(si.Refused, match=r"HARTMESH_SYNTH_STORAGE_GIB must be a whole number of GiB from 1 to 1024 \(or absent\)$"):
+        si.parse_plan({"HARTMESH_SYNTH_STORAGE_GIB": "0"})
 
 
 @pytest.mark.parametrize("key", list(si.KEYS))
@@ -67,9 +95,9 @@ def test_invalid_key_values_are_refused_with_the_renderer_texts(key, value):
         si.parse_plan({"HARTMESH_USERS": "2", key: value})
 
 
-def test_prepare_refuses_a_plan_above_max_spaces_with_the_renderer_text():
-    with pytest.raises(si.Refused, match="the keys call for 1201 Spaces.*at most 256"):
-        si.parse_plan({"HARTMESH_USERS": "100", "HARTMESH_AI_ASSISTANTS_PER_USER": "10", "HARTMESH_AI_EMPLOYEES": "100"})
+def test_the_largest_keys_call_for_201_spaces_and_are_never_refused_for_their_count():
+    plan = si.parse_plan({"HARTMESH_USERS": "100", "HARTMESH_SYNTHS": "100"})
+    assert sum(plan_counts(plan).values()) == 201 <= si.MAX_SPACES
 
 
 def test_fstab_sync_rewrites_only_between_the_markers(tmp_path):
@@ -293,18 +321,18 @@ def operator(tmp_path, monkeypatch):
     monkeypatch.setattr(si.Host, "run", host_run)
     original_statvfs = si.os.statvfs
     monkeypatch.setattr(si.os, "statvfs", lambda p: SimpleNamespace(f_blocks=50 << 30, f_frsize=1, f_bavail=48 << 30, f_favail=1_000_000) if Path(p) == tmp_path / "spaces" else original_statvfs(p))
-    tool = si.StorageInitializer(tmp_path, si.parse_plan({"HARTMESH_USERS": "2", "HARTMESH_AI_ASSISTANTS_PER_USER": "1", "HARTMESH_AI_EMPLOYEES": "1"}), capacities=dict.fromkeys(si.KINDS, 32 << 20), fstab_path=tmp_path / "fstab")
+    tool = si.StorageInitializer(tmp_path, si.parse_plan({"HARTMESH_USERS": "2", "HARTMESH_SYNTHS": "3"}), capacities=dict.fromkeys(si.KINDS, 32 << 20), fstab_path=tmp_path / "fstab")
     tool.setup()
     return tool, mounted, commands
 
 
-def test_prepare_prepares_every_space_the_seven_keys_call_for_typed_by_kind(operator):
+def test_prepare_prepares_every_space_the_five_keys_call_for_typed_by_kind(operator):
     tool, mounted, commands = operator
     doc = tool.prepare()
     assert doc["returncode"] == 0 and doc["verdict"] == "complete"
-    assert doc["prepared_now"] == dict(company=1, user=2, assistant=2, employee=1)
+    assert doc["prepared_now"] == dict(company=1, user=2, synth=3)
     entries = json.loads(tool.manifest.read_text(encoding="utf-8"))["volumes"]
-    assert [e["kind"] for e in entries] == ["company", "user", "user", "assistant", "assistant", "employee"]
+    assert [e["kind"] for e in entries] == ["company", "user", "user", "synth", "synth", "synth"]
     assert all(e["max_inodes"] == (32 << 20) // 8192 and "host_image_path" not in e for e in entries)
     assert len(mounted) == 6 and len([c for c in commands if c[0] == "mkfs.ext4"]) == 6
 
@@ -315,8 +343,8 @@ def test_prepare_is_idempotent_and_prepares_only_the_missing_slots(operator):
     before = tool.manifest.read_bytes()
     assert tool.prepare()["verdict"] == "nothing-to-do"
     assert tool.manifest.read_bytes() == before
-    tool.plan = tool.plan.model_copy(update={"ai_employees": 2})
-    assert tool.prepare()["prepared_now"] == dict(company=0, user=0, assistant=0, employee=1)
+    tool.plan = tool.plan.model_copy(update={"synths": 4})
+    assert tool.prepare()["prepared_now"] == dict(company=0, user=0, synth=1)
     assert len([c for c in commands if c[0] == "mkfs.ext4"]) == 7
 
 
@@ -366,17 +394,18 @@ def test_prepare_with_every_key_absent_prepares_the_default_plan(operator):
     assert tool.plan is not None
     tool.capacities = si.plan_capacities(tool.plan)
     doc = tool.prepare()
-    counts = dict(company=1, user=10, assistant=10, employee=10)
+    counts = dict(company=1, user=10, synth=10)
     assert doc["returncode"] == 0 and doc["verdict"] == "complete"
     assert doc["prepared_now"] == doc["prepared"] == counts
     assert doc["missing"] == dict.fromkeys(si.KINDS, 0)
     assert doc["fits"] is True
-    assert doc["required_bytes"] == doc["reserved_bytes"] == 31 << 30
+    # Ten user slots, ten synth slots and the company slot: 21 GiB.
+    assert doc["required_bytes"] == doc["reserved_bytes"] == 21 << 30
     assert doc["headroom_bytes"] == 5 << 30
-    assert doc["fstab"]["entries"] == len(mounted) == 31
-    assert len([command for command in commands if command[0] == "mkfs.ext4"]) == 31
+    assert doc["fstab"]["entries"] == len(mounted) == 21
+    assert len([command for command in commands if command[0] == "mkfs.ext4"]) == 21
     entries = json.loads(tool.manifest.read_text(encoding="utf-8"))["volumes"]
-    assert [entry["kind"] for entry in entries] == ["company"] + ["user"] * 10 + ["assistant"] * 10 + ["employee"] * 10
+    assert [entry["kind"] for entry in entries] == ["company"] + ["user"] * 10 + ["synth"] * 10
     assert all(entry["max_bytes"] == 1 << 30 and entry["max_inodes"] == 131_072 for entry in entries)
 
 
@@ -485,7 +514,7 @@ def test_prepare_refuses_retained_plus_missing_slots_above_limit(operator, monke
     tool.prepare()
     before = tool.manifest.read_bytes()
     monkeypatch.setattr(si, "MAX_SPACES", 6)
-    tool.plan = tool.plan.model_copy(update={"ai_assistants_per_user": 0, "ai_employees": 4})
+    tool.plan = tool.plan.model_copy(update={"synths": 4})
     commands.clear()
     with pytest.raises(si.Refused, match="existing pool plus missing slots"):
         tool.prepare()
@@ -604,6 +633,181 @@ def test_resize_by_kind_preserves_other_kinds_and_updates_bound(operator, monkey
         assert current.max_bytes == (64 << 20 if spec.kind == "user" else 32 << 20)
         assert current.max_inodes == current.max_bytes // 8192
     assert len([c for c in commands if c[0] == "resize2fs"]) == 2
+
+
+def older_inventory(tool, kinds):
+    """Make the synth slots of a prepared pool read as an earlier release recorded them, as `kinds` says in slot order."""
+    inventory = tool.load()
+    synths = [slot for slot, spec in inventory.volumes.items() if spec.kind == "synth"]
+    assert len(synths) == len(kinds)
+    for slot, kind in zip(synths, kinds, strict=True):
+        inventory.volumes[slot] = replace(inventory.volumes[slot], kind=kind)
+    tool.publish(inventory)
+    return synths
+
+
+def recorded_kinds(tool):
+    return [entry["kind"] for entry in json.loads(tool.manifest.read_text(encoding="utf-8"))["volumes"]]
+
+
+def test_prepare_relabels_every_assistant_and_employee_slot_as_synth_keeping_sizes_and_files(operator, capsys):
+    tool, _, commands = operator
+    tool.prepare()
+    slots = older_inventory(tool, ["assistant", "assistant", "employee"])
+    before = tool.load().volumes
+    (before[slots[0]].mount_path / "data").mkdir(exist_ok=True)
+    (before[slots[0]].mount_path / "data" / "kept.txt").write_bytes(b"files stay where they are")
+    capsys.readouterr()
+    commands.clear()
+    doc = tool.prepare()
+    assert doc["returncode"] == 0 and doc["verdict"] == "nothing-to-do"
+    assert doc["relabelled"] == {"assistant": 2, "employee": 1}
+    assert doc["prepared"] == {"company": 1, "user": 2, "synth": 3} and doc["prepared_now"] == dict(company=0, user=0, synth=0)
+    assert recorded_kinds(tool) == ["company", "user", "user", "synth", "synth", "synth"]
+    after = tool.load().volumes
+    assert {slot: (spec.max_bytes, spec.max_inodes, spec.filesystem_uuid, spec.image_path, spec.mount_path) for slot, spec in after.items()} == {
+        slot: (spec.max_bytes, spec.max_inodes, spec.filesystem_uuid, spec.image_path, spec.mount_path) for slot, spec in before.items()
+    }
+    assert (after[slots[0]].mount_path / "data" / "kept.txt").read_bytes() == b"files stay where they are"
+    assert not [command for command in commands if command[0] in {"mkfs.ext4", "resize2fs", "umount"}]
+    assert "storage-init: relabelled 3 spaces as synth (2 assistant, 1 employee)" in capsys.readouterr().err.splitlines()
+
+
+def test_a_bound_slot_is_relabelled_too_and_the_relabel_touches_nothing_else(operator):
+    tool = operator[0]
+    tool.prepare()
+    slots = older_inventory(tool, ["employee", "employee", "assistant"])
+    bound = tool.load().volumes[slots[0]]
+    (bound.mount_path / "data" / "agent-home.txt").write_bytes(b"a synth already lives here")
+    assert tool.prepare()["relabelled"] == {"assistant": 1, "employee": 2}
+    assert tool.load().volumes[slots[0]].kind == "synth"
+    assert (bound.mount_path / "data" / "agent-home.txt").read_bytes() == b"a synth already lives here"
+
+
+def test_the_relabel_comes_before_the_fit_check_and_is_one_publication(operator, monkeypatch):
+    tool = operator[0]
+    tool.prepare()
+    older_inventory(tool, ["assistant", "assistant", "employee"])
+    seen = []
+    original = si.storage_fit
+
+    def fit(pool, plan, inventory, **kwargs):
+        # What the fit counts, and what the inventory on disk says, at the moment it is asked.
+        seen.append(([spec.kind for spec in inventory.volumes.values()], recorded_kinds(tool)))
+        return original(pool, plan, inventory, **kwargs)
+
+    monkeypatch.setattr(si, "storage_fit", fit)
+    replaced = []
+    real_replace = si.os.replace
+    monkeypatch.setattr(si.os, "replace", lambda *args, **kwargs: (replaced.append(args[1]), real_replace(*args, **kwargs))[1])
+    tool.prepare()
+    assert seen and all(set(counted) == {"company", "user", "synth"} and set(on_disk) == {"company", "user", "synth"} for counted, on_disk in seen)
+    assert replaced == [tool.manifest]
+
+
+def test_the_relabel_is_atomic_and_the_next_run_finishes_what_an_interrupted_one_left(operator, monkeypatch):
+    tool = operator[0]
+    tool.prepare()
+    older_inventory(tool, ["assistant", "employee", "assistant"])
+    before = tool.manifest.read_bytes()
+    real_replace = si.os.replace
+
+    def interrupted(*args, **kwargs):
+        raise OSError(errno.EIO, "interrupted before the replacement")
+
+    monkeypatch.setattr(si.os, "replace", interrupted)
+    with pytest.raises(OSError):
+        tool.prepare()
+    assert tool.manifest.read_bytes() == before
+    assert recorded_kinds(tool).count("synth") == 0 and {"assistant", "employee"} <= set(recorded_kinds(tool))
+    monkeypatch.setattr(si.os, "replace", real_replace)
+    doc = tool.prepare()
+    assert doc["relabelled"] == {"assistant": 2, "employee": 1} and doc["verdict"] == "nothing-to-do"
+    assert recorded_kinds(tool) == ["company", "user", "user", "synth", "synth", "synth"]
+
+
+def test_a_repeated_prepare_relabels_nothing_and_publishes_nothing(operator, monkeypatch, capsys):
+    tool = operator[0]
+    tool.prepare()
+    older_inventory(tool, ["assistant", "assistant", "assistant"])
+    assert tool.prepare()["relabelled"] == {"assistant": 3, "employee": 0}
+    settled = tool.manifest.read_bytes()
+    capsys.readouterr()
+    monkeypatch.setattr(si.os, "replace", lambda *args, **kwargs: pytest.fail("nothing is left to relabel, so nothing is published"))
+    doc = tool.prepare()
+    assert doc["relabelled"] == {"assistant": 0, "employee": 0} and doc["verdict"] == "nothing-to-do"
+    assert tool.manifest.read_bytes() == settled
+    assert "relabelled" not in capsys.readouterr().err
+
+
+def test_relabelled_slots_count_toward_the_synth_key_and_only_the_missing_ones_are_prepared(operator):
+    tool, _, commands = operator
+    tool.prepare()
+    older_inventory(tool, ["assistant", "employee", "employee"])
+    tool.plan = tool.plan.model_copy(update={"synths": 5})
+    commands.clear()
+    doc = tool.prepare()
+    assert doc["relabelled"] == {"assistant": 1, "employee": 2}
+    assert doc["prepared_now"] == dict(company=0, user=0, synth=2) and doc["prepared"]["synth"] == 5
+    assert len([command for command in commands if command[0] == "mkfs.ext4"]) == 2
+    assert recorded_kinds(tool).count("synth") == 5 and not {"assistant", "employee"} & set(recorded_kinds(tool))
+
+
+def test_slots_beyond_the_key_are_kept_as_surplus_when_the_old_counts_become_synth_slots(operator):
+    """At the old defaults the ten assistant and ten employee slots become twenty synth slots; the key calls for ten, so nothing is prepared and nothing is removed."""
+    tool, _, commands = operator
+    tool.plan = tool.plan.model_copy(update={"synths": 20})
+    tool.prepare()
+    slots = older_inventory(tool, ["assistant"] * 10 + ["employee"] * 10)
+    tool.plan = tool.plan.model_copy(update={"synths": 10})
+    commands.clear()
+    doc = tool.prepare()
+    assert doc["relabelled"] == {"assistant": 10, "employee": 10}
+    assert doc["prepared"]["synth"] == 20 and doc["missing"] == dict.fromkeys(si.KINDS, 0) and doc["prepared_now"]["synth"] == 0
+    assert set(tool.load().volumes) >= set(slots) and recorded_kinds(tool).count("synth") == 20
+    assert not [command for command in commands if command[0] in {"mkfs.ext4", "umount"}]
+
+
+def test_the_relabel_happens_even_when_the_missing_slots_do_not_fit_the_disk(operator, monkeypatch):
+    tool, _, commands = operator
+    tool.prepare()
+    older_inventory(tool, ["assistant", "assistant", "employee"])
+    tool.plan = tool.plan.model_copy(update={"synths": 6})
+    original = si.storage_fit
+    monkeypatch.setattr(si, "storage_fit", lambda *args, **kwargs: replace(original(*args, **kwargs), fits=False, free_bytes=1 << 30))
+    commands.clear()
+    doc = tool.prepare()
+    assert doc["verdict"] == "disk" and doc["relabelled"] == {"assistant": 2, "employee": 1}
+    assert recorded_kinds(tool) == ["company", "user", "user", "synth", "synth", "synth"]
+    assert not [command for command in commands if command[0] == "mkfs.ext4"]
+    assert "3 synth spaces of" in doc["note"]
+
+
+def test_status_counts_the_older_kinds_as_synth_so_the_check_before_an_upgrade_reports_the_new_plan(operator):
+    tool = operator[0]
+    tool.prepare()
+    older_inventory(tool, ["assistant", "assistant", "employee"])
+    before = tool.manifest.read_bytes()
+    doc = tool.status()
+    assert doc["prepared"] == {"company": 1, "user": 2, "synth": 3} and doc["missing"] == dict.fromkeys(si.KINDS, 0)
+    assert doc["plan"]["synth"]["count"] == 3 and set(doc["plan"]) == {"company", "user", "synth"}
+    assert [row["kind"] for row in doc["spaces"] if row["kind"] not in ("company", "user")] == ["assistant", "assistant", "employee"]
+    assert tool.manifest.read_bytes() == before
+
+
+def test_resize_by_synth_kind_grows_the_slots_not_yet_relabelled(operator, monkeypatch):
+    tool, _, commands = operator
+    tool.prepare()
+    slots = older_inventory(tool, ["assistant", "employee", "synth"])
+    monkeypatch.setattr(si, "read_ext4_identity", lambda path: tool.load().volumes[path.stem].filesystem_uuid)
+    commands.clear()
+    doc = tool.resize("1", kind="synth", capacity_bytes=64 << 20)
+    assert doc["returncode"] == 0 and sorted(row["slot_id"] for row in doc["grown"]) == sorted(slots)
+    after = tool.load().volumes
+    assert [after[slot].kind for slot in slots] == ["assistant", "employee", "synth"]
+    assert all(after[slot].max_bytes == 64 << 20 for slot in slots)
+    with pytest.raises(si.Refused, match="--kind user, synth or company"):
+        tool.resize("1", slot=None, kind=None)
 
 
 def test_mount_identity_rejects_other_kernel_backing_file(operator, monkeypatch):

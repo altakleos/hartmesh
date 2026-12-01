@@ -108,7 +108,7 @@ def test_unconfirmed_child_never_imports_inventory_into_supervisor(monkeypatch, 
     monkeypatch.setattr(start, "_persisted_state", lambda *args: pytest.fail("unconfirmed child must retain unknown state"))
     doc = start.at_start()
     assert doc["returncode"] == 2 and doc["verdict"] == "incomplete"
-    assert doc["prepared"] is None and doc["prepared_now"] is None and doc["spaces"] == []
+    assert doc["prepared"] is None and doc["prepared_now"] is None and doc["relabelled"] is None and doc["spaces"] == []
     assert "containment could not be confirmed" in doc["note"]
     assert "storage-init: memory" in capsys.readouterr().err
 

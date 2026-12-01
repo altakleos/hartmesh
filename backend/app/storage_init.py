@@ -97,12 +97,13 @@ def end_owned_group(child) -> bool:
 def _persisted_state(doc, data):
     try:
         from app.gateway.storage_init import KINDS, StorageInitializer, parse_plan
+        from deerflow.spaces.backings import canonical_kind
 
         tool = StorageInitializer(Path(data), parse_plan(os.environ))
         inventory = tool.load(optional=True)
         if inventory:
             doc["spaces"] = [dict(slot_id=s.slot_id, kind=s.kind, max_bytes=s.max_bytes, max_inodes=s.max_inodes, mounted=os.path.ismount(s.mount_path), mounted_now=None) for s in inventory.volumes.values()]
-            doc["prepared"] = {kind: sum(s.kind == kind for s in inventory.volumes.values()) for kind in KINDS}
+            doc["prepared"] = {kind: sum(canonical_kind(s.kind) == kind for s in inventory.volumes.values()) for kind in KINDS}
             doc["reserved_bytes"] = sum(s.max_bytes for s in inventory.volumes.values())
         if tool.plan:
             _, fields = tool.pool_plan(inventory)
@@ -149,6 +150,7 @@ def at_start():
                 prepared=None,
                 missing=None,
                 prepared_now=None,
+                relabelled=None,
                 restored=None,
                 required_bytes=None,
                 reserved_bytes=None,
