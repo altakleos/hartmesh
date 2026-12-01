@@ -35,7 +35,7 @@ async def single_pool_storage(tmp_path, request, monkeypatch):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("kind", ["assistant", "employee"])
+@pytest.mark.parametrize("kind", ["synth", "assistant", "employee"])
 async def test_release_empties_data_and_control_and_returns_the_slot_only_to_its_kind(space_file_storage, kind):
     files, sf, catalog = space_file_storage
     for spec in catalog.volumes.values():
@@ -54,8 +54,7 @@ async def test_release_empties_data_and_control_and_returns_the_slot_only_to_its
     assert result == {"complete": True, "slot_released": True}
     assert not any(volume.data_path.iterdir()) and not any(volume.control_path.iterdir())
     assert slot not in files.bound_slots[kind] and slot in files.assignable_slots(kind)
-    other = "employee" if kind == "assistant" else "assistant"
-    assert slot not in files.assignable_slots(other)
+    assert slot not in files.assignable_slots("user") and slot not in files.assignable_slots("company")
     async with sf() as session:
         assert await session.get(SpaceBackingRow, space.backing_handle) is None
         intent = await session.get(SpaceFileOperationRow, (space.id, key))

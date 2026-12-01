@@ -19,7 +19,7 @@ from deerflow.persistence.spaces.files import SpaceBackingRow
 
 @pytest.fixture(autouse=True)
 def configuration(monkeypatch, request):
-    monkeypatch.setattr(agents_api_config, "_agents_api_config", AgentsApiConfig(enabled=True, ai_assistants_per_user=10, ai_employees=10))
+    monkeypatch.setattr(agents_api_config, "_agents_api_config", AgentsApiConfig(enabled=True, synths=10, synths_per_user=10))
     if "single_connection" in request.node.name:
         import _storage_spaces_test_support as support
 
@@ -49,7 +49,7 @@ async def row_count(sf):
 @pytest.mark.parametrize("limit", [0, 1])
 async def test_assistant_per_user_limit_precedes_new_enrollment_and_applies_to_admin(instances, limit):
     service, _files, sf, _catalog = instances
-    agents_api_config.set_agents_api_config(AgentsApiConfig(enabled=True, ai_assistants_per_user=limit, ai_employees=4))
+    agents_api_config.set_agents_api_config(AgentsApiConfig(enabled=True, synths=4, synths_per_user=limit))
     policy(service)
     if limit:
         await create(service)
@@ -96,7 +96,7 @@ async def test_employee_key_or_count_refuses_with_truthful_in_use(instances, all
 @pytest.mark.asyncio
 async def test_exact_creation_retry_bypasses_counts_and_allocates_no_second_home(instances):
     service, _files, sf, _catalog = instances
-    agents_api_config.set_agents_api_config(AgentsApiConfig(enabled=True, ai_assistants_per_user=1, ai_employees=1))
+    agents_api_config.set_agents_api_config(AgentsApiConfig(enabled=True, synths=2, synths_per_user=1))
     policy(service, prepared=1, allowed_key=1)
     creation_id = operation()
     original = await create(service, creation_id=creation_id)
@@ -119,25 +119,28 @@ async def test_simultaneous_creations_at_the_last_place_commit_only_one_intent(i
 
 
 @pytest.mark.asyncio
-async def test_custody_assigns_its_own_typed_slot_and_does_not_consume_another_kind(instances):
+@pytest.mark.parametrize("recorded", ["synth", "assistant", "employee"])
+async def test_every_agent_takes_a_synth_slot_and_never_consumes_a_user_or_company_slot(instances, recorded):
+    """One slot kind serves agents of either custody; a slot not yet relabelled still serves."""
     service, _files, sf, catalog = instances
     specs = list(catalog.volumes.values())
-    for spec, kind in zip(specs, ("employee", "assistant", "user", "company"), strict=True):
+    for spec, kind in zip(specs, ("user", recorded, recorded, "company"), strict=True):
         spec.kind = kind
     policy(service, prepared=1, allowed_key=1)
-    assistant = await create(service)
-    employee = await create(service, custody="company")
+    first = await create(service)
+    second = await create(service, custody="company")
     async with sf() as session:
-        rows = (await session.scalars(select(SpaceBackingRow).where(SpaceBackingRow.space_id.in_((assistant.home_id, employee.home_id))))).all()
-    by_home = {row.space_id: catalog.volumes[row.slot_id].kind for row in rows}
-    assert by_home == {assistant.home_id: "assistant", employee.home_id: "employee"}
+        rows = (await session.scalars(select(SpaceBackingRow).where(SpaceBackingRow.space_id.in_((first.home_id, second.home_id))))).all()
+    assert sorted(catalog.volumes[row.slot_id].kind for row in rows) == [recorded, recorded]
+    with pytest.raises(Refusal):
+        await create(service)
 
 
 @pytest.mark.asyncio
 async def test_typed_physical_exhaustion_retains_unfinished_identity_and_retry_never_takes_another_kind(instances):
     service, _files, sf, catalog = instances
     specs = list(catalog.volumes.values())
-    for spec, kind in zip(specs, ("assistant", "employee", "user", "company"), strict=True):
+    for spec, kind in zip(specs, ("synth", "user", "user", "company"), strict=True):
         spec.kind = kind
     policy(service)
     await create(service)
@@ -150,12 +153,12 @@ async def test_typed_physical_exhaustion_retains_unfinished_identity_and_retry_n
         assert pending.status == "provisioning" and pending.home_id is None
         pending_id = pending.id
         assert await session.scalar(select(func.count()).select_from(SpaceBackingRow)) == 1
-    specs[2].kind = "assistant"
+    specs[2].kind = "synth"
     resumed = await create(service, creation_id=creation_id)
     assert resumed.id == pending_id and resumed.status == "active"
     async with sf() as session:
         binding = await session.scalar(select(SpaceBackingRow).where(SpaceBackingRow.space_id == resumed.home_id))
-    assert catalog.volumes[binding.slot_id].kind == "assistant"
+    assert catalog.volumes[binding.slot_id].kind == "synth"
 
 
 @pytest.mark.asyncio
@@ -167,7 +170,8 @@ async def test_http_late_kind_capacity_refusal_retains_intent_and_exact_retry_re
 
     service, _files, sf, catalog = instances
     specs = list(catalog.volumes.values())
-    for spec, kind in zip(specs, ("assistant", "employee", "user", "company"), strict=True):
+    # The company copy needs a second synth slot: its source takes the first slot before the copy asks for another.
+    for spec, kind in zip(specs, ("synth", "synth" if request_kind == "company-copy" else "user", "user", "company"), strict=True):
         spec.kind = kind
     policy(service)
     custody = "personal" if request_kind == "personal" else "company"
@@ -193,7 +197,7 @@ async def test_http_late_kind_capacity_refusal_retains_intent_and_exact_retry_re
             assert pending is not None and pending.status == "provisioning" and pending.home_id is None
             pending_id = pending.id
             assert await session.scalar(select(func.count()).select_from(SpaceBackingRow)) == original_bindings
-        specs[2].kind = "assistant" if custody == "personal" else "employee"
+        specs[2].kind = "synth"
         response = await client.post(endpoint, json=body)
         assert response.status_code == 201, response.text
         assert response.json()["id"] == pending_id and response.json()["status"] == "active"
@@ -291,7 +295,7 @@ async def test_personal_count_includes_unfinished_paused_and_retired_but_exclude
     first = await create(service)
     async with sf() as session, session.begin():
         (await session.get(AgentInstanceRow, first.id)).status = status
-    agents_api_config.set_agents_api_config(AgentsApiConfig(enabled=True, ai_assistants_per_user=1, ai_employees=4))
+    agents_api_config.set_agents_api_config(AgentsApiConfig(enabled=True, synths=4, synths_per_user=1))
     if status == "deleted":
         second = await create(service)
         assert second.id != first.id

@@ -26,7 +26,7 @@ from sqlalchemy.exc import IntegrityError
 from deerflow.persistence.spaces.files import SpaceBackingRow, SpaceFileOperationRow
 from deerflow.persistence.spaces.model import SpaceGrantRow, SpaceRow
 from deerflow.spaces import directory_creation
-from deerflow.spaces.backings import BackingUnavailable, PreparedVolumeCatalog
+from deerflow.spaces.backings import BackingUnavailable, PreparedVolumeCatalog, canonical_kind, slot_serves
 from deerflow.spaces.contract import Custody, FeatureBinding, InvalidPrincipal, MutationMode, Permission, PrincipalRef, Space, SpaceConflict, SpaceDenied
 from deerflow.spaces.file_import import MAX_NAME_SUFFIX as MAX_NAME_SUFFIX
 from deerflow.spaces.file_import import FileImport, numbered_paths
@@ -132,6 +132,8 @@ class SpaceFiles:
     @asynccontextmanager
     async def provisioning(self, *, actor, name, custody, mode, feature=None, kind=None, admission=None):
         """Host-only atomic provisioning boundary for feature-owned SQL links."""
+        # A caller that still names an agent slot by an older kind gets a synth slot.
+        kind = canonical_kind(kind)
         if kind is not None and kind not in LAYOUT:
             raise ValueError("Unknown storage kind")
         creation = (
@@ -147,7 +149,8 @@ class SpaceFiles:
                 used = set((await session.execute(select(SpaceBackingRow.slot_id))).scalars())
                 volume = None
                 for slot_id, candidate_spec in self.catalog.volumes.items():
-                    if slot_id in used or getattr(candidate_spec, "kind", None) not in (kind, None):
+                    # A free slot of the wanted kind, of an older name for it, or with no kind.
+                    if slot_id in used or not slot_serves(getattr(candidate_spec, "kind", None), kind):
                         continue
                     expected = self._claim(slot_id)
                     try:
@@ -423,11 +426,11 @@ class SpaceFiles:
     def assignable_slots(self, kind, *, unverified=()):
         """A host snapshot of unbound, empty qualified capacity; never an admission."""
         excluded = set(unverified).union(*self.bound_slots.values(), *self.unclaimed_slots.values())
-        return {slot for slot, spec in self.catalog.volumes.items() if getattr(spec, "kind", None) in (kind, None) and slot not in excluded}
+        return {slot for slot, spec in self.catalog.volumes.items() if slot_serves(getattr(spec, "kind", None), kind) and slot not in excluded}
 
     def failed_slots(self, kind, *, unverified):
         """A host snapshot of capacity failing its proof, whoever it is still bound to."""
-        return {slot for slot, spec in self.catalog.volumes.items() if getattr(spec, "kind", None) in (kind, None) and slot in unverified}
+        return {slot for slot, spec in self.catalog.volumes.items() if slot_serves(getattr(spec, "kind", None), kind) and slot in unverified}
 
     async def binding_verified(self, space_id):
         """Project backing facts without holding SQL across filesystem proof."""
