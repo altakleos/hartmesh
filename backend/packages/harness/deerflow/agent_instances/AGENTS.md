@@ -1,5 +1,16 @@
 # Persistent agent instances
 
+`agent_access.py` alone reads people's rows in `agent_instance_grants` and tests
+their level: `access` (who may use an agent), `owner` (who may change it),
+`people`/`at_level` for SQL, `everyone` for all of them. `AgentConversations`
+(`clause`, `allowed`, `locked_permission`) decides who reads a conversation.
+Callers keep their own refusals, locks and transactions. `area` is the host
+acting on a Home for one person under that level, without their Space grant, for
+the Files tab, artifacts, presented files, memory and lifecycle; what is stored
+keeps the person, and a lifecycle fence stays `human`/`lifecycle`. Work sources,
+proposal adoption, publishing, Home state in `GET /{id}` and Telegram file
+exports still read the person's Space grant.
+
 `connections.py` stores instance grants in the same locked extensions-config
 write as the registry-owned installation binding. Re-read grants and eligibility
 from the current file. Keep catalog selections independent; edits and disable
@@ -238,7 +249,7 @@ including late activation and primed caches. Capture bounded public bytes and re
 their native revision separately from live host activation. Home copies are mutable
 data, not authority or immutable execution evidence. Instance DeerMem facts and
 all summaries use SQL through the portable storage port, with explicit current
-Inspect/Home READ and execution Use. Never substitute user IDs or disk indexes.
+Inspect and execution Use. Never substitute user IDs or disk indexes.
 Resource→thread→instance locks admit snapshots/commits; release before extraction.
 Capture epoch when queued and retain it across retries. Clear/import retire old
 epochs atomically; lifecycle generations and conversation tombstones reject stale
@@ -248,7 +259,7 @@ Scheduling and a separate storage ACL engine stay outside this module.
 
 `change(host_admission=...)` adds a trusted borrowed-session condition under the
 Home→instance locks during withdrawal and finalization; it never replaces current
-human, Manage or ADMIN checks. The operator CLI uses it for orphan recovery and
+human or Manage checks. The operator CLI uses it for orphan recovery and
 retains immutable intent/handoff events in the Home's existing event stream.
 Reserve generation room before publishing recovery grants. Exact partial retries
 must preserve target, host, original facts, grants and lifecycle attribution.
@@ -256,8 +267,8 @@ must preserve target, host, original facts, grants and lifecycle attribution.
 Lifecycle uses the host-only callback inside qualified attachment retirement:
 resource→attachment→instance, capture exact intent/IDs and withdraw generation
 before effects. Pending never proves containment. Empty/completed retries never
-retire replacements; finalization proves captured IDs fenced under current ADMIN
-and Manage before reconciling Home generation. Delete commits both tombstones and
+retire replacements; finalization proves captured IDs fenced under current Manage
+and Inspect before reconciling Home generation. Delete commits both tombstones and
 the false-retention event atomically; Gateway then makes one guarded host release.
 Deleted agents cannot restore. Preserve current rights on other restores.
 Company delegates resolve exact intents with original
@@ -266,7 +277,7 @@ requires current ownership; retry uses the committed immutable snapshot. Rename
 must reject pending lifecycle intents. Explicit company targets copy approved
 business data, then use existing resource/memory transfer; no private inheritance.
 
-Manage/Home ADMIN may abandon only after captured and current attachments are fenced.
+Manage + Inspect may abandon only after captured and current attachments are fenced.
 Keep original attribution and suspended status. Grant actions map Inspect to17,
 Inspect+Manage to27, otherwise0; write Home access before instance membership.
 Abandon resets from current membership, removing retired recipients. Fence caller

@@ -160,8 +160,8 @@ the run. Existing conversations remain readable.
 
 The AI employee's runtime guidance describes its admitted persistent Home and
 available file tools. Files survive conversations; clearing recalled memory does
-not remove them. Presenting an output registers a mutable reference: viewing it
-still requires current Home READ, and explicit downloading also requires EXPORT.
+not remove them. Presenting an output registers a mutable reference: viewing and
+downloading it still require current access to see all the agent's work.
 A registered reference does not certify a completed download or immutable bytes.
 Memory-bearing and cross-requester copied history require current Inspect;
 references and branches check their destination audience before copying context.
@@ -5677,7 +5677,7 @@ Your unwavering commitment and expertise have been the driving force behind Deer
 
 [![Star History Chart](https://star-history.dera.page/svg?repos=bytedance/deer-flow&type=Date)](https://star-history.dera.page/#bytedance/deer-flow&Date)
 
-Managers with current Home ADMIN can abandon an obsolete pending lifecycle operation only after its exact captured environments are confirmed fenced. The intent and original actor remain recorded; grants are unchanged and the agent stays suspended until explicit restore. Existing-chat legacy uploads, browser and sidecar actions require a positive unbound lookup.
+Managers who can see all work can abandon an obsolete pending lifecycle operation only after its exact captured environments are confirmed fenced. The intent and original actor remain recorded; grants are unchanged and the agent stays suspended until explicit restore. Existing-chat legacy uploads, browser and sidecar actions require a positive unbound lookup.
 
 ### Runtime product and provider identity
 

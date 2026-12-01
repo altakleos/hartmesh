@@ -257,6 +257,9 @@ Host-only grant admission callbacks add domain preconditions under the same
 resource lock; they never bypass mandatory grants or reach browser/plugin input.
 Consumers acquire their own SQL parent after the resource parent. A callback
 rejection rolls back the grant, event and generation together.
+A `HostActor` carries the host's own rule for one Space. Admission asks that rule,
+in its transaction, where it would read the subject's grant; every other check and
+the recorded subject stay. Only trusted host code may make one.
 
 `SpaceFiles` binds a qualified empty inventory slot atomically to resource
 creation. Slot/UUID uniqueness prevents duplicate allocation; used bindings

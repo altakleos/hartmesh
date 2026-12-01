@@ -143,8 +143,8 @@ source records from the child's prose or replace them with fresh provider reads.
 
 Presentation registers mutable output references, not a completed human transfer.
 `present_files` does not establish file existence. Same-call `bash.present`
-validates observed metadata; neither bypasses current Home READ or explicit
-EXPORT at retrieval. Preserve `PRESENTED_FILES_KEY` and deduplication semantics.
+validates observed metadata; neither bypasses the reader's current Inspect at
+retrieval. Preserve `PRESENTED_FILES_KEY` and deduplication semantics.
 
 MCP routing priority coercion stays aligned between `tool_search._routing_priority`
 and `McpRoutingMiddleware._normalize_index`: use `int(value)`, falling back to
