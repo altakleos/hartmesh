@@ -1743,8 +1743,8 @@ def test_readme_states_that_an_absent_key_means_its_default():
     text = (PROFILE / "README.md").read_text(encoding="utf-8")
     section = text.split("## Storage and agents\n", 1)[1].split("\n## ", 1)[0].lstrip()
     assert section.startswith("An absent key means its default.")
-    assert "31 GiB" in section and "31 slots" in section
-    assert "HARTMESH_AI_ASSISTANTS_PER_USER=0" in section and "HARTMESH_AI_EMPLOYEES=0" in section
+    assert "21 GiB" in section and "21 slots" in section
+    assert "`HARTMESH_SYNTHS=0`" in section
     assert "no key that turns storage off" in section
     assert '"storage": "ready"' in section and '"agents": "ready"' in section
     assert "ai()" in section and "release-seat" in section
@@ -1756,8 +1756,9 @@ def test_readme_documents_agent_commands_with_the_entrypoints_privilege_drop():
     assert '--reuid=1000 --regid=1000 --groups="$(stat -c %g /var/run/docker.sock)"' in function
     assert "--inh-caps=-all --no-new-privs" in function
     assert "HOME=/tmp/gateway-home DOCKER_CONFIG=/tmp/gateway-home/.docker PYTHONPATH=. uv run --no-sync python -m app.gateway.agent_instances" in function
-    for command in ("list", "status", "close-workspace", "verify", "export", "supervise", "delete", "adopt-host", "settle"):
+    for command in ("list", "status", "close-workspace", "verify", "export", "assign-owner", "delete", "adopt-host", "settle"):
         assert f"##### `{command}`" in section
+    assert "##### `supervise`" not in section
     assert "### Roles and the provider's name" in section
     assert "### What has been verified" in section
     assert "27 named acceptance cases" in section and "runc alias" in section
@@ -1802,8 +1803,44 @@ def test_readme_describes_current_chat_storage_and_reclamation_limits():
     assert "Partial paired cleanup survives restart" in section
     assert "94 seconds" in section and "illustrative" in section
     assert "bytes and inodes per conversation are unmeasured" in section
-    for key in {"HARTMESH_USERS", "HARTMESH_USER_STORAGE_GIB", "HARTMESH_AI_ASSISTANTS_PER_USER", "HARTMESH_AI_ASSISTANT_STORAGE_GIB", "HARTMESH_AI_EMPLOYEES", "HARTMESH_AI_EMPLOYEE_STORAGE_GIB", "HARTMESH_COMPANY_STORAGE_GIB"}:
+    for key in {"HARTMESH_USERS", "HARTMESH_USER_STORAGE_GIB", "HARTMESH_SYNTHS", "HARTMESH_SYNTHS_PER_USER", "HARTMESH_SYNTH_STORAGE_GIB", "HARTMESH_COMPANY_STORAGE_GIB"}:
         assert key + "=" in section
+    # The old keys are named only to say that they are no longer read.
+    for key in ("HARTMESH_AI_ASSISTANTS_PER_USER", "HARTMESH_AI_EMPLOYEES", "HARTMESH_AI_ASSISTANT_STORAGE_GIB", "HARTMESH_AI_EMPLOYEE_STORAGE_GIB"):
+        assert key + "=" not in section and key + "`" in section
+
+
+def test_the_runbook_quotes_the_renderers_synth_summary_warning_and_refusals_as_it_writes_them(render_config) -> None:
+    """What the operator reads in the runbook is what the renderer prints, byte for byte."""
+    section = (PROFILE / "README.md").read_text(encoding="utf-8").split("## Storage and agents\n", 1)[1].split("\n## ", 1)[0]
+    warning = render_config.removed_keys_warning({"HARTMESH_AI_ASSISTANTS_PER_USER": "1", "HARTMESH_AI_EMPLOYEES": "10"})
+    assert f"render_config: warning: {warning}\n" in section
+    document: dict = {}
+    render_config._storage_sections(document, {})
+    assert f"`{render_config.storage_summary(document).rstrip()}`" in section
+    for key, value in (("HARTMESH_SYNTHS", "on"), ("HARTMESH_SYNTHS_PER_USER", "101"), ("HARTMESH_SYNTH_STORAGE_GIB", "0"), ("HARTMESH_USERS", "0")):
+        with pytest.raises(render_config.RenderError) as refused:
+            render_config._storage_sections({}, {key: value})
+        assert f"| `{refused.value}` |" in section
+    with pytest.raises(render_config.RenderError) as refused:
+        render_config._storage_sections({"agents_api": {}}, {})
+    assert f"| ``{refused.value}`` |" in section
+    assert "the keys call for <n> Spaces" not in section
+
+
+def test_the_runbook_has_the_upgrade_to_synths_after_the_paths_and_the_owner_lines_the_gateway_writes() -> None:
+    from app.gateway.synth_owner_lines import over_limit_text
+
+    section = (PROFILE / "README.md").read_text(encoding="utf-8").split("## Storage and agents\n", 1)[1].split("\n## ", 1)[0]
+    assert section.index("### Paths under `/mnt/user-data`") < section.index("### Upgrading to synths") < section.index("### Rolling back")
+    upgrade = section.split("### Upgrading to synths\n", 1)[1].split("\n### ", 1)[0]
+    for step in ("Snapshot the data disk at the platform, before `hm up`", "`ai status` must show `upgrade_moves_pending` 0", "`si resize --kind synth <GiB>`", "`ai settle --space <id> --operation <id>`", "Remove the old keys from `.env`."):
+        assert step in upgrade
+    line = over_limit_text("account <id>", 7, 5)
+    assert f"`agents: {line}`" in section
+    assert "an earlier Gateway refuses to start on the database head `0059_synths`" in section
+    for verb in ("assign-owner", "delete", "list", "status"):
+        assert f"##### `{verb}`" in section
 
 
 # Telegram configuration is reserved until the complete first stage ships.
