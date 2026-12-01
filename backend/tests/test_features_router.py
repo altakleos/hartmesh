@@ -170,11 +170,12 @@ async def _managed_features(startup, *, user_id="alice", source="session", attri
 
 @pytest.mark.asyncio
 async def test_features_report_one_synth_count_with_only_the_callers_own_synths_as_mine(startup):
-    from _storage_spaces_test_support import ALICE, operation
-    from test_agent_instances import definition
+    from _storage_spaces_test_support import ALICE
 
     agents = startup[-1]
-    await agents._enroll(ALICE, {"name": "Pending fixture", "custody": "personal", "supervisor_id": "alice"}, definition(), operation())
+    from test_agent_instances import pending_creation
+
+    await pending_creation(agents, actor=ALICE)
     response = await _managed_features(startup)
     assert response["storage_spaces"] == {"enabled": True, "backend": "fixed-ext4", "native_attachments": False, "editor_concurrency": "shared", "user_spaces": False, "state": "ready", "reason": None, "own": "not-assigned"}
     assert response["file_browser"] == {"versions": [1], "storage_mode": "spaces", "operations": {"personal": ["select", "folder"], "shared": ["select", "folder", "remove"], "agent": ["select", "folder", "content", "text"]}}
@@ -200,8 +201,8 @@ async def test_features_report_one_synth_count_with_only_the_callers_own_synths_
 @pytest.mark.asyncio
 async def test_features_report_the_value_of_the_key_as_allowed_and_count_every_synth_not_deleted(startup):
     """With more synths than the key, `allowed` is the key's value while the allowance itself never falls below use."""
-    from _storage_spaces_test_support import ALICE, BOB, operation
-    from test_agent_instances import create, definition
+    from _storage_spaces_test_support import ALICE, BOB
+    from test_agent_instances import create, pending_creation
 
     from deerflow.persistence.agent_instances.model import AgentInstanceRow
 
@@ -213,7 +214,7 @@ async def test_features_report_the_value_of_the_key_as_allowed_and_count_every_s
         (await session.get(AgentInstanceRow, gone.id)).status = "deleted"
     # Two are the caller's, one is another person's: it counts for the company and not for the caller.
     for actor, name in ((ALICE, "One"), (ALICE, "Two"), (BOB, "Three")):
-        await agents._enroll(actor, {"name": name, "custody": "personal", "supervisor_id": actor.subject_id}, definition(actor.subject_id), operation())
+        await pending_creation(agents, actor=actor)
     for spec, kind in zip(catalog.volumes.values(), ("company", "user", "synth", "synth"), strict=True):
         spec.kind = kind
     config.plan = config.plan.model_copy(update={"synths": 1})
@@ -329,10 +330,10 @@ async def test_features_fail_closed_when_projection_fails(startup, monkeypatch, 
 @pytest.mark.parametrize("source", ["auth_disabled", "internal"])
 @pytest.mark.asyncio
 async def test_features_project_explicit_development_and_attributed_internal_owners(startup, source):
-    from _storage_spaces_test_support import ALICE, operation
-    from test_agent_instances import definition
+    from _storage_spaces_test_support import ALICE
+    from test_agent_instances import pending_creation
 
-    await startup[-1]._enroll(ALICE, {"name": "Pending fixture", "custody": "personal", "supervisor_id": "alice"}, definition(), operation())
+    await pending_creation(startup[-1], actor=ALICE)
     response = await _managed_features(startup, user_id="alice" if source == "auth_disabled" else "default", source=source, attributed_owner="alice" if source == "internal" else None)
     assert response["agent_instances"]["synths"]["mine"] == 1
     assert response["storage_spaces"]["own"] == "not-assigned"

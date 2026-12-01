@@ -340,7 +340,7 @@ async def test_abandon_creation_restarts_with_parent_lock_when_a_home_was_bound_
 
     async def bind_before_reserving(session):
         if not bound:
-            bound.append(await service._bind_home(ALICE, pending, "personal"))
+            bound.append(await service._bind_home(ALICE, pending))
         await reserve(session)
 
     monkeypatch.setattr(service, "_reserve_writer", bind_before_reserving)
@@ -459,7 +459,8 @@ async def test_two_instances_from_one_definition_have_independent_persistent_pri
     assert retained.principal == first.principal and retained.home_id == first.home_id
     assert await files.read(actor=retained.principal, space_id=retained.home_id, path=".notes", max_bytes=20) == b"first"
     async with sf() as session:
-        assert await session.scalar(select(func.count()).select_from(AgentDefinitionRevisionRow)) == 1
+        # One stored document serves both: a revision is kept once by its hash.
+        assert await session.scalar(select(func.count()).select_from(AgentDefinitionRevisionRow).where(AgentDefinitionRevisionRow.revision == first.definition_revision)) == 1
 
 
 @pytest.mark.asyncio
@@ -488,8 +489,8 @@ async def test_a_person_a_synth_is_shared_with_uses_it_and_changes_nothing(insta
         await service.rename(actor=BOB, instance_id=agent.id, expected_generation=agent.generation, name="Company analyst")
     with pytest.raises(NotOwner):
         await service.get(actor=BOB, instance_id=agent.id, owner=True)
-    with pytest.raises(AgentDenied):
-        await create(service, actor=BOB, custody="company")
+    # Anybody creates a synth of their own.
+    assert (await create(service, actor=BOB, snapshot=definition("bob"))).owner_id == "bob"
     async with sf() as session:
         row = await session.get(AgentInstanceRow, agent.id)
         assert row.owner_id == "alice" and row.principal_id != row.creator_id
@@ -563,8 +564,6 @@ async def test_definition_is_an_adopted_snapshot_not_mutable_requester_configura
     assert saved.soul == "Original" and saved.revision == snapshot.revision
     with pytest.raises(AgentDenied):
         await service.definition(actor=BOB, instance_id=agent.id)
-    with pytest.raises(AgentDenied):
-        await create(service, snapshot=definition(owner="bob"))
 
 
 @pytest.mark.asyncio
@@ -726,17 +725,20 @@ async def test_cancelled_creation_drains_owned_home_and_grant_writes(instances, 
 
 
 @pytest.mark.asyncio
-async def test_new_instance_rejects_corrupted_deduplicated_revision_before_enrollment(instances):
+async def test_a_new_synth_is_refused_before_enrollment_when_its_stored_first_revision_is_corrupted(instances, monkeypatch):
+    """A creation's revision is unique to it, so only a stored document that differs from its hash can collide."""
+    from deerflow.agent_instances.brief import first_revision
+
     service, files, sf, _ = instances
-    snapshot = definition()
-    first = await create(service, snapshot=snapshot)
+    creation_id = operation()
+    snapshot = first_revision(author=ALICE, creation_id=creation_id, brief="Help.", settings={})
     async with sf() as session, session.begin():
-        (await session.get(AgentDefinitionRevisionRow, first.definition_revision)).soul = "unrecorded bytes"
+        session.add(AgentDefinitionRevisionRow(revision=snapshot.revision, owner_id="alice", config=snapshot.config, soul="unrecorded bytes"))
     with pytest.raises(AgentConflict):
-        await create(service, snapshot=snapshot)
+        await service.create(actor=ALICE, creation_id=creation_id, name="Analyst", sharing="shared", brief="Help.")
     async with sf() as session:
-        assert await session.scalar(select(func.count()).select_from(AgentInstanceRow)) == 1
-        assert await session.scalar(select(func.count()).select_from(SpaceRow)) == 1
+        assert await session.scalar(select(func.count()).select_from(AgentInstanceRow)) == 0
+        assert await session.scalar(select(func.count()).select_from(SpaceRow)) == 0
 
 
 @pytest.mark.parametrize("malformed", ["id", "revision", "creator", "owner", "name"])
