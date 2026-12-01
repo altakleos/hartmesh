@@ -167,7 +167,8 @@ conversations shows it, and nobody types, renames, branches or deletes there
 (`assignment-conversation`, 409). A run in it is cancelled by its requester or the
 owner. Each attempt in the work answers carries `conversation_readable`, whether the
 caller reads the conversation it ran in: an attempt from before assignments had
-their own ran in some person's.
+their own ran in some person's. The attempt's `thread_id` comes only with a
+readable conversation and is `null` otherwise.
 
 The latest request-for-changes note, its author and timestamp are included in
 `changes_requested` in every later attempt's Work context, including after an

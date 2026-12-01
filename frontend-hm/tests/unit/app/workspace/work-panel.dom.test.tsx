@@ -213,7 +213,7 @@ it("an assignment starts without a conversation, and everyone sees who may read 
     record({
       attempt: attempt({
         status: "succeeded",
-        thread_id: "private-chat",
+        thread_id: null,
         conversation_readable: false,
       }),
     }),

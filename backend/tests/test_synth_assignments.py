@@ -345,9 +345,17 @@ async def test_an_attempt_that_ran_in_someones_own_conversation_is_opened_only_b
             )
         )
     for person, readable in ((ALICE, True), (BOB, False)):
-        listed = {item["id"]: item["attempt"]["conversation_readable"] for item in await synth.work.list(actor=person, instance_id=synth.instance.id)}
-        assert listed == {row["id"]: readable, other["id"]: True}
-        assert (await synth.work.get(actor=person, instance_id=synth.instance.id, work_id=row["id"]))["attempt"]["conversation_readable"] is readable
+        attempts = {item["id"]: item["attempt"] for item in await synth.work.list(actor=person, instance_id=synth.instance.id)}
+        assert {work_id: attempt["conversation_readable"] for work_id, attempt in attempts.items()} == {row["id"]: readable, other["id"]: True}
+        fetched = (await synth.work.get(actor=person, instance_id=synth.instance.id, work_id=row["id"]))["attempt"]
+        assert fetched["conversation_readable"] is readable
+        # Whoever may not open a conversation is not told which it is, in a list or in one answer.
+        shown = own["thread_id"] if readable else None
+        assert (attempts[row["id"]]["thread_id"], fetched["thread_id"]) == (shown, shown)
+        # An old attempt kept the conversation it was asked for in its request; that is no way round.
+        assert [item["activation_request"] for item in (attempts[row["id"]], fetched)] == [{"thread_id": own["thread_id"]} if readable else {}] * 2
+        assert readable or own["thread_id"] not in str(attempts) + str(fetched)
+        assert attempts[other["id"]]["thread_id"] is not None
 
 
 @pytest.mark.asyncio
