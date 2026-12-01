@@ -39,6 +39,7 @@ if os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("HARTMESH_VERIFY
 from _compose_upgrade_rehearsal import (
     HOLDER_LABEL_FILTER,
     HOLDER_NAME_FILTERS,
+    HOME_FILES,
     RUNTIME_INSTANCE_FIELDS,
     RUNTIME_SPACE_FIELDS,
     WAY_BACK_CHOICES,
@@ -49,6 +50,7 @@ from _compose_upgrade_rehearsal import (
     fstab_block,
     message_digest,
     mounts_below,
+    observation_gaps,
     observation_problems,
     quiesce_problems,
     receipts,
@@ -64,7 +66,6 @@ MEMBER_EMAIL = "rehearsal-member@example.com"
 MEMBER_PASSWORD = "Rehearsal-Member-2026!"
 GIVEN = MARKER + b"-given-before-the-upgrade"
 PRESENTED = "/mnt/user-data/outputs/acceptance.txt"
-HOME_FILES = ("uploads/input.txt", "outputs/acceptance.txt")
 
 
 def digest(content):
@@ -168,11 +169,15 @@ def remove_holders(bundle):
             bundle.invoke(["docker", "rm", "-f", *identities])
 
 
-def stop_and_quiesce(r, bundle, label):
-    """Close each workspace, stop the stack, remove the holders and quiesce the Spaces."""
+def close_workspaces(r, bundle):
     for instance in r.agents.values():
         closed = bundle.ai("close-workspace", instance["id"])
         assert closed["verdict"] in ("closed", "already_closed"), closed
+
+
+def stop_and_quiesce(r, bundle, label):
+    """Close each workspace, stop the stack, remove the holders and quiesce the Spaces."""
+    close_workspaces(r, bundle)
     (r.directory / f"compose-before-down-{label}.log").write_text(bundle.run("logs", "--no-color", check=False, timeout=300).stdout, encoding="utf-8")
     bundle.run("down", "-t", "120", timeout=400)
     remove_holders(bundle)
@@ -262,21 +267,29 @@ def assert_runs_presented(r, runs):
 
 
 def observe(r):
-    """What the product shows of the saved data now: conversations, stored links and the Homes' files."""
+    """What the product shows of the saved data now: conversations, stored links and the Homes' files.
+
+    The links are the thread's stored ones and those of every presented file; an observation that
+    shows nothing is refused, so that two empty observations never count as unchanged data.
+    """
     conversations = {}
     for label, conversation in r.conversations.items():
         reader, thread = r.person(conversation["reader"]), conversation["thread_id"]
         values = reader.request("GET", f"/api/langgraph/threads/{thread}/state").json()["values"]
         artifacts = list(values.get("artifacts") or [])
         listed = reader.request("GET", f"/api/threads/{thread}/presented-files").json()["files"]
+        paths = list(dict.fromkeys([*artifacts, *(item["path"] for item in listed if item["available"])]))
         conversations[label] = {
             "messages": [message_digest(message) for message in values["messages"]],
             "artifacts": artifacts,
             "receipts": receipts(listed),
-            "links": {path: digest(reader.request("GET", f"/api/threads/{thread}/artifacts/{path.lstrip('/')}").content) for path in artifacts},
+            "links": {path: digest(reader.request("GET", f"/api/threads/{thread}/artifacts/{path.lstrip('/')}").content) for path in paths},
         }
     homes = {name: {path: r.admin.request("GET", f"/api/spaces/{agent['home_id']}/text", params={"path": path}).json()["sha256"] for path in HOME_FILES} for name, agent in r.agents.items()}
-    return {"conversations": conversations, "homes": homes}
+    observed = {"conversations": conversations, "homes": homes}
+    gaps = observation_gaps(observed)
+    assert not gaps, gaps
+    return observed
 
 
 def assert_nothing_pending(bundle):
@@ -380,9 +393,9 @@ def test_phase_1_install_the_older_release_and_create_its_data(rehearsal):
         "employee": {"reader": "admin", "agent": "employee", "thread_id": open_conversation(r.admin, r.agents["employee"])},
     }
     share(r.admin, r.member, r.agents["assistant"])
-    r.conversations["shared-assistant"] = {"reader": "member", "agent": "assistant", "thread_id": open_conversation(r.member, r.agents["assistant"])}
-    # A grant contains the assistant's workspace; wait for the agents to qualify again before the first run.
+    # A grant contains the assistant's workspace; wait for the agents to qualify again before anyone opens a conversation.
     await_execution_ready(r.admin, timeout=180)
+    r.conversations["shared-assistant"] = {"reader": "member", "agent": "assistant", "thread_id": open_conversation(r.member, r.agents["assistant"])}
 
     files = {label: give_file(r.admin, r.agents[label], r.conversations[label]["thread_id"], GIVEN) for label in ("assistant", "employee")}
     phase["runs"] = run_each(r, files=files)
@@ -391,13 +404,14 @@ def test_phase_1_install_the_older_release_and_create_its_data(rehearsal):
     phase["agents"] = {name: {"id": agent["id"], "home_id": agent["home_id"], "custody": agent["custody"]} for name, agent in r.agents.items()}
     phase["conversations"] = r.conversations
 
-    # The "before" evidence is taken with every workspace closed and the data written to the disk.
-    for agent in r.agents.values():
-        closed = r.older.ai("close-workspace", agent["id"])
-        assert closed["verdict"] in ("closed", "already_closed"), closed
+    # The "before" evidence is taken with every workspace closed and the data written to the disk. Reading
+    # the stored files may touch a workspace, so they are read first, the workspaces are closed again and
+    # the operator's lists are the last reads before the stack stops.
+    close_workspaces(r, r.older)
+    r.saved["phase_1"] = observe(r)
+    close_workspaces(r, r.older)
     os.sync()
     r.saved["ai_list"], r.saved["ai_status"] = r.older.ai("list"), r.older.ai("status")
-    r.saved["phase_1"] = observe(r)
     assert_nothing_pending(r.older)
     r.saved["env_sha256"] = digest(r.env_file.read_bytes())
     r.write("ai-list-before.json", r.saved["ai_list"])
@@ -446,6 +460,9 @@ def test_phase_3_existing_data_works_on_the_candidate(rehearsal):
     phase["runs"] = run_each(r)
     assert_runs_presented(r, phase["runs"])
     assert_nothing_pending(r.candidate)
+    # As in phase 1, what is saved for the way back is read with every workspace closed and the data on the disk.
+    close_workspaces(r, r.candidate)
+    os.sync()
     r.saved["phase_3"] = observe(r)
     r.write("stored-files-after-upgrade.json", r.saved["phase_3"])
     phase["passed"] = True

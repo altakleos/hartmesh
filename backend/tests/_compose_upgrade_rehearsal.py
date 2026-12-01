@@ -199,6 +199,31 @@ def message_problems(saved: Sequence[str], current: Sequence[str], *, exact: boo
     return []
 
 
+HOME_FILES = ("uploads/input.txt", "outputs/acceptance.txt")
+
+
+def observation_gaps(observed: Mapping) -> list[str]:
+    """What an observation fails to show; an empty one must not pass for an unchanged one."""
+    gaps = []
+    if not observed["conversations"] or not observed["homes"]:
+        gaps.append("the observation holds no conversation or no agent")
+    for label, conversation in observed["conversations"].items():
+        if not conversation["messages"]:
+            gaps.append(f"{label}: the conversation holds no message")
+        if not conversation["artifacts"]:
+            gaps.append(f"{label}: the thread state stores no link to a presented file")
+        if not conversation["receipts"]:
+            gaps.append(f"{label}: no presented file is listed")
+        for item in conversation["receipts"]:
+            if item["available"] is not True or not isinstance(item["size"], int) or item["size"] <= 0 or not isinstance(item["modified"], int | float) or item["modified"] <= 0:
+                gaps.append(f"{label}: run {item['run_id']} presents {item['path']} without an available file, a size and a time")
+            if item["path"] not in conversation["links"]:
+                gaps.append(f"{label}: no link serves {item['path']}")
+    for label, files in observed["homes"].items():
+        gaps += [f"{label} Home: {path} is not stored" for path in HOME_FILES if not files.get(path)]
+    return gaps
+
+
 def observation_problems(saved: Mapping, observed: Mapping, *, exact: bool) -> list[str]:
     """Compare what the product shows now with an earlier observation of the same data.
 

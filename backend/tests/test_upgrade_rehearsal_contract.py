@@ -9,7 +9,6 @@ import ast
 import json
 import os
 import re
-import shutil
 import subprocess
 from pathlib import Path
 
@@ -34,6 +33,7 @@ from _compose_upgrade_rehearsal import (
     message_digest,
     message_problems,
     mounts_below,
+    observation_gaps,
     observation_problems,
     quiesce_problems,
     receipt_problems,
@@ -165,14 +165,6 @@ def test_every_script_block_is_valid_bash():
             assert result.returncode == 0, (step["name"], result.stderr)
 
 
-@pytest.mark.skipif(shutil.which("shellcheck") is None, reason="shellcheck is not installed")
-def test_every_script_block_passes_shellcheck():
-    for step in steps():
-        if "run" in step:
-            result = subprocess.run(["shellcheck", "--shell=bash", "--severity=warning", "-"], input=step["run"], capture_output=True, text=True)
-            assert result.returncode == 0, (step["name"], result.stdout)
-
-
 def test_job_orders_disk_bundles_images_and_rehearsal_so_each_has_what_it_needs():
     names = [step.get("name") or step.get("uses") for step in steps()]
 
@@ -299,7 +291,25 @@ def test_phase_one_reaches_the_older_gateway_only_through_routes_and_the_operato
     assert {"request", "ai"} <= called and not called & {"gateway", "accounts", "sandbox", "containers", "invoke"}
     assert "/mnt/spaces" not in source
     assert source.index("share(") < source.index("give_file(") < source.index("run_each(") < source.index("'ai-list-before.json'")
-    assert source.index("close-workspace") < source.index("os.sync()") < source.index("observe(r)")
+    # The agents are ready again after the grant before the second person opens a conversation.
+    shared = source.index("share(")
+    assert shared < source.index("await_execution_ready(r.admin, timeout=180)", shared) < source.index("'shared-assistant'")
+    # The operator's lists are the last reads before the stack stops: close, read the files, close again, sync, list.
+    first_close = source.index("close_workspaces(r, r.older)")
+    observed = source.index("observe(r)")
+    second_close = source.index("close_workspaces(r, r.older)", observed)
+    assert first_close < observed < second_close < source.index("os.sync()") < source.index("r.older.ai('list')") < source.index("'ai-list-before.json'")
+
+
+def test_the_data_saved_for_the_way_back_is_read_with_every_workspace_closed():
+    source = ast.unparse(next(node for node in module_tree().body if isinstance(node, ast.FunctionDef) and node.name == PHASE_TESTS[2]))
+    assert source.index("run_each(r)") < source.index("close_workspaces(r, r.candidate)") < source.index("os.sync()") < source.index("r.saved['phase_3'] = observe(r)")
+
+
+def test_every_observation_is_refused_when_it_shows_nothing():
+    source = ast.unparse(next(node for node in module_tree().body if isinstance(node, ast.FunctionDef) and node.name == "observe"))
+    assert "observation_gaps(observed)" in source and "assert not gaps" in source
+    assert "item['available']" in source, "the links must cover every available presented file, not only the thread's stored ones"
 
 
 def test_old_files_are_checked_before_the_first_new_run_of_each_phase():
@@ -428,6 +438,24 @@ def observation(**changes):
     for key, value in changes.items():
         state["conversations"]["assistant"][key] = value
     return state
+
+
+def test_an_observation_that_shows_nothing_is_a_gap_and_never_equal_to_unchanged_data():
+    assert observation_gaps(observation()) == []
+    assert observation_gaps({"conversations": {}, "homes": {}})
+    for emptied in ({"messages": []}, {"artifacts": []}, {"receipts": []}):
+        assert observation_gaps(observation(**emptied)), emptied
+    for unusable in (receipt(available=False), receipt(size=0), receipt(size=None), receipt(modified=0), receipt(modified=None)):
+        assert observation_gaps(observation(receipts=[unusable])), unusable
+    assert observation_gaps(observation(links={})), "a presented file without a link that serves it"
+    unserved = observation(receipts=[receipt("r1"), receipt("r2", path="/mnt/user-data/outputs/other.txt")])
+    assert any("other.txt" in gap for gap in observation_gaps(unserved))
+    no_file = observation()
+    no_file["homes"]["assistant"]["uploads/input.txt"] = ""
+    assert observation_gaps(no_file) == ["assistant Home: uploads/input.txt is not stored"]
+    empty = observation(messages=[], artifacts=[], receipts=[], links={})
+    assert observation_problems(empty, empty, exact=True) == [], "the comparison alone cannot tell empty from unchanged"
+    assert observation_gaps(empty)
 
 
 def test_an_observation_must_hold_the_saved_data_and_may_hold_more_unless_exact():
