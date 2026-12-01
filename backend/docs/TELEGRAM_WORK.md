@@ -2,6 +2,10 @@
 
 Read alongside [the managed bot guide](../app/telegram_bots/AGENTS.md).
 
+A person has access to an agent or has none: where this guide says Use or Inspect,
+read access, and where it says Manage, read the owner. There is no Inspect loss
+apart from losing access, which answers `access.agent_off`, and no retired agent.
+
 `work_start_review_replies.py` opens the current recipient's complete result card
 when a genuine Start is conclusively refused because Work awaits review. This
 manual reply ignores proactive notification preferences. It uses the canonical

@@ -114,7 +114,7 @@ Ordinary mutations use `_shared_mutation`’s process and filesystem locks throu
 settlement. Delete checks the current publication under lock. Optional
 `expected_publication_id` fences stale selections (empty means no record).
 Reserve the thread and copy only delivered files from finished visible runs.
-Bound shares recheck session Manage + Inspect, Home admin/export and digest consent
+Bound shares recheck session, owner in the conversation, and digest consent
 on reads/writes. Keep names in drafts and bound thread IDs out of public rows/receipts.
 Publish each member separately, manifest last. Match live ID, path, hash and time.
 Snapshot links bind both publication IDs. Serve ranges from the bounded SHA-256 capture under
@@ -125,7 +125,7 @@ record ID and path. On ambiguity refuse access and retain bytes. Drain workers
 before releasing either lock. Qualify filesystem locks for multi-Gateway use.
 
 Work activation uses `start_run` with host-only attempt capability and stable run
-idempotency. Require agents read/write, runs create, Use+Inspect and an existing
+idempotency. Require agents read/write, runs create, access and an existing
 bound conversation; request bodies convey no authority.
 The route delegates orchestration to `gateway.work_execution.activate_work`;
 trusted in-process callers check their human owner's ceilings first and use the
