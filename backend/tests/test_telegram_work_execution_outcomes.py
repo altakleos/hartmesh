@@ -481,7 +481,7 @@ async def test_denied_start_says_who_may_do_it(work_delivery, monkeypatch):
     assert (await e.acts.check(act.id)).state == "refused"
     plans = execution_plans(e)
     e.identity = await plans.observe(e.link, act.id)
-    name = "Only Fixture employee's owner can do that."
+    name = "Permission to start this assignment is missing. Ask an administrator."
     await dispatch(e, 3960)
     messages = [call.parameters["text"] for call in e.channel.bot.request.calls if call.endpoint == "sendMessage"]
     from app.telegram_bots.attention_authority import prepare_attention

@@ -73,7 +73,7 @@ async def test_saved_delegate_keeps_original_owner_on_permission_loss(capture_en
             await e.host.sender.tick()
             await e.host.sender.drain()
         supervisor = await e.owner_account()
-        key = "agent.paused" if change == "pause" else "access.agent_off" if change == "access" else "denied.other"
+        key = "agent.paused" if change == "pause" else "access.agent_off" if change == "access" else "denied.start"
         expected = render(key, "en-US", name=e.instance.name, supervisor=str(supervisor.email), product=e.host.product_name)
         sent = [call.parameters["text"] for call in e.normal.calls[before:] if call.endpoint == "sendMessage"]
         async with e.e.sf() as reader:

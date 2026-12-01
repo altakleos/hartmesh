@@ -17,7 +17,7 @@ STAGE_ONE_KEYS = frozenset(
     busy.followup busy.followup_full busy.queued busy.cancelled busy.gave_up busy.thread error.generic refused.interrupted
     chat.restarted chat.conversation_deleted chat.files_full stop.answer stop.nothing stop.failed file.saved_ask_plain file.saved_ask_photo
     file.saved_ask_many answer.on_web file.too_large_in file.not_saved file.own_full file.own_preparing file.own_no_seat file.own_unchecked file.own_unavailable
-    file.too_large_out file.out_failed voice.unavailable voice.too_long voice.daily_limit voice.first_notice
+    file.too_large_out file.out_failed file.out_busy voice.unavailable voice.too_long voice.daily_limit voice.first_notice
     voice.agreed voice.not_used voice.writing voice.heard voice.failed voice.unclear media.unsupported
     update.refused edit.ignored token.pasted token.pasted_kept clarify.options clarify.more_choices clarify.answer_line
     clarify.other_prompt clarify.form_field clarify.form_yes clarify.form_no clarify.form_done clarify.form_review clarify.form_answer
@@ -115,7 +115,7 @@ EXECUTION_KEYS = frozenset(
         "start.saved_expired start.changed start.already start.not_settled start.needs_review start.closed start.brief_changed start.settings_changing start.source_missing "
         "start.busy_wait start.busy_gave_up start.cancelled start.cancel_unconfirmed start.refused.run-limit start.refused.restarting start.refused.storage-busy start.refused.files-full "
         "start.wait_seconds start.wait_two_minutes busy.work_limit busy.work_limit_many busy.work_limit_which busy.place_free stop.not_yours stop.unconfirmed "
-        "start.superseded busy.work_limit_over busy.work_limit_which_no_time busy.work_limit_which_no_person busy.work_limit_which_basic stop.which"
+        "start.superseded busy.work_limit_over busy.work_limit_which_no_time busy.work_limit_which_no_person busy.work_limit_which_basic stop.which denied.start"
     ).split()
 )
 
@@ -159,6 +159,22 @@ def test_text_catalog_locales_have_equal_keys():
     assert all(text and "<br>" not in text for text in catalog("en").values())
     with pytest.raises(TypeError):
         catalog("en")["new.key"] = "changed"
+
+
+@pytest.mark.parametrize(
+    ("key", "en", "zh"),
+    [
+        ("denied.start", "Permission to start this assignment is missing. Ask an administrator.", "没有开始此任务的权限。请联系管理员。"),
+        (
+            "file.out_busy",
+            "Nova's files are being changed right now, so a.txt could not be sent here. Open it in Example on the web in a few minutes.",
+            "Nova 的文件正在更改，因此未能在这里发送 a.txt。请过几分钟在 Example 网页版打开。",
+        ),
+    ],
+)
+def test_permission_and_busy_file_texts(key, en, zh):
+    values = {"name": "Nova", "file": "a.txt", "product": "Example"}
+    assert (render_plain(key, "en", **values), render_plain(key, "zh-CN", **values)) == (en, zh)
 
 
 def test_chat_texts_never_say_i():

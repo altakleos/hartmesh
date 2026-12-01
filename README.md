@@ -2189,7 +2189,11 @@ your instructions, or answer its prompt with text or voice, to review a private
 draft before saving or starting it. A result's suggested next step, including
 on a reviewer’s result card, offers
 Make this an assignment: review and edit its private draft, then explicitly Save
-or Start it. Change and Withdraw open their own previews;
+or Start it. This works for everyone who has access to the synth, whoever owns it
+now, as long as the result on the card is still current; without access, the press
+says the synth is not available. When your account lacks a permission to start,
+change or withdraw, the reply says which permission is missing rather than naming
+the owner. Change and Withdraw open their own previews;
 an Edit prompt also accepts a voice note and shows its transcript with the revised
 draft. Saving an edit or confirming withdrawal is a separate gesture. Stopping targets the selected attempt;
 a newer attempt cannot inherit an earlier cancellation request. An acknowledgement
@@ -2321,7 +2325,9 @@ The sender holds that reservation through export and Telegram delivery, rechecki
 file access and content protection after limiter waits. A person without access
 receives the text answer and a plain file-access explanation. Only Space
 contention retries automatically; other failures offer the appropriate saved
-notice or explicit Send again control.
+notice or explicit Send again control. If the synth's files are still being
+changed after those retries, the notice says so and asks you to open the file on
+the web in a few minutes.
 The chat names the synth, explains who can read
 the conversation, and offers web links according to the person's access.
 The stored policy also governs existing instance links: protected messages

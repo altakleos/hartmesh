@@ -66,8 +66,10 @@ class ResultNoticeReader(AttentionReader):
 class ResultNoticeProjection:
     """One provider-final snapshot, reusable by materialization and upload."""
 
-    def __init__(self, reader, link, item, source=None, *, work=None, protected=None):
+    def __init__(self, reader, link, item, source=None, *, work=None, protected=None, any_owner=False):
         self.reader, self.link, self.item, self.source = reader, link, item, source
+        # Set by a use that is open to everyone with access: the saved owner's name then stands, whoever owns the synth now.
+        self.any_owner = any_owner
         self.work = source.work if source is not None else work
         self.protected = source.protected if source is not None else protected
         self.origin = NavigationOrigin()
@@ -137,9 +139,12 @@ class ResultNoticeProjection:
             or request.state != "pending"
             or (request.instance_id, request.work_id, request.assignment_revision, request.basis_id, request.basis_revision) != (work.instance_id, work.id, work.assignment_revision, work.outcome_id, work.outcome["evidence_revision"])
             or self.link.owner_user_id != attempt.requester_id
-            or waits_for(instance.owner_id, self.link.owner_user_id)
+            or not self.any_owner
+            and waits_for(instance.owner_id, self.link.owner_user_id)
         ):
             raise ProductSourceRetired()
+        if self.any_owner:
+            person = self.source.person
         identity = result_identity(work)
         qualify_identity(identity, SimpleNamespace(work=self.work))
         suggested = None if suggestion is None else {"id": suggestion.id, "statement": suggestion.request["statement"]}

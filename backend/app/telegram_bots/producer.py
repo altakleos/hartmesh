@@ -56,6 +56,7 @@ _STATUS_KEYS = frozenset({"access.agent_off", "agent.paused", "unavailable.fix",
 _URL_SOURCES = {
     "link.token_rejected_other": ("web.telegram", "label.open_telegram"),
     "file.out_failed": ("web.conversation", "label.open_conversation"),
+    "file.out_busy": ("web.conversation", "label.open_conversation"),
     "file.too_large_out": ("web.conversation", "label.open_conversation"),
     "file.too_large_in": ("web.conversation", "label.open_conversation"),
     "web.memory": ("web.memory", "label.open_memory"),
@@ -577,7 +578,7 @@ class SourceUnavailable(Exception):
     """
 
     def __init__(self, *, source_ref: dict, reason: str = "source-unavailable") -> None:
-        if reason not in {"source-unavailable", "source-changed"} or set(source_ref) != {"key", "values"} or source_ref["key"] not in {"file.out_failed", "file.too_large_out"} or not isinstance(source_ref["values"], dict):
+        if reason not in {"source-unavailable", "source-changed"} or set(source_ref) != {"key", "values"} or source_ref["key"] not in {"file.out_failed", "file.out_busy", "file.too_large_out"} or not isinstance(source_ref["values"], dict):
             raise ValueError("invalid-unavailable-source-notice")
         if set(source_ref["values"]) - {"file", "product"} or any(not isinstance(value, str) or len(value) > 4096 for value in source_ref["values"].values()):
             raise ValueError("invalid-unavailable-source-notice")

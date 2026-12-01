@@ -177,7 +177,7 @@ async def test_committed_save_explains_unadmitted_start(capture_environment, mon
             await e.host.sender.tick()
             await e.host.sender.drain()
         supervisor = await e.owner_account()
-        key = "agent.paused" if change == "paused" else "access.agent_off" if change in {"use", "read-ceiling"} else "denied.other"
+        key = "agent.paused" if change == "paused" else "access.agent_off" if change in {"use", "read-ceiling"} else "denied.start"
         if change.startswith("readiness-"):
             key = "unavailable.files_unchecked" if change == "readiness-admin" else "unavailable.paused"
         expected = render(

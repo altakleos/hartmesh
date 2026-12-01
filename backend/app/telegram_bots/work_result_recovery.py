@@ -147,8 +147,9 @@ class WorkResultRecovery(WorkRequestRecovery):
 
 
 class _ResultRecoveryProjection(_RecoveryProjection):
-    def __init__(self, source):
+    def __init__(self, source, *, any_owner=False):
         super().__init__(source)
+        self.any_owner = any_owner
         self.navigation_origin = NavigationOrigin()
         self.suggestion = WorkSuggestionProjection(source.work)
 

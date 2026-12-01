@@ -138,6 +138,13 @@ carrier families retain their real ACK, consumed Show and cleanup. Fresh carrier
 facts and the original suggestion receipt share one final joined read after
 the last awaited guard, including during Root conversion.
 
+Giving an assignment is for everyone with access, so a Make this an assignment
+press never asks who owns the synth: `fresh_result_projection` reads the carrier
+with `any_owner`, while its content checks (pending review, revisions, canonical
+suggestion) stay. `CallbackHandler`'s `refusal` hook answers each such press from
+a person without access with `access.agent_off` in the acknowledgement, which is
+not throttled and also covers a bot already marked unavailable.
+
 `result_notice_sources.py` owns non-review `result.done` and
 `result.waiting_review` facts. Its joined provider-final read binds the exact
 settlement, outcome attempt and requester/creator eligibility to the current
@@ -2077,6 +2084,9 @@ Receipt settlement remains separate from fresh presentation admission.
 Start, Save and Save + Start gestures. Inspect loss uses only current Use-visible
 identity and owner metadata. Capability loss reuses the actual Save and
 Start permission predicates. Manage absence alone does not deny these actions.
+A missing account permission is never explained with an owner-only text: Start,
+Save and Save + Start say `denied.start` (also on Retry and on a saved
+continuation), Change says `denied.change` and Withdraw `denied.withdraw`.
 Creation and SDK checks bind the complete actual group, full original ACK,
 signature, age, unadmitted draft lineage, current denial and global operation
 absence. Provider/SQL uncertainty holds the reply. The original control remains

@@ -843,7 +843,14 @@ class TelegramBotChannel(TelegramChannel):
             except Exception as error:
                 await channel._tell_press_failed(row, error, link=captured, update_id=update.update_id)
 
-        handler = CallbackHandler(repository, execute=execute)
+        async def refusal(link, row):
+            # Everyone with access may give an assignment, so each press of this button says when access is what is missing.
+            if row.kind != "assign_from_suggestion" or link.agent_kind != "instance":
+                return None
+            state, _identity = await self._services.authority.instance_lifecycle(link)
+            return state if state == "access.agent_off" else None
+
+        handler = CallbackHandler(repository, execute=execute, refusal=refusal)
         self._spawn_ingress(handler.press(self, query, captured_link=captured))
         self._classified(update)
 
@@ -1683,7 +1690,7 @@ class TelegramBotChannel(TelegramChannel):
 
         if set(source) != {"key", "values"} or not isinstance(source["key"], str) or not isinstance(source["values"], dict):
             raise PermanentDeliveryError("unsupported-source")
-        if link.agent_kind == "instance" and source["key"] == "net.blocked_ask":
+        if link.agent_kind == "instance" and source["key"] in {"net.blocked_ask", "file.out_busy"}:
             from app.telegram_bots.publication import fixed_source
 
             current = await fixed_source(self._services, link, source["key"])

@@ -30,6 +30,7 @@ from deerflow.spaces.contract import PrincipalRef
 
 ACCESS_CASES = [
     ("work_start", None),
+    ("work_start", "owns"),
     ("work_start", "restored"),
     ("work_start", "reserved"),
     ("work_start", "ack"),
@@ -94,7 +95,8 @@ async def test_actual_start_press_explains_a_lost_capability(capture_environment
                 control = await reader.scalar(select(TelegramCallbackRow).where(TelegramCallbackRow.kind == entry, TelegramCallbackRow.target_id == draft.id))
                 assert control is not None and control.payload["presentation_pending"] is False
         async with e.e.sf.begin() as writer:
-            await e.hold(writer, e.instance.id, e.link.owner_user_id, "shared")
+            # A missing account permission reads the same to the synth's owner.
+            await e.hold(writer, e.instance.id, e.link.owner_user_id, "owner" if change == "owns" else "shared")
             if change == "quiet":
                 preferences = await writer.get(TelegramPersonSettingsRow, e.link.owner_user_id)
                 preferences.quiet_enabled, preferences.timezone = False, "UTC"
@@ -234,7 +236,7 @@ async def test_actual_start_press_explains_a_lost_capability(capture_environment
                 raise
         supervisor = await e.owner_account()
         sent = [call.parameters for call in e.normal.calls[before:] if call.endpoint == "sendMessage"]
-        expected = render("denied.other", "en-US", name=e.instance.name, supervisor=supervisor.email)
+        expected = render("denied.start", "en-US", name=e.instance.name, supervisor=supervisor.email)
         if withheld:
             assert not any(call["text"] == expected for call in sent)
         else:

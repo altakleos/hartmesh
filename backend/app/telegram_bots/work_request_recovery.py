@@ -259,6 +259,9 @@ class _RecoveryGuard:
 class _RecoveryProjection:
     """Current source, pending actions and privacy in the final account read."""
 
+    # Set for a use open to everyone with access, not only to the person the question waits for.
+    any_owner = False
+
     def __init__(self, source, *, allowed_act_id=None):
         self.source, self.allowed_act_id = source, allowed_act_id
 
@@ -286,5 +289,5 @@ class _RecoveryProjection:
         work, request, unresolved = rows[0][8:11]
         if work.revision != self.source.seen["work_revision"] or request.revision != self.source.seen["revision"] or unresolved or (policy == "protected") != self.source.protected:
             raise DeliveryRetry(timedelta(seconds=5))
-        if request.state != "pending" or not waits_for(target.owner_id, bot.owner_user_id):
+        if request.state != "pending" or not (self.any_owner or waits_for(target.owner_id, bot.owner_user_id)):
             raise ProductSourceRetired()

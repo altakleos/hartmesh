@@ -12,6 +12,7 @@ from _telegram_work_worker_support import installed_worker
 from test_telegram_retained_management_refusals import button, tap
 from test_telegram_supervisor import _supervisor_logging as _supervisor_logging
 
+from app.telegram_bots.render import render
 from deerflow.agent_instances.human_input import HumanInput
 from deerflow.agent_instances.human_input_contract import CreateRequest
 from deerflow.agent_instances.work import AgentWork
@@ -106,3 +107,46 @@ async def test_default_voice_offers_explicit_resume(capture_environment, monkeyp
     async with installed_worker(capture_environment, monkeypatch, tmp_path) as e:
         _work, _request, control = await voice_confirmation(e, monkeypatch)
         assert control.kind == "voice_save_resume" and control.message_id is not None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("entry,when,missing", [("decision", "offered", "runs:create"), ("decision", "saving", "runs:create"), ("decision", "saving", "agents:write"), ("voice", "saving", "runs:create")])
+async def test_resume_without_the_permission_to_start_says_so_and_never_names_the_owner(capture_environment, monkeypatch, tmp_path, entry, when, missing):
+    """The account's permission refuses, whether it was gone at the press or went while the choice was being saved."""
+    import importlib
+
+    from deerflow.config.app_config import peek_loaded_app_config
+    from deerflow.config.authorization_config import AuthorizationConfig
+
+    await asyncio.to_thread(render_compose_config, tmp_path, monkeypatch, keys={"OPENAI_API_KEY": "sk-synthetic"})
+    async with installed_worker(capture_environment, monkeypatch, tmp_path) as e:
+        _work, _request, control = await (decision_confirmation(e) if entry == "decision" else voice_confirmation(e, monkeypatch))
+        removed = []
+        if when == "offered":
+            policy = {"routes": {"allow": "*", "deny": [missing]}}
+            monkeypatch.setattr(
+                peek_loaded_app_config(), "authorization", AuthorizationConfig.model_validate({"enabled": True, "provider": {"use": "deerflow.authz.rbac:RbacAuthorizationProvider", "config": {"roles": {"admin": policy, "user": policy}}}})
+            )
+        else:
+            module = importlib.import_module("app.telegram_bots." + ("work_control_admission" if entry == "decision" else "work_untied_inputs"))
+            prepare = module.prepare_attention
+
+            async def prepared(*args, **kwargs):
+                admission = await prepare(*args, **kwargs)
+
+                async def checked(**options):
+                    held, target = await admission(**options)
+                    if options.get("session") is not None:
+                        removed.append(missing)
+                        held = held - {missing}
+                    return held, target
+
+                return checked
+
+            monkeypatch.setattr(module, "prepare_attention", prepared)
+        before = len(e.normal.calls)
+        await tap(e, control, 7090)
+        await asyncio.wait_for(_delivered(e.e, e.host, e.clock), 30)
+        sent = [call.parameters.get("text") for call in e.normal.calls[before:] if call.endpoint == "sendMessage"]
+        assert sent == [render("denied.start", "en-US")]
+        assert bool(removed) is (when == "saving")

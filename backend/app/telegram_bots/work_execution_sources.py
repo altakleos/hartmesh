@@ -484,7 +484,7 @@ class WorkExecutionProjection:
         readiness = None
         from app.telegram_bots.work_execution_readiness import NO_EFFECT_REASONS
 
-        if notice_act.kind == "activate" and notice is not None and notice.key in {"unavailable.fix", "denied.other", "tap.failed"} and effective.reason in NO_EFFECT_REASONS:
+        if notice_act.kind == "activate" and notice is not None and notice.key in {"unavailable.fix", "denied.start", "tap.failed"} and effective.reason in NO_EFFECT_REASONS:
             from dataclasses import replace
 
             from app.telegram_bots.work_execution_readiness import RefusalClock, readiness_signature
@@ -498,7 +498,7 @@ class WorkExecutionProjection:
                 readiness = {"key": failure.text_key, "values": failure.values} if failure is not None else {"key": "ready", "values": {}}
                 notice = replace(notice, key=failure.text_key if failure is not None else "tap.failed", preview=failure is None)
             else:
-                notice = replace(notice, key="denied.other", preview=False)
+                notice = replace(notice, key="denied.start", preview=False)
         if notice is None:
             if self.allow_empty:
                 if act.kind == "activate" and act.state == "done":

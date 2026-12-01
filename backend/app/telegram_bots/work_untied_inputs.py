@@ -19,6 +19,7 @@ from app.telegram_bots.work_request_recovery import WorkRequestRecovery, _Recove
 from app.telegram_bots.work_request_source import _RequestProjection, same_displayed_basis
 from app.telegram_bots.work_untied_delivery import WorkAnswerNotice, answer_data, answer_input, answer_keyboard, answer_parts, answer_source_group, answer_source_input, callback_facts, notice_recipes, same_input
 from app.telegram_bots.work_untied_source import WorkUntiedSource
+from app.telegram_bots.work_views import START_PERMISSIONS
 from deerflow.agent_instances.contract import AgentDenied
 from deerflow.agent_instances.human_input_contract import Respond
 from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramCallbackRow, TelegramInboundMarkRow, TelegramOutboxRow
@@ -327,10 +328,10 @@ class _AnswerGuard:
     async def check(self, writer):
         current = await self.base.check(writer)
         held, _ = await self.admission(session=writer, projection=_AnswerProjection(self))
+        if self.composite and self.fresh and not START_PERMISSIONS <= held:
+            raise CallbackRefused("denied.start")
         if "agents:write" not in held:
             raise AgentDenied("The answer is unavailable")
-        if self.composite and self.fresh and "runs:create" not in held:
-            raise AgentDenied("Starting work is unavailable")
         self.base.current()
         return current
 

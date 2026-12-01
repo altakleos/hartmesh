@@ -10,6 +10,7 @@ from app.telegram_bots.work_interaction_delivery import acknowledged_source
 from app.telegram_bots.work_interactions import interaction_state
 from app.telegram_bots.work_request_recovery import WorkRequestRecovery, _RecoveryProjection
 from app.telegram_bots.work_request_source import same_displayed_basis
+from app.telegram_bots.work_views import START_PERMISSIONS
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied
 from deerflow.agent_instances.human_input_contract import Respond
 from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramCallbackRow, TelegramOutboxRow
@@ -127,10 +128,11 @@ class _ActionGuard:
     async def check(self, writer):
         current = await self.base.check(writer)
         held, _target = await self.admission(session=writer, projection=_ActionProjection(self.source, allowed_act_id=self.identity, kind=self.kind))
+        if self.composite and not START_PERMISSIONS <= held:
+            # Starting is what the account may not do; the action's owner-only text would blame the wrong thing.
+            raise CallbackRefused("denied.start")
         if "agents:write" not in held:
             raise AgentDenied("The action is unavailable")
-        if self.composite and "runs:create" not in held:
-            raise AgentDenied("Starting work is unavailable")
         self.base.current()
         return current
 
