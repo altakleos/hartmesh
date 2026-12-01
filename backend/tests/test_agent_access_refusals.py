@@ -43,7 +43,7 @@ THREADS = {
 FILES = {"folder", "selection", "text", "content", "download", "home-operation", "save-file", "save-scoped-file", "change-files", "change-scoped-files", "artifact", "artifact-download"}
 MEMORY = {"memory", "memory-export", "clear-memory", "import-memory", "add-fact", "change-fact", "delete-fact"}
 LIFECYCLE = {"pause", "delete", "restore", "grant", "abandon"}
-MANAGING = {"grants", "lifecycle", "copy", "give-connection", "remove-connection", "rename", "command", "ask"} | LIFECYCLE | {"save-file", "save-scoped-file", "change-files", "change-scoped-files", "home-operation"} | MEMORY
+MANAGING = {"grants", "lifecycle", "copy", "give-connection", "remove-connection", "rename", "command", "input", "ask"} | LIFECYCLE | {"save-file", "save-scoped-file", "change-files", "change-scoped-files", "home-operation"} | MEMORY
 LISTS = {"attention"}
 # An unfinished setting up is its creator's, who is read from the synth's own row.
 CREATOR = {"remove-unfinished"}

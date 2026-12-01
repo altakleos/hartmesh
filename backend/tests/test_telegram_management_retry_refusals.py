@@ -421,9 +421,9 @@ async def second_unknown_withdrawal(e):
     from _telegram_compose_turn_support import PERSON
     from telegram import Update
 
+    from app.telegram_bots.work_start_contract import StartWork as ActivateWork
     from deerflow.agent_instances.work_contract import DelegateWork
     from deerflow.agent_instances.work_execution import WorkExecution
-    from deerflow.agent_instances.work_execution_contract import ActivateWork
     from deerflow.spaces.contract import PrincipalRef
 
     actor = PrincipalRef("human", e.link.owner_user_id)

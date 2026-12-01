@@ -1,6 +1,7 @@
 """A real stale Start hands off the current review without new admission."""
 
 from dataclasses import replace
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
@@ -43,8 +44,8 @@ async def submit_current_work(e, *, sources=()):
 
 
 async def foreign_promise(e, operation_id):
+    from app.telegram_bots.work_start_contract import StartWork as ActivateWork
     from deerflow.agent_instances.work_contract import DelegateWork
-    from deerflow.agent_instances.work_execution_contract import ActivateWork
 
     foreign = await e.human.work.delegate(actor=e.actor, instance_id=e.instance.id, request=DelegateWork(operation_id=uuid4().hex, objective="Independent work", success_criteria="Report its result"))
     conversations = e.http_app.state.agent_conversations
@@ -227,6 +228,8 @@ async def test_review_reply_exports_actual_files_before_arming_controls(work_del
     await e.files.write(actor=instance.principal, space_id=home.id, expected_generation=home.generation, operation_id=uuid4().hex, path="outputs/review.txt", content=b"verified review bytes", create=True)
     async with e.db.sessions.begin() as writer:
         writer.add(SpaceGrantRow(space_id=home.id, principal_kind="human", subject_id=e.actor.subject_id, permissions=int(Permission.READ | Permission.EXPORT)))
+    # A result reported before sources were limited to shared places.
+    e.human.work._admit_sources = AsyncMock()
     await submit_current_work(e, sources=[WorkSource(space_id=home.id, path="outputs/review.txt")])
     reads, read = [], ConfinedFilesystem.read_bytes
 

@@ -471,7 +471,7 @@ def activate(session, employee, work, *, expected=200):
     return session.request(
         "POST",
         work_path(employee, work["id"]) + "/activate",
-        json={"operation_id": uuid.uuid4().hex, "expected_revision": work["revision"], "expected_assignment_revision": work["assignment_revision"], "thread_id": employee["thread_id"]},
+        json={"operation_id": uuid.uuid4().hex, "expected_revision": work["revision"], "expected_assignment_revision": work["assignment_revision"]},
         expected=expected,
     ).json()
 
@@ -1241,7 +1241,8 @@ def test_work_activation_on_a_real_workspace_settles_succeeded_and_submits_the_o
     assert settled["attempt"]["contained"] is None
     assert settled["status"] == "submitted" and settled["outcome"]["attempt_id"] == settled["attempt"]["id"]
     assert settled["outcome"]["statement"] == "Acceptance outcome: outputs/proof.txt written."
-    proof = session.request("GET", f"/api/threads/{employee['thread_id']}/artifacts/mnt/user-data/outputs/proof.txt")
+    assert activated["thread_id"] == settled["attempt"]["thread_id"] != employee["thread_id"] and settled["attempt"]["conversation_readable"] is True
+    proof = session.request("GET", f"/api/threads/{activated['thread_id']}/artifacts/mnt/user-data/outputs/proof.txt")
     assert proof.content == b"WORK-ACCEPTANCE-PROOF\n"
     _identity, entry = workspace(compose, employee)
     assert compose.invoke(["docker", "exec", entry["Id"], "cat", "/mnt/spaces/home/outputs/proof.txt"]).stdout == "WORK-ACCEPTANCE-PROOF\n"
@@ -1616,7 +1617,7 @@ def messages(session, employee):
 def test_assignment_that_meets_a_blocked_host_finishes_and_records_the_denial(compose, session, employee):
     context = new_conversation(session, employee)
     work = delegate(session, context, "acceptance:work:denied")
-    activate(session, context, work)
+    context["thread_id"] = activate(session, context, work)["thread_id"]
     settled = await_attempt(session, context, work["id"], {"succeeded"})
     assert settled["status"] == "submitted"
     stored = messages(session, context)
@@ -1627,12 +1628,12 @@ def test_assignment_that_meets_a_blocked_host_finishes_and_records_the_denial(co
 def test_a_question_in_an_assignment_blocks_it_and_reaches_the_supervisor(compose, session, employee):
     context = new_conversation(session, employee)
     work = delegate(session, context, "acceptance:work:ask")
-    activate(session, context, work)
+    context["thread_id"] = activate(session, context, work)["thread_id"]
     settled = await_attempt(session, context, work["id"], {"succeeded"})
     assert settled["status"] == "blocked" and settled["human_input_request_id"]
     request = session.request("GET", "/api/human-input/" + settled["human_input_request_id"]).json()
     assert request["question"] == "Which input should I use for this assignment?"
-    assert request["recipient_id"] == employee["instance"]["owner_id"] == session.user["id"] and not request["needs_routing"]
+    assert employee["instance"]["owner_id"] == session.user["id"] and request["can_answer"] and "recipient_id" not in request
     stored = messages(session, context)
     assert not any(
         message.get("name") == "ask_clarification"
@@ -1645,7 +1646,7 @@ def test_a_question_in_an_assignment_blocks_it_and_reaches_the_supervisor(compos
 def contained_run(session, employee, held, reason, *, timeout):
     def terminal():
         work = session.request("GET", work_path(employee, held["id"])).json()
-        run = session.request("GET", f"/api/langgraph/threads/{employee['thread_id']}/runs/{held['attempt']['run_id']}").json()
+        run = session.request("GET", f"/api/langgraph/threads/{held['attempt']['thread_id']}/runs/{held['attempt']['run_id']}").json()
         if work["attempt"]["status"] != "failed" or run["status"] != "error":
             return None
         assert work["attempt"]["id"] == held["attempt"]["id"] and work["attempt"]["contained"]["reason"] == reason

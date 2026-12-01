@@ -300,7 +300,6 @@ async def test_real_sdk_finishes_every_chunk_before_exposing_request_controls(wo
             question="Complete question. " * 180,
             reason="Complete context. " * 180,
             expected_response="The full reference",
-            recipient_id=e.link.owner_user_id,
         ),
     )
     e.identity = await e.plans.plan(e.link, request_id=request["id"], dedupe_key="ev:" + uuid4().hex)

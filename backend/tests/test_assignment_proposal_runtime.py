@@ -124,12 +124,11 @@ def test_actual_assembly_installs_companion_only_for_authorized_proposal_tool(mo
     def assembled():
         return agent.assemble_lead_agent({"context": {AGENT_EXECUTION_CONTEXT_KEY: execution("company")}, "configurable": {"thread_id": "chat"}}, app_config=config)
 
-    assert "AssignmentProposalMiddleware" not in [type(item).__name__ for item in assembled().graph["middleware"]]
-    monkeypatch.setattr(chat_tools, "chat_tools", lambda execution: [chat_tools.show_web_page, chat_tools.propose_assignment])
-    result = assembled()
-    types = [type(item).__name__ for item in result.graph["middleware"]]
+    types = [type(item).__name__ for item in assembled().graph["middleware"]]
     assert types.count("AssignmentProposalMiddleware") == 1
     assert types.index("AssignmentProposalMiddleware") < types.index("ClarificationMiddleware")
+    monkeypatch.setattr(chat_tools, "chat_tools", lambda execution: [chat_tools.show_web_page])
+    assert "AssignmentProposalMiddleware" not in [type(item).__name__ for item in assembled().graph["middleware"]]
 
 
 def test_clarification_keeps_priority_over_a_supported_proposal():

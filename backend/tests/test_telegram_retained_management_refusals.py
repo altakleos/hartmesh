@@ -81,8 +81,8 @@ async def management_preview(e, kind, monkeypatch, *, reserve=False, prompt_firs
     human = HumanInput(AgentWork(e.app.state.agent_instances))
     work = await human.work.delegate(actor=PrincipalRef("human", e.link.owner_user_id), instance_id=e.instance.id, request=DelegateWork(operation_id=uuid4().hex, objective="Review the guide", success_criteria="Report verified gaps"))
     if reserve:
+        from app.telegram_bots.work_start_contract import StartWork as ActivateWork
         from deerflow.agent_instances.work_execution import WorkExecution
-        from deerflow.agent_instances.work_execution_contract import ActivateWork
 
         actor = PrincipalRef("human", e.link.owner_user_id)
         conversation = await e.app.state.agent_conversations.create(actor=actor, instance_id=e.instance.id, creation_id=uuid4().hex)

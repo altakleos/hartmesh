@@ -102,7 +102,6 @@ async def management_request(e, purpose):
             question="Review the current result",
             reason="A human decision is required",
             expected_response="An explicit decision",
-            recipient_id=e.link.owner_user_id,
         ),
     )
     current = await e.human.work.get(actor=e.actor, instance_id=e.instance.id, work_id=record["id"])

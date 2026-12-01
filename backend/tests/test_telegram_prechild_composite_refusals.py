@@ -23,7 +23,7 @@ from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow
 from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramCallbackRow, TelegramOutboxRow
 
-SAVE_CHANGES = ["capability", "paused", "use", "read-ceiling", "work-off", "work-off-observer", "work-off-no-base", "readiness-paused", "readiness-admin", "readiness-unknown"]
+SAVE_CHANGES = ["capability", "paused", "use", "read-ceiling", "readiness-paused", "readiness-admin", "readiness-unknown"]
 
 
 async def set_work_policy(e, writer, enabled):

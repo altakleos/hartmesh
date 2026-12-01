@@ -179,12 +179,12 @@ def exercise_assignment(compose, session, agent, counts, evidence):
     edit = folder / ("armed-" + nonce + "-edit")
     revoke = folder / ("armed-" + nonce + "-revoke")
     before = counts()
-    assignment = {"thread_id": context["thread_id"], "work_id": work["id"], "counts_before": before}
+    assignment = {"work_id": work["id"], "counts_before": before}
     evidence["assignment"] = assignment
     edit.touch()
     revoke.touch()
     try:
-        activate(session, context, work)
+        context["thread_id"] = assignment["thread_id"] = activate(session, context, work)["thread_id"]
         eventually(lambda: (folder / ("waiting-" + nonce + "-edit")).exists(), timeout=110, interval=1)
         first = counts()
         assignment["after_first_call"] = first

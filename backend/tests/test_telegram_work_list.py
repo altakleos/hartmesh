@@ -99,7 +99,6 @@ async def test_snapshot_fixes_work_membership_but_reads_new_current_question(wor
             question="A new current question",
             reason="Need current input",
             expected_response="A reference",
-            recipient_id=e.actor.subject_id,
         ),
     )
     frame = await source.page(e.link, cursor)

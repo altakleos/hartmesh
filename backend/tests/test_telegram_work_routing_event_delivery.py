@@ -34,9 +34,7 @@ async def routing_event(e, monkeypatch, disposition=None, *, reference=False):
             actor=peer,
             instance_id=e.instance.id,
             work_id=work["id"],
-            request=CreateRequest(
-                operation_id=uuid4().hex, expected_work_revision=1, expected_assignment_revision=1, purpose="information", question="Which source?", reason="Need context", expected_response="Source identity", recipient_id=peer.subject_id
-            ),
+            request=CreateRequest(operation_id=uuid4().hex, expected_work_revision=1, expected_assignment_revision=1, purpose="information", question="Which source?", reason="Need context", expected_response="Source identity"),
         )
     sources = []
     if reference:

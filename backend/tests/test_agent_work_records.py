@@ -6,7 +6,7 @@ from _storage_spaces_test_support import ALICE, BOB, operation
 from test_agent_instances import create, definition, owned_by
 from test_agent_instances import instances as instances
 
-from deerflow.agent_instances.contract import AgentConflict, AgentDenied, DefinitionSnapshot
+from deerflow.agent_instances.contract import AgentConflict, AgentDenied, DefinitionSnapshot, NotOwner
 from deerflow.agent_instances.work import AgentWork
 from deerflow.agent_instances.work_contract import DelegateWork, WorkCommand
 from deerflow.persistence.agent_instances.human_input import HumanInputEventRow, HumanInputReadRow, HumanInputRequestRow, HumanInputResponseRow
@@ -104,7 +104,8 @@ async def test_assignment_and_row_revisions_fence_edits_and_exact_retries(work):
 
 
 @pytest.mark.asyncio
-async def test_disabled_policy_preserves_inspect_history_and_management(work):
+async def test_a_brief_without_any_rules_for_assignments_takes_one_by_the_defaults(work):
+    """There is no switch: a synth whose brief says nothing about assignments, or once switched them off, has them."""
     from deerflow.persistence.agent_instances.model import AgentDefinitionRevisionRow, AgentInstanceRow
 
     service, instance, sf = work
@@ -114,8 +115,14 @@ async def test_disabled_policy_preserves_inspect_history_and_management(work):
         session.add(AgentDefinitionRevisionRow(revision=disabled.revision, owner_id=disabled.owner_id, config=disabled.config, soul=disabled.soul))
         await session.flush()
         (await session.get(AgentInstanceRow, instance.id)).definition_revision = disabled.revision
-    with pytest.raises(AgentConflict):
-        await delegate(service, instance)
+    given = await delegate(service, instance)
+    assert (given["priority"], given["review_required"], given["definition_revision"]) == ("normal", True, disabled.revision)
+    switched_off = DefinitionSnapshot.capture(owner_id="alice", config={"name": "analyst", "work_policy": {"enabled": False, "default_priority": "high"}}, soul="Help.")
+    async with sf() as session, session.begin():
+        session.add(AgentDefinitionRevisionRow(revision=switched_off.revision, owner_id="alice", config=switched_off.config, soul=switched_off.soul))
+        await session.flush()
+        (await session.get(AgentInstanceRow, instance.id)).definition_revision = switched_off.revision
+    assert (await delegate(service, instance))["priority"] == "high"
     current = await service.get(actor=BOB, instance_id=instance.id, work_id=first["id"])
     assert current["needs_mandate_reconciliation"] is True
     changed = await service.command(actor=ALICE, instance_id=instance.id, work_id=first["id"], request=command(current, "cancel"))
@@ -134,8 +141,7 @@ async def test_sources_require_shared_audience_and_are_redacted_after_revocation
     with pytest.raises(AgentDenied) as caught:
         await delegate(service, instance, sources=[WorkSource(space_id=private.id, path="private.txt")])
     assert caught.value.reason == "source-not-shared"
-    assert str(caught.value) == "The Work audience cannot inspect this source; no content or locator was copied"
-    ref = WorkSource(space_id=instance.home_id, path="docs/guide.txt")
+    ref = WorkSource(space_id=instance.home_id, path="library/guide.txt")
     request = DelegateWork(operation_id=operation(), objective="Review guide", success_criteria="List gaps", sources=[ref])
     first = await service.delegate(actor=ALICE, instance_id=instance.id, request=request)
     assert first["sources"][0]["current_contents"] == "not_checked"
@@ -156,9 +162,9 @@ async def test_defaults_and_current_authority_hold_on_retry(work):
     service, instance, sf = work
     body = DelegateWork(operation_id=operation(), objective="Colleague request", success_criteria="Explain result")
     first = await service.delegate(actor=BOB, instance_id=instance.id, request=body)
-    with pytest.raises(AgentDenied):
+    with pytest.raises(NotOwner):
         await service.delegate(actor=BOB, instance_id=instance.id, request=body.model_copy(update={"operation_id": operation(), "priority": "urgent"}))
-    with pytest.raises(AgentDenied):
+    with pytest.raises(NotOwner):
         await service.command(actor=BOB, instance_id=instance.id, work_id=first["id"], request=command(first, "cancel"))
     assert (await service.get(actor=BOB, instance_id=instance.id, work_id=first["id"]))["id"] == first["id"]
     async with sf() as session, session.begin():
@@ -236,7 +242,9 @@ async def test_factual_input_does_not_become_decision_or_clear_blocker(work):
         row.status = "blocked"
         row.blocker = {"id": blocker_id, "revision": 1, "assignment_revision": 1, "kind": "decision", "question": "Which document is the priority?", "sources": []}
     args = {"blocker_id": blocker_id, "blocker_revision": 1, "note": "The guide was updated."}
-    given = await service.command(actor=BOB, instance_id=instance.id, work_id=first["id"], request=command(first, "input", **args))
+    with pytest.raises(NotOwner):
+        await service.command(actor=BOB, instance_id=instance.id, work_id=first["id"], request=command(first, "input", **args))
+    given = await service.command(actor=ALICE, instance_id=instance.id, work_id=first["id"], request=command(first, "input", **args))
     assert given["status"] == "blocked" and given["assignment_revision"] == 1 and given["revision"] == 2
     with pytest.raises(AgentDenied):
         await service.command(actor=BOB, instance_id=instance.id, work_id=first["id"], request=command(given, "decide", **args))

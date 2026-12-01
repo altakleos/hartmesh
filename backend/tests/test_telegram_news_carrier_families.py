@@ -123,8 +123,9 @@ async def test_original_proposal_launch_proof_remains_readable_after_work_advanc
     from app.telegram_bots.attention_authority import current_attention
     from app.telegram_bots.producer import ProductSourceRetired
     from app.telegram_bots.work_continuation_sources import ActivationParentProjection
+    from app.telegram_bots.work_start_contract import StartWork as ActivateWork
     from deerflow.agent_instances.work_execution import WorkExecution
-    from deerflow.agent_instances.work_execution_contract import ActivateWork, ReportWork
+    from deerflow.agent_instances.work_execution_contract import ReportWork
     from deerflow.persistence.telegram_bots.model import TelegramActRow
 
     e = work_delivery

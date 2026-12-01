@@ -202,7 +202,7 @@ async def test_summary_stop_edit_falls_back_from_omitted_work_url(work_delivery,
             fields.update(id=work_id, blocker={**fields["blocker"], "id": basis_id}, created_at=now - timedelta(minutes=i + 1))
             writer.add(AgentWorkRow(**fields))
             await writer.flush()
-            fields = {col.name: deepcopy(getattr(request, col.name)) for col in request.__table__.columns}
+            fields = {col.name: deepcopy(getattr(request, col.name)) for col in request.__table__.columns if col.name != "recipient_id"}
             fields.update(id=request_id, work_id=work_id, basis_id=basis_id, created_at=now - timedelta(minutes=i + 1))
             writer.add(HumanInputRequestRow(**fields))
     _owner, clock, anchor, _callback, _request, identity = await stop(e, True)
