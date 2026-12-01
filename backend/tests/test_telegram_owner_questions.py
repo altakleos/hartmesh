@@ -80,6 +80,24 @@ async def test_the_attention_view_and_the_summary_show_it_to_the_owner_and_to_no
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("held,read", [("owner", True), ("shared", True), (None, False)])
+async def test_the_summary_reads_only_a_synth_the_person_has_access_to(work_delivery, held, read):
+    from app.telegram_bots.authority import AccessOff
+    from deerflow.agent_instances.contract import AgentDenied
+
+    e = work_delivery
+    async with e.db.sessions.begin() as writer:
+        await e.db.hold(writer, e.instance.id, e.actor.subject_id, held)
+    attention = AttentionReader(work=e.human.work, authority=e.live.authority, links=e.db.links)
+    now = datetime.now(UTC) + timedelta(seconds=1)
+    if read:
+        assert e.work["id"] in [row["id"] for row in (await attention.collect(e.link, as_of=now))["work"]]
+    else:
+        with pytest.raises((AgentDenied, AccessOff)):
+            await attention.collect(e.link, as_of=now)
+
+
+@pytest.mark.asyncio
 async def test_the_owner_is_offered_i_dont_have_this_and_not_the_wrong_person(work_delivery):
     e = work_delivery
     await without_recipient(e)
