@@ -233,6 +233,9 @@ WRITERS = {
     "packages/harness/deerflow/persistence/models/__init__.py",
     "app/gateway/agent_operator_services.py",
     "app/gateway/auth/accounts.py",
+    # The changes of owner, and what an administrator counts and a person has not seen.
+    "packages/harness/deerflow/agent_instances/ownership.py",
+    "packages/harness/deerflow/agent_instances/company.py",
 }
 
 

@@ -97,7 +97,9 @@ async def set_owner(session, row, owner_id, *, how, by, seen, now) -> None:
     row.previous_owner_id = row.ownerless_since = row.ownerless_reason = None
     row.owner_since, row.owner_set_by, row.owner_set_how, row.owner_seen_at = now, by, how, seen
     row.updated_at = now
-    await session.execute(delete(AgentInstanceGrantRow).where(AgentInstanceGrantRow.instance_id == row.id, AgentInstanceGrantRow.user_id == owner_id))
+    held = await session.get(AgentInstanceGrantRow, (row.id, owner_id), with_for_update=True, populate_existing=True)
+    if held is not None:
+        await session.delete(held)
 
 
 async def keep_access(session, row, user_id, *, by, now) -> None:
@@ -174,7 +176,7 @@ async def seat_released(session, rows, user_id, *, now: datetime) -> int:
 
 async def remove_sharing(session, user_id) -> int:
     """Nothing is shared with this person any more."""
-    rows = (await session.scalars(select(AgentInstanceGrantRow).where(AgentInstanceGrantRow.user_id == user_id).order_by(AgentInstanceGrantRow.instance_id).with_for_update())).all()
+    rows = (await session.scalars(select(AgentInstanceGrantRow).filter_by(user_id=user_id).order_by(AgentInstanceGrantRow.instance_id).with_for_update())).all()
     for row in rows:
         await session.delete(row)
     return len(rows)
