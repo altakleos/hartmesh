@@ -35,7 +35,10 @@ from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, Agent
 from deerflow.persistence.spaces.files import SpaceFileOperationRow
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.persistence.thread_meta.sql import ThreadMetaRepository
+from deerflow.persistence.user.model import UserRow
+from deerflow.spaces import upgrade_record
 from deerflow.spaces.contract import Custody, MutationMode, PrincipalRef
+from deerflow.spaces.filesystem import FileConflict
 
 CAROL = PrincipalRef("human", "carol")
 
@@ -45,7 +48,7 @@ async def synth(work):
     """A shared synth of alice's, shared with bob, with the tables of its conversations."""
     service, instance, sf = work
     async with sf.kw["bind"].begin() as connection:
-        for model in (ThreadMetaRow, AgentConversationRow, AgentConversationParticipantRow):
+        for model in (UserRow, ThreadMetaRow, AgentConversationRow, AgentConversationParticipantRow):
             await connection.run_sync(lambda c, table=model.__table__: table.create(c, checkfirst=True))
     return SimpleNamespace(work=service, instance=instance, sf=sf, agents=service.agents, authority=AgentConversations(service.agents))
 
@@ -446,7 +449,10 @@ async def folder(synth, monkeypatch):
 
     root = "conversations/" + chat["thread_id"]
     for path in ("conversations", root, root + "/outputs", root + "/uploads"):
-        await files.mkdir(actor=synth.instance.principal, space_id=home.id, expected_generation=home.generation, operation_id=operation(), path=path)
+        try:
+            await files.mkdir(actor=synth.instance.principal, space_id=home.id, expected_generation=home.generation, operation_id=operation(), path=path)
+        except FileConflict:
+            pass  # The Home's own layout made it already.
     await put(root + "/outputs/report.md", b"report")
     await put(root + "/uploads/report.md", b"notes")
 
@@ -496,7 +502,7 @@ async def test_a_request_interrupted_after_its_files_were_copied_finishes_with_t
     assert [source["path"] for source in record["sources"]] == [f"assignments/{record['id']}/report.md"]
     async with folder.sf() as session:
         written = [row for row in await session.scalars(select(SpaceFileOperationRow)) if row.request["path"].startswith("assignments")]
-        assert len(written) == 3  # two folders and one file
+        assert len(written) == 1  # the file, whose arrival made the assignment's folder
 
 
 @pytest.mark.asyncio
@@ -527,17 +533,31 @@ async def test_files_are_copied_only_from_a_conversation_the_person_reads_and_no
         assert await session.scalar(select(func.count()).select_from(AgentWorkRow)) == 0
 
 
+async def record_move(folder, record):
+    """Write the Home's record of the move of its earlier files, as the move itself does."""
+    from deerflow.agent_instances import upgrade_move
+
+    volume = await upgrade_move._volume(folder.agents.files, folder.instance.home_id)
+
+    def write():
+        with volume.filesystem() as filesystem:
+            upgrade_record.write(filesystem, record)
+
+    await asyncio.to_thread(write)
+    folder.agents.files.moved_homes.clear()
+
+
 @pytest.mark.asyncio
 async def test_while_a_synths_earlier_files_are_being_moved_no_conversation_file_is_given(folder):
     """An assignment without one is given as ever, and the refusal leaves nothing."""
-    folder.agents.files_moving = AsyncMock(return_value=True)
+    await record_move(folder, upgrade_record.new(["outputs"]))
     with pytest.raises(ResidentFilesBusy) as raised:
         await folder.work.delegate(actor=ALICE, instance_id=folder.instance.id, request=giving(folder, "outputs/report.md"))
     assert (raised.value.reason, raised.value.status) == ("storage-busy", 409)
     async with folder.sf() as session:
         assert await session.scalar(select(func.count()).select_from(AgentWorkRow)) == 0
     assert (await delegate_as(folder, ALICE))["sources"] == []
-    folder.agents.files_moving = AsyncMock(return_value=False)
+    await record_move(folder, upgrade_record.complete())
     assert len((await folder.work.delegate(actor=ALICE, instance_id=folder.instance.id, request=giving(folder, "outputs/report.md")))["sources"]) == 1
 
 

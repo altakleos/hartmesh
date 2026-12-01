@@ -63,11 +63,7 @@ async def copy_conversation_files(agents, *, instance, requester, work_id: str, 
                 raise AgentFileRefusal("invalid-name") from None
             except SpaceOperationPending as exc:
                 raise ResidentFilesBusy(instance.name, cause=exc.cause) from None
-            for parent in ("assignments", folder):
-                try:
-                    await files.entry_stat(actor=instance.principal, space_id=instance.home_id, path=parent, controller_admission=admission)
-                except FileNotFoundError:
-                    await put(derived("synth-assignment-folder-v1", work_id, parent), "mkdir", parent)
+            # The first file to arrive makes the assignment's folder.
             landed = (await put(operation_id, "put", f"{folder}/{PurePosixPath(path).name}", content=BytesIO(content), size=len(content))).path
         sources.append(WorkSource(space_id=instance.home_id, path=landed))
     return sources
