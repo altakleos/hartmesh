@@ -2892,6 +2892,7 @@ agents: upgrade to synths applied (0059_synths): 18 synths, 10 private and 8 sha
 agents: files of synth 4f1c2d7e9a0b4c6d8e1f3a5b7c9d0e2f moved into its before-upgrade folder (6 entries)
 agents: file move of synth 4f1c2d7e9a0b4c6d8e1f3a5b7c9d0e2f waits (its workspace is still open)
 agents: file move of synth 4f1c2d7e9a0b4c6d8e1f3a5b7c9d0e2f waits (its space is unverified)
+agents: file move of synth 4f1c2d7e9a0b4c6d8e1f3a5b7c9d0e2f waits (another operation holds its files; the move goes on when it ends)
 agents: file move of synth 4f1c2d7e9a0b4c6d8e1f3a5b7c9d0e2f waits (its space is full; grow it with si resize --kind synth <GiB>)
 agents: file move of synth 4f1c2d7e9a0b4c6d8e1f3a5b7c9d0e2f waits (a file change is pending; its owner accepts it on the synth's Files tab, or run ai settle)
 agents: file move of synth 4f1c2d7e9a0b4c6d8e1f3a5b7c9d0e2f waits (an operation that is not a file change is pending; only ai settle settles it)
