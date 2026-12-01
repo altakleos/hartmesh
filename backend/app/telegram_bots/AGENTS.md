@@ -650,7 +650,7 @@ Read it before changing `recovery.py`, `recovery_authority.py`, `threads.py`, `p
 
 `render._who_reads` composes the privacy line and the memory notice of the first
 and privacy messages from `sharing` and the reader; `_render_source` takes both
-facts at delivery. `access.agent_off` names neither the synth nor its owner.
+facts at delivery. `access.agent_off` names neither the synth nor its owner and settles first.
 
 Instance conversation/publication and policy authority use the same
 host binding and current access. Read [their lifecycle rules](../../docs/TELEGRAM_BOT_LIFECYCLE.md#instance-conversations-and-policy)

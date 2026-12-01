@@ -87,6 +87,9 @@ class ProfileSync:
                 raise _Retired()
 
         check()
+        if link.agent_kind == "instance" and (await services.authority.instance_lifecycle(link))[0] == "access.agent_off":
+            # Nothing of the synth, its new name least, is pushed to the bot of a person who has lost access to it.
+            raise _Retired()
         await channel.read_bot_flags()
         settings = await services.settings.get(link.owner_user_id)
         values = await services.prepare_ingress_values(link)

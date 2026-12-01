@@ -220,7 +220,9 @@ class SavedStartProof:
             access = agent_access.meets(permissions)
             meta.live_owner.check_snapshot(user, [row[self.column + 10] for row in rows])
             meta.decision.check_snapshot(user, [row[self.column + 16] for row in rows])
-            if instance.name != meta.values.get("name", instance.name) or (settings.locale, settings.timezone) != (meta.settings.locale, meta.settings.timezone):
+            # The text of a person without access carries no name, and the name read for it is withheld.
+            named = meta.key != "access.agent_off" and instance.name != meta.values.get("name", instance.name)
+            if named or (settings.locale, settings.timezone) != (meta.settings.locale, meta.settings.timezone):
                 raise DeliveryRetry(timedelta(seconds=1))
             if meta.key in {"denied.start", "denied.permission"}:
                 if instance.status != "active" or not access or (self.required_routes or {"agents:write"}).issubset(meta.decision.held):

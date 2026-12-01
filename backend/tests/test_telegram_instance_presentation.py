@@ -368,8 +368,14 @@ async def test_rename_pushes_name_and_picture_to_every_bot_and_records_full_targ
     from app.telegram_bots.profile import ProfileSync
 
     e = presentation
-    await e.db.settings.ensure("second-reader", timezone="UTC", locale="en-US")
-    other = await e.db.links.add(owner_user_id="second-reader", agent_kind="instance", agent_ref=e.link.agent_ref, bot_id=9_000_000_003, bot_username="second_fixture_bot", encrypted_token="wrapped-fixture", actor_id="second-reader")
+    from app.gateway.auth.models import User
+
+    # A name goes only to a bot of a person who has an account and access to the synth.
+    reader = str((await e.live.users.create_user(User(email="second-reader@example.com"))).id)
+    await e.db.settings.ensure(reader, timezone="UTC", locale="en-US")
+    other = await e.db.links.add(owner_user_id=reader, agent_kind="instance", agent_ref=e.link.agent_ref, bot_id=9_000_000_003, bot_username="second_fixture_bot", encrypted_token="wrapped-fixture", actor_id=reader)
+    async with e.db.sessions.begin() as writer:
+        await e.db.hold(writer, e.link.agent_ref, reader, "shared")
     second = await build(e.db, connected=False, link=other)
     await start(second)
     e.request = e.channel.bot.request

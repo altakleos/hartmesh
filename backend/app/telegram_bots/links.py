@@ -33,6 +33,8 @@ from app.telegram_bots.settings import SettingsRepository
 from app.telegram_bots.sql_readers import reader_session
 from app.telegram_bots.sql_writers import writer_session
 from app.telegram_bots.token_pattern import TOKEN_BODY
+from deerflow.agent_instances import agent_access
+from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.channel_connections.model import ChannelConnectionRow, ChannelConversationRow, ChannelCredentialRow, ChannelOAuthStateRow
 from deerflow.persistence.channel_connections.sql import ChannelConnectionRepository
 from deerflow.persistence.telegram_bots.model import (
@@ -2040,15 +2042,20 @@ class BotLinkRepository:
                 .order_by(TelegramBotLinkEventRow.created_at.desc(), TelegramBotLinkEventRow.id.desc())
                 .limit(10)
             )
-            return [
-                {
+            removed = []
+            for row in events:
+                entry = {
                     "id": row.id,
                     "reason": "given-away" if row.action == "managed_given_away" else "agent-deleted",
                     **{key: row.detail.get(key) for key in ("agent_kind", "agent_ref", "agent_name", "bot_username")},
                     "at": _time(row.created_at),
                 }
-                for row in events
-            ]
+                # A synth's name is for the people who have access to it, also when it has since been deleted.
+                ref = entry["agent_ref"]
+                if entry["agent_kind"] == "instance" and type(ref) is str and await session.get(AgentInstanceRow, ref) is not None and await agent_access.access(session, ref, owner_user_id, deleted=True) is None:
+                    entry["agent_name"] = None
+                removed.append(entry)
+            return removed
 
     async def mark_seen(self, owner_user_id: str, event_id: str) -> bool:
         async with self._owner_writer(owner_user_id) as session:

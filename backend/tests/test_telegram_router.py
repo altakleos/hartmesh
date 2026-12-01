@@ -696,6 +696,11 @@ async def test_inspect_token_builds_its_own_client_without_an_injected_factory(d
 
 @pytest.mark.asyncio
 async def test_removed_notice_is_owner_scoped_and_read_does_not_mark_seen(api):
+    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentInstanceRow
+
+    async with api.db.engine.begin() as connection:
+        # What a removed synth's notice reads to keep its name for the people who had access.
+        await connection.run_sync(lambda sync: [table.__table__.create(sync, checkfirst=True) for table in (AgentInstanceRow, AgentInstanceGrantRow)])
     result = await add(api)
     link = await api.db.links.get(result["bot"]["id"])
     await api.db.links.remove(link.id, actor_id="host", action="agent_removed", detail={"agent_kind": "instance", "agent_ref": "a" * 32, "agent_name": "Fixture assistant", "bot_username": link.bot_username})
