@@ -29,7 +29,10 @@ async def make_instances(tmp_path, request, monkeypatch):
     monkeypatch.setattr(agents_api_config, "_agents_api_config", agents_api_config.get_agents_api_config().model_copy(update={"synths_per_user": 10}))
     async for files, sf, catalog in make_storage_fixture(tmp_path, request):
         async with sf.kw["bind"].begin() as connection:
-            models = (AgentDefinitionRevisionRow, AgentInstanceRow, AgentInstanceGrantRow, AgentLifecycleRow, AgentWorkRow, AgentConversationRow, AgentConversationParticipantRow, SynthLibraryEntryRow)
+            # A full Home names its owner.
+            from deerflow.persistence.user.model import UserRow
+
+            models = (AgentDefinitionRevisionRow, AgentInstanceRow, AgentInstanceGrantRow, AgentLifecycleRow, AgentWorkRow, AgentConversationRow, AgentConversationParticipantRow, SynthLibraryEntryRow, UserRow)
             await connection.run_sync(Base.metadata.create_all, tables=[row.__table__ for row in models])
         human = files.registry._resolver._human
         directory = InstanceDirectory(sf, human=human)

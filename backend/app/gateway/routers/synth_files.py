@@ -20,11 +20,14 @@ from app.gateway.routers.agent_home import AgentHomeRoute, _conversation, _conve
 from app.gateway.routers.files import UserFileInfo
 from app.gateway.routers.spaces import StrictRequest, _actor
 from app.gateway.storage_features import current_feature_service, storage_feature
+from app.gateway.storage_spaces import require_execution
 from app.gateway.synth_files import AreaFileResponse, authority_of, list_area, open_area, pinned_file, read_area, stat_area
-from deerflow.agent_instances import areas, file_recovery, library
+from deerflow.agent_instances import areas, file_recovery, library, library_save
 from deerflow.agent_instances.agent_files import AgentFileRefusal
 from deerflow.files import UserFileError, keep_file
 from deerflow.files.store import DescriptorSource
+from deerflow.spaces.contract import SpaceDenied
+from deerflow.spaces.filesystem import UnsafeSpacePath
 from deerflow.utils.file_io import await_drained, run_file_io
 from deerflow.utils.thread_id import ThreadId
 
@@ -152,6 +155,68 @@ async def remove_mine(instance_id: str, body: FileName, request: Request):
 
     result = await area.agents.agent_files.apply(instance=area.instance, requester=area.person, operation_id=receipt, action="remove", path=target, admission=area.admission(change=True), guard=mine)
     return {"complete": True, "path": area.relative(result.path)}
+
+
+class SaveToLibrary(FileName):
+    library_path: str | None = Field(default=None, min_length=1, max_length=1024)
+
+
+async def _may_save(area, session):
+    row = await area.admit(session)
+    if row.status != "active":
+        raise await areas.paused(session, row)
+
+
+def _saving(area):
+    """The rule of the place a file is saved from, for every transaction of the save, and the synth active."""
+
+    async def admit(session, rows):
+        home = rows.get(area.instance.home_id)
+        if home is None or home[0].generation != area.home_generation:
+            raise SpaceDenied("These files changed place; open them again")
+        await _may_save(area, session)
+
+    return admit
+
+
+async def _save(request, area, body, record):
+    """One host save into the library from the place a route names."""
+    try:
+        source = area.inside(body.path)
+    except UnsafeSpacePath:
+        raise areas.not_in_folder(area.instance.name, body.path) from None
+    async with area.agents._sf() as session, session.begin():
+        await _may_save(area, session)
+    await require_execution(request.app, area.instance.id)
+    receipt = await _receipt(area, body.operation_id)
+    saved = await library_save.save(area.agents, instance=area.instance, requester=area.person, operation_id=receipt, source=source, record=record, admission=_saving(area), library_path=body.library_path, reader=area.reader)
+    logger.info("A file of synth %s was saved to its library", area.instance.id)
+    return saved.answer()
+
+
+@router.post("/{instance_id}/conversations/{thread_id}/files/save-to-library", status_code=201)
+@require_permission("threads", "read")
+@require_permission("agents", "read")
+async def save_conversation_file(instance_id: str, thread_id: ThreadId, body: SaveToLibrary, request: Request):
+    """A participant gives everyone with access a copy of one file of this conversation."""
+    area = await open_area(request, instance_id, areas.CONVERSATION, thread_id)
+    return await _save(request, area, body, library.LibraryFile(area.person.subject_id, "conversation", thread_id))
+
+
+@router.post("/{instance_id}/work/{work_id}/files/save-to-library", status_code=201)
+@require_permission("agents", "read")
+async def save_assignment_file(instance_id: str, work_id: str, body: SaveToLibrary, request: Request):
+    area = await open_area(request, instance_id, areas.ASSIGNMENT, work_id)
+    return await _save(request, area, body, library.LibraryFile(area.person.subject_id, "assignment", work_id))
+
+
+@router.post("/{instance_id}/before-upgrade/files/save-to-library", status_code=201)
+@require_permission("agents", "write")
+@require_permission("agents", "read")
+async def save_earlier_file(instance_id: str, body: SaveToLibrary, request: Request):
+    """The owner gives everyone with access a copy of an earlier file or folder; the original stays."""
+    area = await open_area(request, instance_id, areas.BEFORE_UPGRADE)
+    return await _save(request, area, body, library.LibraryFile(area.person.subject_id, "before-upgrade"))
 
 
 class CopyToMyFiles(StrictRequest):

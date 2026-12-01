@@ -1,5 +1,6 @@
 """Artifact-only chat offers; clients own presentation and explicit consent."""
 
+import json
 from datetime import datetime
 from hashlib import sha256
 from typing import Annotated, Literal
@@ -43,11 +44,86 @@ def chat_tools(execution: AgentExecution) -> list:
     """Tools for a normal conversation with an AI assistant or AI employee."""
     from deerflow.config.agents_config import AgentConfig
 
-    tools = [show_web_page]
+    tools = [show_web_page, save_to_library]
     policy = AgentConfig.model_validate(execution.definition.config).work_policy
     if execution.work is None and policy is not None and policy.enabled:
         tools.append(propose_assignment)
     return tools
+
+
+_HELPER_REFUSAL = "Only the synth itself can save to the library, not a helper."
+
+
+def _refused(runtime, text):
+    return ToolMessage(name="save_to_library", tool_call_id=runtime.tool_call_id, content=f"Error: {text}", status="error")
+
+
+@tool
+async def save_to_library(path: str, runtime: ToolRuntime[dict | None], library_path: str | None = None) -> ToolMessage:
+    """Save a copy of one file of your working directory to the library.
+
+    Everyone you are shared with can then open the copy, and it stays when the
+    working file or this conversation is deleted. Use it when a person asks to
+    keep or share a file, never to put working files there. path: the absolute
+    path of one file in your working directory. library_path: where in the
+    library, relative to it; leave it empty to keep the file's own name at its
+    root. A name already taken gets a number.
+    """
+    from deerflow.agent_instances.contract import AgentConflict, AgentDenied, Refusal
+    from deerflow.agent_instances.conversations import HOME_ROOT
+    from deerflow.agent_instances.library import LibraryFile
+    from deerflow.agent_instances.library_save import save
+    from deerflow.agent_instances.run_paths import translate_path
+    from deerflow.agent_instances.work_tools import on_owner_loop
+    from deerflow.sandbox.lease import sandbox_command_scope
+
+    context = runtime.context or {}
+    execution = context.get(AGENT_EXECUTION_CONTEXT_KEY)
+    if not isinstance(execution, AgentExecution):
+        return _refused(runtime, "This chat has no library.")
+    if sandbox_command_scope(context) is not None or context.get("is_subagent"):
+        return _refused(runtime, _HELPER_REFUSAL)
+    paths = execution.thread_paths
+    folder = paths["workspace_path"]
+    real = translate_path(path, paths) if isinstance(path, str) else ""
+    relative = real[len(folder) + 1 :] if real.startswith(folder + "/") else ""
+    if not relative or "\\" in relative or any(part in {"", ".", ".."} for part in relative.split("/")):
+        return _refused(runtime, f"Only files in this conversation's folder or in {execution.instance.name}'s library can be used here. Save a file of {folder}.")
+    work_id = getattr(execution.work, "work_id", None)
+    requester = execution.requester.subject_id
+    record = LibraryFile(requester, "assignment", work_id) if work_id is not None else LibraryFile(requester, "conversation", execution.thread_id)
+    scope = json.dumps(["save-to-library-v1", execution.instance.home_id, execution.thread_id, runtime.tool_call_id], separators=(",", ":"))
+    operation_id = sha256(scope.encode("utf-8")).hexdigest()[:32]
+
+    async def admission(session, _rows):
+        # The run's own rule: its requester still reads this conversation, and the synth is active.
+        await execution.authority.context_admission_in_session(session, execution)
+
+    try:
+        saved = await on_owner_loop(
+            execution,
+            save(
+                execution.authority.instances,
+                instance=execution.instance,
+                requester=execution.requester,
+                operation_id=operation_id,
+                source=real.removeprefix(HOME_ROOT + "/"),
+                record=record,
+                admission=admission,
+                library_path=library_path,
+            ),
+        )
+    except Refusal as refusal:
+        return _refused(runtime, refusal.detail)
+    except (AgentDenied, AgentConflict):
+        return _refused(runtime, "This conversation can no longer save files.")
+    return ToolMessage(
+        name="save_to_library",
+        tool_call_id=runtime.tool_call_id,
+        content=f"Saved to the library as {HOME_ROOT}/library/{saved.library_path}. Everyone {execution.instance.name} is shared with can now open it.",
+        # The conversation reads this value, never the text.
+        artifact={"library_path": saved.library_path},
+    )
 
 
 class ProposeAssignment(StrictModel):

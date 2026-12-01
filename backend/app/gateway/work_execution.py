@@ -85,7 +85,7 @@ async def activate_work_run(request, service, execution, work_id, body, *, admis
                     await execution.authority.require_ready(execution)
                     try:
                         async with residents.entry(execution.instance).lock:
-                            await require_free_room(service.agents.files, execution.instance)
+                            await require_free_room(service.agents.files, execution.instance, execution.requester.subject_id)
                             reservation = await residents.admit(execution.instance, work=True)
                     except Refusal as refusal:
                         # Capacity may have yielded while a peer committed this

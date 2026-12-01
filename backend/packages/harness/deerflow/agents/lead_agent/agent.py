@@ -1628,6 +1628,10 @@ def _assemble_lead_agent_body(config: RunnableConfig, *, app_config: AppConfig) 
             from deerflow.agent_instances.work_tools import read_work_context, report_work
 
             raw_tools.extend([read_work_context, report_work])
+            if not cfg.get("is_subagent"):
+                from deerflow.agent_instances.chat_tools import save_to_library
+
+                raw_tools.append(save_to_library)
         elif not cfg.get("is_subagent"):
             from deerflow.agent_instances.chat_tools import chat_tools
 

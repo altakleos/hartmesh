@@ -38,8 +38,11 @@ async def require_moved(files, instance):
         raise ResidentStartFailed(instance.name) from exc
 
 
-async def require_free_room(files, instance):
-    """Refuse a run whose Home is too full to work in, warm workspace or not."""
+async def require_free_room(files, instance, reader_id=None):
+    """Refuse a run whose Home is too full to work in, warm workspace or not.
+
+    The refusal says what frees room in the form for *reader_id*, the person the run answers.
+    """
     await require_moved(files, instance)
     try:
         quota = await files.quota(actor=instance.principal, space_id=instance.home_id)
@@ -50,7 +53,9 @@ async def require_free_room(files, instance):
     except Exception as exc:
         raise ResidentStartFailed(instance.name) from exc
     if quota["available_bytes"] < SPACE_MIN_FREE_BYTES or quota["available_inodes"] < SPACE_MIN_FREE_INODES:
-        raise ResidentFilesFull(instance.name)
+        from deerflow.agent_instances.areas import files_full
+
+        raise await files_full(getattr(getattr(files, "registry", None), "_sf", None), instance, reader_id, ResidentFilesFull(instance.name))
 
 
 async def _retained(execution, residents, mounts, attached):
@@ -245,7 +250,7 @@ async def _attachment(execution, environment, residents, mounts, run_id):
             await residents.take_slot(instance, wait=True)
             # Capacity waiting releases the event loop; authority may change.
             await _validate(execution)
-            await require_free_room(execution.authority.instances.files, instance)
+            await require_free_room(execution.authority.instances.files, instance, execution.requester.subject_id)
             invoked = True
             with phase_span(TurnPhase.SANDBOX_CREATE):
                 attached = await await_drained(mounts.attach(actor=instance.principal, incarnation=claim.incarnation, resources=resources))
