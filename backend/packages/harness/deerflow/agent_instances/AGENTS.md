@@ -101,7 +101,10 @@ is released, and `company.py` for an administrator; both decide by `sharing` on 
 locked row, never by its sharing rows. Locks: allocation → seats → role → identity
 and account rows → `hold_people` keys by user id → Spaces by id → threads → synths
 by id. No parent-locked reclamation callback may acquire allocation. Account commands lock no thread and delete no conversation of a synth they
-keep. Creation's last transaction takes the creator's key before the Home. An
+keep. Creation's last transaction takes the creator's key before the Home, and so
+does the host's deletion of a synth that has an owner (`host_operations.host_delete`),
+which then re-reads the owner under the row lock. The operator's `assign-owner`
+composes `hold_people`, `lock_synth`, `set_owner` and `keep_access` with no limit. An
 operation is abandoned without a fence test; run preparation keeps one workspace.
 Release deletes only a provisioning row with no Home; unexpected referenced history
 rolls back, and bound synths and their Spaces become deleted together.

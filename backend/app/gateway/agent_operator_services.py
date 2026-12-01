@@ -122,8 +122,7 @@ class OperatorCommands(OperatorActions, OperatorSettlement, OperatorOwners):
                 result["pending_operations"], cursor = await pending_page(session)
                 result["pending_operations_truncated"] = cursor is not None
                 _ownerless, above = await owner_counts(session, self.config.agents_api.synths_per_user)
-                # With synths off the rendered per-person key is 0 and nobody can add one; the start-up lines are silent too.
-                result["owners_over_limit"] = len(above) if self.config.agents_api.synths else 0
+                result["owners_over_limit"] = len(above)
                 result["work_attempts_settled"] = await session.scalar(select(func.count()).select_from(AgentWorkEventRow).where(AgentWorkEventRow.action == "attempt_contained", AgentWorkEventRow.created_at >= since))
                 resolution = SpaceFileOperationRow.result["resolution"].as_string()
                 stamp = SpaceFileOperationRow.result["host_settled_at"].as_string()

@@ -1834,7 +1834,13 @@ def test_the_runbook_has_the_upgrade_to_synths_after_the_paths_and_the_owner_lin
     section = (PROFILE / "README.md").read_text(encoding="utf-8").split("## Storage and agents\n", 1)[1].split("\n## ", 1)[0]
     assert section.index("### Paths under `/mnt/user-data`") < section.index("### Upgrading to synths") < section.index("### Rolling back")
     upgrade = section.split("### Upgrading to synths\n", 1)[1].split("\n### ", 1)[0]
-    for step in ("Snapshot the data disk at the platform, before `hm up`", "`ai status` must show `upgrade_moves_pending` 0", "`si resize --kind synth <GiB>`", "`ai settle --space <id> --operation <id>`", "Remove the old keys from `.env`."):
+    for step in (
+        "Snapshot the data disk at the platform, before `hm up`",
+        "`ai status` must show `upgrade_moves_pending` 0",
+        "`si resize --kind synth <GiB>`",
+        "`ai settle --space <id> --operation <id>`",
+        "Remove the old keys from `.env`.",
+    ):
         assert step in upgrade
     line = over_limit_text("account <id>", 7, 5)
     assert f"`agents: {line}`" in section

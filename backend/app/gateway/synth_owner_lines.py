@@ -29,11 +29,7 @@ async def owner_counts(session, per_user):
 
 
 async def log_owner_lines(session_factory, config) -> None:
-    """Write the line about synths without an owner while any exists, and one line per person over the key.
-
-    With synths off the rendered per-person key is 0 and nobody can add one, so no
-    person is named.
-    """
+    """Write the line about synths without an owner while any exists, and one line per person over the key."""
     async with session_factory() as session:
         ownerless, above = await owner_counts(session, config.synths_per_user)
     if ownerless:
@@ -44,6 +40,5 @@ async def log_owner_lines(session_factory, config) -> None:
             "synth has" if one else "synths have",
             "its owner" if one else "their owners",
         )
-    if config.synths:
-        for user_id, owned in above:
-            logger.warning("agents: %s", over_limit_text(f"account {user_id}", owned, config.synths_per_user))
+    for user_id, owned in above:
+        logger.warning("agents: %s", over_limit_text(f"account {user_id}", owned, config.synths_per_user))

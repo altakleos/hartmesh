@@ -238,8 +238,16 @@ async def test_delete_waits_for_the_owners_account_being_turned_on_and_then_refu
         await session.delete(await session.get(DisabledIdentityRow, (LOCAL_ACCOUNT_ISSUER, owner)))
         await session.flush()
         deletion = asyncio.create_task(operator.run("delete", instance_id=agent.id, end_running_work=False, wait_seconds=0))
-        await asyncio.sleep(1.5)
-        assert not deletion.done()
+        # The deletion is seen waiting for the owner's key, never finished before it.
+        waiting = False
+        for _ in range(300):
+            assert not deletion.done(), "the deletion did not wait for the owner's key"
+            async with operator.fixture.sf() as watcher:
+                waiting = bool(await watcher.scalar(text("SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted")))
+            if waiting:
+                break
+            await asyncio.sleep(0.1)
+        assert waiting and not deletion.done()
         await session.commit()
     with pytest.raises(CommandRefused) as refused:
         await asyncio.wait_for(deletion, 30)
@@ -310,9 +318,6 @@ async def test_the_gateway_writes_one_line_for_each_person_over_the_per_person_k
         (await session.get(AgentInstanceRow, theirs.id)).owner_id = other
     await log_owner_lines(operator.fixture.sf, SimpleNamespace(synths=2, synths_per_user=0))
     assert caplog.messages == [f"agents: account {person} owns 1 synth, above HARTMESH_SYNTHS_PER_USER=0; they keep them all and can create none or receive none by hand-over while the key is 0" for person in sorted((owner, other))]
-    caplog.clear()
-    await log_owner_lines(operator.fixture.sf, SimpleNamespace(synths=0, synths_per_user=0))
-    assert caplog.messages == []
 
 
 @pytest.mark.asyncio

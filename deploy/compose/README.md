@@ -3222,7 +3222,7 @@ A Docker daemon that does not answer from inside the container is not a refusal 
 | `shortfall` | object or null | When the plan is not complete: `missing` (kind to count), `missing_bytes`, `fits` (boolean). Null when every Space the keys call for exists. |
 | `hold` | object or null | When the hold file exists: `since` (string, ISO 8601, the file's modification time) and `reason` (string or null, its first line). Null otherwise. |
 | `instances` | object | Synth counts (integers): `provisioning`, `active`, `suspended` and `deleted`, by status; `ownerless`, the active or paused synths without an owner; `private` and `shared`, the synths that are not deleted, by their sharing. |
-| `owners_over_limit` | integer | People who own more synths than `HARTMESH_SYNTHS_PER_USER`; the Gateway names each at start. 0 when `HARTMESH_SYNTHS=0`. |
+| `owners_over_limit` | integer | People who own more synths than `HARTMESH_SYNTHS_PER_USER`; the Gateway names each at start. |
 | `upgrade_moves_pending` | integer | Synths that are not deleted whose earlier files have not yet moved into their before-upgrade folder (§ "Upgrading to synths"). |
 | `releases` | object | `pending` (integer: deleted Spaces of every kind whose slot the Gateway is still to free). |
 | `sandbox_slots` | object | `limit` (integer: `sandbox.replicas`), `workspaces_running` and `chat_sandboxes_running` (integers, or null when the daemon did not answer: running containers named `hartmesh-space-…` and `deer-flow-sandbox-…`). |
