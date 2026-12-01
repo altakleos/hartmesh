@@ -458,7 +458,7 @@ HTTPS fixtures. A temporary CA is added to each disposable Gateway's trusted
 roots. Two service addresses appear in its private endpoint list.
 
 Read the workflow attempt's `connections.json` and JUnit results for browser,
-assignment, revocation, and rollback outcomes. The rehearsal opens prior test
-data with the published .66, .61, and .60 bundles. Production rollback for
-this feature targets .66. Keep the ordinary two-store Docker acceptance record
+assignment, and revocation outcomes. No older bundle is started on the data:
+once synth slots exist, the way back is the data-disk snapshot, not an older
+bundle. Keep the ordinary two-store Docker acceptance record
 and the ordinary mounted qualification for the final release as separate gates.

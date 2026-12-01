@@ -123,7 +123,7 @@ SYNTH_STORAGE_ENV = "HARTMESH_SYNTH_STORAGE_GIB"
 COMPANY_STORAGE_ENV = "HARTMESH_COMPANY_STORAGE_GIB"
 # The four keys the synth keys replaced. They are never validated, translated or
 # read: a key still in the tenant .env sets nothing and is named in a warning.
-REMOVED_AGENT_ENVS = ("HARTMESH_AI_ASSISTANTS_PER_USER", "HARTMESH_AI_ASSISTANT_STORAGE_GIB", "HARTMESH_AI_EMPLOYEES", "HARTMESH_AI_EMPLOYEE_STORAGE_GIB")
+REMOVED_AGENT_ENVS = ("HARTMESH_AI_ASSISTANTS_PER_USER", "HARTMESH_AI_EMPLOYEES", "HARTMESH_AI_ASSISTANT_STORAGE_GIB", "HARTMESH_AI_EMPLOYEE_STORAGE_GIB")
 USERS_RANGE = (1, 100)
 SYNTHS_RANGE = (0, 100)
 SYNTHS_PER_USER_RANGE = (0, 100)
@@ -132,7 +132,6 @@ DEFAULT_SYNTHS = 10
 DEFAULT_SYNTHS_PER_USER = 5
 # This renderer stays independent of backend imports. Offline tests check the
 # mirrors, including the defaults when an environment key is absent.
-MAX_SPACES = 256  # mirrors deerflow.spaces.provision
 ABSENT_MEANS_DEFAULT = True  # mirrors app.gateway.storage_init
 AGENT_COUNTS_ACTIVE = True
 TELEGRAM_ABSENT_MEANS_ON = True
@@ -562,7 +561,7 @@ def _storage_sections(document: dict[str, Any], environ: Mapping[str, str]) -> N
     per_user = select_synths_per_user(environ)
     enabled = values["users"] is not None or ABSENT_MEANS_DEFAULT
     defaults = {"users": 10, "user_gib": 1, "synths": DEFAULT_SYNTHS if ABSENT_MEANS_DEFAULT else 0, "synth_gib": 1, "company_gib": 1}
-    # The keys call for at most 201 Spaces (100 users, 100 synths, the company), so no plan exceeds MAX_SPACES.
+    # The keys call for at most 201 Spaces (100 users, 100 synths, the company), so no plan is too large for one VM.
     plan = {key: default if values[key] is None else values[key] for key, default in defaults.items()} if enabled else None
     inventory = str(Path(environ.get("HARTMESH_DATA_DIR", "/srv/hartmesh")) / "spaces" / "inventory.v2.json")
     document["storage_spaces"] = {"enabled": enabled, "inventory_path": inventory, "user_spaces": False, "plan": plan}

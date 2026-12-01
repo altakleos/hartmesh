@@ -1495,7 +1495,7 @@ STORAGE_ENV_KEYS = {
     "HARTMESH_COMPANY_STORAGE_GIB": ("company_gib", 1, 1024, " of GiB"),
 }
 # The four keys the synth keys replaced: ignored, never validated, named by the renderer.
-REMOVED_STORAGE_ENV_KEYS = ("HARTMESH_AI_ASSISTANTS_PER_USER", "HARTMESH_AI_ASSISTANT_STORAGE_GIB", "HARTMESH_AI_EMPLOYEES", "HARTMESH_AI_EMPLOYEE_STORAGE_GIB")
+REMOVED_STORAGE_ENV_KEYS = ("HARTMESH_AI_ASSISTANTS_PER_USER", "HARTMESH_AI_EMPLOYEES", "HARTMESH_AI_ASSISTANT_STORAGE_GIB", "HARTMESH_AI_EMPLOYEE_STORAGE_GIB")
 
 
 def test_template_carries_no_storage_spaces_and_no_agents_api_entry() -> None:
@@ -1511,7 +1511,8 @@ def test_render_config_mirrors_the_storage_constants(render_config: ModuleType) 
         tree = ast.parse(path.read_text(encoding="utf-8"))
         return next(ast.literal_eval(node.value) for node in tree.body if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == name for t in node.targets))
 
-    assert render_config.MAX_SPACES == assignment(REPO_ROOT / "backend/packages/harness/deerflow/spaces/provision.py", "MAX_SPACES") == 256
+    assert assignment(REPO_ROOT / "backend/packages/harness/deerflow/spaces/provision.py", "MAX_SPACES") == 256
+    assert not hasattr(render_config, "MAX_SPACES"), "no plan the keys allow exceeds it, so the renderer has no use for it"
     assert render_config.ABSENT_MEANS_DEFAULT == assignment(REPO_ROOT / "backend/app/gateway/storage_init.py", "ABSENT_MEANS_DEFAULT") is True
     assert render_config.AGENT_COUNTS_ACTIVE is True
 
@@ -1570,8 +1571,10 @@ def test_render_refuses_each_key_outside_its_range_with_its_text(render_config: 
 def test_the_largest_keys_render_without_a_count_refusal(render_config: ModuleType) -> None:
     """At most 201 Spaces can be called for, so no plan is refused for its count."""
     document, _ = render_config.render(yaml.safe_load(TEMPLATE.read_text(encoding="utf-8")), (), {**_base_environ(), "HARTMESH_USERS": "100", "HARTMESH_SYNTHS": "100"})
+    from deerflow.spaces.provision import MAX_SPACES
+
     plan = document["storage_spaces"]["plan"]
-    assert plan["users"] + plan["synths"] + 1 == 201 <= render_config.MAX_SPACES
+    assert plan["users"] + plan["synths"] + 1 == 201 <= MAX_SPACES
 
 
 @pytest.mark.parametrize("key", list(STORAGE_ENV_KEYS))
