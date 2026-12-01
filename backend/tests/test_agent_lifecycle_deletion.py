@@ -130,6 +130,42 @@ async def test_historical_completed_delete_never_retroactively_deletes_an_active
 
 
 @pytest.mark.asyncio
+async def test_deleting_a_synth_forgets_its_memory_and_its_library_records_in_the_same_transaction(instances, monkeypatch):
+    from datetime import UTC, datetime
+
+    from deerflow.persistence.agent_instances.model import AgentMemoryRow, SynthLibraryEntryRow
+
+    agents, _authority, sf, lifecycle, _attachments, _provider, _memory = await lifecycle_fixture(instances)
+    agent, kept = await create(agents), await create(agents)
+    async with sf() as session, session.begin():
+        await session.merge(AgentMemoryRow(instance_id=agent.id, epoch=1, document={"facts": []}))
+        await session.merge(AgentMemoryRow(instance_id=kept.id, epoch=1, document={"facts": []}))
+        for owner in (agent, kept):
+            session.add(SynthLibraryEntryRow(instance_id=owner.id, path="plan.md", saved_by="bob", saved_at=datetime.now(UTC), source_kind="upload", source_id=None))
+    # A failure after the synth is deleted leaves both, as it leaves the synth.
+    key = operation()
+    advance = SpaceRecovery._advance
+
+    def fail_after_space_change(session, row, actor, action, details):
+        advance(session, row, actor, action, details)
+        raise RuntimeError("failure after the Home changed")
+
+    monkeypatch.setattr(SpaceRecovery, "_advance", staticmethod(fail_after_space_change))
+    with pytest.raises(RuntimeError):
+        await lifecycle.change(actor=ALICE, instance_id=agent.id, expected_generation=agent.generation, operation_id=key, action="delete")
+    async with sf() as session:
+        assert await session.get(AgentMemoryRow, agent.id) is not None and await session.get(SynthLibraryEntryRow, (agent.id, "plan.md")) is not None
+    monkeypatch.setattr(SpaceRecovery, "_advance", staticmethod(advance))
+    answer = await lifecycle.change(actor=ALICE, instance_id=agent.id, expected_generation=agent.generation, operation_id=key, action="delete")
+    assert answer["complete"] and answer["instance"].status == "deleted"
+    async with sf() as session:
+        assert await session.get(AgentMemoryRow, agent.id) is None
+        assert await session.get(SynthLibraryEntryRow, (agent.id, "plan.md")) is None
+        # Another synth keeps what is its own.
+        assert await session.get(AgentMemoryRow, kept.id) is not None and await session.get(SynthLibraryEntryRow, (kept.id, "plan.md")) is not None
+
+
+@pytest.mark.asyncio
 async def test_the_slot_of_a_deleted_synth_holds_no_backup_of_it_when_it_serves_the_next_synth(instances):
     """Reclaiming a slot takes its private area with its files: a backup and the move's record go too."""
     from unittest.mock import AsyncMock

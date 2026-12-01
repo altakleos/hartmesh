@@ -307,6 +307,10 @@ class InstanceLifecycle:
                             raise AgentConflict("The agent's Space generation is exhausted")
                         home.status = "deleted"
                         SpaceRecovery._advance(session, home, actor, "delete", {"retained_backups": False, "retained_binding": True, "cause": "agent-deleted"})
+                        from deerflow.agent_instances.ownership import forget
+
+                        # Its memory and the record of its library go in the transaction that deletes it.
+                        await forget(session, [instance_id])
                     intent.home_generation = homes[current.home_id][0].generation
                     if action == "restore":
                         await self._restore_ready(session, current)
