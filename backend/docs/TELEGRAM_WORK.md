@@ -398,8 +398,8 @@ until an exact receipt is observed.
 
 `WorkExecution.activation_receipt` reads the original actor/body and exact
 activation attempt. An unresolved runless reservation is not a completed
-activation: ordinary recovery re-enters the shared helper under the same body
-and conversation. A cancellation fence permits only receipt reads, never that
+activation: ordinary recovery re-enters the shared helper under the same body,
+in the assignment's conversation. A cancellation fence permits only receipt reads, never that
 launch recovery. Conclusive busy waits retry at the queue cadence and deadline;
 Work capacity waits and other conclusive start refusals never auto-retry. Unknown
 calls use the existing one-hour/attempt bound. A closed `activation_retry`

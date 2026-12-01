@@ -107,8 +107,8 @@ class _Projection:
         if not edit and (class_ in {"question", "reminder"} and self.settings.notify not in {"all", "questions"} or class_ in {"result", "interrupt", "info"} and self.settings.notify != "all"):
             return
         event, link = self.event, self.link
-        # A settlement may both ask a manager to route its new review and tell
-        # that same person, as requester, that the result awaits review.
+        # One event may tell the same person two things (a question and a
+        # result, say), so the class is part of the key.
         dedupe = "edit:" + event.id if edit else "event:" + event.id + ":" + class_
         if class_ == "progress" and event.action == "activate":
             dedupe = "progress:" + self.attempt.id
