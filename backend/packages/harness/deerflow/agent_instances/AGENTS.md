@@ -148,9 +148,10 @@ mandatory Storage Spaces Linux Docker tier owns native filesystem proof.
 Never infer binding from JSON metadata or requester ownership. SQL audience filters
 precede pagination. Everyone in a conversation reads all of it; there is no protected
 context.
-Compare source/destination conversation recipients as well as writable Home readers.
-A person in a conversation may run it and stop their own run; stopping another
-requester's run is the owner's.
+`conversation_people.py` adds, leaves and ends one, locking thread then synth;
+`requester_id`, `runs.user_id` and `threads_meta.user_id` never admit a reader.
+Anyone in a conversation stops a reply in it. Only a message's sender changes or
+repeats it, at run admission too. See [conversations](../../../../docs/SYNTH_CONVERSATIONS.md).
 Worker bookkeeping locks thread then instance, matching repository mutations.
 
 `AgentExecution` is host-only and carries human requester separately from resident,

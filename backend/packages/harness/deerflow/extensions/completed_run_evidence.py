@@ -48,7 +48,7 @@ class HostCompletedRunEvidenceReader:
     or trust a digest supplied in event metadata.
     """
 
-    def __init__(self, run_store, event_store, *, plugin_id: str, owner_ids) -> None:
+    def __init__(self, run_store, event_store, *, plugin_id: str, owner_ids, conversations=None) -> None:
         if not isinstance(plugin_id, str) or not plugin_id.strip():
             raise ValueError("a stable plugin identity is required")
         if not owner_ids or isinstance(owner_ids, (str, bytes)) or any(not isinstance(owner, str) or not owner.strip() or owner == "*" for owner in owner_ids):
@@ -56,6 +56,14 @@ class HostCompletedRunEvidenceReader:
         self._owners = frozenset(owner_ids)
         self._scope = hashlib.sha256(_json([plugin_id, sorted(self._owners)]).encode()).hexdigest()
         self._sf = run_store._sf if isinstance(run_store, RunRepository) and isinstance(event_store, DbRunEventStore) and run_store._sf is event_store._sf else None
+        self._conversations = conversations
+
+    async def _owned(self):
+        """Runs of the owners; of a synth's conversation, only while the owner reads it."""
+        authority = self._conversations() if self._conversations is not None else None
+        if authority is None or not hasattr(authority, "open_to"):
+            return RunRow.user_id.in_(self._owners)
+        return or_(*[and_(RunRow.user_id == owner, await authority.open_to(owner, RunRow.thread_id)) for owner in sorted(self._owners)])
 
     @property
     def scope_digest(self) -> str:
@@ -95,7 +103,7 @@ class HostCompletedRunEvidenceReader:
         stmt = (
             select(RunRow.thread_id, RunRow.run_id, RunRow.status, RunRow.created_at, RunRow.updated_at, RunRow.stop_reason, RunRow.change_seq)
             .where(
-                RunRow.user_id.in_(self._owners),
+                await self._owned(),
                 RunRow.operation_kind == "run",
                 or_(RunRow.change_seq > seq, and_(RunRow.change_seq == seq, RunRow.run_id > run_id)),
             )
@@ -140,7 +148,7 @@ class HostCompletedRunEvidenceReader:
             RunRow.evidence_retention_revision,
             RunRow.lease_expires_at,
         ]
-        stmt = select(*columns).where(RunRow.thread_id == thread_id, RunRow.run_id == run_id, RunRow.user_id.in_(self._owners), RunRow.operation_kind == "run").with_for_update(read=not write)
+        stmt = select(*columns).where(RunRow.thread_id == thread_id, RunRow.run_id == run_id, await self._owned(), RunRow.operation_kind == "run").with_for_update(read=not write)
         row = (await session.execute(stmt)).one_or_none()
         if row is None:
             raise HostCapabilityError("NOT_FOUND", "run or snapshot is unavailable in this scope")

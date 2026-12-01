@@ -125,7 +125,7 @@ from deerflow.trace_context import DEERFLOW_TRACE_METADATA_KEY, ensure_trace_con
 from deerflow.utils.assembly_io import run_assembly
 from deerflow.utils.file_io import await_drained, run_file_io
 from deerflow.utils.goal_objective import normalize_goal_objective
-from deerflow.utils.messages import ORIGINAL_USER_CONTENT_KEY, SHARED_HISTORY_KEY, UNTRUSTED_INPUT_KEY
+from deerflow.utils.messages import ORIGINAL_USER_CONTENT_KEY, SENDER_ID_KEY, SENDER_NAME_KEY, SHARED_HISTORY_KEY, UNTRUSTED_INPUT_KEY
 from deerflow.utils.thread_id import validate_thread_id
 
 logger = logging.getLogger(__name__)
@@ -199,6 +199,9 @@ _SERVER_OWNED_MESSAGE_METADATA_KEYS = (
             SCHEDULED_ORIGIN_KEY,
             PACKAGE_MESSAGE_KEY,
             SHARED_HISTORY_KEY,
+            # Who sent a message of a synth's conversation: the Gateway says.
+            SENDER_ID_KEY,
+            SENDER_NAME_KEY,
             "imported_files",
             PRESENTED_FILES_KEY,
             PRESENTED_BY_KEY,
@@ -2727,6 +2730,9 @@ async def _start_run(
             raise HTTPException(501, "Persistent instance scheduling is outside the current execution contract")
         if body.assistant_id not in (None, _DEFAULT_ASSISTANT_ID):
             raise HTTPException(409, "An instance conversation uses its adopted lead definition")
+        if getattr(body, "conversation_references", None):
+            # A synth's run reads no other conversation, so it never has the tool.
+            raise HTTPException(status_code=400, detail="read_conversation is not enabled")
         require_existing_thread = True
         owner_user_id = instance_execution.requester.subject_id
         connection_origin = admitted_connection_origin(
@@ -2804,8 +2810,13 @@ async def _start_run(
         # Gateway-issued IDs, and old id-less run records remain comparable.
         request_input = _canonical_run_record_input(body.input, graph_input) if idempotency_key else None
         knowledge_default_request_hash = hashlib.sha256(json.dumps(request_input, sort_keys=True, ensure_ascii=False).encode()).hexdigest() if idempotency_key else None
+        given_message_ids = {message.id for message in graph_input.get("messages") or [] if isinstance(message, BaseMessage) and message.id} if isinstance(graph_input, dict) else set()
         if isinstance(graph_input, dict):
             graph_input = _assign_missing_run_input_message_ids(graph_input, thread_id=thread_id, idempotency_key=idempotency_key)
+            if instance_execution is not None:
+                from app.gateway.message_senders import stamp_senders
+
+                graph_input = await stamp_senders(request, graph_input, instance_execution.requester.subject_id)
         # deerflow_trace_id is server-issued, so the caller's value is replaced
         # here at the trust boundary. body.metadata forks two ways -- through
         # build_run_config into config["metadata"], which the run worker
@@ -2879,6 +2890,16 @@ async def _start_run(
                 }
             )
 
+        async def own_changes():
+            if instance_execution is None or is_internal_caller or work_attempt is not None:
+                return False
+            if idempotency_key is not None and await run_mgr.find_idempotent_run(thread_id, idempotency_key, user_id=instance_execution.requester.subject_id) is not None:
+                return False  # A retry changes nothing: it is answered with the run it made.
+            from app.gateway.message_senders import require_own_changes
+
+            return await require_own_changes(request, thread_id, instance_execution.requester.subject_id, body=body, config=config, metadata=run_metadata, graph_input=graph_input, given_ids=given_message_ids)
+
+        read_history = await own_changes()
         replay_kind = run_metadata.get("replay_kind")
         target_message_id = run_metadata.get("regenerate_from_message_id")
         scope_graph_input = graph_input if isinstance(graph_input, dict) else {"messages": []}
@@ -3324,6 +3345,9 @@ async def _start_run(
                     raise HTTPException(status_code=404, detail=f"Thread {thread_id} not found")
                 if instance_execution is not None:
                     await instance_execution.authority.validate(instance_execution)
+                    if read_history and admitted_record is None:
+                        # Somebody else's turn may have come since it was asked.
+                        await own_changes()
                 record = admitted_record
                 if instance_execution is None and getattr(request.app.state, "storage_spaces_enabled", False) is True:
                     from app.gateway.chat_storage import check_chat_thread_capacity, prepare_chat_request

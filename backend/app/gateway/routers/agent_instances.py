@@ -12,6 +12,7 @@ from pydantic import AfterValidator, AwareDatetime, Field, model_validator
 
 from app.gateway.agent_discovery import view, views
 from app.gateway.agent_sharing import stop_work_of
+from app.gateway.auth.people import UserIdentifier
 from app.gateway.authz import require_permission
 from app.gateway.refusals import SynthUnavailable, unavailable_response
 from app.gateway.routers.spaces import StrictRequest, _actor, _http_error
@@ -113,6 +114,14 @@ class RenameInstance(StrictRequest):
 
 class CreateConversation(StrictRequest):
     creation_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+
+
+class AddParticipant(StrictRequest):
+    user_id: UserIdentifier = Field(min_length=1, max_length=128)
+
+
+class LeaveConversation(StrictRequest):
+    pass
 
 
 @router.get("/roles")
@@ -368,14 +377,70 @@ async def rename_instance(instance_id: str, body: RenameInstance, request: Reque
 @require_permission("threads", "write")
 @require_permission("agents", "read")
 async def create_conversation(instance_id: str, body: CreateConversation, request: Request):
+    from app.gateway.conversation_people import paused
+
     service = await _service(request)
     actor = await _actor(request)
-    await service.get(actor=actor, instance_id=instance_id)
+    synth = await service.get(actor=actor, instance_id=instance_id)
+    if synth.status == "suspended":
+        raise await paused(synth)
     await _require_ready(request, service, instance_id)
     authority = getattr(request.app.state, "agent_conversations", None)
     if authority is None:
         raise HTTPException(501, "Agent conversation runtime is unavailable")
-    return await authority.create(actor=actor, instance_id=instance_id, creation_id=body.creation_id)
+    try:
+        return await authority.create(actor=actor, instance_id=instance_id, creation_id=body.creation_id)
+    except AgentDenied:
+        synth = await service.get(actor=actor, instance_id=instance_id)
+        if synth.status == "suspended":
+            raise await paused(synth) from None
+        raise
+
+
+async def _conversation_authority(request, instance_id):
+    service = await _service(request)
+    actor = await _actor(request)
+    await service.get(actor=actor, instance_id=instance_id)
+    authority = getattr(request.app.state, "agent_conversations", None)
+    if authority is None:
+        raise HTTPException(501, "Agent conversation runtime is unavailable")
+    return authority, actor
+
+
+def _participant(row):
+    return {"user_id": row.user_id, "added_by": row.added_by, "added_at": row.added_at.replace(tzinfo=UTC) if row.added_at.tzinfo is None else row.added_at}
+
+
+@router.get("/{instance_id}/conversations/{thread_id}/participants")
+@require_permission("agents", "read")
+@require_permission("threads", "read")
+async def list_participants(instance_id: str, thread_id: ThreadId, request: Request):
+    from deerflow.agent_instances import conversation_people
+
+    authority, actor = await _conversation_authority(request, instance_id)
+    kind, requester_id, rows = await conversation_people.participants(authority, actor=actor, instance_id=instance_id, thread_id=thread_id)
+    return {"participants": [_participant(row) for row in rows], "kind": kind, "requester_id": requester_id}
+
+
+@router.post("/{instance_id}/conversations/{thread_id}/participants", status_code=201)
+@require_permission("agents", "read")
+@require_permission("threads", "write")
+async def add_participant(instance_id: str, thread_id: ThreadId, body: AddParticipant, request: Request):
+    from app.gateway import conversation_people
+
+    authority, actor = await _conversation_authority(request, instance_id)
+    return _participant(await conversation_people.add(request, authority, actor=actor, instance_id=instance_id, thread_id=thread_id, person_id=body.user_id))
+
+
+@router.post("/{instance_id}/conversations/{thread_id}/participants/leave", status_code=204)
+@require_permission("agents", "read")
+@require_permission("threads", "write")
+async def leave_conversation(instance_id: str, thread_id: ThreadId, body: LeaveConversation, request: Request):
+    from app.gateway import conversation_people
+
+    authority, actor = await _conversation_authority(request, instance_id)
+    await conversation_people.leave(request, authority, actor=actor, instance_id=instance_id, thread_id=thread_id)
+    return Response(status_code=204)
 
 
 @router.get("/conversations/{thread_id}/instance")
@@ -387,6 +452,11 @@ async def conversation_instance(thread_id: ThreadId, request: Request):
     actor = await _actor(request)
     instance_id = await authority.binding(thread_id) if authority is not None else None
     if instance_id is None:
+        from app.gateway.agent_conversations import offers_synths, thread_known
+
+        threads = getattr(request.app.state, "thread_store", None)
+        if offers_synths(request) and (not await thread_known(request, thread_id) or (threads is not None and not await threads.check_access(thread_id, actor.subject_id))):
+            raise AgentDenied("Conversation is unavailable")
         return {"instance": None}
     if not await authority.allowed(actor=actor, thread_id=thread_id):
         raise AgentDenied("Conversation is unavailable")

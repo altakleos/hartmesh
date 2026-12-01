@@ -279,12 +279,12 @@ async def publish(body: PublishRequest, request: Request, response: Response) ->
 
 @require_permission("threads", "write")
 @storage_feature("hm.shared", write=True, workflow_name="publish")
-async def publish_snapshot_file(body: PublishRequest, request: Request, response: Response, generated: DescriptorSource, agent_source=None) -> SharedFileInfo:
+async def publish_snapshot_file(body: PublishRequest, request: Request, response: Response, generated: DescriptorSource) -> SharedFileInfo:
     """Publish a server-owned descriptor with the standard ordered Shared workflow."""
-    return await _publish(body, request, response, generated=generated, agent_source=agent_source)
+    return await _publish(body, request, response, generated=generated)
 
 
-async def _publish(body, request, response, *, generated=None, agent_source=None):
+async def _publish(body, request, response, *, generated=None):
     repo = get_shared_publications_repo(request)
     user_id = acting_user_id(request)
     normalized = "/" + body.path.lstrip("/")
@@ -299,11 +299,7 @@ async def _publish(body, request, response, *, generated=None, agent_source=None
         name = generated_name(normalized) or name
         if not isinstance(generated, DescriptorSource) or generated.name != name or body.thread_id is None:
             raise ValueError("Invalid host-generated publication")
-    if agent_source is not None:
-        if native is None or generated is None or native.source is not generated or native.sources.source is not agent_source:
-            raise HTTPException(404, "Conversation or file is unavailable")
-        thread_id, source = validate_thread_id(body.thread_id), generated
-    elif generated is not None and generated_name(normalized):
+    if generated is not None and generated_name(normalized):
         thread_id, source = validate_thread_id(body.thread_id), generated
     elif normalized.startswith(USER_FILES_VIRTUAL_PREFIX + "/"):
         source = native.source if native is not None else await asyncio.to_thread(_own_file_source, user_id, normalized)

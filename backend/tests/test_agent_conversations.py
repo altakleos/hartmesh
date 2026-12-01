@@ -25,7 +25,7 @@ from deerflow.spaces.contract import InvalidPrincipal
 async def conversations(instances):
     agents, files, sf, catalog = instances
     async with sf.kw["bind"].begin() as connection:
-        await connection.run_sync(Base.metadata.create_all, tables=[row.__table__ for row in (ThreadMetaRow, AgentConversationRow, AgentConversationParticipantRow, RunRow, UserRow)])
+        await connection.run_sync(Base.metadata.create_all, tables=[row.__table__ for row in (UserRow, ThreadMetaRow, AgentConversationRow, AgentConversationParticipantRow, RunRow)])
     authority = AgentConversations(agents)
     threads = ThreadMetaRepository(sf, instance_authority=authority)
     return agents, authority, threads, sf

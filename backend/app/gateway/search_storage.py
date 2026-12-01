@@ -39,6 +39,9 @@ async def sql_threads(corpus, *, check_actor):
         bound = aliased(AgentConversationRow)
         stmt = stmt.add_columns(bound.instance_id).outerjoin(bound, bound.thread_id == tm.thread_id)
     stmt = stmt.where(await store._scope(corpus.user_id))
+    marks = store.own_marks(corpus.user_id)
+    if marks is not None:
+        stmt = stmt.add_columns(marks.bound.label("bound"), marks.pinned.label("own_pinned"), marks.archived.label("own_archived")).outerjoin(marks.table, marks.on)
     async with store._sf() as session:
         rows = (await session.execute(stmt)).mappings().all()
     if authority is not None and any(row["instance_id"] is not None for row in rows):
@@ -52,7 +55,10 @@ async def sql_threads(corpus, *, check_actor):
             continue
         if row["project_id"] is not None:
             metadata = {**metadata, "deerflow_project_id": row["project_id"]}
-        yield corpus.project_thread({**row, "created_at": coerce_iso(row["created_at"]), "metadata": metadata})
+        record = {**row, "created_at": coerce_iso(row["created_at"]), "metadata": metadata}
+        if marks is not None:
+            record = store.with_own_marks(record, row["bound"], row["own_pinned"], row["own_archived"])
+        yield corpus.project_thread(record)
 
 
 async def index_heads(corpus, threads, *, session=None):

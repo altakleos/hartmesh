@@ -18,6 +18,7 @@ import re
 import uuid
 from collections.abc import Mapping
 from copy import deepcopy
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 
@@ -57,6 +58,7 @@ from app.gateway.conversation_reader import (
 from app.gateway.deps import get_current_user, get_feedback_repo, get_run_event_store, get_run_manager, get_run_store, get_stream_bridge
 from app.gateway.hidden_context import hide_context
 from app.gateway.internal_auth import INTERNAL_SYSTEM_ROLE, get_trusted_internal_owner_user_id
+from app.gateway.message_senders import require_own_turn
 from app.gateway.pagination import trim_run_message_page
 from app.gateway.run_inputs import RunInputRequest, change_run_input, list_thread_inputs, submit_run_input
 from app.gateway.run_models import RunCreateRequest
@@ -859,7 +861,16 @@ async def _find_interrupted_target_run_id(
     return source_run_id
 
 
-async def _prepare_regenerate_payload(thread_id: str, message_id: str, request: Request) -> RegeneratePrepareResponse:
+async def _require_own_turns(thread_id: str, messages: list[Any], human: Any, request: Request) -> None:
+    """On a synth's thread, a replay takes back only what its caller sent: this message and any after it."""
+    start = next(index for index, message in enumerate(messages) if message is human)
+    for message in messages[start:]:
+        if _is_regenerate_human_message(message):
+            await require_own_turn(request, thread_id, message)
+
+
+async def _regenerate_target(thread_id: str, message_id: str, request: Request) -> tuple[Any, Any, str, Any]:
+    """The head, the message answered, the run that answered it and the checkpoint before it."""
     accessor, latest_config = await build_thread_checkpoint_state_accessor(request, thread_id=thread_id)
     try:
         latest_checkpoint = await accessor.aget(latest_config)
@@ -880,6 +891,8 @@ async def _prepare_regenerate_payload(thread_id: str, message_id: str, request: 
             (message for message in reversed(messages) if _is_regenerate_human_message(message)),
             None,
         )
+        if previous_human is not None:
+            await _require_own_turns(thread_id, messages, previous_human, request)
         target_run_id = await _find_interrupted_target_run_id(thread_id, previous_human, request) if previous_human is not None else None
         if target_run_id is None:
             raise HTTPException(status_code=404, detail=f"Message {message_id} not found")
@@ -888,11 +901,13 @@ async def _prepare_regenerate_payload(thread_id: str, message_id: str, request: 
         if not _is_visible_ai_message(target_message):
             raise HTTPException(status_code=409, detail="Only visible assistant messages can be regenerated")
 
+        previous_human = next((message for message in reversed(messages[:target_index]) if _is_regenerate_human_message(message)), None)
+        if previous_human is not None:
+            await _require_own_turns(thread_id, messages, previous_human, request)
         latest_visible_ai = next((message for message in reversed(messages) if _is_visible_ai_message(message)), None)
         if _message_id(latest_visible_ai) != message_id:
             raise HTTPException(status_code=409, detail="Only the latest assistant message can be regenerated")
 
-        previous_human = next((message for message in reversed(messages[:target_index]) if _is_regenerate_human_message(message)), None)
         target_run_id = (
             await _find_target_run_id(
                 thread_id,
@@ -919,6 +934,11 @@ async def _prepare_regenerate_payload(thread_id: str, message_id: str, request: 
         request,
         head_checkpoint=latest_checkpoint,
     )
+    return latest_checkpoint, previous_human, target_run_id, base_checkpoint_tuple
+
+
+async def _prepare_regenerate_payload(thread_id: str, message_id: str, request: Request) -> RegeneratePrepareResponse:
+    latest_checkpoint, previous_human, target_run_id, base_checkpoint_tuple = await _regenerate_target(thread_id, message_id, request)
     checkpoint = _checkpoint_response(base_checkpoint_tuple)
     metadata = {
         "regenerate_from_message_id": message_id,
@@ -966,6 +986,9 @@ async def _prepare_edit_regenerate_payload(
     if _has_active_goal(latest_checkpoint):
         raise HTTPException(status_code=409, detail="Cannot edit while a goal is active")
 
+    edited = next((message for message in messages if _message_id(message) == human_message_id and _is_visible_human_message(message)), None)
+    if edited is not None:
+        await _require_own_turns(thread_id, messages, edited, request)
     _, source_human, _, source_ai, source_message_ids = _latest_editable_turn(messages, human_message_id)
     source_text = get_original_user_content_text(_message_content(source_human), _message_additional_kwargs(source_human)).strip()
     if normalized_text == source_text:
@@ -1030,6 +1053,34 @@ async def _prepare_edit_regenerate_payload(
         replacement_human_message_id=replacement_human_message_id,
         source_message_ids=source_message_ids,
     )
+
+
+@dataclass(frozen=True)
+class ReplayedTurn:
+    """The turn a replay would put in place of, as the prepare routes work it out."""
+
+    human_id: str
+    run_id: str
+    checkpoint_id: str
+    before: list[Any]
+
+
+async def replayed_turn(thread_id: str, request: Request, replays: dict[str, Any]) -> ReplayedTurn:
+    """The turn this replay metadata names, on a synth's thread, where only its sender replays it."""
+    if replays.get("replay_kind") == "edit":
+        accessor, config = await build_thread_checkpoint_state_accessor(request, thread_id=thread_id)
+        head = await accessor.aget(config)
+        _, human, _, answer, _ = _latest_editable_turn(_checkpoint_messages(head), replays.get("edit_from_message_id"))
+        run_id = await _find_target_run_id(thread_id, _message_id(answer), answer, human, request)
+        human_id = _message_id(human)
+        base = await _find_base_checkpoint_before_human(thread_id, human_id, request, head_checkpoint=head)
+    elif isinstance(message_id := replays.get("regenerate_from_message_id"), str):
+        _head, human, run_id, base = await _regenerate_target(thread_id, message_id, request)
+        human_id = _message_id(human)
+    else:
+        # Not a replay the product prepares.
+        raise HTTPException(501, "A synth's conversation is not continued from an earlier point")
+    return ReplayedTurn(human_id, run_id, _checkpoint_response(base)["checkpoint_id"], _checkpoint_messages(base))
 
 
 # ---------------------------------------------------------------------------
@@ -1165,6 +1216,10 @@ async def wait_run(
         completed = await wait_for_run_completion(bridge, record, request, run_mgr)
     else:
         completed = True
+    # The caller may have left a synth's conversation while its reply ran.
+    from app.gateway.agent_conversations import require_conversation
+
+    await require_conversation(request, thread_id)
 
     if completed:
         record = await _refresh_store_backed_run(run_mgr, record)
@@ -1263,6 +1318,14 @@ async def _run_scope_user_id(request: Request, thread_id: str) -> str | None:
     if owner is not None:
         return owner
     return await get_current_user(request)
+
+
+async def _feedback_user_id(request: Request, thread_id: str, user_id: str | None) -> str | None:
+    """Whose rating a reply shows: in a conversation several people read, the caller's own."""
+    from app.gateway.agent_conversations import require_conversation
+    from app.gateway.routers.spaces import _actor
+
+    return (await _actor(request)).subject_id if user_id is None and await require_conversation(request, thread_id) else user_id
 
 
 async def _require_run_visible_to_scope(run_id: str, thread_id: str, request: Request) -> None:
@@ -1452,7 +1515,7 @@ async def cancel_run(
 
     from app.gateway.agent_conversations import require_run_cancellation
 
-    requested_by = await require_run_cancellation(request, record)
+    requested_by = await require_run_cancellation(request, record, action=action)
     attribution = {"requested_by": requested_by} if requested_by is not None else {}
     outcome = await run_mgr.cancel(run_id, action=action, **attribution)
 
@@ -1555,7 +1618,7 @@ async def _stream_existing_run(
     if action is not None:
         from app.gateway.agent_conversations import require_run_cancellation
 
-        requested_by = await require_run_cancellation(request, record)
+        requested_by = await require_run_cancellation(request, record, action=action)
         attribution = {"requested_by": requested_by} if requested_by is not None else {}
         outcome = await run_mgr.cancel(run_id, action=action, **attribution)
         if outcome == CancelOutcome.taken_over:
@@ -1677,7 +1740,7 @@ async def list_thread_messages(
     feedback_map: dict[str, dict] = {}
     if last_ai_per_run:
         feedback_repo = get_feedback_repo(request)
-        feedback_map = await feedback_repo.list_by_thread_grouped(thread_id, user_id=user_id)
+        feedback_map = await feedback_repo.list_by_thread_grouped(thread_id, user_id=await _feedback_user_id(request, thread_id, user_id))
 
     last_ai_indices = set(last_ai_per_run.values())
     for i, msg in enumerate(messages):
@@ -1748,7 +1811,7 @@ async def _enrich_thread_message_page(
     feedback_run_ids = {run_id for row in data if isinstance((run_id := row.get("run_id")), str) and row.get("seq") == last_ai_seq_by_run.get(run_id)}
     if feedback_run_ids:
         feedback_repo = get_feedback_repo(request)
-        feedback_map = await feedback_repo.list_by_run_ids(thread_id, feedback_run_ids, user_id=user_id)
+        feedback_map = await feedback_repo.list_by_run_ids(thread_id, feedback_run_ids, user_id=await _feedback_user_id(request, thread_id, user_id))
 
     for row in data:
         run_id = row.get("run_id")

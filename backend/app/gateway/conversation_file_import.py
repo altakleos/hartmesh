@@ -12,11 +12,12 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.gateway.agent_conversations import inspection_for_read, require_conversation
+from app.gateway.agent_conversations import inspection_for_read, offers_synths, require_conversation
 from app.gateway.authz import require_permission
 from app.gateway.chat_storage import _snapshot, _snapshot_in_session
 from app.gateway.deps import get_run_event_store, get_run_store, get_shared_publications_repo, get_thread_store
 from app.gateway.native_file_sources import NativeFileSources
+from app.gateway.refusals import SynthUnavailable
 from app.gateway.routers._file_http import acting_user_id
 from app.gateway.routers.spaces import _ERRORS, _actor, _http_error
 from app.gateway.storage_features import storage_feature
@@ -180,6 +181,8 @@ async def conversation_scope(request, thread_id, *, allow_new=False):
     if record is None and allow_new:
         return None
     user_id = acting_user_id(request)
+    if record is None and offers_synths(request):
+        raise SynthUnavailable()
     if record is None or record.get("user_id") != user_id:
         raise _missing()
     return ("ordinary", user_id, record.get("incarnation") or record["created_at"])

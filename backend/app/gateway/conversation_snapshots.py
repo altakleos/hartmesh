@@ -52,7 +52,7 @@ class SharedMember(SnapshotMember):
 
 class AssistantAnswerer(SnapshotModel):
     kind: Literal["assistant"] = "assistant"
-    reason: Literal["no_access", "paused", "retired", "unavailable"] | None = Field(default=None, exclude_if=lambda v: v is None)
+    reason: Literal["no_access", "paused", "unavailable"] | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
 class AgentAnswerer(SnapshotModel):

@@ -53,6 +53,7 @@ from app.gateway.services import (
     strip_server_owned_state_metadata,
 )
 from app.gateway.utils import sanitize_log_param
+from deerflow.agent_instances.contract import AgentDenied
 from deerflow.agents.human_input import extract_unanswered_human_input_request
 from deerflow.agents.thread_state import THREAD_STATE_REDUCER_FIELDS
 from deerflow.config.app_config import AppConfig
@@ -793,9 +794,15 @@ async def delete_thread_data(thread_id: str, request: Request) -> ThreadDeleteRe
     and removes the thread_meta row from the configured ThreadMetaStore
     (sqlite or memory).
     """
-    from app.gateway.agent_conversations import evidence_user_id
+    from app.gateway.agent_conversations import evidence_user_id, require_conversation
 
     operation_user_id = await evidence_user_id(request, thread_id, get_effective_user_id())
+    if await require_conversation(request, thread_id):
+        from app.gateway.conversation_people import require_alone
+        from app.gateway.routers.spaces import _actor
+
+        # Others in it refuse before work in flight does, which they may have started.
+        await require_alone(request.app.state.agent_conversations, thread_id, (await _actor(request)).subject_id)
     run_manager = get_run_manager(request)
     try:
         async with goal_thread_lock(thread_id):
@@ -878,11 +885,34 @@ async def _delete_thread_data_impl(thread_id: str, request: Request, *, native_r
         # Logical deletion is the authorization linearization point. It locks
         # the instance parent against revocation, retains the binding tombstone,
         # and precedes the trusted cleanup tail in other persistence stores.
+        from app.gateway.conversation_people import people_refusal
+        from app.gateway.routers.spaces import _actor
+        from deerflow.agent_instances.conversation_people import PeopleRefusal, require_alone
+
+        authority = request.app.state.agent_conversations
+        person = (await _actor(request)).subject_id
+
+        async def alone(session):
+            await require_alone(authority, session, thread_id, person)
+
         thread_store = get_thread_store(request)
-        await thread_store.delete(thread_id, user_id=user_id)
+        try:
+            await thread_store.delete(thread_id, user_id=user_id, admission=alone)
+        except PeopleRefusal as error:
+            raise await people_refusal(error, await authority.described(thread_id), person) from None
         if await thread_store.get(thread_id, user_id=None) is not None:
             raise SynthUnavailable()
-        user_id = None
+    return await delete_thread_remains(request, thread_id, user_id=None if instance_conversation else user_id, instance_conversation=instance_conversation, native_response=native_response)
+
+
+async def delete_thread_remains(request: Request, thread_id: str, *, user_id: str | None = None, instance_conversation: bool = True, native_response=None) -> ThreadDeleteResponse:
+    """What a deletion removes beside the row of a synth's conversation.
+
+    Its caller has admitted the deletion and holds the reservation; ``request``
+    needs only its ``app``.
+    """
+    from app.gateway.deps import get_thread_store
+
     run_manager = get_run_manager(request)
     batch_repo = getattr(request.app.state, "subagent_batch_repo", None)
     if batch_repo is not None:
@@ -1126,8 +1156,9 @@ async def _create_thread_locked(body: ThreadCreateRequest, request: Request, thr
         # Fail closed: missing, foreign, or archived projects are
         # indistinguishable at the API surface.
         raise HTTPException(status_code=404, detail="Project not found") from None
-    except ThreadOwnershipConflictError:
-        # Do not reveal that a caller-chosen id belongs to another user.
+    except (ThreadOwnershipConflictError, AgentDenied):
+        # Do not reveal that a caller-chosen id belongs to another user, or was
+        # a deleted conversation's.
         raise HTTPException(status_code=404, detail="Thread not found") from None
     except IntegrityError:
         # The idempotency read above and this insert are not atomic: a
@@ -2028,9 +2059,18 @@ async def get_thread_state(thread_id: ThreadId, request: Request) -> ThreadState
 @router.post("/{thread_id}/state", response_model=ThreadStateResponse)
 @require_permission("threads", "write", owner_check=True, require_existing=True)
 async def update_thread_state(thread_id: ThreadId, body: ThreadStateUpdateRequest, request: Request) -> ThreadStateResponse:
-    """Replace selected thread-state fields through the materialized graph."""
+    """Replace selected thread-state fields through the materialized graph.
+
+    Of a synth's conversation, only the title: anything else could change what
+    another person wrote, or what a person added later is shown.
+    """
+    from app.gateway.agent_conversations import require_conversation
     from app.gateway.deps import get_thread_store
 
+    if await require_conversation(request, thread_id):
+        title = (body.values or {}).get("title")
+        if set(body.values or {}) != {"title"} or not isinstance(title, str) or not title.strip() or body.checkpoint_id is not None or body.checkpoint is not None or body.as_node is not None:
+            raise HTTPException(501, "Only the title of a synth's conversation can be changed here")
     thread_store = get_thread_store(request)
     # Validate external roles before materializing a graph or reserving a write.
     values = strip_server_owned_state_metadata(dict(body.values or {}))
