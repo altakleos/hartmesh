@@ -14,7 +14,16 @@ from deerflow.agent_instances import agent_access
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied, DefinitionSnapshot, NotOwner, Ownerless, Refusal
 from deerflow.agent_instances.directory import InstanceDirectory
 from deerflow.agent_instances.service import AgentInstances
-from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow, AgentConversationRow, AgentDefinitionRevisionRow, AgentInstanceGrantRow, AgentInstanceRow, AgentLifecycleRow, SynthLibraryEntryRow
+from deerflow.persistence.agent_instances.model import (
+    AgentConversationParticipantRow,
+    AgentConversationRow,
+    AgentDefinitionRevisionRow,
+    AgentInstanceGrantRow,
+    AgentInstanceRow,
+    AgentLifecycleRow,
+    AgentMemoryRow,
+    SynthLibraryEntryRow,
+)
 from deerflow.persistence.agent_instances.work import AgentWorkRow
 from deerflow.persistence.base import Base
 from deerflow.persistence.spaces.model import SpaceRow
@@ -33,7 +42,7 @@ async def make_instances(tmp_path, request, monkeypatch):
             # A full Home names its owner.
             from deerflow.persistence.user.model import UserRow
 
-            models = (AgentDefinitionRevisionRow, AgentInstanceRow, AgentInstanceGrantRow, AgentLifecycleRow, AgentWorkRow, AgentConversationRow, AgentConversationParticipantRow, SynthLibraryEntryRow, UserRow)
+            models = (AgentDefinitionRevisionRow, AgentInstanceRow, AgentInstanceGrantRow, AgentLifecycleRow, AgentWorkRow, AgentConversationRow, AgentConversationParticipantRow, AgentMemoryRow, SynthLibraryEntryRow, UserRow)
             await connection.run_sync(Base.metadata.create_all, tables=[row.__table__ for row in models])
         human = files.registry._resolver._human
         directory = InstanceDirectory(sf, human=human)
