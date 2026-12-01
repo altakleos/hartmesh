@@ -99,6 +99,24 @@ async def test_manual_send_refusal_is_not_retried(admission, error, key):
         assert any(row.parts[0]["source_ref"]["key"] == key for row in rows)
 
 
+@pytest.mark.parametrize("quota,key", [({"available_bytes": 1, "available_inodes": 1024}, "refused.files_full"), (OSError("unreadable"), "start.ws_failed")])
+async def test_a_message_to_an_agent_without_room_is_answered_and_starts_nothing(admission, quota, key):
+    e = admission
+
+    async def read(*, actor, space_id):
+        assert actor.kind == "nonhuman" and space_id
+        if isinstance(quota, Exception):
+            raise quota
+        return quota
+
+    e.http_app.state.agent_instances.files.quota = read
+    assert await e.turns._prepare(e.turn) is False
+    assert e.turn.input_closed and e.turn.record is None and e.bus.inbound_queue.empty()
+    async with e.db.sessions() as reader:
+        rows = list(await reader.scalars(select(TelegramOutboxRow).where(TelegramOutboxRow.link_id == e.link.id)))
+        assert any(row.parts[0]["source_ref"]["key"] == key for row in rows)
+
+
 @pytest.mark.parametrize("cancel", ["stop", "button"])
 async def test_run_limit_wait_is_cancelled_before_any_publication(admission, cancel):
     e = admission
@@ -187,7 +205,7 @@ async def test_lost_use_never_reads_storage_diagnostic_after_readiness_refusal(a
         await describe_send_refusal(e.live.authority, e.link, ExecutionUnavailable("storage-unavailable"))
 
 
-@pytest.mark.parametrize("reason", ["busy", "starting-elsewhere", "start-failed", "files-full", "work-limit"])
+@pytest.mark.parametrize("reason", ["busy", "starting-elsewhere", "work-limit"])
 async def test_only_send_refusals_can_select_prepublication_retry(admission, reason):
     from app.telegram_bots.instance_refusals import describe_send_refusal
     from deerflow.agent_instances.contract import Refusal

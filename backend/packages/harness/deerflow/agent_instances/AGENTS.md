@@ -158,7 +158,9 @@ a host-owned copy. Keep personal graphs and shared extension instances independe
 
 Workspace refusal types in `contract.py` use the existing `Refusal` HTTP envelope.
 All eight `ResidentUnavailable` subclasses default to 409, including workspace
-`files-full`, distinct from the personal-chat 507. Preserve cause metadata and
+`files-full`, distinct from the personal-chat 507. `require_free_room` raises it at
+the admission of every new reply and assignment, warm workspace or not, and again
+before a container is created; recorded retries skip it. Preserve cause metadata and
 stable fallback sentences. `RESIDENT_INTERRUPTED` names a frame, never an exception.
 
 Managed Gateway startup installs `residents.py`; preparation/worker hooks use the owning loop;
