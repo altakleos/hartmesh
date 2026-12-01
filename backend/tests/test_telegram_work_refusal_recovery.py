@@ -136,8 +136,8 @@ async def test_retry_starting_before_refresh_writer_prevents_supersession(work_d
 
 @pytest.mark.asyncio
 async def test_late_grant_withdrawal_rolls_back_retirement_and_fresh_preview(work_delivery, monkeypatch):
-    from app.telegram_bots.work_interaction_delivery import WorkInteractionPlans
     from app.telegram_bots.producer import ProductSourceRetired
+    from app.telegram_bots.work_interaction_delivery import WorkInteractionPlans
 
     e = work_delivery
     controller, _record, request, _seen, callback, act = await refused(e, monkeypatch)
