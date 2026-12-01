@@ -50,6 +50,10 @@ async def test_unfinished_expiry_keeps_younger_intent_and_releases_the_old_home_
         (await session.get(AgentInstanceRow, old.id)).created_at = datetime.now(UTC) - timedelta(hours=25)
         if with_home:
             slot = (await session.execute(select(SpaceBackingRow.slot_id).where(SpaceBackingRow.space_id == old.home_id))).scalar_one()
+    if with_home:
+        # The slot is bound under the kind the inventory records for it before the pass, so its absence afterwards is a release.
+        recorded = catalog.volumes[slot].kind
+        assert recorded == "synth" and slot in agents.files.bound_slots[recorded]
     await ss._maintenance_step(app, timeout=30)
     async with sf() as session:
         row = await session.get(AgentInstanceRow, old.id)
@@ -63,7 +67,7 @@ async def test_unfinished_expiry_keeps_younger_intent_and_releases_the_old_home_
     kind = "assistant" if custody == "personal" else "employee"
     assert f"agents: unfinished {kind} {old.id} removed after 24 hours" in caplog.text
     if with_home:
-        assert slot not in agents.files.bound_slots["synth"] and slot not in agents.files.unclaimed_slots["synth"]
+        assert slot not in agents.files.bound_slots[recorded] and slot not in agents.files.unclaimed_slots[recorded]
         replacement = await pending_creation(agents, with_home=True, custody=custody)
         async with sf() as session:
             assert (await session.execute(select(SpaceBackingRow.slot_id).where(SpaceBackingRow.space_id == replacement.home_id))).scalar_one() == slot
@@ -244,7 +248,8 @@ async def test_the_start_names_the_synth_key_when_more_synths_are_in_use_than_it
     messages = [record.getMessage() for record in caplog.records]
     assert "storage: HARTMESH_SYNTHS=1 is below the 2 synths in use; no synth can be added until the key is raised or 2 are deleted" in messages
     assert not any("HARTMESH_AI" in message or "AI assistant" in message or "AI employee" in message for message in messages)
-    assert any(message.startswith("storage: ready (") and "synths 2 of 2" in message for message in messages)
+    # "Of" is the key's value, not the allowance, which never falls below the synths in use.
+    assert any(message.startswith("storage: ready (") and "synths 2 of 1," in message for message in messages)
 
 
 @pytest.mark.asyncio
@@ -256,6 +261,46 @@ async def test_the_start_names_the_free_synth_spaces_beyond_the_key_and_the_synt
     messages = [record.getMessage() for record in caplog.records]
     assert "storage: 1 free synth space beyond the larger of HARTMESH_SYNTHS=1 and the 0 synths in use is kept; remove one with forget <slot> when it is free" in messages
     assert not any(message.startswith("storage: ") and "below the" in message for message in messages)
+
+
+@pytest.mark.asyncio
+async def test_the_start_with_the_key_at_zero_offers_no_deletion_and_shows_the_key_as_allowed(startup, caplog):
+    """With synths off no deletion makes room, so the line says only that the key must be raised."""
+    from test_agent_instances import create
+
+    ss, app, config, sf, catalog, _, agents = startup
+    for spec in catalog.volumes.values():
+        spec.kind = None
+    await create(agents, custody="company")
+    await create(agents, custody="personal")
+    for spec, kind in zip(catalog.volumes.values(), ("company", "user", "synth", "synth"), strict=True):
+        spec.kind = kind
+    config.plan = config.plan.model_copy(update={"synths": 0})
+    caplog.set_level(logging.INFO, logger=ss.__name__)
+    await ss.initialize_storage_spaces(app, config, session_factory=sf)
+    messages = [record.getMessage() for record in caplog.records]
+    assert "storage: HARTMESH_SYNTHS=0 is below the 2 synths in use; no synth can be added until the key is raised" in messages
+    assert not any("are deleted" in message for message in messages)
+    assert any(message.startswith("storage: ready (") and "synths 2 of 0," in message for message in messages)
+
+
+@pytest.mark.asyncio
+async def test_the_slot_of_a_deleted_synth_that_is_still_bound_is_not_a_free_space(startup, caplog):
+    from test_agent_instances import create
+
+    from deerflow.persistence.agent_instances.model import AgentInstanceRow
+
+    ss, app, config, sf, catalog, _, agents = startup
+    gone = await create(agents)
+    async with sf() as session, session.begin():
+        (await session.get(AgentInstanceRow, gone.id)).status = "deleted"
+    config.plan = config.plan.model_copy(update={"synths": 0})
+    caplog.set_level(logging.INFO, logger=ss.__name__)
+    await ss.initialize_storage_spaces(app, config, session_factory=sf)
+    messages = [record.getMessage() for record in caplog.records]
+    # Two synth slots are prepared and the key and the synths in use are both 0, but one slot is still held until it is released.
+    assert "storage: 1 free synth space beyond the larger of HARTMESH_SYNTHS=0 and the 0 synths in use is kept; remove one with forget <slot> when it is free" in messages
+    assert not any("2 free synth spaces" in message for message in messages)
 
 
 @pytest.mark.asyncio

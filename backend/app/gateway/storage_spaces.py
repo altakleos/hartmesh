@@ -619,7 +619,8 @@ async def _startup_lines(app, *, counts=None):
             counts = {kind: await allowance(app, kind) for kind in KINDS}
         n = len(files.catalog.volumes)
         noun = "space" if n == 1 else "spaces"
-        details = f"users {counts['user'].in_use} of {counts['user'].allowed} seats, synths {counts['synth'].in_use} of {counts['synth'].allowed}, company {counts['company'].in_use} of {counts['company'].allowed}"
+        # The synths' "allowed" is the key's value; the allowance itself never falls below the synths in use.
+        details = f"users {counts['user'].in_use} of {counts['user'].allowed} seats, synths {counts['synth'].in_use} of {counts['synth'].allowed_key}, company {counts['company'].in_use} of {counts['company'].allowed}"
         reserved = sum(spec.max_bytes for spec in files.catalog.volumes.values()) / (1 << 30)
         fit = status.fit
         if fit is not None and any(fit.missing.values()):
@@ -654,15 +655,19 @@ async def _startup_lines(app, *, counts=None):
                 used = count.in_use
                 if count.allowed_key < used:
                     # The allowance never falls below the synths in use, so the key alone says the company is over it.
+                    # With the key at 0 synths are off: no deletion makes room, only raising the key does.
+                    way_out = "the key is raised" if count.allowed_key == 0 else f"the key is raised or {used - count.allowed_key + 1} are deleted"
                     logger.warning(
-                        "storage: %s=%s is below the %s %s in use; no synth can be added until the key is raised or %s are deleted",
+                        "storage: %s=%s is below the %s %s in use; no synth can be added until %s",
                         keys[kind],
                         count.allowed_key,
                         used,
                         "synth" if used == 1 else "synths",
-                        used - count.allowed_key + 1,
+                        way_out,
                     )
-                surplus = count.prepared - max(count.allowed_key, used)
+                # Only a slot nobody holds is free: the slot of a deleted synth stays bound until it is released.
+                free = len(files.assignable_slots("synth", unverified=status.unverified))
+                surplus = min(count.prepared - max(count.allowed_key, used), free)
                 if surplus > 0:
                     logger.info(
                         "storage: %s free synth %s beyond the larger of %s=%s and the %s %s in use %s kept; remove one with forget <slot> when it is free",
