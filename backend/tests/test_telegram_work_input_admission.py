@@ -124,7 +124,7 @@ async def test_captured_answer_or_reason_is_applied_once_while_actions_paused(wo
 
 @pytest.mark.asyncio
 async def test_late_permission_change_rolls_back_only_action_admission(work_delivery, monkeypatch):
-    from deerflow.agent_instances.contract import AgentDenied
+    from app.telegram_bots.producer import ProductSourceRetired
 
     e = work_delivery
     _request, prompt_id, _seen = await prompt(e)
@@ -143,7 +143,8 @@ async def test_late_permission_change_rolls_back_only_action_admission(work_deli
         return result
 
     monkeypatch.setattr(host.controls.acts, "_stage_work_act", withdraw)
-    with pytest.raises(AgentDenied):
+    # Once the person no longer owns the synth, the question no longer waits for them.
+    with pytest.raises(ProductSourceRetired):
         await stage_input(e, host, mark)
     assert changed and (await capture(e, inbox, mark, prompt_id)).route_basis == saved.route_basis
     async with e.db.sessions() as reader:

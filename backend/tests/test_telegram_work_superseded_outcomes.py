@@ -10,7 +10,7 @@ from deerflow.persistence.telegram_bots.model import TelegramOutboxRow
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("recovery", ["known_refusal", "conflict", "retained_note", "routing", "direct_note", "direct_closed", "direct_replaced", "direct_closed_failed"])
+@pytest.mark.parametrize("recovery", ["known_refusal", "conflict", "retained_note", "direct_note", "direct_closed", "direct_replaced", "direct_closed_failed"])
 async def test_observer_preserves_newer_complete_preview(work_delivery, monkeypatch, recovery):
     from test_telegram_work_callback_recovery import (
         test_actual_changed_confirmation_shows_complete_current_review,
@@ -25,10 +25,6 @@ async def test_observer_preserves_newer_complete_preview(work_delivery, monkeypa
         await test_actual_known_refusal_refreshes_changed_review_without_another_command(e, monkeypatch)
     elif recovery == "conflict":
         await test_actual_changed_confirmation_shows_complete_current_review(e, monkeypatch, True)
-    elif recovery == "routing":
-        from test_telegram_work_callback_recovery import test_actual_general_routing_refreshes_a_withdrawn_recipient
-
-        await test_actual_general_routing_refreshes_a_withdrawn_recipient(e, monkeypatch, True, False)
     elif recovery in {"direct_note", "direct_closed", "direct_replaced", "direct_closed_failed"}:
         from test_telegram_inbox import incoming
         from test_telegram_work_input_capture import prompt

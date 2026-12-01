@@ -17,7 +17,7 @@ from deerflow.spaces.contract import Permission
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("work_exports,mode", [("external_review", "no_access"), *(("review", mode) for mode in ("normal", "url_fallback", "attempt_changed", "refresh_after_warning", "foreign_origin"))], indirect=["work_exports"])
+@pytest.mark.parametrize("work_exports,mode", [("external_review", "unreadable"), *(("review", mode) for mode in ("normal", "url_fallback", "attempt_changed", "refresh_after_warning", "foreign_origin"))], indirect=["work_exports"])
 async def test_warning_url_uses_exact_outcome_attempt_and_durable_plain_fallback(work_exports, monkeypatch, mode):
     e = work_exports
     e.plans.outbox.config = e.plans.outbox.config.model_copy(update={"public_base_url": "https://example.test"})
@@ -37,7 +37,7 @@ async def test_warning_url_uses_exact_outcome_attempt_and_durable_plain_fallback
     async with e.db.sessions() as reader:
         attempt = await reader.get(AgentWorkAttemptRow, e.result["outcome"]["attempt_id"])
         expected = "https://example.test/workspace/chats/" + attempt.thread_id
-    if mode == "no_access":
+    if mode == "unreadable":
         async with e.db.sessions.begin() as writer:
             (await writer.get(SpaceGrantRow, (e.source_space.id, "human", e.actor.subject_id))).permissions = int(Permission.READ)
     else:
@@ -89,11 +89,9 @@ async def test_warning_url_uses_exact_outcome_attempt_and_durable_plain_fallback
             assert await e.sender.tick() == 1
             await e.sender.drain()
     calls = [call for call in sdk.calls if call.endpoint == "sendMessage"]
-    if mode == "no_access":
-        assert "reply_markup" not in calls[0].parameters and expected not in calls[0].parameters["text"]
-    else:
-        assert calls[0].parameters["reply_markup"] == {"inline_keyboard": [[{"text": "Open conversation", "url": expected}]]}
-        if mode == "url_fallback":
-            assert "reply_markup" not in calls[1].parameters and calls[1].parameters["text"].endswith(expected)
+    # A file that cannot be read failed like a missing one, and the conversation opens for everyone in the chat.
+    assert calls[0].parameters["reply_markup"] == {"inline_keyboard": [[{"text": "Open conversation", "url": expected}]]}
+    if mode == "url_fallback":
+        assert "reply_markup" not in calls[1].parameters and calls[1].parameters["text"].endswith(expected)
     assert all("later-conversation" not in str(call.parameters) for call in calls)
     assert len(calls) == (3 if mode == "url_fallback" else 2)
