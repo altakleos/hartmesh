@@ -577,7 +577,8 @@ async def _require_memory_owner(agents, actor, instance_id):
     """Only the owner reads or changes what a synth remembers. The memory's own admission checks this again under the synth's row lock."""
     from deerflow.agent_instances.owner_gate import require_owner
 
-    async with agents._sf() as session:
+    # The account lookup borrows this session, and reads only inside a transaction.
+    async with agents._sf() as session, session.begin():
         await agents._human(actor, session=session)
         await require_owner(session, instance_id, actor.subject_id, lock=False, directory=agents.directory)
 
