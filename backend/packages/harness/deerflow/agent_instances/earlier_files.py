@@ -37,15 +37,28 @@ async def presented_here(events, thread_id, relative) -> bool:
 async def presented_root(files, home_id, events, thread_id, relative) -> str | None:
     """The folder an old presented path is read from in this thread, or None when it opens nothing here."""
     record = await upgrade_move.record(files, home_id)
-    if record is None or OUTPUTS not in record["landed"] or events is None or not await presented_here(events, thread_id, relative):
+    if record is None or events is None or not await presented_here(events, thread_id, relative):
         return None
-    return record["landed"][OUTPUTS]
+    # Until each conversation has a folder of its own, runs still present into the Home's
+    # outputs; a conversation begun before the move finds its earlier ones where they landed.
+    if OUTPUTS in record["landed"] and await _began_before(files, thread_id, record):
+        return record["landed"][OUTPUTS]
+    return OUTPUTS
+
+
+async def _began_before(files, thread_id, record) -> bool:
+    async with files.registry._sf() as session:
+        began = await session.scalar(select(ThreadMetaRow.created_at).where(ThreadMetaRow.thread_id == thread_id))
+    if began is None:
+        return False
+    began = began.replace(tzinfo=UTC) if began.tzinfo is None else began
+    return began < datetime.fromisoformat(record["completed_at"])
 
 
 def for_everyone(path) -> bool:
-    """Whether a path of the Home is one that everyone with access to the synth may open."""
+    """Whether a stored source on a synth's Home lies where everyone with access to it may open it."""
     where = place(path)
-    return where is not None and where.kind in (LIBRARY, ASSIGNMENT) and bool(where.relative)
+    return where is None or where.kind in (LIBRARY, ASSIGNMENT)
 
 
 def _walk(value, change):
@@ -106,14 +119,7 @@ async def of_conversation(execution) -> dict[str, str]:
     files, home_id = execution.authority.instances.files, execution.instance.home_id
     record = files.moved_homes.get(home_id)
     landed = {name: record["landed"][name] for name in ("uploads", OUTPUTS) if name in record["landed"]} if record is not None else {}
-    if not landed:
-        return {}
-    async with execution.authority.instances._sf() as session:
-        began = await session.scalar(select(ThreadMetaRow.created_at).where(ThreadMetaRow.thread_id == execution.thread_id))
-    if began is None:
-        return {}
-    began = began.replace(tzinfo=UTC) if began.tzinfo is None else began
-    return landed if began < datetime.fromisoformat(record["completed_at"]) else {}
+    return landed if landed and await _began_before(files, execution.thread_id, record) else {}
 
 
 async def told(execution, value):

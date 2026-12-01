@@ -16,7 +16,9 @@ async def _close_idle(runtime, instance):
 
 
 async def move_earlier_files(app):
-    agents, status = app.state.agent_instances, app.state.agent_execution
+    agents, status = getattr(app.state, "agent_instances", None), app.state.agent_execution
+    if agents is None:
+        return
     runtime = getattr(app.state, "resident_runtime", None)
     for instance in await upgrade_move.homes(agents):
         try:

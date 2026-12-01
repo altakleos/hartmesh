@@ -1077,8 +1077,9 @@ async def _maintenance_step(app, *, timeout: float) -> bool:
             logger.exception("storage: operation settlement failed; existing facts are kept")
         try:
             await move_earlier_files(app)
-        except Exception:
-            logger.exception("agents: file moves remain pending")
+        except Exception as error:
+            # Only the class: the error of a database read may carry private values.
+            logger.warning("agents: file moves remain pending (%s)", type(error).__name__)
         if not status.agents_ready_reported and (await execution_state(app)).execution == "ready":
             _agents_ready_line(app)
         _recheck_pending_soon(app)

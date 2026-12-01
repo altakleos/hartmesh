@@ -783,8 +783,9 @@ async def test_a_folder_the_synth_emptied_itself_is_taken_away(surface):
 
 @pytest.mark.asyncio
 async def test_a_presented_file_opens_for_the_people_of_its_conversation_and_nobody_else(surface):
-    root = await moved_surface(surface)
+    root = await earlier(surface)
     chat, other = await surface.chat(BOB, CAROL), await surface.chat(BOB)
+    assert (await move(surface.agents, surface.agent)).finished
     run = await surface.presented(chat, "/mnt/user-data/outputs/report.txt", person=BOB)
     await surface.presented(chat, "/mnt/spaces/home/outputs/deep/er/x.bin", person=BOB)
     forms = {"mnt/user-data/outputs/report.txt": b"report", "mnt/spaces/home/outputs/deep/er/x.bin": b"x"}
@@ -821,8 +822,9 @@ async def artifact(surface, person, thread, path):
 
 @pytest.mark.asyncio
 async def test_a_branch_made_before_the_upgrade_opens_no_file_its_own_runs_did_not_present(surface):
-    await moved_surface(surface)
+    await earlier(surface)
     original, branch = await surface.chat(BOB), await surface.chat(BOB)
+    assert (await move(surface.agents, surface.agent)).finished
     await surface.presented(original, "/mnt/user-data/outputs/report.txt", person=BOB)
     assert (await artifact(surface, BOB, original, "mnt/user-data/outputs/report.txt")).status_code == 200
     assert (await artifact(surface, BOB, branch, "mnt/user-data/outputs/report.txt")).status_code == 404

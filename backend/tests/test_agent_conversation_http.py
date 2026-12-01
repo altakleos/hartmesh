@@ -307,8 +307,8 @@ async def test_registered_instance_outputs_recheck_access_and_the_conversation(i
         await files.mkdir(actor=agent.principal, space_id=home.id, expected_generation=home.generation, operation_id=operation(), path=folder)
     for path, content in (("before-upgrade/outputs/result.txt", b"result"), ("before-upgrade/outputs/page.html", b"<html>active</html>")):
         await files.write(actor=agent.principal, space_id=home.id, expected_generation=home.generation, operation_id=operation(), path=path, content=content, create=True)
-    files.moved_homes[home.id] = upgrade_record.complete() | {"entries": ["outputs"], "landed": upgrade_record.landed(["outputs"])}
     chat = await authority.create(actor=ALICE, instance_id=agent.id, creation_id=operation())
+    files.moved_homes[home.id] = upgrade_record.complete() | {"entries": ["outputs"], "landed": upgrade_record.landed(["outputs"])}
     events = MemoryRunEventStore()
     presented = ["/mnt/user-data/outputs/result.txt", "/mnt/user-data/outputs/page.html", "/mnt/user-data/outputs/missing.txt"]
     await events.put(thread_id=chat["thread_id"], run_id="earlier", event_type="run.delivery", category="outputs", content={"presented_files": presented})

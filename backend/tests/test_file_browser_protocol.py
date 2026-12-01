@@ -311,6 +311,22 @@ def test_ordinary_inaccessible_group_preserves_readable_siblings(tmp_path, monke
 
 
 @pytest.mark.asyncio
+async def test_the_shared_folder_names_the_space_it_lies_in(feature_app):
+    """An assignment names a file of Shared by its Space, which no list of Spaces marks."""
+    from sqlalchemy import select
+
+    from deerflow.persistence.spaces.files import SpaceBackingRow
+
+    client, app, files, catalog, *_ = feature_app
+    app.include_router(file_browser.router)
+    slot = next(key for key, vol in catalog.verified.items() if (vol.data_path / "shared").is_dir())
+    async with files.registry._sf() as session:
+        held = await session.scalar(select(SpaceBackingRow.space_id).where(SpaceBackingRow.slot_id == slot))
+    answer = await client.get(PREFIX + "/shared/folder")
+    assert answer.status_code == 200 and answer.json()["space_id"] == held
+
+
+@pytest.mark.asyncio
 async def test_managed_missing_collection_root_is_an_outage_for_nested_folder(feature_app):
     client, app, _, catalog, *_ = feature_app
     app.include_router(file_browser.router)

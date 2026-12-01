@@ -325,7 +325,7 @@ def check_upload(bundle, user, page, agent, evidence, result):
         status = user.request("GET", prefix + "/" + writes[0]).json()
         assert status["status"] == "complete" and status["file"] == actual
         matching = bundle.psql(
-            "SELECT count(*) FROM storage_space_file_operations WHERE space_id=" + sql(agent["home_id"]) + " AND phase='complete' AND request->>'path'=" + sql("library/uploads/" + UPLOAD) + " AND request->>'sha256'=" + sql(digest)
+            "SELECT count(*) FROM storage_space_file_operations WHERE space_id=" + sql(agent["home_id"]) + " AND phase='complete' AND request->>'requested_path'=" + sql("library/uploads/" + UPLOAD) + " AND request->>'sha256'=" + sql(digest)
         )
         assert matching == "1"
         verify_copies(user, agent, actual["path"], digest)
