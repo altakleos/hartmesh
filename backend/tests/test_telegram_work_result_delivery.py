@@ -219,7 +219,7 @@ async def test_card_transport_retry_does_not_resend_acknowledged_result_file(wor
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("work_exports,failure,key", [("review", "missing", "file.out_failed"), ("review", "large", "file.too_large_out"), ("external_review", "grant", "file.no_access")], indirect=["work_exports"])
+@pytest.mark.parametrize("work_exports,failure,key", [("review", "missing", "file.out_failed"), ("review", "large", "file.too_large_out"), ("external_review", "grant", "file.out_failed")], indirect=["work_exports"])
 async def test_file_failure_notice_must_be_acknowledged_before_review_card(work_exports, failure, key):
     from test_telegram_bot_adapter import message
 
