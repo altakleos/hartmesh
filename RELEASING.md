@@ -287,13 +287,12 @@ Rebuild and remeasure if an image input changes. Repeat the measurement if
 its harness changes. A bundle-only evidence or presentation configuration
 commit can reuse the measured images when all image and harness inputs match.
 
-### Employee conversation sharing
+### Conversation sharing
 
-When a release changes conversation sharing, run the mounted snapshot qualification
-on the release branch after committing the signed image pins. The workflow verifies
-both pinned product images and signs in through the public browser. It also starts
-the earlier Gateway against the same store to check that it can read an employee
-snapshot and recover an interrupted publication.
+When a release changes conversation sharing, run the mounted snapshot qualification.
+Without a backend image it builds the backend from the selected commit; for the
+release, run it on the release branch after committing the signed image pins and
+supply the pinned backend digest, which the workflow verifies with its frontend.
 
 ```sh
 gh workflow run compose-instances.yml --repo altakleos/hartmesh --ref <release-branch> \
@@ -301,43 +300,45 @@ gh workflow run compose-instances.yml --repo altakleos/hartmesh --ref <release-b
 ```
 
 Check both `snapshot-publications.json` and `agent-sharing.json` in the run’s
-artifact. The latter records the browser’s first employee run, the copied file,
-and the outcome observed by the earlier reader.
+artifact. The first records one ordinary chat's share finished across three
+Gateway kills, its continuation and its member links. The second records that
+a synth's conversation is refused publication to the person in it and to the
+owner, and that the owner reads it once the person adds them.
 
-### Employee conversation jobs
+### Synth conversation jobs and assignments
 
-For changes to employee jobs, dispatch `compose-instances.yml` with
-`verify_agent_jobs=true` and `connections=skip`. Leave the backend image
+For changes to conversation jobs or assignments, dispatch `compose-instances.yml`
+with `verify_agent_jobs=true` and `connections=skip`. Leave the backend image
 unset for a source rehearsal. For release qualification, supply the signed
 backend digest on the release pin commit. The workflow verifies both pinned
 application images and enables batches on its disposable installation.
 
-Check `employee-jobs.xml` and `employee-jobs.json` for overlapping employee
+Check `employee-jobs.xml` and `employee-jobs.json` for overlapping synth
 and personal checks, a third person's completed chat, Gateway memory, stored
 token counts, and final-turn connection calls. Check the interrupted final
-reply, the replacement run's newly granted connection, and the switched-off
+reply, the replacement run's newly switched-on connection, and the switched-off
 control. The scripted provider reports fixed token usage. Tenant performance
-and provider pricing require separate measurements.
+and provider pricing require separate measurements. The ordinary mounted
+qualification of every pull request covers assignments themselves: attempts,
+Stop, a killed Gateway, questions to the owner and the assignment's own folder.
 
-### Employee configuration proposals
+### Workspace file browser and lost uploads
 
-After pinning a release that changes employee configuration proposals, run the
-installed browser qualification on the pin commit. The script verifies the
-signed backend and frontend against the bundle pins.
+When a release changes the file browser or how files reach a synth, dispatch
+`compose-instances.yml` with `verify_file_browser=true`. Without image inputs
+it builds both applications from the selected commit; for the release, select
+the pin commit and supply its backend digest.
 
 ```sh
 gh workflow run compose-instances.yml --repo altakleos/hartmesh --ref <release-branch> \
-  -f connections=skip -f verify_configuration_proposals=true \
-  -f backend_image=<backend-repository>@sha256:<digest>
+  -f verify_file_browser=true -f backend_image=<backend-repository>@sha256:<digest>
 ```
 
-Check `employee-proposals.xml` and `employee-proposals.json` in the attempt’s
-artifact. The scripted employee proposes enabling and disabling tracked
-assignments during web conversations. Chromium opens the manager’s Settings,
-declines a stale proposal, and adopts the fresh proposals. The evidence
-records the browser write outcome, the completed manager decision, and the
-revision used by a new assignment. It also checks retained Work, both users’
-notification preferences and the operator’s package switch.
+Check `workspace-files.json` for the timed folders, a lost library upload
+confirmed across a Gateway restart and the refused second person. Check
+`attachment-browser.json` and `interrupted-conversation-upload.json` for a file
+attached in a synth conversation from Chromium while the Gateway is killed: the
+proxy's 502, the unavailable result, and one confirmed file after the restart.
 
 ### Upgrade rehearsal
 
@@ -474,7 +475,7 @@ gate so that a merge cannot leave one behind:
 
 ## Company connection qualification
 
-Run the mounted company-connection rehearsal before enabling employee connections
+Run the mounted company-connection rehearsal before enabling connections for synths
 and again against the final release images after changing the bundle default.
 Dispatch on the release branch at the commit used to build both images.
 The workflow verifies both signatures, source revisions, and running image IDs.
@@ -486,11 +487,14 @@ gh workflow run compose-instances.yml --repo altakleos/hartmesh --ref <candidate
   -f frontend_image=ghcr.io/altakleos/hartmesh-frontend@sha256:<frontend-digest>
 ```
 
+Without either image input the rehearsal builds both applications from the
+selected commit; give both digests or neither.
+
 Use `connections=bundle-default` on the final candidate. The initial run
 supplies an explicit feature option in its disposable template. The final
 run starts with the shipped default, then exercises the operator's off/on
-switch. Both use a mounted employee Home, a synthetic model and three isolated
-HTTPS fixtures. A temporary CA is added to each disposable Gateway's trusted
+switch. Both use one shared synth's mounted Home, which its owner switches the
+connection on for, a synthetic model and three isolated HTTPS fixtures. A temporary CA is added to each disposable Gateway's trusted
 roots. Two service addresses appear in its private endpoint list.
 
 Read the workflow attempt's `connections.json` and JUnit results for browser,

@@ -185,6 +185,10 @@ async def installed_worker(e, monkeypatch, tmp_path, *, custody="personal"):
         # Actual execution authority supplies every binding and output root.
         assert bound.instance.id == instance.id and bound.authority.instances.files is files
         await bound.validate()
+        # As the real preparation does, make the run's own folders before it starts.
+        for key in ("workspace_path", "uploads_path", "outputs_path"):
+            folder = home / bound.thread_paths[key].removeprefix("/mnt/spaces/home/")
+            await asyncio.to_thread(folder.mkdir, parents=True, exist_ok=True)
         sandbox = SimpleNamespace(id="directory-prepared", close=lambda: None, release_command_scope=lambda _owner: None, requires_container_recycle=False, execution_outcome_uncertain=False)
         return InstanceSandboxProvider(bound, sandbox, app_config=app_config, skill_revision="directory-fixture")
 

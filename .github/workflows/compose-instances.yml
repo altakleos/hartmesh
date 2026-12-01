@@ -62,6 +62,16 @@ jobs:
           test "$OTHER_MODE" = false
           test -n "$BACKEND" || test -z "$FRONTEND"
 
+      - name: Check company connection mode
+        if: github.event_name == 'workflow_dispatch' && inputs.connections != 'skip'
+        env:
+          BACKEND: ${{ inputs.backend_image }}
+          FRONTEND: ${{ inputs.frontend_image }}
+        run: |
+          # Both signed candidates, or neither: then both are built from this commit.
+          if [ -n "$BACKEND" ] && [ -n "$FRONTEND" ]; then exit 0; fi
+          test -z "$BACKEND$FRONTEND"
+
       - name: Check workspace browser mode
         if: github.event_name == 'workflow_dispatch' && inputs.verify_file_browser
         env:
@@ -166,7 +176,7 @@ jobs:
           cat "$EVIDENCE/backend-tools.txt"
 
       - name: Install crane for signed candidates
-        if: github.event_name == 'workflow_dispatch' && (inputs.connections != 'skip' || ((inputs.verify_file_browser || inputs.verify_shared_snapshots || inputs.verify_agent_jobs) && inputs.backend_image != ''))
+        if: github.event_name == 'workflow_dispatch' && (inputs.connections != 'skip' || inputs.verify_file_browser || inputs.verify_shared_snapshots || inputs.verify_agent_jobs) && inputs.backend_image != ''
         uses: imjasonh/setup-crane@feee3b6bb0d4c68370f256a4502498c9227e5c6b # v0.7
 
       - name: Verify the signed snapshot backend
@@ -191,7 +201,7 @@ jobs:
           .venv/bin/python -m playwright install --with-deps chromium
 
       - name: Verify connection candidate images
-        if: github.event_name == 'workflow_dispatch' && inputs.connections != 'skip'
+        if: github.event_name == 'workflow_dispatch' && inputs.connections != 'skip' && inputs.backend_image != ''
         env:
           GH_TOKEN: ${{ github.token }}
           BACKEND: ${{ inputs.backend_image }}
@@ -254,7 +264,7 @@ jobs:
           test "$(grep -c -F "$BACKEND_REF" /opt/hartmesh/compose.yaml)" = 3
 
       - name: Build the candidate product UI and install its browser rehearsal
-        if: github.event_name == 'workflow_dispatch' && (inputs.verify_file_browser || inputs.verify_agent_jobs) && inputs.backend_image == ''
+        if: github.event_name == 'workflow_dispatch' && (inputs.verify_file_browser || inputs.verify_agent_jobs || inputs.connections != 'skip') && inputs.backend_image == ''
         run: |
           docker build --target prod --tag localhost:80/hartmesh-frontend:ci --file frontend-hm/Dockerfile --label "org.opencontainers.image.revision=$GITHUB_SHA" --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" .
           docker push localhost:80/hartmesh-frontend:ci
@@ -283,6 +293,7 @@ jobs:
               max_retries: 0
               timeout: 200
           YAML
+          # In the browser mode the administrator owns one synth for each of its two rehearsals.
           sudo tee /srv/hartmesh/.env >/dev/null <<'ENV'
           HARTMESH_TENANT=ci
           HARTMESH_PUBLIC_HOST=localhost
@@ -301,7 +312,7 @@ jobs:
           HARTMESH_USERS=3
           HARTMESH_USER_STORAGE_GIB=1
           HARTMESH_SYNTHS=5
-          HARTMESH_SYNTHS_PER_USER=1
+          HARTMESH_SYNTHS_PER_USER=${{ inputs.verify_file_browser && '2' || '1' }}
           HARTMESH_SYNTH_STORAGE_GIB=1
           HARTMESH_COMPANY_STORAGE_GIB=1
           ENV
@@ -556,6 +567,27 @@ jobs:
           PYTHONPATH="$PWD" PYTHON_DOTENV_DISABLED=1 .venv/bin/python -m pytest tests/test_compose_workspace_files.py \
             -q --tb=short --maxfail=1 -p no:randomly --junitxml="$EVIDENCE/workspace-files.xml"
           jq -e '.complete == true and .transfer.confirmed and .transfer.writes == 1 and .access.refused and (.images_before == .images_after)' "$EVIDENCE/workspace-files.json"
+
+      - name: Observe a lost conversation attachment in the product UI
+        if: github.event_name == 'workflow_dispatch' && inputs.verify_file_browser
+        env:
+          HARTMESH_REQUIRE_BUNDLE_INSTANCES: '1'
+          HARTMESH_BUNDLE_URL: http://localhost:2026
+          HARTMESH_BUNDLE_PROJECT_DIR: /opt/hartmesh
+          HARTMESH_BUNDLE_ENV_FILE: /srv/hartmesh/.env
+          HARTMESH_BUNDLE_ADMIN_EMAIL: admin@example.com
+          HARTMESH_BUNDLE_ADMIN_PASSWORD: 'Acceptance-Admin-2026!'
+          HARTMESH_BUNDLE_RUNTIME: hartmesh-ci
+        working-directory: backend
+        run: |
+          # The inventory case first, then the killed Gateway under an attachment sent from Chromium.
+          PYTHONPATH="$PWD" PYTHON_DOTENV_DISABLED=1 .venv/bin/python -m pytest tests/test_compose_instance_acceptance.py \
+            -k 'test_pool_verifies_inside_the_gateway_container_without_host_image_path or test_killed_gateway_settles_the_attempt_failed_with_an_attempt_contained_event' \
+            -q --tb=short --maxfail=1 -p no:randomly --basetemp="$TMPDIR/attachment" --junitxml="$EVIDENCE/attachment-browser.xml"
+          test "$(grep -o '<testcase ' "$EVIDENCE/attachment-browser.xml" | wc -l)" = 2
+          if grep -q '<skipped' "$EVIDENCE/attachment-browser.xml"; then exit 1; fi
+          jq -e --arg image "$HARTMESH_BROWSER_FRONTEND" '.frontend == $image and .requests[0].method == "POST" and (.requests | length) >= 2' "$EVIDENCE/attachment-browser.json"
+          jq -e '.proxy_status == 502 and .status.status == "complete" and (.files | length) == 1' "$EVIDENCE/interrupted-conversation-upload.json"
 
       - name: 14 Check that the stack stops cleanly
         env:

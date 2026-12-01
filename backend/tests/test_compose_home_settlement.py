@@ -15,7 +15,6 @@ if os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("HARTMESH_REQUIR
 
 from test_compose_instance_acceptance import (
     MARKER,
-    artifact,
     await_attempt,
     await_execution_ready,
     container_absent,
@@ -25,6 +24,7 @@ from test_compose_instance_acceptance import (
     read_workspace_attachment,
     required,
     sql,
+    synth_artifact,
     work_path,
     workspace,
 )
@@ -104,7 +104,7 @@ def interrupt_during_chat(compose, session, context, identity, space):
 @pytest.mark.parametrize("workload", ["idle", "assignment", "chat", "restart"])
 def test_idle_workspace_releases_interrupted_write(compose, session, workload):
     await_execution_ready(session)
-    agent = json.loads(compose.psql(f"SELECT json_build_object('id',id,'home_id',home_id) FROM agent_instances WHERE status='active' AND owner_id={sql(session.user['id'])} AND name='Qualification AI assistant'"))
+    agent = json.loads(compose.psql(f"SELECT json_build_object('id',id,'home_id',home_id) FROM agent_instances WHERE status='active' AND owner_id={sql(session.user['id'])} AND name='Qualification synth'"))
     context = new_conversation(session, {"instance": agent})
     session.run(context["thread_id"])
     identity, _ = workspace(compose, context)
@@ -145,7 +145,8 @@ def test_idle_workspace_releases_interrupted_write(compose, session, workload):
     expected_digest = hashlib.sha256(MARKER).hexdigest()
 
     def settled():
-        return compose.psql("SELECT phase,result->>'resolution',result->>'value' FROM storage_space_file_operations WHERE " + predicate) == "complete|host-settled|" + expected_digest
+        # A put settles with the file it found: its path, size and digest.
+        return compose.psql("SELECT phase,result->>'resolution',result->'value'->>'sha256' FROM storage_space_file_operations WHERE " + predicate) == "complete|host-settled|" + expected_digest
 
     eventually(settled, timeout=max(1, eligible + 150 - time.monotonic()), interval=1)
     confirmed = time.monotonic()
@@ -170,7 +171,7 @@ def test_idle_workspace_releases_interrupted_write(compose, session, workload):
         fresh = eventually(fresh_workspace, timeout=120, interval=0.25)
         ready = time.monotonic()
         submitted, answered, run = future.result(timeout=120)
-    artifact(session, thread)
+    synth_artifact(session, thread)
     assert fresh["attachment_id"] != identity["attachment_id"]
     receipt = {
         "backend": required("BACKEND_REF"),

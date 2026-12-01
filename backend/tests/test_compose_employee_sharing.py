@@ -11,7 +11,7 @@ if os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("HARTMESH_VERIFY
     pytest.skip("requires the mounted snapshot publication rehearsal", allow_module_level=True)
 
 from _compose_browser_session import verify_image
-from test_compose_instance_acceptance import MARKER, await_execution_ready, required
+from test_compose_instance_acceptance import await_execution_ready, give_input, required
 from test_compose_instance_acceptance import compose as compose
 from test_compose_instance_acceptance import member as member
 from test_compose_instance_acceptance import session as session
@@ -35,8 +35,9 @@ def test_nobody_publishes_a_synths_conversation_and_a_colleague_reads_it_once_ad
     instance = session.request("POST", INSTANCES, json=body, expected=201).json()
     url = f"{INSTANCES}/{instance['id']}"
     share(session, instance, member)
-    session.request("PUT", url + "/home/content", params={"path": "uploads/input.txt", "operation_id": uuid.uuid4().hex}, content=MARKER)
     source = member.request("POST", url + "/conversations", json={"creation_id": uuid.uuid4().hex}, expected=201).json()["thread_id"]
+    # The colleague attaches the file the run reads to the conversation's own folder.
+    give_input(member, {"instance": instance}, source)
     assert member.run(source, message="acceptance:file:shared-" + uuid.uuid4().hex)["status"] == "success"
     state = f"/api/langgraph/threads/{source}/state"
 

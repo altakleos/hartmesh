@@ -15,7 +15,6 @@ if os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("HARTMESH_REQUIR
 
 from test_compose_instance_acceptance import (
     activate,
-    artifact,
     await_attempt,
     await_execution_ready,
     container_absent,
@@ -25,6 +24,7 @@ from test_compose_instance_acceptance import (
     read_workspace_attachment,
     required,
     sql,
+    synth_artifact,
     work_path,
     workspace,
 )
@@ -79,7 +79,7 @@ def streamed_answer(payload, marker):
 @pytest.mark.parametrize("workload", ["idle", "chat", "assignment"])
 def test_manager_accepts_files_with_a_retained_workspace(compose, session, workload):
     await_execution_ready(session)
-    agent = json.loads(compose.psql(f"SELECT json_build_object('id',id,'home_id',home_id) FROM agent_instances WHERE status='active' AND owner_id={sql(session.user['id'])} AND name='Qualification AI assistant'"))
+    agent = json.loads(compose.psql(f"SELECT json_build_object('id',id,'home_id',home_id) FROM agent_instances WHERE status='active' AND owner_id={sql(session.user['id'])} AND name='Qualification synth'"))
     home = agent["home_id"]
     generation = int(compose.psql("SELECT generation FROM storage_spaces WHERE id=" + sql(home)))
     context = new_conversation(session, {"instance": agent})
@@ -191,7 +191,7 @@ def test_manager_accepts_files_with_a_retained_workspace(compose, session, workl
         (directory / ("run-" + answer["run_id"] + ".sse")).read_bytes(),
         "Acceptance complete. Your synthetic artifact is ready.",
     )
-    artifact(session, fresh["thread_id"])
+    synth_artifact(session, fresh["thread_id"])
     replacement, _ = workspace(compose, fresh)
     assert replacement["attachment_id"] != original["attachment_id"]
     assert replacement["container_id"] != original["container_id"]

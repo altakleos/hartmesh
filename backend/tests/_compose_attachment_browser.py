@@ -25,9 +25,10 @@ class AttachmentBrowser:
         self.origin = origin
 
     def relevant(self, method, url):
+        # The upload and its checks; a list of the conversation's folder is not one.
         path = urlsplit(url).path
-        other_writes = (f"/api/threads/{self.thread}/uploads", f"/api/agent-instances/{self.agent['id']}/home/", f"/api/spaces/{self.agent['home_id']}/")
-        return path.startswith(self.scope) or (method not in ("GET", "HEAD") and path.startswith(other_writes))
+        other_writes = (self.scope, f"/api/threads/{self.thread}/uploads", f"/api/agent-instances/{self.agent['id']}/home/", f"/api/spaces/{self.agent['home_id']}/")
+        return path.startswith(self.scope + "/operations") or (method not in ("GET", "HEAD") and path.startswith(other_writes))
 
     def submit(self, endpoint, name, content):
         self.page.goto(f"{self.origin}/workspace/chats/{self.thread}", wait_until="domcontentloaded")
@@ -70,7 +71,8 @@ class AttachmentBrowser:
         return writes[0]["status"]
 
     def confirm(self, outcome):
-        complete = f"Saved in {self.agent['name']}'s files"
+        # The file lands in this conversation's own folder.
+        complete = "Saved in this conversation"
         # The independent storage check has observed a terminal receipt. Let
         # any in-flight automatic read finish, or exercise the manual GET.
         saved = self.chip.get_by_text(complete, exact=True)
@@ -108,7 +110,8 @@ class AttachmentBrowser:
 def open_attachment_browser(compose, session, conversation, image, evidence):
     frontend = compose.run("ps", "--no-trunc", "--quiet", "frontend").stdout.strip()
     observed = compose.invoke(["docker", "inspect", "--format", "{{.Config.Image}}", frontend]).stdout.strip()
-    assert observed == image and image.startswith("localhost:80/hartmesh-frontend@sha256:")
+    # The candidate built from source, or the signed image the bundle pins.
+    assert observed == image and re.fullmatch(r"(localhost:80|ghcr\.io/altakleos)/hartmesh-frontend@sha256:[0-9a-f]{64}", image)
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch()
         try:

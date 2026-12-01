@@ -279,12 +279,20 @@ def test_candidate_browser_rehearsal_uses_the_built_product_ui_and_real_file_act
     workflow = yaml.safe_load((ROOT / ".github/workflows/compose-instances.yml").read_text(encoding="utf-8"))
     steps = workflow["jobs"]["bundle-instances"]["steps"]
     build = next(step for step in steps if "frontend-hm/Dockerfile" in step.get("run", ""))
-    assert build["if"] == "github.event_name == 'workflow_dispatch' && (inputs.verify_file_browser || inputs.verify_agent_jobs) && inputs.backend_image == ''"
+    assert build["if"] == "github.event_name == 'workflow_dispatch' && (inputs.verify_file_browser || inputs.verify_agent_jobs || inputs.connections != 'skip') && inputs.backend_image == ''"
+    # A connection rehearsal checks signed candidates only when they are given.
+    verification = next(step for step in steps if step.get("name") == "Verify connection candidate images")
+    assert verification["if"] == "github.event_name == 'workflow_dispatch' && inputs.connections != 'skip' && inputs.backend_image != ''"
     assert 'echo "HARTMESH_BROWSER_FRONTEND=$frontend_ref" >> "$GITHUB_ENV"' in build["run"]
     assert "uv sync --frozen --group dev --extra browser" in build["run"]
     source = (ROOT / "backend/tests/_compose_attachment_browser.py").read_text(encoding="utf-8")
     assert ".expect_file_chooser()" in source and ".set_files(" in source
     assert ".route(" not in source and ".fulfill(" not in source
+    # The browser mode, source-built or signed, sends the attachment from the product UI under a killed Gateway.
+    attachment = next(step for step in steps if step.get("name") == "Observe a lost conversation attachment in the product UI")
+    assert attachment["if"] == "github.event_name == 'workflow_dispatch' && inputs.verify_file_browser"
+    assert STORAGE_TESTS[0] in attachment["run"] and STORAGE_TESTS[15] in attachment["run"] and "-p no:randomly" in attachment["run"]
+    assert "attachment-browser.json" in attachment["run"] and "interrupted-conversation-upload.json" in attachment["run"]
 
 
 def test_operator_helper_uses_the_image_environment_and_actual_socket_group():
@@ -305,7 +313,7 @@ def test_work_qualification_uses_one_shared_assistant_and_exact_recovery_evidenc
     tree = ast.parse((ROOT / "backend/tests/test_compose_instance_acceptance.py").read_text(encoding="utf-8"))
     functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
     fixture = ast.unparse(functions["employee"])
-    assert "scope='module'" in fixture and "work_policy" in fixture and "personal" in fixture
+    assert "scope='module'" in fixture and "work_policy" in fixture and "'sharing': 'private'" in fixture
     killed = ast.unparse(functions[STORAGE_TESTS[15]])
     assert "'kill', '-s', 'KILL', 'gateway'" in killed
     assert "'run-orphaned'" in killed and "'attempt_contained'" in killed

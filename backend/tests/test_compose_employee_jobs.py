@@ -15,7 +15,7 @@ from _compose_browser_session import verify_image
 from _compose_connection_evidence import confirmed_browser_notice
 from _compose_gateway_restart import start_gateway, stop_gateway
 from _compose_shared_reader import POLICY
-from test_compose_agent_connections import REGISTRY, create_employees, features, notice_services, replace_option, server, set_grant
+from test_compose_agent_connections import REGISTRY, create_synth, features, notice_services, replace_option, server, set_grant
 from test_compose_instance_acceptance import Person, await_execution_ready, eventually, required, sql
 from test_compose_instance_acceptance import compose as compose
 from test_compose_instance_acceptance import member as member
@@ -143,7 +143,7 @@ def test_installed_conversation_jobs(compose, session, member):
         assert len({p.user["id"] for p in (third, session, member)}) == 3
         await_execution_ready(session)
         with notice_services(compose) as counts:
-            agent, _ = create_employees(session)
+            agent = create_synth(session)
             session.request("POST", REGISTRY + "/servers", json={"mcp_servers": {"notices": server("notices-a")}}, expected=(200, 201))
             set_grant(session, agent, "notices", True)
             for marker in armed:
