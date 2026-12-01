@@ -75,7 +75,9 @@ class Workspace:
 
     def download_file(self, path, *, max_bytes=None):
         # Sandbox.download_file's contract: honour the ceiling, never return a prefix.
-        name = path.removeprefix("/mnt/user-data/uploads/")
+        # The workspace has no link for the name the model gave: only the Home
+        # path the host translates it to exists here.
+        name = path.removeprefix("/mnt/spaces/home/uploads/")
         if name == path or "/" in name:
             raise FileNotFoundError(path)
         data = (self.home / "uploads" / name).read_bytes()

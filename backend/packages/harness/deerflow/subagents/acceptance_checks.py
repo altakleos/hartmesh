@@ -418,6 +418,20 @@ _SIZE_PROBE_INNER_SCRIPT = (
 )
 
 
+def _probe_paths(runtime: Any, resolved: str) -> tuple[str, str]:
+    """The file and its root as the sandbox holds them.
+
+    The root is the ``/mnt/user-data/{workspace|outputs}`` mount of *resolved*.
+    An agent's workspace has no link for those names, so both are the folders
+    of the run's own execution there.
+    """
+    from deerflow.agent_instances.run_paths import run_paths, translate_path
+
+    root = "/".join(resolved.split("/")[:4])
+    folders = run_paths(getattr(runtime, "context", None))
+    return (resolved, root) if folders is None else (translate_path(resolved, folders), translate_path(root, folders))
+
+
 def _probe_file_size(runtime: Any, resolved: str, thread_data: Mapping[str, Any] | None) -> int | None:
     """Bounded byte size of the resolved file, else ``None`` when it cannot be
     established without reading content.
@@ -469,9 +483,9 @@ def _probe_file_size(runtime: Any, resolved: str, thread_data: Mapping[str, Any]
             stat_result = os.stat(host_path)
             return stat_result.st_size if stat.S_ISREG(stat_result.st_mode) else None
         sandbox = ensure_sandbox_initialized(runtime)
-        root = "/".join(resolved.split("/")[:4])  # the /mnt/user-data/{workspace|outputs} mount root
+        probed, root = _probe_paths(runtime, resolved)
         output = sandbox.execute_command(
-            f"/usr/bin/env -i /bin/sh -c {shlex.quote(_SIZE_PROBE_INNER_SCRIPT)} probe {shlex.quote(resolved)} {shlex.quote(root)}",
+            f"/usr/bin/env -i /bin/sh -c {shlex.quote(_SIZE_PROBE_INNER_SCRIPT)} probe {shlex.quote(probed)} {shlex.quote(root)}",
             env={"_DEERFLOW_SIZE_PROBE": "1"},
         )
     except FileNotFoundError:
@@ -540,9 +554,9 @@ def _probe_file_readable(runtime: Any, resolved: str, thread_data: Mapping[str, 
             except OSError:
                 return False
         sandbox = ensure_sandbox_initialized(runtime)
-        root = "/".join(resolved.split("/")[:4])  # the /mnt/user-data/{workspace|outputs} mount root
+        probed, root = _probe_paths(runtime, resolved)
         output = sandbox.execute_command(
-            f"/usr/bin/env -i /bin/sh -c {shlex.quote(_READ_PROBE_INNER_SCRIPT)} probe {shlex.quote(resolved)} {shlex.quote(root)}",
+            f"/usr/bin/env -i /bin/sh -c {shlex.quote(_READ_PROBE_INNER_SCRIPT)} probe {shlex.quote(probed)} {shlex.quote(root)}",
             env={"_DEERFLOW_SIZE_PROBE": "1"},
         )
     except Exception:
@@ -577,9 +591,9 @@ def _read_bounded_file_content(runtime: Any, resolved: str, thread_data: Mapping
 
     if not is_local_sandbox(runtime):
         sandbox = ensure_sandbox_initialized(runtime)
-        root = "/".join(resolved.split("/")[:4])
+        probed, root = _probe_paths(runtime, resolved)
         output = sandbox.execute_command(
-            f"/usr/bin/env -i /bin/sh -c {shlex.quote(_JSON_READ_INNER_SCRIPT)} json-read {shlex.quote(resolved)} {shlex.quote(root)} {_FILE_CONTENT_READ_CAP_BYTES + 1}",
+            f"/usr/bin/env -i /bin/sh -c {shlex.quote(_JSON_READ_INNER_SCRIPT)} json-read {shlex.quote(probed)} {shlex.quote(root)} {_FILE_CONTENT_READ_CAP_BYTES + 1}",
             env={"_DEERFLOW_SIZE_PROBE": "1"},
             timeout=10,
         )
@@ -2173,6 +2187,11 @@ def check_acceptance_criteria(
     if not criteria:
         return None
 
+    from deerflow.agent_instances.run_paths import run_paths
+
+    # An agent run's folders are its execution's; saved thread state can name
+    # the folders of an earlier run.
+    thread_data = run_paths(getattr(runtime, "context", None)) or thread_data
     if content_reader is None:
         # Lazy import: sandbox.tools pulls the provider stack (see
         # _resolve_scoped_path).

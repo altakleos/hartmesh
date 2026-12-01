@@ -154,8 +154,17 @@ qualify through its mounted local socket. Workspaces use the provider's restrict
 network controller and exact read-only configured mounts; other transports refuse execution. The existing lead graph,
 run worker, journals and checkpoint accessors remain in use. The environment
 mounts instance Space at `/mnt/spaces/home` and the freshly qualified Company
-`shared/` directory read-only at `/mnt/user-data/shared`; its fixed workspace,
-uploads and outputs aliases refer to that Space. SDK requests address the exact
+`shared/` directory read-only at `/mnt/user-data/shared`. The environment holds
+no `/mnt/user-data/workspace`, `uploads` or `outputs` link. The host translates a
+leading one of these names to the run's own folders on every call, in command
+text and in the paths of the file tools, `view_image`, `present_files` and the
+`present` argument; it does the same for an oversized result it saves and for the
+checks of a helper's result files. The folders come from the run's execution,
+never from saved thread state, and every command first changes to the run's
+folder and does not run when that fails. Nothing is translated inside a file, and
+output is not translated back: a script with a fixed `/mnt/user-data` path fails
+with "No such file or directory", so a script names `/mnt/spaces/home` paths or
+relative ones. SDK requests address the exact
 registered container through Docker control, without a reusable container-IP
 endpoint. Neither the resident nor its relay publishes a host port. Shared binding
 and directory revisions must still match before reuse. Company reclamation remains
