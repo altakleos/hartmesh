@@ -1,10 +1,10 @@
 {
   "schema": 1,
-  "version": "2.2.0+hartmesh.88",
-  "run_id": 46666581319,
-  "run_attempt": 2,
+  "version": "2.2.0+hartmesh.89",
+  "run_id": 46679841507,
+  "run_attempt": 1,
   "artifacts": {
-    "sqlite": "sha256:1787faa8e8788600dcab3326a79dd8aa8f4ca986044d8a25f48f0b31398873f0",
-    "postgres-redis": "sha256:7812afc4647cec639ce44af39988fcf5cbb18085abd7d665526bb2767be00c66"
+    "sqlite": "sha256:0a4709692c34dc91a23f6ea21d629a10a428ab9d0018dfc3bb76225ed121cfc0",
+    "postgres-redis": "sha256:93073ff3210979f904f2b5cf63b3b71be128909f203f1d2f35b4b887e641f529"
   }
 }
