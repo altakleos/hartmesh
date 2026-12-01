@@ -14,6 +14,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import uuid
 from collections import Counter
 from contextlib import contextmanager
@@ -153,6 +154,13 @@ class Template:
             database.name = name
         return database
 
+    def blank(self):
+        if self.backend == "sqlite":
+            return Database(self.backend, f"sqlite+aiosqlite:///{self.directory / 'blank.db'}")
+        name = self._name()
+        self.admin(f'CREATE DATABASE "{name}"')
+        return Database(self.backend, self._at(name))
+
     def close(self):
         for name in self.names if self.backend == "postgres" else ():
             self.admin(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
@@ -261,15 +269,15 @@ class Seed:
             creation_request={"name": name},
         )
         for person in people:
-            self.add("agent_instance_grants", instance_id=name, user_id=person, permissions=7)
+            self.add("agent_instance_grants", instance_id=name, user_id=person, permissions=LEVELS.get(person, 7) if name.endswith("-levels") else 7)
 
-    def operation(self, synth, request, *, actor="ann", prior="active", phase="pending", key="operation", generation=4):
+    def operation(self, synth, request, *, actor="ann", prior="active", phase="pending", key="operation", generation=4, number=1):
         self.add(
             "agent_lifecycle_operations",
             instance_id=synth,
             operation_id=key,
             actor_id=actor,
-            generation=1,
+            generation=number,
             home_generation=generation,
             home_id="home-" + synth,
             request=request,
@@ -299,6 +307,10 @@ def people(seed):
     # An account linked before its issuer was recorded matches on its subject.
     seed.person("fay", provider="oidc", subject="sub-fay", off=("https://other.example", "sub-fay"))
     seed.person("gus", provider="oidc", subject="sub-gus", issuer="", off=("https://other.example", "sub-gus"))
+    # So are the spaces around it.
+    seed.person("lee", provider="oidc", subject="sub-lee", issuer="  https://id.example/ ", off=("https://id.example", "sub-lee"))
+    # On: the reserved issuer names local accounts only, whatever a provider account records.
+    seed.person("mia", provider="oidc", subject="sub-mia", issuer=LOCAL_ISSUER, off=(LOCAL_ISSUER, "sub-mia"))
     # On: another issuer's row, the reserved issuer's row, and a provider row for a local account.
     seed.person("ivy", provider="oidc", subject="sub-ivy", issuer="https://id.example", off=("https://other.example", "sub-ivy"))
     seed.person("jon", provider="oidc", subject="sub-jon", off=(LOCAL_ISSUER, "sub-jon"))
@@ -306,8 +318,12 @@ def people(seed):
     # Nobody at the identity provider yet: an account that cannot sign in, but is on.
     seed.person("ina")
     seed.person("eve", released=True, off=(LOCAL_ISSUER, "eve"))
-    # "ghost" has no account at all.
+    # "ghost" has no account at all. Nor has "default", the one identity of an
+    # installation that runs with authentication off: it is neither released nor off.
 
+
+# Every level an agent could be granted at: each of them now means access.
+LEVELS = {"ben": 1, "cat": 2, "ivy": 3, "jon": 4, "kim": 5, "ina": 6}
 
 # id, custody, owner or supervisor, status, people it was granted to -> sharing, owner, previous owner, reason, status
 SYNTHS = [
@@ -320,6 +336,14 @@ SYNTHS = [
     ("co-off-slash", "company", "dan", "active", ("dan",), "shared", None, "dan", "account-off", "active"),
     ("co-off-noissuer", "company", "fay", "active", ("fay",), "shared", None, "fay", "account-off", "active"),
     ("co-off-emptyissuer", "company", "gus", "active", ("gus",), "shared", None, "gus", "account-off", "active"),
+    ("co-off-spaces", "company", "lee", "active", ("lee",), "shared", None, "lee", "account-off", "active"),
+    ("co-reserved-issuer", "company", "mia", "active", ("mia",), "shared", "mia", None, None, "active"),
+    ("co-levels", "company", "ann", "active", ("ann", *LEVELS), "shared", "ann", None, None, "active"),
+    ("my-levels", "personal", "ann", "active", ("ann", *LEVELS), "shared", "ann", None, None, "active"),
+    ("co-default", "company", "default", "active", ("default", "ben"), "shared", "default", None, None, "active"),
+    ("co-with-default", "company", "ann", "active", ("ann", "default"), "shared", "ann", None, None, "active"),
+    ("my-default", "personal", "default", "active", ("default",), "private", "default", None, None, "active"),
+    ("my-default-shared", "personal", "default", "suspended", ("default", "ben"), "shared", "default", None, None, "suspended"),
     ("co-other-issuer", "company", "ivy", "active", ("ivy",), "shared", "ivy", None, None, "active"),
     ("co-local-issuer", "company", "jon", "active", ("jon",), "shared", "jon", None, None, "active"),
     ("co-local-account", "company", "kim", "active", ("kim",), "shared", "kim", None, None, "active"),
@@ -363,6 +387,11 @@ OPERATIONS = [
     ("op-grant-released", "company", "ann", ("ann",), {**ADD, "member_id": "eve"}, "ann", "active", "complete", "active", set()),
     ("op-grant-missing", "company", "ann", ("ann",), {**ADD, "member_id": "ghost"}, "ann", "active", "complete", "active", set()),
     ("op-grant-member-off", "company", "ann", ("ann",), {**ADD, "member_id": "cat"}, "ann", "active", "complete", "active", {"cat"}),
+    ("op-grant-default", "company", "ann", ("ann",), {**ADD, "member_id": "default"}, "ann", "active", "complete", "active", {"default"}),
+    ("op-grant-nobody", "company", "ann", ("ann",), {"action": "grant", "permissions": 3}, "ann", "active", "complete", "active", set()),
+    ("op-grant-no-level", "company", "ann", ("ann",), {"action": "grant", "member_id": "ben"}, "ann", "active", "complete", "active", {"ben"}),
+    ("op-default", "company", "ann", ("ann",), WRITE, "default", "active", "pending", "suspended", set()),
+    ("op-default-own", "personal", "default", ("default",), WRITE, "default", "active", "pending", "suspended", set()),
     ("op-grant-remove", "company", "ann", ("ann", "ben", "ivy"), REMOVE, "ann", "active", "complete", "active", {"ivy"}),
     ("op-grant-remove-none", "company", "ann", ("ann",), REMOVE, "ann", "active", "complete", "active", set()),
     ("op-grant-actor-off", "company", "ann", ("ann",), ADD, "cat", "active", "complete", "active", {"ben"}),
@@ -436,6 +465,10 @@ def conversations(seed):
     seed.run("former-colleague", "ann", minutes=5)
     seed.conversation("deleted-synth", "talk-deleted", "ben")
     seed.run("deleted-synth", "eve", minutes=5)
+    seed.synth("talk-default", owner="default", people=("default", "ben"))
+    seed.conversation("default-started", "talk-default", "default")
+    seed.conversation("default-wrote", "talk-default", "ben")
+    seed.run("default-wrote", "default", minutes=5)
     seed.conversation("tombstone", "talk", "ann", meta=False)
     seed.conversation("branch", "talk", "ben", metadata={"branch_parent_thread_id": "plain"})
     seed.conversation("work", "talk", "ann", metadata={"work_id": "work"})
@@ -465,6 +498,8 @@ KINDS = {
     "starter-gone": "conversation",
     "former-colleague": "conversation",
     "deleted-synth": "conversation",
+    "default-started": "conversation",
+    "default-wrote": "conversation",
     "tombstone": "conversation",
     "branch": "conversation",
     "work": "conversation",
@@ -485,6 +520,8 @@ PARTICIPANTS = {
     "starter-gone": {"ben"},
     "former-colleague": {"ben", "ann"},
     "deleted-synth": {"ben"},
+    "default-started": {"default"},
+    "default-wrote": {"ben", "default"},
     "tombstone": {"ann"},
     "branch": {"ben"},
     "work": {"ann"},
@@ -563,7 +600,9 @@ def storage(seed):
     for phase in ("pending", "complete", "failed"):
         seed.add("storage_space_file_operations", space_id="home-files", operation_id=phase, actor_kind="human", actor_id="ben", generation=8, phase=phase, request={"action": "put"}, result=None if phase == "pending" else {"ok": True})
     seed.operation("files", {"action": "suspend"}, phase="complete", key="before", generation=3)
-    seed.synth("full", generation=2147483647)
+    seed.synth("full", status="suspended", generation=2147483647)
+    seed.operation("full", {"action": "suspend"}, generation=2147483646)
+    seed.add("storage_space_file_operations", space_id="home-full", operation_id="pending", actor_kind="human", actor_id="ann", generation=2147483645, phase="pending", request={"action": "put"})
     # A person's own Space, and the company's, are no synth's Home.
     seed.space("space-of-ann", custodian="ann", people=("ann",), generation=6)
     seed.space("space-of-company", people=("ann", "ben"), generation=6)
@@ -721,8 +760,8 @@ def test_no_ownerless_synth_keeps_a_pending_change(world):
 
 def test_a_kept_change_carries_the_new_generation_of_the_files_and_settled_ones_keep_theirs(world):
     """The owner can then resume or abandon it: its synth is paused, at the generation the change expects."""
-    kept = [row for row in world.operations if row["phase"] == "pending"]
-    assert {row["instance_id"] for row in kept} == {"op-unknown", "op-suspend-on", "op-restore-on", "op-delete-on"}
+    kept = [row for row in world.operations if row["phase"] == "pending" and row["instance_id"] != "full"]
+    assert {row["instance_id"] for row in kept} == {"op-unknown", "op-suspend-on", "op-restore-on", "op-delete-on", "op-default", "op-default-own"}
     for row in kept:
         assert row["home_generation"] == world.spaces[row["home_id"]]["generation"] == 5
         instance = world.instances[row["instance_id"]]
@@ -764,10 +803,14 @@ def test_every_home_advances_once_with_one_record_of_it_deleted_ones_included(wo
 
 
 def test_a_home_whose_counter_is_exhausted_does_not_stop_the_upgrade(world):
-    """Its people still lose their rights on it; its counter cannot move."""
+    """Its people still lose their rights on it; its counter, its events and what is pending on it stay."""
     assert world.spaces["home-full"]["generation"] == 2147483647
     assert world.spaces["home-full"]["custody_kind"] == "company"
-    assert not [row for row in world.database.rows("storage_space_grants", space_id="home-full") if row["principal_kind"] == "human"]
+    assert [row["principal_kind"] for row in world.database.rows("storage_space_grants", space_id="home-full")] == ["nonhuman"]
+    assert [row["action"] for row in world.database.rows("storage_space_events", space_id="home-full")] == ["create"]
+    assert [row["generation"] for row in world.database.rows("storage_space_file_operations", space_id="home-full")] == [2147483645]
+    row = operation(world, "full")
+    assert (row["phase"], row["home_generation"]) == ("pending", 2147483646)
 
 
 def test_a_file_change_left_pending_carries_the_new_generation(world):
@@ -1128,7 +1171,7 @@ def statements(act):
     active = [False]
 
     def listen(_connection, _cursor, statement, _parameters, _context, _many):
-        if "UPDATE agent_instances SET generation = generation" in statement or statement.startswith("LOCK TABLE users"):
+        if "UPDATE agent_instances SET generation = generation" in statement or statement.startswith("LOCK TABLE storage_spaces"):
             active[0] = True
         if active[0] and not statement.lstrip().startswith(("SELECT", "PRAGMA")):
             seen.append(statement)
@@ -1142,7 +1185,7 @@ def statements(act):
 
 
 def test_a_failure_at_any_statement_leaves_the_old_schema_and_the_next_start_migrates_once(template, ready):
-    """Every change of the revision, the version stamp included, is one transaction."""
+    """Every change of the revision, the version stamp included, is one transaction, announced only when it commits."""
     asyncio.run(ready.engine.dispose())
     with statements(lambda _number, _sql: None) as seen:
         template.copy(ready).upgrade()
@@ -1152,18 +1195,22 @@ def test_a_failure_at_any_statement_leaves_the_old_schema_and_the_next_start_mig
     before, shape = ready.contents(), schema(ready)
     database = template.copy(ready)
     # PostgreSQL's transaction is the server's own; sample it. SQLite's is made here.
-    for point in range(1, total + 1) if template.backend == "sqlite" else range(1, total + 1, 12):
+    points = range(1, total + 1) if template.backend == "sqlite" else [*range(1, total, 12), total]
+    with operator_lines() as lines:
+        for point in points:
 
-        def fail(number, _sql, point=point):
-            if number == point:
-                raise Injected
+            def fail(number, _sql, point=point):
+                if number == point:
+                    raise Injected
 
-        with statements(fail), pytest.raises(Injected):
-            database.upgrade()
-        assert database.version() == [(PREVIOUS,)], seen[point - 1]
-        assert schema(database) == shape, seen[point - 1]
-        assert database.contents() == before, seen[point - 1]
-    database.upgrade()
+            with statements(fail), pytest.raises(Injected):
+                database.upgrade()
+            assert database.version() == [(PREVIOUS,)], seen[point - 1]
+            assert schema(database) == shape, seen[point - 1]
+            assert database.contents() == before, seen[point - 1]
+        assert lines == []
+        database.upgrade()
+        assert len(lines) == 1
     migrated_once(database)
 
 
@@ -1218,33 +1265,86 @@ def test_a_process_that_dies_midway_leaves_the_old_schema_and_the_next_start_mig
     migrated_once(database)
 
 
-def test_an_operator_command_that_holds_a_space_finishes_before_the_upgrade(template, ready):
-    """It locks a Space and then the agent; the upgrade waits for both instead of deadlocking with it."""
+#: The order in which releasing a seat reads and locks, in the release before this one.
+RELEASE_SEAT = [
+    "SELECT id FROM agent_instances WHERE custody = 'personal' AND owner_id = 'ann'",
+    "SELECT id FROM storage_spaces WHERE id = 'home-two' FOR UPDATE",
+    "SELECT id FROM agent_instances WHERE id = 'two' FOR UPDATE",
+    "SELECT id FROM users WHERE id = 'ann' FOR UPDATE",
+    "SELECT subject FROM disabled_identities WHERE subject = 'ann' FOR UPDATE",
+    "UPDATE users SET needs_setup = true WHERE id = 'ann'",
+    "SELECT user_id FROM agent_instance_grants WHERE instance_id = 'two'",
+    "UPDATE agent_instances SET name = 'renamed' WHERE id = 'two'",
+    "UPDATE storage_spaces SET name = 'renamed' WHERE id = 'home-two'",
+]
+
+
+@pytest.mark.parametrize("started", range(1, len(RELEASE_SEAT) + 1))
+def test_a_seat_release_in_flight_and_the_upgrade_both_finish(template, ready, started):
+    """Wherever the command stands when the upgrade starts, it ends first and neither deadlocks."""
     if template.backend != "postgres":
         pytest.skip("SQLite has one writer")
     asyncio.run(ready.engine.dispose())
     database = template.copy(ready)
 
-    async def command_during_the_upgrade():
-        async with database.engine.connect() as held, database.engine.connect() as watch:
-            await held.execute(sa.text("SELECT id FROM storage_spaces WHERE id = 'home-two' FOR UPDATE"))
+    async def release_during_the_upgrade(lines):
+        async with database.engine.connect() as command_:
+            await command_.execute(sa.text("SET LOCAL lock_timeout = '10s'"))
+            for statement in RELEASE_SEAT[:started]:
+                await command_.execute(sa.text(statement))
             upgrade = asyncio.create_task(asyncio.to_thread(database.upgrade))
             for _ in range(600):
-                waiting = await watch.scalar(sa.text("SELECT count(*) FROM pg_locks WHERE NOT granted AND database = (SELECT oid FROM pg_database WHERE datname = current_database())"))
-                await watch.rollback()
-                if waiting or upgrade.done():
+                if any("waiting" in line for line in lines) or upgrade.done():
                     break
-                await asyncio.sleep(0.1)
-            assert waiting and not upgrade.done()
-            await held.execute(sa.text("SET LOCAL lock_timeout = '10s'"))
-            await held.execute(sa.text("SELECT id FROM agent_instances WHERE id = 'two' FOR UPDATE"))
-            await held.execute(sa.text("UPDATE agent_instances SET name = 'renamed' WHERE id = 'two'"))
-            await held.commit()
+                await asyncio.sleep(0.05)
+            assert not upgrade.done()
+            for statement in RELEASE_SEAT[started:]:
+                await command_.execute(sa.text(statement))
+            await command_.commit()
             await upgrade
 
-    asyncio.run(command_during_the_upgrade())
+    with operator_lines() as lines:
+        asyncio.run(release_during_the_upgrade(lines))
     migrated_once(database)
     assert database.rows("agent_instances", key="id")["two"]["name"] == "renamed"
+
+
+@pytest.mark.parametrize(
+    "command_",
+    [
+        "INSERT INTO disabled_identities (issuer, subject, disabled_at) VALUES ('urn:hartmesh:local-account', 'ben', CURRENT_TIMESTAMP)",
+        "UPDATE users SET released_at = CURRENT_TIMESTAMP WHERE id = 'ben'",
+        "UPDATE storage_spaces SET generation = generation + 1 WHERE id = 'home-two'",
+        "INSERT INTO agent_instance_grants (instance_id, user_id) VALUES ('two', 'kim')",
+    ],
+)
+def test_nothing_the_upgrade_decides_on_changes_before_it_commits(template, ready, command_):
+    """An account turned off after the people were read would leave its synths with an owner who is off."""
+    asyncio.run(ready.engine.dispose())
+    database = template.copy(ready)
+    refused = []
+
+    async def attempt():
+        other = create_async_engine(database.url, poolclass=NullPool, **({"connect_args": {"timeout": 0.1}} if database.backend == "sqlite" else {}))
+        async with other.connect() as connection:
+            if database.backend == "postgres":
+                await connection.execute(sa.text("SET LOCAL lock_timeout = '200ms'"))
+            try:
+                await connection.execute(sa.text(command_))
+                await connection.commit()
+            except sa.exc.DBAPIError as error:
+                refused.append(str(error.orig))
+
+    def try_meanwhile(_number, statement):
+        if statement.startswith("UPDATE human_input_requests"):
+            thread = threading.Thread(target=lambda: asyncio.run(attempt()))
+            thread.start()
+            thread.join()
+
+    with statements(try_meanwhile):
+        database.upgrade()
+    assert len(refused) == 1 and re.search("lock timeout|database is locked", refused[0]), refused
+    migrated_once(database)
 
 
 def apply(database, direction):
@@ -1272,24 +1372,112 @@ def test_entering_the_revision_again_changes_nothing(template, ready):
 
 
 @pytest.mark.parametrize(
-    "drift",
+    ("drift", "said"),
     [
-        "ALTER TABLE agent_instances ADD COLUMN note TEXT",
-        "ALTER TABLE agent_instances ADD COLUMN sharing VARCHAR(16)",
-        "ALTER TABLE agent_conversations ADD COLUMN kind VARCHAR(16)",
-        "DROP TABLE agent_protected_contexts",
-        "CREATE TABLE synth_library_entries (instance_id VARCHAR(32))",
+        ("ALTER TABLE agent_instances ADD COLUMN note TEXT", "agent_instances: unexpected column note TEXT"),
+        ("ALTER TABLE agent_instances ADD COLUMN sharing VARCHAR(16)", "agent_instances: unexpected column sharing VARCHAR(16)"),
+        ("ALTER TABLE agent_conversations ADD COLUMN kind VARCHAR(16)", "agent_conversations: unexpected column kind VARCHAR(16)"),
+        ("ALTER TABLE agent_instance_grants ADD COLUMN seen_at VARCHAR(16)", "agent_instance_grants: unexpected column seen_at VARCHAR(16)"),
+        ("ALTER TABLE agent_lifecycle_operations ADD COLUMN note TEXT", "agent_lifecycle_operations: unexpected column note TEXT"),
+        ("DROP TABLE agent_protected_contexts", "agent_protected_contexts: missing table"),
+        ("CREATE TABLE synth_library_entries (instance_id VARCHAR(32))", "synth_library_entries: missing column"),
     ],
 )
-def test_an_unexpected_schema_is_refused_before_anything_changes(template, ready, drift):
-    """Rebuilding a table copies only the columns the revision knows: it must not lose another one."""
+def test_an_unexpected_schema_is_refused_before_anything_changes(template, ready, drift, said):
+    """Rebuilding a table copies only what the revision knows; the refusal names what it found."""
     asyncio.run(ready.engine.dispose())
     database = template.copy(ready)
     database.write(drift)
+    refused_whole(database, said)
+
+
+def refused_whole(database, *said):
     before, shape = database.contents(), schema(database)
-    with pytest.raises(RuntimeError, match="Incompatible agent schema"):
+    with pytest.raises(RuntimeError, match="Incompatible agent schema") as refusal:
         database.upgrade()
+    for text in said:
+        assert text in str(refusal.value)
     assert (database.version(), database.contents(), schema(database)) == ([(PREVIOUS,)], before, shape)
+
+
+def redefine(database, table, old, new):
+    """SQLite: the same rows under a definition that differs in one place."""
+
+    def work(connection):
+        definitions = [row[0] for row in connection.execute(sa.text("SELECT sql FROM sqlite_master WHERE tbl_name = :table AND sql IS NOT NULL ORDER BY type = 'index'"), {"table": table})]
+        assert old in definitions[0], definitions[0]
+        connection.exec_driver_sql(f"ALTER TABLE {table} RENAME TO replaced")
+        connection.exec_driver_sql(definitions[0].replace(old, new))
+        connection.exec_driver_sql(f"INSERT INTO {table} SELECT * FROM replaced")
+        connection.exec_driver_sql("DROP TABLE replaced")
+        for definition in definitions[1:]:
+            connection.exec_driver_sql(definition)
+
+    database.run(work)
+
+
+DRIFTS = {
+    "check": (
+        ("agent_instances", "ck_agent_instances_home", "ck_agent_instances_house"),
+        ["ALTER TABLE agent_instances RENAME CONSTRAINT ck_agent_instances_home TO ck_agent_instances_house"],
+        ["missing check ck_agent_instances_home", "unexpected check ck_agent_instances_house"],
+    ),
+    "unique": (
+        ("agent_conversations", "UNIQUE (requester_id, creation_id)", "UNIQUE (creation_id, requester_id)"),
+        [
+            "ALTER TABLE agent_conversations DROP CONSTRAINT uq_agent_conversations_creation",
+            "ALTER TABLE agent_conversations ADD CONSTRAINT uq_agent_conversations_creation UNIQUE (creation_id, requester_id)",
+        ],
+        ["missing unique constraint uq_agent_conversations_creation (requester_id, creation_id)", "unexpected unique constraint uq_agent_conversations_creation (creation_id, requester_id)"],
+    ),
+    "foreign": (
+        ("agent_lifecycle_operations", "FOREIGN KEY(instance_id) REFERENCES agent_instances (id)", "FOREIGN KEY(instance_id) REFERENCES agent_instances (id) ON DELETE CASCADE"),
+        [
+            "ALTER TABLE agent_lifecycle_operations DROP CONSTRAINT agent_lifecycle_operations_instance_id_fkey",
+            "ALTER TABLE agent_lifecycle_operations ADD FOREIGN KEY (instance_id) REFERENCES agent_instances (id) ON DELETE CASCADE",
+        ],
+        ["missing foreign key (instance_id) -> agent_instances (id) ON DELETE NO ACTION", "unexpected foreign key (instance_id) -> agent_instances (id) ON DELETE CASCADE"],
+    ),
+    "primary": (
+        ("agent_instance_grants", "PRIMARY KEY (instance_id, user_id)", "PRIMARY KEY (user_id, instance_id)"),
+        ["ALTER TABLE agent_instance_grants DROP CONSTRAINT agent_instance_grants_pkey", "ALTER TABLE agent_instance_grants ADD PRIMARY KEY (user_id, instance_id)"],
+        ["missing primary key instance_id, user_id", "unexpected primary key user_id, instance_id"],
+    ),
+    "column": (
+        ("agent_instances", "name VARCHAR(128) NOT NULL", "name VARCHAR(128)"),
+        ["ALTER TABLE agent_instances ALTER COLUMN name DROP NOT NULL"],
+        ["missing column name VARCHAR(128) NOT NULL", "unexpected column name VARCHAR(128)"],
+    ),
+}
+
+
+@pytest.mark.parametrize("what", DRIFTS)
+def test_each_part_of_an_unexpected_table_is_refused_by_name(template, ready, what):
+    """A check, unique constraint, foreign key, primary key or column that is not the one the release left."""
+    asyncio.run(ready.engine.dispose())
+    database = template.copy(ready)
+    definition, statements_, said = DRIFTS[what]
+    if database.backend == "sqlite":
+        redefine(database, *definition)
+    else:
+        for statement in statements_:
+            database.write(statement)
+    refused_whole(database, *said)
+
+
+@pytest.mark.parametrize("rows", [0, 1])
+def test_a_new_table_that_exists_already_is_taken_over_only_empty(template, ready, rows):
+    """Its rows would be somebody's: the revision starts them empty."""
+    module = import_module(f"deerflow.persistence.migrations.versions.{REVISION}")
+    asyncio.run(ready.engine.dispose())
+    database = template.copy(ready)
+    database.run(lambda connection: module._library().create(connection))
+    if rows:
+        database.write("INSERT INTO synth_library_entries (instance_id, path, saved_by, saved_at, source_kind) VALUES ('one', 'a', 'ann', CURRENT_TIMESTAMP, 'upload')")
+        refused_whole(database, "synth_library_entries: unexpected rows")
+    else:
+        database.upgrade()
+        migrated_once(database)
 
 
 def test_a_rebuild_keeps_or_refuses_what_is_attached_to_a_table(template, ready):
@@ -1378,6 +1566,73 @@ def test_several_pending_changes_of_one_agent_do_not_stop_the_upgrade(template, 
     database.upgrade()
     assert {row["operation_id"]: row["phase"] for row in database.rows("agent_lifecycle_operations", instance_id="three")} == {"operation": "pending", "second": "abandoned"}
     assert database.rows("agent_instances", key="id")["three"]["status"] == "suspended"
+
+
+@pytest.mark.parametrize(("first", "last"), [("active", "suspended"), ("suspended", "active")])
+def test_several_settled_changes_apply_in_the_order_they_were_begun(template, ready, first, last):
+    """Not in the order of their rows or ids: the last one begun decides."""
+    asyncio.run(ready.engine.dispose())
+    database = template.copy(ready)
+    seed = Seed(database)
+    seed.operation("one", {"action": "adopt"}, key="a-later", number=2, prior=last)
+    seed.operation("one", {"action": "supervise"}, key="z-earlier", number=1, prior=first)
+    seed.flush()
+    database.upgrade()
+    assert {row["phase"] for row in database.rows("agent_lifecycle_operations", instance_id="one")} == {"abandoned"}
+    assert database.rows("agent_instances", key="id")["one"]["status"] == last
+
+
+def test_an_installation_without_accounts_keeps_its_owner_its_private_agents_and_its_conversations(template):
+    """With authentication off there is one person and no account: nobody is released or turned off."""
+    database = template.copy()
+    seed = Seed(database)
+    seed.add("agent_definition_revisions", revision="brief", owner_id="default", config={}, soul="")
+    seed.synth("mine", custody="personal", owner="default", people=("default",))
+    seed.synth("ours", owner="default", people=("default",))
+    seed.synth("held", owner="default", people=("default",), status="suspended")
+    seed.operation("held", {"action": "suspend"}, actor="default")
+    seed.conversation("thread", "mine", "default")
+    seed.flush()
+    database.upgrade()
+    assert {row["id"]: (row["sharing"], row["owner_id"], row["ownerless_reason"]) for row in database.rows("agent_instances")} == {
+        "mine": ("private", "default", None),
+        "ours": ("shared", "default", None),
+        "held": ("shared", "default", None),
+    }
+    assert [row["phase"] for row in database.rows("agent_lifecycle_operations")] == ["pending"]
+    assert [(row["thread_id"], row["user_id"]) for row in database.rows("agent_conversation_participants")] == [("thread", "default")]
+
+
+# --- a fresh installation ------------------------------------------------------------------------
+
+
+def test_a_fresh_installation_has_the_migrated_shape(template):
+    """What the models create at once is what the revisions arrive at, constraint by constraint."""
+    import deerflow.persistence.models  # noqa: F401 -- register every model
+    from deerflow.persistence.base import Base
+
+    migrated = template.copy()
+    migrated.upgrade("head")
+    fresh = template.blank()
+    fresh.run(Base.metadata.create_all)
+
+    def shape(connection):
+        inspector = sa.inspect(connection)
+        existing = set(inspector.get_table_names())
+        return {
+            name: {
+                "columns": sorted((c["name"], str(c["type"]), c["nullable"], c["default"]) for c in inspector.get_columns(name)),
+                "checks": sorted((c["name"], " ".join(c["sqltext"].split())) for c in inspector.get_check_constraints(name)),
+                "uniques": sorted((u["name"], u["column_names"]) for u in inspector.get_unique_constraints(name)),
+                "indexes": sorted((i["name"], i["column_names"], bool(i["unique"])) for i in inspector.get_indexes(name)),
+                "foreign": sorted((f["name"] or "", f["constrained_columns"], f["referred_table"], sorted(f["options"].items())) for f in inspector.get_foreign_keys(name)),
+                "primary": inspector.get_pk_constraint(name)["constrained_columns"],
+            }
+            for name in (*COLUMNS, "agent_protected_contexts")
+            if name in existing
+        }
+
+    assert fresh.run(shape) == migrated.run(shape)
 
 
 # --- the operator's line, exactly ----------------------------------------------------------------
