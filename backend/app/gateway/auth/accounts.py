@@ -1437,7 +1437,7 @@ class AccountsCommand:
 
     async def release_seat(self, identity, account):
         """Retain account rows; host cleanup empties the marked Space in a later pass."""
-        from sqlalchemy import select
+        from sqlalchemy import or_, select
 
         from app.gateway.storage_spaces import serialize_role_assignment
         from deerflow.features.resources import StorageFeatureLinkRow
@@ -1460,7 +1460,10 @@ class AccountsCommand:
                 await SpaceFiles._serialize_allocation(session)
             await self._users.serialize_seats(session)
             await serialize_role_assignment(session)
-            assistants = (await session.scalars(select(AgentInstanceRow).where(AgentInstanceRow.custody == "personal", AgentInstanceRow.owner_id == account_id).order_by(AgentInstanceRow.id))).all()
+            # A private synth leaves with its owner, and nobody else finishes creating one.
+            # A shared synth stays with the people it is shared with.
+            leaving = or_(AgentInstanceRow.sharing == "private", AgentInstanceRow.status == "provisioning")
+            assistants = (await session.scalars(select(AgentInstanceRow).where(leaving, AgentInstanceRow.owner_id == account_id).order_by(AgentInstanceRow.id))).all()
             homes = {row.id: row.home_id for row in assistants}
             company = await session.get(StorageFeatureLinkRow, ("hm.company-space", "company"))
             user = await session.get(StorageFeatureLinkRow, ("hm.user-space", "human:" + account_id))
@@ -1470,8 +1473,8 @@ class AccountsCommand:
                 parents[identifier] = (await session.execute(select(SpaceRow).where(SpaceRow.id == identifier).with_for_update())).scalar_one_or_none()
             for index, captured in enumerate(assistants):
                 row = await session.get(AgentInstanceRow, captured.id, with_for_update=True, populate_existing=True)
-                if row is None or row.custody != "personal" or row.owner_id != account_id or row.home_id != homes[row.id]:
-                    raise SpaceConflict("AI assistant ownership changed during seat release")
+                if row is None or (row.sharing != "private" and row.status != "provisioning") or row.owner_id != account_id or row.home_id != homes[row.id]:
+                    raise SpaceConflict("Synth ownership changed during seat release")
                 assistants[index] = row
             await self._users._hold_identity(session, *identity)
             current = await session.get(UserRow, account_id, with_for_update=True)
@@ -1504,7 +1507,7 @@ class AccountsCommand:
             for assistant in assistants:
                 if assistant.home_id is None:
                     if assistant.status != "provisioning":
-                        raise SpaceConflict("Only unfinished AI assistant creation may have no Space")
+                        raise SpaceConflict("Only an unfinished creation may have no Space")
                     grants = (await session.scalars(select(AgentInstanceGrantRow).where(AgentInstanceGrantRow.instance_id == assistant.id))).all()
                     for grant in grants:
                         await session.delete(grant)
@@ -1514,12 +1517,12 @@ class AccountsCommand:
                 home = parents.get(assistant.home_id) if assistant.home_id is not None else None
                 if assistant.home_id is not None and (
                     home is None
-                    or (home.mode, home.custody_kind, home.custodian_kind, home.custodian_id, home.feature_namespace, home.feature_controller, home.feature_metadata_version) != ("native", "personal", "human", account_id, None, None, None)
+                    or (home.mode, home.custody_kind, home.custodian_kind, home.custodian_id, home.feature_namespace, home.feature_controller, home.feature_metadata_version) != ("native", "company", None, None, None, None, None)
                 ):
-                    raise SpaceConflict("Release requires the exact owned AI assistant Space")
+                    raise SpaceConflict("Release requires the exact Home of the synth")
                 if assistant.status != "deleted":
                     if assistant.generation >= 2**31 - 1:
-                        raise SpaceConflict("AI assistant generation cannot advance")
+                        raise SpaceConflict("Synth generation cannot advance")
                     assistant.status = "deleted"
                     assistant.generation += 1
                     assistant.updated_at = datetime.now(UTC)

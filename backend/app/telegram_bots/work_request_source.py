@@ -544,9 +544,9 @@ class _RequestProjection:
             raise ProductSourceRetired()
         if work.revision != self.source.work["revision"]:
             raise DeliveryRetry(timedelta(seconds=5))
-        if (self.basis["version"] in {5, 6} or self.source.request["purpose"] != "information") and not agent_access.manages(permissions, agent_access.MANAGE_WORK):
+        if (self.basis["version"] in {5, 6} or self.source.request["purpose"] != "information") and not agent_access.manages(permissions):
             raise ProductSourceRetired()
-        protected = target.custody == "company" and policy == "protected"
+        protected = policy == "protected"
         if (
             protected != self.source.protected
             or protected != self.basis["concealed"]

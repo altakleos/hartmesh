@@ -44,8 +44,8 @@ async def proposal_row(session, instance_id, proposal_id):
 
 
 def review_authority(view):
-    if view.custody != "company" or not agent_access.manages(view.permissions, agent_access.MANAGE_WORK) or view.status == "deleted":
-        raise AgentDenied("Configuration review requires current Inspect and Manage")
+    if not agent_access.manages(view.access) or view.status == "deleted":
+        raise AgentDenied("Configuration review is the owner's")
 
 
 async def verify_association(session, intent, view):
@@ -99,7 +99,6 @@ class ConfigurationProposals:
             or not callable(execution.proposal_account)
             or not execution.execution_allowed
             or execution.work is not None
-            or execution.instance.custody != "company"
         ):
             raise AgentDenied("Only an interactive employee turn can submit a proposal")
         if type(proposed_value) is not bool or any(type(key) is not str or not 1 <= len(key) <= maximum for key, maximum in ((run_id, 128), (issuer_id, 256), (call_id, 256))):
@@ -158,7 +157,7 @@ class ConfigurationProposals:
         async with self.agents._sf() as session, session.begin():
             if writing:
                 await self.agents._reserve_writer(session)
-            _row, _held, view = await self.lifecycle._parent(session, actor, instance_id)
+            _row, view = await self.lifecycle._parent(session, actor, instance_id)
             review_authority(view)
             if self.admission is not None:
                 await self.admission(session)
@@ -170,7 +169,7 @@ class ConfigurationProposals:
         if base.owner_id != actor.subject_id:
             return "different-definition-owner"
         home = await session.get(SpaceRow, view.home_id)
-        if home is None or home.status not in {"active", "archived"} or not await self.lifecycle._stored_file_grant(session, view.home_id, actor) & Permission.ADMIN:
+        if home is None or home.status not in {"active", "archived"}:
             return "home-admin-required"
         try:
             await load_source(actor, base.config["name"].lower())
@@ -282,7 +281,7 @@ class ConfigurationProposals:
             candidate = candidate_for(base, row.proposed_value)
             # Private unpredictable operation identity until withdrawal commits.
             operation_id = row.operation_id or uuid4().hex
-        await self.agents.files.registry.get(actor=actor, space_id=view.home_id, permission=Permission.ADMIN)
+        await self.agents.files.registry.get(actor=agent_access.area(view, actor), space_id=view.home_id, permission=Permission.ADMIN)
         if self.agents.execution_probe is not None:
             state = await self.agents.execution_probe(instance_id)
             if state.execution == "unavailable":

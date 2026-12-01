@@ -28,7 +28,6 @@ from deerflow.agent_instances import agent_access
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied, Refusal
 from deerflow.agent_instances.human_input import HumanInput
 from deerflow.agent_instances.human_input_contract import RequestCommand, Respond
-from deerflow.agent_instances.work import INSPECT
 from deerflow.agent_instances.work_contract import DelegateWork, WorkCommand
 from deerflow.agent_instances.work_execution_contract import ActivateWork
 from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow
@@ -119,9 +118,9 @@ class WorkActionMethods(ContinuationActionMethods, ManagementActionMethods, Stop
             raise AgentDenied("The receipt service is unavailable")
         await require(link.owner_user_id, "agents:read")
         view = await self.authority.instance_view(link)
-        if not agent_access.meets(view.permissions, agent_access.TAKE_PART):
+        if not agent_access.meets(view.access):
             raise AgentDenied("Receipt recovery requires current Use and Inspect")
-        key = {"suspended": "agent.paused", "archived": "agent.retired"}.get(view.status)
+        key = {"suspended": "agent.paused"}.get(view.status)
         if key is None:
             await self._work_link(link)
             return
@@ -164,7 +163,7 @@ class WorkActionMethods(ContinuationActionMethods, ManagementActionMethods, Stop
 
             return await WorkExecution(self.work).activation_receipt(actor=actor, instance_id=act.instance_id, work_id=act.work_id, request=body)
         async with self.session_factory() as session:
-            parent, _ = await self.work._parent(session, actor, act.instance_id, INSPECT)
+            parent, _ = await self.work._parent(session, actor, act.instance_id)
             if act.kind in {"respond", "route"}:
                 return await HumanInput(self.work)._receipt(session, actor, parent.id, body, request_id=act.request_id, work_id=act.work_id)
             return await self.work._receipt(session, actor, parent, body, act.work_id)

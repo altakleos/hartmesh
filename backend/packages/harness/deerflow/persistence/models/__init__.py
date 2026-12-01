@@ -16,7 +16,16 @@ there is no matching entity directory.
 
 from deerflow.features.resources import StorageFeatureLinkRow
 from deerflow.persistence.agent_instances.human_input import HumanInputEventRow, HumanInputReadRow, HumanInputRequestRow, HumanInputResponseRow
-from deerflow.persistence.agent_instances.model import AgentConversationRow, AgentDefinitionRevisionRow, AgentInstanceGrantRow, AgentInstanceRow, AgentLifecycleRow, AgentMemoryRow, AgentProtectedContextRow
+from deerflow.persistence.agent_instances.model import (
+    AgentConversationParticipantRow,
+    AgentConversationRow,
+    AgentDefinitionRevisionRow,
+    AgentInstanceGrantRow,
+    AgentInstanceRow,
+    AgentLifecycleRow,
+    AgentMemoryRow,
+    SynthLibraryEntryRow,
+)
 from deerflow.persistence.agent_instances.proposals import AgentProposalRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow, AgentWorkRow
 from deerflow.persistence.agents.model import AgentRow
@@ -94,7 +103,8 @@ __all__ = [
     "AgentLifecycleRow",
     "AgentProposalRow",
     "AgentMemoryRow",
-    "AgentProtectedContextRow",
+    "AgentConversationParticipantRow",
+    "SynthLibraryEntryRow",
     "ExtensionExecutionLeaseRow",
     "AgentRow",
     "ChannelConnectionRow",

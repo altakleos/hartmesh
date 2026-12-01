@@ -14,7 +14,7 @@ from deerflow.agent_instances import agent_access
 
 async def read_followup(plans, link, read):
     act = read.act
-    if plans is None or act.kind != "respond" or act.state != "done" or act.body.get("disposition") != "wrong_recipient" or not agent_access.manages(read.permissions, agent_access.MANAGE_WORK):
+    if plans is None or act.kind != "respond" or act.state != "done" or act.body.get("disposition") != "wrong_recipient" or not agent_access.manages(read.permissions):
         return None
     value = await plans.reader.read_routing(link, act.request_id)
     if not same_displayed_basis(value.source, read.source):
@@ -41,8 +41,7 @@ def frozen_followup(value, data):
             act["kind"] != "respond"
             or act["state"] != "done"
             or act["body"].get("disposition") != "wrong_recipient"
-            or type(data["permissions"]) is not int
-            or not agent_access.manages(data["permissions"], agent_access.MANAGE_WORK)
+            or not agent_access.manages(data["permissions"])
             or type(source.protected) is not bool
             or source.request["work_id"] != source.work["id"]
             or source.request["instance_id"] != source.work["instance_id"]
@@ -61,8 +60,7 @@ def frozen_followup(value, data):
             or type(person["user_id"]) is not str
             or not person["user_id"]
             or type(person["name"]) is not str
-            or type(person["permissions"]) is not int
-            or not 1 <= person["permissions"] <= 7
+            or not agent_access.meets(person["permissions"])
             for person in people
         ):
             raise ValueError()

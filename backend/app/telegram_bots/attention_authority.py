@@ -36,9 +36,9 @@ async def prepare_attention(host, captured, *, require_inspect=True):
     owner = _PreparedLiveOwner(captured.owner_user_id, "", routes.sign_on_only, routes.users, engine.sync_engine)
     bot, instance, grant, policy, connection = TelegramBotLinkRow, AgentInstanceRow, agent_access.people(), TelegramInstancePolicyRow, ChannelConnectionRow
     query = (
-        select(bot, instance, grant.permissions, policy.policy, connection, UserRow, DisabledIdentityRow, RoleLimitRow)
+        select(bot, instance, grant.c.access, policy.policy, connection, UserRow, DisabledIdentityRow, RoleLimitRow)
         .join(instance, instance.id == bot.agent_ref)
-        .join(grant, and_(grant.instance_id == instance.id, grant.user_id == bot.owner_user_id))
+        .join(grant, and_(grant.c.instance_id == instance.id, grant.c.user_id == bot.owner_user_id))
         .outerjoin(policy, policy.instance_id == instance.id)
         .join(connection, connection.id == bot.connection_id)
         .join(UserRow, UserRow.id == bot.owner_user_id)
@@ -68,14 +68,13 @@ async def prepare_attention(host, captured, *, require_inspect=True):
                 raise AgentDenied("Attention is unavailable")
             current, target, permissions, value, bound, user = rows[0][:6]
             owner.check_snapshot(user, [row[6] for row in rows])
-            value = "allowed" if target.custody == "personal" or value is None else value
+            value = "allowed" if value is None else value
             if (
                 any(getattr(current, key) != getattr(captured, key) for key in _SCOPE)
                 or current.state != "connected"
                 or current.health != "ok"
                 or target.status != "active"
-                or target.custody not in {"personal", "company"}
-                or not agent_access.meets(permissions, agent_access.TAKE_PART if require_inspect else agent_access.USE)
+                or not agent_access.meets(permissions)
                 or value not in POLICIES
                 or value == "off"
                 or pending_discard(current) is not None

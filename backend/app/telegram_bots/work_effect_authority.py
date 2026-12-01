@@ -61,12 +61,12 @@ class _EffectProjection:
         act, request, work, bot = TelegramActRow, HumanInputRequestRow, AgentWorkRow, TelegramBotLinkRow
         user, grant, disabled = aliased(UserRow), agent_access.people(), aliased(DisabledIdentityRow)
         result = (
-            query.add_columns(act, request, work, user, grant.permissions, disabled)
+            query.add_columns(act, request, work, user, grant.c.access, disabled)
             .join(act, act.id == self.act.id)
             .join(request, and_(request.id == self.act.request_id, request.instance_id == bot.agent_ref, request.work_id == self.act.work_id))
             .join(work, and_(work.id == self.act.work_id, work.instance_id == bot.agent_ref))
             .outerjoin(user, user.id == self.recipient_id)
-            .outerjoin(grant, and_(grant.instance_id == bot.agent_ref, grant.user_id == user.id))
+            .outerjoin(grant, and_(grant.c.instance_id == bot.agent_ref, grant.c.user_id == user.id))
             .outerjoin(disabled, or_(disabled.subject == user.id, disabled.subject == user.oauth_id))
         )
 
@@ -103,13 +103,12 @@ class _EffectProjection:
             raise AgentDenied("The action admission is no longer current")
         if transfer_receipt(saved.continuation) is not None:
             raise AgentDenied("The action presentation has been retired")
-        if saved.kind != "respond" and not agent_access.manages(permissions, agent_access.MANAGE_WORK):
+        if saved.kind != "respond" and not agent_access.manages(permissions):
             raise AgentDenied("Management access is unavailable")
         if saved.kind in {"decide", "accept"} and bot.acts_paused_since is not None:
             raise AgentDenied("Actions are temporarily paused", reason="actions-paused")
         if saved.kind == "route":
-            required = agent_access.TAKE_PART if request.purpose == "information" else agent_access.MANAGE_WORK
-            if type(self.recipient_id) is not str or not self.recipient_id or recipient is None or not agent_access.permits(recipient_grant, required):
+            if type(self.recipient_id) is not str or not self.recipient_id or recipient is None or not agent_access.may_answer(recipient_grant, request.purpose):
                 raise AgentDenied("Recipient is not eligible", reason="recipient-ineligible")
             try:
                 self.recipient.check_snapshot(recipient, [row[13] for row in rows])

@@ -307,6 +307,7 @@ async def resume_context(acts, root, *, attempt_current, explicit=False, retry_e
         conversation = await acts.authority.app.state.agent_conversations.create(
             actor=PrincipalRef("human", root.owner_user_id),
             instance_id=root.instance_id,
+            kind="telegram",
             creation_id=marker["child_id"],
             metadata={"channel_source": {"type": "im_channel", "provider": "telegram", "connection_id": link.connection_id}, "work_id": root.work_id},
         )

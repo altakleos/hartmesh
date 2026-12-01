@@ -46,16 +46,16 @@ class RoutingCandidates:
         # candidate/account-disable cross product. Password hashes never enter it.
         user, grant, disabled = aliased(UserRow), agent_access.people(), aliased(DisabledIdentityRow)
         fields = {column.name: getattr(user, column.name) for column in UserRow.__table__.columns if column.name != "password_hash"}
-        fields.update(permissions=grant.permissions, disabled_issuer=disabled.issuer, disabled_subject=disabled.subject, disabled_at=disabled.disabled_at)
+        fields.update(permissions=grant.c.access, disabled_issuer=disabled.issuer, disabled_subject=disabled.subject, disabled_at=disabled.disabled_at)
         args = [value for pair in fields.items() for value in pair]
         sqlite = self.sessions.kw["bind"].dialect.name == "sqlite"
         aggregate = func.json_group_array(func.json_object(*args)) if sqlite else func.json_agg(func.json_build_object(*args))
         people = (
             select(aggregate)
             .select_from(grant)
-            .join(user, user.id == grant.user_id)
+            .join(user, user.id == grant.c.user_id)
             .outerjoin(disabled, or_(disabled.subject == user.id, disabled.subject == user.oauth_id))
-            .where(grant.instance_id == TelegramBotLinkRow.agent_ref)
+            .where(grant.c.instance_id == TelegramBotLinkRow.agent_ref)
             .correlate(TelegramBotLinkRow)
             .scalar_subquery()
         )
@@ -66,7 +66,7 @@ class RoutingCandidates:
 
         self.response.check(rows)
         self._mode_current()
-        required = agent_access.TAKE_PART if self.source.request["purpose"] == "information" else agent_access.MANAGE_WORK
+        purpose = self.source.request["purpose"]
         latest_wrong = max((row for row in self.source.responses if row["disposition"] == "wrong_recipient"), key=lambda row: (row["created_at"], row["id"]), default=None)
         excluded = latest_wrong["actor_id"] if latest_wrong else None
         users, facts = {}, {}
@@ -79,7 +79,7 @@ class RoutingCandidates:
         repository = bind_user_repo(self.sessions)
         recipients, eligible = [], set()
         for user in users.values():
-            if not agent_access.permits(user.permissions, required):
+            if not agent_access.may_answer(user.permissions, purpose):
                 continue
             user.password_hash = None
             for key in ("last_sign_in_at", "released_at"):

@@ -100,7 +100,7 @@ class WorkPageProjection:
             routing=[request for request in requests if request["needs_routing"] and request["can_manage"]],
         )
         details = tuple(sources[record["id"]] for record in frame["work"])
-        source = WorkPageRead(frame, details, instance.name, instance.custody != "personal" and policy == "protected", self.snapshot, "")
+        source = WorkPageRead(frame, details, instance.name, policy == "protected", self.snapshot, "")
         self.source = WorkPageRead(**{**asdict(source), "details": details, "signature": digest(asdict(source))})
         if self.expected is not None and not same_body(asdict(self.source), asdict(self.expected)):
             raise AuthorityUnavailable()

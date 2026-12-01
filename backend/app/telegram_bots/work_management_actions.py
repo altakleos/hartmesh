@@ -437,7 +437,7 @@ class ManagementProjection:
         saved, work, attempt, control, event = rows[0][self.column : self.column + 5]
         if self.edit is not None:
             self.edit.check(rows)
-        if not agent_access.manages(rows[0][2], agent_access.MANAGE_WORK) or not {"agents:write", *(("runs:cancel",) if self.source["scope"] is not None else ())}.issubset(held):
+        if not agent_access.manages(rows[0][2]) or not {"agents:write", *(("runs:cancel",) if self.source["scope"] is not None else ())}.issubset(held):
             raise CeilingRefused()
         if (
             not self.attempt_current()

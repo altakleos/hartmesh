@@ -296,9 +296,9 @@ class _RecoveryProjection:
     def check(self, rows):
         bot, target, permissions, policy = rows[0][:4]
         work, request, unresolved = rows[0][8:11]
-        if self.require_manage and self.source.request["purpose"] != "information" and not agent_access.manages(permissions, agent_access.MANAGE_WORK):
+        if self.require_manage and self.source.request["purpose"] != "information" and not agent_access.manages(permissions):
             raise AgentDenied("The request is unavailable")
-        if work.revision != self.source.seen["work_revision"] or request.revision != self.source.seen["revision"] or unresolved or (target.custody == "company" and policy == "protected") != self.source.protected:
+        if work.revision != self.source.seen["work_revision"] or request.revision != self.source.seen["revision"] or unresolved or (policy == "protected") != self.source.protected:
             raise DeliveryRetry(timedelta(seconds=5))
         if request.recipient_id != bot.owner_user_id or request.state != "pending":
             raise ProductSourceRetired()

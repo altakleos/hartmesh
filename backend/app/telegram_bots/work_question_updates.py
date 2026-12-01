@@ -153,7 +153,7 @@ class QuestionUpdateProjection:
             "key": "stale.not_waiting" if key == "request.rerouted" and event.request.get("recipient_id") is None else key,
             "values": values,
             "event_signature": signature,
-            "protected": instance.custody != "personal" and policy == "protected",
+            "protected": policy == "protected",
             "request_id": request.id,
             "work_id": work.id,
             "event_revision": event.revision,

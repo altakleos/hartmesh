@@ -18,9 +18,9 @@ def _member_base(link):
     # those one-to-many joins per member would multiply a ten-item digest.
     bot, instance, grant, policy = TelegramBotLinkRow, AgentInstanceRow, agent_access.people(), TelegramInstancePolicyRow
     return (
-        select(bot, instance, grant.permissions, policy.policy, *[literal(None) for _ in range(4)])
+        select(bot, instance, grant.c.access, policy.policy, *[literal(None) for _ in range(4)])
         .join(instance, instance.id == bot.agent_ref)
-        .join(grant, and_(grant.instance_id == instance.id, grant.user_id == bot.owner_user_id))
+        .join(grant, and_(grant.c.instance_id == instance.id, grant.c.user_id == bot.owner_user_id))
         .outerjoin(policy, policy.instance_id == instance.id)
         .where(bot.id == link.id)
     )

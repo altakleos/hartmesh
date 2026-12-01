@@ -1,16 +1,15 @@
-"""Read projections for agent screens; inventory summaries carry no grant."""
+"""Read projections for the screens of a synth."""
 
 from dataclasses import asdict
 from datetime import UTC
 
 from fastapi import HTTPException
 from fastapi.encoders import jsonable_encoder
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import func, select
 from sqlalchemy.orm import aliased
 
 from deerflow.agent_instances import agent_access
-from deerflow.agent_instances.contract import AgentPermission
-from deerflow.persistence.agent_instances.model import AgentConversationRow, AgentInstanceRow
+from deerflow.persistence.agent_instances.model import AgentConversationRow
 from deerflow.persistence.spaces.model import SpaceRow
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
 
@@ -44,8 +43,9 @@ async def conversations(app, service, instance, *, actor, limit, offset):
 
 
 async def _home(service, instance, actor):
-    if instance.home_id is None or not agent_access.meets(instance.permissions, AgentPermission.INSPECT):
+    if instance.home_id is None:
         return None
+    host = agent_access.area(instance, actor)
     from deerflow.persistence.spaces.lifecycle import SpaceAttachmentRow, SpaceMountRow
     from deerflow.spaces.attachments import AttachmentPending
     from deerflow.spaces.backings import BackingUnavailable
@@ -53,12 +53,12 @@ async def _home(service, instance, actor):
     from deerflow.spaces.service import SpaceOperationPending
 
     try:
-        await service.files.registry.get(actor=actor, space_id=instance.home_id)
+        await service.files.registry.get(actor=host, space_id=instance.home_id)
         async with service._sf() as session:
             phases = set((await session.execute(select(SpaceAttachmentRow.phase).join(SpaceMountRow, SpaceMountRow.attachment_id == SpaceAttachmentRow.id).where(SpaceMountRow.space_id == instance.home_id))).scalars())
         workspace = "running" if "active" in phases else "starting" if phases & {"pending", "fence_pending"} else "absent"
         try:
-            await service.files.quota(actor=actor, space_id=instance.home_id)
+            await service.files.quota(actor=host, space_id=instance.home_id)
             state = "available"
         except SpaceOperationPending:
             state = "busy"
@@ -71,22 +71,33 @@ async def _home(service, instance, actor):
     return {"state": state, "workspace": workspace}
 
 
+def view(instance):
+    """A synth as the routes return it to a person with access."""
+    document = jsonable_encoder(asdict(instance))
+    # Why it has no owner, and who had it, are for the person who gives it one.
+    for name in ("previous_owner_id", "ownerless_reason", "owner_seen_at"):
+        del document[name]
+    if instance.owner_id is None:
+        document |= dict.fromkeys(("owner_since", "owner_set_by", "owner_set_how"))
+    return document
+
+
 async def detail(app, service, instance, *, actor):
-    query = _conversations(instance.id)
-    readable = query.where(await app.state.agent_conversations.clause(actor.subject_id)).subquery()
+    readable = _conversations(instance.id).where(await app.state.agent_conversations.clause(actor.subject_id)).subquery()
     home = await _home(service, instance, actor)
     async with service._sf() as session:
-        last_active = (await session.execute(query.with_only_columns(func.max(ThreadMetaRow.updated_at)))).scalar_one()
-        count = (await session.execute(select(func.count()).select_from(readable))).scalar_one()
+        last_active, count = (await session.execute(select(func.max(readable.c.updated_at), func.count()).select_from(readable))).one()
+        threads = set(await session.scalars(select(readable.c.thread_id)))
         home_generation = None
-        if instance.status == "active" and (home is not None or agent_access.meets(instance.permissions, AgentPermission.USE)):
+        if instance.status == "active":
             home_generation = await session.scalar(select(SpaceRow.generation).where(SpaceRow.id == instance.home_id, SpaceRow.status == "active"))
     registry = service.residents
     run_ids = registry.in_flight(instance.id) if registry is not None else ()
     running = []
-    if registry is not None and agent_access.meets(instance.permissions, AgentPermission.INSPECT):
+    if registry is not None:
         snapshot = registry.run_manager.task_runs("agent_instance_id")
-        records = [(run_id, snapshot[run_id]) for run_id in run_ids if run_id in snapshot]
+        # Of a reply, only the people in its conversation see more than that the synth is working.
+        records = [(run_id, snapshot[run_id]) for run_id in run_ids if run_id in snapshot and (snapshot[run_id]["thread_id"] in threads or snapshot[run_id]["metadata"].get("agent_work_id") is not None)]
         work_ids = {row["metadata"]["agent_work_id"] for _, row in records if row["metadata"].get("agent_work_id") is not None}
         objectives = {}
         if work_ids:
@@ -104,48 +115,9 @@ async def detail(app, service, instance, *, actor):
 
         state = await execution_state(app, instance.id)
     return {
-        **jsonable_encoder(asdict(instance)),
+        **view(instance),
         "home_generation": home_generation,
         "activity": {"running_runs": len(run_ids), "running": running, "last_active_at": _date(last_active), "open_conversations": count},
         "home": home,
         "execution": {"execution": state.execution, "reason": state.reason},
     }
-
-
-async def list_instances(service, *, actor, custody, limit, offset, include_deleted, include_provisioning):
-    resolved = await service._human(actor)
-    if custody != "company" or resolved.can_provision_company is not True:
-        entries = await service.list(actor=actor, limit=limit, offset=offset, include_deleted=include_deleted, custody=custody, include_provisioning=include_provisioning)
-        return [jsonable_encoder(asdict(entry)) for entry in entries]
-
-    # Company inventory is the administrator's one additional read. A grant's
-    # presence still decides whether the normal identity may be returned.
-    person = agent_access.people()
-    async with service._sf() as session:
-        rows = (
-            await session.execute(
-                select(AgentInstanceRow, person.permissions)
-                .outerjoin(person, and_(person.instance_id == AgentInstanceRow.id, person.user_id == actor.subject_id))
-                .where(
-                    AgentInstanceRow.custody == "company",
-                    or_(AgentInstanceRow.status != "deleted", person.permissions.is_not(None)),
-                    True if include_deleted else AgentInstanceRow.status != "deleted",
-                    True if include_provisioning else AgentInstanceRow.status != "provisioning",
-                )
-                .order_by(AgentInstanceRow.created_at, AgentInstanceRow.id)
-                .limit(limit)
-                .offset(offset)
-            )
-        ).all()
-    from app.gateway.deps import get_user_repo
-
-    repository, names, result = get_user_repo(), {}, []
-    for row, permissions in rows:
-        if permissions is not None:
-            result.append(jsonable_encoder(asdict(service._view(row, permissions))))
-            continue
-        if row.supervisor_id not in names:
-            person = await repository.get_user_by_id(row.supervisor_id) if repository is not None else None
-            names[row.supervisor_id] = (getattr(person, "name", None) or getattr(person, "email", None)) if person is not None else None
-        result.append({"id": row.id, "name": row.name, "supervisor_name": names[row.supervisor_id], "status": row.status})
-    return result

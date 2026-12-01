@@ -285,7 +285,7 @@ class WorkManagementProjection:
         if self.detail is not None:
             self.detail.check_with_permissions(rows, held)
         root, act, event, delivery, settings = self.check_ownership(rows)
-        if not self.origin_only and (not agent_access.manages(rows[0][2], agent_access.MANAGE_WORK) or "agents:write" not in held):
+        if not self.origin_only and (not agent_access.manages(rows[0][2]) or "agents:write" not in held):
             raise ProductSourceRetired()
         source = management_source(
             self.link,

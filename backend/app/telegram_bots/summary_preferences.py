@@ -147,8 +147,7 @@ class StopProjection:
     def check_with_permissions(self, rows, held):
         n = self.snapshot
         if n.protected is not None:
-            instance, policy = rows[0][1], rows[0][3]
-            if (instance.custody == "company" and policy == "protected") != n.protected:
+            if (rows[0][3] == "protected") != n.protected:
                 raise ProductSourceRetired()
         anchor, root, _, show, settings, child, act = rows[0][self.column : self.column + 7]
         if _item(anchor) != n.anchor or _item(root) != n.root or settings.locale != n.locale or n.stopped and settings.summary_enabled:

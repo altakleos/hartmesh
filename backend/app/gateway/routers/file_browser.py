@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 
 from app.gateway.authz import get_auth_context, require_permission
 from app.gateway.deps import get_shared_publications_repo, is_admin_user
+from app.gateway.refusals import SynthUnavailable
 from app.gateway.routers._file_http import acting_user_id
 from app.gateway.routers.agent_instances import _service as instance_service
 from app.gateway.routers.files import UserFileInfo
@@ -237,9 +238,9 @@ async def _agent_home(request, instance_id):
     try:
         instance = await agents.get(actor=actor, instance_id=instance_id)
     except AgentDenied:
-        raise HTTPException(404, "Agent Home is unavailable") from None
-    if not instance.home_id or instance.status not in {"active", "suspended", "archived"}:
-        raise HTTPException(404, "Agent Home is unavailable")
+        raise SynthUnavailable() from None
+    if not instance.home_id or instance.status not in {"active", "suspended"}:
+        raise SynthUnavailable()
     home = await agents.files.registry.get(actor=agent_access.area(instance, actor), space_id=instance.home_id, permission=Permission.READ)
     inspect = agents.space_audience_admission(home.id, actor, expected_instance=instance)
 

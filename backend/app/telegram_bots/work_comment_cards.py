@@ -44,7 +44,7 @@ def frozen_comment(link, data, value):
             or request["needs_routing"]
             or request["recipient_id"] != link.owner_user_id
             or not request["can_manage"]
-            or not agent_access.manages(data["permissions"], agent_access.MANAGE_WORK)
+            or not agent_access.manages(data["permissions"])
             or (request["work_id"], request["instance_id"], work["instance_id"]) != (work["id"], link.agent_ref, link.agent_ref)
             or (work["id"], request["id"], work["revision"], request["revision"], source.protected, request["purpose"])
             != (data["work_id"], data["request_id"], data["work_revision"], data["request_revision"], data["protected"], data["purpose"])

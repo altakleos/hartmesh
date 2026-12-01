@@ -266,7 +266,7 @@ class StatusProjection:
             key = "status.starting" if attempt.workspace_ready_at is None and not note else "status.working"
         origin = digest([event_signature(activation, None, {}), fields(attempt, ("id", "work_id", "activation_id", "requester_id", "assignment_revision", "thread_id", "incarnation", "request")), aware(attempt.created_at).isoformat()])
         values = {"objective": activation.result["objective"], "name": instance.name, "progress": note, "person": person, "time": format_time(aware(time), settings=settings, now=self.clock.now(), zone=self.clock.zone)}
-        data = dict(key=key, values=values, protected=instance.custody != "personal" and policy == "protected", terminal=ended, attempt_id=attempt.id, origin_signature=origin)
+        data = dict(key=key, values=values, protected=policy == "protected", terminal=ended, attempt_id=attempt.id, origin_signature=origin)
         if act is not None and (act.link_id, act.owner_user_id, act.bot_id, act.binding_generation, act.telegram_user_id, act.chat_id) == (
             self.link.id,
             self.link.owner_user_id,

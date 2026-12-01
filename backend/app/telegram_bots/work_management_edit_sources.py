@@ -82,7 +82,7 @@ class ManagementEditFrame:
                 allowed = closed_edit(normalized, _snapshot(native), {(event.instance_id, event.operation_id): event} if event is not None else {}, {}) and native.state == "refused" and native.reason == "unchanged" and native.attempts == 0
             active = editor_for(parent)
             if (
-                not agent_access.manages(rows[0][2], agent_access.MANAGE_WORK)
+                not agent_access.manages(rows[0][2])
                 or "agents:write" not in held
                 or control.kind != "assign_edit"
                 or source["key"] != "management.edit"

@@ -163,7 +163,7 @@ class _OutcomeProjection:
             .outerjoin(event, and_(event.instance_id == act.instance_id, event.operation_id == act.id))
             .outerjoin(attempt, attempt.id == latest)
             .outerjoin(effect, and_(effect.instance_id == act.instance_id, effect.operation_id == act.id))
-            .outerjoin(supervisor, supervisor.id == AgentInstanceRow.supervisor_id)
+            .outerjoin(supervisor, supervisor.id == AgentInstanceRow.owner_id)
             .outerjoin(recipient, recipient.id == self.act.body.get("recipient_id"))
         )
         if self.native:
@@ -196,7 +196,7 @@ class _OutcomeProjection:
             or request.revision != self.source.request["revision"]
             or target.name != self.source.request["instance_name"]
             or (attempt.id if attempt else None, attempt.status if attempt else None) != (previous_attempt.get("id"), previous_attempt.get("status"))
-            or (target.custody == "company" and policy == "protected") != self.source.protected
+            or (policy == "protected") != self.source.protected
         ):
             raise DeliveryRetry(timedelta(seconds=5))
         if self.act.state != "done":

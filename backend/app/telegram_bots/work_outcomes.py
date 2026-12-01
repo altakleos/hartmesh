@@ -37,7 +37,7 @@ def outcome_text(act, *, purpose, permissions, attempt_status, request_changed=F
     if act.kind == "respond":
         disposition = act.body.get("disposition", "supplied")
         if disposition == "wrong_recipient":
-            return WorkOutcomeText("ask.cant_saved", route_question=agent_access.manages(permissions, agent_access.MANAGE_WORK))
+            return WorkOutcomeText("ask.cant_saved", route_question=agent_access.manages(permissions))
         if disposition == "cannot_provide":
             return WorkOutcomeText(key_for_reader("ask.cant_saved", permissions), open_assignment=agent_access.manages(permissions))
         if purpose in {"decision", "review"}:

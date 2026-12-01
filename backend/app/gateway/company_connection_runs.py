@@ -130,9 +130,8 @@ async def package_input_source(request, thread_id, target_metadata):
     if caller is None or caller["kind"] != "extension":
         return None
     from app.gateway.agent_conversations import require_conversation
-    from deerflow.agent_instances.contract import AgentPermission
 
-    if not await require_conversation(request, thread_id, permission=AgentPermission.USE):
+    if not await require_conversation(request, thread_id):
         return None
     target = admit_origin((target_metadata or {}).get(DEERFLOW_ORIGIN_KEY))
     if not caller.get("namespace") or not target or target.get("kind") != "extension" or target.get("namespace") != caller["namespace"]:

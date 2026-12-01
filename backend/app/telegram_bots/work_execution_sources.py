@@ -12,6 +12,7 @@ from app.telegram_bots.attention_authority import prepare_attention
 from app.telegram_bots.callbacks import CallbackRefused, _validate_rows
 from app.telegram_bots.execution_notices import execution_notice
 from app.telegram_bots.notifications import aware
+from app.telegram_bots.presentation import kind_words
 from app.telegram_bots.producer import ProductSourceRetired, _item
 from app.telegram_bots.settings import format_time
 from app.telegram_bots.work_actions import _ACT_SCOPE, request_for, same_body, thaw
@@ -341,7 +342,7 @@ class WorkExecutionProjection:
             .outerjoin(event, and_(or_(context_operation.is_not(None), and_(event.instance_id == act.instance_id, event.work_id == act.work_id)), event.operation_id == case((child.id.is_not(None), child.id), else_=act.id)))
             .join(settings, settings.owner_user_id == self.link.owner_user_id)
             .outerjoin(requester, requester.id == original.requester_id)
-            .outerjoin(supervisor, supervisor.id == AgentInstanceRow.supervisor_id)
+            .outerjoin(supervisor, supervisor.id == AgentInstanceRow.owner_id)
         )
         if self.activation_parent is not None:
             result = self.activation_parent.extend(result)
@@ -532,7 +533,7 @@ class WorkExecutionProjection:
             from deerflow.persistence.user.access import issuer_key
 
             limited = any(row[7] is not None and row[7].role != "admin" and (not user.oauth_issuer or row[7].issuer == issuer_key(user.oauth_issuer)) for row in rows) if user.oauth_id and user.oauth_provider else False
-            values.update(custody=rows[0][1].custody, reader_is_administrator=user.system_role == "admin" and not limited, **readiness["values"])
+            values.update(custody=kind_words(rows[0][1]), reader_is_administrator=user.system_role == "admin" and not limited, **readiness["values"])
         if notice.key == "busy.work_limit" and self.capacity is not None:
             from app.telegram_bots.render import render
             from app.telegram_bots.work_capacity_text import waiting_html

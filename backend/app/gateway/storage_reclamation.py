@@ -190,11 +190,12 @@ async def _release_candidate(files, session, space_id, *, allow_unverified=False
         spec = files.catalog.volumes.get(binding.slot_id)
     kind = getattr(spec, "kind", None)
     if spec is None and allow_unverified and agents is not None:
+        from deerflow.agent_instances.service import slot_kind
         from deerflow.persistence.agent_instances.model import AgentInstanceRow
 
         owners = (await session.scalars(select(AgentInstanceRow).where(AgentInstanceRow.home_id == space_id))).all()
         if len(owners) == 1 and owners[0].status == "deleted":
-            kind = {"personal": "assistant", "company": "employee"}.get(owners[0].custody)
+            kind = slot_kind(owners[0])
     if kind not in {"assistant", "employee", "company"}:
         raise SpaceConflict("This Space requires its owner's release policy")
     return binding.slot_id, kind, expected_space, tuple(getattr(binding, name) for name in _BINDING)

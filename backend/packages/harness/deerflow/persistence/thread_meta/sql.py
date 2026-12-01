@@ -223,10 +223,9 @@ class ThreadMetaRepository(ThreadMetaStore):
           made every other user appear to "own" it.
         """
         if self.instance_authority is not None and await self.instance_authority.binding(thread_id) is not None:
-            from deerflow.agent_instances.contract import AgentPermission
             from deerflow.spaces.contract import PrincipalRef
 
-            return await self.instance_authority.allowed(actor=PrincipalRef("human", user_id), thread_id=thread_id, permission=AgentPermission.INSPECT)
+            return await self.instance_authority.allowed(actor=PrincipalRef("human", user_id), thread_id=thread_id)
         async with self._sf() as session:
             row = await session.get(ThreadMetaRow, thread_id)
             if row is None:

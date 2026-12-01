@@ -26,7 +26,7 @@ from deerflow.agent_instances.contract import ExecutionUnavailable
 from deerflow.agent_instances.conversations import AgentConversations
 from deerflow.agent_instances.directory import InstanceDirectory
 from deerflow.agent_instances.runtime import qualified_attachments
-from deerflow.agent_instances.service import AgentInstances
+from deerflow.agent_instances.service import NOT_DELETED, AgentInstances, prepared_as
 from deerflow.config.agents_api_config import get_agents_api_config
 from deerflow.config.storage_spaces_config import StorageSpacesConfig
 from deerflow.features.resources import StorageFeatureLinkRow
@@ -188,7 +188,7 @@ async def _allowance(config, catalog, session_factory, kind: str, *, session=Non
     if kind == "company":
         query = select(func.count()).select_from(StorageFeatureLinkRow).where(StorageFeatureLinkRow.namespace == "hm.company-space", StorageFeatureLinkRow.key == "company")
     elif kind != "user":
-        query = select(func.count()).select_from(AgentInstanceRow).where(AgentInstanceRow.custody == ("personal" if kind == "assistant" else "company"), AgentInstanceRow.status.in_(("provisioning", "active", "suspended", "archived")))
+        query = select(func.count()).select_from(AgentInstanceRow).where(prepared_as("personal" if kind == "assistant" else "company"), AgentInstanceRow.status.in_(NOT_DELETED))
     if kind == "user":
         in_use = await SQLiteUserRepository(session_factory).count_seated_users(session=session)
     elif session is not None:
@@ -989,16 +989,16 @@ async def abandon_unfinished(app) -> int:
         return 0
     cutoff = datetime.now(UTC) - timedelta(seconds=UNFINISHED_CREATION_SECONDS)
     async with agents._sf() as session:
-        rows = (await session.execute(select(AgentInstanceRow.id, AgentInstanceRow.custody).where(AgentInstanceRow.status == "provisioning", AgentInstanceRow.created_at < cutoff).order_by(AgentInstanceRow.id))).all()
+        rows = (await session.scalars(select(AgentInstanceRow.id).where(AgentInstanceRow.status == "provisioning", AgentInstanceRow.created_at < cutoff).order_by(AgentInstanceRow.id))).all()
     removed = 0
-    for instance_id, custody in rows:
+    for instance_id in rows:
         try:
             await agents.abandon_creation(instance_id)
         except Exception as error:
             logger.warning("agents: unfinished creation cleanup remains pending (%s)", type(error).__name__)
             continue
         removed += 1
-        logger.info("agents: unfinished %s %s removed after 24 hours", "assistant" if custody == "personal" else "employee", instance_id)
+        logger.info("agents: unfinished synth %s removed after 24 hours", instance_id)
     return removed
 
 
@@ -1293,7 +1293,15 @@ def human_lookup(repository):
     async def in_session(reference, session):
         return await lookup(reference, session=session)
 
+    async def departed(reference, *, session=None) -> bool:
+        """Turned off or released. An account that is only inert is neither."""
+        if reference.subject_id == AUTH_DISABLED_USER_ID and is_auth_disabled():
+            return False
+        user = await repository.get_user_by_id(reference.subject_id, session=session) if session is not None else await repository.get_user_by_id(reference.subject_id)
+        return user is None or str(user.id) != reference.subject_id or account_refusal(user, sign_on_only_mode=False) is not None
+
     lookup.in_session = in_session
+    lookup.departed = departed
     return lookup
 
 

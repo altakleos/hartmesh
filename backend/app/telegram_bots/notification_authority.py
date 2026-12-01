@@ -48,9 +48,9 @@ async def authorize_notification(host, captured, *, silent, now):
             if agents is None or agents.directory.session_factory.kw.get("bind") is not host.links.session_factory.kw.get("bind"):
                 raise DeliveryClaimRetired()
             query = (
-                query.add_columns(AgentInstanceRow, person.permissions, TelegramInstancePolicyRow.policy)
+                query.add_columns(AgentInstanceRow, person.c.access, TelegramInstancePolicyRow.policy)
                 .join(AgentInstanceRow, AgentInstanceRow.id == bot.agent_ref)
-                .join(person, and_(person.instance_id == AgentInstanceRow.id, person.user_id == bot.owner_user_id))
+                .join(person, and_(person.c.instance_id == AgentInstanceRow.id, person.c.user_id == bot.owner_user_id))
                 .outerjoin(TelegramInstancePolicyRow, TelegramInstancePolicyRow.instance_id == AgentInstanceRow.id)
             )
         from app.telegram_bots.rejected_notices import RejectedProjection, owns
@@ -89,12 +89,10 @@ async def authorize_notification(host, captured, *, silent, now):
             from app.telegram_bots.policy import POLICIES, pending_discard
 
             instance, permissions, policy = facts[0][6:9]
-            policy = "allowed" if instance.custody == "personal" or policy is None else policy
-            needed = agent_access.USE if row.class_ == "service" else agent_access.TAKE_PART  # Work content also requires Inspect.
+            policy = "allowed" if policy is None else policy
             if (
-                instance.custody not in {"personal", "company"}
-                or instance.status != "active"
-                or not agent_access.meets(permissions, needed)
+                instance.status != "active"
+                or not agent_access.meets(permissions)
                 or policy not in POLICIES
                 or policy == "off"
                 or policy == "protected"

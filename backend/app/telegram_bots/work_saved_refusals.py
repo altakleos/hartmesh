@@ -12,6 +12,7 @@ from app.telegram_bots.acts import _snapshot
 from app.telegram_bots.authority import get_local_provider
 from app.telegram_bots.notifications import aware, preference_skip
 from app.telegram_bots.pages import page_address
+from app.telegram_bots.presentation import kind_words
 from app.telegram_bots.producer import DeliveryClaimRetired, DeliveryRetry, Outbox, ProductSourceRetired, _item
 from app.telegram_bots.render import render, render_plain
 from app.telegram_bots.route_permissions import prepare_routes
@@ -165,7 +166,7 @@ class SavedStartProof:
                 user,
                 disabled,
                 connection,
-                grant.permissions,
+                grant.c.access,
                 delivery,
                 select(AgentWorkAttemptRow.id).where(AgentWorkAttemptRow.activation_id.in_(ids)).exists(),
                 select(AgentWorkEventRow.id).where(AgentWorkEventRow.operation_id.in_(ids)).exists(),
@@ -179,12 +180,12 @@ class SavedStartProof:
             .outerjoin(primary, primary.id == self.primary_id if self.primary_id is not None else false())
             .join(instance, instance.id == self.link.agent_ref)
             .join(settings, settings.owner_user_id == self.link.owner_user_id)
-            .outerjoin(supervisor, supervisor.id == instance.supervisor_id)
+            .outerjoin(supervisor, supervisor.id == instance.owner_id)
             .join(user, user.id == self.link.owner_user_id)
             .outerjoin(disabled, or_(disabled.subject == user.id, disabled.subject == user.oauth_id))
             .outerjoin(limit, limit.subject == user.oauth_id)
             .join(connection, connection.id == self.link.connection_id)
-            .outerjoin(grant, and_(grant.instance_id == instance.id, grant.user_id == self.link.owner_user_id))
+            .outerjoin(grant, and_(grant.c.instance_id == instance.id, grant.c.user_id == self.link.owner_user_id))
             .outerjoin(delivery, delivery.id == self.captured.item.id if self.captured is not None else false())
         )
 
@@ -221,7 +222,7 @@ class SavedStartProof:
             raise ProductSourceRetired()
         if self.metadata is not None:
             meta = self.metadata
-            chats, sees, takes_part = (agent_access.meets(permissions, level) for level in (agent_access.USE, agent_access.INSPECT, agent_access.TAKE_PART))
+            chats = sees = takes_part = agent_access.meets(permissions)
             meta.live_owner.check_snapshot(user, [row[self.column + 10] for row in rows])
             meta.decision.check_snapshot(user, [row[self.column + 16] for row in rows])
             if instance.name != meta.values["name"] or supervisor != meta.values.get("supervisor", supervisor) or (settings.locale, settings.timezone) != (meta.settings.locale, meta.settings.timezone):
@@ -239,20 +240,20 @@ class SavedStartProof:
                 if instance.status != "active" or not takes_part or agent_access.manages(permissions) or self.stop_requester == self.link.owner_user_id or not self.required_routes.issubset(meta.decision.held):
                     raise ProductSourceRetired()
             elif meta.key in {"denied.change", "denied.withdraw"}:
-                if instance.status != "active" or not chats or agent_access.manages(permissions, agent_access.MANAGE_WORK) and self.required_routes.issubset(meta.decision.held):
+                if instance.status != "active" or not chats or agent_access.manages(permissions) and self.required_routes.issubset(meta.decision.held):
                     raise ProductSourceRetired()
             elif meta.key == "assign.no_work" or meta.key in _UNAVAILABLE:
                 if not self.composite or instance.status != "active" or not takes_part or not self.required_routes.issubset(meta.decision.held):
                     raise ProductSourceRetired()
-                if meta.key in _UNAVAILABLE and instance.custody != meta.values["custody"]:
+                if meta.key in _UNAVAILABLE and kind_words(instance) != meta.values["custody"]:
                     raise ProductSourceRetired()
                 if meta.navigation is not None:
                     meta.navigation.check({"public_base_url": meta.navigation.base})
                     current_url = page_address("web.agentSettings", self.link, permissions=permissions, ceilings=meta.decision.held, public_base_url=meta.navigation.base)
                     if current_url != meta.settings_url:
                         raise ProductSourceRetired()
-            elif meta.key in {"agent.paused", "agent.retired"}:
-                if instance.status != {"agent.paused": "suspended", "agent.retired": "archived"}[meta.key] or not chats:
+            elif meta.key == "agent.paused":
+                if instance.status != "suspended" or not chats:
                     raise ProductSourceRetired()
             elif meta.key == "access.agent_off" and meta.can_read and chats:
                 raise ProductSourceRetired()
@@ -285,20 +286,16 @@ class WorkSavedRefusals:
             if view.status != "active":
                 return None
             if stop_requester is not None:
-                if not agent_access.meets(view.permissions, agent_access.INSPECT):
-                    key = "work.need_inspect"
-                elif not required_routes.issubset(decision.held):
+                if not required_routes.issubset(decision.held):
                     key = "denied.other"
-                elif not agent_access.manages(view.permissions) and stop_requester != link.owner_user_id:
+                elif not agent_access.manages(view.access) and stop_requester != link.owner_user_id:
                     key = "stop.not_yours"
                 else:
                     return None
             elif management_kind is not None:
-                if agent_access.manages(view.permissions, agent_access.MANAGE_WORK) and required_routes.issubset(decision.held):
+                if agent_access.manages(view.access) and required_routes.issubset(decision.held):
                     return None
                 key = "denied.change" if management_kind == "edit" else "denied.withdraw"
-            elif not agent_access.meets(view.permissions, agent_access.INSPECT):
-                key = "assign.no_access" if assignment else "denied.start"
             elif composite and not required_routes.issubset(decision.held):
                 key = "denied.start"
             elif composite and work_enabled is False:
@@ -320,16 +317,16 @@ class WorkSavedRefusals:
         navigation, settings_url = None, None
         if key == "assign.no_work":
             navigation = NavigationOrigin()
-            settings_url = page_address("web.agentSettings", link, permissions=identity.permissions, ceilings=decision.held, public_base_url=navigation.base)
+            settings_url = page_address("web.agentSettings", link, permissions=identity.access, ceilings=decision.held, public_base_url=navigation.base)
         elif key in _UNAVAILABLE:
-            values.update(custody=identity.custody, reader_is_administrator=decision.principal.role == "admin", **execution_failure.values)
+            values.update(custody=kind_words(identity), reader_is_administrator=decision.principal.role == "admin", **execution_failure.values)
         if key == "stop.not_yours":
             person = await get_local_provider().get_user(stop_requester)
             if person is None:
                 raise ProductSourceRetired()
             values["person"] = str(person.email)
         if key in {"denied.start", "assign.no_access", "denied.other", "access.agent_off", "work.need_inspect"}:
-            person = await get_local_provider().get_user(identity.supervisor.subject_id)
+            person = await get_local_provider().get_user(identity.owner_id) if identity.owner_id is not None else None
             values["supervisor"] = person.email if person is not None else None
         live = await self.host.authority.prepare_live_owner(link.owner_user_id)
         can_read = "agents:read" in decision.held

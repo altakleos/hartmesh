@@ -834,14 +834,13 @@ async def _delete_thread_data_with_reservation(thread_id: str, request: Request)
     from app.gateway.agent_conversations import require_conversation
     from app.gateway.chat_cleanup import prepare_conversation_cleanup
     from app.gateway.chat_files import files_unavailable
-    from deerflow.agent_instances.contract import AgentPermission
     from deerflow.sandbox.lease import run_sync_lifecycle_operation
     from deerflow.sandbox.sandbox_provider import get_sandbox_provider
     from deerflow.spaces.backings import BackingUnavailable
     from deerflow.spaces.contract import InvalidPrincipal
     from deerflow.spaces.filesystem import FilesystemUnavailable, UnsafeSpacePath
 
-    if not await require_conversation(request, thread_id, permission=AgentPermission.MANAGE):
+    if not await require_conversation(request, thread_id):
         try:
             validate_thread_id(thread_id)
         except ValueError:
@@ -871,9 +870,9 @@ async def _delete_thread_data_impl(thread_id: str, request: Request, *, native_r
     # same owner, so they must not resolve their scope independently.
     user_id = cleanup_owner or get_effective_user_id()
     from app.gateway.agent_conversations import require_conversation
-    from deerflow.agent_instances.contract import AgentPermission
+    from app.gateway.refusals import SynthUnavailable
 
-    instance_conversation = await require_conversation(request, thread_id, permission=AgentPermission.MANAGE)
+    instance_conversation = await require_conversation(request, thread_id)
     if instance_conversation:
         # Logical deletion is the authorization linearization point. It locks
         # the instance parent against revocation, retains the binding tombstone,
@@ -881,7 +880,7 @@ async def _delete_thread_data_impl(thread_id: str, request: Request, *, native_r
         thread_store = get_thread_store(request)
         await thread_store.delete(thread_id, user_id=user_id)
         if await thread_store.get(thread_id, user_id=None) is not None:
-            raise HTTPException(404, "Agent conversation is unavailable")
+            raise SynthUnavailable()
         user_id = None
     run_manager = get_run_manager(request)
     batch_repo = getattr(request.app.state, "subagent_batch_repo", None)
@@ -1326,8 +1325,6 @@ async def _materialize_branch(
     thread_owner_user_id = get_trusted_internal_owner_user_id(request)
     thread_owner_kwargs = {"user_id": thread_owner_user_id} if thread_owner_user_id else {}
     if source_execution is not None:
-        from deerflow.agent_instances.contract import AgentPermission
-
         await source_execution.validate()
         await source_execution.authority.create(
             actor=source_execution.requester,
@@ -1335,7 +1332,6 @@ async def _materialize_branch(
             thread_id=new_thread_id,
             metadata=branch_metadata,
             display_name=display_name,
-            permission=AgentPermission.USE | AgentPermission.MANAGE,
             source_thread_id=thread_id,
         )
 
@@ -1789,9 +1785,8 @@ async def synthesize_thread_goal_from_chat(thread_id: ThreadId, body: ThreadGoal
     its own existing run path.
     """
     from app.gateway.agent_conversations import require_conversation
-    from deerflow.agent_instances.contract import AgentPermission
 
-    await require_conversation(request, thread_id, permission=AgentPermission.MANAGE)
+    await require_conversation(request, thread_id)
     # Best-effort pre-check: has_inflight reads this worker's registry, so a
     # multi-worker deployment can miss a peer's run. Missing it costs one
     # wasted synthesis; the save-time reservation below still rejects. A
@@ -1844,7 +1839,7 @@ async def synthesize_thread_goal_from_chat(thread_id: ThreadId, body: ThreadGoal
     # Checked ahead of the model call, not at save time: a denied profile
     # must never receive the conversation even transiently.
     user = await get_current_user_from_request(request)
-    await require_conversation(request, thread_id, permission=AgentPermission.MANAGE)
+    await require_conversation(request, thread_id)
     await asyncio.to_thread(authorize_model_use, user, None, is_internal=_is_internal_caller(request, user), app_config=app_config)
 
     # The synthesis call runs outside every lock/reservation: a model call can
@@ -1873,7 +1868,7 @@ async def synthesize_thread_goal_from_chat(thread_id: ThreadId, body: ThreadGoal
             # any checkpoint write) that landed during the model call means the
             # objective was composed from a conversation that is no longer
             # current, and saving it would silently clobber the newer state.
-            await require_conversation(request, thread_id, permission=AgentPermission.MANAGE)
+            await require_conversation(request, thread_id)
             await write_thread_goal(checkpointer, thread_id, goal, as_node="goal", expected_checkpoint_id=source_checkpoint_id)
             # Match PUT/DELETE /goal: a new goal supersedes queued subagent-batch
             # continuations that were scheduled under the previous one.

@@ -23,7 +23,7 @@ def validate_basis(basis):
         raise CallbackRefused()
     seen = set()
     for target in basis["targets"]:
-        if type(target) is not dict or set(target) != {"id", "name", "custody", "status", "generation", "definition_revision", "permissions", "owner_id"}:
+        if type(target) is not dict or set(target) != {"id", "name", "status", "generation", "definition_revision", "owner_id"}:
             raise CallbackRefused()
         if (
             type(target["id"]) is not str
@@ -32,14 +32,11 @@ def validate_basis(basis):
             or type(target["name"]) is not str
             or not target["name"]
             or len(target["name"]) > 128
-            or target["custody"] != basis["custody"]
-            or target["status"] not in {"active", "suspended", "archived"}
+            or target["status"] not in {"active", "suspended"}
             or type(target["generation"]) is not int
             or target["generation"] < 1
             or type(target["definition_revision"]) is not str
             or not re.fullmatch(r"[0-9a-f]{64}", target["definition_revision"])
-            or type(target["permissions"]) is not int
-            or target["permissions"] not in {1, 3}
             or target["owner_id"] is not None
             and type(target["owner_id"]) is not str
         ):
@@ -84,12 +81,12 @@ async def check_targets(host, link, writer, owner, *, basis, captured=None):
     targets = {target["id"]: target for target in basis["targets"]}
     bot, instance, grant, owned = TelegramBotLinkRow, AgentInstanceRow, agent_access.people(), aliased(TelegramBotLinkRow)
     query = (
-        select(bot, UserRow, DisabledIdentityRow, RoleLimitRow, instance, grant.permissions, owned)
+        select(bot, UserRow, DisabledIdentityRow, RoleLimitRow, instance, grant.c.access, owned)
         .join(UserRow, UserRow.id == bot.owner_user_id)
         .outerjoin(DisabledIdentityRow, or_(DisabledIdentityRow.subject == UserRow.id, DisabledIdentityRow.subject == UserRow.oauth_id))
         .outerjoin(RoleLimitRow, RoleLimitRow.subject == UserRow.oauth_id)
         .outerjoin(instance, instance.id.in_(targets) if targets else false())
-        .outerjoin(grant, and_(grant.instance_id == instance.id, grant.user_id == bot.owner_user_id))
+        .outerjoin(grant, and_(grant.c.instance_id == instance.id, grant.c.user_id == bot.owner_user_id))
         .outerjoin(owned, and_(owned.agent_kind == "instance", owned.agent_ref == instance.id, owned.owner_user_id == bot.owner_user_id))
         .where(bot.id == link.id)
         .execution_options(populate_existing=True)
@@ -121,7 +118,7 @@ async def check_targets(host, link, writer, owner, *, basis, captured=None):
         if target is None:
             continue
         expected = targets.get(target.id)
-        if expected is None or not agent_access.permits(permissions, expected["permissions"]) or _fact(target, required=expected["permissions"]) != expected:
+        if expected is None or not agent_access.meets(permissions) or _fact(target) != expected:
             raise CallbackRefused()
         if target.id in basis["open_bots"] and (own_bot is None or {key: getattr(own_bot, key) for key in ("id", "bot_id", "bot_username")} != basis["open_bots"][target.id]):
             raise CallbackRefused()

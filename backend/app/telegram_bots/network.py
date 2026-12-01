@@ -35,9 +35,9 @@ async def check_network_manager(host, link, writer, owner, *, captured=None, not
         raise CallbackRefused()
     bot, instance, grant, policy = TelegramBotLinkRow, AgentInstanceRow, agent_access.people(), TelegramInstancePolicyRow
     statement = (
-        select(bot, instance.status, instance.custody, grant.permissions, policy.policy, UserRow, DisabledIdentityRow)
+        select(bot, instance.status, grant.c.access, policy.policy, UserRow, DisabledIdentityRow)
         .join(instance, instance.id == bot.agent_ref)
-        .outerjoin(grant, and_(grant.instance_id == instance.id, grant.user_id == bot.owner_user_id))
+        .outerjoin(grant, and_(grant.c.instance_id == instance.id, grant.c.user_id == bot.owner_user_id))
         .outerjoin(policy, policy.instance_id == instance.id)
         .join(UserRow, UserRow.id == bot.owner_user_id)
         .outerjoin(DisabledIdentityRow, or_(DisabledIdentityRow.subject == UserRow.id, DisabledIdentityRow.subject == UserRow.oauth_id))
@@ -65,17 +65,16 @@ async def check_network_manager(host, link, writer, owner, *, captured=None, not
     rows = (await writer.execute(statement)).all()
     if not rows:
         raise CallbackRefused()
-    current, status, custody, permissions, value, user, _ = rows[0][:7]
-    owner.check_snapshot(user, [row[6] for row in rows])
-    value = "allowed" if custody == "personal" or value is None else value
+    current, status, permissions, value, user, _ = rows[0][:6]
+    owner.check_snapshot(user, [row[5] for row in rows])
+    value = "allowed" if value is None else value
     fields = ("owner_user_id", "agent_kind", "agent_ref", "bot_id", "token_revision", "binding_generation", "connection_id", "telegram_user_id", "chat_id")
     if (
         any(getattr(current, key) != getattr(link, key) for key in fields)
         or current.state != "connected"
         or current.health != "ok"
         or status != "active"
-        or custody not in {"personal", "company"}
-        or not agent_access.meets(permissions, agent_access.USE)
+        or not agent_access.meets(permissions)
         or value not in POLICIES
         or value == "off"
         or pending_discard(current) is not None
@@ -91,17 +90,17 @@ async def check_network_manager(host, link, writer, owner, *, captured=None, not
         from app.telegram_bots.callbacks import _validate_rows
         from app.telegram_bots.producer import Outbox, _item
 
-        parent = rows[0][7]
+        parent = rows[0][6]
         fresh = Outbox._sending(current, parent, link_id=link.id, part_id=captured.part["part_id"], claim_owner=captured.claim_owner, claim_id=captured.claim_id, token_revision=captured.token_revision)
         if fresh != captured:
             raise CallbackRefused()
         if notice_manager is not None:
             from app.telegram_bots.network_notices import parent_ready
 
-            if rows[0][8] is None or not parent_ready(captured.item, _item(rows[0][8]), state=rows[0][8].state):
+            if rows[0][7] is None or not parent_ready(captured.item, _item(rows[0][7]), state=rows[0][7].state):
                 raise CallbackRefused()
         else:
-            controls = {row[8].id: row[8] for row in rows if row[8] is not None}
+            controls = {row[7].id: row[7] for row in rows if row[7] is not None}
             _validate_rows(parent, list(controls.values()))
             for control in controls.values():
                 host.callbacks._usable(control)

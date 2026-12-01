@@ -20,7 +20,7 @@ class RuntimeScope:
     mode: Literal["conversation", "instance", "unavailable"]
     tools: frozenset[str]
     memory: Literal["ordinary", "instance", "disabled"]
-    agent_role: Literal["AI", "AI assistant", "AI employee"] = "AI"
+    agent_role: Literal["an AI", "a synth"] = "an AI"
 
     def working_directory(self, *, delegated=False, ordinary_extras="", libraries="") -> str:
         lines = ['<working_directory existed="true">']
@@ -90,8 +90,7 @@ def build_runtime_scope(*, execution=None, tools=(), memory_enabled=False) -> Ru
     names = frozenset(tool.name for tool in tools if isinstance(getattr(tool, "name", None), str))
     if execution is None:
         return RuntimeScope("conversation", names, "ordinary" if memory_enabled else "disabled")
-    custody = getattr(getattr(execution, "instance", None), "custody", None)
-    role = "AI assistant" if custody == "personal" else "AI employee" if custody == "company" else "AI"
+    role = "a synth" if getattr(execution, "instance", None) is not None else "an AI"
     environment = current_environment()
     qualified = environment is not None and environment.execution is execution and isinstance(environment.provider, InstanceSandboxProvider) and environment.provider.execution is execution
     if not qualified:

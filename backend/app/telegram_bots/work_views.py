@@ -31,11 +31,11 @@ def work_management_permissions(record):
 
 def work_buttons(record, *, owner_id, permissions, held, request=None, lifecycle_pending=False, can_reuse_conversation=False):
     """Caller supplies a source-qualified record and current owner ceilings."""
-    if type(permissions) is not int or not agent_access.meets(permissions, agent_access.TAKE_PART) or "agents:read" not in held:
-        raise AgentDenied("Work details require current Use and Inspect")
+    if not agent_access.meets(permissions) or "agents:read" not in held:
+        raise AgentDenied("Work details require current access")
     work_id = record["id"]
     writable = "agents:write" in held
-    manager = writable and agent_access.manages(permissions, agent_access.MANAGE_WORK)
+    manager = writable and agent_access.manages(permissions)
     attempt = record.get("attempt") or {}
     active = attempt.get("status") in UNRESOLVED
     closed = record["status"] in {"completed", "cancelled"}

@@ -11,7 +11,7 @@ from sqlalchemy import select
 from deerflow.agent_instances import agent_access
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied
 from deerflow.agent_instances.human_input_contract import CreateRequest, RequestCommand, Respond
-from deerflow.agent_instances.work import DELEGATE, INSPECT, MANAGE, UNRESOLVED, _date
+from deerflow.agent_instances.work import UNRESOLVED, _date
 from deerflow.persistence.agent_instances.human_input import HumanInputEventRow, HumanInputReadRow, HumanInputRequestRow, HumanInputResponseRow
 from deerflow.persistence.agent_instances.model import AgentInstanceRow, AgentLifecycleRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow, AgentWorkRow
@@ -25,14 +25,15 @@ class HumanInput:
         self.agents = work.agents
         self._sf = work._sf
 
-    async def _eligible(self, session, parent, user_id, permission):
-        if not user_id or parent.status in {"provisioning", "deleted", "archived"}:
+    async def _eligible(self, session, parent, user_id, *, owner=False):
+        if not user_id or parent.status in {"provisioning", "deleted"}:
             return False
         try:
             await self.agents._human(PrincipalRef("human", user_id), session=session)
         except AgentDenied:
             return False
-        return await agent_access.access(session, parent.id, user_id, permission) is not None
+        held = await agent_access.access(session, parent.id, user_id)
+        return agent_access.manages(held) if owner else held is not None
 
     @staticmethod
     def _source_current(row, work):
@@ -43,11 +44,11 @@ class HumanInput:
         return work.status == "blocked" and (work.blocker or {}).get("id") == row.basis_id and (work.blocker or {}).get("revision") == row.basis_revision
 
     async def _project(self, session, actor, parent, work, row, *, can_write=True):
-        eligible = await self._eligible(session, parent, row.recipient_id, DELEGATE if row.purpose == "information" else MANAGE)
+        eligible = await self._eligible(session, parent, row.recipient_id, owner=row.purpose != "information")
         read = await session.get(HumanInputReadRow, (row.id, actor.subject_id))
-        manager = await agent_access.owner(session, parent.id, actor.subject_id, MANAGE) is not None
+        manager = await agent_access.owner(session, parent.id, actor.subject_id)
         current = row.state != "closed" and self._source_current(row, work)
-        response_eligible = await self._eligible(session, parent, actor.subject_id, DELEGATE)
+        response_eligible = await self._eligible(session, parent, actor.subject_id)
         values = {c.name: _date(v) if isinstance(v, datetime) else v for c in row.__table__.columns if (v := getattr(row, c.name)) is not None}
         return await self.work._redact(
             session,
@@ -69,11 +70,11 @@ class HumanInput:
             },
         )
 
-    async def _lookup(self, session, actor, request_id, permission=INSPECT, *, lock=False):
+    async def _lookup(self, session, actor, request_id, *, owner=False, lock=False):
         candidate = await session.get(HumanInputRequestRow, request_id)
         if candidate is None:
             raise AgentDenied("Request is unavailable")
-        parent, _ = await self.work._parent(session, actor, candidate.instance_id, permission, lock=lock)
+        parent, _ = await self.work._parent(session, actor, candidate.instance_id, owner=owner, lock=lock)
         work = await self.work._row(session, parent.id, candidate.work_id, lock=lock)
         # The parent lock serializes all writes, including legacy Work commands.
         row = (await session.execute(select(HumanInputRequestRow).where(HumanInputRequestRow.id == request_id).execution_options(populate_existing=True))).scalar_one()
@@ -90,13 +91,11 @@ class HumanInput:
             raise ValueError("Unknown Attention view")
         await self.agents._human(actor)
         async with self._sf() as session:
-            person = agent_access.people()
             query = (
                 select(HumanInputRequestRow, AgentInstanceRow, AgentWorkRow)
                 .join(AgentInstanceRow, AgentInstanceRow.id == HumanInputRequestRow.instance_id)
                 .join(AgentWorkRow, AgentWorkRow.id == HumanInputRequestRow.work_id)
-                .join(person, person.instance_id == AgentInstanceRow.id)
-                .where(person.user_id == actor.subject_id, agent_access.at_level(person, INSPECT), AgentInstanceRow.status != "provisioning")
+                .where(agent_access.has_access(actor.subject_id), AgentInstanceRow.status.not_in(("provisioning", "deleted")))
                 .order_by(HumanInputRequestRow.updated_at.desc(), HumanInputRequestRow.id.desc())
             )
             if instance_id is not None:
@@ -136,20 +135,17 @@ class HumanInput:
         async def read():
             await self.agents._human(actor)
             async with self._sf() as session:
-                await self.work._parent(session, actor, instance_id, INSPECT)
+                await self.work._parent(session, actor, instance_id)
                 scan, found = basis, []
                 while len(found) <= limit:
-                    person = agent_access.people()
                     query = (
                         select(HumanInputRequestRow, AgentInstanceRow, AgentWorkRow)
                         .join(AgentInstanceRow, AgentInstanceRow.id == HumanInputRequestRow.instance_id)
                         .join(AgentWorkRow, AgentWorkRow.id == HumanInputRequestRow.work_id)
-                        .join(person, person.instance_id == AgentInstanceRow.id)
                         .where(
                             HumanInputRequestRow.instance_id == instance_id,
-                            person.user_id == actor.subject_id,
-                            agent_access.at_level(person, INSPECT),
-                            AgentInstanceRow.status != "provisioning",
+                            agent_access.has_access(actor.subject_id),
+                            AgentInstanceRow.status.not_in(("provisioning", "deleted")),
                             *scan.where(HumanInputRequestRow),
                         )
                         .order_by(HumanInputRequestRow.created_at, HumanInputRequestRow.id)
@@ -249,7 +245,7 @@ class HumanInput:
             async with self._sf() as session, session.begin():
                 await self.agents._reserve_writer(session)
                 await self.work._lock_sources(session, request.sources)
-                parent, _ = await self.work._parent(session, actor, instance_id, MANAGE, lock=True)
+                parent, _ = await self.work._parent(session, actor, instance_id, owner=True, lock=True)
                 work = await self.work._row(session, instance_id, work_id, lock=True)
                 receipt = await self._receipt(session, actor, instance_id, request, work_id=work_id)
                 if receipt is not None:
@@ -265,8 +261,8 @@ class HumanInput:
                 if await session.scalar(select(HumanInputRequestRow.id).where(HumanInputRequestRow.work_id == work.id, HumanInputRequestRow.state != "closed")):
                     raise AgentConflict("This Work already has a live request; withdraw or change its scope first")
                 await self.work._admit_sources(session, actor, parent, request.sources)
-                recipient = request.recipient_id if "recipient_id" in request.model_fields_set else parent.supervisor_id
-                if not await self._eligible(session, parent, recipient, DELEGATE if request.purpose == "information" else MANAGE):
+                recipient = request.recipient_id if "recipient_id" in request.model_fields_set else parent.owner_id
+                if not await self._eligible(session, parent, recipient, owner=request.purpose != "information"):
                     if request.recipient_id:
                         raise AgentDenied("Recipient is not eligible")
                     recipient = None
@@ -324,8 +320,8 @@ class HumanInput:
             async with self._sf() as session, session.begin():
                 await self.agents._reserve_writer(session)
                 await self.work._lock_sources(session, request.sources)
-                parent, work, row = await self._lookup(session, actor, request_id, DELEGATE, lock=True)
-                if not await self._eligible(session, parent, actor.subject_id, DELEGATE):
+                parent, work, row = await self._lookup(session, actor, request_id, lock=True)
+                if not await self._eligible(session, parent, actor.subject_id):
                     raise AgentDenied("This AI employee cannot receive human responses in its current lifecycle")
                 receipt = await self._receipt(session, actor, parent.id, request, request_id)
                 if receipt is not None:
@@ -377,7 +373,7 @@ class HumanInput:
         async def perform():
             async with self._sf() as session, session.begin():
                 await self.agents._reserve_writer(session)
-                parent, work, row = await self._lookup(session, actor, request_id, MANAGE, lock=True)
+                parent, work, row = await self._lookup(session, actor, request_id, owner=True, lock=True)
                 receipt = await self._receipt(session, actor, parent.id, request, request_id)
                 if receipt is not None:
                     return receipt
@@ -387,7 +383,7 @@ class HumanInput:
                     raise AgentConflict("The request changed; reload before acting")
                 await self._mutable_work(session, parent, work)
                 if request.action == "route":
-                    if request.recipient_id and not await self._eligible(session, parent, request.recipient_id, DELEGATE if row.purpose == "information" else MANAGE):
+                    if request.recipient_id and not await self._eligible(session, parent, request.recipient_id, owner=row.purpose != "information"):
                         raise AgentDenied("Recipient is not eligible")
                     row.recipient_id = request.recipient_id
                     row.request_revision += 1

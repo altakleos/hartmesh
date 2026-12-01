@@ -128,7 +128,7 @@ class SuggestionOriginProjection:
         parent, selected, _control, event, attempt, work = rows[0][self.column : self.column + 6]
         instance, permissions = rows[0][1:3]
         origin = self.origin
-        if not agent_access.meets(permissions, agent_access.TAKE_PART) or "agents:read" not in held:
+        if not agent_access.meets(permissions) or "agents:read" not in held:
             raise ProductSourceRetired()
         if (
             (parent.link_id, parent.owner_user_id, parent.binding_generation, parent.chat_id, parent.instance_id, parent.work_id, parent.message_thread_id)

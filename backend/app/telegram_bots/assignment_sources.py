@@ -103,7 +103,7 @@ def private_source(link, root, *, instance, permissions, policy, held, clock, co
 
             data.update(detail=asdict(detail), detail_dates={"date": date(detail.record["created_at"]), "due": date(detail.record["due_at"])})
     data = thaw(data)
-    return WorkNewsRead(None, "assignment.card", values, instance.custody != "personal" and policy == "protected", data, digest([link.id, link.binding_generation, root.id, root.body["origin"]]), digest([data, values, permissions]))
+    return WorkNewsRead(None, "assignment.card", values, policy == "protected", data, digest([link.id, link.binding_generation, root.id, root.body["origin"]]), digest([data, values, permissions]))
 
 
 class AssignmentReader(WorkViewReader):

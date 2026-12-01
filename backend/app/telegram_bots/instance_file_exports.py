@@ -14,7 +14,7 @@ from deerflow.agent_instances import agent_access
 from deerflow.agent_instances.contract import AgentDenied
 from deerflow.agent_instances.service import AgentInstances
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
-from deerflow.persistence.spaces.model import SpaceGrantRow, SpaceRow
+from deerflow.persistence.spaces.model import SpaceRow
 from deerflow.persistence.telegram_bots.model import TelegramBotLinkRow, TelegramInstancePolicyRow
 from deerflow.persistence.user.access import DisabledIdentityRow
 from deerflow.persistence.user.model import UserRow
@@ -48,6 +48,10 @@ class _FileExport:
     guard: object
     current: object
 
+    @property
+    def host(self):
+        return agent_access.area(self.instance, PrincipalRef("human", self.link.owner_user_id))
+
     def _current(self):
         state = self.authority.app.state
         if self.current() is not True or state.agent_instances is not self.service or state.storage_spaces is not self.files or self.service.files is not self.files:
@@ -65,11 +69,10 @@ class _FileExport:
         bot, instance, grant, policy = TelegramBotLinkRow, AgentInstanceRow, agent_access.people(), TelegramInstancePolicyRow
         facts = (
             await writer.execute(
-                select(bot, instance, grant.permissions, policy.policy, SpaceRow.generation, SpaceRow.status, SpaceGrantRow.permissions, UserRow, DisabledIdentityRow)
+                select(bot, instance, grant.c.access, policy.policy, SpaceRow.generation, SpaceRow.status, UserRow, DisabledIdentityRow)
                 .join(instance, instance.id == bot.agent_ref)
-                .join(grant, and_(grant.instance_id == instance.id, grant.user_id == bot.owner_user_id))
+                .join(grant, and_(grant.c.instance_id == instance.id, grant.c.user_id == bot.owner_user_id))
                 .join(SpaceRow, SpaceRow.id == instance.home_id)
-                .join(SpaceGrantRow, and_(SpaceGrantRow.space_id == instance.home_id, SpaceGrantRow.principal_kind == "human", SpaceGrantRow.subject_id == bot.owner_user_id))
                 .join(UserRow, UserRow.id == bot.owner_user_id)
                 .outerjoin(policy, policy.instance_id == instance.id)
                 .outerjoin(DisabledIdentityRow, or_(DisabledIdentityRow.subject == UserRow.id, DisabledIdentityRow.subject == UserRow.oauth_id))
@@ -79,24 +82,23 @@ class _FileExport:
         ).all()
         if not facts:
             raise SpaceDenied("The file is no longer available")
-        actual, target, permissions, value, home_generation, home_status, file_permissions, user, _ = facts[0]
+        actual, target, permissions, value, home_generation, home_status, user, _ = facts[0]
         self.live_owner.check_snapshot(user, [row[-1] for row in facts])
-        value = "allowed" if target.custody == "personal" or value is None else value
+        value = "allowed" if value is None else value
         if (
             any(getattr(actual, key) != getattr(self.link, key) for key in _SCOPE)
             or actual.state != "connected"
             or actual.health != "ok"
             or target.status != "active"
-            or target.custody not in {"personal", "company"}
             or (target.id, target.principal_id, target.home_id, target.generation, target.definition_revision)
             != (self.instance.id, self.instance.principal.subject_id, self.instance.home_id, self.instance.generation, self.instance.definition_revision)
-            or not agent_access.meets(permissions, agent_access.TAKE_PART)
+            or not agent_access.meets(permissions)
             or value not in POLICIES
             or value == "off"
             or pending_discard(actual) is not None
         ):
             raise AgentDenied("The current file recipient is unavailable")
-        if home_status != "active" or home_generation != self.home_generation or type(file_permissions) is not int or file_permissions & int(Permission.READ | Permission.EXPORT) != int(Permission.READ | Permission.EXPORT):
+        if home_status != "active" or home_generation != self.home_generation:
             raise SpaceDenied("The original file Home is no longer available")
         if value == "protected" and protect_content is False:
             from app.telegram_bots.producer import DeliveryClaimRetired
@@ -118,7 +120,7 @@ class _FileExport:
             ):
                 raise SpaceDenied("The original file Home is no longer available")
             self._current()
-            async with self.files.registry.admitted(actor=PrincipalRef("human", self.link.owner_user_id), requests={self.instance.home_id: (Permission.READ | Permission.EXPORT, self.home_generation)}) as (writer, admitted):
+            async with self.files.registry.admitted(actor=self.host, requests={self.instance.home_id: (Permission.READ | Permission.EXPORT, self.home_generation)}) as (writer, admitted):
                 if check_delivery is not None:
                     await check_delivery(writer)
                 if protect_content is None:
@@ -141,7 +143,7 @@ class _FileExport:
                     await check_delivery(writer)
                 await self._admit(writer, rows)
 
-            return await self.files.export_file(actor=PrincipalRef("human", self.link.owner_user_id), space_id=self.instance.home_id, path=relative, max_bytes=max_bytes, controller_admission=admitted)
+            return await self.files.export_file(actor=self.host, space_id=self.instance.home_id, path=relative, max_bytes=max_bytes, controller_admission=admitted)
 
         return await await_drained(perform())
 
@@ -162,11 +164,11 @@ async def prepare_file_export(authority, link, *, current):
 
         instance = await authority.instance_view(link)
         check()
-        if instance.status != "active" or not agent_access.meets(instance.permissions, agent_access.INSPECT):
+        if instance.status != "active" or not agent_access.meets(instance.access):
             raise AgentDenied("The current file recipient is unavailable")
         await require(link.owner_user_id, "agents:read", "threads:read", "runs:read")
         check()
-        home = await files.registry.get(actor=PrincipalRef("human", link.owner_user_id), space_id=instance.home_id, permission=Permission.READ | Permission.EXPORT)
+        home = await files.registry.get(actor=agent_access.area(instance, PrincipalRef("human", link.owner_user_id)), space_id=instance.home_id, permission=Permission.READ | Permission.EXPORT)
         check()
         owner = await authority.prepare_live_owner(link.owner_user_id)
         check()

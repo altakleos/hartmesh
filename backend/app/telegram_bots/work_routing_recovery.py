@@ -143,11 +143,11 @@ class _RoutingRecoveryProjection(_RecoveryProjection):
         return self.candidates.extend(super().extend(query))
 
     def check(self, rows):
-        _bot, target, permissions, policy = rows[0][:4]
+        _bot, _target, permissions, policy = rows[0][:4]
         work, request, unresolved = rows[0][8:11]
-        if not agent_access.manages(permissions, agent_access.MANAGE_WORK):
+        if not agent_access.manages(permissions):
             raise AgentDenied("The request is unavailable")
-        if work.revision != self.source.seen["work_revision"] or request.revision != self.source.seen["revision"] or unresolved or (target.custody == "company" and policy == "protected") != self.source.protected:
+        if work.revision != self.source.seen["work_revision"] or request.revision != self.source.seen["revision"] or unresolved or (policy == "protected") != self.source.protected:
             raise DeliveryRetry(timedelta(seconds=5))
         if request.state == "closed":
             raise ProductSourceRetired()

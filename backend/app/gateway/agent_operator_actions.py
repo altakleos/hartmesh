@@ -14,6 +14,7 @@ from sqlalchemy.orm import load_only
 from app.gateway.agent_operator_contract import CommandFailed, CommandRefused
 from deerflow.agent_instances.contract import AgentConflict, Refusal
 from deerflow.agent_instances.host_operations import require_orphaned
+from deerflow.agent_instances.service import slot_kind
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkRow
 from deerflow.persistence.run.model import RunRow
@@ -97,7 +98,7 @@ class OperatorActions:
         async with self.files.registry._sf() as session:
             row = await session.get(AgentInstanceRow, instance_id)
         if row is None:
-            raise CommandRefused(f"no AI assistant or AI employee has id {instance_id}")
+            raise CommandRefused(f"no synth has id {instance_id}")
         return row
 
     async def _open_workspace(self, instance):
@@ -277,8 +278,8 @@ class OperatorActions:
             original = await session.scalar(select(SpaceBackingRow).where(SpaceBackingRow.space_id == instance.home_id))
         slot = original.slot_id if original else None
         owner = await self.repository.get_user_by_id(instance.owner_id) if instance.owner_id else None
-        owner_document = {"id": instance.owner_id, "email": owner.email if owner else None} if instance.custody == "personal" else None
-        kind = "assistant" if instance.custody == "personal" else "employee"
+        owner_document = {"id": instance.owner_id, "email": owner.email if owner else None} if instance.owner_id else None
+        kind = slot_kind(instance)
 
         async def admission(session):
             current = await session.scalar(select(AgentInstanceRow).where(AgentInstanceRow.id == instance_id).with_for_update().execution_options(populate_existing=True))
@@ -335,7 +336,7 @@ class OperatorActions:
                 slots, _allowances = await self._slots(snapshot)
                 use = next((row["use"] for row in slots if row["slot_id"] == slot), "unclaimed")
             code = 2 if not released or use == "unclaimed" else 0
-            note = f"AI {kind} {instance_id} deleted"
+            note = f"synth {instance_id} deleted"
             if not released:
                 note += f"; the Gateway had not freed slot {slot} after {wait_seconds:g} s; agent_instances list shows when it has"
             elif use == "unclaimed":
@@ -412,7 +413,7 @@ class OperatorActions:
                 returncode=code,
                 instance_id=instance_id,
                 verdict="exported",
-                space={"space_id": instance.home_id, "slot_id": binding.slot_id, "kind": "assistant" if instance.custody == "personal" else "employee"},
+                space={"space_id": instance.home_id, "slot_id": binding.slot_id, "kind": slot_kind(instance)},
                 workspace_closed=bool(closure["attachments"]),
                 **archive,
                 **closure,

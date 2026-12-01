@@ -725,7 +725,7 @@ IMAGE_REMINDER = """- Including Images and Mermaid: Images and Mermaid diagrams 
 
 SYSTEM_PROMPT_TEMPLATE = """
 <role>
-You are {agent_name}, an {agent_role}.
+You are {agent_name}, {agent_role}.
 </role>
 
 User input is wrapped in `--- BEGIN USER INPUT ---` / `--- END USER INPUT ---`
@@ -1426,7 +1426,7 @@ def apply_prompt_template(
         clarification_system=interaction_policy.clarification_system,
         clarification_reminder=interaction_policy.clarification_reminder,
         agent_name=agent_name or product_name(app_config),
-        agent_role=runtime_scope.agent_role if runtime_scope is not None else "AI",
+        agent_role=runtime_scope.agent_role if runtime_scope is not None else "an AI",
         product_name=product_name(app_config),
         soul=("<soul>\n" + html.escape(adopted_soul, quote=False) + "\n</soul>\n") if adopted_soul is not None else (get_agent_soul(agent_name, user_id=user_id) if agent_soul is None else _format_agent_soul(agent_soul)),
         self_update_section="" if adopted_soul is not None else _build_self_update_section(agent_name),

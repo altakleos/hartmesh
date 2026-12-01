@@ -54,7 +54,6 @@ class OrdinaryMemoryThreads:
 
 
 async def _thread_scope(request, thread_id, owner):
-    from deerflow.agent_instances.contract import AgentPermission
     from deerflow.agent_instances.conversations import AgentConversations
     from deerflow.spaces.contract import PrincipalRef
 
@@ -71,7 +70,7 @@ async def _thread_scope(request, thread_id, owner):
         if not isinstance(row, Mapping) or row.get("thread_id") != thread_id or row.get("user_id") != owner:
             raise ChannelReadDenied()
         binding = await authority.binding(thread_id) if authority is not None else None
-        if binding is not None and not await authority.allowed(actor=PrincipalRef("human", owner), thread_id=thread_id, permission=AgentPermission.INSPECT):
+        if binding is not None and not await authority.allowed(actor=PrincipalRef("human", owner), thread_id=thread_id):
             raise ChannelReadDenied()
         if (
             get_thread_store(request) is not store

@@ -10,7 +10,6 @@ from sqlalchemy.orm import aliased
 from app.telegram_bots.authority import AccessOff, AuthorityUnavailable, CeilingRefused, require
 from deerflow.agent_instances import agent_access
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied, Refusal
-from deerflow.agent_instances.work import INSPECT
 from deerflow.agent_instances.work_contract import DelegateWork
 from deerflow.persistence.agent_instances.work import AgentWorkEventRow
 from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramBotLinkRow, TelegramCallbackRow, TelegramOutboxRow
@@ -311,7 +310,7 @@ class DelegateActionMethods:
         actor = PrincipalRef("human", act.owner_user_id)
         body = request_for("delegate", act.body, identity=act.id)
         async with self.session_factory() as reader:
-            parent, _view = await self.work._parent(reader, actor, act.instance_id, INSPECT)
+            parent, _view = await self.work._parent(reader, actor, act.instance_id)
             receipt = await self.work._receipt(reader, actor, parent, body, None)
         if receipt is not None:
             return receipt
@@ -615,7 +614,7 @@ class DelegateProjection:
         if self.consent is not None:
             root = rows[0][self.draft.column + 2]
             self.consent.check(rows, root, _snapshot(parent) if parent is not None else _snapshot(saved), _snapshot(saved) if parent is not None else None)
-        if "due_at" in saved.body and not agent_access.manages(rows[0][2], agent_access.MANAGE_WORK):
+        if "due_at" in saved.body and not agent_access.manages(rows[0][2]):
             raise AgentDenied("A due date requires current management access", reason="manage-required")
         if not self.attempt_current():
             raise AuthorityUnavailable()
