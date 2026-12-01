@@ -21,6 +21,7 @@ from test_threads_router import (
 
 from app.gateway.agent_conversations import _chunk_without_context, guard_response
 from app.gateway.routers import runs, thread_runs, threads
+from app.gateway.services import normalize_input, strip_server_owned_state_metadata
 from deerflow.agent_instances.hidden_context import is_hidden_context, without_hidden_context
 from deerflow.persistence.thread_meta.memory import THREADS_NS
 from deerflow.runtime.events.store.memory import MemoryRunEventStore
@@ -56,13 +57,23 @@ def ids(messages):
 
 
 def test_the_memory_and_the_reminders_are_recognized_wherever_a_message_sits():
-    memory = {"type": "human", "id": "m1__memory", "content": "x", "additional_kwargs": {}}
+    memory = {"type": "human", "id": "m1__memory", "content": "x", "additional_kwargs": dict(REMINDER_KWARGS)}
     reminder = {"type": "system", "id": "m1", "content": "x", "additional_kwargs": {"dynamic_context_reminder": True}}
     row = {"event_type": "llm.human.input", "seq": 4, "content": memory}
     plain = {"type": "human", "id": "m2", "content": "Hello", "additional_kwargs": {"hide_from_ui": True}}
     assert [is_hidden_context(item) for item in (memory, reminder, row, plain, "text", None)] == [True, True, True, False, False, False]
     nested = {"values": {"messages": [plain, memory, reminder]}, "checkpoints": [{"messages": [row, plain]}], "title": "T"}
     assert without_hidden_context(nested) == {"values": {"messages": [plain]}, "checkpoints": [{"messages": [plain]}], "title": "T"}
+
+
+@pytest.mark.parametrize("extra", [{}, {"hide_from_ui": True}, {"dynamic_context_reminder": False}])
+def test_an_id_that_looks_like_the_memory_hides_nothing_without_the_servers_flag(extra):
+    """Anyone may choose a message id; only the host sets the flag, so the id alone proves nothing."""
+    lookalike = {"type": "human", "id": "x__memory", "content": "Hello", "additional_kwargs": extra}
+    assert not is_hidden_context(lookalike)
+    assert not is_hidden_context(HumanMessage(content="Hello", id="x__memory", additional_kwargs=extra))
+    assert not is_hidden_context({"event_type": "llm.human.input", "seq": 4, "content": lookalike})
+    assert without_hidden_context({"messages": [lookalike]}) == {"messages": [lookalike]}
 
 
 def test_state_history_and_the_thread_leave_the_memory_out_of_a_synths_thread():
@@ -146,6 +157,7 @@ def test_the_messages_of_a_run_leave_the_memory_out_through_either_route(monkeyp
         return True
 
     monkeypatch.setattr(agent_conversations, "require_conversation", synth_thread)
+    monkeypatch.setattr(runs, "require_conversation", synth_thread)  # the route holds its own binding of the name
     with TestClient(app) as client:
         answer = client.get("/api/runs/run-1/messages")
     assert answer.status_code == 200, answer.text
@@ -242,3 +254,93 @@ def test_a_synths_export_leaves_the_memory_out(monkeypatch):
     assert ids(synth.messages) == ["m1__user", "a1"]
     assert "m1__memory" in ids(ordinary.messages)
     assert threads and thread_runs
+
+
+# A participant chooses the id of the message they send, and the Gateway keeps it. Whatever id they choose,
+# their message is part of the conversation everyone reads: only what the host marked as its own is hidden.
+
+
+def participants_message():
+    """A participant's message as the Gateway admits it: the client's id stays, the host's markers cannot be forged."""
+    sent = {"type": "human", "id": "x__memory", "content": "Please look at the invoice", "additional_kwargs": {"dynamic_context_reminder": True}}
+    (admitted,) = normalize_input({"messages": [sent]})["messages"]
+    assert admitted.id == "x__memory" and not admitted.additional_kwargs.get("dynamic_context_reminder")
+    return admitted
+
+
+def test_a_participants_message_keeps_its_id_and_cannot_carry_the_hosts_marker_into_a_run():
+    admitted = participants_message()
+    assert not is_hidden_context(admitted) and not is_hidden_context(admitted.model_dump())
+    state = strip_server_owned_state_metadata({"messages": [{"type": "human", "id": "x__memory", "content": "Hi", "additional_kwargs": {"dynamic_context_reminder": True}}]})
+    assert [(m.id, is_hidden_context(m)) for m in state["messages"]] == [("x__memory", False)]
+
+
+def test_state_history_and_the_thread_show_a_participants_message_whatever_its_id():
+    app, store, checkpointer = _build_thread_app()
+    marker(app)
+    store.put(THREADS_NS, THREAD, {"thread_id": THREAD, "user_id": None, "metadata": {}})
+    asyncio.run(_write_checkpoint(checkpointer, THREAD, "00000000-0000-0000-0000-000000000001", [*checkpoint_messages(), participants_message()], step=1))
+    with TestClient(app) as client:
+        for synth in (False, True):
+            headers = {"x-synth-thread": THREAD} if synth else {}
+            state = client.get(f"/api/threads/{THREAD}/state", headers=headers)
+            history = client.post(f"/api/threads/{THREAD}/history", json={"limit": 5}, headers=headers)
+            thread = client.get(f"/api/threads/{THREAD}", headers=headers)
+            assert (state.status_code, history.status_code, thread.status_code) == (200, 200, 200), (state.text, history.text, thread.text)
+            expected = ["m1__user", "a1", "x__memory"] if synth else ["m1", "m1__memory", "m1__user", "a1", "x__memory"]
+            assert (ids(state.json()["values"]["messages"]), ids(history.json()[0]["values"]["messages"]), ids(thread.json()["values"]["messages"])) == (expected,) * 3
+            assert (MEMORY_TEXT in state.text) is (not synth)
+
+
+def test_the_message_feeds_show_a_participants_message_whatever_its_id():
+    store = MemoryRunEventStore()
+    hidden_rows(store)
+    admitted = participants_message()
+    asyncio.run(store.put(thread_id=THREAD, run_id="run-1", event_type="llm.human.input", category="message", content=admitted.model_dump(), metadata={"caller": "lead_agent"}))
+    app = marker(_make_app(store))
+    with TestClient(app) as client:
+        for synth in (False, True):
+            headers = {"x-synth-thread": THREAD} if synth else {}
+            page = client.get(f"/api/threads/{THREAD}/messages/page?limit=10", headers=headers)
+            listed = client.get(f"/api/threads/{THREAD}/messages?limit=10", headers=headers)
+            assert (page.status_code, listed.status_code) == (200, 200), (page.text, listed.text)
+            assert "Please look at the invoice" in page.text and "Please look at the invoice" in listed.text
+            assert (MEMORY_TEXT in page.text, MEMORY_TEXT in listed.text) == (not synth,) * 2
+
+
+def test_the_stream_of_a_synths_thread_carries_a_participants_message_whatever_its_id():
+    admitted = participants_message().model_dump()
+    state = {"messages": [message.model_dump() for message in checkpoint_messages()] + [admitted]}
+    cleaned = _chunk_without_context(frame("values", state))
+    assert MEMORY_TEXT not in cleaned and "Current date" not in cleaned
+    assert "Please look at the invoice" in cleaned and "x__memory" in cleaned
+    sent_alone = frame("messages", [admitted, {"langgraph_node": "model"}])
+    assert _chunk_without_context(sent_alone) == sent_alone
+
+
+def test_a_synths_export_keeps_a_participants_message_whatever_its_id(monkeypatch):
+    from app.gateway import agent_conversations, transcript
+
+    admitted = participants_message().model_dump()
+    memory = {"type": "human", "id": "m1__memory", "content": MEMORY_TEXT, "additional_kwargs": dict(REMINDER_KWARGS)}
+    snapshot = SimpleNamespace(values={"messages": [memory, admitted], "title": "T"}, config={"configurable": {"checkpoint_id": "c"}})
+
+    class Accessor:
+        async def aget(self, config):
+            return snapshot
+
+    async def feed(*args, **kwargs):
+        return [memory, admitted]
+
+    async def inspection(scope, thread_id, *, user_id=None):
+        return SimpleNamespace() if thread_id == "synth" else None
+
+    monkeypatch.setattr(transcript, "feed_messages", feed)
+    monkeypatch.setattr(transcript, "build_checkpoint_state_accessor", lambda *args, **kwargs: (Accessor(), {}))
+    monkeypatch.setattr(transcript, "get_run_event_store", lambda scope: None)
+    monkeypatch.setattr(transcript, "get_run_manager", lambda scope: None)
+    monkeypatch.setattr(agent_conversations, "inspection_for_read", inspection)
+    synth = asyncio.run(transcript.read_conversation(SimpleNamespace(), "synth", None, user_id="bob"))
+    ordinary = asyncio.run(transcript.read_conversation(SimpleNamespace(), "ordinary", None, user_id="bob"))
+    assert ids(synth.messages) == ["x__memory"]
+    assert ids(ordinary.messages) == ["m1__memory", "x__memory"]

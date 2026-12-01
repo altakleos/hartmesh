@@ -325,7 +325,8 @@ the owner's routes bind no brief. A fact's source reaches the owner only as
 gives it to the model as data in the call's own copy, which keeps the person's text as
 its original so that neither the checkpoint nor the journal holds the line
 (`tests/test_synth_sender_names.py`). `hidden_context.py` leaves the memory and the
-reminders out of every read of a synth's thread, streams included.
+reminders out of every read of a synth's thread, streams included; it knows them by the
+host's flag alone, never by an id, which the sender chooses.
 Resource→thread→instance locks admit snapshots/commits; release before extraction.
 Capture epoch when queued and retain it across retries. Clear/import retire old
 epochs atomically; lifecycle generations and conversation tombstones reject stale
