@@ -25,9 +25,9 @@ class ThreadMetaRepository(ThreadMetaStore):
         self._sf = session_factory
         self.instance_authority = instance_authority
 
-    async def _scope(self, user_id):
+    async def _scope(self, user_id, *, assignments=True):
         if self.instance_authority is not None:
-            return await self.instance_authority.clause(user_id)
+            return await self.instance_authority.clause(user_id, assignments=assignments)
         return ThreadMetaRow.user_id == user_id
 
     @staticmethod
@@ -261,8 +261,10 @@ class ThreadMetaRepository(ThreadMetaStore):
             ThreadMetaRow.updated_at.desc(),
             ThreadMetaRow.thread_id.desc(),
         )
+        needle = query.strip().casefold() if query else ""
         if resolved_user_id is not None:
-            stmt = stmt.where(await self._scope(resolved_user_id))
+            # An assignment's conversation is found by its title, and is on no list.
+            stmt = stmt.where(await self._scope(resolved_user_id, assignments=bool(needle)))
         if status:
             stmt = stmt.where(ThreadMetaRow.status == status)
 
@@ -292,7 +294,6 @@ class ThreadMetaRepository(ThreadMetaStore):
             else:
                 stmt = stmt.where(ThreadMetaRow.project_id == project_id)
 
-        needle = query.strip().casefold() if query else ""
         async with self._sf() as session:
             if not needle:
                 result = await session.execute(stmt.limit(limit).offset(offset))
@@ -452,7 +453,9 @@ class ThreadMetaRepository(ThreadMetaStore):
         thread_id: str,
         *,
         user_id: str | None | _AutoSentinel = AUTO,
+        admission=None,
     ) -> None:
+        """Remove the row; ``admission`` may still refuse, under the locks of the deletion."""
         resolved_user_id = resolve_user_id(user_id, method_name="ThreadMetaRepository.delete")
         async with self._sf() as session:
             if session.get_bind().dialect.name == "sqlite":
@@ -462,5 +465,7 @@ class ThreadMetaRepository(ThreadMetaStore):
                 row = (await session.execute(select(ThreadMetaRow).where(ThreadMetaRow.thread_id == thread_id).with_for_update())).scalar_one_or_none()
             if row is None or not await self._check_ownership(session, thread_id, resolved_user_id, mutation=True):
                 return
+            if admission is not None:
+                await admission(session)
             await session.delete(row)
             await session.commit()

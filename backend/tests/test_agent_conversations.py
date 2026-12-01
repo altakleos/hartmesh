@@ -17,13 +17,14 @@ from deerflow.persistence.agent_instances.model import AgentConversationParticip
 from deerflow.persistence.base import Base
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.persistence.thread_meta.sql import ThreadMetaRepository
+from deerflow.persistence.user.model import UserRow
 from deerflow.spaces.contract import InvalidPrincipal
 
 
 async def conversations(instances):
     agents, files, sf, catalog = instances
     async with sf.kw["bind"].begin() as connection:
-        await connection.run_sync(Base.metadata.create_all, tables=[row.__table__ for row in (ThreadMetaRow, AgentConversationRow, AgentConversationParticipantRow)])
+        await connection.run_sync(Base.metadata.create_all, tables=[row.__table__ for row in (UserRow, ThreadMetaRow, AgentConversationRow, AgentConversationParticipantRow)])
     authority = AgentConversations(agents)
     threads = ThreadMetaRepository(sf, instance_authority=authority)
     return agents, authority, threads, sf

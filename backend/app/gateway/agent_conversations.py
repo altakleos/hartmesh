@@ -50,18 +50,33 @@ async def admit_request(request):
         raise HTTPException(501, "Use the agent's Home Space for instance resources")
     if (suffix[:1] == ["artifacts"] and request.method not in {"GET", "HEAD"}) or suffix[-2:] == ["artifacts", "archive"]:
         raise HTTPException(501, "Use the agent's Home Space for editing and downloads")
+    from app.gateway.conversation_people import admit_write
+
+    await admit_write(request, _authority(request), thread_id, suffix)
 
 
-async def require_run_cancellation(request, record):
+async def admit_run(request, thread_id):
+    """The gate of a run whose thread is named in its body, where the path names none."""
+    if await require_conversation(request, thread_id):
+        from app.gateway.conversation_people import admit_write
+
+        await admit_write(request, _authority(request), thread_id, ["runs"])
+
+
+async def require_run_cancellation(request, record, *, action="interrupt"):
     if not await require_conversation(request, record.thread_id):
         return
-    return (await _actor(request)).subject_id
+    from app.gateway.conversation_people import admit_cancel
+
+    actor = await _actor(request)
+    await admit_cancel(request, _authority(request), record.thread_id, record, actor, rollback=action == "rollback")
+    return actor.subject_id
 
 
 def guard_response(request, response):
     thread_id = getattr(request.state, "agent_conversation_thread_id", None)
     iterator = getattr(response, "body_iterator", None)
-    if thread_id is None or iterator is None or not response.headers.get("content-type", "").startswith("text/event-stream"):
+    if thread_id is None or iterator is None or not response.headers.get("content-type", "").startswith(("text/event-stream", "application/x-ndjson")):
         return response
 
     async def admitted_body():
@@ -85,9 +100,15 @@ async def execution_for_run(request, thread_id, *, require_ready=False):
     authority = _authority(request)
     if not isinstance(authority, AgentConversations) or await authority.binding(thread_id) is None:
         return None
+    actor = await _actor(request)
     try:
-        return await authority.execution(actor=await _actor(request), thread_id=thread_id, require_ready=require_ready)
+        return await authority.execution(actor=actor, thread_id=thread_id, require_ready=require_ready)
     except AgentDenied:
+        conversation = await authority.described(thread_id)
+        if conversation is not None and conversation.status == "suspended" and await authority.allowed(actor=actor, thread_id=thread_id):
+            from app.gateway.conversation_people import paused
+
+            raise await paused(conversation) from None
         raise SynthUnavailable() from None
 
 

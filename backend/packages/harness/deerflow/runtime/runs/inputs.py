@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from typing import Any, Literal
 from uuid import NAMESPACE_URL, uuid5
 
+from deerflow.utils.messages import SENDER_ID_KEY, SENDER_NAME_KEY
 from deerflow.utils.time import now_iso
 
 MAX_INPUTS = 16
@@ -25,6 +26,12 @@ class InputConflict(ValueError):
 
 class InputCancelled(InputConflict):
     """The atomic dispatch claim found an explicitly cancelled input."""
+
+
+def input_sender(entry: dict[str, Any]) -> dict[str, str]:
+    """The stamp an entry's message carries, from what the host stored with it."""
+    found = {key: entry.get(key) for key in (SENDER_ID_KEY, SENDER_NAME_KEY)}
+    return found if entry.get("source", "user") == "user" and all(isinstance(value, str) for value in found.values()) else {}
 
 
 def empty_input_state() -> dict[str, Any]:
@@ -49,7 +56,7 @@ class RunInputs:
             raise InputConflict("Run input application requires its owning worker")
         return await self.store.mutate_run_inputs(self.run_id, change, user_id=self.user_id, owner_worker_id=self.worker_id if owned else None)
 
-    async def submit(self, request_id: str, text: str, mode: Literal["queue", "steer"], *, context: dict | None = None, source: Literal["user", "extension"] = "user", source_package: str | None = None) -> dict:
+    async def submit(self, request_id: str, text: str, mode: Literal["queue", "steer"], *, context: dict | None = None, source: Literal["user", "extension"] = "user", source_package: str | None = None, sender: dict | None = None) -> dict:
         if not isinstance(text, str) or not text.strip() or len(text.encode("utf-8")) > MAX_INPUT_BYTES:
             raise InputConflict("Input must contain text of at most 16 KiB")
         if mode not in ("queue", "steer") or not isinstance(request_id, str) or not 1 <= len(request_id) <= 96:
@@ -83,6 +90,10 @@ class RunInputs:
             }
             if source_package is not None:
                 entry["source_package"] = source_package
+            if sender is not None and source == "user":
+                # Who it is from, as the host knew them when it accepted it. A
+                # retry is the same input under any later name.
+                entry.update({key: sender[key] for key in (SENDER_ID_KEY, SENDER_NAME_KEY)})
             state["items"].append(entry)
 
         state = await self._change(change)

@@ -231,12 +231,15 @@ class AuthMiddleware(BaseHTTPMiddleware):
                 # Child run/service tasks inherit this restriction with the actor.
                 with storage_credential_scope(supports_storage_credentials(request)):
                     from app.gateway.agent_conversations import admit_request
-                    from app.gateway.refusals import SynthUnavailable, unavailable_response
+                    from app.gateway.refusals import SynthUnavailable, refusal_handler, unavailable_response
+                    from deerflow.agent_instances.contract import Refusal
 
                     try:
                         await admit_request(request)
                     except SynthUnavailable:
                         return unavailable_response()
+                    except Refusal as exc:
+                        return await refusal_handler(request, exc)
                     except HTTPException as exc:
                         return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
                     from app.gateway.agent_conversations import guard_response

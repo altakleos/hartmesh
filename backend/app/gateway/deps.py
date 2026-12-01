@@ -1038,6 +1038,7 @@ async def langgraph_runtime(app: FastAPI, startup_config: AppConfig) -> AsyncGen
         app.state.run_evidence_reader_factory = StoreRunEvidenceReaderFactory(
             app.state.run_store,
             app.state.run_event_store,
+            conversations=lambda: getattr(app.state, "agent_conversations", None),
         )
 
         # Services are app-scoped. Capture this app's immutable extension set

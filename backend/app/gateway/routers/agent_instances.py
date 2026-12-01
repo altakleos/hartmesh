@@ -1,6 +1,7 @@
 """Persistent instance management; request metadata never authenticates agents."""
 
 import logging
+from datetime import UTC
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
@@ -10,6 +11,7 @@ from fastapi.routing import APIRoute
 from pydantic import Field, model_validator
 
 from app.gateway.agent_discovery import view
+from app.gateway.auth.people import UserIdentifier
 from app.gateway.authz import require_permission
 from app.gateway.refusals import SynthUnavailable, unavailable_response
 from app.gateway.routers.spaces import StrictRequest, _actor, _http_error
@@ -98,6 +100,14 @@ class CreateConversation(StrictRequest):
     creation_id: str = Field(pattern=r"^[0-9a-f]{32}$")
 
 
+class AddParticipant(StrictRequest):
+    user_id: UserIdentifier = Field(min_length=1, max_length=128)
+
+
+class LeaveConversation(StrictRequest):
+    pass
+
+
 class CreateCompanyCopy(StrictRequest):
     creation_id: str = Field(pattern=r"^[0-9a-f]{32}$")
     generation: int = Field(ge=1, le=2**31 - 1)
@@ -134,7 +144,7 @@ async def list_instances(request: Request, limit: int = Query(100, ge=1, le=500)
     service = await _service(request)
     actor = await _actor(request)
     instances = await service.list(actor=actor, relation=relation, limit=limit, offset=offset, include_provisioning=include_provisioning)
-    return {"instances": [view(instance) for instance in instances], "ai_assistants": await service.personal_counts(actor=actor), "unfinished": jsonable_encoder(await service.unfinished(actor=actor))}
+    return {"instances": [view(instance, service) for instance in instances], "ai_assistants": await service.personal_counts(actor=actor), "unfinished": jsonable_encoder(await service.unfinished(actor=actor))}
 
 
 @router.post("", status_code=201)
@@ -156,7 +166,7 @@ async def create_instance(body: CreateInstance, request: Request):
         instance = await service.create(actor=actor, creation_id=body.creation_id, name=body.name, custody=body.custody, definition=definition)
     except AgentDenied as exc:
         raise HTTPException(403, str(exc)) from None
-    return view(instance)
+    return view(instance, service)
 
 
 @router.get("/{instance_id}")
@@ -234,7 +244,7 @@ async def create_company_copy(instance_id: str, body: CreateCompanyCopy, request
         instance = await service.create(actor=actor, creation_id=body.creation_id, name=body.name, custody="company", definition=snapshot, copy_from=instance_id, copy_generation=body.generation)
     except CompanyProvisioningDenied as exc:
         raise HTTPException(403, str(exc)) from None
-    return view(instance)
+    return view(instance, service)
 
 
 @router.get("/{instance_id}/definition")
@@ -320,22 +330,79 @@ async def instance_grants(instance_id: str, request: Request):
 @router.patch("/{instance_id}")
 @require_permission("agents", "write")
 async def rename_instance(instance_id: str, body: RenameInstance, request: Request):
-    instance = await (await _service(request)).rename(actor=await _actor(request), instance_id=instance_id, expected_generation=body.generation, name=body.name)
-    return view(instance)
+    service = await _service(request)
+    instance = await service.rename(actor=await _actor(request), instance_id=instance_id, expected_generation=body.generation, name=body.name)
+    return view(instance, service)
 
 
 @router.post("/{instance_id}/conversations", status_code=201)
 @require_permission("threads", "write")
 @require_permission("agents", "read")
 async def create_conversation(instance_id: str, body: CreateConversation, request: Request):
+    from app.gateway.conversation_people import paused
+
     service = await _service(request)
     actor = await _actor(request)
-    await service.get(actor=actor, instance_id=instance_id)
+    synth = await service.get(actor=actor, instance_id=instance_id)
+    if synth.status == "suspended":
+        raise await paused(synth)
     await _require_ready(request, service, instance_id)
     authority = getattr(request.app.state, "agent_conversations", None)
     if authority is None:
         raise HTTPException(501, "Agent conversation runtime is unavailable")
-    return await authority.create(actor=actor, instance_id=instance_id, creation_id=body.creation_id)
+    try:
+        return await authority.create(actor=actor, instance_id=instance_id, creation_id=body.creation_id)
+    except AgentDenied:
+        synth = await service.get(actor=actor, instance_id=instance_id)
+        if synth.status == "suspended":
+            raise await paused(synth) from None
+        raise
+
+
+async def _conversation_authority(request, instance_id):
+    service = await _service(request)
+    actor = await _actor(request)
+    await service.get(actor=actor, instance_id=instance_id)
+    authority = getattr(request.app.state, "agent_conversations", None)
+    if authority is None:
+        raise HTTPException(501, "Agent conversation runtime is unavailable")
+    return authority, actor
+
+
+def _participant(row):
+    return {"user_id": row.user_id, "added_by": row.added_by, "added_at": row.added_at.replace(tzinfo=UTC) if row.added_at.tzinfo is None else row.added_at}
+
+
+@router.get("/{instance_id}/conversations/{thread_id}/participants")
+@require_permission("agents", "read")
+@require_permission("threads", "read")
+async def list_participants(instance_id: str, thread_id: ThreadId, request: Request):
+    from deerflow.agent_instances import conversation_people
+
+    authority, actor = await _conversation_authority(request, instance_id)
+    kind, requester_id, rows = await conversation_people.participants(authority, actor=actor, instance_id=instance_id, thread_id=thread_id)
+    return {"participants": [_participant(row) for row in rows], "kind": kind, "requester_id": requester_id}
+
+
+@router.post("/{instance_id}/conversations/{thread_id}/participants", status_code=201)
+@require_permission("agents", "read")
+@require_permission("threads", "write")
+async def add_participant(instance_id: str, thread_id: ThreadId, body: AddParticipant, request: Request):
+    from app.gateway import conversation_people
+
+    authority, actor = await _conversation_authority(request, instance_id)
+    return _participant(await conversation_people.add(request, authority, actor=actor, instance_id=instance_id, thread_id=thread_id, person_id=body.user_id))
+
+
+@router.post("/{instance_id}/conversations/{thread_id}/participants/leave", status_code=204)
+@require_permission("agents", "read")
+@require_permission("threads", "write")
+async def leave_conversation(instance_id: str, thread_id: ThreadId, body: LeaveConversation, request: Request):
+    from app.gateway import conversation_people
+
+    authority, actor = await _conversation_authority(request, instance_id)
+    await conversation_people.leave(request, authority, actor=actor, instance_id=instance_id, thread_id=thread_id)
+    return Response(status_code=204)
 
 
 @router.get("/conversations/{thread_id}/instance")
@@ -421,7 +488,7 @@ async def change_lifecycle(instance_id: str, body: LifecycleChange, request: Req
 
         release = await release_deleted_space(request.app, result["instance"].home_id)
         result["space_released"] = release.get("complete") is True and release.get("slot_released") is True
-    return {**result, "instance": view(result["instance"])}
+    return {**result, "instance": view(result["instance"], service)}
 
 
 class AbandonLifecycle(StrictRequest):
@@ -440,7 +507,7 @@ async def abandon_lifecycle(instance_id: str, body: AbandonLifecycle, request: R
     await service.get(actor=actor, instance_id=instance_id, owner=True, include_deleted=True)
     await _lifecycle_ready(service, instance_id, allow_unverified=True)
     result = await InstanceLifecycle(service, proposal_admission=_proposal_admission(request, actor, write=True)).abandon(actor=actor, instance_id=instance_id, expected_generation=body.generation, operation_id=body.operation_id)
-    return {**result, "instance": view(result["instance"])}
+    return {**result, "instance": view(result["instance"], service)}
 
 
 class CreateMemoryFact(StrictRequest):

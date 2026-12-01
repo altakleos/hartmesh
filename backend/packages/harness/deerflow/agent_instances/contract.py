@@ -104,6 +104,13 @@ class ResidentFilesBusy(ResidentUnavailable):
     template = "{name}'s files are being changed right now and cannot be used. Try again in a few minutes."
 
 
+class LeftConversation(Refusal, AgentDenied):
+    """The person a run answers is no longer in its conversation."""
+
+    def __init__(self):
+        super().__init__("You are no longer in this conversation, so this reply was stopped.", reason="not-participant")
+
+
 RESIDENT_INTERRUPTED = "ResidentInterrupted"
 
 

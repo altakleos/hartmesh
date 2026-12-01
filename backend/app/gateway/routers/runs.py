@@ -12,6 +12,7 @@ import logging
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 
+from app.gateway.agent_conversations import admit_run, require_conversation
 from app.gateway.authz import require_permission
 from app.gateway.deps import get_feedback_repo, get_run_event_store, get_run_manager, get_run_store, get_stream_bridge
 from app.gateway.pagination import trim_run_message_page
@@ -47,6 +48,7 @@ async def stateless_stream(body: RunCreateRequest, request: Request) -> Streamin
     Otherwise a new temporary thread is created.
     """
     thread_id = _resolve_thread_id(body)
+    await admit_run(request, thread_id)
     bridge = get_stream_bridge(request)
     run_mgr = get_run_manager(request)
     record = await start_run(body, thread_id, request)
@@ -68,6 +70,7 @@ async def stateless_wait(body: RunCreateRequest, request: Request) -> dict:
     Otherwise a new temporary thread is created.
     """
     thread_id = _resolve_thread_id(body)
+    await admit_run(request, thread_id)
     bridge = get_stream_bridge(request)
     run_mgr = get_run_manager(request)
     record = await start_run(body, thread_id, request)
@@ -105,11 +108,8 @@ async def _resolve_run(run_id: str, request: Request) -> dict:
     """Fetch run by run_id with user ownership check. Raises 404 if not found."""
     run_store = get_run_store(request)
     record = await run_store.get(run_id, user_id=None)
-    if record is not None:
-        from app.gateway.agent_conversations import require_conversation
-
-        if not await require_conversation(request, record["thread_id"]):
-            record = await run_store.get(run_id)  # Legacy requester isolation remains unchanged.
+    if record is not None and not await require_conversation(request, record["thread_id"]):
+        record = await run_store.get(run_id)  # Legacy requester isolation remains unchanged.
     if record is None:
         raise HTTPException(status_code=404, detail=f"Run {run_id} not found")
     return record
@@ -135,12 +135,15 @@ async def run_messages(
     """
     run = await _resolve_run(run_id, request)
     event_store = get_run_event_store(request)
+    # Everyone in a synth's conversation reads all of it, whoever a reply answers.
+    everyone = {"user_id": None} if await require_conversation(request, run["thread_id"]) else {}
     rows = await event_store.list_messages_by_run(
         run["thread_id"],
         run_id,
         limit=limit + 1,
         before_seq=before_seq,
         after_seq=after_seq,
+        **everyone,
     )
     data, has_more = trim_run_message_page(rows, limit=limit, after_seq=after_seq)
     return {"data": data, "has_more": has_more}
