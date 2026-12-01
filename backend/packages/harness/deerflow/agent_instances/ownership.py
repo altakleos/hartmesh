@@ -176,7 +176,7 @@ async def seat_released(session, rows, user_id, *, now: datetime) -> int:
 
 async def remove_sharing(session, user_id) -> int:
     """Nothing is shared with this person any more."""
-    rows = (await session.scalars(select(AgentInstanceGrantRow).filter_by(user_id=user_id).order_by(AgentInstanceGrantRow.instance_id).with_for_update())).all()
+    rows = (await session.scalars(select(AgentInstanceGrantRow).where(AgentInstanceGrantRow.user_id == user_id).order_by(AgentInstanceGrantRow.instance_id).with_for_update())).all()
     for row in rows:
         await session.delete(row)
     return len(rows)

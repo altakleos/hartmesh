@@ -281,12 +281,12 @@ async def test_an_open_question_goes_to_the_new_owner(world, admin):  # noqa: F8
 
 async def test_the_person_named_goes_over_the_limit_and_keeps_every_synth(world, admin):  # noqa: F811 (shared fixture)
     own = [await world.bare("private", owner=world.peer) for _ in range(5)]
-    first, second = await world.synth(), await world.synth()
+    first, second, third = await world.synth(), await world.synth(), await world.synth()
     assert await admin.give(world.peer, first.id) == [done(first)]
     await world.disable()
-    assert await admin.give(world.peer, second.id) == [done(second)]
+    assert await admin.give(world.peer, second.id, third.id) == [done(second), done(third)]
     counts = (await admin.company())["counts"]
-    assert {"user_id": world.peer, "owned": 7, "account_off": False} in counts["people"] and counts["in_use"] == 7 and counts["per_user"] == 5
+    assert {"user_id": world.peer, "owned": 8, "account_off": False} in counts["people"] and counts["in_use"] == 8 and counts["per_user"] == 5
     assert [await world.row(agent) is not None for agent in own] == [True] * 5
 
 
