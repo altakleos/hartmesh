@@ -305,7 +305,7 @@ def test_work_qualification_uses_one_shared_assistant_and_exact_recovery_evidenc
     tree = ast.parse((ROOT / "backend/tests/test_compose_instance_acceptance.py").read_text(encoding="utf-8"))
     functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
     fixture = ast.unparse(functions["employee"])
-    assert "scope='module'" in fixture and "work_policy" in fixture and "personal" in fixture
+    assert "scope='module'" in fixture and "work_policy" in fixture and "'sharing': 'private'" in fixture
     killed = ast.unparse(functions[STORAGE_TESTS[15]])
     assert "'kill', '-s', 'KILL', 'gateway'" in killed
     assert "'run-orphaned'" in killed and "'attempt_contained'" in killed

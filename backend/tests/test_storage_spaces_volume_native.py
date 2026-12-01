@@ -647,10 +647,14 @@ async def test_agent_two_chats_use_one_qualified_home_with_real_aio_protocol(res
         from deerflow.tools.presentation import validate_presentation
 
         started = time.time()
+        # The run works in its conversation's own folder, which preparation made.
+        folder = first.execution.thread_paths["workspace_path"]
+        assert folder == f"/mnt/spaces/home/conversations/{one['thread_id']}"
+        result_path = folder + "/outputs/result.txt"
         creation = await await_drained(
             run_file_io(
                 first.sandbox.execute_command,
-                "cd /mnt/spaces/home && python3 -c \"import os; print('physical cwd:', os.getcwd()); assert os.getcwd() == '/mnt/spaces/home'; "
+                f"cd {folder} && python3 -c \"import os; print('physical cwd:', os.getcwd()); assert os.getcwd() == '{folder}'; "
                 "open('uploads/input.txt','w').write('input'); open('outputs/result.txt','w').write('native output'); print('HARTMESH_OUTPUT_CREATED')\"",
             )
         )
@@ -667,13 +671,14 @@ async def test_agent_two_chats_use_one_qualified_home_with_real_aio_protocol(res
             )
             assert "HARTMESH_NO_LINK" in untranslated.splitlines(), untranslated
             assert "No such file or directory" in untranslated and "HARTMESH_NOTHING_WRITTEN" in untranslated.splitlines(), untranslated
-        assert await await_drained(run_file_io(first.sandbox.read_file, "/mnt/spaces/home/outputs/result.txt")) == "native output"
+        assert await await_drained(run_file_io(first.sandbox.read_file, result_path)) == "native output"
         with execution_scope(first.execution) as environment:
             environment.provider = first
             presentation_runtime = SimpleNamespace(context={AGENT_EXECUTION_CONTEXT_KEY: first.execution, "thread_id": first.execution.thread_id}, state={"thread_data": first.execution.thread_paths})
             presentation = await await_drained(asyncio.to_thread(validate_presentation, presentation_runtime, ["/mnt/user-data/outputs/result.txt"], written_after=started))
-        assert presentation.presented == ["/mnt/user-data/outputs/result.txt"], presentation.refused
-        assert presentation.sizes == {"/mnt/user-data/outputs/result.txt": 13}
+        # The compatibility name is translated, and the file is stored by its real path.
+        assert presentation.presented == [result_path], presentation.refused
+        assert presentation.sizes == {result_path: 13}
         # Run the actual three consumer writers on qualified Home. These are
         # test-owned executable copies, not evidence of private-skill admission.
         import shlex
@@ -756,7 +761,8 @@ async def test_host_containment_removes_the_real_container_and_the_next_run_atta
     attachments = runtime.files.attachments
     identity = await attachments.retained_attachment(first.sandbox.id)
     assert identity is not None and identity.container_id is not None
-    await await_drained(run_file_io(first.sandbox.write_file, "/mnt/spaces/home/outputs/retained.txt", "retained through host containment"))
+    retained = first.execution.thread_paths["outputs_path"] + "/retained.txt"
+    await await_drained(run_file_io(first.sandbox.write_file, retained, "retained through host containment"))
     await await_drained(run_file_io(first.close))
     assert await attachments.contain_host(identity.id, "operator")
     # SQL liveness reads only active attachments. After fencing, prove physical
@@ -772,7 +778,7 @@ async def test_host_containment_removes_the_real_container_and_the_next_run_atta
     second = await native_prepare(runtime, runtime.alice, conversation["thread_id"])
     replacement = await attachments.retained_attachment(second.sandbox.id)
     assert replacement.id != identity.id and replacement.container_id != identity.container_id
-    assert await await_drained(run_file_io(second.sandbox.read_file, "/mnt/spaces/home/outputs/retained.txt")) == "retained through host containment"
+    assert await await_drained(run_file_io(second.sandbox.read_file, retained)) == "retained through host containment"
 
 
 @pytest.mark.asyncio
