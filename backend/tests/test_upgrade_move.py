@@ -374,6 +374,32 @@ async def test_a_step_of_the_move_left_pending_is_the_owners_to_accept_and_the_m
     assert (await recorded(surface))["phase"] == "complete"
 
 
+@pytest.mark.asyncio
+async def test_a_synths_files_are_never_restored_from_a_backup_by_anyone_the_host_included(surface):
+    """A backup taken before the move would put the old folders back under a complete record."""
+    from deerflow.spaces.contract import HostActor, Permission, SpaceDenied
+    from deerflow.spaces.recovery import SpaceRecovery
+
+    root = await earlier(surface)
+    files = surface.agents.files
+    everything = Permission.READ | Permission.WRITE | Permission.EXPORT | Permission.ADMIN
+    host = HostActor(surface.agent.principal.kind, surface.agent.principal.subject_id, surface.agent.home_id, AsyncMock(return_value=everything))
+    async with surface.sf() as session:
+        generation = (await session.get(SpaceRow, surface.agent.home_id)).generation
+    backup = await SpaceRecovery(files).backup(actor=host, space_id=surface.agent.home_id, expected_generation=generation, operation_id=operation())
+    assert (await move(surface.agents, surface.agent)).finished
+    moved = tree(root)
+    async with surface.sf() as session:
+        generation = (await session.get(SpaceRow, surface.agent.home_id)).generation
+    for actor in (host, ALICE):
+        with pytest.raises(SpaceDenied):
+            await SpaceRecovery(files).restore(actor=actor, space_id=surface.agent.home_id, expected_generation=generation, operation_id=operation(), backup_id=backup.id)
+    assert tree(root) == moved
+    async with surface.sf() as session:
+        restores = [row for row in await session.scalars(select(SpaceFileOperationRow).where(SpaceFileOperationRow.space_id == surface.agent.home_id)) if (row.request or {}).get("action") == "restore"]
+    assert restores == []
+
+
 # Waiting
 
 
