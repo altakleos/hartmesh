@@ -425,6 +425,8 @@ async def test_export_names_no_synth_the_person_can_no_longer_use(db, monkeypatc
     from test_telegram_instance import instance_environment
     from test_telegram_threads import close
 
+    from deerflow.persistence.agent_instances.model import AgentInstanceRow
+
     e = await instance_environment(db, monkeypatch)
     try:
         monkeypatch.setattr("deerflow.persistence.engine.get_session_factory", lambda: db.sessions)
@@ -443,5 +445,12 @@ async def test_export_names_no_synth_the_person_can_no_longer_use(db, monkeypatc
         async with db.sessions.begin() as writer:
             await db.hold(writer, agent, person, "shared")
         assert agent in json.dumps(await telegram_export_document(person))
+        # A synth deleted while they had access stays named; one they had lost before it was deleted does not.
+        async with db.sessions.begin() as writer:
+            (await writer.get(AgentInstanceRow, agent)).status = "deleted"
+        assert agent in json.dumps(await telegram_export_document(person))
+        async with db.sessions.begin() as writer:
+            await db.hold(writer, agent, person, None, next_owner=str(uuid4()))
+        assert agent not in json.dumps(await telegram_export_document(person))
     finally:
         await close(e)

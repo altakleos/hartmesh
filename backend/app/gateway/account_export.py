@@ -184,8 +184,9 @@ async def telegram_export_document(user_id: str) -> dict[str, Any] | None:
         settings = await session.get(TelegramPersonSettingsRow, user_id)
         links = list(await session.scalars(select(TelegramBotLinkRow).where(TelegramBotLinkRow.owner_user_id == user_id).order_by(TelegramBotLinkRow.created_at, TelegramBotLinkRow.id)))
         acts = list(await session.scalars(select(TelegramActRow).where(TelegramActRow.owner_user_id == user_id).order_by(TelegramActRow.created_at, TelegramActRow.id)))
-        # A synth is named only while the person has access to it: an unshare takes its id away from what they download.
-        named = {ref for ref in {link.agent_ref for link in links if link.agent_kind == "instance"} | {act.instance_id for act in acts if act.instance_id} if await agent_access.access(session, ref, user_id) is not None}
+        # A synth is named only to a person who has access to it: an unshare takes its id away from what they
+        # download. One that was deleted while they had access stays named, as it does in the bot's own notice.
+        named = {ref for ref in {link.agent_ref for link in links if link.agent_kind == "instance"} | {act.instance_id for act in acts if act.instance_id} if await agent_access.access(session, ref, user_id, deleted=True) is not None}
     if settings is None and not links:
         return None
     return {
