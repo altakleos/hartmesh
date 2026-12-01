@@ -44,7 +44,7 @@ FILES = {"folder", "selection", "text", "content", "download", "home-operation",
 MEMORY = {"memory", "memory-export", "clear-memory", "import-memory", "add-fact", "change-fact", "delete-fact"}
 LIFECYCLE = {"pause", "delete", "restore", "adopt-brief", "grant", "abandon"}
 MANAGING = (
-    {"grants", "lifecycle", "copy", "give-connection", "remove-connection", "rename", "decline", "adopt", "proposals", "proposal", "command", "ask"}
+    {"grants", "hand-over", "lifecycle", "copy", "give-connection", "remove-connection", "rename", "decline", "adopt", "proposals", "proposal", "command", "ask"}
     | LIFECYCLE
     | {"save-file", "save-scoped-file", "change-files", "change-scoped-files", "home-operation"}
     | MEMORY

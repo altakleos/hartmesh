@@ -33,3 +33,8 @@ def load_agents_api_config_from_dict(config_dict: dict) -> None:
     """Load agents API configuration from a dictionary."""
     global _agents_api_config
     _agents_api_config = AgentsApiConfig(**config_dict)
+
+
+def per_person_synth_limit() -> int:
+    """How many synths one person may own."""
+    return get_agents_api_config().ai_assistants_per_user

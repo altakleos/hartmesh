@@ -441,6 +441,20 @@ async def abandon_lifecycle(instance_id: str, body: AbandonLifecycle, request: R
     return {**result, "instance": view(result["instance"])}
 
 
+class HandOver(StrictRequest):
+    operation_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    owner_id: str = Field(min_length=1, max_length=128)
+
+
+@router.post("/{instance_id}/owner")
+@require_permission("agents", "write")
+@require_permission("agents", "read")
+async def hand_over_instance(instance_id: str, body: HandOver, request: Request):
+    from deerflow.agent_instances.ownership import hand_over
+
+    return view(await hand_over(await _service(request), actor=await _actor(request), instance_id=instance_id, operation_id=body.operation_id, owner_id=body.owner_id))
+
+
 class CreateMemoryFact(StrictRequest):
     content: str = Field(min_length=1, max_length=65536)
     category: str = Field(default="context", min_length=1, max_length=128)

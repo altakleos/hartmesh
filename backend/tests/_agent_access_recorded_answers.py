@@ -38,6 +38,7 @@ RECORDED = {
     "adopt-brief": "gone gone gone gone gone not-owner not-owner changed changed changed not-owner ownerless gone gone pending not-owner",
     "grant": "gone gone gone gone gone not-owner not-owner changed changed changed not-owner ownerless gone gone pending not-owner",
     "abandon": "gone gone gone gone gone not-owner not-owner no-intent no-intent no-intent not-owner ownerless gone gone no-intent not-owner",
+    "hand-over": "gone gone gone gone gone not-owner not-owner no-person no-person no-person not-owner ownerless gone gone pending not-owner",
     "clear-memory": "gone gone gone gone gone not-owner not-owner 200 200 gone not-owner ownerless gone gone gone not-owner",
     "import-memory": "gone gone gone gone gone not-owner not-owner no-facts no-facts no-facts not-owner ownerless gone gone no-facts not-owner",
     "add-fact": "gone gone gone gone gone not-owner not-owner 201 201 gone not-owner ownerless gone gone gone not-owner",
