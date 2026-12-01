@@ -45,7 +45,7 @@ def assignment_intent(item):
     return intent
 
 
-def private_source(link, root, *, instance, permissions, policy, held, clock, config, journal=None, detail=None, transcripts=(), work_enabled=True):
+def private_source(link, root, *, instance, permissions, policy, held, clock, config, journal=None, detail=None, transcripts=()):
     draft = snapshot_draft(link, root)
     if root.cancel_requested_at is not None:
         raise ProductSourceRetired()
@@ -82,14 +82,7 @@ def private_source(link, root, *, instance, permissions, policy, held, clock, co
             raise ProductSourceRetired()
         parent, child, original_event, child_event = journal
         phase, notice, receipt = journal_state(link, root, parent, child, original_event, child_event, now=clock.now(), config=config)
-        if phase == "refused" and notice["key"] == "assign.no_work" and work_enabled:
-            notice = {**notice, "key": "assign.not_saved"}
         data.update(phase=phase, notice=notice, act=action_facts(parent), child=action_facts(child), original_event=event_facts(original_event), child_event=event_facts(child_event))
-        if phase == "refused" and notice["key"] == "assign.no_work":
-            from app.telegram_bots.pages import page_address
-
-            values["product"] = clock.product
-            data["settings_url"] = page_address("web.agentSettings", link, permissions=permissions, ceilings=held, public_base_url=config.public_base_url) if "agents:write" in held else None
         if child is not None:
             data["due_note"] = True
             data["draft"] = {"objective": child.body["objective"], "success_criteria": child.body["success_criteria"], "due_at": None, "due_text": parent.continuation["delegate_source"]["due_text"]}
@@ -203,10 +196,7 @@ class AssignmentProjection:
 
             self.fresh = FreshDraft(root.id, item.id)
         self.detail_projection = WorkDetailProjection(reader, link, detail.record, detail.request, reusable=detail.can_reuse_conversation, expected=detail) if detail is not None and not origin_only else None
-        # Only a known, answered Work-off refusal may bypass the effect policy
-        # for read-only delivery. The final joined frame proves it again below.
-        self.work_off_refusal = journal is not None and journal[0].state in {"refused", "conflict"} and (journal[1] or journal[0]).state in {"refused", "conflict"} and (journal[1] or journal[0]).reason == "work-off"
-        self.projection = DraftProjection(link, root.body["origin"], saved=root, require_work_policy=not self.work_off_refusal and not recovery_only)
+        self.projection = DraftProjection(link, root.body["origin"], saved=root)
         from app.telegram_bots.assignment_proposal_records import ProposalInputs, proposal_primary
 
         self.proposal = ProposalInputs(link, item) if proposal_primary(item.payload) else None
@@ -315,9 +305,6 @@ class AssignmentProjection:
             journal=journal,
             detail=detail,
             transcripts=transcripts,
-            work_enabled=self.projection.work_enabled,
         )
-        if not self.projection.work_enabled and (not self.work_off_refusal or self.source.work["phase"] != "refused" or self.source.work["notice"]["key"] != "assign.no_work"):
-            raise ProductSourceRetired()
         if self.expected is not None and not same_body(self.source.__dict__, self.expected.__dict__):
             raise ProductSourceRetired()

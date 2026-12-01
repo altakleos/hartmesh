@@ -7,6 +7,7 @@ from html import escape
 from app.telegram_bots.attention import AttentionReader
 from app.telegram_bots.authority import AuthorityUnavailable
 from app.telegram_bots.callbacks import canonical_keyboard
+from app.telegram_bots.questions import answerable
 from app.telegram_bots.render import render, render_plain
 from app.telegram_bots.split import split_html, visible_text
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied
@@ -126,8 +127,10 @@ def present_request(source, *, locale, concealed=False, outbox_id=None, files_ab
             text = response.get("text") or response.get("choice") or ""
             if response.get("text") and response.get("choice") and response["choice"] != response["text"]:
                 text = response["choice"] + "\n" + response["text"]
-            if response["disposition"] in {"cannot_provide", "wrong_recipient"}:
-                text = render_plain("label." + response["disposition"], locale) + ("\n" + text if text else "")
+            if response["disposition"] != "supplied":
+                # An answer from before the upgrade can also say it was asked of the wrong person.
+                label = "label.cannot_provide" if response["disposition"] == "cannot_provide" else "label.cannot_answer"
+                text = render_plain(label, locale) + ("\n" + text if text else "")
             html += "\n\n" + render("ask.comment_line", locale, person=source.people.get(response.get("actor_id"), render("label.colleague", locale)), text=text)
             for reference in response.get("sources") or []:
                 if reference.get("path"):
@@ -138,16 +141,16 @@ def present_request(source, *, locale, concealed=False, outbox_id=None, files_ab
         def button(kind, label, **extra):
             return {"label": label, "kind": kind, "target_kind": "request", "target_id": request["id"], "payload": {**payload, **extra}}
 
-        if request["state"] != "closed" and not request["needs_routing"]:
-            if purpose == "information" and request["can_respond"]:
+        if request["state"] != "closed" and answerable(request):
+            if purpose == "information":
                 for index, choice in enumerate(choices, 1):
                     keyboard.append([{**button("hi_choice", "label.choice", choice=choice), "label_values": {"label": choice if len(choice) <= 32 else str(index)}}])
                 keyboard.append([button("hi_answer", "label.type_answer" if choices else "label.answer"), button("hi_cant_open", "label.cannot_answer")])
-            elif purpose == "decision" and request["can_manage"]:
+            elif purpose == "decision":
                 for index, choice in enumerate(choices, 1):
                     keyboard.append([{**button("decide_choice", "label.choice", decision=choice), "label_values": {"label": choice if len(choice) <= 32 else str(index)}}])
                 keyboard.append([button("decide_own", "label.decide_own")])
-            elif purpose == "review" and request["can_manage"]:
+            else:
                 keyboard = [[button("accept_open", "label.accept")], [button("changes_open", "label.request_changes")]]
         if purpose == "review" and suggestion_controls and record.get("suggestion"):
             suggestion = record["suggestion"]

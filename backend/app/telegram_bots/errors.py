@@ -25,7 +25,10 @@ INSTANCE_RUN_STOP_REASONS: Mapping[str, str] = MappingProxyType(
         "files-full": "refused.files_full",
     }
 )
-CAPACITY_KEYS = frozenset({"busy.queued", "busy.thread", "busy.starting_elsewhere", "busy.two_conversations"})
+# Why a saved action was refused for who the person is. "grant-required" and
+# "not-visible" are the reasons actions saved by earlier releases carry.
+ACCESS_REASONS = frozenset({"denied", "ceiling", "unavailable", "not-owner", "ownerless", "grant-required", "not-visible", "agent-not-active"})
+CAPACITY_KEYS = frozenset({"busy.queued","busy.thread", "busy.starting_elsewhere", "busy.two_conversations"})
 STORAGE_REFERENCE_WORDS: Mapping[str, str] = MappingProxyType(
     {
         "disk-too-small": "disk-too-small",
@@ -135,7 +138,7 @@ def classify_creation_refusal(proof: CreationRefusal, scope: ChannelExecutionSco
     return TurnFailure("busy.thread", True)
 
 
-WORK_DENIALS: Mapping[str, str] = MappingProxyType({"respond": "denied.respond", "decide": "denied.decide", "accept": "denied.accept", "changes_requested": "denied.changes", "route": "denied.route"})
+WORK_DENIALS: Mapping[str, str] = MappingProxyType({"respond": "denied.respond", "decide": "denied.decide", "accept": "denied.accept", "changes_requested": "denied.changes"})
 READER_FORMS: Mapping[str, tuple[str, str]] = MappingProxyType(
     {
         "refused.files_full": ("refused.files_full", "refused.files_full_ask"),

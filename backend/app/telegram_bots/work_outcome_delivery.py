@@ -49,7 +49,7 @@ def context(read):
         "protected": read.protected,
         "name": source.request["instance_name"],
         "supervisor": read.supervisor,
-        "person": read.recipient,
+        "person": None,
         **({"decided_at": read.decided_at} if read.decided_at is not None else {}),
         "accepted_at": (read.receipt or {}).get("review", {}).get("accepted_at") if act.kind == "accept" and act.state == "done" else None,
     }
@@ -70,15 +70,11 @@ def context(read):
     return value
 
 
-def materialize(link, data, *, locale, timezone, product, routing=None, comment=None):
+def materialize(link, data, *, locale, timezone, product, comment=None):
     if comment is not None:
         from app.telegram_bots.work_comment_cards import materialize_comment
 
         return materialize_comment(link, data, comment, locale=locale)
-    if routing is not None:
-        from app.telegram_bots.work_routing_followups import materialize_followup
-
-        return materialize_followup(link, data, routing, locale=locale)
     act = SimpleNamespace(**data["act"])
     accepted = data["accepted_at"]
     values = {"name": data["name"], "supervisor": data["supervisor"], "person": data["person"], "product": product}
@@ -145,9 +141,7 @@ def validate_input(mark, basis, row):
         mark is None
         or not same_body(input_identity(mark), basis["input"])
         or mark.route_kind != "work_input"
-        or (basis.get("refresh", {}).get("input_outbox_id", row.id)) not in mark.delivery_ids
-        or "refresh" in basis
-        and not mark.route_complete
+        or row.id not in mark.delivery_ids
         or mark.route_basis.get("work_input", {}).get("work_id") != row.work_id
         or mark.message_thread_id != basis["destination"]["message_thread_id"]
     ):
@@ -183,11 +177,11 @@ def validate_origin(callback, parent, basis, row):
 
 
 def validate_edit(callback, parent, basis, row):
-    """An edit uses only the exact acknowledged source of the routing command."""
+    """An edit uses only the exact acknowledged source of the decision."""
     edit = basis.get("edit")
     if edit is None:
         return
-    if basis["context"]["act"]["kind"] not in {"decide", "route"} or basis["context"]["act"]["state"] != "done" or basis["origin"] is None or parent is None or callback is None:
+    if basis["context"]["act"]["kind"] != "decide" or basis["context"]["act"]["state"] != "done" or basis["origin"] is None or parent is None or callback is None:
         raise ProductSourceRetired()
     if type(edit) is not dict or set(edit) != {"presentation_version", "part_id", "message_id", "protect_content"}:
         raise ProductSourceRetired()
@@ -195,8 +189,7 @@ def validate_edit(callback, parent, basis, row):
         raise ProductSourceRetired()
     part = next((part for part in parent.parts if part["part_id"] == edit["part_id"]), None)
     if (
-        (len(row.parts) != 1 and basis["context"]["act"]["kind"] != "decide")
-        or parent.id != basis["origin"]["anchor_outbox_id"]
+        parent.id != basis["origin"]["anchor_outbox_id"]
         or parent.state != "sent"
         or parent.payload["presentation_version"] != edit["presentation_version"]
         or part is None
@@ -277,13 +270,6 @@ async def acknowledge_outcome(session, row):
     source_parent = await session.get(TelegramOutboxRow, source_callback.payload.get("anchor_outbox_id")) if source_callback else None
     validate_origin(source_callback, source_parent, basis, row)
     validate_edit(source_callback, source_parent, basis, row)
-    if "refresh" in basis:
-        from app.telegram_bots.work_followup_refresh import validate_refresh
-
-        refresh = basis["refresh"]
-        refresh_callback = await session.get(TelegramCallbackRow, refresh["callback_id"])
-        refresh_parent = await session.get(TelegramOutboxRow, refresh["anchor_outbox_id"])
-        validate_refresh(refresh_callback, refresh_parent, basis, row)
     if data["act"]["state"] == "done" and basis["input"] is not None:
         identity = basis["input"]
         mark = await session.get(TelegramInboundMarkRow, (identity["link_id"], identity["message_id"], identity["chat_id"]), with_for_update=True, populate_existing=True)
@@ -334,8 +320,8 @@ async def acknowledge_outcome(session, row):
 
 
 class WorkOutcomePlans:
-    def __init__(self, plans, acts, *, product="HartMesh", routing=None):
-        self.plans, self.acts, self.product, self.routing = plans, acts, product, routing
+    def __init__(self, plans, acts, *, product="HartMesh"):
+        self.plans, self.acts, self.product = plans, acts, product
         self.outbox, self.callbacks, self.settings = plans.outbox, plans.callbacks, plans.settings
         self.reader = WorkOutcomeReader(plans.reader, acts)
         self.inbox = InboxRepository(self.outbox.sessions)
@@ -383,31 +369,27 @@ class WorkOutcomePlans:
             receipt = delivery_receipt(read.act.continuation)
             if receipt is not None and same_body(receipt["phase"], phase(data["act"])):
                 return receipt["outbox_id"]
-            from app.telegram_bots.work_routing_followups import read_followup
-
-            routing = await read_followup(self.routing, link, read)
             from app.telegram_bots.work_comment_cards import read_comment
 
             comment = read_comment(link, read)
-            shown = await asyncio.to_thread(materialize, link, data, locale=settings.locale, timezone=settings.timezone, product=self.product, routing=routing, comment=comment)
+            shown = await asyncio.to_thread(materialize, link, data, locale=settings.locale, timezone=settings.timezone, product=self.product, comment=comment)
             if shown is None:
                 return None
             parts, keyboard, _text = shown
             prepared = await prepare_attention(self.plans.reader, link)
-            composed = _OutcomeGuard(guard, prepared, read, routing=_followup_candidates(self, link, data, routing), references=ReferencedSpaces(self.plans.reader, self.outbox.sessions, read.source) if comment is not None else None)
+            composed = _OutcomeGuard(guard, prepared, read, references=ReferencedSpaces(self.plans.reader, self.outbox.sessions, read.source) if comment is not None else None)
             async with self.callbacks.writer(link, composed) as writer:
                 original, origin, topic = await self._origin(writer, link, read.act)
                 destination = {"chat_id": link.chat_id, "message_thread_id": topic}
                 edit = None
-                if read.act.kind in {"route", "decide"} and read.act.state == "done" and original is not None:
+                if read.act.kind == "decide" and read.act.state == "done" and original is not None:
                     parent = await writer.get(TelegramOutboxRow, original.payload["anchor_outbox_id"], populate_existing=True)
                     part = next((part for part in parent.parts if part.get("callback_group_id") == original.group_id and part["presentation_version"] == parent.payload["presentation_version"]), None)
                     if part is not None and parent.state == "sent" and part["state"] == "sent" and part["message_ids"] == [original.message_id] and (not read.protected or part.get("protect_content")):
                         edit = {"presentation_version": part["presentation_version"], "part_id": part["part_id"], "message_id": original.message_id, "protect_content": bool(part.get("protect_content"))}
                 basis = {
-                    "version": 5 if comment is not None else 3 if routing is not None else 2 if edit is not None else 1,
+                    "version": 5 if comment is not None else 2 if edit is not None else 1,
                     **({"comment": comment} if comment is not None else {}),
-                    **({"routing": routing} if routing is not None else {}),
                     **({"edit": edit} if edit is not None else {}),
                     "context": data,
                     "locale": settings.locale,
@@ -437,7 +419,7 @@ class WorkOutcomePlans:
                     # be edited again. Re-read the receipt/source above and build
                     # a fresh delivery while retaining every old ACK.
                     edit = None
-                    basis = {**basis, **({"version": 2, "edit": None} if routing is None and comment is None else {})}
+                    basis = {**basis, **({"version": 2, "edit": None} if comment is None else {})}
                     digest = hashlib.sha256(json.dumps(basis, sort_keys=True).encode()).hexdigest()[:32]
                     key = "notice:work-outcome:" + act_id + "." + digest
                 for old in previous:
@@ -600,19 +582,10 @@ async def retire_outcome(outbox, writer, link, row):
         row.parts = parts
 
 
-def _followup_candidates(plans, link, data, routing):
-    if routing is None:
-        return None
-    from app.telegram_bots.work_routing_authority import RoutingCandidates
-    from app.telegram_bots.work_routing_followups import frozen_followup
-
-    return RoutingCandidates(plans.outbox.sessions, link, frozen_followup(routing, data), routing["routing"])
-
-
 class _ContextProjection(_OutcomeProjection):
-    def __init__(self, read, *, routing=None, references=None):
+    def __init__(self, read, *, references=None):
         super().__init__(read.act, read.source, read.receipt, file_answer=read.file_answer, native=read.detail is not None)
-        self.read, self.routing, self.references = read, routing, references
+        self.read, self.references = read, references
         from app.telegram_bots.work_details import WorkDetailProjection
 
         self.detail = WorkDetailProjection(read.detail_reader, read.detail_link, read.detail.record, read.detail.request, reusable=read.detail.can_reuse_conversation, expected=read.detail) if read.detail is not None else None
@@ -620,15 +593,12 @@ class _ContextProjection(_OutcomeProjection):
     def extend(self, query):
         result = super().extend(query)
         result = self.detail.extend(result) if self.detail is not None else result
-        result = self.routing.extend(result) if self.routing is not None else result
         return result.add_columns(self.references.expression()) if self.references is not None else result
 
     def check(self, rows):
         super().check(rows)
-        if (rows[0][2], self.supervisor, self.recipient, self.continued, self.decided_at) != (self.read.permissions, self.read.supervisor, self.read.recipient, self.read.continued, self.read.decided_at):
+        if (rows[0][2], self.supervisor, self.continued, self.decided_at) != (self.read.permissions, self.read.supervisor, self.read.continued, self.read.decided_at):
             raise ProductSourceRetired()
-        if self.routing is not None:
-            self.routing.check(rows)
         if self.references is not None:
             self.references.check(rows[0][-1])
         if self.read.detail is not None and not same_body(self.proof, self.read.origin_proof):
@@ -641,15 +611,15 @@ class _ContextProjection(_OutcomeProjection):
 
 
 class _OutcomeGuard:
-    def __init__(self, base, prepared, read, *, routing=None, references=None):
-        self.base, self.prepared, self.read, self.routing, self.references = base, prepared, read, routing, references
+    def __init__(self, base, prepared, read, *, references=None):
+        self.base, self.prepared, self.read, self.references = base, prepared, read, references
 
     async def prepare(self):
         await prepare_publication_guard(self.base)
 
     async def check(self, writer):
         current = await self.base.check(writer)
-        await self.prepared(session=writer, projection=_ContextProjection(self.read, routing=self.routing, references=self.references))
+        await self.prepared(session=writer, projection=_ContextProjection(self.read, references=self.references))
         self.base.current()
         return current
 
@@ -666,18 +636,12 @@ class WorkOutcomeSources:
                 or set(basis)
                 != {"version", "context", "locale", "timezone", "parts", "keyboard", "destination", "input", "origin"}
                 | ({"edit"} if basis.get("version") == 2 else set())
-                | ({"routing"} if basis.get("version") in {3, 4} else set())
-                | ({"refresh"} if basis.get("version") == 4 else set())
                 | ({"comment"} if basis.get("version") == 5 else set())
                 or type(basis["version"]) is not int
-                or basis["version"] not in {1, 2, 3, 4, 5}
+                or basis["version"] not in {1, 2, 5}
                 or captured.item.class_ != "reply"
             ):
                 raise ValueError()
-            if basis["version"] == 4:
-                from app.telegram_bots.work_followup_refresh import refresh_identity
-
-                refresh_identity(basis)
             destination = basis["destination"]
             if not same_body(destination, {"chat_id": captured.item.chat_id, "message_thread_id": captured.item.message_thread_id}) or captured.item.chat_id != captured.link.chat_id:
                 raise ValueError()
@@ -705,16 +669,11 @@ class WorkOutcomeSources:
             settings = await self.plans.settings.get(captured.link.owner_user_id)
             if settings is None or (settings.locale, settings.timezone) != (basis["locale"], basis["timezone"]):
                 raise ProductSourceRetired()
-            from app.telegram_bots.work_routing_followups import read_followup, same_followup
-
-            routing = await read_followup(self.plans.routing, captured.link, read)
-            if not same_followup(routing, basis.get("routing")):
-                raise ProductSourceRetired()
             from app.telegram_bots.work_comment_cards import read_comment, same_comment
 
             if basis["version"] == 5 and not same_comment(captured.link, basis["context"], read_comment(captured.link, read), basis["comment"]):
                 raise ProductSourceRetired()
-            result = await asyncio.to_thread(materialize, captured.link, basis["context"], locale=basis["locale"], timezone=basis["timezone"], product=self.plans.product, routing=basis.get("routing"), comment=basis.get("comment"))
+            result = await asyncio.to_thread(materialize, captured.link, basis["context"], locale=basis["locale"], timezone=basis["timezone"], product=self.plans.product, comment=basis.get("comment"))
             if result is None:
                 raise ValueError()
             parts, keyboard, _text = result
@@ -784,30 +743,23 @@ class _DeliveryProjection(_ContextProjection):
         self.plans, self.captured, self.settings, self.zone, self.silent, self.now = plans, captured, settings, zone, silent, now
         self.controls_part = next((part for part in captured.item.parts if part.get("stored_keyboard")), None)
         basis = captured.item.payload["work_outcome_basis"]
-        self.candidates = _followup_candidates(plans, captured.link, basis["context"], basis.get("routing"))
         self.delivery_references = ReferencedSpaces(plans.plans.reader, plans.outbox.sessions, read.source) if basis.get("version") == 5 else None
 
     def extend(self, query):
         delivery, settings, callback, mark = TelegramOutboxRow, TelegramPersonSettingsRow, TelegramCallbackRow, TelegramInboundMarkRow
         origin = self.captured.item.payload["work_outcome_basis"]["input"]
         source_callback, source_parent = aliased(TelegramCallbackRow), aliased(TelegramOutboxRow)
-        refresh_callback, refresh_parent = aliased(TelegramCallbackRow), aliased(TelegramOutboxRow)
-        refresh = self.captured.item.payload["work_outcome_basis"].get("refresh")
         result = super().extend(query)
         self.delivery_column = len(result.column_descriptions)
         result = (
-            result.add_columns(delivery, settings, callback, mark, source_callback, source_parent, refresh_callback, refresh_parent)
+            result.add_columns(delivery, settings, callback, mark, source_callback, source_parent)
             .join(delivery, delivery.id == self.captured.item.id)
             .join(settings, settings.owner_user_id == delivery.owner_user_id)
             .outerjoin(callback, callback.group_id == self.controls_part["callback_group_id"] if self.controls_part else false())
             .outerjoin(mark, and_(mark.link_id == origin["link_id"], mark.message_id == origin["message_id"], mark.chat_id == origin["chat_id"]) if origin else false())
             .outerjoin(source_callback, source_callback.id == self.read.act.id)
             .outerjoin(source_parent, source_parent.id == source_callback.payload["anchor_outbox_id"].as_string())
-            .outerjoin(refresh_callback, refresh_callback.id == refresh["callback_id"] if refresh else false())
-            .outerjoin(refresh_parent, refresh_parent.id == refresh["anchor_outbox_id"] if refresh else false())
         )
-
-        result = self.candidates.extend(result) if self.candidates is not None else result
         return result.add_columns(self.delivery_references.expression()) if self.delivery_references is not None else result
 
     def check(self, rows):
@@ -826,10 +778,6 @@ class _DeliveryProjection(_ContextProjection):
             raise DeliveryClaimRetired()
         validate_origin(rows[0][column + 4], rows[0][column + 5], delivery.payload["work_outcome_basis"], delivery)
         validate_edit(rows[0][column + 4], rows[0][column + 5], delivery.payload["work_outcome_basis"], delivery)
-        if "refresh" in delivery.payload["work_outcome_basis"]:
-            from app.telegram_bots.work_followup_refresh import validate_refresh
-
-            validate_refresh(rows[0][column + 6], rows[0][column + 7], delivery.payload["work_outcome_basis"], delivery)
         if delivery.payload["work_outcome_basis"]["input"] is not None:
             validate_input(rows[0][column + 3], delivery.payload["work_outcome_basis"], delivery)
         if self.controls_part is not None:
@@ -837,7 +785,5 @@ class _DeliveryProjection(_ContextProjection):
             _validate_rows(delivery, list(callbacks.values()), part=self.controls_part, allow_pending=True)
             for control in callbacks.values():
                 self.plans.callbacks._usable(control)
-        if self.candidates is not None:
-            self.candidates.check(rows)
         if self.delivery_references is not None:
             self.delivery_references.check(rows[0][-1])

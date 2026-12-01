@@ -11,6 +11,7 @@ from app.telegram_bots.attention_authority import prepare_attention
 from app.telegram_bots.authority import AccessOff, CeilingRefused
 from app.telegram_bots.notifications import aware
 from app.telegram_bots.producer import ProductSourceRetired, _item
+from app.telegram_bots.questions import waits_for
 from app.telegram_bots.result_notice_sources import fields
 from app.telegram_bots.settings import _snapshot, format_time
 from app.telegram_bots.work_actions import same_body
@@ -24,6 +25,7 @@ from deerflow.agent_instances.contract import AgentConflict, AgentDenied
 from deerflow.agent_instances.work_contract import WorkCommand
 from deerflow.agent_instances.work_execution_contract import ActivateWork
 from deerflow.persistence.agent_instances.human_input import HumanInputEventRow, HumanInputRequestRow
+from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow, AgentWorkRow
 from deerflow.persistence.run.model import RunRow
 from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramOutboxRow, TelegramPersonSettingsRow
@@ -117,7 +119,7 @@ class StatusProjection:
                     request.state.in_(("pending", "answered")),
                 ),
             )
-            .outerjoin(recipient, recipient.id == request.recipient_id)
+            .outerjoin(recipient, and_(request.id.is_not(None), recipient.id == AgentInstanceRow.owner_id))
             .join(settings, settings.owner_user_id == delivery.owner_user_id)
             .outerjoin(RunRow, RunRow.run_id == attempt.run_id)
             .outerjoin(trigger_request, trigger_request.id == delivery.request_id)
@@ -261,7 +263,7 @@ class StatusProjection:
         elif attempt.status == "stopping":
             key = "status.stopping"
         elif request is not None and request.state == "pending":
-            key = "status.waiting_you" if request.recipient_id == self.link.owner_user_id else "status.waiting_answer"
+            key = "status.waiting_you" if waits_for(instance.owner_id, self.link.owner_user_id) else "status.waiting_answer"
         else:
             key = "status.starting" if attempt.workspace_ready_at is None and not note else "status.working"
         origin = digest([event_signature(activation, None, {}), fields(attempt, ("id", "work_id", "activation_id", "requester_id", "assignment_revision", "thread_id", "incarnation", "request")), aware(attempt.created_at).isoformat()])

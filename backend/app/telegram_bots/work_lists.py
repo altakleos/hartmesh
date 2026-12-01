@@ -168,7 +168,6 @@ class WorkListMethods:
                 "positions": {identity: position * WORK_LIST_LINES + index + 1 for index, identity in enumerate(slots) if identity in current},
                 "requests": [request for request in collected["requests"] if request["work_id"] in ids],
                 "pending": [request for request in collected["pending"] if request["work_id"] in ids],
-                "routing": [request for request in collected["routing"] if request["work_id"] in ids],
             }
 
         return await await_drained(perform())

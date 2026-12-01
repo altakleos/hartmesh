@@ -9,7 +9,8 @@ from sqlalchemy.orm import aliased
 
 from app.telegram_bots.attention import AttentionReader
 from app.telegram_bots.attention_authority import current_attention, prepare_attention
-from app.telegram_bots.authority import AccessOff, AuthorityUnavailable, _PreparedLiveOwner
+from app.telegram_bots.authority import AuthorityUnavailable
+from app.telegram_bots.questions import waits_for
 from app.telegram_bots.work_actions import same_body
 from app.telegram_bots.work_result_identity import digest
 from app.telegram_bots.work_start_retention import closed_start
@@ -18,20 +19,18 @@ from deerflow.agent_instances.contract import DefinitionSnapshot
 from deerflow.agent_instances.conversations import AgentConversations
 from deerflow.agent_instances.human_input import HumanInput
 from deerflow.agent_instances.work import _date
-from deerflow.config.agents_config import AgentConfig
 from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow
 from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow, AgentConversationRow, AgentDefinitionRevisionRow, AgentInstanceRow, AgentLifecycleRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkRow
 from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramBotLinkRow, TelegramCallbackRow
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
-from deerflow.persistence.user.access import DisabledIdentityRow
 from deerflow.persistence.user.model import UserRow
 from deerflow.spaces.contract import PrincipalRef
 from deerflow.utils.file_io import await_drained
 
 _WORK = ("id", "instance_id", "creator_id", "objective", "success_criteria", "revision", "assignment_revision", "definition_revision", "status", "progress", "due_at", "created_at", "updated_at")
 _ATTEMPT = ("id", "status", "assignment_revision", "instance_generation", "thread_id", "run_id", "activation_id", "requester_id")
-_REQUEST = ("id", "work_id", "instance_id", "purpose", "recipient_id", "state", "revision", "request_revision", "assignment_revision", "basis_id", "basis_revision", "question")
+_REQUEST = ("id", "work_id", "instance_id", "purpose", "state", "revision", "request_revision", "assignment_revision", "basis_id", "basis_revision", "question")
 
 
 def _fields(value, names):
@@ -82,10 +81,9 @@ class WorkDetailsReader(AttentionReader):
 
 
 class WorkDetailProjection:
-    """Assignment, recipient, lifecycle and conversation facts after provider waits."""
+    """Assignment, owner, lifecycle and conversation facts after provider waits."""
 
     def __init__(self, reader, link, record, request, *, reusable=False, expected=None, ignore_activation=None):
-        from app.gateway.deps import bind_user_repo
         from deerflow.config.app_config import peek_loaded_app_config
 
         self.reader, self.link, self.ignore_activation = reader, link, ignore_activation
@@ -93,19 +91,15 @@ class WorkDetailProjection:
         self.config = peek_loaded_app_config()
         if self.config is None:
             raise AuthorityUnavailable()
-        users = self.users = bind_user_repo(reader.links.session_factory)
-        self.recipient_owner = _PreparedLiveOwner(request["recipient_id"] if request else None, "", self.config.auth.local.enabled is False, users, reader.links.session_factory.kw["bind"].sync_engine)
         self.source, self.expected = None, deepcopy(expected)
 
     def extend(self, query, *, work_ids=None, instance_entity=AgentInstanceRow):
         self.column = len(query.column_descriptions)
         work, attempt, latest, request = aliased(AgentWorkRow), aliased(AgentWorkAttemptRow), aliased(AgentWorkAttemptRow), aliased(HumanInputRequestRow)
-        definition, creator, person, grant, disabled, conversation, thread = (
+        definition, creator, owner, conversation, thread = (
             aliased(AgentDefinitionRevisionRow),
             aliased(UserRow),
             aliased(UserRow),
-            agent_access.people(),
-            aliased(DisabledIdentityRow),
             aliased(AgentConversationRow),
             aliased(ThreadMetaRow),
         )
@@ -146,9 +140,7 @@ class WorkDetailProjection:
                 request,
                 definition,
                 creator.email,
-                person,
-                grant.c.access,
-                disabled,
+                owner.email,
                 conversation,
                 thread.thread_id,
                 pending,
@@ -168,9 +160,7 @@ class WorkDetailProjection:
             .outerjoin(request, and_(request.work_id == work.id, request.instance_id == work.instance_id, request.state != "closed"))
             .join(definition, definition.revision == instance_entity.definition_revision)
             .outerjoin(creator, creator.id == work.creator_id)
-            .outerjoin(person, person.id == request.recipient_id)
-            .outerjoin(grant, and_(grant.c.instance_id == work.instance_id, grant.c.user_id == person.id))
-            .outerjoin(disabled, or_(disabled.subject == person.id, disabled.subject == person.oauth_id))
+            .outerjoin(owner, owner.id == instance_entity.owner_id)
             .outerjoin(conversation, and_(conversation.thread_id == attempt.thread_id, conversation.instance_id == work.instance_id))
             .outerjoin(thread, thread.thread_id == conversation.thread_id)
             .outerjoin(present, and_(present.thread_id == conversation.thread_id, present.user_id == self.link.owner_user_id, present.left_at.is_(None)))
@@ -203,24 +193,16 @@ class WorkDetailProjection:
 
         if peek_loaded_app_config() is not self.config:
             raise AuthorityUnavailable()
-        work, attempt, request, definition, creator, person, recipient_grant, _disabled, conversation, thread_id, pending, present = rows[0][self.column : self.column + 12]
+        work, attempt, request, definition, creator, owner, conversation, thread_id, pending, present = rows[0][self.column : self.column + 10]
         if _fields(work, _WORK) != _fields(self.record, _WORK) or _fields(attempt, _ATTEMPT) != _fields(self.record.get("attempt"), _ATTEMPT) or _fields(request, _REQUEST) != _fields(self.request, _REQUEST):
             raise AuthorityUnavailable()
-        recipient_live = False
-        if person is not None:
-            try:
-                self.recipient_owner.check_snapshot(person, [row[self.column + 7] for row in rows])
-                recipient_live = True
-            except AccessOff:
-                pass
         captured_definition = DefinitionSnapshot.capture(owner_id=definition.owner_id, config=definition.config, soul=definition.soul)
         if captured_definition.revision != instance.definition_revision:
             raise AuthorityUnavailable()
-        policy_config = AgentConfig.model_validate(definition.config).work_policy
-        pending_activation = rows[0][self.column + 12]
+        pending_activation = rows[0][self.column + 10]
         for row in rows:
-            marker, journal, binding, original_attempt = row[self.column + 13 : self.column + 17]
-            context = row[self.column + 17 : self.column + 21]
+            marker, journal, binding, original_attempt = row[self.column + 11 : self.column + 15]
+            context = row[self.column + 15 : self.column + 19]
             if marker is not None and journal is not None and marker.id == journal.id == self.ignore_activation:
                 continue
             if marker is not None and journal is not None and context[0] is not None and context[0].id == self.ignore_activation:
@@ -239,25 +221,19 @@ class WorkDetailProjection:
         record = _fields(work, _WORK)
         record.update(
             attempt=_fields(attempt, _ATTEMPT),
-            work_enabled=bool(policy_config and policy_config.enabled),
             execution_available=self.record["execution_available"],
             needs_mandate_reconciliation=work.definition_revision != instance.definition_revision,
             activation_pending=pending_activation,
         )
         current_request = None
         if request is not None and HumanInput._source_current(request, work):
-            eligible = recipient_live and agent_access.may_answer(recipient_grant, request.purpose)
-            current_request = {
-                **_fields(request, _REQUEST),
-                "can_respond": "agents:write" in held and agent_access.meets(permissions),
-                "can_manage": "agents:write" in held and agent_access.manages(permissions),
-                "needs_routing": not eligible,
-            }
+            answers = "agents:write" in held and waits_for(instance.owner_id, self.link.owner_user_id)
+            current_request = {**_fields(request, _REQUEST), "can_answer": answers, "can_decide": answers}
         # The read rule of the conversation, which never asks about the owner's account.
         can_reuse = conversation is not None and thread_id is not None and present is not None and agent_access.meets(permissions)
         if can_reuse != self.reusable:
             raise AuthorityUnavailable()
-        source = WorkDetailRead(record, current_request, creator, person.email if person else None, permissions, tuple(sorted(held)), policy == "protected", pending, can_reuse, "")
+        source = WorkDetailRead(record, current_request, creator, owner if current_request is not None else None, permissions, tuple(sorted(held)), policy == "protected", pending, can_reuse, "")
         self.source = WorkDetailRead(**{**asdict(source), "signature": digest(asdict(source))})
         if self.expected is not None and not same_body(asdict(self.source), asdict(self.expected)):
             raise AuthorityUnavailable()

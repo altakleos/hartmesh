@@ -63,7 +63,7 @@ MEDIA_UNSUPPORTED_EVERY_SECONDS = 60
 AGENT_OFF_EVERY_SECONDS = 3600
 LIMITED_AFTER_SECONDS = 600
 _SKILL_REPLIES = {"off": "cmd.skill_off", "unavailable": "cmd.skill_unavailable", "failed": "cmd.skill_failed"}
-FIXED_COMMANDS = ("work", "assign", "assistants", "employees", "new", "stop", "settings", "help", "web", "status", "privacy", "agent", "bootstrap", "goal", "models", "memory")
+FIXED_COMMANDS = ("work", "assign", "synths", "new", "stop", "settings", "help", "web", "status", "privacy", "agent", "bootstrap", "goal", "models", "memory")
 _TOKEN_PASTED = re.compile(TOKEN_IN_TEXT)
 logger = logging.getLogger(__name__)
 
@@ -161,7 +161,7 @@ class SendContext:
             and (type(self.expected_policy) is not str or self.expected_policy not in {"allowed", "protected", "off"})
         ):
             raise ValueError("invalid-send-context")
-        if self.expected_lifecycle is not None and self.expected_lifecycle not in {"access.agent_off", "agent.paused", "agent.retired", "agent.deleted"}:
+        if self.expected_lifecycle is not None and self.expected_lifecycle not in {"access.agent_off", "agent.paused", "agent.deleted"}:
             raise ValueError("invalid-send-context")
 
 
@@ -993,7 +993,7 @@ class TelegramBotChannel(TelegramChannel):
             values = await instance_values(self._services.authority, link, product=values["product"])
         if not await self._input_current(link):
             return
-        hello = ("hello.assistant" if values["custody"] == "personal" else "hello.employee") if link.agent_kind == "instance" else "hello.chat" if link.agent_kind == "lead_agent" else "hello.custom_agent"
+        hello = {"instance": "hello.synth", "lead_agent": "hello.chat"}.get(link.agent_kind, "hello.custom_agent")
         try:
             saved = await await_drained(
                 self._services.links.bind(
@@ -1082,7 +1082,7 @@ class TelegramBotChannel(TelegramChannel):
             await human_inputs.command(self, update, word, captured_link=self._admission(update).link)
         if word == "stop" and turns is not None:
             await turns.stop_chat(self, update)
-        elif word in {"assistants", "employees"} and self._admission(update).link.agent_kind == "lead_agent" and getattr(self._services, "commands", None) is not None:
+        elif word == "synths" and self._admission(update).link.agent_kind == "lead_agent" and getattr(self._services, "commands", None) is not None:
             await self._services.commands.handle_list(self, update, word)
             self._classified(update, remember=True)
         elif getattr(self._services, "work_chat", None) is not None and await self._services.work_chat.handle_command(self, update, word):
@@ -1234,13 +1234,11 @@ class TelegramBotChannel(TelegramChannel):
         return await self.live_request(link, "set_message_reaction", is_current=lambda: self._callback_current(link), message_id=row.message_id, reaction=[ReactionTypeEmoji("👀")])
 
     async def _page_buttons(self, link, keys):
-        from app.telegram_bots.authority import is_administrator
         from app.telegram_bots.pages import page_buttons
         from app.telegram_bots.presentation import page_permissions
 
-        administrator = "addEmployee" in keys and await is_administrator(link.owner_user_id)
         access = await page_permissions(self._services.authority, link) if link.agent_kind == "instance" else {}
-        return await await_drained(asyncio.to_thread(page_buttons, keys, link, reader_is_administrator=administrator, **access))
+        return await await_drained(asyncio.to_thread(page_buttons, keys, link, **access))
 
     async def _get_download_bot(self):
         return self.bot
@@ -1680,15 +1678,19 @@ class TelegramBotChannel(TelegramChannel):
         return await self._services.outbox.plan_product(_captured_link or self.link, source_id=source_id, parts=[part], inbox_rows=inbox_rows, finish_route=finish_route, message_thread_id=thread)
 
     async def _render_source(self, link: BotLink, source: dict, *, plain: bool = False) -> str:
+        from app.telegram_bots.presentation import PRIVACY_KEYS, privacy_values
         from app.telegram_bots.producer import PermanentDeliveryError
 
         if set(source) != {"key", "values"} or not isinstance(source["key"], str) or not isinstance(source["values"], dict):
             raise PermanentDeliveryError("unsupported-source")
-        if link.agent_kind == "instance" and source["key"] in {"file.no_access", "net.blocked_ask", "assign.no_work", "assign.no_access", "work.need_inspect"}:
+        if link.agent_kind == "instance" and source["key"] == "net.blocked_ask":
             from app.telegram_bots.publication import fixed_source
 
             current = await fixed_source(self._services, link, source["key"])
             source = {"key": source["key"], "values": {**current["values"], **source["values"]}}
+        if link.agent_kind == "instance" and source["key"] in PRIVACY_KEYS:
+            # A synth can change owner after the message was queued.
+            source = {"key": source["key"], "values": {**source["values"], **await privacy_values(self._services.authority, link)}}
         settings = await await_drained(self._services.settings.get(link.owner_user_id))
         if settings is None:
             raise PermanentDeliveryError("missing-settings")
@@ -2012,8 +2014,6 @@ class TelegramBotChannel(TelegramChannel):
         elif "work_request_basis" in saved.item.payload:
             if "result_files" in saved.item.payload["work_request_basis"]:
                 work_sources = getattr(self._services, "work_result_sources", None)
-            elif saved.item.payload["work_request_basis"].get("version") in {5, 6}:
-                work_sources = getattr(self._services, "work_routing_sources", None)
             if work_sources is None:
                 raise PermanentDeliveryError("unsupported-work-request-source")
             work_part = await work_sources.read_part(saved)
@@ -2023,10 +2023,6 @@ class TelegramBotChannel(TelegramChannel):
             if work_sources is None:
                 raise PermanentDeliveryError("unsupported-work-request-source")
             work_part = await work_sources.read_part(saved)
-        elif source_key == "work.need_inspect" and saved.item.class_ == "reply" and "product_basis" in saved.item.payload and part["source_ref"].get("values") == {}:
-            # This fixed command refusal reads only current Use-visible identity;
-            # it neither carries Work content nor grants a Work action.
-            pass
         elif source_key.startswith(
             ("ask.", "review.", "decide.", "work.", "request.route", "request.unrouted", "request.answered", "result.", "decision.recorded", "attempt.", "interrupted", "remind.", "status.", "digest.", "summary.", "concealed.digest")
         ) or source_key in {
@@ -2045,7 +2041,6 @@ class TelegramBotChannel(TelegramChannel):
             "voice.confirm_answer",
             "request.assessed",
             "request.withdrawn",
-            "request.rerouted",
         }:
             # This source family remains dormant regardless of a caller's
             # class label. A reply classification is not source authority.
@@ -2067,10 +2062,8 @@ class TelegramBotChannel(TelegramChannel):
                     "review.ready",
                     "work.request.presentation",
                     "agents.presentation",
-                    "file.no_access",
                     "net.blocked_ask",
-                    "hello.assistant",
-                    "hello.employee",
+                    "hello.synth",
                     "help.agent",
                     "refused.files_full",
                     "refused.interrupted_recovery",

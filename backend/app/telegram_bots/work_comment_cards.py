@@ -3,6 +3,7 @@
 from dataclasses import asdict
 
 from app.telegram_bots.producer import ProductSourceRetired
+from app.telegram_bots.questions import answerable
 from app.telegram_bots.work_actions import same_body
 from app.telegram_bots.work_request_source import same_displayed_basis
 from app.telegram_bots.work_requests import WorkRequestRead, present_request, seen_basis
@@ -18,9 +19,7 @@ def read_comment(link, read):
         or act.body.get("disposition", "supplied") != "supplied"
         or request["purpose"] not in {"decision", "review"}
         or request["state"] != "pending"
-        or request["needs_routing"]
-        or request["recipient_id"] != link.owner_user_id
-        or not request["can_manage"]
+        or not answerable(request)
     ):
         return None
     source_data = asdict(source)
@@ -41,9 +40,7 @@ def frozen_comment(link, data, value):
             or act["body"].get("disposition", "supplied") != "supplied"
             or request["purpose"] not in {"decision", "review"}
             or request["state"] != "pending"
-            or request["needs_routing"]
-            or request["recipient_id"] != link.owner_user_id
-            or not request["can_manage"]
+            or not answerable(request)
             or not agent_access.manages(data["permissions"])
             or (request["work_id"], request["instance_id"], work["instance_id"]) != (work["id"], link.agent_ref, link.agent_ref)
             or (work["id"], request["id"], work["revision"], request["revision"], source.protected, request["purpose"])

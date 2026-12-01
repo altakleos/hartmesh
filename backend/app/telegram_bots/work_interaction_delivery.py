@@ -18,7 +18,7 @@ from deerflow.persistence.telegram_bots.model import TelegramCallbackRow, Telegr
 from deerflow.utils.file_io import await_drained
 
 CURRENT_REQUEST_KINDS = frozenset(
-    {"hi_answer", "hi_choice", "hi_cant_open", "hi_cannot", "hi_wrong", "decide_choice", "decide_own", "decide_note", "decide_confirm", "decide_confirm_resume", "accept_open", "accept_confirm", "changes_open", "back"}
+    {"hi_answer", "hi_choice", "hi_cant_open", "hi_cannot", "decide_choice", "decide_own", "decide_note", "decide_confirm", "decide_confirm_resume", "accept_open", "accept_confirm", "changes_open", "back"}
 )
 
 
@@ -39,8 +39,8 @@ def transition(callback, source):
         state = {"view": "accept"}
     elif callback.kind == "decide_choice":
         state = {"view": "decision", "decision": callback.payload.get("decision"), "note": None}
-    elif callback.kind in {"hi_answer", "hi_cannot", "hi_wrong", "decide_own", "decide_note", "changes_open"}:
-        purpose = {"hi_answer": "answer", "hi_cannot": "cannot", "hi_wrong": "wrong", "decide_own": "decision", "decide_note": "decision_note", "changes_open": "changes"}[callback.kind]
+    elif callback.kind in {"hi_answer", "hi_cannot", "decide_own", "decide_note", "changes_open"}:
+        purpose = {"hi_answer": "answer", "hi_cannot": "cannot", "decide_own": "decision", "decide_note": "decision_note", "changes_open": "changes"}[callback.kind]
         state = {"view": "prompt", "purpose": purpose}
         if purpose == "decision_note":
             state["decision"] = callback.payload.get("interaction", {}).get("decision")

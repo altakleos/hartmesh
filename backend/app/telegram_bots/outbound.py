@@ -39,9 +39,9 @@ def _hash_files(files):
         files = data = None
 
 
-def _unavailable(prepared, *, reason="source-unavailable", oversize=False, no_access=False):
+def _unavailable(prepared, *, reason="source-unavailable", oversize=False):
     name = ", ".join(member["filename"] for member in prepared.files)[:4096]
-    return SourceUnavailable(source_ref={"key": "file.no_access" if no_access else "file.too_large_out" if oversize else "file.out_failed", "values": {"file": name}}, reason=reason)
+    return SourceUnavailable(source_ref={"key": "file.too_large_out" if oversize else "file.out_failed", "values": {"file": name}}, reason=reason)
 
 
 async def retry_export(read, *, current, retry_seconds, retry_max_seconds, clock=monotonic, sleep=asyncio.sleep):
@@ -238,7 +238,7 @@ async def send_file_part(channel, saved, capture) -> list[int]:
         raise
     except (SpaceDenied, AgentDenied) as error:
         _forget_exception(error)
-        failure = "no-access" if instance else "source-unavailable"
+        failure = "source-unavailable"
     except FileTooLarge as error:
         _forget_exception(error)
         failure = "oversize"
@@ -257,7 +257,7 @@ async def send_file_part(channel, saved, capture) -> list[int]:
         raise DeliveryClaimRetired()
     if failure == "upload-ambiguous":
         raise NetworkError("File acknowledgement unavailable")
-    if failure is not None and failure != "no-access" and part["kind"] == "album":
+    if failure is not None and part["kind"] == "album":
         # A member's unavailable bytes must not suppress its healthy siblings.
         # Keep original order/hashes and retry each member independently through
         # the same source door; already-ACKed parts remain untouched.
@@ -267,7 +267,7 @@ async def send_file_part(channel, saved, capture) -> list[int]:
         await services.outbox.replace_output_parts(expected, replacements, reason="photo-classification")
         raise DeliveryClaimRetired()
     if failure is not None:
-        raise _unavailable(prepared, reason="source-changed" if failure == "source-changed" else "source-unavailable", oversize=failure == "oversize", no_access=failure == "no-access")
+        raise _unavailable(prepared, reason="source-changed" if failure == "source-changed" else "source-unavailable", oversize=failure == "oversize")
     if outcome is None:
         raise PermanentDeliveryError("invalid-output-upload")
     if outcome.failure is None:

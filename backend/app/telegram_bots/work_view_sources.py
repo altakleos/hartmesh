@@ -38,7 +38,7 @@ def page_read(value):
 def present_view(source, basis, link):
     if source.key == "view.list":
         page = page_read(source.work["page"])
-        return present_work_page(page.frame, link=link, owner_id=link.owner_user_id, name=page.name, locale=basis["locale"], protected=source.protected, public_base_url=basis["public_base_url"])
+        return present_work_page(page.frame, link=link, name=page.name, locale=basis["locale"], protected=source.protected, public_base_url=basis["public_base_url"])
     detail = detail_read(source.work["detail"])
     shown = present_work_detail(
         detail.record,

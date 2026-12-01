@@ -10,16 +10,20 @@ from uuid import uuid4
 from sqlalchemy import select
 
 from app.telegram_bots.notifications import aware
+from app.telegram_bots.questions import waits_for
 from app.telegram_bots.work_actions import same_body
 from app.telegram_bots.work_event_facts import event_attempt, event_request, event_response
+from deerflow.agent_instances import agent_access
+from deerflow.agent_instances.contract import AgentDenied
 from deerflow.agent_instances.work import UNRESOLVED
-from deerflow.persistence.agent_instances.human_input import HumanInputEventRow
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow
 from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramCallbackRow, TelegramOutboxRow, TelegramPersonSettingsRow
+from deerflow.spaces.contract import PrincipalRef
 
 _QUIET_KEYS = frozenset({"result.waiting_review", "attempt.stopped", "attempt.stopped_changed", "attempt.stopped_withdrawn", "request.answered", "result.accepted", "work.changed", "work.reopened"})
-_IGNORED = frozenset({"delegate", "outcome", "suggest", "stop", "derive", "input", "reconcile_mandate", "reconcile_attempt"})
+# "request_route" is in the history of earlier releases only.
+_IGNORED = frozenset({"delegate", "outcome", "suggest", "stop", "derive", "input", "reconcile_mandate", "reconcile_attempt", "request_route"})
 
 
 def _acknowledged_control(control, parent):
@@ -43,6 +47,17 @@ def _acknowledged_control(control, parent):
     return part.get("callback_group_id") == control.group_id
 
 
+async def eligible(agents, writer, parent, person):
+    """Whether this person's account is on and they still have access to the synth."""
+    if not person or parent.status in {"provisioning", "deleted"}:
+        return False
+    try:
+        await agents._human(PrincipalRef("human", person), session=writer)
+    except AgentDenied:
+        return False
+    return agent_access.meets(await agent_access.access(writer, parent.id, person))
+
+
 class WorkEventIntents:
     def __init__(self, *, links, human):
         self.links, self.human = links, human
@@ -55,7 +70,7 @@ class WorkEventIntents:
         parent = await writer.get(AgentInstanceRow, event.instance_id)
         if parent is None or link.agent_ref != event.instance_id:
             raise ValueError("work-event-instance-scope")
-        if not await self.human._eligible(writer, parent, link.owner_user_id):
+        if not await eligible(self.human.agents, writer, parent, link.owner_user_id):
             return
         settings = await writer.get(TelegramPersonSettingsRow, link.owner_user_id)
         if settings is None:
@@ -74,8 +89,8 @@ class _Projection:
         self.requester = attempt.requester_id if attempt else None
         self.creator = event.result.get("creator_id")
 
-    async def eligible(self, person, *, owner=False):
-        return await self.owner.human._eligible(self.writer, self.parent, person, owner=owner)
+    async def eligible(self, person):
+        return await eligible(self.owner.human.agents, self.writer, self.parent, person)
 
     def request_revision(self):
         if self.receipt is not None:
@@ -201,37 +216,22 @@ class _Projection:
     async def progress(self, key):
         await self.save(key, "progress", recipient=self.requester, actor=True, edit=True)
 
-    async def question(self, *, routed=False, response=None):
+    async def question(self):
         req = self.request
         if req is None:
             raise ValueError("work-event-question-missing")
         if req.state != "pending":
             return
-        later_route = await self.writer.scalar(
-            select(HumanInputEventRow.id)
-            .join(AgentWorkEventRow, (AgentWorkEventRow.instance_id == HumanInputEventRow.instance_id) & (AgentWorkEventRow.operation_id == HumanInputEventRow.operation_id))
-            .where(HumanInputEventRow.request_id == req.id, HumanInputEventRow.action == "route", AgentWorkEventRow.work_id == self.event.work_id, AgentWorkEventRow.revision > self.event.revision)
-            .limit(1)
-        )
-        if later_route is not None:
-            return
-        can_answer = await self.eligible(req.recipient_id, owner=req.purpose != "information")
-        if response is not None or not can_answer:
-            if await self.eligible(self.person, owner=True):
-                await self.save("request.unrouted", "question", recipient=self.person, response=response, hold=True)
-        elif req.purpose != "review" or self.event.action == "attempt_settled" or routed:
+        if waits_for(self.parent.owner_id, self.person) and (req.purpose != "review" or self.event.action == "attempt_settled"):
             key = {"information": "ask.info", "decision": "ask.decision", "review": "review.ready"}[req.purpose]
-            await self.save(key, "question", recipient=req.recipient_id, actor=routed, hold=req.purpose == "decision")
+            await self.save(key, "question", recipient=self.person, hold=req.purpose == "decision")
 
     async def write(self):
         action = self.event.action
         if action in {"request_input", "revise_input"}:
             await self.question()
             if self.request.purpose == "information":
-                await self.progress("status.waiting_you" if self.request.recipient_id == self.requester else "status.waiting_answer")
-        elif action == "request_route":
-            await self.question_edit("request.rerouted")
-            await self.question(routed=True)
+                await self.progress("status.waiting_you" if waits_for(self.parent.owner_id, self.requester) else "status.waiting_answer")
         elif action == "request_withdraw":
             await self.question_edit("request.withdrawn")
         elif action == "assess_input":
@@ -262,10 +262,7 @@ class _Projection:
 
     async def response(self):
         response = await event_response(self.writer, self.event, self.request, self.receipt)
-        if response.disposition != "supplied":
-            await self.question(response=response)
-            return
-        if self.request.purpose != "information":
+        if response.disposition != "supplied" or self.request.purpose != "information":
             return
         act = await self.writer.get(TelegramActRow, self.event.operation_id)
         own_telegram = act is not None and (act.kind, act.link_id, act.instance_id, act.work_id, act.request_id, act.owner_user_id) == (
@@ -294,7 +291,7 @@ class _Projection:
                 # Review creation currently shares the settlement transaction;
                 # it has no separate Work request_input event.
                 await self.question()
-                if self.requester != self.request.recipient_id:
+                if not waits_for(self.parent.owner_id, self.requester):
                     await self.save("result.waiting_review", "result", recipient=self.requester)
             elif self.person in {self.requester, self.creator}:
                 await self.save("result.done", "result", recipient=self.person)

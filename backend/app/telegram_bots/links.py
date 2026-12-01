@@ -74,7 +74,6 @@ _NOTICE_KEYS = {
     "access.back": ("access_back", None),
     "access.agent_off": ("agent_off", None),
     "agent.paused": ("agent_paused", None),
-    "agent.retired": ("agent_retired", None),
     "policy.off": ("policy", "off"),
     "policy.on": ("policy", "allowed"),
     "policy.on_protected": ("policy", "protected"),
@@ -788,15 +787,15 @@ class BotLinkRepository:
                 await session.execute(update(TelegramBotLinkRow).where(TelegramBotLinkRow.owner_user_id == owner_user_id).values(profile_pending=True))
             return saved
 
-    async def owe_instance_profile(self, link: BotLink, *, name: str, custody: str) -> bool:
+    async def owe_instance_profile(self, link: BotLink, *, name: str) -> bool:
         """Mark a changed public target owed, including names Telegram truncates."""
         from deerflow.agent_instances.contract import validate_name
         from deerflow.utils.file_io import await_drained
 
         validate_name(name)
-        if custody not in {"personal", "company"} or link.agent_kind != "instance":
+        if link.agent_kind != "instance":
             raise ValueError("invalid-profile-target")
-        target = {"name": name, "custody": custody}
+        target = {"name": name}
 
         async def write():
             async with self._owner_writer(link.owner_user_id) as session:
@@ -827,7 +826,7 @@ class BotLinkRepository:
             if target is not None:
                 from deerflow.agent_instances.contract import validate_name
 
-                if row.agent_kind != "instance" or set(target) != {"name", "custody"} or target["custody"] not in {"personal", "company"}:
+                if row.agent_kind != "instance" or set(target) != {"name"}:
                     raise ValueError("invalid-profile-target")
                 validate_name(target["name"])
                 row.notices = {**row.notices, "profile_target": deepcopy(target)}
@@ -1604,8 +1603,8 @@ class BotLinkRepository:
         Input parts contain ``source_ref={key, values}`` and optional ``silent``.
         The first key names the target's hello; the final key is hello.privacy.
         """
-        hellos = {"lead_agent": {"hello.chat"}, "custom_agent": {"hello.custom_agent"}, "instance": {"hello.assistant", "hello.employee"}}[kind]
-        if not isinstance(parts, list) or not 2 <= len(parts) <= 4:
+        hellos = {"lead_agent": {"hello.chat"}, "custom_agent": {"hello.custom_agent"}, "instance": {"hello.synth"}}[kind]
+        if not isinstance(parts, list) or len(parts) != 2:
             raise ValueError("invalid-welcome-plan")
         result = []
         for index, part in enumerate(parts):
@@ -1615,7 +1614,7 @@ class BotLinkRepository:
             if not isinstance(source, dict) or set(source) != {"key", "values"} or not isinstance(source["key"], str) or not isinstance(source["values"], dict):
                 raise ValueError("invalid-welcome-plan")
             key = source["key"]
-            if index == 0 and key not in hellos or index == len(parts) - 1 and key != "hello.privacy" or 0 < index < len(parts) - 1 and (kind != "instance" or key != "privacy.company"):
+            if index == 0 and key not in hellos or index == 1 and key != "hello.privacy":
                 raise ValueError("invalid-welcome-plan")
             for name, value in source["values"].items():
                 if not isinstance(name, str) or not re.fullmatch(r"[a-z_]{1,40}", name) or any(term in name for term in ("token", "code", "update")):

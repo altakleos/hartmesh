@@ -112,8 +112,7 @@ class SavedCompositeProof(SavedStartProof):
             else:
                 proof.required_routes = frozenset({"agents:read", *work_start_permissions(detail.record, can_reuse_conversation=detail.can_reuse_conversation)})
                 proof.detail = WorkDetailProjection(owner.chat.views.reader, link, detail.record, detail.request, reusable=detail.can_reuse_conversation, expected=detail)
-                proof.work_enabled = detail.record["work_enabled"]
-                if proof.work_enabled and proof.required_routes.issubset(detail.held):
+                if proof.required_routes.issubset(detail.held):
                     proof.execution_failure = await current_execution_failure(owner.chat.views.reader, link)
                     proof.readiness_checked = True
         return proof
@@ -124,14 +123,14 @@ class SavedCompositeProof(SavedStartProof):
         self.signature = source_signature(root, effective)
         self.required_routes = frozenset({"agents:read", "agents:write", "runs:create"})
         self.detail = None
-        self.work_enabled, self.execution_failure = None, None
+        self.execution_failure = None
         self.readiness_checked = False
         self.consent = DelegationConsent(link, root) if root.kind == "delegate" else None
         self.family = DelegateFamily(effective.id, root.id) if self.consent is not None else None
         self.request = RequestPrimaryProof(owner.host.acts, link, root) if self.consent is None else None
 
     def metadata_options(self):
-        return {**super().metadata_options(), "work_enabled": self.work_enabled, "execution_failure": self.execution_failure}
+        return {**super().metadata_options(), "execution_failure": self.execution_failure}
 
     def check_primary_ack(self, canonical, root):
         if self.captured is None:

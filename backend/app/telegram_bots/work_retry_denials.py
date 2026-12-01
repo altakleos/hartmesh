@@ -34,15 +34,9 @@ def source_id(link, intent):
 
 
 def refusal(kind, reason):
-    if kind == "activate":
-        return "denied.start"
     if kind == "stop" and reason == "manage":
         return "stop.not_yours"
-    if kind in {"edit", "cancel"}:
-        return "denied.change" if kind == "edit" else "denied.withdraw"
-    if kind == "delegate" and reason == "inspect":
-        return "assign.no_access"
-    return "work.need_inspect" if reason == "inspect" else "denied.other"
+    return {"edit": "denied.change", "cancel": "denied.withdraw"}.get(kind, "denied.other")
 
 
 def validate_intent(value):
@@ -53,7 +47,7 @@ def validate_intent(value):
         or value["version"] != 1
         or value["family"] not in FAMILIES
         or value["kind"] not in {"activate", "stop", "delegate", "edit", "cancel"}
-        or value["reason"] not in {"inspect", "manage", "capability"}
+        or value["reason"] not in {"manage", "capability"}
         or value["key"] != refusal(value["kind"], value["reason"])
         or type(value["protected"]) is not bool
         or type(value["query_id"]) is not str
@@ -112,8 +106,6 @@ def action_requirements(source, act, owner_id, requester_id=None):
 
 
 def denial_reason(permissions, held, required, manage):
-    if not agent_access.meets(permissions):
-        return "inspect"
     if not set(required) <= held:
         return "capability"
     return "manage" if manage and not agent_access.manages(permissions) else None
@@ -387,7 +379,7 @@ class WorkRetryDenials(WorkCallbackDenials):
             except (AgentDenied, CeilingRefused, AccessOff):
                 key, _identity = await host.authority.instance_lifecycle(link)
                 notice = getattr(host, "notice_instance_unavailable", None)
-                if key not in {"agent.paused", "agent.retired", "access.agent_off"} or notice is None:
+                if key not in {"agent.paused", "access.agent_off"} or notice is None:
                     raise
                 # This is a new qualified Retry gesture. The existing minimal
                 # status owner repeats current lifecycle/access at the SDK fence;

@@ -51,7 +51,7 @@ class ActivationParentProjection:
             elif source["origin_kind"] != "internal":
                 raise ValueError("invalid-activation-consent")
             self.link, self.parent_id, self.root_id = link, parent.id, root.id
-            self.draft = DraftProjection(link, root.body["origin"], saved=_snapshot(root), require_work_policy=self.for_effect)
+            self.draft = DraftProjection(link, root.body["origin"], saved=_snapshot(root))
             self.family = DelegateFamily(root.id, parent.id)
             if source["origin_kind"] == "callback":
                 from app.telegram_bots.assignment_consent import DelegationConsent

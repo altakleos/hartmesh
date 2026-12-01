@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 from app.telegram_bots.notifications import aware
 from app.telegram_bots.producer import ProductSourceRetired, _item
+from app.telegram_bots.questions import answerable
 from app.telegram_bots.work_actions import same_body
 from app.telegram_bots.work_digest_text import DigestEntry
 from app.telegram_bots.work_event_source import require_event_source
@@ -29,7 +30,7 @@ def claim_of(row):
     return row.claim_owner, row.claim_id, aware(row.claimed_at) if row.claimed_at else None
 
 
-_REQUEST_FIELDS = ("id", "instance_id", "work_id", "purpose", "question", "reason", "expected_response", "choices", "recipient_id", "request_revision", "assignment_revision", "basis_id", "basis_revision")
+_REQUEST_FIELDS = ("id", "instance_id", "work_id", "purpose", "question", "reason", "expected_response", "choices", "request_revision", "assignment_revision", "basis_id", "basis_revision")
 
 
 def require_request_origin(previous, current):
@@ -40,10 +41,10 @@ def require_request_origin(previous, current):
 
 
 class DigestMembers:
-    def __init__(self, *, requests, news=None, results=None, routing=None):
-        self.requests, self.news, self.results, self.routing = requests, news, results, routing
+    def __init__(self, *, requests, news=None, results=None):
+        self.requests, self.news, self.results = requests, news, results
         engine = requests.links.session_factory.kw["bind"]
-        if any(reader is not None and reader.links.session_factory.kw["bind"] is not engine for reader in (news, results, routing)):
+        if any(reader is not None and reader.links.session_factory.kw["bind"] is not engine for reader in (news, results)):
             raise ValueError("digest-requires-shared-storage")
 
     async def read(self, link, item, *, locale, claim=(None, None, None)):
@@ -64,8 +65,6 @@ class DigestMembers:
         basis = item.payload.get("work_request_basis")
         if type(basis) is not dict or type(basis.get("version")) is not int:
             raise ProductSourceRetired()
-        if type(basis) is dict and basis.get("version") in {5, 6}:
-            return await self._routing(link, item, locale, claim)
         if type(basis) is not dict or basis.get("version") not in {1, 2} or basis.get("reveal") or basis.get("reply_origin"):
             raise ProductSourceRetired()
         if item.class_ != "question" or not item.parts or item.message_thread_id is not None:
@@ -74,7 +73,7 @@ class DigestMembers:
         source = await self.requests.read_request(link, item.request_id)
         require_request_origin(previous, source)
         require_event_source(item, source)
-        if source.request["state"] != "pending" or source.request["needs_routing"] or not source.request["can_respond" if source.request["purpose"] == "information" else "can_manage"]:
+        if source.request["state"] != "pending" or not answerable(source.request):
             raise ProductSourceRetired()
         entry = DigestEntry(item.id, item.class_, {"information": "question", "decision": "decision", "review": "review"}[source.request["purpose"]], objective=source.work["objective"])
         base = None
@@ -84,23 +83,6 @@ class DigestMembers:
             source = replace(source, work={**source.work, "result_identity": item.payload["work_result_identity"], "result_navigation": item.payload["work_result_navigation"]})
             base = _ResultRecoveryProjection(source)
         return DigestMember(item, entry, source, source.protected, _QuestionProjection(self.requests, link, item, source, claim, base=base))
-
-    async def _routing(self, link, item, locale, claim):
-        from app.telegram_bots.work_result_navigation import NavigationOrigin
-        from app.telegram_bots.work_routing_recovery import _RoutingRecoveryProjection, _RoutingSource
-
-        if self.routing is None or item.class_ != "question":
-            raise ProductSourceRetired()
-        basis, previous, _ = frozen(SimpleNamespace(link=link, item=item, part=item.parts[0]), pending=True)
-        if basis.get("reveal") or basis.get("reply_origin") or basis.get("choice_origin"):
-            raise ProductSourceRetired()
-        value = await self.routing.read_routing(link, item.request_id, response_id=item.payload.get("work_event_intent", {}).get("response_id"))
-        source = _RoutingSource(value, link, NavigationOrigin().base)
-        require_request_origin(previous, source)
-        require_event_source(item, source)
-        entry = DigestEntry(item.id, item.class_, {"information": "question", "decision": "decision", "review": "review"}[source.request["purpose"]], objective=source.work["objective"])
-        base = _RoutingRecoveryProjection(self.routing.links.session_factory, source)
-        return DigestMember(item, entry, source, source.protected, _QuestionProjection(self.routing, link, item, source, claim, base=base))
 
     async def _news(self, link, item, locale, claim):
         from app.telegram_bots.work_news import present_news

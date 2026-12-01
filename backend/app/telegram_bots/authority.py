@@ -427,7 +427,7 @@ class TelegramAuthority:
                 return DeliveryEligibility.skip("policy-off")
 
             async def allowed():
-                role_visible = any(value.get("source_ref", {}).get("key") in {"hello.assistant", "hello.employee", "help.agent"} and value.get("source_ref", {}).get("values", {}).get("role") for value in selected)
+                role_visible = any(value.get("source_ref", {}).get("key") in {"hello.synth", "help.agent"} and value.get("source_ref", {}).get("values", {}).get("role") for value in selected)
                 files_replies = [value for value in selected if value.get("source_ref", {}).get("key") in {"refused.files_full", "refused.interrupted_recovery", "file.files_full", "file.too_large_in"}]
                 files_link = any(value.get("url_button", {}).get("page") == "web.files" for value in files_replies)
                 manager_text = any(

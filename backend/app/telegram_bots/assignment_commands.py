@@ -12,7 +12,6 @@ from app.telegram_bots.links import prepare_publication_guard
 from app.telegram_bots.producer import PermanentDeliveryError, ProductSourceRetired, _item
 from app.telegram_bots.work_actions import same_body
 from app.telegram_bots.work_input_capture import accepted_text
-from deerflow.agent_instances.contract import AgentDenied
 from deerflow.persistence.telegram_bots.model import TelegramCallbackRow, TelegramOutboxRow
 from deerflow.utils.file_io import await_drained
 
@@ -37,21 +36,14 @@ class AssignmentCommands:
         self.closed = closed
         self.outbox, self.callbacks = inputs.outbox, inputs.callbacks
 
-    async def handle(self, channel, update, link, *, guard):
+    async def accept(self, update, link):
         command = update.message.text.lstrip().split(maxsplit=1)
         arguments = command[1] if len(command) > 1 else ""
         reply = update.message.reply_to_message
         own = reply is not None and reply.from_user is not None and reply.from_user.id == link.telegram_user_id and not reply.from_user.is_bot and reply.chat_id == link.chat_id and type(reply.text) is str
         words = "\n\n".join(part.strip() for part in ([reply.text] if own else []) + [arguments] if part.strip())
         origin, _created = await self.outbox.inbox.accept(link, update, sanitized_input={"command": "assign", "text": words})
-        if origin.route_complete:
-            return origin
-        try:
-            return await self.submit(link, origin, guard=guard)
-        except AgentDenied as error:
-            if origin.route_kind is not None:
-                raise
-            return await self.notice(link, origin, "assign.no_work" if error.reason == "work-off" else "assign.no_access", guard=guard)
+        return origin
 
     async def submit(self, link, origin, *, guard):
         await prepare_publication_guard(guard)
@@ -87,15 +79,6 @@ class AssignmentCommands:
                 captured = await self.closed.capture(link, origin, source=closed_source, guard=guard, session=session)
                 return ClosedTypingNotice(captured, closed_source)
             return await self.closed.offer(link, origin, source=closed_source, guard=guard)
-        button = None
-        if key == "assign.no_work":
-            from app.telegram_bots.pages import page_address
-            from app.telegram_bots.presentation import page_permissions
-
-            access = await page_permissions(self.inputs.cards.reader.authority, link)
-            address = page_address("web.agentSettings", link, public_base_url=self.outbox.config.public_base_url, **access)
-            if address is not None:
-                button = {"page": "web.agentSettings", "url": address}
         async with self.callbacks.writer(link, guard, session=session) as writer:
             mark = (await self.outbox.inbox._rows(writer, [origin]))[0]
             self.outbox.inbox._current(link, mark)
@@ -114,7 +97,6 @@ class AssignmentCommands:
                         "kind": "text",
                         "reply_to_message_id": origin.message_id,
                         "source_ref": {"key": key, "values": {"max": self.outbox.config.assign.max_chars} if key == "assign.too_long" else {}},
-                        **({"url_button": button} if button else {}),
                     }
                 ],
                 inbox_rows=[routed],

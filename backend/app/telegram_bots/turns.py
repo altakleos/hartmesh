@@ -822,7 +822,7 @@ class ChatTurns:
         if turn.link.agent_kind != "instance" or turn.record is not None or not self._current(turn):
             return False
         key, _identity = await self.services.authority.instance_lifecycle(turn.link)
-        if key not in {"access.agent_off", "agent.paused", "agent.retired"}:
+        if key not in {"access.agent_off", "agent.paused"}:
             return False
         guard = _Guard(self.services, turn.channel, turn.link, lambda: self._current(turn), repair=True, input_closure=True)
         await self.services.outbox.inbox.close_unpublished_input(turn.link, () if turn.callback_id else turn.origins, callback_id=turn.callback_id, guard=guard)

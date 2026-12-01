@@ -258,7 +258,7 @@ class WorkUntiedInputs:
                 expected_request_revision=data["seen"]["request_revision"],
                 expected_assignment_revision=data["seen"]["assignment_revision"],
                 text=data["text"],
-                disposition=data["purpose"] if data.get("purpose") in {"cannot_provide", "wrong_recipient"} else "supplied",
+                disposition="cannot_provide" if data.get("purpose") == "cannot_provide" else "supplied",
             )
             result = await self.controls.acts._stage_work_act(link, kind="respond", request_id=data["request_id"], work_id=data["work_id"], request=request, owner=owner, session=writer)
             mark = (await self.inbox._rows(writer, [origin]))[0]

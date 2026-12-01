@@ -57,9 +57,9 @@ def displayed_control(link, parent, callback):
 
 
 def denial_key(kind, reason):
-    if kind == "stop_attempt":
-        return "stop.not_yours" if reason == "manage" else "work.need_inspect" if reason == "inspect" else "denied.other"
-    return {"work_change": "denied.change", "work_withdraw": "denied.withdraw"}.get(kind) or ("denied.start" if kind == "work_start" else "assign.no_access" if reason == "inspect" else "denied.other")
+    if kind == "stop_attempt" and reason == "manage":
+        return "stop.not_yours"
+    return {"work_change": "denied.change", "work_withdraw": "denied.withdraw"}.get(kind, "denied.other")
 
 
 def permissions_for(kind, detail):
@@ -99,7 +99,7 @@ def validate_intent(intent):
         type(kind) is not str
         or kind not in _WORK | _ASSIGNMENT
         or type(intent["reason"]) is not str
-        or intent["reason"] not in {"inspect", "capability", "manage"}
+        or intent["reason"] not in {"capability", "manage"}
         or type(intent["query_id"]) is not str
         or not 1 <= len(intent["query_id"]) <= 256
     ):
@@ -108,8 +108,8 @@ def validate_intent(intent):
     required = intent["required"]
     if intent["key"] != expected_key or type(required) is not list or any(type(value) is not str for value in required) or sorted(set(required)) != required:
         raise ProductSourceRetired()
-    if intent["reason"] in {"inspect", "manage"}:
-        if required or intent["reason"] == "manage" and kind not in _MANAGEMENT | {"stop_attempt"}:
+    if intent["reason"] == "manage":
+        if required or kind not in _MANAGEMENT | {"stop_attempt"}:
             raise ProductSourceRetired()
     elif kind == "work_start":
         if set(required) not in ({"agents:write", "runs:create"}, {"agents:write", "runs:create", "threads:write"}):
@@ -232,16 +232,12 @@ class DenialProjection:
             raise ProductSourceRetired()
         if (callback.link_id, callback.binding_generation, callback.chat_id) != (self.link.id, self.link.binding_generation, self.link.chat_id):
             raise ProductSourceRetired()
-        sees = agent_access.meets(rows[0][2])
-        if self.intent["reason"] == "inspect":
-            if sees:
-                raise ProductSourceRetired()
-        elif self.intent["reason"] == "manage":
-            if not sees or agent_access.manages(rows[0][2]):
+        if not agent_access.meets(rows[0][2]):
+            raise ProductSourceRetired()
+        if self.intent["reason"] == "manage":
+            if agent_access.manages(rows[0][2]):
                 raise ProductSourceRetired()
         else:
-            if not sees:
-                raise ProductSourceRetired()
             if callback.kind in _WORK:
                 if self.detail is None:
                     raise ProductSourceRetired()
@@ -328,9 +324,8 @@ class WorkCallbackDenials:
             current = await prepare_attention(self.chat.views.reader, link, require_inspect=False)
             host = self.chat.host
             held, basis = await current()
-            sees = agent_access.meets(basis[0])
-            reason = "inspect" if not sees else "manage" if row.kind in _MANAGEMENT | {"stop_attempt"} and not agent_access.manages(basis[0]) else "capability"
-            if row.kind == "stop_attempt" and sees and not permissions_for(row.kind, None).issubset(held):
+            reason = "manage" if row.kind in _MANAGEMENT | {"stop_attempt"} and not agent_access.manages(basis[0]) else "capability"
+            if row.kind == "stop_attempt" and not permissions_for(row.kind, None).issubset(held):
                 reason = "capability"
             work_id = row.payload.get("work_id") if row.kind == "stop_attempt" else row.target_id
             detail = await self.chat.views.reader.detail(link, work_id) if row.kind in _WORK and (reason == "capability" or row.kind == "stop_attempt" and reason == "manage") else None
@@ -404,7 +399,7 @@ class WorkCallbackDenials:
             zone = await asyncio.to_thread(ZoneInfo, settings.timezone)
             source = await fixed_source(self.chat.host, captured.link, intent["key"])
             values = source["values"]
-            metadata = (settings.locale, values["name"], values["supervisor"])
+            metadata = (settings.locale, values["name"], values["owner"])
             kind, reason = intent["callback"]["kind"], intent["reason"]
             work_id = intent["callback"]["payload"].get("work_id") if kind == "stop_attempt" else intent["callback"]["target_id"]
             detail = await self.chat.views.reader.detail(captured.link, work_id) if kind in _WORK and (reason == "capability" or kind == "stop_attempt" and reason == "manage") else None
