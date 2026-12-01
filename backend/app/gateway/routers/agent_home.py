@@ -15,7 +15,7 @@ from pydantic import Field, model_validator
 from starlette.datastructures import UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
 
-from app.gateway.agent_conversations import execution_for_run
+from app.gateway.agent_conversations import execution_for_run, refuse_typing
 from app.gateway.auth.config import existing_signing_key, get_auth_config
 from app.gateway.authz import require_permission
 from app.gateway.conversation_file_import import PresentedFileSelection, SharedPublicationSource, capture_source
@@ -188,6 +188,9 @@ async def _body(request, *, multipart=False):
 async def _may_change(request, instance_id, kind, key=None):
     """One place, for a person who may change it now. The change itself asks again."""
     area = await open_area(request, instance_id, kind, key)
+    if kind == areas.CONVERSATION:
+        # Nothing is added to or taken from an assignment's conversation by hand.
+        await refuse_typing(request, key)
     async with area.agents._sf() as session, session.begin():
         await area.admit(session, change=True)
     await require_execution(request.app, instance_id)

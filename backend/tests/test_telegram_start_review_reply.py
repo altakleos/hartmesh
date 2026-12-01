@@ -44,8 +44,8 @@ async def submit_current_work(e, *, sources=()):
 
 
 async def foreign_promise(e, operation_id):
-    from app.telegram_bots.work_start_contract import StartWork as ActivateWork
     from deerflow.agent_instances.work_contract import DelegateWork
+    from deerflow.agent_instances.work_execution_contract import ActivateWork
 
     foreign = await e.human.work.delegate(actor=e.actor, instance_id=e.instance.id, request=DelegateWork(operation_id=uuid4().hex, objective="Independent work", success_criteria="Report its result"))
     conversations = e.http_app.state.agent_conversations

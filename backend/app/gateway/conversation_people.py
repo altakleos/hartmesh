@@ -43,14 +43,15 @@ async def paused(conversation) -> Refusal:
     if conversation.owner_id is None:
         ending = "has no owner, so nobody can send messages, start work or change its files until an administrator assigns an owner who resumes it."
         return Refusal(f"{conversation.name} is paused and {ending}", reason="synth-paused")
-    owner = await person_name(conversation.owner_id, fallback="its owner")
+    # Named as the synth's own file routes name the owner: by their id when the directory has nobody.
+    owner = await person_name(conversation.owner_id, fallback=conversation.owner_id)
     return Refusal(f"{conversation.name} is paused, so nobody can send messages, start work or change its files until {owner} resumes it.", reason="synth-paused")
 
 
 async def not_owner(conversation) -> Refusal:
     if conversation.owner_id is None:
         return Refusal(f"{conversation.name} has no owner right now, so this cannot be changed. An administrator can assign an owner.", reason="ownerless")
-    owner = await person_name(conversation.owner_id, fallback="its owner")
+    owner = await person_name(conversation.owner_id, fallback=conversation.owner_id)
     return Refusal(f"Only {owner}, who owns {conversation.name}, can do this.", status=403, reason="not-owner", owner_id=conversation.owner_id)
 
 

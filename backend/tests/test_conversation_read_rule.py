@@ -87,6 +87,9 @@ ELSEWHERE = {
     "/api/agent-instances/{instance_id}/conversations/{thread_id}/files/operations": "read rule",
     "/api/agent-instances/{instance_id}/conversations/{thread_id}/files/operations/{operation_id}": "read rule",
     "/api/agent-instances/{instance_id}/conversations/{thread_id}/files/from-conversation": "read rule",
+    "/api/agent-instances/{instance_id}/conversations/{thread_id}/files/content": "read rule",
+    "/api/agent-instances/{instance_id}/conversations/{thread_id}/files/remove": "read rule",
+    "/api/agent-instances/{instance_id}/conversations/{thread_id}/files/from-library": "read rule",
     # A project holds no conversation with a synth, and nothing moves one into it.
     "/api/projects/{project_id}/documents/{document_id}/attach-to-thread/{thread_id}": "no synth",
 }
@@ -163,6 +166,10 @@ async def test_every_route_of_a_thread_answers_a_person_outside_it_as_an_unknown
                     options |= {"json": {}}
                 elif template.endswith("/from-conversation"):
                     options |= {"json": {"source_thread_id": "other", "source_run_id": "run", "path": "/mnt/user-data/outputs/a.txt"}}
+                elif template.endswith(("/remove", "/from-library")):
+                    options |= {"json": {"operation_id": operation(), "path": "uploads/note.txt"}}
+                elif template.endswith("/files/content"):
+                    options |= {"params": {"path": "uploads/note.txt"}}
                 elif method == "POST":
                     options |= {"files": {"file": ("note.txt", b"note")}}
             answer = await client.request(method, url, **options)

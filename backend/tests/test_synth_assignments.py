@@ -21,6 +21,7 @@ from test_work_execution import execution as execution
 from test_work_human_input import leave_ownerless
 
 from app.gateway.refusals import refusal_handler
+from app.gateway.routers import synth_files
 from deerflow.agent_instances.contract import AgentDenied, NotOwner, Ownerless, Refusal, ResidentFilesBusy, WorkRefused
 from deerflow.agent_instances.conversations import AgentConversations
 from deerflow.agent_instances.human_input import HumanInput
@@ -151,8 +152,12 @@ async def test_nobody_types_renames_or_deletes_in_an_assignments_conversation(sy
         ("PATCH", path, {"metadata": {}}),
         ("DELETE", path, None),
     ]
+    # Nor does anyone add a file to its folder, or take one away.
+    files = f"/api/agent-instances/{synth.instance.id}/conversations/{thread_id}/files"
+    writes += [(method, files + "/" + name, {"operation_id": operation(), "path": "uploads/notes.md"}) for method, name in (("POST", "remove"), ("POST", "from-library"))]
     for person in (ALICE, BOB):
         app = app_for(synth.agents, synth.authority, threads, monkeypatch, actor=person)
+        app.include_router(synth_files.router)
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app, raise_app_exceptions=False), base_url="http://test", cookies={"access_token": "fixture"}) as client:
             for method, url, body in writes:
                 answer = await client.request(method, url, json=body)
