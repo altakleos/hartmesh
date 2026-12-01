@@ -1437,9 +1437,10 @@ class AccountsCommand:
 
     async def release_seat(self, identity, account):
         """Retain account rows; host cleanup empties the marked Space in a later pass."""
-        from sqlalchemy import or_, select
+        from sqlalchemy import delete, or_, select
 
         from app.gateway.storage_spaces import serialize_role_assignment
+        from deerflow.agent_instances.ownership import hold_people
         from deerflow.features.resources import StorageFeatureLinkRow
         from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentInstanceRow
         from deerflow.persistence.spaces.files import SpaceBackingRow
@@ -1460,6 +1461,8 @@ class AccountsCommand:
                 await SpaceFiles._serialize_allocation(session)
             await self._users.serialize_seats(session)
             await serialize_role_assignment(session)
+            # Nobody shares a synth with this person from here to the commit.
+            await hold_people(session, (account_id,))
             # A private synth leaves with its owner, and nobody else finishes creating one.
             # A shared synth stays with the people it is shared with.
             leaving = or_(AgentInstanceRow.sharing == "private", AgentInstanceRow.status == "provisioning")
@@ -1503,6 +1506,7 @@ class AccountsCommand:
                 if space is not None:
                     space.status = "deleted"
                     SpaceRecovery._advance(session, space, PrincipalRef("human", account_id), "delete", {"retained_backups": False, "retained_binding": True, "by": "host", "cause": "seat-released"})
+            await session.execute(delete(AgentInstanceGrantRow).where(AgentInstanceGrantRow.user_id.in_((account_id,))))
             await self._purge_released_search_rows(session, account_id, list(homes))
             for assistant in assistants:
                 if assistant.home_id is None:
