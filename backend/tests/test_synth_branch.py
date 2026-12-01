@@ -4,6 +4,7 @@ The copied messages and state name the branch's own folder, so nothing in the
 branch points into the conversation it came from.
 """
 
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock
 
 import pytest
@@ -206,6 +207,53 @@ async def test_a_branch_whose_history_cannot_be_written_after_the_copy_leaves_no
     monkeypatch.setattr(routes, "build_checkpoint_state_mutation_accessor", failing)
     failed = await branch(surface, BOB, chat)
     assert failed.status_code == 500
+    assert await bound_threads(surface) == before
+    assert set(((await surface.root()) / "conversations").iterdir()) == folders
+
+
+async def leave_while_the_branch_is_made(surface, monkeypatch, change):
+    """Make ``change`` happen after the branch's row exists and before its folder is copied."""
+    from app.gateway import synth_branch
+
+    real = synth_branch.require_free_room
+
+    async def changed_meanwhile(*args, **kwargs):
+        await change()
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(synth_branch, "require_free_room", changed_meanwhile)
+
+
+@pytest.mark.asyncio
+async def test_a_person_removed_from_the_source_while_the_branch_is_made_gets_no_copy(surface, monkeypatch):
+    chat = await conversation_with_files(surface, BOB, CAROL)
+    before = await bound_threads(surface)
+    folders = set(((await surface.root()) / "conversations").iterdir())
+
+    async def removed():
+        async with surface.sf() as session, session.begin():
+            row = (await session.scalars(select(AgentConversationParticipantRow).where(AgentConversationParticipantRow.thread_id == chat, AgentConversationParticipantRow.user_id == "carol"))).one()
+            row.left_at = datetime.now(UTC)
+
+    await leave_while_the_branch_is_made(surface, monkeypatch, removed)
+    refused = await branch(surface, CAROL, chat)
+    assert (refused.status_code, refused.json()) == (404, UNAVAILABLE), refused.text
+    assert await bound_threads(surface) == before
+    assert set(((await surface.root()) / "conversations").iterdir()) == folders
+
+
+@pytest.mark.asyncio
+async def test_a_person_whose_access_to_the_synth_ends_while_the_branch_is_made_gets_no_copy(surface, monkeypatch):
+    chat = await conversation_with_files(surface, BOB, CAROL)
+    before = await bound_threads(surface)
+    folders = set(((await surface.root()) / "conversations").iterdir())
+
+    async def unshared():
+        await surface.share(CAROL, held=None)
+
+    await leave_while_the_branch_is_made(surface, monkeypatch, unshared)
+    refused = await branch(surface, CAROL, chat)
+    assert (refused.status_code, refused.json()) == (404, UNAVAILABLE), refused.text
     assert await bound_threads(surface) == before
     assert set(((await surface.root()) / "conversations").iterdir()) == folders
 

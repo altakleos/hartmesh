@@ -1367,8 +1367,17 @@ async def _materialize_branch(
         # A refused or failed branch is deleted before the answer, still under its reservation:
         # thread, checkpoints, events and folder. Its binding stays, as after any Delete.
         if created:
+            from app.gateway.deps import get_thread_store
+            from app.gateway.refusals import SynthUnavailable
+
             try:
-                await _delete_thread_data_with_reservation(new_thread_id, request)
+                try:
+                    await _delete_thread_data_with_reservation(new_thread_id, request)
+                except SynthUnavailable:
+                    # The person's access ended while the branch was made, so the delete refuses them:
+                    # the host removes what the branch made, which no one else has seen.
+                    await get_thread_store(request).delete(new_thread_id, user_id=None)
+                    await delete_thread_remains(request, new_thread_id)
             except Exception as error:
                 logger.warning("A failed branch %s stays until it is removed (%s)", sanitize_log_param(new_thread_id), type(error).__name__)
         raise
