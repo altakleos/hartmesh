@@ -269,9 +269,7 @@ export function removeUnfinished(id: string, signal?: AbortSignal) {
 }
 
 export async function getInstance(id: string, signal?: AbortSignal) {
-  return readInstance(
-    await request<AgentInstanceDetail>(base(id), { signal }),
-  );
+  return readInstance(await request<AgentInstanceDetail>(base(id), { signal }));
 }
 
 /**
@@ -322,9 +320,7 @@ export async function createInstance(
   { supervisor_id: _chosen, ...body }: CreateInstance,
   signal?: AbortSignal,
 ) {
-  return readInstance(
-    await write<AgentInstance>(base(), "POST", body, signal),
-  );
+  return readInstance(await write<AgentInstance>(base(), "POST", body, signal));
 }
 
 export interface CompanyCopyRequest {
@@ -356,12 +352,7 @@ export async function renameInstance(
   signal?: AbortSignal,
 ) {
   return readInstance(
-    await write<AgentInstance>(
-      base(id),
-      "PATCH",
-      { generation, name },
-      signal,
-    ),
+    await write<AgentInstance>(base(id), "PATCH", { generation, name }, signal),
   );
 }
 

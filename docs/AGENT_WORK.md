@@ -211,7 +211,7 @@ blocker. It cannot impersonate a human decision or accept its own outcome.
 
 Editing or cancelling active Work also requires `runs:cancel`, records the exact
 stop intent and fences stale reports. Cancellation metadata is not physical
-containment. For an unresolved attempt, a manager with current Space ADMIN first
+containment. For an unresolved attempt, the owner first
 completes the existing lifecycle containment operation. **Reconcile contained
 attempt** submits that exact operation and attempt, expected revisions and a note;
 the server verifies the captured native environments are fenced. Recovery preserves

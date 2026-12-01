@@ -339,6 +339,27 @@ records the browser write outcome, the completed manager decision, and the
 revision used by a new assignment. It also checks retained Work, both users’
 notification preferences and the operator’s package switch.
 
+### Upgrade rehearsal
+
+Rehearse a release that changes stored data in place before cutting it. The workflow
+installs the previous release's published bundle on a data disk of its own, makes
+two people, a shared AI assistant and an AI employee, runs each agent once with a
+file, copies the quiesced disk and starts the candidate on the same `.env`. The old
+conversations, stored links, files, `ai list` and `ai pending` must be as before
+and each agent must run again. `way_back=snapshot` then restores the disk copy with
+the older bundle; `way_back=bundle` puts the older bundle on the upgraded data, which
+an older Gateway refuses when the release added a migration. Read
+`upgrade-rehearsal.json` and the `*-before.json` files in the attempt's artifact; a
+release's own assertions go in `UPGRADE_CHECKS` of
+`backend/tests/test_compose_upgrade_rehearsal.py`.
+
+```sh
+gh workflow run upgrade-rehearsal.yml --repo altakleos/hartmesh --ref <release-branch> \
+  -f from_release=v2.2.0+hartmesh.<previous> -f way_back=snapshot \
+  -f backend_image=<backend-repository>@sha256:<digest> \
+  -f frontend_image=<frontend-repository>@sha256:<digest>
+```
+
 ### Conversation title search measurements
 
 Pull requests changing the title search measurement or its search handler build
