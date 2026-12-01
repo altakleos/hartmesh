@@ -10,8 +10,9 @@ functions only answer, in the caller's session.
 from sqlalchemy import and_, select
 from sqlalchemy.orm import aliased
 
-from deerflow.agent_instances.contract import ALL_AGENT_PERMISSIONS, AgentPermission
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
+from deerflow.agent_instances.contract import AgentPermission
+from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentLifecycleRow
+from deerflow.persistence.spaces.model import SpaceEventRow
 from deerflow.spaces.contract import HostActor, Permission
 
 USE, INSPECT, MANAGE = AgentPermission.USE, AgentPermission.INSPECT, AgentPermission.MANAGE
@@ -82,18 +83,40 @@ def home_rights(held) -> Permission:
     return Permission.READ | Permission.EXPORT | (Permission.WRITE | Permission.ADMIN if manages(held) else Permission(0))
 
 
-def area(instance, actor, *, admitted=False) -> HostActor:
+async def _sharing_underway(session, instance_id, user_id):
+    """The Home generation at which an unfinished sharing change of this person began, or None."""
+    for row in await session.scalars(select(AgentLifecycleRow).where(AgentLifecycleRow.instance_id == instance_id, AgentLifecycleRow.phase == "pending")):
+        if row.request.get("action") == "grant" and row.request.get("member_id") == user_id:
+            return row.home_generation
+    return None
+
+
+async def _rights_recorded_since(session, home_id, user_id, generation):
+    """The rights the Home last recorded for this person after that generation, or None."""
+    changes = select(SpaceEventRow).where(SpaceEventRow.space_id == home_id, SpaceEventRow.generation > generation, SpaceEventRow.action.in_(("grant", "revoke"))).order_by(SpaceEventRow.generation.desc())
+    for change in await session.scalars(changes):
+        if (change.details.get("subject_kind"), change.details.get("subject_id")) == ("human", user_id):
+            return Permission(change.details["permissions"])
+    return None
+
+
+def area(instance, actor, *, admitted=None) -> HostActor:
     """The host acting on this agent's Home for one person, whose Space grant is never read.
 
     Each storage admission asks ``access`` again, in its own transaction, where
-    it would otherwise read that grant. ``admitted`` is for the later steps of an
-    action whose caller has been admitted and checks the person's level itself in
-    each transaction. What is written keeps the person's name.
+    it would otherwise read that grant. A sharing change writes its file half
+    first and the level when it completes; in between, the half that is written
+    binds the person. ``admitted`` is for the later steps of an action: the
+    rights and the Home generation the person was admitted with, which stay
+    until the Home records others for them, while the caller checks the level
+    itself. What is written keeps the person's name.
     """
 
     async def rights(session):
-        if admitted:
-            return home_rights(int(ALL_AGENT_PERMISSIONS))
-        return home_rights(await access(session, instance.id, actor.subject_id, fresh=True))
+        since = admitted[1] if admitted is not None else await _sharing_underway(session, instance.id, actor.subject_id)
+        recorded = await _rights_recorded_since(session, instance.home_id, actor.subject_id, since) if since is not None else None
+        if recorded is not None:
+            return recorded
+        return admitted[0] if admitted is not None else home_rights(await access(session, instance.id, actor.subject_id, fresh=True))
 
     return HostActor(actor.kind, actor.subject_id, instance.home_id, rights)

@@ -6,10 +6,15 @@ their level: `access` (who may use an agent), `owner` (who may change it),
 (`clause`, `allowed`, `locked_permission`) decides who reads a conversation.
 Callers keep their own refusals, locks and transactions. `area` is the host
 acting on a Home for one person under that level, without their Space grant, for
-the Files tab, artifacts, presented files, memory and lifecycle; what is stored
-keeps the person, and a lifecycle fence stays `human`/`lifecycle`. Work sources,
-proposal adoption, publishing, Home state in `GET /{id}` and Telegram file
-exports still read the person's Space grant.
+the Files tab, artifacts, presented files, memory, lifecycle and attempt recovery;
+what is stored keeps the person, and a lifecycle fence stays `human`/`lifecycle`.
+A sharing change writes its file half first: while it is pending, the rights the
+Home recorded for that person bind them, lower or higher than their level.
+These still read the person's Space grant: assignment sources
+(`AgentWork._can_read_source`, Telegram's `work_source_spaces` and
+`work_file_exports`), `ConfigurationProposals._blocked` and `adopt`,
+`AgentSnapshotSource`, the `home` of `GET /{id}`, Telegram's
+`instance_file_exports`, and `destination_audience`.
 
 `connections.py` stores instance grants in the same locked extensions-config
 write as the registry-owned installation binding. Re-read grants and eligibility
@@ -389,7 +394,7 @@ Candidate promotion follows durable terminal success and confirmed owned command
 cleanup, SDK closure and no unresolved transport/session evidence. Refresh locked
 Work rows after pre-lock snapshots. SDK close or a lease alone does not prove native
 containment. Late/reused terminal observations remain uncertain. Qualified recovery
-requires current Home ADMIN, exact completed lifecycle scope and captured IDs fenced;
+requires current Manage and Inspect, exact completed lifecycle scope and captured IDs fenced;
 it preserves effects/candidates without success. Additive0040 owns candidate/settled
 columns and request/event attribution; never rewrite0038/0039.
 

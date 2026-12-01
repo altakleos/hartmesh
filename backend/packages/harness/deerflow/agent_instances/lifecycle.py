@@ -40,7 +40,7 @@ class InstanceLifecycle:
             await verify_association(session, intent, view)
             if self.proposal_admission is not None:
                 await self.proposal_admission(session)
-            if not await self._stored_file_grant(session, view.home_id, actor) & Permission.ADMIN:
+            if not await agent_access.area(view, actor).rights(session) & Permission.ADMIN:
                 raise AgentDenied("Resolving an adoption requires Home administration")
         return view
 
@@ -104,7 +104,7 @@ class InstanceLifecycle:
             return Permission(0)
         return agent_access.home_rights(held)
 
-    async def _sync_file_grant(self, actor, view, operation_id, *, compensate=False, expected_generation=None):
+    async def _sync_file_grant(self, actor, view, operation_id, *, host, compensate=False, expected_generation=None):
         """Write files first, fenced by the exact still-suspended intent."""
         async with self.agents._sf() as session:
             intent = await session.get(AgentLifecycleRow, (view.id, operation_id))
@@ -116,9 +116,7 @@ class InstanceLifecycle:
                 raise AgentConflict("Lifecycle generation changed")
             member = PrincipalRef("human", request["member_id"])
             target = await self._committed_file_permissions(session, view.id, member) if compensate else agent_access.home_rights(request["permissions"])
-        # A change was admitted before it withdrew the agent; an abandon is here.
-        home = await self.agents.files.registry.get(actor=agent_access.area(view, actor, admitted=not compensate), space_id=view.home_id, permission=Permission.ADMIN)
-        host = agent_access.area(view, actor, admitted=True)
+        home = await self.agents.files.registry.get(actor=host, space_id=view.home_id, permission=Permission.ADMIN)
 
         async def admission(session):
             row, _held, current = await self._parent(session, actor, view.id)
@@ -163,9 +161,8 @@ class InstanceLifecycle:
             await qualified_attachments(self.agents.files)
 
         async def perform():
-            reset = await self._sync_file_grant(actor, view, operation_id, compensate=True, expected_generation=expected_generation)
-            await self.agents.files.registry.get(actor=host, space_id=view.home_id, permission=Permission.ADMIN)
-            async with self.agents.files.registry.admitted(actor=agent_access.area(view, actor, admitted=True), requests={view.home_id: (Permission.ADMIN, None)}) as (session, homes):
+            reset = await self._sync_file_grant(actor, view, operation_id, host=host, compensate=True, expected_generation=expected_generation)
+            async with self.agents.files.registry.admitted(actor=host, requests={view.home_id: (Permission.ADMIN, None)}) as (session, homes):
                 row, held, current = await self._parent(session, actor, instance_id)
                 intent = await session.get(AgentLifecycleRow, (instance_id, operation_id))
                 if intent is None or (intent.actor_id != actor.subject_id and current.custody != "company") or intent.home_id != current.home_id or current.home_id != view.home_id:
@@ -284,11 +281,13 @@ class InstanceLifecycle:
                         ids = []
                 else:
                     ids = None
-            # The person's level admits them once; from there the host acts, and
-            # each transaction checks their management again under the parent.
-            entry, host = agent_access.area(view, actor), agent_access.area(view, actor, admitted=True)
+            # The person's level admits them to the Home once. The later steps keep
+            # those rights until the Home records others for the person; the
+            # withdrawal and the completion check management under the parent.
+            entry = agent_access.area(view, actor)
             if ids is None:
-                home_generation = (await self.agents.files.registry.get(actor=entry, space_id=view.home_id, permission=Permission.ADMIN)).generation
+                home = await self.agents.files.registry.get(actor=entry, space_id=view.home_id, permission=Permission.ADMIN)
+                home_generation = home.generation
             attachments = getattr(self.agents.files, "attachments", None)
             if attachments is None:
                 from deerflow.agent_instances.runtime import qualified_attachments
@@ -362,7 +361,8 @@ class InstanceLifecycle:
                 row.updated_at = datetime.now(UTC)
 
             if ids is not None:
-                await self.agents.files.registry.get(actor=entry, space_id=view.home_id, permission=Permission.ADMIN)
+                home = await self.agents.files.registry.get(actor=entry, space_id=view.home_id, permission=Permission.ADMIN)
+            host = agent_access.area(view, actor, admitted=(home.permissions, home.generation))
             try:
                 # An empty committed scope must never become an all-current retry.
                 if ids is None or ids:
@@ -381,7 +381,7 @@ class InstanceLifecycle:
                 return {"instance": await self.agents.get(actor=actor, instance_id=instance_id, permission=AgentPermission.MANAGE, include_deleted=True), "complete": False, "operation_id": operation_id}
 
             if action == "grant":
-                await self._sync_file_grant(actor, view, operation_id)
+                await self._sync_file_grant(actor, view, operation_id, host=host)
 
             async def finalize():
                 async with self.agents.files.registry.admitted(actor=host, requests={view.home_id: (Permission.ADMIN, None)}) as (session, homes):

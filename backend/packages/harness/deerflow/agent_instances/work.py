@@ -535,8 +535,7 @@ class AgentWork:
             attempt = await session.get(AgentWorkAttemptRow, request.attempt_id)
             containment = await session.get(AgentLifecycleRow, (parent.id, request.containment_operation_id))
             home = await session.get(SpaceRow, parent.home_id)
-            grant = await session.get(SpaceGrantRow, (parent.home_id, "human", actor.subject_id))
-            if home is None or grant is None or not self.agents.files.registry._view(home, grant.permissions).permissions & Permission.ADMIN:
+            if home is None or not await agent_access.area(parent, actor).rights(session) & Permission.ADMIN:
                 raise AgentDenied("Attempt recovery requires current Home ADMIN")
             if (
                 not attempt
