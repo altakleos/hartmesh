@@ -10,6 +10,7 @@ from test_telegram_instance_lifecycle import lifecycle as lifecycle
 from test_telegram_instance_publication import publication as publication
 from test_telegram_supervisor import _supervisor_logging as _supervisor_logging
 
+from app.telegram_bots.render import render_plain
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.telegram_bots.model import TelegramInboundMarkRow
 
@@ -265,7 +266,7 @@ async def test_queued_followups_close_through_supervisor_notice_and_do_not_resta
         rows = list(await reader.scalars(select(TelegramInboundMarkRow).where(TelegramInboundMarkRow.message_id.in_([2511, 2512]))))
         assert len(rows) == 2 and all(row.route_complete and row.state == "done" and row.turn_id is None for row in rows)
     texts = [call.parameters["text"] for call in e.runtime.normal.calls if call.endpoint == "sendMessage"]
-    assert len(texts) == 1 and "You no longer have access" in texts[0]
+    assert texts == [render_plain("access.agent_off", "en")]
     async with e.db.sessions.begin() as writer:
         await e.db.hold_every(writer, e.link.owner_user_id, "owner")
     await e.supervisor.reconcile()

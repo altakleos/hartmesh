@@ -406,7 +406,9 @@ async def _telegram(api, case):
 async def test_each_telegram_agent_route_gives_its_recorded_answer(policy_api, case):
     read, write, setup = await _telegram(policy_api, case)
     if case == "shared":
-        assert (read[0], read[1]["reason"]) == (write[0], write[1]["reason"]) == (403, "manage-required")
+        # A person it is shared with reads the setting and only its owner changes it.
+        assert read == (200, {"policy": read[1]["policy"]})
+        assert (write[0], write[1]["reason"]) == (403, "not-owner")
         # Being shared with is what a bot needs, so this refusal is about the token.
         assert setup[1]["reason"] != "unavailable"
     else:
