@@ -108,6 +108,7 @@ def test_features_reports_agents_api_enabled(monkeypatch) -> None:
             "configuration_proposals": False,
             "connections": False,
             "enabled": False,
+            "administrator": False,
             "execution": "unavailable",
             "reason": None,
             "synths": {"per_user": 0, "allowed": 0, "in_use": 0, "mine": 0},
@@ -183,6 +184,7 @@ async def test_features_report_one_synth_count_with_only_the_callers_own_synths_
         "configuration_proposals": False,
         "connections": False,
         "enabled": True,
+        "administrator": True,
         "execution": "ready",
         "reason": None,
         "synths": {"per_user": 5, "allowed": 2, "in_use": 1, "mine": 1},
@@ -191,6 +193,7 @@ async def test_features_report_one_synth_count_with_only_the_callers_own_synths_
     other = await _managed_features(startup, user_id="bob")
     assert other["agent_instances"]["synths"]["mine"] == 0
     assert other["agent_instances"]["synths"]["in_use"] == 1
+    assert other["agent_instances"]["administrator"] is False
     assert response["agents_api"] == {"enabled": True}
 
 
@@ -357,6 +360,7 @@ def test_features_reports_agents_api_disabled(monkeypatch) -> None:
             "configuration_proposals": False,
             "connections": False,
             "enabled": False,
+            "administrator": False,
             "execution": "unavailable",
             "reason": None,
             "synths": {"per_user": 0, "allowed": 0, "in_use": 0, "mine": 0},

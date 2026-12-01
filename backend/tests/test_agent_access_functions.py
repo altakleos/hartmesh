@@ -234,6 +234,9 @@ WRITERS = {
     "packages/harness/deerflow/persistence/models/__init__.py",
     "app/gateway/agent_operator_services.py",
     "app/gateway/auth/accounts.py",
+    # The changes of owner, and what an administrator counts and a person has not seen.
+    "packages/harness/deerflow/agent_instances/ownership.py",
+    "packages/harness/deerflow/agent_instances/company.py",
 }
 
 
@@ -247,8 +250,8 @@ def _sources():
 
 def test_only_the_functions_and_the_writers_of_the_rows_name_the_table():
     assert {name for name, text in _sources() if "AgentInstanceGrantRow" in text} == WRITERS
-    # None asks whether one person has a row.
-    for name in WRITERS - {"packages/harness/deerflow/agent_instances/agent_access.py"}:
+    # None asks whether one person has a row. A released seat ends every row of its person.
+    for name in WRITERS - {"packages/harness/deerflow/agent_instances/agent_access.py", "packages/harness/deerflow/agent_instances/ownership.py"}:
         text = (BACKEND / name).read_text(encoding="utf-8")
         assert "AgentInstanceGrantRow.user_id ==" not in text, name
 

@@ -12,7 +12,7 @@ from uuid import uuid4
 from sqlalchemy import delete, func, select, text
 from sqlalchemy.exc import IntegrityError
 
-from deerflow.agent_instances import agent_access
+from deerflow.agent_instances import agent_access, ownership
 from deerflow.agent_instances.contract import SHARED, AgentConflict, AgentDenied, AgentInstance, CompanyProvisioningDenied, DefinitionSnapshot, InstanceIdentity, LifecyclePending, NotOwner, Ownerless, Refusal
 from deerflow.agent_instances.directory import InstanceDirectory
 from deerflow.config.agents_api_config import get_agents_api_config
@@ -484,8 +484,10 @@ class AgentInstances:
     async def _finish(self, actor, instance):
         # Nobody holds a right on the Home, so the host locks it. The Home's row
         # precedes the instance's, and the one grant creation recorded is verified
-        # in that transaction before publishing an executable identity.
-        async with self.files.registry.host_locked([instance.home_id]) as (session, homes):
+        # in that transaction before publishing an executable identity. The creator's
+        # key comes first: turning their account off either commits before the account
+        # is read again here, or finds the synth finished and takes its owner.
+        async with self.files.registry.host_locked([instance.home_id], _before_lock=lambda session: ownership.hold_people(session, [actor.subject_id])) as (session, homes):
             row = await self._creation_admission(session, actor, instance)
             home, principal = homes.get(instance.home_id), instance.principal
             if not isinstance(home, SpaceRow) or home.status != "active":

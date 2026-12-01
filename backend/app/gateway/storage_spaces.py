@@ -1328,8 +1328,16 @@ def human_lookup(repository):
         user = await repository.get_user_by_id(reference.subject_id, session=session) if session is not None else await repository.get_user_by_id(reference.subject_id)
         return user.email if user is not None else None
 
+    async def released(reference, *, session=None) -> bool:
+        """Their seat is gone for good, or no account has ever had this id."""
+        if reference.subject_id == AUTH_DISABLED_USER_ID:
+            return False
+        user = await repository.get_user_by_id(reference.subject_id, session=session) if session is not None else await repository.get_user_by_id(reference.subject_id)
+        return user is None or user.released_at is not None
+
     lookup.in_session = in_session
     lookup.departed = departed
+    lookup.released = released
     lookup.account_on = account_on
     lookup.display_name = display_name
     return lookup

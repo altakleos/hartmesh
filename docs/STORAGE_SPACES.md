@@ -951,6 +951,37 @@ account was released, it refuses before changing disablement or held work.
 The existing `released` operator field still denotes email release; `released_at`
 distinguishes a seat release.
 
+Each command changes the synths of the account in its own transaction, and decides
+by whether a synth is private or shared, never by who it is shared with now:
+
+| Synths of the person | `disable` | `enable` | `release-seat` |
+| --- | --- | --- | --- |
+| Shared, finished | No owner; they keep working for the people they are shared with | The person owns again those still without an owner | No owner, for good |
+| Private | Stay theirs, usable by nobody and on no list | Usable again | Deleted with their Spaces, memory and library records |
+| Still being created | Left to the 24-hour removal | Unchanged | Deleted |
+| Shared with the person | Access kept | Access kept | Access removed |
+
+A synth that loses its owner keeps no pending lifecycle operation, whoever began
+it; its status before the operation comes back, and so do those of the operations
+a person being turned off began on other synths. `disable` prints `synths` with
+`ownerless` (a repeat prints the same) and `operations_abandoned`; `enable` prints
+`synths.owner_again`; `release-seat` prints `synths` with `deleted`,
+`ownerless_final` and `sharing_removed`, and `conversations.to_delete`: the
+conversations nobody remains in, which the command does not delete. A person
+remains in a conversation while they have not left it and their seat is not
+released, whatever their account's state or their access to the synth. Turning an
+account on checks no limit and never undoes an owner given meanwhile.
+
+`GET /api/agent-instances/company` gives an administrator the synths without an
+owner (paged by `limit` and `offset`), the id, name and owner of every other shared
+synth, and the counts. `POST /api/agent-instances/company/owner`, with
+`operation_id`, `instance_ids` and `owner_id`, makes one person the owner of each,
+one transaction per synth, and answers one outcome per synth. A private synth, an
+unknown id, a deleted synth and one still being created all answer `unavailable`.
+The owner before stays a person the synth is shared with, unless their seat is
+released. No limit applies, and nothing restarts. The `administrator` field of the
+features answer says whether the caller may use both.
+
 Startup and minute-based maintenance attempt physical reclamation before User
 assignment and ordinary operation settlement, using one retained maintenance task.
 Only the exact deleted native personal-human User role of a currently released

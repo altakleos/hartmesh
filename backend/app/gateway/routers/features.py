@@ -78,6 +78,8 @@ class AgentInstancesFeature(BaseModel):
     configuration_proposals: bool = False
     connections: bool = False
     enabled: bool = False
+    # The caller may read the company's synths and give one an owner.
+    administrator: bool = False
     execution: Literal["ready", "unavailable"] = "unavailable"
     reason: str | None = None
     synths: SynthAllowance = Field(default_factory=SynthAllowance)
@@ -382,6 +384,15 @@ async def _feature_owner(request):
     return None
 
 
+async def _administrator(app, owner) -> bool:
+    from deerflow.agent_instances.company import administers
+    from deerflow.agent_instances.service import AgentInstances
+    from deerflow.spaces.contract import PrincipalRef
+
+    service = getattr(app.state, "agent_instances", None)
+    return owner is not None and isinstance(service, AgentInstances) and await administers(service, PrincipalRef("human", owner))
+
+
 def _unassigned(files, seats, unverified):
     """Anyone signed in is counted, so a seat can only be what is missing past the limit."""
     if files.assignable_slots("user", unverified=unverified):
@@ -420,6 +431,7 @@ async def _storage_features(request, config):
         accounts = AccountsFeature(seats=SeatCount(allowed=counts["user"].allowed, in_use=counts["user"].in_use))
         instances = AgentInstancesFeature(
             enabled=config.agents_api.enabled,
+            administrator=config.agents_api.enabled and await _administrator(app, owner),
             configuration_proposals=config.agents_api.enabled and bool(installed_forms(getattr(app.state, "extensions", None))),
             connections=config.agents_api.enabled and getattr(getattr(config, "agent_connections", None), "enabled", False) is True,
             execution=execution.execution,

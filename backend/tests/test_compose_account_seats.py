@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 
 import pytest
 import pytest_asyncio
-from _storage_spaces_test_support import make_storage_fixture
+from _storage_spaces_test_support import create_synth_tables, make_storage_fixture
 
 from app.gateway.auth.models import User
 from app.gateway.auth.repositories.sqlite import SQLiteUserRepository
@@ -20,6 +20,7 @@ async def seated_accounts(tmp_path, request):
             await connection.run_sync(UserRow.__table__.create)
             for row in (DisabledIdentityRow, IdentityHoldRow, RoleLimitRow):
                 await connection.run_sync(row.__table__.create)
+            await create_synth_tables(connection)
         yield SQLiteUserRepository(sf), sf, files, catalog
 
 

@@ -276,12 +276,6 @@ async def test_release_seat_purges_both_optional_search_tables_in_transaction(ac
     app, repo, sf, _files, _catalog, _company = account_storage
     person = await repo.create_user(User(email="search-owner@example.com", password_hash="fixture-hash"))
     await ss.assign_user_space(app, person)
-    from deerflow.persistence.agent_instances.model import AgentConversationRow
-    from deerflow.persistence.agent_instances.work import AgentWorkRow
-
-    async with sf.kw["bind"].begin() as connection:
-        for model in (ThreadMetaRow, AgentWorkRow, AgentConversationRow):
-            await connection.run_sync(lambda sync, model=model: model.__table__.create(sync, checkfirst=True))
     async with sf() as session, session.begin():
         for thread_id, user_id in (("own", str(person.id)), ("other", "other-owner")):
             session.add(ThreadMetaRow(thread_id=thread_id, user_id=user_id))
