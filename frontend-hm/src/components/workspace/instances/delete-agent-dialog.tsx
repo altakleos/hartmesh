@@ -13,6 +13,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { TelegramInstanceNote } from "@/components/workspace/telegram/instance-controls";
+import { legacyInstance } from "@/core/agent-instances/legacy";
 import { useBranding } from "@/core/features";
 import { useI18n } from "@/core/i18n/hooks";
 
@@ -56,12 +57,13 @@ export function DeleteAgentDialog({
                 instance.name,
                 branding.providerName ?? copy.providerFallback,
               )
-            : copy.settings.deleteConfirm(instance.name, instance.custody)}
+            : copy.settings.deleteConfirm(instance.name)}
         </DialogDescription>
-        <TelegramInstanceNote instance={instance} kind="delete" />
-        {instance.activity.running_runs > 0 && (
-          <p>{copy.settings.runningNow(instance.name)}</p>
-        )}
+        <TelegramInstanceNote
+          instance={legacyInstance(instance)}
+          kind="delete"
+        />
+        {instance.working && <p>{copy.settings.runningNow(instance.name)}</p>}
         <label htmlFor={id}>{copy.settings.typeName(instance.name)}</label>
         <Input
           id={id}
@@ -127,9 +129,7 @@ export function DeletedAgentNavigation() {
     const query = new URLSearchParams({ deleted: agent.name });
     if (!applied.result.space_released && !applied.unverified)
       query.set("clearing", "1");
-    router.push(
-      `/workspace/${agent.custody === "personal" ? "assistants" : "employees"}?${query}`,
-    );
+    router.push(`/workspace/synths?${query}`);
   }, [applied, router]);
   return null;
 }

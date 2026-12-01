@@ -592,10 +592,7 @@ export function createEnUS(product: string): Translations {
             : "The name people see wherever this AI employee appears.",
         nameInvalid: "Use a name of 1 to 128 characters.",
         roleHeading: (name) => `What will ${name} do?`,
-        roleHeadingUnnamed: (kind) =>
-          kind === "personal"
-            ? "What will this AI assistant do?"
-            : "What will this AI employee do?",
+        roleHeadingUnnamed: "What will this synth do?",
         roleBlank: "Blank brief",
         roleBlankDescription: "Describe the role yourself.",
         rolesNone: "No ready-made roles are set up. Describe the role below.",
@@ -618,7 +615,7 @@ export function createEnUS(product: string): Translations {
         briefPlaceholder:
           "Describe the role in a few sentences: what to do, what to keep, and when to ask a person.",
         briefRequired: "Write a few words about the role.",
-        briefTooLong: "The brief is too long. Keep it under 16,000 characters.",
+        briefTooLong: "The brief is too long. Keep it to 65,536 characters.",
         useCustomAgent: "Use one of your custom agents",
         useRole: "Describe the role instead",
         customAgent: "Custom agent",
@@ -693,7 +690,7 @@ export function createEnUS(product: string): Translations {
       finishSetup: "Finish setting up",
       remove: "Remove",
       unfinishedElsewhere: (name) =>
-        `To finish, use the browser in which ${name} was added. Otherwise remove ${name} and add ${name} again. An unfinished AI assistant or AI employee is removed after 24 hours.`,
+        `To finish, use the browser in which ${name} was created. Otherwise remove ${name} and create it again. An unfinished synth is removed after 24 hours.`,
       unfinishedCompleted: (name) =>
         `${name} has been set up in the meantime, so nothing was removed.`,
       access: {
@@ -744,10 +741,8 @@ export function createEnUS(product: string): Translations {
           `${change} restarts ${name}'s workspace, which would stop what ${name} is doing now: ${list}. Files already saved in ${name}'s files are kept.`,
         bodyUnknown: (change, name) =>
           `${change} restarts ${name}'s workspace, which would stop what ${name} is doing now. Files already saved in ${name}'s files are kept.`,
-        grant: "Changing who has access",
-        supervise: "Changing the supervisor",
-        adopt: "Applying the updated brief",
-        reply: (person) => `a reply to ${person}`,
+        adopt: "Saving the brief",
+        memory: "Changing the memory setting",
         work: (objective) => `the assignment “${objective}”`,
         wait: (name) => `Apply when ${name} is idle`,
         now: "Stop the work and apply now",
@@ -801,9 +796,8 @@ export function createEnUS(product: string): Translations {
         unavailable: "Cannot work right now",
         changing: "Change in progress",
       },
-      notFound: "This AI assistant or AI employee is not available to you.",
-      backToList: (kind) =>
-        kind === "personal" ? "Back to My assistants" : "Back to AI employees",
+      notFound: "This synth is not available to you.",
+      backToList: "Back to Synths",
       pausedNotice: (name) =>
         `${name} is paused. A manager can resume ${name} on ${name}'s Settings tab.`,
       retiredNotice: (name) =>
@@ -822,8 +816,8 @@ export function createEnUS(product: string): Translations {
         renamed: "Renamed.",
         assignments: (name) => `${name} accepts assignments on the Work tab`,
         briefNote: (name) =>
-          `Applying the brief closes ${name}'s workspace. The next conversation starts a new one. Open assignments then have to be confirmed by a manager on the Work tab before ${name} can work on them.`,
-        briefApplied: "The brief was applied.",
+          `Saving the brief stops what ${name} is doing now; the next message starts it again. Open assignments then wait until you confirm them on the Assignments tab.`,
+        briefApplied: "The brief was saved.",
         useCustomAgent: "Apply one of your custom agents instead",
         pauseConfirm: (name) =>
           `This stops ${name} from working. Conversations, files and memory stay. You can resume ${name} at any time.`,
@@ -832,10 +826,8 @@ export function createEnUS(product: string): Translations {
           kind === "personal"
             ? `This ends the role. Past conversations and files stay readable for the people who can read them now. ${name} still counts as one of your AI assistants until ${name} is deleted.`
             : `This ends the role. Past conversations and files stay readable for the people who can read them now. ${name} still counts as one of the AI employees allowed until ${name} is deleted.`,
-        deleteConfirm: (name, kind) =>
-          kind === "personal"
-            ? `This removes ${name}, ${name}'s memory and all of ${name}'s files, and cannot be undone. The place is free for a new AI assistant right away.`
-            : `This removes ${name}, ${name}'s memory and all of ${name}'s files, and cannot be undone. The place is free for a new AI employee right away.`,
+        deleteConfirm: (name) =>
+          `This removes ${name}, its memory, its library and all its files, and cannot be undone. Nobody can open conversations with ${name} any more. Its place is free for a new synth once its files are cleared, which takes a few minutes.`,
         deleteUnverified: (name, provider) =>
           `${name}'s files could not be checked, so they cannot be removed now; ${provider} can remove them later. ${name} will be deleted and will no longer count toward the number allowed.`,
         typeName: (name) => `Type ${name} to confirm`,
@@ -924,9 +916,9 @@ export function createEnUS(product: string): Translations {
       loading: "Loading…",
       none: "No instances yet.",
       more: "Load more",
-      memory: "Instance memory",
+      memory: (name) => `What ${name} remembers`,
       memoryNotice: (name) =>
-        `What ${name} remembers from one conversation to the next. Everyone who can see all work can read it. It never includes anyone's private memory.`,
+        `What ${name} has learned from all its conversations and assignments. Only you see it. ${name} may use it in any conversation or assignment.`,
       fact: "New fact",
       addFact: "Add fact",
       removeFact: "Remove fact",
@@ -954,6 +946,441 @@ export function createEnUS(product: string): Translations {
       source: "Original definition",
       memoryUnavailable: (name) =>
         `${name}'s memory cannot be shown right now.`,
+    },
+    synths: {
+      privateNotice: (name) =>
+        `Only you can use ${name}. It can never be shared.`,
+      memoryNotice: (name, owner) =>
+        `${name} remembers what it learns in every conversation and assignment, and may use it with anyone it is shared with, now or later. ${owner} can see and change what it remembers.`,
+      memoryNoticeForOwner: (name) =>
+        `${name} remembers what it learns in every conversation and assignment, and may use it with anyone it is shared with, now or later. You can see and change what it remembers.`,
+      memoryNoticeOwnerless: (name) =>
+        `${name} remembers what it learns in every conversation and assignment, and may use it with anyone it is shared with, now or later. Its next owner will be able to see what it remembers.`,
+      avatar: { label: "Synth" },
+      sharing: { private: "Private", shared: "Shared" },
+      list: {
+        title: "Synths",
+        description:
+          "A synth is an AI colleague with a name, a brief, a memory and its own files. When you create one, you choose whether only you will use it or you will share it with colleagues.",
+        new: "New synth",
+        mine: "Mine",
+        shared: "Shared with me",
+        allowance: (mine, perUser) =>
+          `You own ${mine} of the ${perUser} synths each person can own.`,
+        overAllowance: (mine, perUser) =>
+          `You own ${mine} synths, more than the ${perUser} each person can own now. You keep them all, but you cannot create one or receive one by hand-over until you own fewer than ${perUser}.`,
+        limitUnfinished: (name) =>
+          `Setting up ${name} did not finish, and ${name} counts as one of your synths. Finish or remove ${name} under “Not finished” first.`,
+        mineEmpty:
+          "You own no synth yet. Create one for yourself alone, or one to share with the colleagues who should use it.",
+        sharedEmpty:
+          "No synth is shared with you yet. When a colleague shares one with you, it appears here.",
+        failed:
+          "Your synths could not be loaded. Check your connection and refresh.",
+        deleted: (name) => `${name} was deleted.`,
+        deletedClearing: (name) =>
+          `${name} was deleted. Its files are still being cleared; this takes a few minutes and needs nothing from you.`,
+        companyLink: (inUse, allowed, ownerless) =>
+          `All synths here: ${inUse} of ${allowed} in use, ${ownerless} without an owner`,
+        companyOpen: "Open",
+      },
+      card: {
+        sharedWith: (count) =>
+          count === 1 ? "Shared with 1 person" : `Shared with ${count} people`,
+        owner: (owner) => `Owner: ${owner}`,
+        noOwner: "No owner",
+        sharedBy: (person, date) => `Shared with you by ${person}, ${date}`,
+        handedBy: (person, date) => `${person} handed this to you, ${date}`,
+        assignedBy: (person, date) => `${person} made you the owner, ${date}`,
+        assignedByProvider: (date) =>
+          `Your provider made you the owner, ${date}`,
+        new: "New",
+        paused: "Paused",
+        working: "Working now",
+        select: (name) => `Select ${name}`,
+      },
+      select: {
+        count: (count) => `${count} selected`,
+        share: "Share",
+        clear: "Clear selection",
+        tooMany: "You can select at most 100 synths at once.",
+      },
+      share: {
+        titleOne: (name) => `Share ${name}`,
+        titleMany: (count) =>
+          count === 1 ? "Share 1 synth" : `Share ${count} synths`,
+        add: "Add people",
+        remove: "Remove people",
+        onSome: (count) => `on ${count} of the selected synths`,
+        tooManyPeople: "You can add or remove at most 50 people at once.",
+        gives:
+          "The people you add can talk to these synths, open their library and see their assignments. They cannot read your conversations, and you cannot read theirs. Sharing gives the synths none of their files.",
+        removes:
+          "People you remove can no longer open these synths, their conversations with them, or the files of those conversations. A reply running for them stops. If you share again later, their conversations come back.",
+        apply: "Apply",
+        done: "Done",
+        result: {
+          added: (person) => `${person}: shared`,
+          alreadyShared: (person) => `${person}: was already shared with`,
+          removed: (person) => `${person}: removed`,
+          notShared: (person) => `${person}: was not shared with`,
+        },
+      },
+      create: {
+        name: "Name",
+        namePlaceholder: "For example: Reporting analyst",
+        nameHelp: "The name people see wherever this synth appears.",
+        brief: "Brief",
+        briefHelp: (name) => {
+          const start = name.length ? name : "The synth";
+          const inside = name.length ? name : "the synth";
+          return `${start}'s standing instructions: what it is responsible for and how it works. They also guide what ${inside} remembers. A line that only says not to pass something on does not keep ${inside} from remembering it. If you want something not remembered, say so in the brief. You can change them later on ${inside}'s Settings tab.`;
+        },
+        sharing: {
+          label: "Who will use it?",
+          private: {
+            label: "Only me",
+            help: "A private synth. Only you can ever use it. It can never be shared or handed to someone else.",
+          },
+          shared: {
+            label: "Me and colleagues",
+            help: "A shared synth. You choose the colleagues who use it, now or later. It remembers what it learns from everyone and may use it with any of them. An administrator sees its name and owner and can change its owner.",
+          },
+          permanent: "You cannot change this later.",
+        },
+        briefSuggestion:
+          "Keep to yourself what a person tells you about themselves or about a colleague, unless they would clearly expect you to pass it on.",
+        briefSuggestionHelp:
+          "The first sentence is a suggestion: keep it, change it or delete it. The synth follows what its brief says about what to keep to itself. It is an instruction, not a lock.",
+        filesNote: (name) =>
+          `${name.length ? name : "The synth"} gets none of your files. You attach the ones it needs.`,
+        submit: "Create synth",
+        progress: (name) => `Creating ${name}…`,
+        lost: (name) =>
+          `It is not confirmed that ${name} was created. Press Try again; a second one is not created.`,
+        failed: (name) => `${name} could not be created. Try again.`,
+        noConversation: (name) =>
+          `${name} was created. A first conversation could not be opened; press New conversation to try again.`,
+      },
+      page: {
+        youOwn: (name) => `You own ${name}`,
+        editBrief: "Change the brief on the Settings tab.",
+        pausedNotice: (name) =>
+          `${name} is paused. Resume it on the Settings tab.`,
+        pausedNoticeOther: (name, owner) =>
+          `${name} is paused. You can read your conversations, the library and the assignments, but nobody can send messages until ${owner} resumes it.`,
+        pausedNoticeOtherOwnerless: (name) =>
+          `${name} is paused and has no owner. It stays paused until an administrator assigns an owner who resumes it.`,
+      },
+      header: {
+        handedOver: (actor, name, owner, date) =>
+          `${actor} handed ${name} to ${owner} on ${date}.`,
+        ownerSet: (actor, owner, date) =>
+          `${actor} made ${owner} the owner on ${date}.`,
+        ownerSetSelf: (owner, date) =>
+          `${owner} made themselves the owner on ${date}.`,
+        provider: "Your provider",
+      },
+      conversations: {
+        note: "You see the conversations you are in. Only the people in a conversation can read it.",
+        people: (person, others) =>
+          person === null
+            ? "You"
+            : others <= 0
+              ? `You and ${person}`
+              : `You, ${person} and ${others === 1 ? "1 other" : `${others} others`}`,
+        empty: (name) => `You have no conversations with ${name} yet.`,
+      },
+      settings: {
+        memorySwitch: (name) => `${name} remembers between conversations`,
+        memorySwitchHelp: (name) =>
+          `When this is off, ${name} neither learns nor uses what it remembered. What it remembered is kept until you clear it. Changing this stops what ${name} is doing now; the next message starts it again.`,
+        saveBrief: "Save brief",
+        briefMemoryHelp: (name) =>
+          `This brief also guides what ${name} remembers. A line that only says not to pass something on does not keep ${name} from remembering it. If you want something not remembered, say so in the brief.`,
+        briefKeepHelp: (name) =>
+          `${name} follows what this brief says about what to keep to itself. It is an instruction, not a lock.`,
+      },
+      private: {
+        note: "This is a private synth. Only you can use it. It cannot be shared or handed to someone else.",
+      },
+      pause: {
+        button: "Pause",
+        title: (name) => `Pause ${name}?`,
+        body: (name) =>
+          `Nobody can talk to ${name} or start its assignments while it is paused. Conversations, the library and the memory stay readable to the people who can read them now. You can resume ${name} at any time.`,
+        resume: "Resume",
+      },
+      people: {
+        heading: "Shared with",
+        ownerTag: "Owner",
+        readOnly: (owner, name) =>
+          `Only ${owner} can change who ${name} is shared with.`,
+        readOnlyOwnerless: (name) =>
+          `Nobody can change who ${name} is shared with until an administrator assigns an owner.`,
+        none: (name) =>
+          `${name} is not shared with anyone. Use Share at the top of this page to add colleagues.`,
+        remove: "Remove",
+        removeTitle: (person, name) => `Remove ${person} from ${name}?`,
+        panelTitle: "People in this conversation",
+        started: "Started this conversation",
+        addedBy: (person, date) => `Added by ${person}, ${date}`,
+        since: (date) => `In this conversation since ${date}`,
+        add: "Add a person",
+        addHint: (name) => `You can add only people ${name} is shared with.`,
+        addNone: (name) =>
+          `Nobody else can be added: everyone who can use ${name} is already in this conversation.`,
+        addTitle: (person) => `Add ${person} to this conversation?`,
+        addWarning: (person) =>
+          `${person} will see this whole conversation from its start, and all its files, and can write here too. Everyone in the conversation will see that you added ${person}. This cannot be undone: nobody can remove another person from a conversation.`,
+        addSubmit: (person) => `Add ${person}`,
+        telegramOnly: (name) =>
+          `A conversation held on Telegram stays between one person and ${name}.`,
+      },
+      ownerless: {
+        notice: (name, date) =>
+          `${name} has had no owner since ${date}. You can keep talking to ${name} and using its library. Nothing about ${name} can change, and its assignments' questions wait, until an administrator assigns an owner.`,
+      },
+      handOver: {
+        button: "Hand over",
+        title: (name) => `Hand over ${name}`,
+        choose: (name) => `Who will own ${name}?`,
+        gets: (person, name) =>
+          `${person} gets ${name}'s brief, memory, library, assignments, settings and the people it is shared with. ${person} does not get any conversation they are not in. It happens at once; ${person} is not asked.`,
+        getsBeforeUpgrade: (person) =>
+          `${person} also gets the folder “Before the upgrade”, and you can no longer open it.`,
+        youStay: (name, person) =>
+          `You stay on the list of people ${name} is shared with, so your conversations stay yours, until ${person} removes you.`,
+        done: (name, person) => `${name} now belongs to ${person}.`,
+      },
+      conversation: {
+        added: (adder, person) => `${adder} added ${person}`,
+        removeFromList: "Remove from my list",
+        removeTitle: "Remove this conversation from your list?",
+        removeBody:
+          "It disappears from your lists. You can come back only if someone in it adds you again.",
+        removeBodyLast:
+          "You are the only person in this conversation, so it and its files are deleted. This cannot be undone. Files saved to the library stay.",
+        removeBusy:
+          "Something is still in progress in this conversation, so nothing was changed. Try again when it has finished.",
+        privacy: (name) =>
+          `Only the people in this conversation can read it. ${name} remembers what it learns here and may use it with anyone it is shared with, now or later.`,
+        unavailable: "This conversation is not available to you any more.",
+        assignment:
+          "This is the record of an assignment, and nobody writes here. To work on the assignment, use the Assignments tab.",
+        usedCompany: (connection) => `Used ${connection}, a company connection`,
+      },
+      files: {
+        conversationTitle: "This conversation's files",
+        conversationNote: (name) =>
+          `Only the people in this conversation can open these files. ${name} itself can read all its files, and could pass on what is in them if someone asks it to.`,
+        conversationEmpty: (name) =>
+          `No files yet. Attach one, or ask ${name} to make one.`,
+        saveToLibrary: "Save to library",
+        saveTitle: (file, name) => `Save ${file} to ${name}'s library?`,
+        saveBody: (name) =>
+          `Everyone ${name} is shared with will be able to open it. The library keeps its own copy, which stays when the original is deleted.`,
+        saved: (file) => `Saved to the library as ${file}.`,
+        savedBySynth: (name, file) => `${name} saved ${file} to the library.`,
+        deleteTitle: (file) => `Delete ${file}?`,
+        deleteBody: "This cannot be undone. A copy saved to the library stays.",
+        copyToMyFiles: "Copy to My files",
+        beforeUpgrade: "Before the upgrade",
+        beforeUpgradeNote: (name) =>
+          `These are ${name}'s files from before the upgrade. Only you can open them. Save to the library what everyone ${name} is shared with should have, then delete the rest.`,
+        beforeUpgradeNotePrivate: (name) =>
+          `These are ${name}'s files from before the upgrade. Save to the library what you want to keep, then delete the rest.`,
+        beforeUpgradeDeleteBody:
+          "This deletes it for good, with everything in it if it is a folder. Old conversations that showed it can no longer open it. A copy saved to the library stays.",
+      },
+      library: {
+        switch: "Library",
+        myConversations: "My conversations",
+        note: (name) =>
+          `${name}'s library. Everyone ${name} is shared with can open these files.`,
+        ownerNote:
+          "Only you can add, rename, move or delete files here. Anyone in a conversation can save a file to the library, and can delete a file they saved.",
+        savedFromConversation: (person, date) =>
+          `Saved by ${person} from a conversation, ${date}`,
+        savedFromAssignment: (person, date) =>
+          `Saved by ${person} from an assignment, ${date}`,
+        addedBy: (person, date) => `Added by ${person}, ${date}`,
+        madeBy: (name, date) => `Made by ${name}, ${date}`,
+        savedFromBeforeUpgrade: (person, date) =>
+          `Saved by ${person} from before the upgrade, ${date}`,
+        empty:
+          "The library is empty. Files saved from conversations and assignments appear here.",
+        copyToConversation: "Copy to a conversation",
+        conversationsNote: (name) =>
+          `Files of the conversations you are in. Only the people in each conversation can open its files. ${name} itself can read all its files, and could pass on what is in them if someone asks it to.`,
+      },
+      work: {
+        privateAttempt:
+          "This attempt ran in a conversation before assignments had their own. Only the people in that conversation can open it.",
+        sourceBeforeUpgrade: (owner) =>
+          `This file is from before the upgrade. Ask ${owner} to save it to the library.`,
+        sourceBeforeUpgradeOwnerless: (name) =>
+          `This file is from before the upgrade. Only ${name}'s next owner can open it and save it to the library.`,
+      },
+      connections: {
+        companyReadOnly: (name, owner, names) =>
+          `Company connections ${name} uses, switched on by ${owner}: ${names}.`,
+        companyReadOnlyOwnerless: (name, names) =>
+          `Company connections ${name} uses: ${names}.`,
+        companyNone: (name) => `${name} uses no company connections.`,
+        callRefused: {
+          changed: (connection) =>
+            `${connection} was not used: an administrator switched it off or removed it.`,
+          notSwitchedOn: (connection, name) =>
+            `${connection} was not used: ${name}'s owner switched it off for ${name}.`,
+          token: (connection) =>
+            `${connection} was not used: its token needs to be replaced. An administrator can do that in Settings > Tools.`,
+          address: (connection) =>
+            `${connection} was not used: its address is not allowed here.`,
+          notConnection: (connection) =>
+            `${connection} was not used: the service did not answer as a connection for AI tools.`,
+          other: (connection, name) =>
+            `${connection} did not give a result ${name} could use. Check the service before trying again.`,
+        },
+      },
+      memory: {
+        profileTitle: "Old profile",
+        profileNote: (name) =>
+          `${name} kept this profile before it became a synth and no longer uses it in any conversation.`,
+        profileRemove: "Remove old profile",
+        profileRemoveBody: (name) =>
+          `This removes the old profile for good. What ${name} remembers otherwise stays.`,
+        off: (name) =>
+          `${name}'s memory is switched off. What it remembered is kept until you clear it.`,
+      },
+      company: {
+        title: "Synth owners",
+        total: (inUse, allowed) =>
+          `${inUse} of the ${allowed} synths allowed here are in use.`,
+        over: (inUse, allowed) =>
+          `The company has ${inUse} synths and ${allowed} are allowed. No synth can be created until there are fewer than ${allowed}.`,
+        providerOnly:
+          "Only your provider can turn a person's account off or release their seat. Tell them when someone leaves.",
+        perPerson: "Synths per person",
+        person: "Person",
+        owned: "Synths they own",
+        perPersonNote:
+          "These counts include private synths, which only their owners can see. You see shared synths by name below.",
+        accountOff: "(account turned off)",
+        accountOffNote:
+          "Private synths of a person whose account is off come back with that person, or are deleted when your provider releases their seat. Your provider can also delete them, which frees their places without releasing the seat.",
+        ownerless: "Synths without an owner",
+        ownerlessNote:
+          "These synths' owners have left. They keep working for the people they are shared with, but nothing about them can change until they have an owner. A synth shared with nobody can be used by nobody until then.",
+        sharedWithNobody: "Shared with nobody",
+        previous: (person) => `Previous owner: ${person}`,
+        since: (date) => `No owner since ${date}`,
+        reasonOff: "Account turned off",
+        reasonLeft: "Seat released",
+        none: "Every synth has an owner.",
+        assign: "Assign owner",
+        assignTitle: (count) =>
+          count === 1
+            ? "Assign an owner to 1 synth"
+            : `Assign an owner to ${count} synths`,
+        assignGets:
+          "The person you choose becomes the owner at once, without being asked. They get each synth's brief, memory, library, assignments, settings, the people it is shared with and any files it kept from before the upgrade, but no conversation they are not in.",
+        assignPreviousKeeps:
+          "A previous owner whose account is turned off keeps access as a person the synth is shared with.",
+        sharedTitle: "Shared synths",
+        sharedNone: "There is no shared synth with an owner.",
+        changeOwner: "Change owner",
+        changeTitle: (count) =>
+          count === 1
+            ? "Change the owner of 1 synth"
+            : `Change the owner of ${count} synths`,
+        changeBody: (person) =>
+          `${person} becomes the owner of the selected synths and can read their memory and library. The current owners keep access as people they are shared with. Everyone they are shared with sees who made the change.`,
+        assigned: (name, person) => `${name}: ${person} is now its owner.`,
+      },
+      refusals: {
+        unavailable: "This synth is not available to you.",
+        "not-owner": (name, owner) =>
+          `Only ${name}'s owner can do this. Ask ${owner}.`,
+        ownerless: (name) =>
+          `${name} has no owner, so this cannot be done. Ask an administrator to assign an owner to ${name}.`,
+        "not-administrator": "Only administrators can do this.",
+        "person-unavailable": (person) =>
+          `${person} does not have an active account here, so nothing was changed for them.`,
+        "no-access": {
+          owner: (person, name) =>
+            `${person} cannot be added: ${name} is not shared with them. Share ${name} with ${person} first.`,
+          participant: (person, name, owner) =>
+            `${person} cannot be added: ${name} is not shared with them. Ask ${owner} to share ${name} with ${person} first.`,
+          participantOwnerless: (person, name) =>
+            `${person} cannot be added: ${name} is not shared with them, and nobody can share ${name} until an administrator assigns an owner.`,
+        },
+        "is-owner": (person, name) =>
+          `${person} owns ${name}, so they always have access.`,
+        "synth-private":
+          "A private synth cannot be shared or handed to another person.",
+        "lifecycle-pending": {
+          owner: (name) =>
+            `A change to ${name} is not finished. Finish it or give it up on the Settings tab first.`,
+          administrator: (name) =>
+            `A change to ${name} is not finished, so its owner was not changed. Try again once the change is finished.`,
+        },
+        "synth-limit": {
+          owner: (allowed) =>
+            `The company has as many synths as are allowed (${allowed}). Delete one of yours that is no longer needed, or ask the owner of another synth to delete it.`,
+          notOwner: (allowed) =>
+            `The company has as many synths as are allowed (${allowed}). One must be deleted by its owner before a new one can be created.`,
+          administrator: (provider) =>
+            `You can also make yourself the owner of a shared synth or a synth without an owner on the Synth owners page and delete it, or ask ${provider} to allow more.`,
+        },
+        "synth-owner-limit": {
+          self: (mine, perUser) =>
+            `You own ${mine === 1 ? "1 synth" : `${mine} synths`}, and each person can own at most ${perUser}. To create one, first delete synths, or hand over shared ones, until you own fewer than ${perUser}.`,
+          person: (person, perUser) =>
+            `${person} already owns as many synths as one person can own here (${perUser}), so they cannot receive another.`,
+        },
+        "synth-none-free":
+          "No synth can be created right now: the storage for a new synth is not ready. If a synth was deleted a moment ago, try again in a few minutes. Otherwise ask your provider.",
+        "synth-paused": (name, owner) =>
+          `${name} is paused. Nobody can send messages or change files until ${owner} resumes it.`,
+        "synth-pausedOwnerless": (name) =>
+          `${name} is paused and has no owner. Nobody can send messages or change files until an administrator assigns an owner who resumes it.`,
+        "agent-not-active": (name, owner) =>
+          `${name} is paused, so its assignments cannot start or change until ${owner} resumes it.`,
+        "agent-not-activeOwnerless": (name) =>
+          `${name} is paused and has no owner, so its assignments cannot start or change until an administrator assigns an owner who resumes it.`,
+        "not-your-message":
+          "Only the person who sent that message can change or repeat it.",
+        "not-participant": "You are not in this conversation.",
+        "already-participant": (person) =>
+          `${person} is already in this conversation.`,
+        "telegram-conversation":
+          "Nobody can be added to a conversation held on Telegram.",
+        "assignment-conversation":
+          "This conversation belongs to an assignment. Nobody can be added to it or write in it.",
+        "not-alone":
+          "Someone else is in this conversation now, so it was not deleted. Press Remove from my list again to take it off your list only.",
+        "not-in-folder": (file) =>
+          `${file} is not in this conversation's files or in the library, so it cannot be shown or saved here.`,
+        "files-full": {
+          owner: (name) =>
+            `${name}'s files are full, so nothing new can start. To make room, delete files on ${name}'s Files tab, or delete a conversation only you are in.`,
+          participant: (name, owner) =>
+            `${name}'s files are full, so nothing new can start. Delete files of a conversation you are in or a conversation only you are in, or ask ${owner} to remove files from the library.`,
+          participantOwnerless: (name) =>
+            `${name}'s files are full, so nothing new can start. Delete files of a conversation you are in or a conversation only you are in.`,
+        },
+        "source-not-shared": (name, file) =>
+          `Only files in ${name}'s library, in its assignments or in Shared can be given to an assignment. Save ${file} to the library first, then choose it from there.`,
+        "same-owner": (person, name) =>
+          `${person} already owns ${name}, so nothing was changed.`,
+        "not-yours":
+          "You can delete only the library files you saved yourself.",
+        "not-between-agents":
+          "A file cannot be copied directly from one synth's conversation to another synth's. Save it to My files first.",
+        "not-available":
+          "Connections for synths are switched off for this installation.",
+      },
     },
     storageSpaces: {
       agentFilesOf: (name) =>
@@ -1436,6 +1863,12 @@ export function createEnUS(product: string): Translations {
 
     // Sidebar
     sidebar: {
+      synths: "Synths",
+      synthsMark: (count) => `${count} new`,
+      synthsMarkOwnerless: (count, ownerless) =>
+        `${count} new, ${ownerless} without an owner`,
+      synthsOff: "Synths are not offered here.",
+      synthsUnavailable: "Synths are not available right now.",
       myAssistants: "My assistants",
       aiEmployees: "AI employees",
       assistantsOff: "AI assistants are not offered here.",
@@ -1826,7 +2259,7 @@ export function createEnUS(product: string): Translations {
 
     // Agents
     agents: {
-      title: "Agents",
+      title: "Custom agents",
       description:
         "Create and manage custom agents with specialized prompts and capabilities.",
       newAgent: "New Agent",
@@ -2233,7 +2666,12 @@ export function createEnUS(product: string): Translations {
         subagents: "Subagents",
         skills: "Skills",
         notification: "Notification",
+        customAgents: "Custom agents",
         about: "About",
+      },
+      customAgents: {
+        body: "A custom agent is a saved set of instructions, a model and tools for your own chats. It has no files or memory of its own, and only you use it. It is an advanced feature; most people need only synths.",
+        open: "Open custom agents",
       },
       memory: {
         title: "Memory",

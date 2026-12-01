@@ -33,7 +33,7 @@ export interface AgentBlock {
 
 /** Execution readiness is independent of whether a workspace is starting. */
 export function agentBlock(
-  instance: AgentInstanceDetail,
+  instance: Pick<AgentInstanceDetail, "execution" | "home">,
   feature: Pick<
     AgentInstancesFeature,
     "known" | "enabled" | "execution" | "reason"

@@ -1,9 +1,11 @@
-import type { CreateAgentRequest, WorkPolicy } from "@/core/agents/types";
+import type { WorkPolicy } from "@/core/agents/types";
 import { awaitAbortable } from "@/core/api/abort";
 import { fetch } from "@/core/api/fetcher";
 import { getBackendBaseURL } from "@/core/config";
 import type { ExecutionReason } from "@/core/features/api";
 import type { UserMemory } from "@/core/memory/types";
+
+import type { SynthView } from "./synths";
 
 export type Custody = "personal" | "company";
 
@@ -79,7 +81,6 @@ export function isFullInstance(entry: AgentListEntry): entry is AgentInstance {
 export interface UnfinishedCreation {
   id: string;
   name: string;
-  custody: Custody;
   created_at: string;
 }
 
@@ -94,29 +95,13 @@ export interface InstanceList {
   unfinished: UnfinishedCreation[];
 }
 
-export interface CreateInstance {
-  creation_id: string;
-  name: string;
-  definition_name: string;
-  custody: Custody;
-  supervisor_id?: string;
-}
-
 export interface LifecycleChange {
   operation_id: string;
   generation: number;
-  action:
-    | "suspend"
-    | "archive"
-    | "delete"
-    | "restore"
-    | "adopt"
-    | "supervise"
-    | "grant";
-  definition_name?: string;
-  supervisor_id?: string;
-  member_id?: string;
-  permissions?: number;
+  action: "suspend" | "delete" | "restore" | "adopt";
+  /** Both are sent with `adopt` and with nothing else. */
+  brief?: string;
+  settings?: Record<string, unknown>;
   only_if_idle?: boolean;
 }
 
@@ -165,7 +150,7 @@ function base(id?: string) {
   return `${getBackendBaseURL()}/api/agent-instances${id ? `/${id}` : ""}`;
 }
 
-export function instanceBaseURL(id: string) {
+export function instanceBaseURL(id?: string) {
   return base(id);
 }
 
@@ -247,47 +232,13 @@ export function listInstanceConversations(
   );
 }
 
-export function createInstance(body: CreateInstance, signal?: AbortSignal) {
-  return write<AgentInstance>(base(), "POST", body, signal);
-}
-
-export interface CompanyCopyRequest {
-  creation_id: string;
-  generation: number;
-  name: string;
-  supervisor_id?: string;
-}
-
-export function createCompanyCopy(
-  id: string,
-  body: CompanyCopyRequest,
-  signal?: AbortSignal,
-) {
-  return write<AgentInstance>(`${base(id)}/company-copy`, "POST", body, signal);
-}
-
 export function renameInstance(
   id: string,
   generation: number,
   name: string,
   signal?: AbortSignal,
 ) {
-  return write<AgentInstance>(base(id), "PATCH", { generation, name }, signal);
-}
-
-export function getInstanceDefinition(id: string, signal?: AbortSignal) {
-  return request<{
-    revision: string;
-    config: CreateAgentRequest & { memory_enabled?: boolean };
-    soul: string;
-  }>(`${base(id)}/definition`, { signal });
-}
-
-export function getInstanceGrants(id: string, signal?: AbortSignal) {
-  return request<{ grants: { user_id: string; permissions: number }[] }>(
-    `${base(id)}/grants`,
-    { signal },
-  );
+  return write<SynthView>(base(id), "PATCH", { generation, name }, signal);
 }
 
 export function getInstanceLifecycle(id: string, signal?: AbortSignal) {
@@ -303,7 +254,7 @@ export function changeInstanceLifecycle(
   signal?: AbortSignal,
 ) {
   return write<{
-    instance: AgentInstance;
+    instance: SynthView;
     complete: boolean;
     operation_id: string;
     space_released?: boolean;
@@ -383,7 +334,7 @@ export function abandonInstanceLifecycle(
   body: { generation: number; operation_id: string },
   signal?: AbortSignal,
 ) {
-  return write<{ instance: AgentInstance; complete: true; abandoned: true }>(
+  return write<{ instance: SynthView; complete: true; abandoned: true }>(
     `${base(id)}/lifecycle/abandon`,
     "POST",
     body,

@@ -8,6 +8,7 @@ const full = {
   reason: null,
   ai_assistants: { per_user: 2, allowed: 6, in_use: 4, mine: 1 },
   ai_employees: { allowed: 10, in_use: 5 },
+  synths: { allowed: 10, in_use: 5, per_user: 5, mine: 1 },
 };
 const features = (value: unknown, people: unknown = "exact") =>
   ({
@@ -18,6 +19,7 @@ const features = (value: unknown, people: unknown = "exact") =>
 const emptyCounts = {
   assistants: { perUser: 0, allowed: 0, inUse: 0, mine: 0 },
   employees: { allowed: 0, inUse: 0 },
+  synths: { allowed: 0, inUse: 0, perUser: 0, mine: 0 },
 };
 const closed = {
   known: false,
@@ -40,7 +42,25 @@ describe("agent instance feature discovery", () => {
       reason: null,
       assistants: { perUser: 2, allowed: 6, inUse: 4, mine: 1 },
       employees: { allowed: 10, inUse: 5 },
+      synths: { allowed: 10, inUse: 5, perUser: 5, mine: 1 },
     });
+  });
+
+  it("reads the administrator and connection switches only when the answer says so", () => {
+    expect(
+      api.selectAgentInstances(
+        features({ ...full, administrator: true, synth_connections: true }),
+      ),
+    ).toMatchObject({ administrator: true, synthConnections: true });
+    expect(
+      api.selectAgentInstances(features({ ...full, administrator: "true" }))
+        .administrator,
+    ).toBeUndefined();
+    expect(
+      api.selectAgentInstances(
+        features({ ...full, enabled: false, administrator: true }),
+      ).administrator,
+    ).toBeUndefined();
   });
 
   it.each([
@@ -100,6 +120,12 @@ describe("agent instance feature discovery", () => {
               mine: count,
             },
             ai_employees: { allowed: count, in_use: count },
+            synths: {
+              allowed: count,
+              in_use: count,
+              per_user: count,
+              mine: count,
+            },
           }),
         ),
       ).toEqual({

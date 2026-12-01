@@ -23,6 +23,7 @@ export type SettingsSectionId =
   | "subagents"
   | "skills"
   | "notification"
+  | "customAgents"
   | "about";
 
 export const DEVELOPER_SETTINGS_SECTIONS: ReadonlySet<SettingsSectionId> =

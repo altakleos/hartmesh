@@ -381,7 +381,6 @@ export interface Translations {
     | "loading"
     | "none"
     | "more"
-    | "memory"
     | "fact"
     | "addFact"
     | "removeFact"
@@ -483,7 +482,7 @@ export interface Translations {
       nameHelp: (kind: "personal" | "company") => string;
       nameInvalid: string;
       roleHeading: (name: string) => string;
-      roleHeadingUnnamed: (kind: "personal" | "company") => string;
+      roleHeadingUnnamed: string;
       roleBlank: string;
       roleBlankDescription: string;
       rolesNone: string;
@@ -585,6 +584,7 @@ export interface Translations {
       unconfirmedUpload: (file: string, name: string) => string;
       completedChange: string;
     };
+    memory: (name: string) => string;
     memoryNotice: (name: string) => string;
     confirmMemory: (name: string) => string;
     memoryUnavailable: (name: string) => string;
@@ -674,10 +674,8 @@ export interface Translations {
       title: (name: string) => string;
       body: (change: string, name: string, list: string) => string;
       bodyUnknown: (change: string, name: string) => string;
-      grant: string;
-      supervise: string;
       adopt: string;
-      reply: (person: string) => string;
+      memory: string;
       work: (objective: string) => string;
       wait: (name: string) => string;
       now: string;
@@ -715,7 +713,7 @@ export interface Translations {
       changing: string;
     };
     notFound: string;
-    backToList: (kind: "personal" | "company") => string;
+    backToList: string;
     pausedNotice: (name: string) => string;
     retiredNotice: (name: string) => string;
     deletedNotice: (name: string) => string;
@@ -738,7 +736,7 @@ export interface Translations {
       pauseConfirm: (name: string) => string;
       runningNow: (name: string) => string;
       retireConfirm: (name: string, kind: "personal" | "company") => string;
-      deleteConfirm: (name: string, kind: "personal" | "company") => string;
+      deleteConfirm: (name: string) => string;
       deleteUnverified: (name: string, provider: string) => string;
       typeName: (name: string) => string;
       deleting: (name: string) => string;
@@ -749,6 +747,309 @@ export interface Translations {
       employeeName: string;
       employeeAdded: (name: string) => string;
       automatic: (name: string) => string;
+    };
+  };
+  /** Each `Ownerless` key is the form for a synth that has no owner. */
+  synths: {
+    privateNotice: (name: string) => string;
+    memoryNotice: (name: string, owner: string) => string;
+    memoryNoticeForOwner: (name: string) => string;
+    memoryNoticeOwnerless: (name: string) => string;
+    avatar: { label: string };
+    sharing: { private: string; shared: string };
+    list: {
+      title: string;
+      description: string;
+      new: string;
+      mine: string;
+      shared: string;
+      allowance: (mine: number, perUser: number) => string;
+      overAllowance: (mine: number, perUser: number) => string;
+      limitUnfinished: (name: string) => string;
+      mineEmpty: string;
+      sharedEmpty: string;
+      failed: string;
+      deleted: (name: string) => string;
+      deletedClearing: (name: string) => string;
+      companyLink: (
+        inUse: number,
+        allowed: number,
+        ownerless: number,
+      ) => string;
+      companyOpen: string;
+    };
+    card: {
+      sharedWith: (count: number) => string;
+      owner: (owner: string) => string;
+      noOwner: string;
+      sharedBy: (person: string, date: string) => string;
+      handedBy: (person: string, date: string) => string;
+      assignedBy: (person: string, date: string) => string;
+      assignedByProvider: (date: string) => string;
+      new: string;
+      paused: string;
+      working: string;
+      select: (name: string) => string;
+    };
+    select: {
+      count: (count: number) => string;
+      share: string;
+      clear: string;
+      tooMany: string;
+    };
+    share: {
+      titleOne: (name: string) => string;
+      titleMany: (count: number) => string;
+      add: string;
+      remove: string;
+      onSome: (count: number) => string;
+      tooManyPeople: string;
+      gives: string;
+      removes: string;
+      apply: string;
+      done: string;
+      result: {
+        added: (person: string) => string;
+        alreadyShared: (person: string) => string;
+        removed: (person: string) => string;
+        notShared: (person: string) => string;
+      };
+    };
+    create: {
+      name: string;
+      namePlaceholder: string;
+      nameHelp: string;
+      brief: string;
+      /** An empty name is the field the person has not filled yet. */
+      briefHelp: (name: string) => string;
+      sharing: {
+        label: string;
+        private: { label: string; help: string };
+        shared: { label: string; help: string };
+        permanent: string;
+      };
+      briefSuggestion: string;
+      briefSuggestionHelp: string;
+      filesNote: (name: string) => string;
+      submit: string;
+      progress: (name: string) => string;
+      lost: (name: string) => string;
+      failed: (name: string) => string;
+      noConversation: (name: string) => string;
+    };
+    page: {
+      youOwn: (name: string) => string;
+      editBrief: string;
+      pausedNotice: (name: string) => string;
+      pausedNoticeOther: (name: string, owner: string) => string;
+      pausedNoticeOtherOwnerless: (name: string) => string;
+    };
+    header: {
+      handedOver: (
+        actor: string,
+        name: string,
+        owner: string,
+        date: string,
+      ) => string;
+      ownerSet: (actor: string, owner: string, date: string) => string;
+      ownerSetSelf: (owner: string, date: string) => string;
+      provider: string;
+    };
+    conversations: {
+      note: string;
+      people: (person: string | null, others: number) => string;
+      empty: (name: string) => string;
+    };
+    settings: {
+      memorySwitch: (name: string) => string;
+      memorySwitchHelp: (name: string) => string;
+      saveBrief: string;
+      briefMemoryHelp: (name: string) => string;
+      briefKeepHelp: (name: string) => string;
+    };
+    private: { note: string };
+    pause: {
+      button: string;
+      title: (name: string) => string;
+      body: (name: string) => string;
+      resume: string;
+    };
+    people: {
+      heading: string;
+      ownerTag: string;
+      readOnly: (owner: string, name: string) => string;
+      readOnlyOwnerless: (name: string) => string;
+      none: (name: string) => string;
+      remove: string;
+      removeTitle: (person: string, name: string) => string;
+      panelTitle: string;
+      started: string;
+      addedBy: (person: string, date: string) => string;
+      since: (date: string) => string;
+      add: string;
+      addHint: (name: string) => string;
+      addNone: (name: string) => string;
+      addTitle: (person: string) => string;
+      addWarning: (person: string) => string;
+      addSubmit: (person: string) => string;
+      telegramOnly: (name: string) => string;
+    };
+    ownerless: { notice: (name: string, date: string) => string };
+    handOver: {
+      button: string;
+      title: (name: string) => string;
+      choose: (name: string) => string;
+      gets: (person: string, name: string) => string;
+      getsBeforeUpgrade: (person: string) => string;
+      youStay: (name: string, person: string) => string;
+      done: (name: string, person: string) => string;
+    };
+    conversation: {
+      added: (adder: string, person: string) => string;
+      removeFromList: string;
+      removeTitle: string;
+      removeBody: string;
+      removeBodyLast: string;
+      removeBusy: string;
+      privacy: (name: string) => string;
+      unavailable: string;
+      assignment: string;
+      usedCompany: (connection: string) => string;
+    };
+    files: {
+      conversationTitle: string;
+      conversationNote: (name: string) => string;
+      conversationEmpty: (name: string) => string;
+      saveToLibrary: string;
+      saveTitle: (file: string, name: string) => string;
+      saveBody: (name: string) => string;
+      saved: (file: string) => string;
+      savedBySynth: (name: string, file: string) => string;
+      deleteTitle: (file: string) => string;
+      deleteBody: string;
+      copyToMyFiles: string;
+      beforeUpgrade: string;
+      beforeUpgradeNote: (name: string) => string;
+      beforeUpgradeNotePrivate: (name: string) => string;
+      beforeUpgradeDeleteBody: string;
+    };
+    library: {
+      switch: string;
+      myConversations: string;
+      note: (name: string) => string;
+      ownerNote: string;
+      savedFromConversation: (person: string, date: string) => string;
+      savedFromAssignment: (person: string, date: string) => string;
+      addedBy: (person: string, date: string) => string;
+      madeBy: (name: string, date: string) => string;
+      savedFromBeforeUpgrade: (person: string, date: string) => string;
+      empty: string;
+      copyToConversation: string;
+      conversationsNote: (name: string) => string;
+    };
+    work: {
+      privateAttempt: string;
+      sourceBeforeUpgrade: (owner: string) => string;
+      sourceBeforeUpgradeOwnerless: (name: string) => string;
+    };
+    connections: {
+      companyReadOnly: (name: string, owner: string, names: string) => string;
+      companyReadOnlyOwnerless: (name: string, names: string) => string;
+      companyNone: (name: string) => string;
+      callRefused: {
+        changed: (connection: string) => string;
+        notSwitchedOn: (connection: string, name: string) => string;
+        token: (connection: string) => string;
+        address: (connection: string) => string;
+        notConnection: (connection: string) => string;
+        other: (connection: string, name: string) => string;
+      };
+    };
+    memory: {
+      profileTitle: string;
+      profileNote: (name: string) => string;
+      profileRemove: string;
+      profileRemoveBody: (name: string) => string;
+      off: (name: string) => string;
+    };
+    company: {
+      title: string;
+      total: (inUse: number, allowed: number) => string;
+      over: (inUse: number, allowed: number) => string;
+      providerOnly: string;
+      perPerson: string;
+      person: string;
+      owned: string;
+      perPersonNote: string;
+      accountOff: string;
+      accountOffNote: string;
+      ownerless: string;
+      ownerlessNote: string;
+      sharedWithNobody: string;
+      previous: (person: string) => string;
+      since: (date: string) => string;
+      reasonOff: string;
+      reasonLeft: string;
+      none: string;
+      assign: string;
+      assignTitle: (count: number) => string;
+      assignGets: string;
+      assignPreviousKeeps: string;
+      sharedTitle: string;
+      sharedNone: string;
+      changeOwner: string;
+      changeTitle: (count: number) => string;
+      changeBody: (person: string) => string;
+      assigned: (name: string, person: string) => string;
+    };
+    refusals: {
+      unavailable: string;
+      "not-owner": (name: string, owner: string) => string;
+      ownerless: (name: string) => string;
+      "not-administrator": string;
+      "person-unavailable": (person: string) => string;
+      "no-access": {
+        owner: (person: string, name: string) => string;
+        participant: (person: string, name: string, owner: string) => string;
+        participantOwnerless: (person: string, name: string) => string;
+      };
+      "is-owner": (person: string, name: string) => string;
+      "synth-private": string;
+      "lifecycle-pending": {
+        owner: (name: string) => string;
+        administrator: (name: string) => string;
+      };
+      "synth-limit": {
+        owner: (allowed: number) => string;
+        notOwner: (allowed: number) => string;
+        administrator: (provider: string) => string;
+      };
+      "synth-owner-limit": {
+        self: (mine: number, perUser: number) => string;
+        person: (person: string, perUser: number) => string;
+      };
+      "synth-none-free": string;
+      "synth-paused": (name: string, owner: string) => string;
+      "synth-pausedOwnerless": (name: string) => string;
+      "agent-not-active": (name: string, owner: string) => string;
+      "agent-not-activeOwnerless": (name: string) => string;
+      "not-your-message": string;
+      "not-participant": string;
+      "already-participant": (person: string) => string;
+      "telegram-conversation": string;
+      "assignment-conversation": string;
+      "not-alone": string;
+      "not-in-folder": (file: string) => string;
+      "files-full": {
+        owner: (name: string) => string;
+        participant: (name: string, owner: string) => string;
+        participantOwnerless: (name: string) => string;
+      };
+      "source-not-shared": (name: string, file: string) => string;
+      "same-owner": (person: string, name: string) => string;
+      "not-yours": string;
+      "not-between-agents": string;
+      "not-available": string;
     };
   };
   storageSpaces: {
@@ -1134,6 +1435,11 @@ export interface Translations {
 
   // Sidebar
   sidebar: {
+    synths: string;
+    synthsMark: (count: number) => string;
+    synthsMarkOwnerless: (count: number, ownerless: number) => string;
+    synthsOff: string;
+    synthsUnavailable: string;
     myAssistants: string;
     aiEmployees: string;
     assistantsOff: string;
@@ -1798,8 +2104,10 @@ export interface Translations {
       subagents: string;
       skills: string;
       notification: string;
+      customAgents: string;
       about: string;
     };
+    customAgents: { body: string; open: string };
     memory: {
       title: string;
       description: string;

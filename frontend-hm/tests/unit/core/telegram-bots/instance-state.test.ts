@@ -43,6 +43,7 @@ const feature: AgentInstancesFeature = {
   reason: null,
   assistants: { perUser: 3, allowed: 3, mine: 0, inUse: 0 },
   employees: { allowed: 5, inUse: 0 },
+  synths: { allowed: 10, inUse: 1, perUser: 5, mine: 1 },
 };
 const input = { instance, telegram, feature, bots: listOf([]), canRead: true };
 describe("instance Telegram Connect availability", () => {

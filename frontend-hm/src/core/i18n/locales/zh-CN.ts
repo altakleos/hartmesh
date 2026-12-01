@@ -557,10 +557,7 @@ export function createZhCN(product: string): Translations {
             : "在所有显示这位 AI 员工的地方使用的名称。",
         nameInvalid: "名称须为 1 至 128 个字符。",
         roleHeading: (name) => `${name} 将做什么？`,
-        roleHeadingUnnamed: (kind) =>
-          kind === "personal"
-            ? "这位 AI 助理将做什么？"
-            : "这位 AI 员工将做什么？",
+        roleHeadingUnnamed: "此 Synth 将做什么？",
         roleBlank: "空白职责说明",
         roleBlankDescription: "自行描述职责。",
         rolesNone: "尚未设置现成的角色。请在下方描述职责。",
@@ -580,7 +577,7 @@ export function createZhCN(product: string): Translations {
         briefPlaceholder:
           "用几句话描述职责：做什么、保留什么，以及何时向人提问。",
         briefRequired: "请简要描述职责。",
-        briefTooLong: "职责说明过长。请少于 16,000 个字符。",
+        briefTooLong: "职责说明过长。最多可包含 65,536 个字符。",
         useCustomAgent: "使用您的自定义智能体",
         useRole: "改为描述职责",
         customAgent: "自定义智能体",
@@ -652,7 +649,7 @@ export function createZhCN(product: string): Translations {
       finishSetup: "完成设置",
       remove: "移除",
       unfinishedElsewhere: (name) =>
-        `请在添加 ${name} 的浏览器中完成设置，或移除 ${name} 后重新添加。未完成的 AI 助理或 AI 员工会在 24 小时后移除。`,
+        `请在创建 ${name} 的浏览器中完成设置。否则请移除 ${name} 并重新创建。未完成的 Synth 会在 24 小时后被移除。`,
       unfinishedCompleted: (name) => `${name} 已在此期间完成设置，因此未移除。`,
       access: {
         heading: (name) => `谁可以与 ${name} 一起工作`,
@@ -700,10 +697,8 @@ export function createZhCN(product: string): Translations {
           `${change} 会重启 ${name} 的工作环境，并停止 ${name} 当前的工作：${list}。已保存在 ${name} 文件中的内容会保留。`,
         bodyUnknown: (change, name) =>
           `${change} 会重启 ${name} 的工作环境，并停止 ${name} 当前的工作。已保存在 ${name} 文件中的内容会保留。`,
-        grant: "更改访问权限",
-        supervise: "更改监督者",
-        adopt: "应用更新后的职责说明",
-        reply: (person) => `给 ${person} 的回复`,
+        adopt: "保存职责说明",
+        memory: "更改记忆设置",
         work: (objective) => `任务“${objective}”`,
         wait: (name) => `在 ${name} 空闲时应用`,
         now: "停止工作并立即应用",
@@ -752,9 +747,8 @@ export function createZhCN(product: string): Translations {
         unavailable: "目前无法工作",
         changing: "正在更改",
       },
-      notFound: "这位 AI 助理或 AI 员工不可用，或您无权访问。",
-      backToList: (kind) =>
-        kind === "personal" ? "返回我的助理" : "返回 AI 员工",
+      notFound: "你无法使用此 Synth。",
+      backToList: "返回 Synth 列表",
       pausedNotice: (name) =>
         `${name} 已暂停。管理者可在 ${name} 的“设置”标签页恢复 ${name}。`,
       retiredNotice: (name) => `${name} 已停用。文件和过往对话仍可阅读。`,
@@ -772,8 +766,8 @@ export function createZhCN(product: string): Translations {
         renamed: "已重命名。",
         assignments: (name) => `${name} 可在工作标签页接受任务`,
         briefNote: (name) =>
-          `应用职责说明会关闭 ${name} 的工作环境。下一次对话会启动新环境。未完成的任务需要管理者在工作标签页确认后，${name} 才能继续执行。`,
-        briefApplied: "已应用职责说明。",
+          `保存职责说明会停止 ${name} 当前的工作，下一条消息会让它重新开始。之后，未完成的任务需要你在任务标签页确认后才能继续。`,
+        briefApplied: "职责说明已保存。",
         useCustomAgent: "改为应用您的某个自定义智能体",
         pauseConfirm: (name) =>
           `这会暂停 ${name} 的工作。对话、文件和记忆会保留。您随时可恢复 ${name}。`,
@@ -782,10 +776,8 @@ export function createZhCN(product: string): Translations {
           kind === "personal"
             ? `这会结束此角色。当前有权限的人仍可阅读过往对话和文件。删除 ${name} 前，${name} 仍计入您的 AI 助理数量。`
             : `这会结束此角色。当前有权限的人仍可阅读过往对话和文件。删除 ${name} 前，${name} 仍计入允许的 AI 员工数量。`,
-        deleteConfirm: (name, kind) =>
-          kind === "personal"
-            ? `这会删除 ${name}、${name} 的记忆及全部文件，无法撤销。空出的位置可立即用于新的 AI 助理。`
-            : `这会删除 ${name}、${name} 的记忆及全部文件，无法撤销。空出的位置可立即用于新的 AI 员工。`,
+        deleteConfirm: (name) =>
+          `这会删除 ${name}、它的记忆、资料库及其所有文件，且无法撤销。之后任何人都无法再打开与 ${name} 的对话。它的文件清理完成后（需要几分钟），名额即可用于新的 Synth。`,
         deleteUnverified: (name, provider) =>
           `${name} 的文件未能通过检查，因此现在无法删除；${provider} 可稍后删除这些文件。${name} 将被删除，不再计入允许的数量。`,
         typeName: (name) => `输入 ${name} 以确认`,
@@ -868,9 +860,9 @@ export function createZhCN(product: string): Translations {
       loading: "加载中…",
       none: "暂无实例。",
       more: "加载更多",
-      memory: "实例记忆",
+      memory: (name) => `${name} 记住的内容`,
       memoryNotice: (name) =>
-        `${name} 在不同对话间保留的记忆。能查看所有工作的人都可阅读。不包含任何人的私人记忆。`,
+        `${name} 从它的全部对话和任务中学到的内容。只有你能看到。${name} 可能在任何对话或任务中用到这些内容。`,
       fact: "新增事实",
       addFact: "添加事实",
       removeFact: "移除事实",
@@ -895,6 +887,417 @@ export function createZhCN(product: string): Translations {
       operationError: "智能体操作失败。请刷新后再重试。",
       source: "原始定义",
       memoryUnavailable: (name) => `目前无法显示 ${name} 的记忆。`,
+    },
+    synths: {
+      privateNotice: (name) => `只有你能使用 ${name}，它永远无法共享。`,
+      memoryNotice: (name, owner) =>
+        `${name} 会记住它在每个对话和任务中了解到的内容，并可能在与任何共享对象（无论现在还是以后）交谈时用到这些内容。${owner} 可以查看和修改这些记忆。`,
+      memoryNoticeForOwner: (name) =>
+        `${name} 会记住它在每个对话和任务中了解到的内容，并可能在与任何共享对象（无论现在还是以后）交谈时用到这些内容。你可以查看和修改这些记忆。`,
+      memoryNoticeOwnerless: (name) =>
+        `${name} 会记住它在每个对话和任务中了解到的内容，并可能在与任何共享对象（无论现在还是以后）交谈时用到这些内容。它的下一位所有者将能查看这些记忆。`,
+      avatar: { label: "Synth" },
+      sharing: { private: "私有", shared: "共享" },
+      list: {
+        title: "Synth",
+        description:
+          "Synth 是一位 AI 同事，有自己的名字、职责说明、记忆和文件。新建时，你可以选择只供自己使用，或与同事共享。",
+        new: "新建 Synth",
+        mine: "我的",
+        shared: "共享给我的",
+        allowance: (mine, perUser) =>
+          `你拥有 ${mine} 个 Synth，每人最多可拥有 ${perUser} 个。`,
+        overAllowance: (mine, perUser) =>
+          `你拥有 ${mine} 个 Synth，超过了现在每人可拥有的 ${perUser} 个。你可以全部保留，但在少于 ${perUser} 个之前，无法新建 Synth，也无法通过移交接收 Synth。`,
+        limitUnfinished: (name) =>
+          `${name} 尚未设置完成，它也计入你的 Synth 数量。请先在“未完成”中完成设置或移除 ${name}。`,
+        mineEmpty:
+          "你还没有自己的 Synth。你可以新建一个只供自己使用的 Synth，或一个与需要使用它的同事共享的 Synth。",
+        sharedEmpty: "还没有人与你共享 Synth。同事共享给你后，会显示在这里。",
+        failed: "无法加载你的 Synth。请检查网络连接后刷新。",
+        deleted: (name) => `${name} 已删除。`,
+        deletedClearing: (name) =>
+          `${name} 已删除。它的文件仍在清理中，需要几分钟，你无需做任何事。`,
+        companyLink: (inUse, allowed, ownerless) =>
+          `此处全部 Synth：已使用 ${inUse} 个，共 ${allowed} 个，其中 ${ownerless} 个无所有者`,
+        companyOpen: "打开",
+      },
+      card: {
+        sharedWith: (count) => `已共享给 ${count} 人`,
+        owner: (owner) => `所有者：${owner}`,
+        noOwner: "无所有者",
+        sharedBy: (person, date) => `${person} 于 ${date} 共享给你`,
+        handedBy: (person, date) => `${person} 于 ${date} 移交给你`,
+        assignedBy: (person, date) => `${person} 于 ${date} 将你设为所有者`,
+        assignedByProvider: (date) => `你的服务提供方于 ${date} 将你设为所有者`,
+        new: "新",
+        paused: "已暂停",
+        working: "正在工作",
+        select: (name) => `选择 ${name}`,
+      },
+      select: {
+        count: (count) => `已选择 ${count} 个`,
+        share: "共享",
+        clear: "清除选择",
+        tooMany: "一次最多可选择 100 个 Synth。",
+      },
+      share: {
+        titleOne: (name) => `共享 ${name}`,
+        titleMany: (count) => `共享 ${count} 个 Synth`,
+        add: "添加人员",
+        remove: "移除人员",
+        onSome: (count) => `在所选 Synth 中的 ${count} 个上`,
+        tooManyPeople: "一次最多可添加或移除 50 人。",
+        gives:
+          "你添加的人可以与这些 Synth 对话、打开它们的资料库并查看它们的任务。他们无法阅读你的对话，你也无法阅读他们的对话。共享不会让 Synth 获得对方的任何文件。",
+        removes:
+          "被移除的人将无法再打开这些 Synth、与它们的对话以及这些对话的文件。正在为他们运行的回复会停止。如果之后再次共享，他们的对话会恢复。",
+        apply: "应用",
+        done: "完成",
+        result: {
+          added: (person) => `${person}：已共享`,
+          alreadyShared: (person) => `${person}：之前已共享`,
+          removed: (person) => `${person}：已移除`,
+          notShared: (person) => `${person}：之前未共享`,
+        },
+      },
+      create: {
+        name: "名称",
+        namePlaceholder: "例如：报表分析师",
+        nameHelp: "此 Synth 出现时大家看到的名称。",
+        brief: "职责说明",
+        briefHelp: (name) => {
+          const shown = name.length ? name : "此 Synth";
+          return `${shown} 的长期指令：负责什么、如何工作。它们也会指导 ${shown} 记住哪些内容。只要求不要转告某件事，并不会让 ${shown} 不记住它。如果希望某些内容不被记住，请在职责说明中写明。之后可以在 ${shown} 的设置标签页修改。`;
+        },
+        sharing: {
+          label: "谁会使用它？",
+          private: {
+            label: "只有我",
+            help: "私有 Synth。只有你能使用它。它永远无法共享，也无法移交给他人。",
+          },
+          shared: {
+            label: "我和同事",
+            help: "共享 Synth。你可以现在或以后选择使用它的同事。它会记住从每个人那里了解到的内容，并可能在与其中任何人交谈时用到。管理员可以看到它的名称和所有者，并可以更改它的所有者。",
+          },
+          permanent: "之后无法更改此选择。",
+        },
+        briefSuggestion:
+          "别人告诉你的关于他们自己或某位同事的事情，不要告诉其他人，除非对方显然希望你转告。",
+        briefSuggestionHelp:
+          "第一句是建议内容：你可以保留、修改或删除。Synth 会遵循职责说明中关于哪些内容不外传的要求。这是一条指令，并不能强制做到。",
+        filesNote: (name) =>
+          `${name.length ? name : "此 Synth"} 不会获得你的任何文件，需要时由你附加。`,
+        submit: "创建 Synth",
+        progress: (name) => `正在创建 ${name}…`,
+        lost: (name) =>
+          `无法确认 ${name} 是否已创建。请点击重试，不会重复创建。`,
+        failed: (name) => `无法创建 ${name}。请重试。`,
+        noConversation: (name) =>
+          `${name} 已创建，但未能打开第一个对话。请点击“新对话”重试。`,
+      },
+      page: {
+        youOwn: (name) => `你是 ${name} 的所有者`,
+        editBrief: "在设置标签页修改职责说明。",
+        pausedNotice: (name) => `${name} 已暂停。请在设置标签页恢复。`,
+        pausedNoticeOther: (name, owner) =>
+          `${name} 已暂停。你可以阅读自己的对话、资料库和任务，但在 ${owner} 恢复之前，任何人都无法发送消息。`,
+        pausedNoticeOtherOwnerless: (name) =>
+          `${name} 已暂停且无所有者。在管理员指定所有者并由其恢复之前，它会一直暂停。`,
+      },
+      header: {
+        handedOver: (actor, name, owner, date) =>
+          `${actor} 于 ${date} 将 ${name} 移交给 ${owner}。`,
+        ownerSet: (actor, owner, date) =>
+          `${actor} 于 ${date} 将 ${owner} 设为所有者。`,
+        ownerSetSelf: (owner, date) => `${owner} 于 ${date} 将自己设为所有者。`,
+        provider: "你的服务提供方",
+      },
+      conversations: {
+        note: "这里显示你参与的对话。只有对话中的人可以阅读该对话。",
+        people: (person, others) =>
+          person === null
+            ? "你"
+            : others <= 0
+              ? `你和 ${person}`
+              : `你、${person} 和其他 ${others} 人`,
+        empty: (name) => `你还没有与 ${name} 的对话。`,
+      },
+      settings: {
+        memorySwitch: (name) => `${name} 在对话之间保留记忆`,
+        memorySwitchHelp: (name) =>
+          `关闭后，${name} 既不会学习新内容，也不会使用已记住的内容。已记住的内容会一直保留，直到你清除。更改此设置会停止 ${name} 当前的工作，下一条消息会让它重新开始。`,
+        saveBrief: "保存职责说明",
+        briefMemoryHelp: (name) =>
+          `此职责说明也会指导 ${name} 记住哪些内容。只要求不要转告某件事，并不会让 ${name} 不记住它。如果希望某些内容不被记住，请在职责说明中写明。`,
+        briefKeepHelp: (name) =>
+          `${name} 会遵循此职责说明中关于哪些内容不外传的要求。这是一条指令，并不能强制做到。`,
+      },
+      private: {
+        note: "这是一个私有 Synth。只有你能使用它。它不能共享，也不能移交给他人。",
+      },
+      pause: {
+        button: "暂停",
+        title: (name) => `暂停 ${name}？`,
+        body: (name) =>
+          `暂停期间，任何人都无法与 ${name} 对话或开始它的任务。对话、资料库和记忆仍可由现在能阅读它们的人阅读。你可以随时恢复 ${name}。`,
+        resume: "恢复",
+      },
+      people: {
+        heading: "共享给",
+        ownerTag: "所有者",
+        readOnly: (owner, name) => `只有 ${owner} 可以更改 ${name} 共享给谁。`,
+        readOnlyOwnerless: (name) =>
+          `在管理员指定所有者之前，任何人都无法更改 ${name} 共享给谁。`,
+        none: (name) =>
+          `${name} 目前没有共享给任何人。使用本页顶部的“共享”添加同事。`,
+        remove: "移除",
+        removeTitle: (person, name) => `将 ${person} 从 ${name} 中移除？`,
+        panelTitle: "本对话中的人",
+        started: "发起了此对话",
+        addedBy: (person, date) => `由 ${person} 于 ${date} 添加`,
+        since: (date) => `自 ${date} 起在此对话中`,
+        add: "添加人员",
+        addHint: (name) => `只能添加共享给 ${name} 的人。`,
+        addNone: (name) =>
+          `没有其他人可以添加：能使用 ${name} 的每个人都已在此对话中。`,
+        addTitle: (person) => `将 ${person} 添加到此对话？`,
+        addWarning: (person) =>
+          `${person} 将看到此对话从开始到现在的全部内容和所有文件，也可以在这里发言。对话中的每个人都会看到是你添加了 ${person}。此操作无法撤销：任何人都不能把别人移出对话。`,
+        addSubmit: (person) => `添加 ${person}`,
+        telegramOnly: (name) =>
+          `通过 Telegram 进行的对话只属于一个人和 ${name}。`,
+      },
+      ownerless: {
+        notice: (name, date) =>
+          `${name} 自 ${date} 起无所有者。你可以继续与 ${name} 对话并使用它的资料库。在管理员指定所有者之前，${name} 的任何设置都无法更改，它的任务问题也会一直等待。`,
+      },
+      handOver: {
+        button: "移交",
+        title: (name) => `移交 ${name}`,
+        choose: (name) => `谁将成为 ${name} 的所有者？`,
+        gets: (person, name) =>
+          `${person} 将获得 ${name} 的职责说明、记忆、资料库、任务、设置以及共享名单。${person} 不会获得自己未参与的任何对话。移交立即生效，不需要 ${person} 同意。`,
+        getsBeforeUpgrade: (person) =>
+          `${person} 还将获得“升级前的文件”文件夹，你将无法再打开它。`,
+        youStay: (name, person) =>
+          `你会留在 ${name} 的共享名单中，你的对话仍归你所有，直到 ${person} 将你移除。`,
+        done: (name, person) => `${name} 现在归 ${person} 所有。`,
+      },
+      conversation: {
+        added: (adder, person) => `${adder} 添加了 ${person}`,
+        removeFromList: "从我的列表中移除",
+        removeTitle: "将此对话从你的列表中移除？",
+        removeBody:
+          "此对话会从你的列表中消失。只有对话中的人再次添加你，你才能回来。",
+        removeBodyLast:
+          "你是此对话中唯一的人，因此此对话及其文件会被删除，且无法撤销。已保存到资料库的文件会保留。",
+        removeBusy:
+          "此对话中仍有工作在进行，因此未作任何更改。请在完成后再试。",
+        privacy: (name) =>
+          `只有本对话中的人可以阅读此对话。${name} 会记住在这里了解到的内容，并可能在与任何共享对象（无论现在还是以后）交谈时用到。`,
+        unavailable: "你已无法再使用此对话。",
+        assignment:
+          "这是一个任务的记录，任何人都不能在这里发言。要处理该任务，请使用任务标签页。",
+        usedCompany: (connection) => `使用了 ${connection}（公司连接）`,
+      },
+      files: {
+        conversationTitle: "本对话的文件",
+        conversationNote: (name) =>
+          `只有本对话中的人可以打开这些文件。${name} 本身可以读取它的所有文件，如果有人要求，它可能会透露其中的内容。`,
+        conversationEmpty: (name) =>
+          `还没有文件。你可以附加文件，或请 ${name} 生成文件。`,
+        saveToLibrary: "保存到资料库",
+        saveTitle: (file, name) => `将 ${file} 保存到 ${name} 的资料库？`,
+        saveBody: (name) =>
+          `共享给 ${name} 的每个人都将能打开它。资料库会保留一份独立的副本，即使删除原文件也不受影响。`,
+        saved: (file) => `已保存到资料库，名称为 ${file}。`,
+        savedBySynth: (name, file) => `${name} 已将 ${file} 保存到资料库。`,
+        deleteTitle: (file) => `删除 ${file}？`,
+        deleteBody: "此操作无法撤销。已保存到资料库的副本会保留。",
+        copyToMyFiles: "复制到“我的文件”",
+        beforeUpgrade: "升级前的文件",
+        beforeUpgradeNote: (name) =>
+          `这些是 ${name} 在升级前的文件，只有你能打开。请把共享给 ${name} 的每个人都应拥有的文件保存到资料库，然后删除其余文件。`,
+        beforeUpgradeNotePrivate: (name) =>
+          `这些是 ${name} 在升级前的文件。请把想保留的文件保存到资料库，然后删除其余文件。`,
+        beforeUpgradeDeleteBody:
+          "这会永久删除它；如果是文件夹，其中的所有内容也会一并删除。曾显示过它的旧对话将无法再打开它。已保存到资料库的副本会保留。",
+      },
+      library: {
+        switch: "资料库",
+        myConversations: "我的对话",
+        note: (name) =>
+          `${name} 的资料库。共享给 ${name} 的每个人都可以打开这些文件。`,
+        ownerNote:
+          "只有你可以在这里添加、重命名、移动或删除文件。对话中的任何人都可以把文件保存到资料库，也可以删除自己保存的文件。",
+        savedFromConversation: (person, date) =>
+          `${person} 于 ${date} 从对话中保存`,
+        savedFromAssignment: (person, date) =>
+          `${person} 于 ${date} 从任务中保存`,
+        addedBy: (person, date) => `${person} 于 ${date} 添加`,
+        madeBy: (name, date) => `${name} 于 ${date} 生成`,
+        savedFromBeforeUpgrade: (person, date) =>
+          `${person} 于 ${date} 从升级前的文件中保存`,
+        empty: "资料库是空的。从对话和任务中保存的文件会显示在这里。",
+        copyToConversation: "复制到对话",
+        conversationsNote: (name) =>
+          `你参与的对话中的文件。每个对话的文件只有该对话中的人可以打开。${name} 本身可以读取它的所有文件，如果有人要求，它可能会透露其中的内容。`,
+      },
+      work: {
+        privateAttempt:
+          "此次尝试是在任务拥有独立对话之前进行的，只有该对话中的人可以打开。",
+        sourceBeforeUpgrade: (owner) =>
+          `此文件来自升级之前。请联系 ${owner} 将它保存到资料库。`,
+        sourceBeforeUpgradeOwnerless: (name) =>
+          `此文件来自升级之前。只有 ${name} 的下一位所有者可以打开它并保存到资料库。`,
+      },
+      connections: {
+        companyReadOnly: (name, owner, names) =>
+          `${owner} 为 ${name} 开启的公司连接：${names}。`,
+        companyReadOnlyOwnerless: (name, names) =>
+          `${name} 使用的公司连接：${names}。`,
+        companyNone: (name) => `${name} 未使用任何公司连接。`,
+        callRefused: {
+          changed: (connection) =>
+            `未使用 ${connection}：管理员已关闭或移除它。`,
+          notSwitchedOn: (connection, name) =>
+            `未使用 ${connection}：${name} 的所有者已为 ${name} 关闭它。`,
+          token: (connection) =>
+            `未使用 ${connection}：它的令牌需要更换。管理员可以在“设置 > 工具”中更换。`,
+          address: (connection) =>
+            `未使用 ${connection}：此处不允许使用它的地址。`,
+          notConnection: (connection) =>
+            `未使用 ${connection}：该服务未以 AI 工具连接的方式响应。`,
+          other: (connection, name) =>
+            `${connection} 没有返回 ${name} 可用的结果。请先检查该服务，再重试。`,
+        },
+      },
+      memory: {
+        profileTitle: "旧资料",
+        profileNote: (name) =>
+          `这是 ${name} 成为 Synth 之前保存的资料，它已不再在任何对话中使用。`,
+        profileRemove: "移除旧资料",
+        profileRemoveBody: (name) =>
+          `这将永久移除旧资料。${name} 记住的其他内容会保留。`,
+        off: (name) =>
+          `${name} 的记忆已关闭。已记住的内容会一直保留，直到你清除。`,
+      },
+      company: {
+        title: "Synth 所有者",
+        total: (inUse, allowed) =>
+          `此处最多允许 ${allowed} 个 Synth，已使用 ${inUse} 个。`,
+        over: (inUse, allowed) =>
+          `公司现有 ${inUse} 个 Synth，允许 ${allowed} 个。在少于 ${allowed} 个之前，无法新建 Synth。`,
+        providerOnly:
+          "只有你的服务提供方可以停用某人的账号或释放其席位。有人离开时，请告知你的服务提供方。",
+        perPerson: "每人拥有的 Synth",
+        person: "人员",
+        owned: "拥有的 Synth 数量",
+        perPersonNote:
+          "这些数量包括私有 Synth，只有其所有者能看到它们。共享 Synth 的名称列在下方。",
+        accountOff: "（账号已停用）",
+        accountOffNote:
+          "账号已停用者的私有 Synth 会在其账号恢复后一并恢复，或在你的服务提供方释放其席位时被删除。你的服务提供方也可以删除这些 Synth，这样无需释放席位即可空出名额。",
+        ownerless: "无所有者的 Synth",
+        ownerlessNote:
+          "这些 Synth 的所有者已离开。它们仍可供共享对象使用，但在有所有者之前无法更改任何设置。未与任何人共享的 Synth 在此之前无人可用。",
+        sharedWithNobody: "未与任何人共享",
+        previous: (person) => `原所有者：${person}`,
+        since: (date) => `自 ${date} 起无所有者`,
+        reasonOff: "账号已停用",
+        reasonLeft: "席位已释放",
+        none: "每个 Synth 都有所有者。",
+        assign: "指定所有者",
+        assignTitle: (count) => `为 ${count} 个 Synth 指定所有者`,
+        assignGets:
+          "你选择的人会立即成为所有者，不需要对方同意。他们将获得每个 Synth 的职责说明、记忆、资料库、任务、设置、共享名单以及它保留的升级前的文件，但不会获得自己未参与的对话。",
+        assignPreviousKeeps: "账号已停用的原所有者会作为共享对象保留访问权限。",
+        sharedTitle: "共享的 Synth",
+        sharedNone: "目前没有有所有者的共享 Synth。",
+        changeOwner: "更改所有者",
+        changeTitle: (count) => `更改 ${count} 个 Synth 的所有者`,
+        changeBody: (person) =>
+          `${person} 将成为所选 Synth 的所有者，并可以阅读它们的记忆和资料库。现在的所有者会作为共享对象保留访问权限。所有共享对象都会看到是谁做了此更改。`,
+        assigned: (name, person) => `${name}：${person} 现在是它的所有者。`,
+      },
+      refusals: {
+        unavailable: "你无法使用此 Synth。",
+        "not-owner": (name, owner) =>
+          `只有 ${name} 的所有者可以执行此操作。请联系 ${owner}。`,
+        ownerless: (name) =>
+          `${name} 无所有者，因此无法执行此操作。请联系管理员为 ${name} 指定所有者。`,
+        "not-administrator": "只有管理员可以执行此操作。",
+        "person-unavailable": (person) =>
+          `${person} 在此没有可用的账号，因此未作任何更改。`,
+        "no-access": {
+          owner: (person, name) =>
+            `无法添加 ${person}：${name} 没有共享给对方。请先将 ${name} 共享给 ${person}。`,
+          participant: (person, name, owner) =>
+            `无法添加 ${person}：${name} 没有共享给对方。请先联系 ${owner} 将 ${name} 共享给 ${person}。`,
+          participantOwnerless: (person, name) =>
+            `无法添加 ${person}：${name} 没有共享给对方。在管理员指定所有者之前，任何人都无法共享 ${name}。`,
+        },
+        "is-owner": (person, name) =>
+          `${person} 是 ${name} 的所有者，始终可以使用它。`,
+        "synth-private": "私有 Synth 不能共享，也不能移交给他人。",
+        "lifecycle-pending": {
+          owner: (name) =>
+            `${name} 有一项更改尚未完成。请先在设置标签页完成或放弃该更改。`,
+          administrator: (name) =>
+            `${name} 有一项更改尚未完成，因此未更改其所有者。请在该更改完成后再试。`,
+        },
+        "synth-limit": {
+          owner: (allowed) =>
+            `公司的 Synth 已达到允许的数量（${allowed} 个）。请删除一个你不再需要的 Synth，或请其他 Synth 的所有者删除。`,
+          notOwner: (allowed) =>
+            `公司的 Synth 已达到允许的数量（${allowed} 个）。需要有所有者删除一个 Synth 后，才能新建。`,
+          administrator: (provider) =>
+            `你也可以在“Synth 所有者”页面将自己设为某个共享的或无所有者的 Synth 的所有者，然后删除它，或联系 ${provider} 允许更多。`,
+        },
+        "synth-owner-limit": {
+          self: (mine, perUser) =>
+            `你拥有 ${mine} 个 Synth，每人最多可拥有 ${perUser} 个。要新建 Synth，请先删除 Synth 或移交共享 Synth，直到少于 ${perUser} 个。`,
+          person: (person, perUser) =>
+            `${person} 拥有的 Synth 已达到此处每人可拥有的数量（${perUser} 个），因此无法再接收。`,
+        },
+        "synth-none-free":
+          "现在无法新建 Synth：新 Synth 的存储空间尚未就绪。如果刚刚删除了一个 Synth，请过几分钟再试；否则请联系你的服务提供方。",
+        "synth-paused": (name, owner) =>
+          `${name} 已暂停。在 ${owner} 恢复之前，任何人都无法发送消息或更改文件。`,
+        "synth-pausedOwnerless": (name) =>
+          `${name} 已暂停且无所有者。在管理员指定所有者并由其恢复之前，任何人都无法发送消息或更改文件。`,
+        "agent-not-active": (name, owner) =>
+          `${name} 已暂停，在 ${owner} 恢复之前，其任务无法开始或更改。`,
+        "agent-not-activeOwnerless": (name) =>
+          `${name} 已暂停且无所有者，在管理员指定所有者并由其恢复之前，其任务无法开始或更改。`,
+        "not-your-message": "只有发送该消息的人可以修改或重新生成它。",
+        "not-participant": "你不在此对话中。",
+        "already-participant": (person) => `${person} 已在此对话中。`,
+        "telegram-conversation": "无法向通过 Telegram 进行的对话添加任何人。",
+        "assignment-conversation":
+          "此对话属于一个任务，任何人都不能被添加或在其中发言。",
+        "not-alone":
+          "此对话中现在还有其他人，因此未被删除。再次点击“从我的列表中移除”，只会将它从你的列表中移除。",
+        "not-in-folder": (file) =>
+          `${file} 不在本对话的文件或资料库中，因此无法在此显示或保存。`,
+        "files-full": {
+          owner: (name) =>
+            `${name} 的文件空间已满，无法开始新的工作。请在 ${name} 的文件标签页中删除文件，或删除只有你参与的对话，以腾出空间。`,
+          participant: (name, owner) =>
+            `${name} 的文件空间已满，无法开始新的工作。请删除你参与的对话中的文件或只有你参与的对话，或请 ${owner} 从资料库中删除文件。`,
+          participantOwnerless: (name) =>
+            `${name} 的文件空间已满，无法开始新的工作。请删除你参与的对话中的文件或只有你参与的对话。`,
+        },
+        "source-not-shared": (name, file) =>
+          `只有 ${name} 资料库中、它的任务中或「共享」文件夹中的文件可以提供给任务。请先将 ${file} 保存到资料库，再从资料库中选择。`,
+        "same-owner": (person, name) =>
+          `${person} 已是 ${name} 的所有者，因此未作任何更改。`,
+        "not-yours": "你只能删除自己保存到资料库的文件。",
+        "not-between-agents":
+          "无法直接把文件从一个 Synth 的对话复制到另一个 Synth 的对话。请先保存到“我的文件”。",
+        "not-available": "此部署已关闭 Synth 的连接功能。",
+      },
     },
     storageSpaces: {
       agentFilesOf: (name) =>
@@ -1335,6 +1738,12 @@ export function createZhCN(product: string): Translations {
 
     // Sidebar
     sidebar: {
+      synths: "Synth",
+      synthsMark: (count) => `${count} 个新的`,
+      synthsMarkOwnerless: (count, ownerless) =>
+        `${count} 个新的，${ownerless} 个无所有者`,
+      synthsOff: "此处不提供 Synth。",
+      synthsUnavailable: "Synth 暂时不可用。",
       myAssistants: "我的 AI 助理",
       aiEmployees: "AI 员工",
       assistantsOff: "此处不提供 AI 助理。",
@@ -1709,7 +2118,7 @@ export function createZhCN(product: string): Translations {
 
     // Agents
     agents: {
-      title: "智能体",
+      title: "自定义智能体",
       description: "创建和管理具有专属 Prompt 与能力的自定义智能体。",
       newAgent: "新建智能体",
       emptyTitle: "还没有自定义智能体",
@@ -2092,7 +2501,12 @@ export function createZhCN(product: string): Translations {
         subagents: "子智能体",
         skills: "技能",
         notification: "通知",
+        customAgents: "自定义智能体",
         about: "关于",
+      },
+      customAgents: {
+        body: "自定义智能体是一组保存好的指令、模型和工具，供你自己的对话使用。它没有自己的文件或记忆，只有你能使用。这是高级功能，大多数人只需要 Synth。",
+        open: "打开自定义智能体",
       },
       memory: {
         title: "记忆",

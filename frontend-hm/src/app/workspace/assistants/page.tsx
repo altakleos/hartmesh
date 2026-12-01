@@ -1,6 +1,12 @@
-"use client";
-import { AgentList } from "@/components/workspace/instances/agent-list";
+import { redirect } from "next/navigation";
 
-export default function AssistantsPage() {
-  return <AgentList kind="personal" />;
+import { synthsAddress } from "@/core/agent-instances/addresses";
+
+/** Bookmarks and older messages still point here. */
+export default async function AssistantsPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
+  redirect(synthsAddress(await searchParams));
 }

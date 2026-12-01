@@ -2,6 +2,7 @@
 
 import {
   BellIcon,
+  BotIcon,
   CableIcon,
   InfoIcon,
   BrainIcon,
@@ -24,6 +25,7 @@ import {
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { useChannelProviders } from "@/core/channels/hooks";
 import {
+  useAgentInstances,
   useDeveloperSurfacesVisible,
   useWorkspacePresentation,
 } from "@/core/features";
@@ -105,6 +107,13 @@ const SubagentSettingsPage = dynamic(
     ),
   { loading: SettingsPageLoading },
 );
+const CustomAgentsSettingsPage = dynamic(
+  () =>
+    import("./custom-agents-settings-page").then(
+      (module) => module.CustomAgentsSettingsPage,
+    ),
+  { loading: SettingsPageLoading },
+);
 const AboutSettingsPage = dynamic(
   () =>
     import("./about-settings-page").then((module) => module.AboutSettingsPage),
@@ -138,6 +147,9 @@ export function SettingsDialog(props: SettingsDialogProps) {
 
   const telegram = useTelegram();
   const { providers: channelProviders } = useChannelProviders();
+  // The gate of the custom-agent pages themselves.
+  const agents = useAgentInstances();
+  const customAgents = agents.known && agents.enabled;
 
   const sections = useMemo(
     () => [
@@ -156,6 +168,15 @@ export function SettingsDialog(props: SettingsDialogProps) {
         label: t.settings.sections.notification,
         icon: BellIcon,
       },
+      ...(customAgents
+        ? [
+            {
+              id: "customAgents",
+              label: t.settings.sections.customAgents,
+              icon: BotIcon,
+            },
+          ]
+        : []),
       {
         id: "channels",
         label:
@@ -185,6 +206,8 @@ export function SettingsDialog(props: SettingsDialogProps) {
     ],
     [
       channelProviders,
+      customAgents,
+      t.settings.sections.customAgents,
       t.telegramBots.sectionLabel,
       telegram.known,
       t.settings.sections.account,
@@ -278,6 +301,11 @@ export function SettingsDialog(props: SettingsDialogProps) {
                   )}
                   {activeVisibleSection === "notification" && (
                     <NotificationSettingsPage />
+                  )}
+                  {activeVisibleSection === "customAgents" && (
+                    <CustomAgentsSettingsPage
+                      onClose={() => props.onOpenChange?.(false)}
+                    />
                   )}
                   {activeVisibleSection === "channels" && (
                     <ChannelsSettingsPage />

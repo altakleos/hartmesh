@@ -102,6 +102,14 @@ export interface FeaturesResponse {
       mine?: unknown;
     };
     ai_employees?: { allowed?: unknown; in_use?: unknown };
+    synths?: {
+      allowed?: unknown;
+      in_use?: unknown;
+      per_user?: unknown;
+      mine?: unknown;
+    };
+    synth_connections?: unknown;
+    administrator?: unknown;
   };
   people_search?: unknown;
   customer_administration?: {
@@ -263,6 +271,11 @@ export interface AgentInstancesFeature {
   reason: ExecutionReason | null;
   assistants: { perUser: number; allowed: number; inUse: number; mine: number };
   employees: { allowed: number; inUse: number };
+  synths: { allowed: number; inUse: number; perUser: number; mine: number };
+  /** Company connections reach the runs of synths. */
+  synthConnections?: boolean;
+  /** The caller may see every shared synth's owner and assign owners. */
+  administrator?: boolean;
 }
 
 function wholeCount(value: unknown): number {
@@ -287,6 +300,7 @@ export function selectAgentInstances(
       reason: null,
       assistants: { perUser: 0, allowed: 0, inUse: 0, mine: 0 },
       employees: { allowed: 0, inUse: 0 },
+      synths: { allowed: 0, inUse: 0, perUser: 0, mine: 0 },
     };
   }
   return {
@@ -312,6 +326,18 @@ export function selectAgentInstances(
       allowed: wholeCount(agents.ai_employees?.allowed),
       inUse: wholeCount(agents.ai_employees?.in_use),
     },
+    synths: {
+      allowed: wholeCount(agents.synths?.allowed),
+      inUse: wholeCount(agents.synths?.in_use),
+      perUser: wholeCount(agents.synths?.per_user),
+      mine: wholeCount(agents.synths?.mine),
+    },
+    ...(agents.enabled && agents.synth_connections === true
+      ? { synthConnections: true }
+      : {}),
+    ...(agents.enabled && agents.administrator === true
+      ? { administrator: true }
+      : {}),
   };
 }
 
