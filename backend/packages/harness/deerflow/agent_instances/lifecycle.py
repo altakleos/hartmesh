@@ -5,8 +5,9 @@ from datetime import UTC, datetime
 from sqlalchemy import select
 
 from deerflow.agent_instances import agent_access
+from deerflow.agent_instances.brief import settings_of
 from deerflow.agent_instances.contract import SHARED, AgentConflict, AgentDenied, DefinitionSnapshot, Refusal
-from deerflow.persistence.agent_instances.model import AgentDefinitionRevisionRow, AgentInstanceGrantRow, AgentInstanceRow, AgentLifecycleRow
+from deerflow.persistence.agent_instances.model import AgentDefinitionRevisionRow, AgentInstanceGrantRow, AgentLifecycleRow
 from deerflow.persistence.spaces.lifecycle import SpaceAttachmentRow, SpaceMountRow
 from deerflow.persistence.spaces.model import SpaceGrantRow, SpaceRow
 from deerflow.spaces.attachments import AttachmentPending
@@ -44,11 +45,7 @@ class InstanceLifecycle:
 
     async def _parent(self, session, actor, instance_id):
         """The synth's row, locked, for its current owner."""
-        row = (await session.execute(select(AgentInstanceRow).where(AgentInstanceRow.id == instance_id).with_for_update())).scalar_one_or_none()
-        if row is None or not await agent_access.owner(session, instance_id, actor.subject_id):
-            raise AgentDenied("Agent lifecycle requires the current owner")
-        await self.agents._human(actor, session=session)
-        return row, self.agents._view(row, agent_access.OWNER)
+        return await self.agents.owned(session, actor, instance_id)
 
     @staticmethod
     def _match(intent, generation, request):
@@ -134,7 +131,7 @@ class InstanceLifecycle:
                         retry[name] = intent.request[name]
                 if intent.request.get("definition_revision"):
                     snapshot = await self.agents._stored_definition(session, intent.request["definition_revision"])
-                    retry["definition_name"] = snapshot.config["name"].lower()
+                    retry |= {"brief": snapshot.soul, "settings": settings_of(snapshot)}
                 result.append(
                     {
                         "operation_id": intent.operation_id,
@@ -166,7 +163,7 @@ class InstanceLifecycle:
         current = await session.scalar(select(SpaceAttachmentRow.id).join(SpaceMountRow, SpaceMountRow.attachment_id == SpaceAttachmentRow.id).where(SpaceMountRow.space_id == intent.home_id, SpaceAttachmentRow.phase != "fenced").limit(1))
         return current is None
 
-    async def change(self, *, actor, instance_id, expected_generation, operation_id, action, definition=None, member=None, permissions=None, only_if_idle=False, runs_in_flight=None, host_admission=None, proposal=None, load_source=None):
+    async def change(self, *, actor, instance_id, expected_generation, operation_id, action, definition=None, member=None, permissions=None, only_if_idle=False, runs_in_flight=None, host_admission=None, proposal=None):
         validate_generation(expected_generation)
         self.agents.files._operation_id(operation_id)
         if host_admission is not None and not callable(host_admission):
@@ -177,7 +174,7 @@ class InstanceLifecycle:
             raise ValueError("Lifecycle action fields do not match")
         if action != "grant" and (member is not None or permissions is not None):
             raise ValueError("Grant fields require a grant action")
-        if proposal is not None and (action != "adopt" or not callable(load_source) or not only_if_idle):
+        if proposal is not None and (action != "adopt" or not only_if_idle):
             raise ValueError("Proposal adoption requires an idle-only reviewed definition")
         request = {"action": action}
         if definition is not None:
@@ -241,8 +238,8 @@ class InstanceLifecycle:
                     if row.generation != intent.generation + 1 or row.status != "suspended" or not set(candidates) <= set(intent.attachment_ids):
                         raise AgentConflict("Lifecycle containment scope changed")
                     return
-                pending = await session.scalar(select(AgentLifecycleRow.operation_id).where(AgentLifecycleRow.instance_id == instance_id, AgentLifecycleRow.phase == "pending"))
-                if pending is not None or current.generation != expected_generation or current.generation >= 2**31 - 1 or current.status == "provisioning":
+                await self.agents.require_settled(session, row)
+                if current.generation != expected_generation or current.generation >= 2**31 - 1 or current.status == "provisioning":
                     raise AgentConflict("Agent lifecycle changed; resolve its current intent")
                 if action == "restore" and (current.status == "active" or candidates):
                     raise AgentConflict("Restore requires an inactive agent without conflicting native views")
@@ -253,10 +250,8 @@ class InstanceLifecycle:
                 if proposal is not None:
                     if self.proposal_admission is not None:
                         await self.proposal_admission(session)
-                    await proposal.bind(session, self.agents, actor, current, operation_id, definition, load_source)
+                    await proposal.bind(session, self.agents, actor, current, operation_id, definition)
                 if definition is not None:
-                    if definition.owner_id != actor.subject_id:
-                        raise AgentDenied("Fresh definition adoption requires its current human owner")
                     stored = await session.get(AgentDefinitionRevisionRow, definition.revision)
                     if stored is None:
                         session.add(AgentDefinitionRevisionRow(revision=definition.revision, owner_id=definition.owner_id, config=definition.config, soul=definition.soul))

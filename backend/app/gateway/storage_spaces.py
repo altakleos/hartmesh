@@ -1301,8 +1301,21 @@ def human_lookup(repository):
         user = await repository.get_user_by_id(reference.subject_id, session=session) if session is not None else await repository.get_user_by_id(reference.subject_id)
         return user is None or str(user.id) != reference.subject_id or account_refusal(user, sign_on_only_mode=False) is not None
 
+    async def account_on(reference, *, session=None) -> bool:
+        """Whether a person may be given a synth: an account that is only inert may be."""
+        if reference.subject_id == AUTH_DISABLED_USER_ID:
+            return is_auth_disabled()
+        return not await departed(reference, session=session)
+
+    async def display_name(reference, *, session=None) -> str | None:
+        """The product holds no name of a person, so it is their e-mail address."""
+        user = await repository.get_user_by_id(reference.subject_id, session=session) if session is not None else await repository.get_user_by_id(reference.subject_id)
+        return user.email if user is not None else None
+
     lookup.in_session = in_session
     lookup.departed = departed
+    lookup.account_on = account_on
+    lookup.display_name = display_name
     return lookup
 
 

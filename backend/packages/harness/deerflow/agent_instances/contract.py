@@ -225,3 +225,66 @@ class AgentInstance(InstanceIdentity):
         super().__post_init__()
         if self.access not in {"owner", "shared"}:
             raise ValueError("Invalid access to a synth")
+
+
+class NotOwner(Refusal):
+    """A person with access asked for what only the synth's owner does."""
+
+    reason = "not-owner"
+    status = 403
+
+    def __init__(self, name: str, owner_id: str, *, owner: str | None = None):
+        who = f"{owner}, who owns {name}," if owner is not None else f"the person who owns {name}"
+        super().__init__(f"Only {who} can do this.", owner_id=owner_id)
+
+
+class Ownerless(Refusal):
+    """Nothing about a synth without an owner changes until it has one."""
+
+    reason = "ownerless"
+
+    def __init__(self, name: str):
+        super().__init__(f"{name} has no owner right now, so this cannot be changed. An administrator can assign an owner.")
+
+
+class SynthPrivate(Refusal):
+    """Raised after the owner check, so that only the owner learns a synth is private."""
+
+    reason = "synth-private"
+
+    def __init__(self):
+        super().__init__("A private synth cannot be shared or handed to another person.")
+
+
+class LifecyclePending(Refusal):
+    reason = "lifecycle-pending"
+
+    def __init__(self, name: str, operation_id: str):
+        super().__init__(f"Something else is being done to {name} right now. Try again when it has finished.", operation_id=operation_id)
+
+
+class PersonUnavailable(Refusal):
+    reason = "person-unavailable"
+
+    def __init__(self, person: str, user_id: str):
+        super().__init__(f"{person} cannot be chosen, because their account is turned off or no longer exists.", user_id=user_id)
+
+
+class IsOwner(Refusal):
+    reason = "is-owner"
+
+    def __init__(self, person: str, name: str, user_id: str):
+        super().__init__(f"{person} owns {name}, so this does not apply to them.", user_id=user_id)
+
+
+class SynthOwnerLimit(Refusal):
+    """A person owns as many synths as one person may; ``person`` names them to somebody else."""
+
+    reason = "synth-owner-limit"
+
+    def __init__(self, user_id: str, *, per_user: int, mine: int, person: str | None = None):
+        if person is not None:
+            detail = f"{person} already owns as many synths as one person can own here ({per_user}), so they cannot receive another."
+        else:
+            detail = f"You own {mine} synths, and each person can own at most {per_user}. To create one, first delete synths, or hand over shared ones, until you own fewer than {per_user}."
+        super().__init__(detail, per_user=per_user, mine=mine, user_id=user_id)

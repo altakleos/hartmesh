@@ -10,7 +10,7 @@ from _storage_spaces_test_support import ALICE, BOB, make_storage_fixture, opera
 from sqlalchemy import func, select
 
 from deerflow.agent_instances import agent_access
-from deerflow.agent_instances.contract import AgentConflict, AgentDenied, DefinitionSnapshot
+from deerflow.agent_instances.contract import AgentConflict, AgentDenied, DefinitionSnapshot, NotOwner, Ownerless, Refusal
 from deerflow.agent_instances.directory import InstanceDirectory
 from deerflow.agent_instances.service import AgentInstances
 from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow, AgentConversationRow, AgentDefinitionRevisionRow, AgentInstanceGrantRow, AgentInstanceRow, AgentLifecycleRow
@@ -171,8 +171,8 @@ async def test_an_ownerless_synth_keeps_working_for_the_people_it_is_shared_with
         row.owner_id, row.previous_owner_id, row.ownerless_reason, row.ownerless_since = None, "alice", "account-off", datetime.now(UTC)
     assert (await service.get(actor=BOB, instance_id=agent.id)).access == "shared"
     assert (await service.directory.lookup(agent.principal)).reference == agent.principal
-    for person in (ALICE, BOB):
-        with pytest.raises(AgentDenied):
+    for person, refusal in ((ALICE, AgentDenied), (BOB, Ownerless)):
+        with pytest.raises(refusal):
             await service.rename(actor=person, instance_id=agent.id, expected_generation=agent.generation, name="Changed")
     with pytest.raises(AgentDenied):
         await service.get(actor=ALICE, instance_id=agent.id)
@@ -227,7 +227,7 @@ async def test_an_unfinished_creation_is_removed_by_its_owner_or_the_person_who_
     app = app_for(service, None, None, monkeypatch, actor=BOB)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test", cookies={"access_token": "fixture"}) as client:
         response = await client.delete("/api/agent-instances/" + pending.id)
-    assert response.status_code == (204 if person in {"owner", "creator"} else 404)
+    assert response.status_code == {"owner": 204, "creator": 204, "colleague": 403, "stranger": 404}[person]
     async with sf() as session:
         assert (await session.get(AgentInstanceRow, pending.id) is None) is (person in {"owner", "creator"})
 
@@ -275,7 +275,6 @@ async def test_abandon_creation_with_a_space_marks_the_agent_and_its_space_delet
 @pytest.mark.asyncio
 @pytest.mark.parametrize("status", ["active", "suspended", "deleted"])
 async def test_abandon_creation_refuses_a_row_that_is_not_provisioning(instances, status):
-    from deerflow.agent_instances.contract import Refusal
     from deerflow.persistence.spaces.model import SpaceRow
 
     service, _files, sf, _catalog = instances
@@ -461,9 +460,9 @@ async def test_a_person_a_synth_is_shared_with_uses_it_and_changes_nothing(insta
     for person in (ALICE, BOB):
         with pytest.raises(SpaceNotFound):
             await files.registry.get(actor=person, space_id=agent.home_id)
-    with pytest.raises(AgentDenied):
+    with pytest.raises(NotOwner):
         await service.rename(actor=BOB, instance_id=agent.id, expected_generation=agent.generation, name="Company analyst")
-    with pytest.raises(AgentDenied):
+    with pytest.raises(NotOwner):
         await service.get(actor=BOB, instance_id=agent.id, owner=True)
     with pytest.raises(AgentDenied):
         await create(service, actor=BOB, custody="company")
@@ -575,6 +574,7 @@ def request_app(service, *, actor=ALICE, permissions=("agents:read", "agents:wri
     from fastapi import FastAPI
 
     from app.gateway.authz import AuthContext
+    from app.gateway.refusals import refusal_handler
     from app.gateway.routers.agent_instances import router
 
     app = FastAPI()
@@ -589,6 +589,7 @@ def request_app(service, *, actor=ALICE, permissions=("agents:read", "agents:wri
         request.state.auth_source = source
         return await call_next(request)
 
+    app.add_exception_handler(Refusal, refusal_handler)
     app.include_router(router)
     return app
 
@@ -916,7 +917,7 @@ async def test_company_connection_routes_follow_live_grants_and_provider_switch(
         [row] = (await manager.get(path)).json()["connections"]
         give = path + "/" + row["id"]
         assert (await member.get(path)).json() == {"connections": []}
-        assert (await member.put(give)).status_code == 404
+        assert (await member.put(give)).json()["reason"] == "not-owner"
         async with http(ALICE, source="pat") as token:
             assert (await token.put(give)).status_code == 403
         async with http(ALICE, permissions=("agents:read",)) as limited:
@@ -925,7 +926,7 @@ async def test_company_connection_routes_follow_live_grants_and_provider_switch(
         assert response.status_code == 204, response.text
         assert installation_id("records", json.loads(file.read_text())["mcpServers"]["records"]) == installation_id("records", server)
         assert (await member.get(path)).json() == {"connections": [{"name": "records", "host": "example.test"}]}
-        assert (await member.delete(give)).status_code == 404
+        assert (await member.delete(give)).json()["reason"] == "not-owner"
         give = path + "/" + (await manager.get(path)).json()["connections"][0]["id"]
         enabled = False
         assert (await member.get(path)).json() == {"connections": []}
@@ -1007,5 +1008,5 @@ async def test_connection_manager_read_rechecks_authority_before_delivering_regi
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=request_app(service)), base_url="http://test") as client:
         path = f"/api/agent-instances/{employee.id}/connections"
         response = await client.get(path)
-        assert changed and response.status_code == 404 and "notices" not in response.text
+        assert changed and response.status_code == 403 and "notices" not in response.text
         assert (await client.get(path)).json() == {"connections": []}

@@ -76,7 +76,8 @@ async def bound(e):
         ("ResidentInterrupted", "operator", "refused.interrupted"),
         ("ResidentInterrupted", "container-absent", "refused.interrupted"),
         ("ResidentInterrupted", None, "refused.interrupted"),
-        ("Refusal", "managers-only", "net.blocked_ask"),
+        ("NotOwner", "not-owner", "net.blocked_ask"),
+        ("Ownerless", "ownerless", "net.blocked_ask"),
         ("OtherError", "lifecycle", "error.generic"),
     ],
 )
@@ -176,7 +177,7 @@ async def test_public_provider_identity_is_used_without_private_configuration(pu
         mounted_identity.cache_clear()
 
 
-@pytest.mark.parametrize("name,reason,key", [("ResidentInterrupted", "storage-recovery", "refused.interrupted_recovery"), ("Refusal", "managers-only", "net.blocked_ask")])
+@pytest.mark.parametrize("name,reason,key", [("ResidentInterrupted", "storage-recovery", "refused.interrupted_recovery"), ("NotOwner", "not-owner", "net.blocked_ask")])
 async def test_recovery_reads_original_error_stream_and_plans_once_without_dispatch(publication, name, reason, key):
     e = publication
     record = await bound(e)

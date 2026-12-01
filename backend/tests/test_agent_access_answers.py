@@ -92,6 +92,7 @@ ROUTES = {
     "delete": ("POST", AGENT + "/lifecycle", {"json": {"operation_id": OPERATION, "generation": STALE, "action": "delete"}}),
     "restore": ("POST", AGENT + "/lifecycle", {"json": {"operation_id": OPERATION, "generation": STALE, "action": "restore"}}),
     "grant": ("POST", AGENT + "/lifecycle", {"json": {"operation_id": OPERATION, "generation": STALE, "action": "grant", "member_id": "carol", "permissions": 1}}),
+    "adopt-brief": ("POST", AGENT + "/lifecycle", {"json": {"operation_id": OPERATION, "generation": STALE, "action": "adopt", "brief": "Help.", "settings": {}}}),
     "abandon": ("POST", AGENT + "/lifecycle/abandon", {"json": {"operation_id": OPERATION, "generation": STALE}}),
     "clear-memory": ("DELETE", AGENT + "/memory", {}),
     "import-memory": ("POST", AGENT + "/memory/import", {"json": {"document": {}}}),
@@ -137,6 +138,9 @@ ROUTES = {
 
 ANSWERS = {
     "gone": (404, {"detail": "This synth is not available.", "reason": "unavailable"}),
+    "not-owner": (403, {"detail": "Only alice, who owns Analyst, can do this.", "reason": "not-owner", "owner_id": "alice"}),
+    "ownerless": (409, {"detail": "Analyst has no owner right now, so this cannot be changed. An administrator can assign an owner.", "reason": "ownerless"}),
+    "pending": (409, {"detail": "Something else is being done to Analyst right now. Try again when it has finished.", "reason": "lifecycle-pending", "operation_id": PENDING}),
     "session": (401, {"detail": {"code": "token_invalid", "message": "Token error: malformed"}}),
     "no-file": (404, {"detail": "Resource or file is unavailable"}),
     "no-write": (403, {"detail": "You do not have permission to change these files."}),
