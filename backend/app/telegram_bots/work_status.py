@@ -16,13 +16,13 @@ from app.telegram_bots.settings import _snapshot, format_time
 from app.telegram_bots.work_actions import same_body
 from app.telegram_bots.work_event_source import event_signature
 from app.telegram_bots.work_result_identity import digest
+from app.telegram_bots.work_start_contract import activation as saved_activation
 from app.telegram_bots.work_status_events import question, report, snapshot
 from app.telegram_bots.work_status_text import STATUS_KEYS as STATUS_KEYS
 from app.telegram_bots.work_status_text import render_status as render_status
 from app.telegram_bots.work_stop_news import NewsClock
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied
 from deerflow.agent_instances.work_contract import WorkCommand
-from deerflow.agent_instances.work_execution_contract import ActivateWork
 from deerflow.persistence.agent_instances.human_input import HumanInputEventRow, HumanInputRequestRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow, AgentWorkRow
 from deerflow.persistence.run.model import RunRow
@@ -142,7 +142,7 @@ class StatusProjection:
             "attempt_settled": {"status.finished", "status.stopped", "status.ended"},
         }
         try:
-            command = ActivateWork.model_validate(activation.request)
+            command = saved_activation(activation.request)
         except ValueError:
             raise ProductSourceRetired() from None
         if (
@@ -161,7 +161,8 @@ class StatusProjection:
             or not same_body(command.model_dump(mode="json", exclude_unset=True), activation.request)
             or not same_body(command.model_dump(mode="json"), attempt.request)
             or (activation.action, activation.instance_id, activation.work_id, activation.actor_kind, activation.actor_id) != ("activate", instance.id, work.id, "human", self.link.owner_user_id)
-            or (command.operation_id, command.expected_revision + 1, command.expected_assignment_revision, command.thread_id) != (attempt.activation_id, activation.revision, attempt.assignment_revision, attempt.thread_id)
+            or (command.operation_id, command.expected_revision + 1, command.expected_assignment_revision, getattr(command, "thread_id", attempt.thread_id))
+            != (attempt.activation_id, activation.revision, attempt.assignment_revision, attempt.thread_id)
             or activation.assignment_revision != attempt.assignment_revision
             or attempt.requester_id != self.link.owner_user_id
             or work.instance_id != instance.id

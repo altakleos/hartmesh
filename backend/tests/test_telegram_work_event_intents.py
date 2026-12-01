@@ -37,9 +37,7 @@ async def request(e, peer, purpose="information"):
             actor=peer,
             instance_id=e.instance.id,
             work_id=work["id"],
-            request=CreateRequest(
-                operation_id=uuid4().hex, expected_work_revision=1, expected_assignment_revision=1, purpose=purpose, question="Which source?", reason="Need context", expected_response="Source identity", recipient_id=e.actor.subject_id
-            ),
+            request=CreateRequest(operation_id=uuid4().hex, expected_work_revision=1, expected_assignment_revision=1, purpose=purpose, question="Which source?", reason="Need context", expected_response="Source identity"),
         )
     return work, result
 

@@ -21,10 +21,10 @@ from app.telegram_bots.acts import ActsWorker
 from app.telegram_bots.producer import DeliveryClaimRetired, ProductSourceRetired
 from app.telegram_bots.render import render
 from app.telegram_bots.work_retry_denials import source_id
+from app.telegram_bots.work_start_contract import StartWork as ActivateWork
 from deerflow.agent_instances.work import AgentWork
 from deerflow.agent_instances.work_contract import DelegateWork
 from deerflow.agent_instances.work_execution import WorkExecution
-from deerflow.agent_instances.work_execution_contract import ActivateWork
 from deerflow.config.app_config import peek_loaded_app_config
 from deerflow.config.authorization_config import AuthorizationConfig
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow

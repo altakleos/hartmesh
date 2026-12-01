@@ -92,7 +92,6 @@ async def test_two_answer_choices_reserve_one_group_before_any_response(work_del
             question="Which guide?",
             reason="A source is needed",
             expected_response="A reference",
-            recipient_id=e.link.owner_user_id,
             choices=["Guide A", "Guide B"],
         ),
     )
@@ -237,7 +236,6 @@ async def test_decision_confirmation_records_only_the_displayed_choice(work_deli
             question="Which guide?",
             reason="A choice is needed",
             expected_response="One decision",
-            recipient_id=e.link.owner_user_id,
             choices=["Guide A", "Guide B"],
         ),
     )

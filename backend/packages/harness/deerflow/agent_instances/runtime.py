@@ -34,7 +34,6 @@ class ExecutionEnvironment:
     recycle_required: bool = False
     bound_batch_items: object | None = None
     run_record: object | None = None
-    proposal_calls: dict[tuple[str, str], tuple[str, str]] = field(default_factory=dict)
     # Where the files this conversation had before each had a folder of its own lie now, by their old names.
     earlier_files: dict[str, str] = field(default_factory=dict)
 

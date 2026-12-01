@@ -279,7 +279,7 @@ def test_candidate_browser_rehearsal_uses_the_built_product_ui_and_real_file_act
     workflow = yaml.safe_load((ROOT / ".github/workflows/compose-instances.yml").read_text(encoding="utf-8"))
     steps = workflow["jobs"]["bundle-instances"]["steps"]
     build = next(step for step in steps if "frontend-hm/Dockerfile" in step.get("run", ""))
-    assert build["if"] == "github.event_name == 'workflow_dispatch' && (inputs.verify_file_browser || inputs.verify_agent_jobs || inputs.verify_configuration_proposals) && inputs.backend_image == ''"
+    assert build["if"] == "github.event_name == 'workflow_dispatch' && (inputs.verify_file_browser || inputs.verify_agent_jobs) && inputs.backend_image == ''"
     assert 'echo "HARTMESH_BROWSER_FRONTEND=$frontend_ref" >> "$GITHUB_ENV"' in build["run"]
     assert "uv sync --frozen --group dev --extra browser" in build["run"]
     source = (ROOT / "backend/tests/_compose_attachment_browser.py").read_text(encoding="utf-8")

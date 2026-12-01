@@ -32,7 +32,7 @@ from deerflow.persistence.spaces.model import SpaceRow
 from deerflow.spaces.attachments import SpaceAttachments
 
 PERMISSIONS = ["agents:read", "agents:write", "threads:read", "threads:write", "threads:delete", "runs:read", "runs:create", "runs:cancel", "memory:read", "memory:write"]
-STALE, WORK, PROPOSAL, OPERATION, CREATION = 999, "w" * 32, "e" * 32, "0" * 32, "1" * 32
+STALE, WORK, OPERATION, CREATION = 999, "w" * 32, "0" * 32, "1" * 32
 
 # Every caller is the same person: what they hold, and whether they are in the conversation.
 CALLERS = {"none": (None, False), "shared": ("shared", False), "shared-in": ("shared", True), "owner": ("owner", False), "owner-in": ("owner", True)}
@@ -56,7 +56,6 @@ AGENT = "/api/agent-instances/{instance_id}"
 CONVERSATION = AGENT + "/conversations/{thread_id}/files"
 BROWSER = "/api/file-browser/v1/agents/{instance_id}"
 UPLOAD = {"files": {"file": ("note.txt", b"note")}, "params": {"operation_id": CREATION}}
-BASIS = {"base_generation": STALE, "base_revision": "a" * 64, "candidate_digest": "b" * 64}
 
 # The generation, revision or operation of a write is stale, so that a caller
 # who may do it is told of a conflict and nothing changes for the next route.
@@ -70,8 +69,6 @@ ROUTES = {
     "lifecycle": ("GET", AGENT + "/lifecycle", {}),
     "memory": ("GET", AGENT + "/memory", {}),
     "memory-export": ("GET", AGENT + "/memory/export", {}),
-    "proposals": ("GET", AGENT + "/proposals", {}),
-    "proposal": ("GET", AGENT + f"/proposals/{PROPOSAL}", {}),
     "works": ("GET", AGENT + "/work", {}),
     "work": ("GET", AGENT + f"/work/{WORK}", {}),
     "work-history": ("GET", AGENT + f"/work/{WORK}/history", {}),
@@ -101,8 +98,6 @@ ROUTES = {
     "add-fact": ("POST", AGENT + "/memory/facts", {"json": {"content": "Fact"}}),
     "change-fact": ("PATCH", AGENT + "/memory/facts/missing", {"json": {"content": "Fact"}}),
     "delete-fact": ("DELETE", AGENT + "/memory/facts/missing", {}),
-    "decline": ("POST", AGENT + f"/proposals/{PROPOSAL}/decline", {"json": {}}),
-    "adopt": ("POST", AGENT + f"/proposals/{PROPOSAL}/adopt", {"json": BASIS}),
     "delegate": ("POST", AGENT + "/work", {"json": {"operation_id": CREATION, "objective": "Review", "success_criteria": "Reviewed"}}),
     "command": ("POST", AGENT + f"/work/{WORK}/commands", {"json": {"operation_id": OPERATION, "expected_revision": STALE, "expected_assignment_revision": STALE, "action": "cancel"}}),
     "input": (
@@ -110,7 +105,7 @@ ROUTES = {
         AGENT + f"/work/{WORK}/commands",
         {"json": {"operation_id": OPERATION, "expected_revision": STALE, "expected_assignment_revision": STALE, "action": "input", "note": "n", "blocker_id": "b" * 32, "blocker_revision": 1}},
     ),
-    "activate": ("POST", AGENT + f"/work/{WORK}/activate", {"json": {"operation_id": OPERATION, "thread_id": "thread", "expected_revision": STALE, "expected_assignment_revision": STALE}}),
+    "activate": ("POST", AGENT + f"/work/{WORK}/activate", {"json": {"operation_id": OPERATION, "expected_revision": STALE, "expected_assignment_revision": STALE}}),
     "ask": (
         "POST",
         AGENT + f"/work/{WORK}/requests",
@@ -157,7 +152,6 @@ ANSWERS = {
     "ownerless": (409, {"detail": "Analyst has no owner right now, so this cannot be changed. An administrator can assign an owner.", "reason": "ownerless"}),
     "pending": (409, {"detail": "Something else is being done to Analyst right now. Try again when it has finished.", "reason": "lifecycle-pending", "operation_id": PENDING}),
     "no-person": (409, {"detail": "carol cannot be chosen, because their account is turned off or no longer exists.", "reason": "person-unavailable", "user_id": "carol"}),
-    "session": (401, {"detail": {"code": "token_invalid", "message": "Token error: malformed"}}),
     "no-file": (404, {"detail": "Resource or file is unavailable"}),
     "no-write": (403, {"detail": "You do not have permission to change these files."}),
     "not-found": (404, {"detail": "That file or folder is no longer there.", "reason": "not-found"}),
@@ -168,7 +162,9 @@ ANSWERS = {
     "no-intent": (409, {"detail": "Pending lifecycle intent is unavailable"}),
     "no-facts": (400, {"detail": "memory_data.facts must be a list of facts with non-empty content"}),
     "no-fact": (404, {"detail": "Instance memory fact is unavailable"}),
-    "inactive": (409, {"detail": "New Work requires an active AI employee with an enabled adopted Work policy", "reason": "agent-not-active"}),
+    "inactive": (409, {"detail": "Analyst is paused, so its assignments cannot start or change until bob resumes it.", "reason": "agent-not-active"}),
+    "inactive-shared": (409, {"detail": "Analyst is paused, so its assignments cannot start or change until alice resumes it.", "reason": "agent-not-active"}),
+    "work-start": (409, {"detail": "Work changed; reload before activation", "reason": "work-changed"}),
     "work": (409, {"detail": "Work changed; reload before acting"}),
     "work-ask": (409, {"detail": "Work changed; reload before requesting input"}),
     "conflict": (409, {"detail": "This file request conflicts with the current state."}),
@@ -178,7 +174,6 @@ ANSWERS = {
     "no-thread": (404, {"detail": "Thread {thread_id} not found"}),
     "streaming": (503, {"detail": "Stream bridge not available"}),
     "off": (401, {"detail": "A current host identity is required"}),
-    "ask-inactive": (409, {"detail": "New requests require an active reconciled Work policy"}),
     "paused": (409, {"detail": "Analyst is paused, so nobody can send messages, start work or change its files until bob resumes it.", "reason": "synth-paused"}),
     "paused-a": (409, {"detail": "Analyst is paused, so nobody can send messages, start work or change its files until alice resumes it.", "reason": "synth-paused"}),
     "not-granted": (403, {"detail": "Space operation is not granted"}),
@@ -199,10 +194,9 @@ def _application(agents, authority, threads, monkeypatch):
 
 async def _tables(sf):
     from deerflow.persistence.agent_instances.human_input import HumanInputEventRow, HumanInputReadRow, HumanInputRequestRow, HumanInputResponseRow
-    from deerflow.persistence.agent_instances.proposals import AgentProposalRow
     from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow, AgentWorkRow
 
-    models = (AgentWorkRow, AgentWorkAttemptRow, AgentWorkEventRow, HumanInputRequestRow, HumanInputResponseRow, HumanInputEventRow, HumanInputReadRow, AgentProposalRow)
+    models = (AgentWorkRow, AgentWorkAttemptRow, AgentWorkEventRow, HumanInputRequestRow, HumanInputResponseRow, HumanInputEventRow, HumanInputReadRow)
     async with sf.kw["bind"].begin() as connection:
         await connection.run_sync(lambda sync: Base.metadata.create_all(sync, tables=[model.__table__ for model in models]))
 
@@ -211,7 +205,6 @@ async def _tables(sf):
 async def surface(instances, tmp_path, monkeypatch):
     """One agent, one deleted agent and one conversation; only the caller's rows vary."""
     from app.gateway.routers import agent_instances as routes
-    from deerflow.agent_instances import proposal_tools
 
     # A conversation's file receipt is named with the deployment's signing key.
     monkeypatch.setattr("app.gateway.auth.config._auth_config", AuthConfig(jwt_secret="s" * 48))
@@ -222,7 +215,6 @@ async def surface(instances, tmp_path, monkeypatch):
     SpaceAttachments(agents.files, ContainedProvider())
     monkeypatch.setattr(agents.files, "quota", AsyncMock(return_value={"available_bytes": 128 << 20, "available_inodes": 100}))
     monkeypatch.setattr(routes, "_get_host_memory_manager", lambda: backend(tmp_path))
-    monkeypatch.setattr(proposal_tools, "installed_forms", lambda _extensions: True)
     monkeypatch.setattr("deerflow.config.app_config.agent_connections_enabled", lambda: False)
     snapshot = DefinitionSnapshot.capture(owner_id="alice", config={"name": "analyst", "work_policy": {"enabled": True}}, soul="Help.")
     agent = await create(agents, custody="company", snapshot=snapshot)
@@ -429,13 +421,7 @@ def test_every_route_that_names_an_agent_is_recorded(surface):
     recorded = {
         (
             method,
-            path.partition("?")[0]
-            .replace(WORK, "{work_id}")
-            .replace(PROPOSAL, "{proposal_id}")
-            .replace(OPERATION, "{operation_id}")
-            .replace("/notices", "/{connection_id}")
-            .replace("/facts/missing", "/facts/{fact_id}")
-            .replace("/sharing/carol", "/sharing/{user_id}"),
+            path.partition("?")[0].replace(WORK, "{work_id}").replace(OPERATION, "{operation_id}").replace("/notices", "/{connection_id}").replace("/facts/missing", "/facts/{fact_id}").replace("/sharing/carol", "/sharing/{user_id}"),
         )
         for method, path, _ in ROUTES.values()
     }

@@ -75,7 +75,6 @@ class SynthAllowance(SeatCount):
 
 
 class AgentInstancesFeature(BaseModel):
-    configuration_proposals: bool = False
     connections: bool = False
     enabled: bool = False
     # The caller may read the company's synths and give one an owner.
@@ -404,7 +403,6 @@ def _unassigned(files, seats, unverified):
 
 async def _storage_features(request, config):
     from app.gateway import storage_spaces as ss
-    from deerflow.agent_instances.proposal_tools import installed_forms
 
     app = request.app
     try:
@@ -432,7 +430,6 @@ async def _storage_features(request, config):
         instances = AgentInstancesFeature(
             enabled=config.agents_api.enabled,
             administrator=config.agents_api.enabled and await _administrator(app, owner),
-            configuration_proposals=config.agents_api.enabled and bool(installed_forms(getattr(app.state, "extensions", None))),
             connections=config.agents_api.enabled and getattr(getattr(config, "agent_connections", None), "enabled", False) is True,
             execution=execution.execution,
             reason=execution.reason,

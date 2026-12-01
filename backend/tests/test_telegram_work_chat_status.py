@@ -159,8 +159,8 @@ async def test_chat_origin_change_after_provider_wait_prevents_sdk_send(work_del
 async def test_one_unavailable_status_seed_does_not_block_another_activation(work_delivery, monkeypatch):
     from app.telegram_bots.acts import ActsWorker
     from app.telegram_bots.work_event_intents import WorkEventIntents
+    from app.telegram_bots.work_start_contract import StartWork as ActivateWork
     from deerflow.agent_instances.work_contract import DelegateWork
-    from deerflow.agent_instances.work_execution_contract import ActivateWork
 
     e = work_delivery
     e.acts = Acts(e.db.sessions, settings=e.db.settings, callbacks=e.channel._services.callbacks, outbox=e.sender.outbox, work=e.human.work, authority=e.live.authority, links=e.db.links)

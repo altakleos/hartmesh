@@ -318,3 +318,16 @@ class SynthNoneFree(Refusal):
             allowed=allowed,
             in_use=in_use,
         )
+
+
+class WorkRefused(Refusal, AgentDenied):
+    """An assignment cannot be started, or continued, as things stand now."""
+
+
+class AssignmentConversation(Refusal):
+    """Nobody types into an assignment's conversation, and nobody is added to it."""
+
+    reason = "assignment-conversation"
+
+    def __init__(self, work_id: str):
+        super().__init__("This conversation belongs to an assignment. Use the assignment's actions on the Assignments tab instead.", work_id=work_id)

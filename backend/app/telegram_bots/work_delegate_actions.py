@@ -9,7 +9,7 @@ from sqlalchemy.orm import aliased
 
 from app.telegram_bots.authority import AccessOff, AuthorityUnavailable, CeilingRefused, require
 from deerflow.agent_instances import agent_access
-from deerflow.agent_instances.contract import AgentConflict, AgentDenied, Refusal
+from deerflow.agent_instances.contract import AgentConflict, AgentDenied, NotOwner, Ownerless, Refusal
 from deerflow.agent_instances.work_contract import DelegateWork
 from deerflow.persistence.agent_instances.work import AgentWorkEventRow
 from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramBotLinkRow, TelegramCallbackRow, TelegramOutboxRow
@@ -487,8 +487,8 @@ class DelegateActionMethods:
                 await owner(act.owner_user_id, writer)
             admission = await prepare_delegate_admission(self, link, act, attempt_current=attempt_current)
             result = await self.work.delegate(actor=PrincipalRef("human", act.owner_user_id), instance_id=act.instance_id, request=request_for("delegate", act.body, identity=act.id), admission=admission)
-        except AgentDenied as exc:
-            if exc.reason == "manage-required" and delegate_source(act)["parent_id"] is None and "due_at" in act.body:
+        except (AgentDenied, NotOwner, Ownerless) as exc:
+            if exc.reason in {"manage-required", "not-owner", "ownerless"} and delegate_source(act)["parent_id"] is None and "due_at" in act.body:
                 try:
                     receipt = await self.receipt_for(act)
                     if receipt is not None:

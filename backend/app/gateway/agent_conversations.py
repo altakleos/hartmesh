@@ -8,7 +8,7 @@ from fastapi import HTTPException
 
 from app.gateway.refusals import SynthUnavailable
 from app.gateway.request_path import get_request_route_path
-from deerflow.agent_instances.contract import AgentDenied
+from deerflow.agent_instances.contract import AgentDenied, AssignmentConversation
 from deerflow.agent_instances.conversations import AgentConversations
 from deerflow.agent_instances.hidden_context import is_hidden_context, without_hidden_context
 
@@ -58,12 +58,30 @@ async def admit_request(request):
         raise HTTPException(501, "Use the agent's Home Space for instance resources")
     if (suffix[:1] == ["artifacts"] and request.method not in {"GET", "HEAD"}) or suffix[-2:] == ["artifacts", "archive"]:
         raise HTTPException(501, "Use the agent's Home Space for editing and downloads")
+    cancels = suffix[:1] == ["runs"] and suffix[2:] in (["cancel"], ["stream"])
+    if request.method not in {"GET", "HEAD", "OPTIONS"} and suffix != ["history"] and not cancels:
+        await refuse_typing(request, thread_id)
+
+
+async def refuse_typing(request, thread_id):
+    """Nobody types into an assignment's conversation: an attempt starts through the assignment's actions."""
+    authority = _authority(request)
+    bound = await authority.described(thread_id) if isinstance(authority, AgentConversations) else None
+    if bound is not None and bound.kind == "assignment":
+        raise AssignmentConversation(bound.work_id)
 
 
 async def require_run_cancellation(request, record):
     if not await require_conversation(request, record.thread_id):
         return
-    return (await _actor(request)).subject_id
+    actor = await _actor(request)
+    authority = _authority(request)
+    bound = await authority.described(record.thread_id)
+    if bound.kind == "assignment" and record.user_id != actor.subject_id:
+        # An attempt is stopped by the person who started it, or by the owner.
+        view = await authority.instances.get(actor=actor, instance_id=bound.instance_id)
+        await authority.instances.require_owner(view, view.access)
+    return actor.subject_id
 
 
 def _frame_without_context(frame: str) -> str | None:

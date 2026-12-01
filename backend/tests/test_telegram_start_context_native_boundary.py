@@ -14,9 +14,9 @@ from test_telegram_work_start import start_args
 from test_telegram_work_start import startable as startable
 
 from app.telegram_bots.authority import internal_request
+from app.telegram_bots.work_start_contract import StartWork as ActivateWork
 from app.telegram_bots.work_start_conversations import context_child_id
 from deerflow.agent_instances.work_contract import DelegateWork
-from deerflow.agent_instances.work_execution_contract import ActivateWork
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow
 from deerflow.persistence.base import Base
 from deerflow.persistence.telegram_bots.model import TelegramActRow

@@ -185,7 +185,7 @@ def test_actual_instance_assembly_offers_page_tool_only_for_normal_chat(monkeypa
 @pytest.mark.parametrize("sharing", ["private", "shared"])
 @pytest.mark.parametrize("enabled", [None, False, True])
 @pytest.mark.parametrize("mode", ["chat", "work", "subagent"])
-def test_actual_assembly_offers_proposals_only_for_adopted_work_chat(monkeypatch, sharing, enabled, mode):
+def test_every_conversation_is_offered_assignments_whatever_the_brief_says_and_no_attempt_or_helper_is(monkeypatch, sharing, enabled, mode):
     from dataclasses import replace
     from types import SimpleNamespace
 
@@ -199,6 +199,6 @@ def test_actual_assembly_offers_proposals_only_for_adopted_work_chat(monkeypatch
     if mode == "work":
         ctx["interaction_mode"] = "autonomous"
     assembly = agent.assemble_lead_agent({"context": ctx, "configurable": {"thread_id": "chat"}}, app_config=config)
-    expected = int(mode == "chat" and enabled is True)
+    expected = int(mode == "chat")
     assert [tool.name for tool in assembly.graph["tools"]].count("propose_assignment") == expected
     assert [type(item).__name__ for item in assembly.graph["middleware"]].count("AssignmentProposalMiddleware") == expected

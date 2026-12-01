@@ -211,7 +211,6 @@ async def test_decision_note_prompt_keeps_the_exact_unsubmitted_choice(work_deli
             question="Which option?",
             reason="Choose a direction",
             expected_response="A decision",
-            recipient_id=e.link.owner_user_id,
             choices=["Choose <A>"],
         ),
     )

@@ -23,13 +23,13 @@ from app.telegram_bots.work_continuations import ContinuationActionMethods
 from app.telegram_bots.work_delegate_actions import DelegateActionMethods
 from app.telegram_bots.work_management_actions import ManagementActionMethods
 from app.telegram_bots.work_start_actions import ActivationActionMethods
+from app.telegram_bots.work_start_contract import activation
 from app.telegram_bots.work_stop_actions import StopActionMethods
 from deerflow.agent_instances import agent_access
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied, Refusal
 from deerflow.agent_instances.human_input import HumanInput
 from deerflow.agent_instances.human_input_contract import RequestCommand, Respond
 from deerflow.agent_instances.work_contract import DelegateWork, WorkCommand
-from deerflow.agent_instances.work_execution_contract import ActivateWork
 from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow
 from deerflow.persistence.telegram_bots.model import TelegramActRow
 from deerflow.spaces.contract import PrincipalRef
@@ -57,7 +57,10 @@ def same_body(left, right):
 def request_for(kind, body, *, identity=None):
     if kind not in WORK_ACT_KINDS:
         raise ValueError("unsupported-work-act")
-    request = (Respond if kind == "respond" else RequestCommand if kind == "route" else ActivateWork if kind in {"activate", "activate_context"} else DelegateWork if kind == "delegate" else WorkCommand).model_validate(thaw(body))
+    if kind in {"activate", "activate_context"}:
+        request = activation(thaw(body))
+    else:
+        request = (Respond if kind == "respond" else RequestCommand if kind == "route" else DelegateWork if kind == "delegate" else WorkCommand).model_validate(thaw(body))
     if identity is not None and request.operation_id != identity or kind not in {"respond", "activate", "activate_context", "delegate"} and request.action != kind:
         raise ValueError("act-source-conflict")
     return request

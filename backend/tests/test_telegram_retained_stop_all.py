@@ -18,12 +18,12 @@ from test_telegram_retained_management_refusals import tap
 from test_telegram_supervisor import _supervisor_logging as _supervisor_logging
 
 from app.telegram_bots.producer import ProductSourceRetired
+from app.telegram_bots.work_start_contract import StartWork as ActivateWork
 from deerflow.agent_instances.contract import AgentDenied
 from deerflow.agent_instances.human_input import HumanInput
 from deerflow.agent_instances.work import AgentWork
 from deerflow.agent_instances.work_contract import DelegateWork
 from deerflow.agent_instances.work_execution import WorkExecution
-from deerflow.agent_instances.work_execution_contract import ActivateWork
 from deerflow.config.app_config import peek_loaded_app_config
 from deerflow.config.authorization_config import AuthorizationConfig
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow

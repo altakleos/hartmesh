@@ -1068,12 +1068,6 @@ The profile runs the business profile (`ui.profile: business` in
 `config.yaml`) and explicitly enables the installed `hartmesh-legacy-report`
 compatibility plugin through `plugins:`. Historical cards, projection and filing
 use that package; disabling its entry and restarting leaves ordinary file access.
-The provider template also enables the installed `hartmesh-work-proposals`
-package. With AI employee storage enabled, a signed-in person can ask an
-employee to propose turning tracked assignments on or off. Its manager reviews
-the proposal in the employee’s Settings. Set the `work-proposals` entry’s
-`enabled` field to `false` and restart the Gateway to disable the form and review
-surface. Existing proposals and past decisions stay in the database.
 The template supplies `ui.starters` for client compatibility. Tenant
 `starters.json` takes precedence, including an intentionally empty list.
 

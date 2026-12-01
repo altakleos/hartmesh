@@ -25,23 +25,8 @@ class _Complete(Exception):
 
 
 class InstanceLifecycle:
-    def __init__(self, agents, *, proposal_admission=None):
+    def __init__(self, agents):
         self.agents = agents
-        self.proposal_admission = proposal_admission
-
-    async def _proposal_access(self, session, intent, view, actor, *, expected=None, refresh=False):
-        linked = intent.request.get("proposal_id")
-        if expected is not None and linked != expected.id:
-            raise AgentConflict("Lifecycle operation belongs to a different decision")
-        if linked is not None:
-            from deerflow.agent_instances.proposals import verify_association
-
-            if refresh:
-                _, view = await self._parent(session, actor, view.id)
-            await verify_association(session, intent, view)
-            if self.proposal_admission is not None:
-                await self.proposal_admission(session)
-        return view
 
     async def _parent(self, session, actor, instance_id):
         """The synth's row, locked, for its current owner."""
@@ -50,7 +35,7 @@ class InstanceLifecycle:
     @staticmethod
     def _match(intent, generation, request):
         """The recorded operation. Whoever began it, the current owner resumes it."""
-        if intent.generation != generation or {k: v for k, v in intent.request.items() if k != "proposal_id"} != request:
+        if intent.generation != generation or intent.request != request:
             raise AgentConflict("Lifecycle identity belongs to another request")
         if intent.phase not in {"pending", "complete", "abandoned"} or type(intent.attachment_ids) is not list or len(intent.attachment_ids) > 32:
             raise AgentConflict("Invalid lifecycle containment scope")
@@ -92,8 +77,6 @@ class InstanceLifecycle:
             abandoned = terminal is not None and terminal.phase == "abandoned" and terminal.home_id == view.home_id
             if view.status == "deleted" and not abandoned:
                 raise AgentDenied("Removed agents are unavailable")
-            if terminal is not None:
-                view = await self._proposal_access(session, terminal, view, actor, refresh=True)
         host = agent_access.area(view, actor)
         if abandoned:
             return {"instance": view, "complete": True, "abandoned": True, "operation_id": operation_id}
@@ -109,7 +92,6 @@ class InstanceLifecycle:
                 intent = await session.get(AgentLifecycleRow, (instance_id, operation_id))
                 if intent is None or intent.home_id != current.home_id or current.home_id != view.home_id:
                     raise AgentConflict("Pending lifecycle intent is unavailable")
-                await self._proposal_access(session, intent, current, actor)
                 if intent.phase == "abandoned":
                     return {"instance": current, "complete": True, "abandoned": True, "operation_id": operation_id}
                 if intent.phase != "pending" or row.generation != expected_generation or row.generation != intent.generation + 1 or row.status != "suspended":
@@ -165,7 +147,7 @@ class InstanceLifecycle:
         current = await session.scalar(select(SpaceAttachmentRow.id).join(SpaceMountRow, SpaceMountRow.attachment_id == SpaceAttachmentRow.id).where(SpaceMountRow.space_id == intent.home_id, SpaceAttachmentRow.phase != "fenced").limit(1))
         return current is None
 
-    async def change(self, *, actor, instance_id, expected_generation, operation_id, action, definition=None, only_if_idle=False, runs_in_flight=None, host_admission=None, proposal=None):
+    async def change(self, *, actor, instance_id, expected_generation, operation_id, action, definition=None, only_if_idle=False, runs_in_flight=None, host_admission=None):
         validate_generation(expected_generation)
         self.agents.files._operation_id(operation_id)
         if host_admission is not None and not callable(host_admission):
@@ -174,8 +156,6 @@ class InstanceLifecycle:
             raise ValueError("Unknown agent lifecycle action")
         if (action == "adopt") != (definition is not None):
             raise ValueError("Lifecycle action fields do not match")
-        if proposal is not None and (action != "adopt" or not only_if_idle):
-            raise ValueError("Proposal adoption requires an idle-only reviewed definition")
         request = {"action": action}
         if definition is not None:
             if not isinstance(definition, DefinitionSnapshot):
@@ -188,7 +168,6 @@ class InstanceLifecycle:
             async with self.agents._sf() as session:
                 existing = await session.get(AgentLifecycleRow, (instance_id, operation_id))
                 if existing is not None:
-                    view = await self._proposal_access(session, existing, view, actor, expected=proposal, refresh=True)
                     self._match(existing, expected_generation, request)
                     if existing.phase != "pending":
                         return {"instance": view, "complete": True, "abandoned": existing.phase == "abandoned", "operation_id": operation_id}
@@ -223,7 +202,6 @@ class InstanceLifecycle:
                 intent = await session.get(AgentLifecycleRow, (instance_id, operation_id))
                 candidates = [key for key, _container in identities]
                 if intent is not None:
-                    await self._proposal_access(session, intent, current, actor, expected=proposal)
                     self._match(intent, expected_generation, request)
                     if intent.phase != "pending":
                         raise _Complete(intent.phase == "abandoned")
@@ -237,10 +215,6 @@ class InstanceLifecycle:
                     raise AgentConflict("Restore requires an inactive agent without conflicting native views")
                 if len(candidates) > 32:
                     raise AgentConflict("Containment scope exceeds the qualified bound")
-                if proposal is not None:
-                    if self.proposal_admission is not None:
-                        await self.proposal_admission(session)
-                    await proposal.bind(session, self.agents, actor, current, operation_id, definition)
                 if definition is not None:
                     stored = await session.get(AgentDefinitionRevisionRow, definition.revision)
                     if stored is None:
@@ -256,7 +230,7 @@ class InstanceLifecycle:
                     generation=expected_generation,
                     home_generation=home_generation,
                     home_id=current.home_id,
-                    request=request if proposal is None else {**request, "proposal_id": proposal.id},
+                    request=request,
                     attachment_ids=candidates,
                     phase="pending",
                     prior_status=current.status,
@@ -293,7 +267,6 @@ class InstanceLifecycle:
                     intent = await session.get(AgentLifecycleRow, (instance_id, operation_id))
                     if intent is None:
                         raise AgentConflict("Lifecycle intent is unavailable")
-                    await self._proposal_access(session, intent, current, actor, expected=proposal)
                     self._match(intent, expected_generation, request)
                     if intent.phase != "pending":
                         return {"instance": current, "complete": True, "abandoned": intent.phase == "abandoned", "operation_id": operation_id}

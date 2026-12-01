@@ -9,10 +9,10 @@ from datetime import timedelta
 from sqlalchemy import select
 
 from app.telegram_bots.authority import AccessOff, AuthorityUnavailable, CeilingRefused, internal_request, require
+from app.telegram_bots.work_start_contract import StartWork
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied, Refusal
 from deerflow.agent_instances.work import UNRESOLVED
 from deerflow.agent_instances.work_execution import WorkExecution
-from deerflow.agent_instances.work_execution_contract import ActivateWork
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow
 from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramBotLinkRow
 from deerflow.spaces.contract import PrincipalRef
@@ -95,7 +95,7 @@ class ActivationActionMethods:
                     metadata={"channel_source": {"type": "im_channel", "provider": "telegram", "connection_id": link.connection_id}, "work_id": work_id},
                 )
                 thread_id = conversation["thread_id"]
-            body = ActivateWork(operation_id=operation_id, expected_revision=record["revision"], expected_assignment_revision=assignment_revision, thread_id=thread_id)
+            body = StartWork(operation_id=operation_id, expected_revision=record["revision"], expected_assignment_revision=assignment_revision, thread_id=thread_id)
             act = await self._save_work_act(link, kind="activate", request_id=None, work_id=work_id, request=body, admission=admission)
         return act
 

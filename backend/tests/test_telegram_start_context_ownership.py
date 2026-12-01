@@ -126,7 +126,8 @@ async def test_staged_context_cannot_reconstruct_a_missing_journal_or_renew_time
 @pytest.mark.asyncio
 async def test_parent_recovers_the_saved_child_receipt_after_progress_settlement_and_a_successor(startable, monkeypatch):
     from app.telegram_bots import work_start_conversations
-    from deerflow.agent_instances.work_execution_contract import ActivateWork, ReportWork
+    from app.telegram_bots.work_start_contract import StartWork as ActivateWork
+    from deerflow.agent_instances.work_execution_contract import ReportWork
     from deerflow.runtime.runs.schemas import RunStatus
 
     e = startable
@@ -194,9 +195,9 @@ async def test_conversation_refusal_cannot_replace_the_original_real_runless_pro
 async def test_actual_foreign_work_child_operation_holds_the_planned_family(startable, monkeypatch):
     from app.gateway.work_execution import activate_work
     from app.telegram_bots.authority import internal_request
+    from app.telegram_bots.work_start_contract import StartWork as ActivateWork
     from app.telegram_bots.work_start_retention import context_owners
     from deerflow.agent_instances.work_contract import DelegateWork
-    from deerflow.agent_instances.work_execution_contract import ActivateWork
 
     e = startable
     root = await e.acts.stage_activation(e.link, **start_args(e))

@@ -105,7 +105,6 @@ def test_features_reports_agents_api_enabled(monkeypatch) -> None:
         "storage_spaces": {"enabled": False, "backend": None, "native_attachments": False, "editor_concurrency": None, "user_spaces": False, "state": "off", "reason": None, "own": "ready"},
         "accounts": {"seats": {"allowed": 0, "in_use": 0}},
         "agent_instances": {
-            "configuration_proposals": False,
             "connections": False,
             "enabled": False,
             "administrator": False,
@@ -182,7 +181,6 @@ async def test_features_report_one_synth_count_with_only_the_callers_own_synths_
     assert response["shared_conversations"]["operations"] == ["read", "publish", "continue", "agent_publish"]
     assert response["accounts"]["seats"] == {"allowed": 1, "in_use": 2}
     assert response["agent_instances"] == {
-        "configuration_proposals": False,
         "connections": False,
         "enabled": True,
         "administrator": True,
@@ -358,7 +356,6 @@ def test_features_reports_agents_api_disabled(monkeypatch) -> None:
         "storage_spaces": {"enabled": False, "backend": None, "native_attachments": False, "editor_concurrency": None, "user_spaces": False, "state": "off", "reason": None, "own": "ready"},
         "accounts": {"seats": {"allowed": 0, "in_use": 0}},
         "agent_instances": {
-            "configuration_proposals": False,
             "connections": False,
             "enabled": False,
             "administrator": False,

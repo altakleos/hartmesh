@@ -33,7 +33,7 @@ from app.gateway.auth_disabled import AUTH_DISABLED_USER_ID, AUTH_SOURCE_INTERNA
 from app.gateway.authz import require_cancel_permission_if, resolve_route_permissions
 from app.gateway.channel_execution import CHANNEL_TURN_ID_KEY, ChannelExecutionProofError, ChannelExecutionReceipt, ChannelExecutionRequest, receipt_from_run_kwargs
 from app.gateway.channel_execution_reads import channel_lookup_unavailable, live_channel_human
-from app.gateway.company_connection_runs import PACKAGE_MESSAGE_KEY, PACKAGE_TURN_KEY, admitted_connection_origin, admitted_web_chat_request, interactive_proposal_turn, package_name_for_turn, proposal_account_admission, stamp_package_turn
+from app.gateway.company_connection_runs import PACKAGE_MESSAGE_KEY, PACKAGE_TURN_KEY, admitted_connection_origin, admitted_web_chat_request, package_name_for_turn, stamp_package_turn
 from app.gateway.deps import get_checkpointer, get_local_provider, get_run_context, get_run_manager, get_stream_bridge
 from app.gateway.history_seed import reserve_history_seed, write_history_seed
 from app.gateway.internal_auth import (
@@ -2717,6 +2717,11 @@ async def _start_run(
         if not isinstance(work_attempt, WorkAttempt) or instance_execution is None:
             raise HTTPException(409, "Work activation requires a host-owned instance attempt")
         instance_execution = replace(instance_execution, work=work_attempt)
+    elif instance_execution is not None:
+        # The routes that name a thread in their body reach no gate of a thread path.
+        from app.gateway.agent_conversations import refuse_typing
+
+        await refuse_typing(request, thread_id)
     if instance_execution is not None:
         if (getattr(body, "metadata", None) or {}).get("scheduled_task_id"):
             raise HTTPException(501, "Persistent instance scheduling is outside the current execution contract")
@@ -2739,12 +2744,7 @@ async def _start_run(
                 batch_mode = "results"
             elif work_attempt is None and scheduled_task_runtime is None and publication is None and origin is None and connection_origin is not None and connection_origin.kind == "message":
                 batch_mode = "submit"
-        proposal_submission = (
-            work_attempt is None and scheduled_task_runtime is None and publication is None and origin is None and connection_origin is not None and connection_origin.kind == "message" and interactive_proposal_turn(request, body)
-        )
-        instance_execution = replace(
-            instance_execution, connection_origin=connection_origin, batch_mode=batch_mode, proposal_submission=proposal_submission, proposal_account=proposal_account_admission(user) if proposal_submission else None
-        )
+        instance_execution = replace(instance_execution, connection_origin=connection_origin, batch_mode=batch_mode)
         run_ctx = replace(run_ctx, agent_execution=instance_execution, mcp_task_repo=None, on_run_completed=None)
         # The thread is a synth's, admitted just above: what streams back of it leaves its hidden messages out.
         request.state.agent_conversation_thread_id = thread_id
