@@ -199,11 +199,18 @@ def test_every_setup_uv_step_pins_the_version_the_other_workflows_pin():
 def test_data_directory_model_file_and_env_are_those_of_the_standing_bundle_job():
     ours = script("Write the data directory, the model file and the .env contract")
     theirs = script("9 Write the data directory, the model file and the .env contract", STANDING, "bundle-instances")
-    assert heredoc(ours, "ENV") == heredoc(theirs, "ENV")
     assert heredoc(ours, "YAML") == heredoc(theirs, "YAML")
     assert "install -d -o 1000 -g 1000 -m 0750 /srv/hartmesh/postgres /srv/hartmesh/redis /srv/hartmesh/home /srv/hartmesh/uploads /srv/hartmesh/artifacts" in ours
     settings = dict(line.split("=", 1) for line in heredoc(ours, "ENV").splitlines())
-    assert int(settings["HARTMESH_USERS"]) * (1 + int(settings["HARTMESH_AI_ASSISTANTS_PER_USER"])) + int(settings["HARTMESH_AI_EMPLOYEES"]) + 1 == SPACE_COUNT
+    standing = dict(line.split("=", 1) for line in heredoc(theirs, "ENV").splitlines())
+    # The rehearsal's one .env also feeds the older release, which reads the four older agent keys; the candidate ignores them.
+    older = {key: settings[key] for key in settings if key.startswith("HARTMESH_AI_")}
+    assert set(older) == {"HARTMESH_AI_ASSISTANTS_PER_USER", "HARTMESH_AI_ASSISTANT_STORAGE_GIB", "HARTMESH_AI_EMPLOYEES", "HARTMESH_AI_EMPLOYEE_STORAGE_GIB"}
+    assert settings == {**standing, **older}
+    # Both releases prepare the same pool from it, so the upgrade relabels slots and prepares none.
+    users = int(settings["HARTMESH_USERS"])
+    assert users * (1 + int(older["HARTMESH_AI_ASSISTANTS_PER_USER"])) + int(older["HARTMESH_AI_EMPLOYEES"]) + 1 == SPACE_COUNT
+    assert users + int(settings["HARTMESH_SYNTHS"]) + 1 == SPACE_COUNT
 
 
 def test_older_release_is_installed_unmodified_from_its_tag_and_its_images_are_verified():
