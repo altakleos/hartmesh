@@ -13,19 +13,19 @@ from langchain_core.messages import BaseMessage
 
 from deerflow.agents.middlewares.dynamic_context_middleware import _DYNAMIC_CONTEXT_REMINDER_KEY as REMINDER_KEY
 
-MEMORY_ID_SUFFIX = "__memory"
-
 
 def is_hidden_context(item: Any) -> bool:
-    """Whether a message (serialized or not), or a journal row holding one, is the memory or a reminder."""
+    """Whether a message (serialized or not), or a journal row holding one, is the memory or a reminder.
+
+    Only the host's own flag says so: the memory and every reminder carry it, a message a person sends
+    cannot (the Gateway strips it from input), and the id is the sender's to choose, so it proves nothing.
+    """
     if isinstance(item, dict):
-        message_id, extra, held = item.get("id"), item.get("additional_kwargs"), item.get("content")
+        extra, held = item.get("additional_kwargs"), item.get("content")
     elif isinstance(item, BaseMessage):
-        message_id, extra, held = item.id, item.additional_kwargs, None
+        extra, held = item.additional_kwargs, None
     else:
         return False
-    if isinstance(message_id, str) and message_id.endswith(MEMORY_ID_SUFFIX):
-        return True
     if isinstance(extra, dict) and extra.get(REMINDER_KEY):
         return True
     return is_hidden_context(held)
