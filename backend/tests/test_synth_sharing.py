@@ -30,6 +30,7 @@ from deerflow.persistence.run.sql import RunRepository
 from deerflow.persistence.spaces.model import SpaceEventRow, SpaceGrantRow
 from deerflow.persistence.subagent_batches.model import SubagentBatchRow
 from deerflow.runtime.runs.manager import RunManager
+from deerflow.runtime.runs.schemas import RunStatus
 from deerflow.spaces.attachments import ResourceMount
 from deerflow.spaces.contract import PrincipalRef
 
@@ -399,6 +400,28 @@ async def test_a_removed_persons_runs_of_another_process_and_their_large_jobs_ar
         job = await session.get(SubagentBatchRow, "batch")
     assert asked == {"run", "attempt"}
     assert (job.status, job.continuation_status) == ("cancelled", "cancelled")
+
+
+@pytest.mark.asyncio
+async def test_a_reply_this_process_runs_stops_at_once_over_the_stored_runs(repo):  # noqa: F811
+    runs = RunRepository(repo._sf)
+    manager = RunManager(store=runs)
+    records = {}
+    for person in ("owner", "colleague"):
+        records[person] = await manager.create(f"thread-{person}", user_id=person, metadata={"agent_instance_id": "agent-1"})
+        await manager.set_status(records[person].run_id, RunStatus.running)
+        records[person].task = asyncio.create_task(asyncio.sleep(60))
+    state = SimpleNamespace(run_manager=manager, run_store=runs, subagent_batch_repo=None, agent_conversations=None)
+    try:
+        await stop_work_of(SimpleNamespace(state=state), "agent-1", ["owner"])
+        await asyncio.sleep(0)
+        assert {person: record.task.cancelled() for person, record in records.items()} == {"owner": True, "colleague": False}
+        async with repo._sf() as session:
+            assert {row.user_id: row.cancel_action for row in await session.scalars(select(RunRow).where(RunRow.run_id.in_([record.run_id for record in records.values()])))} == {"owner": "interrupt", "colleague": None}
+    finally:
+        for record in records.values():
+            record.task.cancel()
+        await asyncio.gather(*(record.task for record in records.values()), return_exceptions=True)
 
 
 @pytest.mark.asyncio
