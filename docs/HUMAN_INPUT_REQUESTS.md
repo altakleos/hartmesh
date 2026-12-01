@@ -3,8 +3,8 @@
 An agent is a person’s own AI assistant or a company’s AI employee.
 
 **Attention** gives human collaborators a durable inbox for questions attached
-to an agent's Work. A manager opens Work and selects **Request human input**.
-The question, reason and expected response are shared with current Work inspectors.
+to an agent's Work. The owner opens Work and selects **Request human input**.
+The question, reason and expected response are shared with everyone with access.
 HartMesh handles attribution, current access, routing and history. Domain rules
 and specialist validation remain in skills and optional trusted plugins.
 
