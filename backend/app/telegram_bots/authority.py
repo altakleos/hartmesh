@@ -178,8 +178,6 @@ class TelegramAuthority:
         What a person without access reads here is as generic as what the bot tells them: the synth's
         current name never reaches a notice, a profile or a list through this.
         """
-        from dataclasses import replace
-
         identity, held = await await_drained(self._instance_read(link))
         return identity if held is not None else replace(identity, name=WITHHELD_NAME)
 
@@ -508,8 +506,19 @@ class TelegramAuthority:
                     return DeliveryEligibility.wait()
                 await require(link.owner_user_id, "threads:read", "runs:read")
                 target = await self._supported_target(current)
-                if target == "instance_paused" and proof.kind in {"file_outputs", "human_input_files"} and any(value.get("kind") in {"document", "photo", "album"} for value in selected):
-                    return await allowed(read_paused=True)
+                if target == "instance_paused" and proof.kind in {"file_outputs", "human_input_files"}:
+                    media_kinds = {"document", "photo", "album"}
+                    version = item.payload.get("presentation_version", 0)
+                    cleanup = item.payload.get("caption_cleanup", {})
+                    cleanup_id = cleanup.get("part_id") if cleanup.get("state") == "pending" else None
+                    media = (value for value in item.parts if value["kind"] in media_kinds and value["presentation_version"] == version)
+                    pending_media = any(value["state"] in {"pending", "sending"} or value["part_id"] == cleanup_id for value in media)
+                    if (part is None and pending_media) or (part is not None and part["kind"] in media_kinds):
+                        return await allowed(read_paused=True)
+                    if part is not None and pending_media and proof.kind == "file_outputs" and part["kind"] in {"text", "edit"}:
+                        # The retained files can be delivered on their own. The preceding answer still lives in the conversation.
+                        verdict = await allowed(read_paused=True)
+                        return DeliveryEligibility.retire_part() if verdict.decision == "allow" else verdict
                 if target != "ok":
                     return DeliveryEligibility.wait()
                 return await allowed()

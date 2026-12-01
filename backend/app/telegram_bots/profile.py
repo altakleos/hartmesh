@@ -77,6 +77,8 @@ class ProfileSync:
         return True
 
     async def _push(self, link, parts) -> None:
+        from app.telegram_bots.adapter import LiveRequestFence
+
         services = self.services
         channel = services.channel(link.id)
         if link.agent_kind not in _MENUS or channel is None:
@@ -106,17 +108,18 @@ class ProfileSync:
         lead = link.agent_kind == "lead_agent"
         name = render_plain("profile.name.chat", locale, product=product) if lead else display_name_of(values["name"])
         bot = channel.bot
+        fence = {"rate_limit_args": LiveRequestFence(check_target)} if link.agent_kind == "instance" else {}
         check()
         if "descriptions" in parts:
             await check_target()
-            await bot.set_my_short_description(short_description=render_plain(f"profile.short.{kind}", locale, **description_values))
+            await bot.set_my_short_description(short_description=render_plain(f"profile.short.{kind}", locale, **description_values), **fence)
             await check_target()
-            await bot.set_my_description(description=render_plain(f"profile.description.{kind}", locale, **description_values))
+            await bot.set_my_description(description=render_plain(f"profile.description.{kind}", locale, **description_values), **fence)
             check()
         if "commands" in parts:
             commands = [BotCommand(word, render_plain("menu.stop_work" if word == "stop" and link.agent_kind == "instance" else f"menu.{word}", locale, **description_values)) for word in _MENUS[link.agent_kind]]
             await check_target()
-            await bot.set_my_commands(commands, scope=BotCommandScopeAllPrivateChats())
+            await bot.set_my_commands(commands, scope=BotCommandScopeAllPrivateChats(), **fence)
             check()
             await bot.set_chat_menu_button(menu_button=MenuButtonCommands())
             check()
@@ -124,12 +127,12 @@ class ProfileSync:
             initials, color = ("", CHAT_COLOR) if lead else (initials_of(values["name"]), color_of(link.agent_ref))
             picture = await await_drained(asyncio.to_thread(render_avatar, initials, color, link.agent_kind))
             await check_target()
-            await bot.set_my_profile_photo(photo=InputProfilePhotoStatic(picture))
+            await bot.set_my_profile_photo(photo=InputProfilePhotoStatic(picture), **fence)
             check()
         if "name" in parts:
             # Last: Telegram rations this call, and its long wait must not strand the rest.
             await check_target()
-            await bot.set_my_name(name=name)
+            await bot.set_my_name(name=name, **fence)
             check()
         await check_target()
         target = {"name": values["name"]} if link.agent_kind == "instance" else None

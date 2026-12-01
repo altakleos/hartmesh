@@ -258,9 +258,11 @@ link event.
 Instance reconciliation requires the installed `AgentInstances` and matching
 database before interpreting lifecycle facts. Only an actual `deleted` row removes
 links, including colleagues' links after the owner's account has been released.
-Service absence/failure never implies deletion. Pause, retirement and withdrawn
-Use keep polling under `agent_unavailable`; input rechecks these facts before
-dispatch. Fixed status notices contain no retained model content. `access.agent_off`
+Service absence or failure never implies deletion. A paused synth keeps polling
+and can deliver files already presented to a current participant. When reply
+text precedes those files, the text stays in the conversation and Telegram
+delivers the files. Withdrawn access keeps polling under `agent_unavailable`.
+Input rechecks these facts before dispatch. Fixed status notices contain no retained model content. `access.agent_off`
 uses a durable one-hour claim; `agent.deleted` claims once before the last disposable
 send, then removal records the captured public target/username in `agent_removed`.
 The browser lists only its owner's unseen events; reads do not mark them seen.
@@ -274,6 +276,8 @@ the person cannot read; `ProfileSync` and `RejectedNotices` send nothing for suc
 link, a policy notice becomes the generic `access.agent_off` one, `protect_notice`
 refuses a policy notice without access, and `removed_for_owner` leaves the name out.
 The final send check orders access, deletion, then the account's ceiling, as the read does.
+Before a stopped-bot notice leaves another bot, the final SQL snapshot checks
+the recipient's current access to the stopped bot's synth.
 
 `notices.profile_target` records the full public name after a successful
 profile push. Reconciliation compares this, rather than Telegram's truncated name,
@@ -301,6 +305,7 @@ borrows each running client and owns no worker: the supervisor runs `push_owed` 
 start and hourly, `add` pushes a new bot, and a saved language marks the person's
 links owed in its settings writer, taking links in ID order right after settings.
 One keyed lock serializes pushes per link, and each waiter rereads what is owed.
+Synth profile fields recheck the live target after waiting in Telegram's rate limiter.
 `finish_profile` compares the saved language in the owner writer, so a language
 chosen during a push keeps the link owed. The name goes last because Telegram
 rations it. A client replaced mid-push is no failure; its successor still owes the

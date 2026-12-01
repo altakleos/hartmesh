@@ -184,7 +184,7 @@ class AgentConversations:
             or_(AgentConversationRow.kind == "assignment", here),
         )
 
-    async def clause(self, user_id, *, assignments=True):
+    async def clause(self, user_id, *, assignments=True, include_synths=True):
         """The read rule, for lists: it filters before pagination.
 
         ``assignments`` is False for a list of a person's conversations: an
@@ -192,7 +192,7 @@ class AgentConversations:
         """
         bound = self._bound(ThreadMetaRow.thread_id)
         legacy = and_(~bound, ThreadMetaRow.user_id == user_id)
-        if self.instances is None:
+        if self.instances is None or not include_synths:
             return legacy
         try:
             await self.instances._human(PrincipalRef("human", user_id))

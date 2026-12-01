@@ -162,18 +162,35 @@ async def test_claimed_sender_exports_as_human_and_acks_without_rereading(delive
 
 
 @pytest.mark.parametrize("delivery,groups", [((5, 200_000_000), [4, 1]), ((10, 200_000_000), [4, 4, 2]), ((2, 50_000_000), [1, 1])], indirect=["delivery"])
-async def test_unknown_albums_finish_with_one_atomic_reservation_per_group(delivery, groups):
+@pytest.mark.parametrize("paused", [False, True])
+async def test_unknown_albums_finish_with_one_atomic_reservation_per_group(delivery, groups, paused):
+    from deerflow.persistence.agent_instances.model import AgentInstanceRow
+
     e = delivery
-    e.sdk.enqueue("sendMessage", result=message(700))
+    if paused:
+        async with e.db.sessions.begin() as writer:
+            (await writer.get(AgentInstanceRow, e.link.agent_ref)).status = "suspended"
+    else:
+        e.sdk.enqueue("sendMessage", result=message(700))
     index = 701
     for count in groups:
         e.sdk.enqueue("sendPhoto" if count == 1 else "sendMediaGroup", result=message(index) if count == 1 else [message(index + i) for i in range(count)])
         index += count
     for _ in range(len(groups) + 2):
-        item = await send(e)
+        if paused:
+            e.sender.outbox.clock.__self__.advance(2)
+            assert await e.sender.tick() == 1
+            await e.sender.drain()
+            item = await e.sender.outbox.get(e.link, e.output_id)
+            e.output_state = item.state
+        else:
+            item = await send(e)
         if e.output_state == "sent":
             break
     assert e.output_state == "sent", (e.failures, item.parts)
+    text = [part for part in item.parts if part["kind"] == "text"]
+    assert text and {part["state"] for part in text} == {"retired" if paused else "sent"}
+    assert any(call.endpoint == "sendMessage" for call in e.sdk.calls) is not paused
     assert e.reservations == [(50_000_000,) * count for count in groups]
     assert len(e.export_calls) == len(e.contents)
     assert [member for upload in e.uploads for member in upload] == [(name, hashlib.sha256(data).hexdigest()) for name, data in e.contents.items()]

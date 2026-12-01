@@ -13,6 +13,7 @@ from app.telegram_bots.work_actions import same_body
 from app.telegram_bots.work_digest_navigation import _same_item
 from app.telegram_bots.work_result_navigation import NavigationOrigin
 from deerflow.agent_instances import agent_access
+from deerflow.agent_instances.conversations import READABLE
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.telegram_bots.model import TelegramBotLinkRow, TelegramInstancePolicyRow, TelegramOutboxRow, TelegramPersonSettingsRow
 from deerflow.utils.file_io import await_drained
@@ -83,10 +84,21 @@ class RejectedProjection:
     def extend(self, query):
         self.column = len(query.column_descriptions)
         rejected = aliased(TelegramBotLinkRow)
-        return query.add_columns(rejected).outerjoin(rejected, rejected.id == self.item.payload.get("rejected_link_id"))
+        query = query.add_columns(rejected).outerjoin(rejected, rejected.id == self.item.payload.get("rejected_link_id"))
+        if self.item.payload["rejected_basis"]["scope"]["agent_kind"] != "instance":
+            return query
+        synth, people = aliased(AgentInstanceRow), agent_access.people()
+        query = query.add_columns(synth, people.c.access).outerjoin(synth, synth.id == rejected.agent_ref)
+        return query.outerjoin(people, and_(people.c.instance_id == synth.id, people.c.user_id == rejected.owner_user_id))
 
     def check(self, rows):
-        require_source(self.link, self.item, rows[0][self.column])
+        row = rows[0]
+        rejected = row[self.column]
+        require_source(self.link, self.item, rejected)
+        if rejected.agent_kind == "instance":
+            synth, permission = row[self.column + 1 : self.column + 3]
+            if synth is None or synth.status not in READABLE or not agent_access.meets(permission):
+                raise DeliveryClaimRetired()
         self.origin.check(self.item.payload["rejected_basis"])
 
 

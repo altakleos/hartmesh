@@ -535,6 +535,10 @@ class DeliveryEligibility:
         return cls("wait")
 
     @classmethod
+    def retire_part(cls) -> DeliveryEligibility:
+        return cls("retire-part")
+
+    @classmethod
     def skip(cls, reason: str) -> DeliveryEligibility:
         if reason not in _SKIP_REASONS:
             raise ValueError("invalid-delivery-skip")
@@ -2374,7 +2378,12 @@ class OutboxSender:
                 if original is None or original.binding_generation != row.binding_generation or original.state in {"sent", "skipped"}:
                     return DeliveryEligibility.skip("superseded")
         decision = await self.eligibility(binding, row, deepcopy(part))
-        if not isinstance(decision, DeliveryEligibility) or decision.decision not in {"allow", "wait", "skip"} or decision.decision == "skip" and decision.reason not in _SKIP_REASONS:
+        if (
+            not isinstance(decision, DeliveryEligibility)
+            or decision.decision not in {"allow", "wait", "skip", "retire-part"}
+            or (decision.decision == "skip" and decision.reason not in _SKIP_REASONS)
+            or (decision.decision == "retire-part" and part is None)
+        ):
             raise ValueError("invalid-delivery-eligibility")
         if decision.decision != "allow":
             return decision
@@ -2572,7 +2581,7 @@ class OutboxSender:
                 if not self.outbox._fenced(saved, generation=generation, owner=self.run_id, claim=claim):
                     return
                 structural = self._structural(BotLink.from_row(current) if current else None, _item(saved))
-                if structural is not None and (decision.decision == "allow" or structural.decision == "skip"):
+                if structural is not None and (decision.decision in {"allow", "retire-part"} or structural.decision == "skip"):
                     decision = structural
                 if binding is not None and current is not None and binding.token_revision != current.token_revision:
                     return
@@ -2597,6 +2606,12 @@ class OutboxSender:
                 if decision.decision == "wait":
                     self._pending(saved)
                     return
+                if decision.decision == "retire-part":
+                    if _item(saved) != row:
+                        self._pending(saved)
+                        return
+                    saved.parts = [{**value, "state": "retired"} if value["part_id"] == part["part_id"] else value for value in saved.parts]
+                    continue
                 if part is None:
                     await self._complete(session, saved)
                     return

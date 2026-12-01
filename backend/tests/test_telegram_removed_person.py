@@ -104,13 +104,14 @@ async def test_a_new_name_is_not_pushed_to_the_bot_of_a_removed_person(lifecycle
     assert (await e.db.links.get(e.link.id)).bot_name != SECRET
 
 
-@pytest.mark.parametrize("removed", [None, "before-planning", "after-planning"])
-async def test_the_stop_of_a_removed_persons_bot_is_not_reported_by_name_through_another_bot(lifecycle, removed):
+@pytest.mark.parametrize("removed", [None, "before-planning", "after-planning", "final-snapshot"])
+async def test_the_stop_of_a_removed_persons_bot_is_not_reported_by_name_through_another_bot(lifecycle, removed, monkeypatch):
     """The notice that names the stopped bot goes through the person's other bot, so it must not name a synth they lost."""
     from _telegram_repository_test_support import code_of, welcome
     from sqlalchemy import select
 
-    from app.telegram_bots.producer import _item
+    from app.telegram_bots.notification_authority import authorize_notification
+    from app.telegram_bots.producer import DeliveryClaimRetired, _item
     from app.telegram_bots.rejected_notices import RejectedNotices
     from deerflow.persistence.telegram_bots.model import TelegramBotLinkRow, TelegramOutboxRow
 
@@ -145,9 +146,37 @@ async def test_the_stop_of_a_removed_persons_bot_is_not_reported_by_name_through
             item = _item(await reader.get(TelegramOutboxRow, planned))
         decision = await e.live.authority.delivery(await e.db.links.get(chat.id), item)
         assert decision.decision == "skip"
+    if removed == "final-snapshot":
+        chat = await e.db.links.get(chat.id)
+        async with e.db.sessions.begin() as writer:
+            row = await writer.get(TelegramOutboxRow, planned)
+            row.state, row.claim_owner, row.claim_id = "sending", "test-worker", "test-claim"
+            row.parts = [{**row.parts[0], "state": "sending"}]
+            part_id = row.parts[0]["part_id"]
+            item = _item(row)
+        assert (await e.live.authority.delivery(chat, item, item.parts[0])).decision == "allow"
+        captured = await e.supervisor.outbox.capture_sending_part(
+            link_id=chat.id,
+            outbox_id=planned,
+            part_id=part_id,
+            claim_owner="test-worker",
+            claim_id="test-claim",
+            token_revision=chat.token_revision,
+        )
+        await authorize_notification(e.supervisor, captured, silent=False, now=e.runtime.clock.now())
+        get_settings = e.supervisor.settings.get
+
+        async def revoke_while_loading_preferences(owner):
+            await lose_access(e, reconcile=False)
+            return await get_settings(owner)
+
+        monkeypatch.setattr(e.supervisor.settings, "get", revoke_while_loading_preferences)
+        with pytest.raises(DeliveryClaimRetired):
+            await authorize_notification(e.supervisor, captured, silent=False, now=e.runtime.clock.now())
 
 
-async def test_profile_stops_sending_target_details_when_access_is_removed_during_upload(lifecycle, monkeypatch):
+@pytest.mark.parametrize("revoked_at", ["between-requests", "inside-limiter"])
+async def test_profile_stops_sending_target_details_when_access_is_removed_during_upload(lifecycle, monkeypatch, revoked_at):
     from app.telegram_bots.profile import _Retired
 
     e = lifecycle
@@ -157,7 +186,16 @@ async def test_profile_stops_sending_target_details_when_access_is_removed_durin
     send_short = channel.bot.set_my_short_description
     revoked = []
 
+    async def revoke_while_waiting(_delay):
+        channel.bot.rate_limiter._short_hold_until = 0
+        revoked.append(await lose_access(e, reconcile=False))
+
     async def send_and_revoke(_bot, **options):
+        if revoked_at == "inside-limiter":
+            limiter = channel.bot.rate_limiter
+            limiter._sleep = revoke_while_waiting
+            limiter._short_hold_until = limiter._time() + 10
+            return await send_short(**options)
         result = await send_short(**options)
         revoked.append(await lose_access(e, reconcile=False))
         return result
@@ -168,7 +206,8 @@ async def test_profile_stops_sending_target_details_when_access_is_removed_durin
     with pytest.raises(_Retired):
         await e.supervisor.profile_sync._push(await e.db.links.get(e.link.id), frozenset({"name", "descriptions", "picture"}))
     assert len(revoked) == 1
-    assert not any(call.endpoint in {"setMyDescription", "setMyName", "setMyProfilePhoto"} for call in e.runtime.normal.calls[previous:])
+    calls = [call.endpoint for call in e.runtime.normal.calls[previous:] if call.endpoint.startswith("setMy")]
+    assert calls == (["setMyShortDescription"] if revoked_at == "between-requests" else [])
 
 
 async def test_a_removed_person_is_not_given_the_name_of_the_synth_by_the_host(lifecycle):

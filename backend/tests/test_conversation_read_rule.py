@@ -270,6 +270,28 @@ async def test_a_token_learns_of_a_conversation_only_from_its_person_who_reads_i
 
 
 @pytest.mark.asyncio
+async def test_token_search_excludes_synth_threads_before_selecting_ordinary_results(instances, monkeypatch):
+    from app.gateway.auth import pat
+
+    case = await people_case(instances, monkeypatch)
+    ordinary = await case.threads.create(operation(), user_id=BOB.subject_id, display_name="Salaries")
+    bound = await case.conversation(BOB, title="Salaries")
+    async with case.client(BOB) as client:
+        body = {"query": "Salaries", "limit": 1}
+        response = await client.post("/api/threads/search", json=body)
+        assert [row["thread_id"] for row in response.json()] == [bound]
+
+        async def authenticate(_app, _header):
+            return SimpleNamespace(id=BOB.subject_id, system_role="user"), {"threads:read", "runs:read"}
+
+        monkeypatch.setattr(pat, "authenticate_pat", authenticate)
+        client.headers["Authorization"] = "Bearer fixture"
+        response = await client.post("/api/threads/search", json=body)
+        assert response.status_code == 200, response.text
+        assert [(row["thread_id"], row["agent_instance"]) for row in response.json()] == [(ordinary["thread_id"], None)]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("outsider", OUTSIDERS)
 async def test_no_list_search_count_or_number_shows_it_to_a_person_outside_it(instances, monkeypatch, outsider):
     from app.gateway.routers import console, search, thread_activity

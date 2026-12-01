@@ -129,6 +129,9 @@ Revocation is immediate.
 
 ### PAT Constraints
 
+- Thread search with a personal access token excludes synth conversations
+  before filtering and pagination. Synth conversations require an authorized
+  browser session or an attributed internal request.
 - A request carrying an `Authorization` header that fails validation gets a
   hard `401` — it never falls back to the session cookie.
 - **Cancel capability requires `runs:cancel` on every request dimension that

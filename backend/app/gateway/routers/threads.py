@@ -1605,11 +1605,14 @@ async def search_threads(body: ThreadSearchRequest, request: Request) -> list[Th
     Delegates to the configured ThreadMetaStore implementation
     (SQL-backed for sqlite/postgres, Store-backed for memory mode).
     """
+    from app.gateway.agent_conversations import synth_reads_allowed
     from app.gateway.agent_discovery import thread_bindings
     from app.gateway.deps import get_thread_store
     from deerflow.persistence.thread_meta import InvalidMetadataFilterError
+    from deerflow.persistence.thread_meta.sql import ThreadMetaRepository
 
     repo = get_thread_store(request)
+    visibility = {"include_synths": synth_reads_allowed(request)} if isinstance(repo, ThreadMetaRepository) else {}
     # Three-state project filter: key absent → no filter; explicit null →
     # unassigned threads only; string → members of that project.
     project_filter = body.project_id if "project_id" in body.model_fields_set else PROJECT_FILTER_UNSET
@@ -1622,6 +1625,7 @@ async def search_threads(body: ThreadSearchRequest, request: Request) -> list[Th
             project_id=project_filter,
             limit=body.limit,
             offset=body.offset,
+            **visibility,
         )
     except InvalidMetadataFilterError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

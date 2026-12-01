@@ -26,9 +26,9 @@ class ThreadMetaRepository(ThreadMetaStore):
         self._sf = session_factory
         self.instance_authority = instance_authority
 
-    async def _scope(self, user_id, *, assignments=True):
+    async def _scope(self, user_id, *, assignments=True, include_synths=True):
         if self.instance_authority is not None:
-            return await self.instance_authority.clause(user_id, assignments=assignments)
+            return await self.instance_authority.clause(user_id, assignments=assignments, include_synths=include_synths)
         return ThreadMetaRow.user_id == user_id
 
     def own_marks(self, user_id):
@@ -287,6 +287,7 @@ class ThreadMetaRepository(ThreadMetaStore):
         limit: int = 100,
         offset: int = 0,
         user_id: str | None | _AutoSentinel = AUTO,
+        include_synths: bool = True,
     ) -> list[dict[str, Any]]:
         """Search threads with optional metadata and status filters.
 
@@ -294,7 +295,7 @@ class ThreadMetaRepository(ThreadMetaStore):
         context. Pass ``user_id=None`` to bypass (migration/CLI).
         """
         resolved_user_id = resolve_user_id(user_id, method_name="ThreadMetaRepository.search")
-        marks = self.own_marks(resolved_user_id)
+        marks = self.own_marks(resolved_user_id) if include_synths else None
         pinned_order = self._flag(marks, THREAD_PINNED_METADATA_KEY, marks and marks.pinned)
         if marks is None:
             stmt = select(ThreadMetaRow)
@@ -312,7 +313,7 @@ class ThreadMetaRepository(ThreadMetaStore):
         needle = query.strip().casefold() if query else ""
         if resolved_user_id is not None:
             # An assignment's conversation is found by its title, and is on no list.
-            stmt = stmt.where(await self._scope(resolved_user_id, assignments=bool(needle)))
+            stmt = stmt.where(await self._scope(resolved_user_id, assignments=bool(needle), include_synths=include_synths))
         if status:
             stmt = stmt.where(ThreadMetaRow.status == status)
 

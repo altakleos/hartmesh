@@ -7,6 +7,8 @@ from contextlib import asynccontextmanager
 
 from fastapi import HTTPException
 
+from app.gateway.auth_disabled import AUTH_SOURCE_INTERNAL, AUTH_SOURCE_PAT
+from app.gateway.internal_auth import get_trusted_internal_owner_user_id
 from app.gateway.refusals import SynthUnavailable
 from app.gateway.request_path import get_request_route_path
 from deerflow.agent_instances.contract import AgentDenied, AssignmentConversation
@@ -30,6 +32,12 @@ def _authority(request):
     scope = getattr(request, "scope", None)
     app = scope.get("app") if isinstance(scope, Mapping) else getattr(request, "app", None)
     return getattr(getattr(app, "state", None), "agent_conversations", None)
+
+
+def synth_reads_allowed(request) -> bool:
+    """Bulk readers apply the same credential restrictions as the direct route."""
+    source = getattr(getattr(request, "state", None), "auth_source", None)
+    return source != AUTH_SOURCE_PAT and (source != AUTH_SOURCE_INTERNAL or get_trusted_internal_owner_user_id(request) is not None)
 
 
 async def require_conversation(request, thread_id):
