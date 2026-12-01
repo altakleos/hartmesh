@@ -19,7 +19,7 @@ from app.telegram_bots.work_retained_drafts import WorkRetainedDrafts
 from app.telegram_bots.work_review_recovery import WorkReviewRecovery
 from app.telegram_bots.work_stale_recovery import WorkStaleRecovery
 from app.telegram_bots.work_untied_inputs import WorkUntiedInputs
-from deerflow.agent_instances.contract import AgentConflict, AgentDenied
+from deerflow.agent_instances.contract import AgentConflict, AgentDenied, NotOwner, Ownerless
 from deerflow.persistence.telegram_bots.model import TelegramOutboxRow
 from deerflow.utils.file_io import await_drained
 
@@ -158,7 +158,7 @@ class WorkCallbacks:
                     except ProductSourceRetired:
                         raise CallbackRefused("stale.not_waiting") from None
                 raise CallbackRefused(text_key_for(_ACTIONS.get(row.kind, "respond"), error)) from None
-            except (AgentDenied, AccessOff, CeilingRefused) as error:
+            except (AgentDenied, NotOwner, Ownerless, AccessOff, CeilingRefused) as error:
                 raise CallbackRefused(text_key_for(_ACTIONS.get(row.kind, "respond"), error)) from None
             except ProductSourceRetired:
                 if family == 4 and row.kind in {"changes_confirm", "changes_open"} and await self.review_recovery.from_callback(link, row.id, **scope):

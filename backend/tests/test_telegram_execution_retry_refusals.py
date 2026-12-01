@@ -99,7 +99,8 @@ async def denial_for(e, retry, act_id, query_id):
 @pytest.mark.parametrize("change", ["access", "capability"])
 async def test_current_execution_retry_preserves_actual_native(capture_environment, monkeypatch, tmp_path, kind, change, *, foreign=False, carrier=False, known_stop=False, contend=False, observer_race=False):
     await asyncio.to_thread(render_compose_config, tmp_path, monkeypatch, keys={"OPENAI_API_KEY": "sk-synthetic"})
-    async with installed_worker(capture_environment, monkeypatch, tmp_path) as e, AsyncExitStack() as phase:
+    # Only a shared synth is shared with a colleague.
+    async with installed_worker(capture_environment, monkeypatch, tmp_path, custody="company" if foreign else "personal") as e, AsyncExitStack() as phase:
         monkeypatch.setattr("app.telegram_bots.inbox._now", e.clock.now)
         e.denial_retirements = []
         e.denial_observed = False
