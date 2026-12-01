@@ -92,8 +92,12 @@ async def test_manage_does_not_grant_storage_administration(instances):
     from deerflow.spaces.contract import SpaceDenied
 
     with pytest.raises(SpaceDenied):
-        await lifecycle.change(actor=BOB, instance_id=agent.id, expected_generation=agent.generation, operation_id=operation(), action="suspend")
-    assert (await agents.get(actor=ALICE, instance_id=agent.id)).status == "active"
+        await agents.files.registry.get(actor=BOB, space_id=home.id, permission=Permission.ADMIN)
+    # Pausing is decided by the person's level on the agent alone: the host
+    # closes the workspace, and the person's own Space grant stays as it was.
+    paused = await lifecycle.change(actor=BOB, instance_id=agent.id, expected_generation=agent.generation, operation_id=operation(), action="suspend")
+    assert paused["complete"] and paused["instance"].status == "suspended"
+    assert (await agents.files.registry.get(actor=BOB, space_id=home.id)).permissions == Permission.READ
 
 
 @pytest.mark.asyncio

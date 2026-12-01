@@ -158,7 +158,7 @@ class ConfigurationProposals:
         async with self.agents._sf() as session, session.begin():
             if writing:
                 await self.agents._reserve_writer(session)
-            _row, _grant, view = await self.lifecycle._parent(session, actor, instance_id)
+            _row, _held, view = await self.lifecycle._parent(session, actor, instance_id)
             review_authority(view)
             if self.admission is not None:
                 await self.admission(session)
