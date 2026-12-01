@@ -694,7 +694,7 @@ async def test_closed_saved_file_send_new_reaches_actual_chat_publication(work_d
                 if state == "uncertain":
                     assert pending is None and not questions and not reads
                 else:
-                    assert pending.agent_file_path == "uploads/statement.pdf" and len(questions) == 1 and reads == [True]
+                    assert pending.agent_file_path.startswith("conversations/") and pending.agent_file_path.endswith("/uploads/statement.pdf") and len(questions) == 1 and reads == [True]
             assert (await e.human.responses(actor=e.actor, request_id=request["id"]))["responses"] == []
             return
         assert len(started) == 1
@@ -723,7 +723,7 @@ async def test_closed_saved_file_send_new_reaches_actual_chat_publication(work_d
                 assert (await reader.get(TelegramActRow, native.id)).state == "done"
             assert len(started) == 1
         else:
-            assert len(files) == 1 and files[0]["path"] == "/mnt/user-data/uploads/statement.pdf"
+            assert len(files) == 1 and files[0]["path"].startswith("/mnt/spaces/home/conversations/") and files[0]["path"].endswith("/uploads/statement.pdf")
         assert reads == [True]
         assert (await e.human.responses(actor=e.actor, request_id=request["id"]))["responses"] == []
     finally:

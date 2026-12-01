@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from _storage_spaces_test_support import EveryHomeMoved
 from test_agent_execution_runtime import execution as make_execution
 from test_agent_instances import instances as instances
 from test_agent_work_records import work as work
@@ -26,7 +27,7 @@ BELOW = [{**ENOUGH, "available_bytes": SPACE_MIN_FREE_BYTES - 1}, {**ENOUGH, "av
 
 
 def _reply(residents, quota):
-    files = SimpleNamespace(quota=quota)
+    files = SimpleNamespace(quota=quota, moved_homes=EveryHomeMoved())
     authority = SimpleNamespace(instances=SimpleNamespace(residents=residents, files=files, execution_probe=None), admit=AsyncMock())
     return replace(make_execution(), authority=authority)
 

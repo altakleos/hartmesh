@@ -15,6 +15,7 @@ from sqlalchemy.schema import CreateSchema, DropSchema
 
 from deerflow.persistence.base import Base
 from deerflow.persistence.spaces.model import SpaceEventRow, SpaceGrantRow, SpaceRow
+from deerflow.spaces import upgrade_record
 from deerflow.spaces.contract import Custody, MutationMode, PrincipalRef, ResolvedPrincipal
 from deerflow.spaces.filesystem import ConfinedFilesystem
 from deerflow.spaces.principals import HostPrincipalResolver
@@ -31,6 +32,13 @@ def assert_host_settlement(result, expected):
     moment = datetime.fromisoformat(result["host_settled_at"])
     assert moment.tzinfo is not None and moment.utcoffset() == UTC.utcoffset(moment)
     assert {key: value for key, value in result.items() if key != "host_settled_at"} == expected
+
+
+class EveryHomeMoved(dict):
+    """The moves of a stand-in for the files service: no Home has anything from before the upgrade."""
+
+    def get(self, key, default=None):
+        return upgrade_record.complete()
 
 
 @dataclass

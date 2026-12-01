@@ -4,7 +4,7 @@ from copy import deepcopy
 
 from app.telegram_bots.acts import _snapshot
 from app.telegram_bots.callbacks import CallbackRefused, normalize_callback_topic
-from app.telegram_bots.file_puts import _file_journal, file_act_id, work_input_digest
+from app.telegram_bots.file_puts import _file_journal, answer_path, file_act_id, work_input_digest
 from app.telegram_bots.inbox import InboxRow
 from app.telegram_bots.producer import ProductSourceRetired
 from app.telegram_bots.work_actions import same_body, thaw
@@ -17,7 +17,7 @@ from deerflow.utils.file_io import await_drained
 
 def file_response_text(captured, receipt):
     text = captured.route_basis["work_input"]["text"]
-    return _TEXT.validate_python((text + "\n\n" if text else "") + receipt.result["path"])
+    return _TEXT.validate_python((text + "\n\n" if text else "") + answer_path(receipt.result["path"]))
 
 
 def validate_file_response(link, captured, expected, actual, instance, home_generation):
@@ -100,7 +100,7 @@ def saved_file_text(captured):
     if len(files) != 1 or not same_body(files, work["files"]) or data["act_id"] != file_act_id(SimpleNamespace(id=captured.link_id), files[0]) or work["text"] != (_TEXT.validate_python(actual_text) if actual_text.strip() else None):
         raise CallbackRefused()
     caption = work["text"]
-    text = _TEXT.validate_python((caption + "\n\n" if caption else "") + data["result"]["path"])
+    text = _TEXT.validate_python((caption + "\n\n" if caption else "") + answer_path(data["result"]["path"]))
     if data["text"] != text:
         raise CallbackRefused()
     return text

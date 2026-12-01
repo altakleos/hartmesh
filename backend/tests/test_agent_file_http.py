@@ -42,7 +42,7 @@ async def test_conversation_route_needs_that_conversation_and_space_routes_need_
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test", cookies={"access_token": "fixture"}) as client:
         response = await client.post(f"/api/agent-instances/{agent.id}/conversations/{chat['thread_id']}/files", params={"operation_id": operation()}, files={"file": ("folder/report.pdf", b"given file", "application/pdf")})
         assert response.status_code == 201, response.text
-        assert response.json()["path"] == "uploads/report.pdf" and response.json()["sandbox_path"] == "/mnt/user-data/uploads/report.pdf"
+        assert response.json()["path"] == "uploads/report.pdf" and response.json()["sandbox_path"] == f"/mnt/spaces/home/conversations/{chat['thread_id']}/uploads/report.pdf"
         assert response.json()["size"] == 10
         denied = await client.put(f"/api/agent-instances/{agent.id}/home/content", params={"path": "uploads/private", "operation_id": operation()}, content=b"denied")
         assert denied.status_code == 403
@@ -73,16 +73,20 @@ async def test_files_tab_put_edit_and_folder_actions_return_their_public_shapes(
 
 @pytest.mark.asyncio
 async def test_file_routes_are_refused_when_execution_is_unavailable(instances, monkeypatch):
-    app, agents, agent, _, _ = await file_app(instances, monkeypatch)
+    app, agents, agent, authority, _ = await file_app(instances, monkeypatch)
+    chat = (await authority.create(actor=ALICE, instance_id=agent.id, creation_id=operation()))["thread_id"]
     agents.execution_probe.return_value = SimpleNamespace(execution="unavailable", reason="operator-hold")
     prefix = f"/api/agent-instances/{agent.id}"
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test", cookies={"access_token": "fixture"}) as client:
         responses = [
             await client.put(prefix + "/home/content", params={"operation_id": operation(), "path": "a"}, content=b"a"),
             await client.post(prefix + "/home/files", json={"operation_id": operation(), "path": "a", "action": "mkdir"}),
-            await client.post(prefix + f"/conversations/{operation()}/files", params={"operation_id": operation()}, files={"file": ("a", b"a")}),
+            await client.post(prefix + f"/conversations/{chat}/files", params={"operation_id": operation()}, files={"file": ("a", b"a")}),
         ]
         assert all(r.status_code == 409 and r.json()["reason"] == "execution-unavailable" for r in responses)
+        # A conversation the caller may not see says nothing else about itself.
+        unknown = await client.post(prefix + f"/conversations/{operation()}/files", params={"operation_id": operation()}, files={"file": ("a", b"a")})
+        assert unknown.status_code == 404 and unknown.json()["reason"] == "unavailable"
 
 
 @pytest.mark.asyncio
@@ -152,7 +156,7 @@ async def test_a_different_request_under_an_upload_id_returns_a_fixed_conflict(i
     app, _, agent, _, _ = await file_app(instances, monkeypatch)
     key = operation()
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test", cookies={"access_token": "fixture"}) as client:
-        query = {"operation_id": key, "path": "uploads/file"}
+        query = {"operation_id": key, "path": "file"}
         first = await client.put(f"/api/agent-instances/{agent.id}/home/content", params=query, content=b"first")
         assert first.status_code == 200
         conflict = await client.put(f"/api/agent-instances/{agent.id}/home/content", params=query, content=b"other")
@@ -197,12 +201,13 @@ async def test_conversation_operation_lookup_is_confined_to_its_upload_and_curre
             assert saved.status_code == 201, saved.text
             assert (await client.get(lookup, **options)).json() == {"status": "unknown"}
         home = f"/api/agent-instances/{agent.id}/home"
-        saved = await client.put(home + "/operations/content", params={"operation_id": key, "path": "uploads/sample.txt"}, content=b"content")
+        saved = await client.put(home + "/operations/content", params={"operation_id": key, "path": "sample.txt"}, content=b"content")
         assert saved.status_code == 200
         assert (await client.get(lookup, **options)).json() == {"status": "unknown"}
         saved = await client.post(f"{prefix}/{chat}/files/operations", params={"operation_id": key}, files={"file": ("sample.txt", b"recorded in this conversation")})
         assert saved.status_code == 201, saved.text
-        assert saved.json()["path"] == "uploads/sample (2).txt"
+        # The same name in another conversation is another file.
+        assert saved.json()["path"] == "uploads/sample.txt"
         assert (await client.get(lookup, **options)).json() == {"status": "complete", "file": saved.json()}
         assert (await client.get(f"{prefix}/{other}/files/operations/{key}", **options)).json()["file"]["path"] == "uploads/sample.txt"
         assert (await client.get(lookup, params={"filename": "different"})).json() == {"status": "unknown"}
@@ -227,7 +232,7 @@ async def test_conversation_operation_lookup_is_confined_to_its_upload_and_curre
             assert (await client.get(lookup, **options)).json() == {"status": "unknown"}
         async with sf() as session, session.begin():
             rows = list(await session.scalars(select(SpaceFileOperationRow).where(SpaceFileOperationRow.space_id == agent.home_id)))
-            (row,) = (row for row in rows if row.result["value"]["path"] == "uploads/sample (2).txt")
+            (row,) = (row for row in rows if row.result["value"]["path"] == f"conversations/{chat}/uploads/sample.txt")
             op = row.operation_id
             assert op != key and op not in saved.text
             row.phase, row.result = "pending", None

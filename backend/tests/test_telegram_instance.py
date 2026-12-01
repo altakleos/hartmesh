@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+from _storage_spaces_test_support import EveryHomeMoved
 from _telegram_repository_test_support import code_of, employee_definition_row
 from _telegram_repository_test_support import db as db
 from sqlalchemy import select, update
@@ -69,7 +70,7 @@ async def instance_environment(db, monkeypatch):
     async def quota(*, actor, space_id):
         return {"available_bytes": 1 << 30, "available_inodes": 1 << 16}
 
-    agents.files = SimpleNamespace(_operation_id=lambda value: value, quota=quota)
+    agents.files = SimpleNamespace(_operation_id=lambda value: value, quota=quota, moved_homes=EveryHomeMoved())
     e.http_app.state.agent_instances = agents
     e.admissions = []
 

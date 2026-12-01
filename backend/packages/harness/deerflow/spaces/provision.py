@@ -27,10 +27,11 @@ HOST_WRITE_MIN_INODES = 2
 # The kinds a plan prepares, in the order they are prepared. A slot an older
 # inventory labelled otherwise is counted by `canonical_kind`.
 KINDS = ("company", "user", "synth")
+SYNTH_FOLDERS = ("library", "conversations", "assignments", "uploads", "outputs", ".agent-skill-packages")
 LAYOUT = {
     "user": (("files", "projects", "conversations"), ("my-files", "project-staging", "project-conversion")),
     "company": (("shared", "projects"), ("shared",)),
-    "synth": (("uploads", "outputs", ".agent-skill-packages"), ()),
+    "synth": (SYNTH_FOLDERS, ()),
 }
 
 

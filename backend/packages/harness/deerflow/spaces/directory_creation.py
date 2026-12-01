@@ -7,7 +7,7 @@ import sys
 
 from deerflow.spaces.filesystem import FilesystemUnavailable, SpaceFull
 
-_STAGE = ".mkdir-stage"
+STAGE = ".mkdir-stage"
 _FS_IOC_GETVERSION = 0x80087601  # _IOR('v', 1, long) on the supported 64-bit Linux ABIs
 
 
@@ -27,17 +27,17 @@ def _identity(directory):
     return {"inode": os.fstat(directory).st_ino, "inode_generation": generation}
 
 
-def prepare(filesystem):
+def prepare(filesystem, stage=STAGE):
     # There is at most one empty stage per Space, even across a downgrade.
     try:
-        os.mkdir(_STAGE, 0o700, dir_fd=filesystem._control_fd)
+        os.mkdir(stage, 0o700, dir_fd=filesystem._control_fd)
     except FileExistsError:
         pass
     except OSError as exc:
         if exc.errno in (errno.ENOSPC, errno.EDQUOT):
             raise SpaceFull("The filesystem has no room; nothing was published") from exc
         raise
-    directory = _open_directory(filesystem._control_fd, _STAGE)
+    directory = _open_directory(filesystem._control_fd, stage)
     try:
         st = os.fstat(directory)
         if st.st_uid != os.getuid() or stat.S_IMODE(st.st_mode) != 0o700 or os.listdir(directory):
@@ -63,16 +63,16 @@ def _flush(filesystem, path, parent, name, directory):
         os.close(named_parent)
 
 
-def publish(filesystem, path, identity):
+def publish(filesystem, path, identity, stage=STAGE):
     parent, name = filesystem._parent(path)
     try:
-        directory = _open_directory(filesystem._control_fd, _STAGE)
+        directory = _open_directory(filesystem._control_fd, stage)
         try:
             # The private stage and its parent have remained under the same
             # host writer lock since prepare. Restart uses the stronger proof.
             if os.fstat(directory).st_ino != identity["inode"]:
                 raise FilesystemUnavailable("Private directory stage changed before publication")
-            filesystem._rename_no_replace(filesystem._control_fd, _STAGE, parent, name)
+            filesystem._rename_no_replace(filesystem._control_fd, stage, parent, name)
             filesystem.published_action = "mkdir"
             owner = os.fstat(filesystem._data_fd)
             try:
@@ -94,12 +94,12 @@ def valid_identity(identity):
     return type(inode) is int and 0 < inode < 2**64 and (generation is None or type(generation) is int and 0 <= generation < 2**32)
 
 
-def settle(filesystem, path, identity):
+def settle(filesystem, path, identity, stage=STAGE):
     if not valid_identity(identity):
         raise ValueError("Invalid directory creation evidence")
     generation = identity["inode_generation"]
     try:
-        staged = _open_directory(filesystem._control_fd, _STAGE)
+        staged = _open_directory(filesystem._control_fd, stage)
     except FileNotFoundError:
         pass
     else:

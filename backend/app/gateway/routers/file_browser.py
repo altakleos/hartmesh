@@ -2,7 +2,7 @@
 
 import os
 import stat
-from dataclasses import asdict
+from datetime import UTC
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
@@ -10,15 +10,13 @@ from pydantic import BaseModel, Field
 
 from app.gateway.authz import get_auth_context, require_permission
 from app.gateway.deps import get_shared_publications_repo, is_admin_user
-from app.gateway.refusals import SynthUnavailable
 from app.gateway.routers._file_http import acting_user_id
-from app.gateway.routers.agent_instances import _service as instance_service
 from app.gateway.routers.files import UserFileInfo
 from app.gateway.routers.shared import SharedFileInfo, _may_remove, _publisher_names, _shared_mutation, private_snapshot_origins
-from app.gateway.routers.spaces import MAX_TEXT_BYTES, SpaceFileResponse, StorageRoute, StrictRequest, _actor, text_result
+from app.gateway.routers.spaces import MAX_TEXT_BYTES, StorageRoute, StrictRequest, text_result
 from app.gateway.storage_features import current_feature_service, storage_feature
-from deerflow.agent_instances import agent_access
-from deerflow.agent_instances.contract import AgentDenied
+from app.gateway.synth_files import AreaFileResponse, as_unavailable, list_area, open_area
+from deerflow.agent_instances import areas, library
 from deerflow.config.paths import get_paths
 from deerflow.features.paths import FeaturePaths
 from deerflow.files import resolve_shared_file, resolve_user_file
@@ -27,12 +25,11 @@ from deerflow.files.manager import UserFile
 from deerflow.files.shared import SharedFile
 from deerflow.files.shared_attribution import observed_descriptor, visible_records
 from deerflow.files.store import SafeFileAccessUnavailable, normalize_relative_path, open_regular_source, selected_revision
-from deerflow.spaces.contract import Permission, SpaceDenied
+from deerflow.spaces.contract import Permission
 from deerflow.spaces.filesystem import _path
 from deerflow.utils.file_io import run_file_io
 
 router = APIRouter(prefix="/api/file-browser/v1", tags=["file-browser"], route_class=StorageRoute)
-_HIDDEN_AGENT_NAMES = frozenset({".agent-skill-packages"})
 
 
 class SelectedEntry(BaseModel):
@@ -139,7 +136,8 @@ async def shared_folder(request: Request, response: Response, path: str = Query(
             item["from_thread_id"] = None
         if item["path"] in marks:
             item["snapshot_publication_id"] = marks[item["path"]]
-    return _folder_result(response, page, files)
+    # An assignment names a Shared file by the Space it lies in.
+    return {**_folder_result(response, page, files), "space_id": (await service.resource()).id if service else None}
 
 
 @router.get("/personal/selection", response_model=SelectedEntry)
@@ -226,57 +224,37 @@ async def remove_selected_shared(request: Request, body: RemoveSelectedShared):
     return Response(status_code=204)
 
 
-def _visible_agent_path(path, *, root=False):
-    _path(path, allow_root=root)
-    if not _HIDDEN_AGENT_NAMES.isdisjoint(path.split("/")):
-        raise HTTPException(404, "File or folder is unavailable")
+async def _library(request, instance_id):
+    return await open_area(request, instance_id, areas.LIBRARY)
 
 
-async def _agent_home(request, instance_id):
-    agents = await instance_service(request)
-    actor = await _actor(request)
-    try:
-        instance = await agents.get(actor=actor, instance_id=instance_id)
-    except AgentDenied:
-        raise SynthUnavailable() from None
-    if not instance.home_id or instance.status not in {"active", "suspended"}:
-        raise SynthUnavailable()
-    home = await agents.files.registry.get(actor=agent_access.area(instance, actor), space_id=instance.home_id, permission=Permission.READ)
-    inspect = agents.space_audience_admission(home.id, actor, expected_instance=instance)
-
-    async def admit(session, rows):
-        if rows[home.id][0].generation != home.generation:
-            raise SpaceDenied("This agent Home changed; refresh the Files tab")
-        await inspect(session)
-
-    reader = agent_access.area(instance, actor, admitted=home.permissions & (Permission.READ | Permission.EXPORT))
-    return agents.files, reader, home.id, admit
+async def _saved(area, files):
+    """Each entry with who put it into the library, when and from where; nothing of these means the synth did."""
+    async with area.agents._sf() as session:
+        records = await library.covering(session, area.instance.id, [entry["path"] for entry in files])
+    for entry in files:
+        record = records[entry["path"]]
+        entry["saved_by"] = record.saved_by if record else None
+        entry["saved_at"] = (record.saved_at if record.saved_at.tzinfo else record.saved_at.replace(tzinfo=UTC)).isoformat() if record else None
+        entry["source_kind"] = record.source_kind if record else None
+    return files
 
 
 @router.get("/agents/{instance_id}/folder")
 @require_permission("agents", "read")
 async def agent_folder(instance_id: str, request: Request, response: Response, path: str = "", limit: int = Query(200, ge=1, le=500)):
-    files, actor, home, admit = await _agent_home(request, instance_id)
-    _visible_agent_path(path, root=True)
-    entries, truncated = await files.list_directory(
-        actor=actor,
-        space_id=home,
-        path=path,
-        limit=limit,
-        controller_admission=admit,
-        follow_symlinks=False,
-        excluded_names=_HIDDEN_AGENT_NAMES,
-    )
+    area = await _library(request, instance_id)
+    files, truncated = await list_area(area, _path(path, allow_root=True) if path else "", limit)
     response.headers["cache-control"] = "private, no-store"
-    return {"files": [asdict(entry) for entry in entries], "truncated": truncated}
+    return {"files": await _saved(area, files), "truncated": truncated}
 
 
 @router.get("/agents/{instance_id}/selection", response_model=SelectedEntry)
 @require_permission("agents", "read")
 async def select_agent_entry(instance_id: str, path: str, request: Request, response: Response):
-    files, actor, home, admit = await _agent_home(request, instance_id)
-    _visible_agent_path(path)
-    metadata = await files.entry_stat(actor=actor, space_id=home, path=path, controller_admission=admit)
+    area = await _library(request, instance_id)
+    with as_unavailable():
+        metadata = await area.files.entry_stat(actor=area.reader, space_id=area.instance.home_id, path=area.inside(path), controller_admission=area.admission())
     response.headers["cache-control"] = "private, no-store"
     return _selection(path, metadata, directories=True)
 
@@ -284,25 +262,15 @@ async def select_agent_entry(instance_id: str, path: str, request: Request, resp
 @router.get("/agents/{instance_id}/text")
 @require_permission("agents", "read")
 async def agent_text(instance_id: str, path: str, request: Request, response: Response):
-    files, actor, home, admit = await _agent_home(request, instance_id)
-    _visible_agent_path(path)
-    content = await files.read_regular(actor=actor, space_id=home, path=path, max_bytes=MAX_TEXT_BYTES, controller_admission=admit)
+    area = await _library(request, instance_id)
+    with as_unavailable():
+        content = await area.files.read_regular(actor=area.reader, space_id=area.instance.home_id, path=area.inside(path), max_bytes=MAX_TEXT_BYTES, controller_admission=area.admission())
     response.headers["cache-control"] = "private, no-store"
     return text_result(content)
-
-
-class AgentBrowserFileResponse(SpaceFileResponse):
-    def __init__(self, files, actor, home, path, download, admit):
-        super().__init__(files, actor, home, path, download)
-        self._admit_source = admit
-
-    def _open_descriptor(self):
-        return self._filesystem.open_regular(str(self.path), follow_symlinks=False)
 
 
 @router.get("/agents/{instance_id}/content")
 @require_permission("agents", "read")
 async def agent_content(instance_id: str, path: str, request: Request, download: bool = False):
-    files, actor, home, admit = await _agent_home(request, instance_id)
-    _visible_agent_path(path)
-    return AgentBrowserFileResponse(files, actor, home, path, download, admit)
+    _path(path)
+    return AreaFileResponse(await _library(request, instance_id), path, download)

@@ -85,7 +85,8 @@ async def test_shared_and_represented_ordinary_files_keep_only_their_immediate_s
         client = await stack.enter_async_context(httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test", cookies={"access_token": "fixture"}))
         result = await client.post("/test/publications/" + operation(), json=selected)
         assert result.status_code == 200, result.text
-        assert (target_root / "uploads/dates.txt").read_bytes() == published
+        uploads = f"conversations/{target}/uploads/"
+        assert (target_root / uploads / "dates.txt").read_bytes() == published
         shared_file.write_bytes(b"Changed meeting dates")
         for state in ("replaced", "removed"):
             if state == "removed":
@@ -111,12 +112,12 @@ async def test_shared_and_represented_ordinary_files_keep_only_their_immediate_s
         from_person = await record_delivery(personal_chat, virtual)
         final = await client.post(f"/api/agent-instances/{second.id}/conversations/{target}/files/from-conversation", params={"operation_id": operation()}, json={**from_person, "acknowledge_disclosure": True})
         assert final.status_code == 201, final.text
-        assert (target_root / "uploads" / output).read_bytes() == data
+        assert (target_root / uploads / output).read_bytes() == data
         async with sf() as session:
             rows = list(await session.scalars(select(SpaceFileOperationRow).where(SpaceFileOperationRow.space_id == second.home_id)))
             assert {row.request["path"]: (row.phase, row.request.get("source")) for row in rows} == {
-                "uploads/dates.txt": ("complete", {"kind": "shared_publication", "publication_id": publication_id}),
-                "uploads/summary.txt": ("complete", {"kind": "own_conversation"}),
+                uploads + "dates.txt": ("complete", {"kind": "shared_publication", "publication_id": publication_id}),
+                uploads + "summary.txt": ("complete", {"kind": "own_conversation"}),
             }
             assert len(rows) == 2
             for row in rows:

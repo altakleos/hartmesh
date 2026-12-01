@@ -9,37 +9,13 @@ cannot be given and then outlived by a change of owner.
 from sqlalchemy import select
 
 from deerflow.agent_instances import agent_access
-from deerflow.agent_instances.contract import AgentDenied, Refusal
+from deerflow.agent_instances.contract import AgentDenied, NotOwner, Ownerless
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
 
-
-class NotOwner(Refusal):
-    """Someone with access to the synth, who is not its owner."""
-
-    status = 403
-    reason = "not-owner"
-    sentence = "Only {owner}, who owns {name}, can do this."
-
-    def __init__(self, name: str, owner_id: str, owner: str = "the owner"):
-        super().__init__(self.sentence.format(owner=owner, name=name), owner_id=owner_id)
-        self.name = name
-
-    def named(self, owner: str) -> str:
-        """The fallback sentence naming the owner the way the people directory does."""
-        return self.sentence.format(owner=owner, name=self.name)
+__all__ = ["NotOwner", "Ownerless", "require_owner"]
 
 
-class Ownerless(Refusal):
-    """A synth that has no owner right now: nothing owner-only can change until it has one."""
-
-    status = 409
-    reason = "ownerless"
-
-    def __init__(self, name: str):
-        super().__init__(f"{name} has no owner right now, so this cannot be changed. An administrator can assign an owner.")
-
-
-async def require_owner(session, instance_id: str, user_id: str, *, lock: bool = True) -> AgentInstanceRow:
+async def require_owner(session, instance_id: str, user_id: str, *, lock: bool = True, directory=None) -> AgentInstanceRow:
     """The synth's row, locked unless ``lock`` is false, for its current owner.
 
     Raises ``AgentDenied`` for a synth the person has no access to (the caller
@@ -55,5 +31,5 @@ async def require_owner(session, instance_id: str, user_id: str, *, lock: bool =
     if row.owner_id is None:
         raise Ownerless(row.name)
     if not agent_access.manages(held):
-        raise NotOwner(row.name, row.owner_id)
+        raise NotOwner(row.name, row.owner_id, owner=await directory.person_name(row.owner_id, session) if directory is not None else None)
     return row

@@ -17,6 +17,7 @@ from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 from deerflow.runtime.events.store.memory import MemoryRunEventStore
 from deerflow.runtime.runs.manager import RunManager
 from deerflow.runtime.runs.store.memory import MemoryRunStore
+from deerflow.spaces import upgrade_record
 
 instances = instances_fixture
 
@@ -301,9 +302,16 @@ async def test_registered_instance_outputs_recheck_access_and_the_conversation(i
     agent = await create(agents, custody="company", shared_with=BOB)
     files = agents.files
     home = await files.registry.get(actor=agent.principal, space_id=agent.home_id)
-    for path, content in (("outputs/result.txt", b"result"), ("outputs/page.html", b"<html>active</html>")):
+    # What a run presented before the upgrade lies in the folder of earlier files now.
+    for folder in ("before-upgrade", "before-upgrade/outputs"):
+        await files.mkdir(actor=agent.principal, space_id=home.id, expected_generation=home.generation, operation_id=operation(), path=folder)
+    for path, content in (("before-upgrade/outputs/result.txt", b"result"), ("before-upgrade/outputs/page.html", b"<html>active</html>")):
         await files.write(actor=agent.principal, space_id=home.id, expected_generation=home.generation, operation_id=operation(), path=path, content=content, create=True)
     chat = await authority.create(actor=ALICE, instance_id=agent.id, creation_id=operation())
+    files.moved_homes[home.id] = upgrade_record.complete() | {"entries": ["outputs"], "landed": upgrade_record.landed(["outputs"])}
+    events = MemoryRunEventStore()
+    presented = ["/mnt/user-data/outputs/result.txt", "/mnt/user-data/outputs/page.html", "/mnt/user-data/outputs/missing.txt"]
+    await events.put(thread_id=chat["thread_id"], run_id="earlier", event_type="run.delivery", category="outputs", content={"presented_files": presented})
     execution = await authority.execution(actor=ALICE, thread_id=chat["thread_id"])
     from deerflow.agent_instances.conversations import AGENT_EXECUTION_CONTEXT_KEY
 
@@ -313,7 +321,7 @@ async def test_registered_instance_outputs_recheck_access_and_the_conversation(i
     registered = present_file_tool.func(runtime=runtime, filepaths=[reference, "/mnt/user-data/outputs/missing.txt"], tool_call_id="present")
     assert registered.update["artifacts"] == [reference, "/mnt/user-data/outputs/missing.txt"]
     app = app_for(agents, authority, threads, monkeypatch)
-    app.state.storage_spaces = files
+    app.state.storage_spaces, app.state.run_event_store = files, events
     monkeypatch.setattr(spaces, "get_current_user_from_request", AsyncMock(return_value=SimpleNamespace(id=BOB.subject_id)))
     monkeypatch.setattr(artifacts, "get_paths", lambda: pytest.fail("No requester path fallback"), raising=False)
     await join(agents._sf, chat, BOB)

@@ -47,7 +47,8 @@ async def test_saved_file_reaches_actual_bus_in_web_composer_shape(file_admissio
     sent = e.bus.inbound_queue.get_nowait()
     assert sent.files == []
     assert sent.text == "Read this document" and sent.execution_context.scope.instance_id == e.link.agent_ref
-    assert sent.metadata["human_message_kwargs"]["files"] == [{"filename": "input.txt", "size": 4, "path": "/mnt/user-data/" + saved.result["path"], "status": "uploaded"}]
+    assert sent.metadata["human_message_kwargs"]["files"] == [{"filename": "input.txt", "size": 4, "path": "/mnt/spaces/home/" + saved.result["path"], "status": "uploaded"}]
+    assert saved.result["path"] == f"conversations/{e.thread_id}/uploads/input.txt"
     assert record.dispatch_started
 
 

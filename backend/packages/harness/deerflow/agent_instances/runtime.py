@@ -35,6 +35,8 @@ class ExecutionEnvironment:
     bound_batch_items: object | None = None
     run_record: object | None = None
     proposal_calls: dict[tuple[str, str], tuple[str, str]] = field(default_factory=dict)
+    # Where the files this conversation had before each had a folder of its own lie now, by their old names.
+    earlier_files: dict[str, str] = field(default_factory=dict)
 
 
 _environment = ContextVar("agent_execution_environment", default=None)
@@ -464,12 +466,18 @@ async def qualified_attachments(files, *, baseline_provider=None):
 
 
 async def prepare_environment(execution, *, baseline_provider=None, app_config=None, run_id=None):
+    from deerflow.agent_instances.earlier_files import of_conversation
+
     residents = getattr(execution.authority.instances, "residents", None)
-    if residents is None:
-        return await _prepare_environment_legacy(execution, baseline_provider=baseline_provider, app_config=app_config)
     environment = current_environment()
+    if residents is None:
+        client = await _prepare_environment_legacy(execution, baseline_provider=baseline_provider, app_config=app_config)
+        if environment is not None:
+            environment.earlier_files = await of_conversation(execution)
+        return client
     if environment is None or environment.execution is not execution:
         raise AgentDenied("Instance preparation requires its exact host environment")
+    environment.earlier_files = await of_conversation(execution)
     from deerflow.agent_instances.resident_preparation import prepare_resident
 
     # Publish the client inside the owned operation. Cancellation drains that

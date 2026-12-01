@@ -98,7 +98,7 @@ async def test_show_clears_teaser_before_protected_files_and_final_controls(work
     calls = [call for call in sdk.calls if call.endpoint in {"sendDocument", "sendMessage"}]
     assert [call.endpoint for call in calls] == (["sendMessage", "sendDocument", "sendMessage"] if has_files else ["sendMessage", "sendMessage"])
     assert all(call.parameters["protect_content"] for call in calls)
-    assert e.native_reads == (["outputs/result.txt"] if has_files else [])
+    assert e.native_reads == (["library/result.txt"] if has_files else [])
     async with e.db.sessions() as reader:
         row = await reader.get(TelegramOutboxRow, identity)
         assert row.state == "sent", (row.failed_reason, row.parts)
@@ -171,7 +171,7 @@ async def test_refresh_after_file_ack_sends_current_card_without_uploading_again
         async with e.db.sessions.begin() as writer:
             work = await writer.get(AgentWorkRow, e.result["id"])
             outcome = deepcopy(work.outcome)
-            outcome["sources"][0]["path"] = "outputs/other.txt"
+            outcome["sources"][0]["path"] = "library/other.txt"
             work.outcome = outcome
     message(sdk, identity=1102)
     e.delivery_clock.advance(2)
@@ -190,7 +190,7 @@ async def test_refresh_after_file_ack_sends_current_card_without_uploading_again
         assert row.payload["presentation_version"] == 1
         assert row.parts[-1]["message_ids"] == [1102]
     assert len([call for call in sdk.calls if call.endpoint == "sendDocument"]) == 1
-    assert e.native_reads == ["outputs/result.txt"]
+    assert e.native_reads == ["library/result.txt"]
     text = [call.parameters["text"] for call in sdk.calls if call.endpoint == "sendMessage"][-1]
     if change == "read":
         assert "result.txt" not in text
@@ -230,7 +230,7 @@ async def test_partial_album_refresh_survives_restart_and_keeps_unsent_hash(work
             space_id=e.source_space.id,
             expected_generation=e.source_space.generation,
             operation_id=uuid4().hex,
-            path="outputs/picture.png",
+            path="library/picture.png",
             content=png_header(3, 3),
             expected_sha256=hashlib.sha256(png_header(2, 2)).hexdigest(),
         )
@@ -302,7 +302,7 @@ async def test_protection_upgrade_requires_new_show_without_relabeling_old_file(
         assert row.parts[0]["message_ids"] == [1301] and row.parts[0]["protect_content"] is False
         assert row.parts[-1]["message_ids"] == [1303] and row.parts[-1]["protect_content"] is True
     assert len([call for call in sdk.calls if call.endpoint == "sendDocument"]) == 1
-    assert e.native_reads == ["outputs/result.txt"]
+    assert e.native_reads == ["library/result.txt"]
 
 
 @pytest.mark.asyncio

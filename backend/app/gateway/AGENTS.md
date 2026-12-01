@@ -6,7 +6,8 @@ its original consent must pass the final borrowed Work transaction.
 
 [Storage and CLI](../../../docs/STORAGE_SPACES.md), [snapshot reads](../../../docs/STORAGE_SPACES.md#workspace-files).
 Startup and periodic storage maintenance may repair a bound Home directory
-under lifecycle exclusion. Keep operator inspection read-only. Resident
+under lifecycle exclusion. After settlement, each pass carries on Homes' moves of
+earlier files (`earlier_files.py`). Keep operator inspection read-only. Resident
 confirmation and idle accounting are covered in [the registry guide](../../docs/RESIDENT_REGISTRY.md).
 Compose startup uses stdlib-only `app.storage_init`; keep its 600s process-group
 owner canonical. Inventory fallback loads only after confirmed containment;
