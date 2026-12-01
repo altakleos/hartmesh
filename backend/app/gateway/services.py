@@ -2746,6 +2746,8 @@ async def _start_run(
             instance_execution, connection_origin=connection_origin, batch_mode=batch_mode, proposal_submission=proposal_submission, proposal_account=proposal_account_admission(user) if proposal_submission else None
         )
         run_ctx = replace(run_ctx, agent_execution=instance_execution, mcp_task_repo=None, on_run_completed=None)
+        # The thread is a synth's, admitted just above: what streams back of it leaves its hidden messages out.
+        request.state.agent_conversation_thread_id = thread_id
         if body.multitask_strategy != "reject":
             from app.gateway.agent_conversations import require_conversation
 

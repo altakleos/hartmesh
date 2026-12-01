@@ -599,8 +599,10 @@ def request_app(service, *, actor=ALICE, permissions=("agents:read", "agents:wri
     from app.gateway.authz import AuthContext
     from app.gateway.refusals import refusal_handler
     from app.gateway.routers.agent_instances import router
+    from deerflow.agent_instances.contract import Refusal
 
     app = FastAPI()
+    app.add_exception_handler(Refusal, refusal_handler)
     app.state.agent_instances = service
     app.state.storage_spaces = service.files
 
@@ -904,7 +906,8 @@ async def test_company_connection_routes_follow_live_grants_and_provider_switch(
         [row] = (await manager.get(path)).json()["connections"]
         give = path + "/" + row["id"]
         assert (await member.get(path)).json() == {"connections": []}
-        assert (await member.put(give)).json()["reason"] == "not-owner"
+        refused = await member.put(give)
+        assert (refused.status_code, refused.json()["reason"], refused.json()["owner_id"]) == (403, "not-owner", ALICE.subject_id)
         async with http(ALICE, source="pat") as token:
             assert (await token.put(give)).status_code == 403
         async with http(ALICE, permissions=("agents:read",)) as limited:

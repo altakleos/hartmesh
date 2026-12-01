@@ -178,6 +178,8 @@ def granted_connections(instance):
 
 
 def list_connections(instance, *, manager):
+    """The company connections as one person sees them: ``manager`` is True for the synth's owner,
+    who sees every connection and its switch; everyone else sees only the ones switched on."""
     raw = _current()
     entries = _grants(raw, instance)
     result = []
@@ -219,7 +221,7 @@ def connection_recipients(raw):
 
 
 def change_grant(instance, selector, actor_id, *, give):
-    """The caller retains current Manage authority through this locked change."""
+    """The caller is the synth's owner and keeps that through this locked change."""
     try:
         file = ExtensionsConfig.resolve_config_path()
     except (OSError, ValueError, RuntimeError):

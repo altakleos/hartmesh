@@ -14,6 +14,7 @@ from fastapi.responses import StreamingResponse
 
 from app.gateway.authz import require_permission
 from app.gateway.deps import get_feedback_repo, get_run_event_store, get_run_manager, get_run_store, get_stream_bridge
+from app.gateway.hidden_context import hide_context
 from app.gateway.pagination import trim_run_message_page
 from app.gateway.run_models import RunCreateRequest
 from app.gateway.services import (
@@ -89,7 +90,11 @@ async def stateless_wait(body: RunCreateRequest, request: Request) -> dict:
             snapshot = await accessor.aget(config)
             snapshot_config = snapshot.config or {}
             if snapshot_config.get("configurable", {}).get("checkpoint_id"):
-                return serialize_channel_values_for_api(snapshot.values)
+                from app.gateway.agent_conversations import require_conversation
+
+                # Marks the request when the thread is a synth's, so that its hidden messages are left out.
+                await require_conversation(request, thread_id)
+                return hide_context(request, thread_id, serialize_channel_values_for_api(snapshot.values))
         except Exception:
             logger.exception("Failed to fetch final state for run %s", record.run_id)
 
@@ -143,7 +148,7 @@ async def run_messages(
         after_seq=after_seq,
     )
     data, has_more = trim_run_message_page(rows, limit=limit, after_seq=after_seq)
-    return {"data": data, "has_more": has_more}
+    return {"data": hide_context(request, run["thread_id"], data), "has_more": has_more}
 
 
 @router.get("/{run_id}/feedback")

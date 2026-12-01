@@ -110,9 +110,15 @@ async def test_http_memory_management_and_provider_ceiling(instances, tmp_path, 
         exported = await client.get(endpoint + "/export")
         assert exported.status_code == 200 and exported.json()["facts"][0]["content"] == "HTTP instance fact"
         assert (await client.delete(endpoint)).status_code == 200
+    from app.gateway.refusals import refusal_handler
+    from deerflow.agent_instances.contract import Refusal
+
     shared = app_for(agents, authority, threads, monkeypatch, permissions=["agents:read", "agents:write", "memory:read", "memory:write"])
+    shared.add_exception_handler(Refusal, refusal_handler)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=shared), base_url="http://test", cookies={"access_token": "fixture"}) as client:
-        assert [(await client.request(method, endpoint)).status_code for method in ("GET", "DELETE")] == [403, 403]
+        # Only the owner reads or changes the memory; a person it is shared with is told so.
+        answers = [await client.request(method, endpoint) for method in ("GET", "DELETE")]
+        assert [(answer.status_code, answer.json()["reason"]) for answer in answers] == [(403, "not-owner")] * 2
     limited = app_for(agents, authority, threads, monkeypatch, actor=ALICE, permissions=["agents:read"])
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=limited), base_url="http://test", cookies={"access_token": "fixture"}) as client:
         assert (await client.get(endpoint)).status_code == 403
@@ -172,15 +178,21 @@ async def test_distinct_instances_share_neither_facts_nor_summaries_and_new_chat
     scoped = base.with_storage(await memory.bind(actor=ALICE, instance_id=one.id, management_write=True))
     assert "personal secret" not in await asyncio.to_thread(scoped.get_context, "alice", agent_name="analyst")
     document, fact = await asyncio.to_thread(scoped.create_fact, "Company preference", agent_name="analyst", user_id="alice")
-    document["user"]["workContext"]["summary"] = "Company summary"
-    await asyncio.to_thread(scoped.import_memory, document, agent_name="analyst", user_id="alice")
+    # An import brings no summary, so the profile an earlier assistant kept is put in the row as the upgrade left it.
+    async with sf() as session, session.begin():
+        row = await session.get(AgentMemoryRow, one.id)
+        stored = json.loads(json.dumps(row.document))
+        stored["user"]["workContext"] = {"summary": "Company summary", "updatedAt": "2026-01-01T00:00:00Z"}
+        row.document = stored
+    assert "Company summary" in (await asyncio.to_thread(scoped.get_memory, agent_name="analyst", user_id="alice"))["user"]["workContext"]["summary"]
     for actor in (ALICE, BOB):
         chat = await authority.create(actor=actor, instance_id=one.id, creation_id=operation())
         execution = await authority.execution(actor=actor, thread_id=chat["thread_id"])
-        retained = base.with_storage(await memory.bind(actor=actor, instance_id=one.id, execution=execution))
+        retained = base.with_storage(await memory.bind(actor=actor, instance_id=one.id, execution=execution), synth=True, brief="")
         content = await asyncio.to_thread(retained.get_context, actor.subject_id, agent_name="analyst")
-        assert "Company summary" in content and "Company preference" in content and "personal secret" not in content
-    with pytest.raises(NotOwner):
+        # A synth's runs are given what it learned and no summary of anyone, which the owner still reads and removes.
+        assert "Company summary" not in content and "Company preference" in content and "personal secret" not in content
+    with pytest.raises((NotOwner, AgentDenied)):
         await memory.bind(actor=BOB, instance_id=two.id)
     empty = base.with_storage(await memory.bind(actor=ALICE, instance_id=two.id))
     assert (await asyncio.to_thread(empty.get_memory, agent_name="analyst", user_id="alice"))["facts"] == []
@@ -324,7 +336,7 @@ async def test_manager_construction_does_not_hold_mutex_while_waiting_for_host_l
 
     memory = InstanceMemory(None)
     loop = asyncio.get_running_loop()
-    execution = SimpleNamespace(owner_loop=loop, requester=ALICE, instance=SimpleNamespace(id="a" * 32))
+    execution = SimpleNamespace(owner_loop=loop, requester=ALICE, instance=SimpleNamespace(id="a" * 32), definition=SimpleNamespace(soul=""))
     entered, release = asyncio.Event(), asyncio.Event()
 
     async def blocked_bind(**kwargs):
@@ -377,7 +389,7 @@ async def test_shutdown_waits_for_construction_without_blocking_host_finish(tmp_
     from deerflow.agent_instances.memory import SqlMemoryStorage
 
     memory = InstanceMemory(None)
-    execution = SimpleNamespace(owner_loop=asyncio.get_running_loop(), requester=ALICE, instance=SimpleNamespace(id="a" * 32))
+    execution = SimpleNamespace(owner_loop=asyncio.get_running_loop(), requester=ALICE, instance=SimpleNamespace(id="a" * 32), definition=SimpleNamespace(soul=""))
     entered, release = asyncio.Event(), asyncio.Event()
 
     async def bind(**kwargs):

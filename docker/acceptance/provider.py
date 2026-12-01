@@ -304,7 +304,7 @@ def reply(body: dict[str, Any]) -> dict[str, Any]:
                     raise ValueError("Missing confirmed result from the helper")
             if notice_work and tool_index == 3:
                 refused = receipt_text(previous, message, "call_work_3", "notices_read_notice", "error", "exception")
-                notice_revoked = refused == "Error: Tool 'notices_read_notice' failed: A manager took away this connection. Ask a manager if it is needed again."
+                notice_revoked = refused == "Error: Tool 'notices_read_notice' failed: The owner of this synth switched this connection off for it."
             if notice_work and tool_index == 4:
                 notice_report = receipt_text(previous, message, "call_work_4", "report_work", "success", "tool_return")
             if isinstance(content, list) and notice_work and tool_index in (1, 2) and "notices_read_notice" in offered:
@@ -468,7 +468,7 @@ def work_reply(body, turn, *, notice_revoked, notice_report, wrap_up):
                 final_observation(notices[1] + "-revoke")
             elif len(results) == 4:
                 if not notice_revoked:
-                    raise ValueError("The notice call did not confirm the manager’s revocation")
+                    raise ValueError("The notice call did not confirm the owner’s revocation")
                 name, arguments = "report_work", {"report": {
                     "operation_id": hashlib.sha256((work_id + ":" + attempt_id).encode()).hexdigest()[:32], "expected_revision": revision,
                     "action": "outcome", "statement": NOTICE_STATEMENT,
