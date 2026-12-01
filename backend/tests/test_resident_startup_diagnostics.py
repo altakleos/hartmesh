@@ -85,7 +85,7 @@ async def test_unfinished_retry_does_not_report_the_previous_failure(caplog):
 @pytest.mark.parametrize("execution, reason", [("unavailable", "storage-unavailable"), ("ready", None)])
 async def test_startup_agent_line_follows_execution_readiness(monkeypatch, caplog, execution, reason):
     status = ss.ExecutionStatus()
-    app = SimpleNamespace(state=SimpleNamespace(agent_execution=status, storage_spaces=SimpleNamespace(catalog=SimpleNamespace(volumes={}))))
+    app = SimpleNamespace(state=SimpleNamespace(agent_execution=status, storage_spaces=SimpleNamespace(catalog=SimpleNamespace(volumes={}), assignable_slots=lambda kind, *, unverified=(): set())))
     monkeypatch.setattr(ss, "storage_state", AsyncMock(return_value=SimpleNamespace(state="ready")))
     monkeypatch.setattr(ss, "get_agents_api_config", lambda: SimpleNamespace(synths=2, synths_per_user=1))
     monkeypatch.setattr(ss, "execution_state", AsyncMock(return_value=SimpleNamespace(execution=execution, reason=reason)))
