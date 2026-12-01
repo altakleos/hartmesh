@@ -49,7 +49,7 @@ and drained. Errors carry fixed protocol text, never provider payloads or secret
 32-character lowercase hexadecimal publication ID. Its presence requires trusted
 internal authentication and a currently available real human owner. The Gateway
 requires an existing thread owned by that exact human and an actual configured
-`AgentConversations` authority. A bound instance also requires current Use and
+`AgentConversations` authority. A bound instance also requires current access and
 conversation readability before its normal host execution admission. Missing
 authority returns 503; unavailable access returns 404 before readiness effects.
 
@@ -105,8 +105,8 @@ a fixed 503 without acknowledgement, even if a backend raises HTTP 404 itself.
 An already-started SQL source read drains before cancellation leaves its owner
 scope and session; teardown must not abandon a database connection.
 
-Bound conversation reads additionally require current Inspect, including the
-existing permission for a Use-only requester to read their own unprotected chat.
+Bound conversation reads additionally require current access and being in the
+conversation; an assignment's needs access alone.
 They need no execution readiness. Every strict lookup refreshes the human,
 stored owner, original binding, thread incarnation and grants after source reads,
 before acknowledging data or absence. SQL requires its actual binding reader;

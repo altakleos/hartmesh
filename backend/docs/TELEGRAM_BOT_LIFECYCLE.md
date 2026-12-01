@@ -4,6 +4,9 @@ The parts of `app/telegram_bots/` that run a bot rather than a chat: recovery, c
 preparation, polling, the supervisor, binding, tokens and health, a bot's profile, and strangers. The module guide is
 [`app/telegram_bots/AGENTS.md`](../app/telegram_bots/AGENTS.md).
 
+Where this guide says Use or Inspect, read access to the agent; where it says Manage,
+read its owner. A policy belongs to every agent, whatever its custody was.
+
 ## Recovery
 
 `recovery.py` is the Supervisor-owned bounded scheduler over the publication
