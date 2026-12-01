@@ -389,6 +389,7 @@ OPERATIONS = [
     ("op-grant-member-off", "company", "ann", ("ann",), {**ADD, "member_id": "cat"}, "ann", "active", "complete", "active", {"cat"}),
     ("op-grant-default", "company", "ann", ("ann",), {**ADD, "member_id": "default"}, "ann", "active", "complete", "active", {"default"}),
     ("op-grant-nobody", "company", "ann", ("ann",), {"action": "grant", "permissions": 3}, "ann", "active", "complete", "active", set()),
+    ("op-grant-odd", "company", "ann", ("ann",), {**ADD, "member_id": ["ben"]}, "ann", "active", "complete", "active", set()),
     ("op-grant-no-level", "company", "ann", ("ann",), {"action": "grant", "member_id": "ben"}, "ann", "active", "complete", "active", {"ben"}),
     ("op-default", "company", "ann", ("ann",), WRITE, "default", "active", "pending", "suspended", set()),
     ("op-default-own", "personal", "default", ("default",), WRITE, "default", "active", "pending", "suspended", set()),
@@ -1171,7 +1172,7 @@ def statements(act):
     active = [False]
 
     def listen(_connection, _cursor, statement, _parameters, _context, _many):
-        if "UPDATE agent_instances SET generation = generation" in statement or statement.startswith("LOCK TABLE storage_spaces"):
+        if "UPDATE agent_instances SET generation = generation" in statement or statement.startswith("LOCK TABLE"):
             active[0] = True
         if active[0] and not statement.lstrip().startswith(("SELECT", "PRAGMA")):
             seen.append(statement)
@@ -1369,6 +1370,30 @@ def test_entering_the_revision_again_changes_nothing(template, ready):
     assert (database.contents(), schema(database), lines) == (after, shape, [])
     database.upgrade("head")
     migrated_once(database)
+
+
+def test_an_upgrade_that_was_rolled_back_is_never_announced(template, ready):
+    """Not by a later commit of the same connection either."""
+    module = import_module(f"deerflow.persistence.migrations.versions.{REVISION}")
+    asyncio.run(ready.engine.dispose())
+    database = template.copy(ready)
+
+    def work(connection):
+        with Operations.context(MigrationContext.configure(connection)):
+            module.upgrade()
+        connection.rollback()
+        connection.execute(sa.text("UPDATE users SET needs_setup = true WHERE id = 'ann'"))
+        connection.commit()
+
+    async def body():
+        async with database.engine.connect() as connection:
+            await connection.run_sync(work)
+
+    with operator_lines() as lines:
+        asyncio.run(body())
+    assert lines == []
+    assert database.version() == [(PREVIOUS,)]
+    assert "custody" in database.rows("agent_instances")[0]
 
 
 @pytest.mark.parametrize(
