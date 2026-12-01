@@ -22,6 +22,7 @@ from app.gateway.conversation_file_import import PresentedFileSelection, SharedP
 from app.gateway.routers.agent_instances import _service
 from app.gateway.routers.spaces import StrictRequest, _actor
 from app.gateway.storage_spaces import require_execution
+from deerflow.agent_instances import agent_access
 from deerflow.agent_instances.agent_files import AgentFileRefusal
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied, InstanceIdentity
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
@@ -199,13 +200,13 @@ async def _home(request, service, instance_id):
         instance = InstanceIdentity.from_row(row) if row is not None else None
     if instance is None or instance.home_id is None:
         raise HTTPException(404, "Resource or file is unavailable")
-    home = await service.files.registry.get(actor=actor, space_id=instance.home_id, permission=Permission.WRITE)
+    home = await service.files.registry.get(actor=agent_access.area(instance, actor), space_id=instance.home_id, permission=Permission.WRITE)
     return instance, actor, home.generation
 
 
 def _human_admission(service, instance, actor, generation, operation_id):
     async def admit(session, _rows):
-        await service.files.registry.admit_in_session(session, actor=actor, requests={instance.home_id: (Permission.WRITE, generation)}, operation_id=(instance.home_id, operation_id))
+        await service.files.registry.admit_in_session(session, actor=agent_access.area(instance, actor), requests={instance.home_id: (Permission.WRITE, generation)}, operation_id=(instance.home_id, operation_id))
 
     return admit
 

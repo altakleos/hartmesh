@@ -16,6 +16,7 @@ from app.gateway.routers.files import UserFileInfo
 from app.gateway.routers.shared import SharedFileInfo, _may_remove, _publisher_names, _shared_mutation, private_snapshot_origins
 from app.gateway.routers.spaces import MAX_TEXT_BYTES, SpaceFileResponse, StorageRoute, StrictRequest, _actor, text_result
 from app.gateway.storage_features import current_feature_service, storage_feature
+from deerflow.agent_instances import agent_access
 from deerflow.agent_instances.contract import AgentDenied
 from deerflow.config.paths import get_paths
 from deerflow.features.paths import FeaturePaths
@@ -239,7 +240,8 @@ async def _agent_home(request, instance_id):
         raise HTTPException(404, "Agent Home is unavailable") from None
     if not instance.home_id or instance.status not in {"active", "suspended", "archived"}:
         raise HTTPException(404, "Agent Home is unavailable")
-    home = await agents.files.registry.get(actor=actor, space_id=instance.home_id, permission=Permission.READ)
+    host = agent_access.area(instance, actor)
+    home = await agents.files.registry.get(actor=host, space_id=instance.home_id, permission=Permission.READ)
     inspect = agents.space_audience_admission(home.id, actor, expected_instance=instance)
 
     async def admit(session, rows):
@@ -247,7 +249,7 @@ async def _agent_home(request, instance_id):
             raise SpaceDenied("This agent Home changed; refresh the Files tab")
         await inspect(session)
 
-    return agents.files, actor, home.id, admit
+    return agents.files, host, home.id, admit
 
 
 @router.get("/agents/{instance_id}/folder")

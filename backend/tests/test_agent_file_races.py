@@ -6,14 +6,13 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
-from _storage_spaces_test_support import ALICE, BOB, operation
+from _storage_spaces_test_support import BOB, operation
 from test_agent_file_http import file_app
 from test_agent_instances import instances as instances
 
 from deerflow.agent_instances.agent_files import AgentFiles
-from deerflow.agent_instances.contract import AgentPermission
+from deerflow.agent_instances.contract import ALL_AGENT_PERMISSIONS, AgentPermission
 from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
-from deerflow.spaces.contract import Permission
 
 
 async def checkpoints():
@@ -28,13 +27,10 @@ async def checkpoints():
 @pytest.mark.parametrize("conversation", [False, True])
 async def test_revocation_after_body_admission_but_during_hash_refuses_publication(instances, monkeypatch, conversation):
     app, agents, agent, authority, sf = await file_app(instances, monkeypatch, actor=BOB)
+    async with sf() as session, session.begin():
+        session.add(AgentInstanceGrantRow(instance_id=agent.id, user_id="bob", permissions=int(AgentPermission.USE if conversation else ALL_AGENT_PERMISSIONS)))
     if conversation:
-        async with sf() as session, session.begin():
-            session.add(AgentInstanceGrantRow(instance_id=agent.id, user_id="bob", permissions=int(AgentPermission.USE)))
         chat = await authority.create(actor=BOB, instance_id=agent.id, creation_id=operation())
-    else:
-        home = await agents.files.registry.get(actor=ALICE, space_id=agent.home_id)
-        await agents.files.registry.set_grant(actor=ALICE, space_id=agent.home_id, subject=BOB, permissions=Permission.READ | Permission.WRITE, expected_generation=home.generation, acknowledge_existing_data=True)
     entered, release = asyncio.Event(), threading.Event()
     loop, original_hash = asyncio.get_running_loop(), AgentFiles._hash
 
@@ -53,12 +49,12 @@ async def test_revocation_after_body_admission_but_during_hash_refuses_publicati
             task = asyncio.create_task(client.put(prefix + "/home/content", params={"operation_id": operation(), "path": "uploads/given.txt"}, content=b"not published"))
         try:
             await asyncio.wait_for(entered.wait(), 10)
-            if conversation:
-                async with sf() as session, session.begin():
-                    await session.delete(await session.get(AgentInstanceGrantRow, (agent.id, "bob")))
-            else:
-                home = await agents.files.registry.get(actor=ALICE, space_id=agent.home_id)
-                await agents.files.registry.set_grant(actor=ALICE, space_id=agent.home_id, subject=BOB, permissions=Permission.READ, expected_generation=home.generation, acknowledge_existing_data=True)
+            async with sf() as session, session.begin():
+                row = await session.get(AgentInstanceGrantRow, (agent.id, "bob"))
+                if conversation:
+                    await session.delete(row)
+                else:
+                    row.permissions = int(AgentPermission.USE | AgentPermission.INSPECT)
             release.set()
             response = await asyncio.wait_for(task, 10)
             assert response.status_code == (404 if conversation else 403), response.text
