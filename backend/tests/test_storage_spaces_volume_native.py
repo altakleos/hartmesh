@@ -29,6 +29,13 @@ from _storage_spaces_native_test_support import prepare_consumer_container, read
 from deerflow.spaces.backings import BackingUnavailable, PreparedVolumeCatalog
 
 
+def host(instance, person):
+    """The host on a synth's Home, where nobody holds a right, for its owner."""
+    from deerflow.agent_instances import agent_access
+
+    return agent_access.area(instance, person, admitted=agent_access.home_rights("owner"))
+
+
 @contextmanager
 def _allow_disposable_loop_deallocation(catalog, spec):
     """Remount this fixture on a freshly owned, never-protected loop.
@@ -447,7 +454,7 @@ async def resident_runtime(resident_backing, tmp_path, monkeypatch):
     from deerflow.config.app_config import AppConfig, pop_current_app_config, push_current_app_config
     from deerflow.config.sandbox_config import SandboxConfig
     from deerflow.persistence import models  # noqa: F401 -- register complete ORM
-    from deerflow.persistence.agent_instances.model import AgentInstanceRow
+    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentInstanceRow
     from deerflow.persistence.base import Base
     from deerflow.persistence.thread_meta.sql import ThreadMetaRepository
     from deerflow.runtime.runs.manager import RunManager
@@ -486,9 +493,10 @@ async def resident_runtime(resident_backing, tmp_path, monkeypatch):
             creation_id=uuid.uuid4().hex,
             name="Qualification AI employee",
             custody="company",
-            supervisor=bob,
             definition=DefinitionSnapshot.capture(owner_id="alice", config={"name": "analyst", "skills": [], "mcp_plugins": []}, soul="Analyze team work."),
         )
+        async with sf() as session, session.begin():
+            session.add(AgentInstanceGrantRow(instance_id=instance.id, user_id=bob.subject_id, shared_by=alice.subject_id))
         app_config = AppConfig(
             models=[],
             sandbox=SandboxConfig(
@@ -554,8 +562,8 @@ async def resident_runtime(resident_backing, tmp_path, monkeypatch):
                     errors.append(error)
             try:
                 if files is not None and instance is not None and files.attachments is not None:
-                    home = await files.registry.get(actor=alice, space_id=instance.home_id)
-                    await files.attachments.retire(reason="storage-recovery", actor=alice, space_id=home.id, expected_generation=home.generation)
+                    home = await files.registry.get(actor=host(instance, alice), space_id=instance.home_id)
+                    await files.attachments.retire(reason="storage-recovery", actor=host(instance, alice), space_id=home.id, expected_generation=home.generation)
                     containment["confirmed"] = True
             except BaseException as error:
                 errors.append(error)
@@ -706,7 +714,7 @@ async def test_agent_two_chats_use_one_qualified_home_with_real_aio_protocol(res
         lifecycle = InstanceLifecycle(agents)
         stopped = await lifecycle.change(actor=alice, instance_id=instance.id, expected_generation=instance.generation, operation_id=uuid.uuid4().hex, action="suspend")
         assert stopped["complete"] and stopped["instance"].status == "suspended"
-        assert await files.read(actor=alice, space_id=instance.home_id, path="wiki/home.md", max_bytes=1024) == b"# Team wiki\n"
+        assert await files.read(actor=host(instance, alice), space_id=instance.home_id, path="wiki/home.md", max_bytes=1024) == b"# Team wiki\n"
         restored = await lifecycle.change(actor=alice, instance_id=instance.id, expected_generation=stopped["instance"].generation, operation_id=uuid.uuid4().hex, action="restore")
         assert restored["complete"] and restored["instance"].home_id == instance.home_id
         third = await native_prepare(runtime, bob, two["thread_id"])
@@ -719,8 +727,8 @@ async def test_agent_two_chats_use_one_qualified_home_with_real_aio_protocol(res
         assert await await_drained(run_file_io(third.sandbox.read_file, "/mnt/spaces/home/wiki/home.md")) == "# Team wiki\n"
         assert "retained" in await await_drained(run_file_io(third.sandbox.execute_command, "python3 -c \"import sqlite3; print(sqlite3.connect('/mnt/spaces/home/catalog.sqlite').execute('select value from work').fetchone()[0])\""))
         await await_drained(run_file_io(third.close))
-        home = await files.registry.get(actor=alice, space_id=instance.home_id)
-        await files.attachments.retire(reason="storage-recovery", actor=alice, space_id=home.id, expected_generation=home.generation)
+        home = await files.registry.get(actor=host(instance, alice), space_id=instance.home_id)
+        await files.attachments.retire(reason="storage-recovery", actor=host(instance, alice), space_id=home.id, expected_generation=home.generation)
         containment["confirmed"] = True
     finally:
         if first is not None:
@@ -730,8 +738,8 @@ async def test_agent_two_chats_use_one_qualified_home_with_real_aio_protocol(res
         if third is not None:
             await await_drained(run_file_io(third.close))
         if not containment["confirmed"] and getattr(files, "attachments", None) is not None:
-            home = await files.registry.get(actor=alice, space_id=instance.home_id)
-            await files.attachments.retire(reason="storage-recovery", actor=alice, space_id=home.id, expected_generation=home.generation)
+            home = await files.registry.get(actor=host(instance, alice), space_id=instance.home_id)
+            await files.attachments.retire(reason="storage-recovery", actor=host(instance, alice), space_id=home.id, expected_generation=home.generation)
             containment["confirmed"] = True
 
 

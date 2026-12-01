@@ -406,9 +406,7 @@ async def _storage_features(request, config):
         mine, own = 0, "ready"
         if owner is not None:
             async with files.registry._sf() as session:
-                mine = await session.scalar(
-                    select(func.count()).select_from(AgentInstanceRow).where(prepared_as("personal"), AgentInstanceRow.owner_id == owner, AgentInstanceRow.status.in_(NOT_DELETED))
-                )
+                mine = await session.scalar(select(func.count()).select_from(AgentInstanceRow).where(prepared_as("personal"), AgentInstanceRow.owner_id == owner, AgentInstanceRow.status.in_(NOT_DELETED)))
                 link = await session.get(StorageFeatureLinkRow, ("hm.user-space", "human:" + owner))
                 space_id = link.space_id if link is not None else None
             if state.state not in ("off", "unavailable"):

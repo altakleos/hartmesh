@@ -18,8 +18,7 @@ from test_agent_file_http import file_app
 from test_agent_instances import make_instances
 
 from app.gateway.routers.spaces import router as space_router
-from deerflow.agent_instances.contract import AgentPermission
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
+from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.spaces.files import SpaceBackingRow, SpaceFileOperationRow
 from deerflow.spaces.filesystem import ConfinedFilesystem
 
@@ -115,7 +114,7 @@ async def serve(thread_id, folder):
         async with aclosing(make_instances(folder, SimpleNamespace(param="sqlite"), patch)) as fixture:
             app, agents, agent, authority, sf = await file_app(await anext(fixture), patch, creation_id="a" * 32)
             app.include_router(space_router)
-            home = await agents.files.registry.get(actor=ALICE, space_id=agent.home_id)
+            home = await agents.files.registry.get(actor=agent.principal, space_id=agent.home_id)
             async with sf() as session:
                 backing = await session.get(SpaceBackingRow, home.backing_handle)
             hold_first_intent(app, agents.files.registry, agents.files.catalog.verified[backing.slot_id].data_path, sf, patch)
@@ -124,8 +123,7 @@ async def serve(thread_id, folder):
             @app.post("/test/revoke-use")
             async def revoke_use():
                 async with sf() as session, session.begin():
-                    grant = await session.get(AgentInstanceGrantRow, (agent.id, ALICE.subject_id))
-                    grant.permissions = int(AgentPermission.INSPECT)
+                    (await session.get(AgentInstanceRow, agent.id)).owner_id = "another-person"
                 return {"revoked": True}
 
             await authority.create(actor=ALICE, instance_id=agent.id, thread_id=thread_id, creation_id="b" * 32)

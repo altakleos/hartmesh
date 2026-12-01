@@ -2740,13 +2740,7 @@ async def _start_run(
             elif work_attempt is None and scheduled_task_runtime is None and publication is None and origin is None and connection_origin is not None and connection_origin.kind == "message":
                 batch_mode = "submit"
         proposal_submission = (
-            work_attempt is None
-            and scheduled_task_runtime is None
-            and publication is None
-            and origin is None
-            and connection_origin is not None
-            and connection_origin.kind == "message"
-            and interactive_proposal_turn(request, body)
+            work_attempt is None and scheduled_task_runtime is None and publication is None and origin is None and connection_origin is not None and connection_origin.kind == "message" and interactive_proposal_turn(request, body)
         )
         instance_execution = replace(
             instance_execution, connection_origin=connection_origin, batch_mode=batch_mode, proposal_submission=proposal_submission, proposal_account=proposal_account_admission(user) if proposal_submission else None

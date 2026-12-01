@@ -384,6 +384,6 @@ async def test_a_shared_requester_can_cancel_a_bound_job_without_gaining_other_c
             detail = await client.get(f"{prefix}/mine")
             assert detail.status_code == 200 and detail.json()["controls"] == (["cancel"] if ceiling else [])
             assert (await client.post(f"{prefix}/other/cancel")).status_code == 404
-            assert (await client.post(f"{prefix}/mine/pause")).status_code == (409 if ceiling else 403)
+            assert (await client.post(f"{prefix}/mine/pause")).status_code == 409
             assert (await client.post(f"{prefix}/mine/cancel")).status_code == (200 if ceiling else 403)
             assert app.state.subagent_batch_service.cancel_batch.await_count == int(ceiling)

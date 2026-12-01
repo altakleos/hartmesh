@@ -26,7 +26,7 @@ DESCRIPTION = (
 )
 
 
-def execution(custody, *, work_policy=None):
+def execution(sharing, *, work_policy=None):
     config = {"name": "helper"}
     if work_policy is not None:
         config["work_policy"] = {"enabled": work_policy}
@@ -35,10 +35,9 @@ def execution(custody, *, work_policy=None):
         id="a" * 32,
         principal=PrincipalRef("nonhuman", "agent:" + "a" * 32),
         name="Helper",
-        custody=custody,
-        owner_id="creator" if custody == "personal" else None,
+        owner_id="creator",
         creator_id="creator",
-        supervisor=PrincipalRef("human", "creator"),
+        sharing={"personal": "private", "company": "shared"}.get(sharing, sharing),
         definition_revision=definition.revision,
         home_id="b" * 32,
         status="active",
@@ -100,9 +99,9 @@ def test_show_web_page_refuses_agent_pages_outside_an_agent(page, kind):
 
 
 @pytest.mark.parametrize("page", AGENT_PAGES)
-@pytest.mark.parametrize("custody", ("personal", "company"))
-def test_show_web_page_accepts_agent_pages_for_both_instance_kinds(page, custody):
-    assert offer(page, context(custody)).artifact["web_page"]["key"] == page
+@pytest.mark.parametrize("sharing", ("private", "shared"))
+def test_show_web_page_accepts_agent_pages_for_private_and_shared_synths(page, sharing):
+    assert offer(page, context(sharing)).artifact["web_page"]["key"] == page
 
 
 def test_show_web_page_refuses_memory_for_a_custom_agent():
@@ -161,9 +160,9 @@ def test_show_web_page_tool_node_injects_runtime_and_preserves_artifact():
     assert result.artifact == {"web_page": {"version": 1, "kind": "web_page", "key": "files"}}
 
 
-@pytest.mark.parametrize("custody", ["personal", "company"])
+@pytest.mark.parametrize("sharing", ["private", "shared"])
 @pytest.mark.parametrize("mode", ["chat", "work", "subagent"])
-def test_actual_instance_assembly_offers_page_tool_only_for_normal_chat(monkeypatch, custody, mode):
+def test_actual_instance_assembly_offers_page_tool_only_for_normal_chat(monkeypatch, sharing, mode):
     from dataclasses import replace
     from types import SimpleNamespace
 
@@ -172,7 +171,7 @@ def test_actual_instance_assembly_offers_page_tool_only_for_normal_chat(monkeypa
     from deerflow.agents.lead_agent import agent
 
     config = TestLeadAgentAssembly._isolate_from_the_ambient_config(monkeypatch)
-    bound = replace(execution(custody), work=SimpleNamespace() if mode == "work" else None)
+    bound = replace(execution(sharing), work=SimpleNamespace() if mode == "work" else None)
     context = {AGENT_EXECUTION_CONTEXT_KEY: bound, "is_subagent": mode == "subagent"}
     if mode == "work":
         context["interaction_mode"] = "autonomous"
@@ -183,10 +182,10 @@ def test_actual_instance_assembly_offers_page_tool_only_for_normal_chat(monkeypa
         assert {"read_work_context", "report_work"} <= set(names)
 
 
-@pytest.mark.parametrize("custody", ["personal", "company"])
+@pytest.mark.parametrize("sharing", ["private", "shared"])
 @pytest.mark.parametrize("enabled", [None, False, True])
 @pytest.mark.parametrize("mode", ["chat", "work", "subagent"])
-def test_actual_assembly_offers_proposals_only_for_adopted_work_chat(monkeypatch, custody, enabled, mode):
+def test_actual_assembly_offers_proposals_only_for_adopted_work_chat(monkeypatch, sharing, enabled, mode):
     from dataclasses import replace
     from types import SimpleNamespace
 
@@ -195,7 +194,7 @@ def test_actual_assembly_offers_proposals_only_for_adopted_work_chat(monkeypatch
     from deerflow.agents.lead_agent import agent
 
     config = TestLeadAgentAssembly._isolate_from_the_ambient_config(monkeypatch)
-    bound = replace(execution(custody, work_policy=enabled), work=SimpleNamespace() if mode == "work" else None)
+    bound = replace(execution(sharing, work_policy=enabled), work=SimpleNamespace() if mode == "work" else None)
     ctx = {AGENT_EXECUTION_CONTEXT_KEY: bound, "is_subagent": mode == "subagent"}
     if mode == "work":
         ctx["interaction_mode"] = "autonomous"

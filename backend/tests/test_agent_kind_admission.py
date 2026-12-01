@@ -11,6 +11,7 @@ from test_agent_instances import create, definition
 from test_agent_instances import instances as instances
 
 from deerflow.agent_instances.contract import AgentDenied, Refusal
+from deerflow.agent_instances.service import prepared_as
 from deerflow.config import agents_api_config
 from deerflow.config.agents_api_config import AgentsApiConfig
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
@@ -31,9 +32,7 @@ def policy(service, *, prepared=4, allowed_key=4):
     async def allowance(kind, *, session):
         assert session.in_transaction() and session.is_active
         assert session.bind is service._sf.kw["bind"]
-        count = await session.scalar(
-            select(func.count()).select_from(AgentInstanceRow).where(AgentInstanceRow.custody == ("personal" if kind == "assistant" else "company"), AgentInstanceRow.status.in_(("provisioning", "active", "suspended", "archived")))
-        )
+        count = await session.scalar(select(func.count()).select_from(AgentInstanceRow).where(prepared_as("personal" if kind == "assistant" else "company"), AgentInstanceRow.status.in_(("provisioning", "active", "suspended"))))
         allowed = min(prepared, max(allowed_key, count))
         return SimpleNamespace(allowed=allowed, allowed_key=allowed_key, prepared=prepared, in_use=count, free=allowed - count)
 
@@ -250,7 +249,7 @@ async def test_actual_single_connection_http_company_copy_borrows_source_snapsho
     async with asyncio.timeout(5), httpx.AsyncClient(transport=httpx.ASGITransport(app=http_app(service)), base_url="http://test") as client:
         response = await client.post(f"/api/agent-instances/{source.id}/company-copy", json={"creation_id": operation(), "generation": source.generation, "name": "Company copy"})
     assert response.status_code == 201, response.text
-    assert response.json()["custody"] == "company"
+    assert response.json()["owner_id"] == "alice" and response.json()["id"] != source.id
 
 
 @pytest.mark.asyncio
@@ -284,8 +283,8 @@ async def test_company_copy_non_admin_is_forbidden_only_after_visible_source_adm
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("status", ["provisioning", "active", "suspended", "archived", "deleted"])
-async def test_personal_count_includes_unfinished_paused_and_retired_but_excludes_deleted(instances, status):
+@pytest.mark.parametrize("status", ["provisioning", "active", "suspended", "deleted"])
+async def test_personal_count_includes_unfinished_and_paused_but_excludes_deleted(instances, status):
     service, _files, sf, _catalog = instances
     policy(service)
     first = await create(service)
@@ -455,8 +454,8 @@ async def test_lifecycle_checks_manage_then_execution_and_allows_unverified_dele
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("action", ["archive", "delete", "backup", "restore", "recovery"])
-async def test_space_routes_preserve_agent_ownership_and_allow_recovery(instances, monkeypatch, action):
+@pytest.mark.parametrize("action", ["archive", "delete", "recovery"])
+async def test_space_routes_know_no_home_not_even_for_the_synths_owner(instances, monkeypatch, action):
     import httpx
     from test_storage_spaces_routes import request_app
 
@@ -468,7 +467,7 @@ async def test_space_routes_preserve_agent_ownership_and_allow_recovery(instance
     async with sf.kw["bind"].begin() as connection:
         await connection.run_sync(StorageFeatureLinkRow.__table__.create)
     instance = await create(service)
-    home = await files.registry.get(actor=ALICE, space_id=instance.home_id)
+    home = await files.registry.get(actor=instance.principal, space_id=instance.home_id)
     effect = AsyncMock(return_value=home)
     monkeypatch.setattr(SpaceRecovery, "accept_current_state" if action == "recovery" else action, effect)
     app = request_app(files)
@@ -479,17 +478,9 @@ async def test_space_routes_preserve_agent_ownership_and_allow_recovery(instance
         body["acknowledge_uncertain_outcome"] = True
     else:
         body["action"] = action
-    if action == "restore":
-        body["backup_id"] = operation()
     suffix = "recovery" if action == "recovery" else "lifecycle"
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
         response = await client.post(f"/api/spaces/{home.id}/{suffix}", json=body)
-        if action in {"archive", "delete"}:
-            assert response.status_code == 409, response.text
-            assert response.json()["reason"] == "owned-space"
-            effect.assert_not_awaited()
-            async with sf() as session, session.begin():
-                (await session.get(AgentInstanceRow, instance.id)).status = "deleted"
-            response = await client.post(f"/api/spaces/{home.id}/{suffix}", json=body)
-        assert response.status_code == 200, response.text
-        effect.assert_awaited_once()
+        unknown = await client.post(f"/api/spaces/{operation()}/{suffix}", json=body)
+    assert (response.status_code, response.json()) == (unknown.status_code, unknown.json()) and response.status_code == 404, response.text
+    effect.assert_not_awaited()

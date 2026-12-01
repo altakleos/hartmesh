@@ -55,12 +55,7 @@ def frozen_followup(value, data):
             raise ValueError()
         people = routing["recipients"]
         if any(
-            type(person) is not dict
-            or set(person) != {"user_id", "name", "permissions"}
-            or type(person["user_id"]) is not str
-            or not person["user_id"]
-            or type(person["name"]) is not str
-            or not agent_access.meets(person["permissions"])
+            type(person) is not dict or set(person) != {"user_id", "name", "permissions"} or type(person["user_id"]) is not str or not person["user_id"] or type(person["name"]) is not str or not agent_access.meets(person["permissions"])
             for person in people
         ):
             raise ValueError()

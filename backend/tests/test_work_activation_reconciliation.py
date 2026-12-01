@@ -212,6 +212,8 @@ async def test_waiting_activation_rechecks_changed_facts_without_an_attempt(exec
             e.attachments.confirm_resident.assert_awaited_once_with(actor=e.admitted.instance.principal, home=e.claim.resources[0], incarnation=e.claim.incarnation)
         with pytest.raises(AgentDenied if changed == "authority" else ResidentRestarting):
             await task
+        if changed == "authority":
+            await set_access(e.sf, e.admitted.instance.id, e.admitted.requester, "shared")
         saved = await e.service.work.get(actor=e.admitted.requester, instance_id=e.admitted.instance.id, work_id=e.row["id"])
         assert saved["attempt"] is None and saved["revision"] == e.row["revision"]
         assert not e.residents.reservations and not e.launches and not e.events

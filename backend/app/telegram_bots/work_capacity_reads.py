@@ -91,10 +91,7 @@ class CapacityProjection:
         work, instance, permissions, person = rows[0][self.column : self.column + 4]
         shown = self.occupant
         if shown is not None and (
-            work is None
-            or instance is None
-            or (work.id, work.instance_id, work.objective, instance.name) != (shown.work_id, shown.instance_id, shown.objective, shown.instance_name)
-            or not agent_access.meets(permissions)
+            work is None or instance is None or (work.id, work.instance_id, work.objective, instance.name) != (shown.work_id, shown.instance_id, shown.objective, shown.instance_name) or not agent_access.meets(permissions)
         ):
             raise AuthorityUnavailable()
         scope = capacity_scope(self.link)

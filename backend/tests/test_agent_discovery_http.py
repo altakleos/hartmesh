@@ -10,14 +10,13 @@ import pytest
 from _storage_spaces_test_support import ALICE, BOB, operation
 from sqlalchemy import event, update
 from test_agent_conversation_http import app_for
-from test_agent_conversations import conversations
+from test_agent_conversations import conversations, join
 from test_agent_instances import create
 from test_agent_instances import instances as instances
 from test_agent_work_records import delegate
 from test_agent_work_records import work as work
 
 from deerflow.agent_instances.conversations import AgentConversations
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentProtectedContextRow
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
 
 
@@ -47,7 +46,7 @@ async def test_bindings_need_only_the_factory_and_read_the_whole_page_once(insta
     event.listen(engine, "before_cursor_execute", record)
     try:
         rows = await standalone.bindings([one["thread_id"], two["thread_id"], ordinary["thread_id"]])
-        assert rows == {thread["thread_id"]: {"id": agent.id, "name": agent.name, "custody": "personal", "status": "active", "requester_id": "alice"} for thread in (one, two)}
+        assert rows == {thread["thread_id"]: {"id": agent.id, "name": agent.name, "sharing": "shared", "status": "active", "requester_id": "alice"} for thread in (one, two)}
         assert len(statements) == 1
         assert await standalone.bindings([]) == {} and len(statements) == 1
     finally:
@@ -59,10 +58,10 @@ async def test_thread_rows_carry_the_binding_from_the_binding_table_not_from_met
     agents, authority, threads, _sf = await conversations(instances)
     agent = await create(agents, custody="company")
     chat = await authority.create(actor=ALICE, instance_id=agent.id, creation_id=operation())
-    forged = await threads.create(operation(), user_id="alice", metadata={"agent_instance": {"id": "forged", "custody": "company"}})
+    forged = await threads.create(operation(), user_id="alice", metadata={"agent_instance": {"id": "forged", "sharing": "shared"}})
     app = app_for(agents, authority, threads, monkeypatch, actor=ALICE)
     checkpoint_reader(monkeypatch)
-    expected = {"id": agent.id, "name": agent.name, "custody": "company", "status": "active", "requester_id": "alice"}
+    expected = {"id": agent.id, "name": agent.name, "sharing": "shared", "status": "active", "requester_id": "alice"}
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test", cookies={"access_token": "fixture"}) as client:
         response = await client.get("/api/threads/" + chat["thread_id"])
         assert response.status_code == 200, response.text
@@ -93,51 +92,48 @@ async def test_bound_thread_row_is_marked_with_the_agents_api_off(instances, mon
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("permission", [1, 2, 4])
-async def test_conversation_listing_filters_before_pagination_and_keeps_protected_context_private(instances, monkeypatch, permission):
+@pytest.mark.parametrize("joined", [False, True])
+async def test_conversation_listing_filters_before_pagination_and_holds_only_the_readers_own(instances, monkeypatch, joined):
+    """The owner reads another person's conversation only once they are in it."""
     agents, authority, threads, sf = await conversations(instances)
-    agent = await create(agents, custody="company", supervisor=BOB)
+    agent = await create(agents, custody="company", shared_with=BOB)
     stamp = datetime(2026, 10, 12, 9, 14, 2, tzinfo=UTC)
     for number, actor in ((1, ALICE), (2, BOB), (3, ALICE)):
         await authority.create(actor=actor, instance_id=agent.id, thread_id=str(number) * 32, display_name=f"Conversation {number}")
     async with sf() as session, session.begin():
         await session.execute(update(ThreadMetaRow).values(updated_at=stamp))
-        (await session.get(AgentInstanceGrantRow, (agent.id, "alice"))).permissions = permission
-        session.add(AgentProtectedContextRow(thread_id="3" * 32))
+    if joined:
+        await join(sf, {"thread_id": "2" * 32}, ALICE)
     app = app_for(agents, authority, threads, monkeypatch, actor=ALICE)
     await app.state.run_manager.create("2" * 32, user_id="bob")
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test", cookies={"access_token": "fixture"}) as client:
         endpoint = f"/api/agent-instances/{agent.id}/conversations"
         response = await client.get(endpoint)
-        if permission == 4:
-            assert response.status_code == 404, response.text
-            return
         assert response.status_code == 200, response.text
         rows = response.json()["conversations"]
-        assert [row["thread_id"] for row in rows] == [str(number) * 32 for number in ([1] if permission == 1 else [1, 2, 3])]
+        assert [row["thread_id"] for row in rows] == [str(number) * 32 for number in ([1, 2, 3] if joined else [1, 3])]
         assert rows[0] == {"thread_id": "1" * 32, "requester_id": "alice", "title": "Conversation 1", "updated_at": stamp.isoformat(), "running": False}
         response = await client.get(endpoint, params={"limit": 1, "offset": 1})
         assert response.status_code == 200, response.text
-        assert response.json()["conversations"] == ([] if permission == 1 else [{"thread_id": "2" * 32, "requester_id": "bob", "title": "Conversation 2", "updated_at": stamp.isoformat(), "running": True}])
+        second = {"thread_id": "2" * 32, "requester_id": "bob", "title": "Conversation 2", "updated_at": stamp.isoformat(), "running": True}
+        assert response.json()["conversations"] == [second if joined else {**second, "thread_id": "3" * 32, "requester_id": "alice", "title": "Conversation 3", "running": False}]
         assert (await client.get(endpoint, params={"limit": 101})).status_code == 422
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("permission", [1, 2])
-async def test_detail_activity_separates_totals_from_inspect_evidence_and_projects_execution(work, instances, monkeypatch, permission):
+async def test_detail_counts_every_run_and_names_only_those_the_reader_may_see(work, instances, monkeypatch):
     work_service, agent, sf = work
     agents, authority, threads, _sf = await conversations(instances)
     assignment = await delegate(work_service, agent)
-    chats = [await authority.create(actor=actor, instance_id=agent.id, creation_id=operation()) for actor in (BOB, ALICE)]
+    chats = [await authority.create(actor=actor, instance_id=agent.id, creation_id=operation()) for actor in (BOB, ALICE, ALICE)]
     stamp = datetime(2026, 10, 12, 9, 14, 2, tzinfo=UTC)
     async with sf() as session, session.begin():
         await session.execute(update(ThreadMetaRow).values(updated_at=stamp))
-        (await session.get(AgentInstanceGrantRow, (agent.id, "bob"))).permissions = permission
     app = app_for(agents, authority, threads, monkeypatch)
     manager = app.state.run_manager
     release = asyncio.Event()
     records = []
-    for chat, work_id in zip(chats, (None, assignment["id"]), strict=True):
+    for chat, work_id in zip(chats, (None, assignment["id"], None), strict=True):
         metadata = {"agent_instance_id": agent.id, "requester_id": chat["user_id"]}
         if work_id is not None:
             metadata["agent_work_id"] = work_id
@@ -154,18 +150,18 @@ async def test_detail_activity_separates_totals_from_inspect_evidence_and_projec
             assert response.status_code == 200, response.text
             body = response.json()
             activity = body["activity"]
-            assert activity["running_runs"] == 2 and activity["last_active_at"] == stamp.isoformat()
-            assert activity["open_conversations"] == (1 if permission == 1 else 2)
+            assert activity["running_runs"] == 3 and activity["last_active_at"] == stamp.isoformat()
+            assert activity["open_conversations"] == 1
             expected = [
                 {"run_id": record.run_id, "thread_id": record.thread_id, "requester_id": record.user_id, "work_id": None if i == 0 else assignment["id"], "objective": None if i == 0 else assignment["objective"]}
-                for i, record in enumerate(records)
+                for i, record in enumerate(records[:2])
             ]
-            assert activity["running"] == ([] if permission == 1 else expected)
-            assert body["home"] == (None if permission == 1 else {"state": "available", "workspace": "absent"})
+            assert activity["running"] == expected
+            assert body["home"] == {"state": "available", "workspace": "absent"}
             assert body["home_generation"] == (await agents.files.registry.get(actor=agent.principal, space_id=agent.home_id)).generation
             assert body["execution"] == {"execution": "unavailable", "reason": "operator-hold"}
             agents.execution_probe.assert_awaited_once_with(agent.id)
-            assert quota.await_count == (0 if permission == 1 else 1)
+            assert quota.await_count == 1
             agents.residents = None
             response = await client.get(f"/api/agent-instances/{agent.id}")
             assert response.json()["activity"]["running_runs"] == 0 and response.json()["activity"]["running"] == []
@@ -219,30 +215,30 @@ async def test_detail_home_exposes_state_without_quota_sizes(instances, monkeypa
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("cause", ["unassigned", "deleted", "no-space-grant", "manage-only"])
+@pytest.mark.parametrize("cause", ["unassigned", "home-gone", "deleted"])
 async def test_detail_hides_a_missing_or_unreadable_home_without_querying_its_quota(instances, monkeypatch, cause):
     from test_agent_instances import pending_creation
 
     from deerflow.persistence.agent_instances.model import AgentInstanceRow
-    from deerflow.persistence.spaces.model import SpaceGrantRow, SpaceRow
+    from deerflow.persistence.spaces.model import SpaceRow
 
     agents, authority, threads, sf = await conversations(instances)
     agent = await pending_creation(agents) if cause == "unassigned" else await create(agents)
     async with sf() as session, session.begin():
         if cause == "deleted":
             (await session.get(AgentInstanceRow, agent.id)).status = "deleted"
+        if cause != "unassigned":
             (await session.get(SpaceRow, agent.home_id)).status = "deleted"
-        elif cause == "no-space-grant":
-            await session.delete(await session.get(SpaceGrantRow, (agent.home_id, "human", "alice")))
-        elif cause == "manage-only":
-            (await session.get(AgentInstanceGrantRow, (agent.id, "alice"))).permissions = 4
     quota = AsyncMock(side_effect=AssertionError("Hidden Home quota must not be read"))
     monkeypatch.setattr(agents.files, "quota", quota)
     app = app_for(agents, authority, threads, monkeypatch, actor=ALICE)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test", cookies={"access_token": "fixture"}) as client:
         response = await client.get(f"/api/agent-instances/{agent.id}", params={"include_deleted": True})
-        assert response.status_code == 200, response.text
-        assert response.json()["home"] is None
+        if cause == "deleted":
+            assert (response.status_code, response.json()["reason"]) == (404, "unavailable")
+        else:
+            assert response.status_code == 200, response.text
+            assert response.json()["home"] is None
         quota.assert_not_awaited()
 
 

@@ -26,10 +26,10 @@ from deerflow.agent_instances.human_input import HumanInput
 from deerflow.agent_instances.human_input_contract import CreateRequest, Respond
 from deerflow.agent_instances.work import AgentWork
 from deerflow.agent_instances.work_contract import DelegateWork
-from deerflow.spaces.contract import PrincipalRef
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow
 from deerflow.runtime.runs.manager import RunManager
 from deerflow.runtime.runs.store.memory import MemoryRunStore
+from deerflow.spaces.contract import PrincipalRef
 
 
 def app_for(execution, monkeypatch, *, permissions=("agents:read", "agents:write", "runs:create")):

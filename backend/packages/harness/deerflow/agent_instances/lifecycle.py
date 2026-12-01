@@ -166,9 +166,7 @@ class InstanceLifecycle:
         current = await session.scalar(select(SpaceAttachmentRow.id).join(SpaceMountRow, SpaceMountRow.attachment_id == SpaceAttachmentRow.id).where(SpaceMountRow.space_id == intent.home_id, SpaceAttachmentRow.phase != "fenced").limit(1))
         return current is None
 
-    async def change(
-        self, *, actor, instance_id, expected_generation, operation_id, action, definition=None, member=None, permissions=None, only_if_idle=False, runs_in_flight=None, host_admission=None, proposal=None, load_source=None
-    ):
+    async def change(self, *, actor, instance_id, expected_generation, operation_id, action, definition=None, member=None, permissions=None, only_if_idle=False, runs_in_flight=None, host_admission=None, proposal=None, load_source=None):
         validate_generation(expected_generation)
         self.agents.files._operation_id(operation_id)
         if host_admission is not None and not callable(host_admission):

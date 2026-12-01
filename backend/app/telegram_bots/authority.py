@@ -281,13 +281,7 @@ class TelegramAuthority:
                 if require_use and (not agent_access.meets(permissions) or status != "active" or pending_discard(current) is not None):
                     raise AgentDenied("The current Telegram send is unavailable")
                 if expected_lifecycle is not None:
-                    actual = (
-                        "agent.deleted"
-                        if status == "deleted"
-                        else "access.agent_off"
-                        if not lifecycle_ceiling or not agent_access.meets(permissions)
-                        else {"suspended": "agent.paused"}.get(status)
-                    )
+                    actual = "agent.deleted" if status == "deleted" else "access.agent_off" if not lifecycle_ceiling or not agent_access.meets(permissions) else {"suspended": "agent.paused"}.get(status)
                     if actual != expected_lifecycle or getattr(getattr(self.app, "state", None), "agent_instances", None) is not agents:
                         raise AuthorityUnavailable
                 if require_manage and not agent_access.manages(permissions):

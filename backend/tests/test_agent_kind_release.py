@@ -43,13 +43,17 @@ async def agents(account_storage, monkeypatch):
 
     async def create(custody="personal", *, creation_id=None):
         snapshot = DefinitionSnapshot.capture(owner_id=actor.subject_id, config={"name": "analyst", "skills": [], "mcp_plugins": []}, soul="Analyze.")
-        return await service.create(actor=actor, creation_id=creation_id or operation(), name="Analyst", custody=custody, supervisor=actor, definition=snapshot)
+        agent = await service.create(actor=actor, creation_id=creation_id or operation(), name="Analyst", custody=custody, definition=snapshot)
+        if custody == "personal":
+            async with sf() as session, session.begin():
+                (await session.get(AgentInstanceRow, agent.id)).sharing = "private"
+        return agent
 
     return person, create
 
 
 @pytest.mark.asyncio
-async def test_release_marks_all_personal_ai_assistants_and_their_spaces_but_preserves_company(account_storage, monkeypatch):
+async def test_release_marks_all_private_synths_and_their_spaces_but_preserves_shared_ones(account_storage, monkeypatch):
     _app, repo, sf, _files, _catalog, _company = account_storage
     person, create = await agents(account_storage, monkeypatch)
     first, second, employee = await create(), await create(), await create("company")
@@ -259,7 +263,7 @@ async def test_released_assistant_slot_stays_charged_until_offline_containment_p
     successor = await repo.create_user(User(email="successor@example.com", password_hash="fixture", system_role="admin"))
     actor = PrincipalRef("human", str(successor.id))
     snapshot = DefinitionSnapshot.capture(owner_id=actor.subject_id, config={"name": "analyst"}, soul="Analyze.")
-    next_instance = await app.state.agent_instances.create(actor=actor, creation_id=operation(), name="Successor", custody="personal", supervisor=actor, definition=snapshot)
+    next_instance = await app.state.agent_instances.create(actor=actor, creation_id=operation(), name="Successor", custody="personal", definition=snapshot)
     async with sf() as session:
         next_home = await session.get(SpaceRow, next_instance.home_id)
         next_slot = (await session.get(SpaceBackingRow, next_home.backing_handle)).slot_id

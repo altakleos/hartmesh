@@ -1294,8 +1294,9 @@ def human_lookup(repository):
         return await lookup(reference, session=session)
 
     async def departed(reference, *, session=None) -> bool:
-        """Turned off or released. An account that is only inert is neither."""
-        if reference.subject_id == AUTH_DISABLED_USER_ID and is_auth_disabled():
+        """Turned off or released. An account that is only inert is neither, nor is the
+        identity that has no account: what it made before sign-in was set up stays its own."""
+        if reference.subject_id == AUTH_DISABLED_USER_ID:
             return False
         user = await repository.get_user_by_id(reference.subject_id, session=session) if session is not None else await repository.get_user_by_id(reference.subject_id)
         return user is None or str(user.id) != reference.subject_id or account_refusal(user, sign_on_only_mode=False) is not None

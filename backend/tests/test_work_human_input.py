@@ -13,7 +13,6 @@ from test_agent_work_records import work as work
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied
 from deerflow.agent_instances.human_input import HumanInput
 from deerflow.agent_instances.human_input_contract import CreateRequest, RequestCommand, Respond
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 
 
 @pytest_asyncio.fixture

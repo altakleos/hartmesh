@@ -4,6 +4,7 @@ import hashlib
 
 import pytest
 from _storage_spaces_test_support import ALICE, operation
+from test_agent_conversations import join
 from test_agent_files import backing_root, put, setup
 from test_agent_instances import instances as instances
 
@@ -78,13 +79,14 @@ async def test_concurrent_occupant_cannot_redirect_an_import(instances, monkeypa
 
 
 @pytest.mark.asyncio
-async def test_home_output_export_reads_exact_named_file_with_current_human_grants(instances):
+async def test_home_output_export_reads_exact_named_file_with_current_access_and_conversation(instances):
+    from test_agent_instances import host
     from test_instance_output_presentation import prepared
 
-    from deerflow.agent_instances.contract import AgentDenied, AgentPermission
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
-    from deerflow.persistence.spaces.model import SpaceGrantRow
-    from deerflow.spaces.contract import Permission, SpaceDenied
+    from deerflow.agent_instances import agent_access
+    from deerflow.agent_instances.contract import AgentDenied
+    from deerflow.persistence.agent_instances.model import AgentInstanceRow
+    from deerflow.spaces.contract import SpaceDenied
 
     execution, _, root = await prepared(instances)
     agents, files, sf, _ = instances
@@ -94,25 +96,18 @@ async def test_home_output_export_reads_exact_named_file_with_current_human_gran
     async def admit(session, rows):
         await execution.authority.admit_file_export(session, inspection, rows[home][0].generation)
 
-    options = dict(actor=actor, space_id=home, path="outputs/result.txt", controller_admission=admit)
-
-    async def set_agent_grant(permissions):
-        async with sf() as session, session.begin():
-            grant = await session.get(AgentInstanceGrantRow, (execution.instance.id, actor.subject_id))
-            grant.permissions = int(permissions)
-
-    await set_agent_grant(AgentPermission.USE)
+    options = dict(actor=host(execution.instance, actor), space_id=home, path="outputs/result.txt", controller_admission=admit)
+    await join(sf, {"thread_id": execution.thread_id}, actor, left=True)
     with pytest.raises(AgentDenied):
         await files.export_regular(**options, maximum_bytes=16)
-    await set_agent_grant(AgentPermission.INSPECT)
+    await join(sf, {"thread_id": execution.thread_id}, actor)
     metadata = await files.export_regular(**options)
     assert metadata == (11, (root / "outputs/result.txt").stat().st_mtime)
     assert await files.export_regular(**options, maximum_bytes=16) == (b"real output", metadata[1])
     async with sf() as session, session.begin():
-        grant = await session.get(SpaceGrantRow, (home, actor.kind, actor.subject_id))
-        grant.permissions = int(Permission.READ)
+        (await session.get(AgentInstanceRow, execution.instance.id)).owner_id = "bob"
     with pytest.raises(SpaceDenied):
-        await files.export_regular(**options, maximum_bytes=16)
+        await files.export_regular(**{**options, "actor": agent_access.area(execution.instance, actor)}, maximum_bytes=16)
 
 
 @pytest.mark.parametrize(
@@ -299,7 +294,7 @@ def test_existing_feature_workflow_recovery_keeps_its_source():
 
 
 @pytest.mark.asyncio
-async def test_chat_only_cannot_list_or_copy_agent_files_even_when_there_are_no_runs(instances, monkeypatch):
+async def test_a_person_outside_a_conversation_cannot_list_or_copy_its_files_even_when_there_are_no_runs(instances, monkeypatch):
     from unittest.mock import AsyncMock
 
     import httpx
@@ -307,13 +302,12 @@ async def test_chat_only_cannot_list_or_copy_agent_files_even_when_there_are_no_
     from test_agent_file_http import file_app
 
     from app.gateway.routers import conversation_files
-    from deerflow.agent_instances.contract import AgentPermission
     from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 
     app, agents, target, authority, sf = await file_app(instances, monkeypatch, actor=BOB)
     async with sf() as session, session.begin():
-        session.add(AgentInstanceGrantRow(instance_id=target.id, user_id=BOB.subject_id, permissions=int(AgentPermission.USE)))
-    chat = await authority.create(actor=BOB, instance_id=target.id, creation_id=operation())
+        session.add(AgentInstanceGrantRow(instance_id=target.id, user_id=BOB.subject_id))
+    chat = await authority.create(actor=ALICE, instance_id=target.id, creation_id=operation())
     app.include_router(conversation_files.router)
     destination = await app.state.thread_store.create(operation(), user_id=BOB.subject_id)
     from types import SimpleNamespace
@@ -325,9 +319,9 @@ async def test_chat_only_cannot_list_or_copy_agent_files_even_when_there_are_no_
     app.state.run_event_store.list_events = AsyncMock()
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test", cookies={"access_token": "fixture"}) as client:
         response = await client.get(f"/api/threads/{chat['thread_id']}/presented-files")
-        assert response.status_code == 403, response.text
+        assert response.status_code == 404, response.text
         copy = await client.post(f"/api/threads/{destination['thread_id']}/uploads/from-conversation", json={"source_thread_id": chat["thread_id"], "source_run_id": "answer", "path": "/mnt/user-data/outputs/example.txt"})
-        assert copy.status_code == 403, copy.text
+        assert copy.status_code == 404, copy.text
         observed.assert_not_awaited()
         app.state.run_store.get.assert_not_awaited()
         app.state.run_event_store.list_events.assert_not_awaited()
@@ -388,7 +382,7 @@ async def test_changed_home_maps_to_a_retryable_state_conflict(monkeypatch, meta
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("change_home_after_read", [False, True])
-async def test_inspector_can_list_and_copy_another_requesters_presented_home_file(instances, monkeypatch, tmp_path, change_home_after_read):
+async def test_a_participant_can_list_and_copy_another_requesters_presented_home_file(instances, monkeypatch, tmp_path, change_home_after_read):
     from types import SimpleNamespace
 
     import httpx
@@ -396,16 +390,14 @@ async def test_inspector_can_list_and_copy_another_requesters_presented_home_fil
     from test_agent_file_http import file_app
 
     from app.gateway.routers import conversation_files, uploads
-    from deerflow.agent_instances.contract import AgentPermission
     from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
     from deerflow.runtime.user_context import bind_authenticated_user
 
     app, _, agent, authority, sf = await file_app(instances, monkeypatch)
     async with sf() as session, session.begin():
-        session.add(AgentInstanceGrantRow(instance_id=agent.id, user_id=BOB.subject_id, permissions=int(AgentPermission.USE)))
-        inspector = await session.get(AgentInstanceGrantRow, (agent.id, ALICE.subject_id))
-        inspector.permissions = int(AgentPermission.INSPECT)
+        session.add(AgentInstanceGrantRow(instance_id=agent.id, user_id=BOB.subject_id))
     chat = await authority.create(actor=BOB, instance_id=agent.id, creation_id=operation())
+    await join(sf, chat, ALICE)
     source = chat["thread_id"]
     dest = (await app.state.thread_store.create(operation(), user_id=ALICE.subject_id))["thread_id"]
     root = await backing_root(instances, agent)

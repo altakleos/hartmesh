@@ -120,7 +120,7 @@ async def test_ordinary_background_submission_refuses_durable_agent_binding_with
     from deerflow.agent_instances.conversations import AgentConversations
 
     agents, conversations_service, _threads, sessions = await conversations(instances)
-    agent = await create(agents, custody="company", supervisor=BOB)
+    agent = await create(agents, custody="company", shared_with=BOB)
     record = await conversations_service.create(actor=ALICE, instance_id=agent.id, thread_id=operation())
     bindings = AgentConversations(None, session_factory=sessions)
     host = BatchContinuations(SimpleNamespace(state=SimpleNamespace(agent_conversations=bindings)))

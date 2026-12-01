@@ -150,19 +150,18 @@ def test_instance_identity_is_transient_human_data(name):
         assert name in identities[0].content
 
 
-@pytest.mark.parametrize("custody,role", [("personal", "AI assistant"), ("company", "AI employee")])
-def test_prompt_role_follows_authoritative_agent_custody(render, custody, role):
+@pytest.mark.parametrize("sharing", ["private", "shared"])
+def test_prompt_calls_every_synth_a_synth(render, sharing):
     from dataclasses import replace
 
     from deerflow.agent_instances.runtime import InstanceSandboxProvider, execution_scope
 
     bound = execution()
-    bound = replace(bound, instance=replace(bound.instance, custody=custody, owner_id=bound.requester.subject_id if custody == "personal" else None))
+    bound = replace(bound, instance=replace(bound.instance, sharing=sharing))
     with execution_scope(bound) as environment:
         environment.provider = InstanceSandboxProvider(bound, SimpleNamespace(id="native"))
         prompt = render(runtime_scope=scope(bound))
-    assert f"an {role}." in prompt
-    assert "the user-visible identity of the AI assistant or AI employee" in prompt
+    assert "a synth." in prompt and "AI assistant." not in prompt and "AI employee." not in prompt
     files = scope().working_directory()  # Ordinary scopes retain their own layout.
     assert "persist across conversations" not in files
 

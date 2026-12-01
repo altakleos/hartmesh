@@ -11,17 +11,16 @@ from langgraph.checkpoint.memory import InMemorySaver
 from sqlalchemy import select, text
 from test_agent_conversation_http import app_for
 from test_agent_conversations import conversations
-from test_agent_instances import create
+from test_agent_instances import create, set_access
 from test_agent_instances import instances as instances
 from test_threads_router import _RawStateAccessor
 
 from app.gateway.deps import get_config
 from app.gateway.routers import continued_conversations as continued
 from app.gateway.snapshot_manifest import SnapshotAgent
-from deerflow.agent_instances.contract import AgentPermission
 from deerflow.agent_instances.memory import execution_memory_enabled
 from deerflow.config.memory_config import MemoryConfig
-from deerflow.persistence.agent_instances.model import AgentConversationRow, AgentInstanceGrantRow, AgentInstanceRow, AgentProtectedContextRow
+from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow, AgentConversationRow, AgentInstanceGrantRow, AgentInstanceRow
 from deerflow.persistence.base import Base
 from deerflow.persistence.models.run_event import RunEventRow, RunEventThreadSeqRow
 from deerflow.persistence.run.model import CompletedRunSnapshotRow, RunChangeClockRow, RunProducerPolicyRow, RunRow
@@ -31,7 +30,7 @@ from deerflow.runtime.runs.manager import RunManager
 
 
 @pytest.mark.asyncio
-async def test_use_only_continue_seeds_its_own_conversation_under_strict_fencing(instances, monkeypatch, tmp_path):
+async def test_continue_seeds_its_own_conversation_under_strict_fencing(instances, monkeypatch, tmp_path):
     import asyncio
 
     import yaml
@@ -43,10 +42,9 @@ async def test_use_only_continue_seeds_its_own_conversation_under_strict_fencing
     from deerflow.runtime.stream_bridge.memory import MemoryStreamBridge
 
     agents, authority, threads, sf = await conversations(instances)
-    agent = await create(agents, custody="company", supervisor=BOB)
-    async with sf() as session, session.begin():
-        grant = await session.get(AgentInstanceGrantRow, (agent.id, ALICE.subject_id))
-        grant.permissions = int(AgentPermission.USE)
+    agent = await create(agents, custody="company")
+    await set_access(sf, agent.id, BOB, "owner")
+    await set_access(sf, agent.id, ALICE, "shared")
     async with sf.kw["bind"].begin() as conn:
         await conn.run_sync(Base.metadata.create_all, tables=[m.__table__ for m in (RunRow, RunChangeClockRow, RunEventRow, RunEventThreadSeqRow, CompletedRunSnapshotRow, RunProducerPolicyRow)])
         await conn.execute(text("INSERT INTO run_producer_policy(id,strict,cutover_id) VALUES (1,true,'continued-agent')"))
@@ -126,9 +124,8 @@ async def test_use_only_continue_seeds_its_own_conversation_under_strict_fencing
             async with sf() as session:
                 binding = (await session.scalars(select(AgentConversationRow))).one()
                 assert binding.thread_id == target and binding.instance_id == agent.id and binding.requester_id == ALICE.subject_id
-                assert await session.get(AgentProtectedContextRow, target) is None
-            actor_execution = await authority.execution(actor=ALICE, thread_id=target)
-            assert not actor_execution.memory_audience_allowed
+                assert binding.kind == "conversation"
+                assert (await session.scalars(select(AgentConversationParticipantRow.user_id).where(AgentConversationParticipantRow.thread_id == target))).all() == [ALICE.subject_id]
             events = await app.state.run_event_store.list_messages(target, user_id=None)
             assert [e["content"]["content"] for e in events] == ["Earlier question", "Earlier answer"]
             assert all(e["metadata"]["shared_history"] == "verified-publication" for e in events)
@@ -146,18 +143,11 @@ async def test_use_only_continue_seeds_its_own_conversation_under_strict_fencing
                 assert execution.instance.id == agent.id and execution.requester == ALICE and execution.thread_id == target
                 return execution
 
-            use_only = await first_admission(target)
-            assert not use_only.memory_audience_allowed and not execution_memory_enabled(use_only, MemoryConfig())
-            async with sf.begin() as session:
-                (await session.get(AgentInstanceGrantRow, (agent.id, ALICE.subject_id))).permissions = int(AgentPermission.USE | AgentPermission.INSPECT)
-            inspected = await client.post(url, json={**body, "request_id": str(uuid4())})
-            assert inspected.status_code == 200, inspected.text
-            inspected_target = inspected.json()["thread_id"]
-            assert inspected_target != target
-            full_view = await first_admission(inspected_target)
-            assert full_view.memory_audience_allowed and execution_memory_enabled(full_view, MemoryConfig())
-            async with sf.begin() as session:
-                (await session.get(AgentInstanceGrantRow, (agent.id, ALICE.subject_id))).permissions = int(AgentPermission.USE)
+            continued_run = await first_admission(target)
+            assert execution_memory_enabled(continued_run, MemoryConfig())
+            again = await client.post(url, json={**body, "request_id": str(uuid4())})
+            assert again.status_code == 200, again.text
+            assert again.json()["thread_id"] != target
 
             other_id = str(uuid4())
             proposed = continued._stable_id("continue-agent-conversation", ALICE.subject_id, "verified-publication", other_id, agent.id)
@@ -177,7 +167,7 @@ async def test_use_only_continue_seeds_its_own_conversation_under_strict_fencing
                 disabled = await client.post(url, json={**body, "request_id": str(uuid4())})
                 assert disabled.status_code == 409
                 assert disabled.json()["detail"]["answerer"] == {"kind": "assistant", "reason": "unavailable"}
-            for status, reason in (("suspended", "paused"), ("archived", "retired")):
+            for status, reason in (("suspended", "paused"),):
                 async with sf() as session, session.begin():
                     (await session.get(AgentInstanceRow, agent.id)).status = status
                 stale = await client.post(url, json={**body, "request_id": str(uuid4())})
@@ -216,10 +206,9 @@ async def test_company_snapshot_import_uses_the_live_manifest_and_original_home_
 
     app, agents, _, authority, sf = await file_app(instances, monkeypatch)
     files, catalog = instances[1], instances[3]
-    agent = await create(agents, custody="company", supervisor=BOB)
-    async with sf() as session, session.begin():
-        grant = await session.get(AgentInstanceGrantRow, (agent.id, ALICE.subject_id))
-        grant.permissions = int(AgentPermission.USE)
+    agent = await create(agents, custody="company")
+    await set_access(sf, agent.id, BOB, "owner")
+    await set_access(sf, agent.id, ALICE, "shared")
     async with sf.kw["bind"].begin() as conn:
         await conn.run_sync(Base.metadata.create_all, tables=[StorageFeatureLinkRow.__table__, SharedPublicationRow.__table__])
     installed, diagnostics = load_extensions(with_default_features([]))
@@ -281,7 +270,7 @@ async def test_company_snapshot_import_uses_the_live_manifest_and_original_home_
         assert unrelated.status_code == wrong_target.status_code
         assert unrelated.json() == wrong_target.json()
         async with sf.begin() as session:
-            session.add(AgentInstanceGrantRow(instance_id=agent.id, user_id=ALICE.subject_id, permissions=int(AgentPermission.USE)))
+            session.add(AgentInstanceGrantRow(instance_id=agent.id, user_id=ALICE.subject_id))
         view = await client.get(url)
         assert view.status_code == 200, view.text
         assert view.json()["answerer"] == {"kind": "agent", "id": agent.id, "name": agent.name}
@@ -332,7 +321,7 @@ async def test_company_snapshot_import_uses_the_live_manifest_and_original_home_
         # Removing the private chat does not retire its agent Home files or
         # the binding that prevents recreating the original destination.
         old_target = resumed.json()["thread_id"]
-        await app.state.thread_store.delete(old_target, user_id=BOB.subject_id)
+        await app.state.thread_store.delete(old_target, user_id=ALICE.subject_id)
         assert await app.state.thread_store.get(old_target, user_id=None) is None
         assert await authority.binding(old_target) == agent.id
         async with sf.begin() as session:

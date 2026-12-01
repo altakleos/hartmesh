@@ -36,10 +36,10 @@ async def seed_source(repo):
                 id="agent-1",
                 principal_id="agent:agent-1",
                 name="Employee",
-                custody="company",
-                owner_id=None,
+                owner_id="owner",
                 creator_id="owner",
-                supervisor_id="owner",
+                sharing="shared",
+                owner_set_how="created",
                 definition_revision="v",
                 status="provisioning",
                 generation=1,
@@ -48,7 +48,7 @@ async def seed_source(repo):
             )
         )
         await s.flush()
-        s.add(AgentConversationRow(thread_id="thread", instance_id="agent-1", requester_id="owner", creation_id="thread"))
+        s.add(AgentConversationRow(thread_id="thread", instance_id="agent-1", requester_id="owner", creation_id="thread", kind="conversation"))
         s.add(ThreadMetaRow(thread_id="thread", user_id="owner", incarnation="inc"))
         s.add(RunRow(run_id="run", thread_id="thread", user_id="owner", status="running", metadata_json={"agent_instance_id": "agent-1"}))
 

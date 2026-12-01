@@ -131,7 +131,7 @@ async def gateway_process(fixture, tmp_path):
             pass_fds=(listener.fileno(),),
             stdout=log,
             stderr=log,
-            env={**os.environ, "PYTHONPATH": str(ROOT / "backend"), "DEER_FLOW_HOME": str(tmp_path / "gateway-home")},
+            env={**os.environ, "PYTHONPATH": os.pathsep.join(filter(None, (str(ROOT / "backend"), os.environ.get("PYTHONPATH")))), "DEER_FLOW_HOME": str(tmp_path / "gateway-home")},
         )
         async with httpx.AsyncClient(base_url=address, timeout=2) as client:
             for _ in range(100):
