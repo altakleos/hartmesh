@@ -66,7 +66,7 @@ ROUTES = {
     "conversations": ("GET", AGENT + "/conversations", {}),
     "definition": ("GET", AGENT + "/definition", {}),
     "connections": ("GET", AGENT + "/connections", {}),
-    "grants": ("GET", AGENT + "/grants", {}),
+    "people": ("GET", AGENT + "/sharing", {}),
     "lifecycle": ("GET", AGENT + "/lifecycle", {}),
     "memory": ("GET", AGENT + "/memory", {}),
     "memory-export": ("GET", AGENT + "/memory/export", {}),
@@ -91,7 +91,8 @@ ROUTES = {
     "pause": ("POST", AGENT + "/lifecycle", {"json": {"operation_id": OPERATION, "generation": STALE, "action": "suspend"}}),
     "delete": ("POST", AGENT + "/lifecycle", {"json": {"operation_id": OPERATION, "generation": STALE, "action": "delete"}}),
     "restore": ("POST", AGENT + "/lifecycle", {"json": {"operation_id": OPERATION, "generation": STALE, "action": "restore"}}),
-    "grant": ("POST", AGENT + "/lifecycle", {"json": {"operation_id": OPERATION, "generation": STALE, "action": "grant", "member_id": "carol", "permissions": 1}}),
+    "share": ("PUT", AGENT + "/sharing/carol", {}),
+    "unshare": ("DELETE", AGENT + "/sharing/carol", {}),
     "adopt-brief": ("POST", AGENT + "/lifecycle", {"json": {"operation_id": OPERATION, "generation": STALE, "action": "adopt", "brief": "Help.", "settings": {}}}),
     "hand-over": ("POST", AGENT + "/owner", {"json": {"operation_id": OPERATION, "owner_id": "carol"}}),
     "abandon": ("POST", AGENT + "/lifecycle/abandon", {"json": {"operation_id": OPERATION, "generation": STALE}}),
@@ -325,19 +326,18 @@ async def test_an_unknown_synth_a_deleted_one_and_one_the_caller_may_not_see_ans
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("name", ["folder", "selection", "text", "content", "download"])
-@pytest.mark.parametrize("change,detail", [("shared", "This agent Home changed; refresh the conversation or Files tab"), ("row", "The agent's files require access to the agent")])
-async def test_a_person_removed_between_opening_the_files_and_reading_them_reads_nothing(surface, monkeypatch, name, change, detail):
+@pytest.mark.parametrize("change", ["unshare", "row"])
+async def test_a_person_removed_between_opening_the_files_and_reading_them_reads_nothing(surface, monkeypatch, name, change):
     from app.gateway.routers import file_browser
-    from deerflow.agent_instances.lifecycle import InstanceLifecycle
+    from deerflow.agent_instances.sharing import change_person
 
     await _let(surface.sf, surface.agent, surface.chat, "shared", joined=False)
     opened = file_browser._agent_home
 
     async def removed(request, instance_id):
         result = await opened(request, instance_id)
-        if change == "shared":
-            done = await InstanceLifecycle(surface.agents).change(actor=ALICE, instance_id=surface.agent.id, expected_generation=surface.agent.generation, operation_id=PENDING, action="grant", member=BOB, permissions=0)
-            assert done["complete"]
+        if change == "unshare":
+            assert await change_person(surface.agents, actor=ALICE, instance_id=surface.agent.id, user_id="bob", share=False) == "done"
         else:
             await set_access(surface.sf, surface.agent.id, BOB, None)
         return result
@@ -346,7 +346,7 @@ async def test_a_person_removed_between_opening_the_files_and_reading_them_reads
     method, path, options = ROUTES[name]
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=surface.app, raise_app_exceptions=False), base_url="http://test", cookies={"access_token": "fixture"}) as client:
         found = await client.request(method, path.replace("{instance_id}", surface.agent.id), **options)
-    assert _recorded(found) == (403, {"detail": detail})
+    assert _recorded(found) == (403, {"detail": "The agent's files require access to the agent"})
 
 
 @pytest.mark.asyncio
@@ -378,7 +378,16 @@ async def test_a_person_reads_and_writes_their_own_conversation_whatever_they_ho
 
 def test_every_route_that_names_an_agent_is_recorded(surface):
     recorded = {
-        (method, path.partition("?")[0].replace(WORK, "{work_id}").replace(PROPOSAL, "{proposal_id}").replace(OPERATION, "{operation_id}").replace("/notices", "/{connection_id}").replace("/facts/missing", "/facts/{fact_id}"))
+        (
+            method,
+            path.partition("?")[0]
+            .replace(WORK, "{work_id}")
+            .replace(PROPOSAL, "{proposal_id}")
+            .replace(OPERATION, "{operation_id}")
+            .replace("/notices", "/{connection_id}")
+            .replace("/facts/missing", "/facts/{fact_id}")
+            .replace("/sharing/carol", "/sharing/{user_id}"),
+        )
         for method, path, _ in ROUTES.values()
     }
     named = {(method, route.path) for route in surface.app.routes if isinstance(route, APIRoute) and "{instance_id}" in route.path for method in route.methods}

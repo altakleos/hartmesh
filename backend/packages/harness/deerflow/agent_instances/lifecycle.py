@@ -6,18 +6,18 @@ from sqlalchemy import select
 
 from deerflow.agent_instances import agent_access
 from deerflow.agent_instances.brief import settings_of
-from deerflow.agent_instances.contract import SHARED, AgentConflict, AgentDenied, DefinitionSnapshot, Refusal
-from deerflow.persistence.agent_instances.model import AgentDefinitionRevisionRow, AgentInstanceGrantRow, AgentLifecycleRow
+from deerflow.agent_instances.contract import AgentConflict, AgentDenied, DefinitionSnapshot, Refusal
+from deerflow.persistence.agent_instances.model import AgentDefinitionRevisionRow, AgentLifecycleRow
 from deerflow.persistence.spaces.lifecycle import SpaceAttachmentRow, SpaceMountRow
 from deerflow.persistence.spaces.model import SpaceGrantRow, SpaceRow
 from deerflow.spaces.attachments import AttachmentPending
-from deerflow.spaces.contract import MutationMode, Permission, PrincipalRef, SpaceConflict, validate_generation
+from deerflow.spaces.contract import MutationMode, Permission, SpaceConflict, validate_generation
 from deerflow.spaces.recovery import SpaceRecovery
 from deerflow.spaces.registry import _stored_permissions
 from deerflow.utils.file_io import await_drained
 
 WORK_IN_FLIGHT_DETAIL = "{name} is working right now. Apply the change when {name} is idle, or send it again without only_if_idle to stop that work."
-ACTIONS = frozenset({"suspend", "restore", "delete", "adopt", "grant"})
+ACTIONS = frozenset({"suspend", "restore", "delete", "adopt"})
 
 
 class _Complete(Exception):
@@ -68,15 +68,6 @@ class InstanceLifecycle:
         # Existing provider verification; never adopt a folder or reconstruct roots.
         await self.agents.files._volume(session, home)
 
-    async def _grant_ready(self, session, current, member, adds):
-        """Only a shared synth is shared, and its owner is not one of the people on its list."""
-        if current.sharing != SHARED:
-            raise AgentConflict("A private synth cannot be shared")
-        if member.subject_id == current.owner_id:
-            raise AgentConflict("The owner always has access")
-        if adds:
-            await self.agents._human(member, session=session)
-
     async def abandon(self, *, actor, instance_id, expected_generation, operation_id):
         """Resolve obsolete intent without effects or reactivating a resident."""
         validate_generation(expected_generation)
@@ -126,9 +117,6 @@ class InstanceLifecycle:
             result = []
             for intent in intents:
                 retry = {"operation_id": intent.operation_id, "generation": intent.generation, "action": intent.request["action"]}
-                for name in ("member_id", "permissions"):
-                    if name in intent.request:
-                        retry[name] = intent.request[name]
                 if intent.request.get("definition_revision"):
                     snapshot = await self.agents._stored_definition(session, intent.request["definition_revision"])
                     retry |= {"brief": snapshot.soul, "settings": settings_of(snapshot)}
@@ -163,17 +151,15 @@ class InstanceLifecycle:
         current = await session.scalar(select(SpaceAttachmentRow.id).join(SpaceMountRow, SpaceMountRow.attachment_id == SpaceAttachmentRow.id).where(SpaceMountRow.space_id == intent.home_id, SpaceAttachmentRow.phase != "fenced").limit(1))
         return current is None
 
-    async def change(self, *, actor, instance_id, expected_generation, operation_id, action, definition=None, member=None, permissions=None, only_if_idle=False, runs_in_flight=None, host_admission=None, proposal=None):
+    async def change(self, *, actor, instance_id, expected_generation, operation_id, action, definition=None, only_if_idle=False, runs_in_flight=None, host_admission=None, proposal=None):
         validate_generation(expected_generation)
         self.agents.files._operation_id(operation_id)
         if host_admission is not None and not callable(host_admission):
             raise ValueError("Host lifecycle admission must be callable")
         if action not in ACTIONS:
             raise ValueError("Unknown agent lifecycle action")
-        if (action == "adopt") != (definition is not None) or (action == "grant") != (member is not None and permissions is not None):
+        if (action == "adopt") != (definition is not None):
             raise ValueError("Lifecycle action fields do not match")
-        if action != "grant" and (member is not None or permissions is not None):
-            raise ValueError("Grant fields require a grant action")
         if proposal is not None and (action != "adopt" or not only_if_idle):
             raise ValueError("Proposal adoption requires an idle-only reviewed definition")
         request = {"action": action}
@@ -182,11 +168,6 @@ class InstanceLifecycle:
                 raise ValueError("Adoption requires a host-authorized captured definition")
             definition = definition.validated()
             request["definition_revision"] = definition.revision
-        if member is not None:
-            # 0 ends the person's access and any other number gives it.
-            if not isinstance(member, PrincipalRef) or member.kind != "human" or type(permissions) is not int or not 0 <= permissions <= 7:
-                raise ValueError("Sharing requires a human and an explicit choice")
-            request.update(member_id=member.subject_id, permissions=permissions)
 
         async def perform():
             view = await self.agents.get(actor=actor, instance_id=instance_id, owner=True, include_deleted=True)
@@ -245,8 +226,6 @@ class InstanceLifecycle:
                     raise AgentConflict("Restore requires an inactive agent without conflicting native views")
                 if len(candidates) > 32:
                     raise AgentConflict("Containment scope exceeds the qualified bound")
-                if action == "grant":
-                    await self._grant_ready(session, current, member, bool(permissions))
                 if proposal is not None:
                     if self.proposal_admission is not None:
                         await self.proposal_admission(session)
@@ -324,13 +303,6 @@ class InstanceLifecycle:
                         if await self.agents._stored_definition(session, definition.revision) != definition:
                             raise AgentConflict("Adopted definition revision changed")
                         row.definition_revision = definition.revision
-                    if member is not None:
-                        await self._grant_ready(session, current, member, bool(permissions))
-                        member_grant = await session.get(AgentInstanceGrantRow, (instance_id, member.subject_id))
-                        if permissions and member_grant is None:
-                            session.add(AgentInstanceGrantRow(instance_id=instance_id, user_id=member.subject_id, shared_by=actor.subject_id, shared_at=datetime.now(UTC)))
-                        elif not permissions and member_grant is not None:
-                            await session.delete(member_grant)
                     row.status = {"suspend": "suspended", "delete": "deleted", "restore": "active"}.get(action, intent.prior_status)
                     row.updated_at = datetime.now(UTC)
                     intent.phase = "complete"

@@ -176,7 +176,7 @@ def invariants(compose, manager, member, instance, sibling):
     return {
         "source": manager.request("GET", "/api/agents/proposal-review/export").json(),
         "sibling": manager.request("GET", f"{INSTANCES}/{sibling['id']}/definition").json(),
-        "grants": manager.request("GET", f"{INSTANCES}/{instance['id']}/grants").json(),
+        "people": manager.request("GET", f"{INSTANCES}/{instance['id']}/sharing").json(),
         "home": compose.psql(f"SELECT principal_kind,subject_id,permissions FROM storage_space_grants WHERE space_id={home} ORDER BY principal_kind,subject_id"),
         "connections": manager.request("GET", f"{INSTANCES}/{instance['id']}/connections").json(),
         "notifications": [p.request("GET", PREFERENCES, headers={"X-Expected-User-Id": p.user["id"]}).json()["notification_enabled"] for p in (manager, member)],
@@ -195,8 +195,7 @@ def test_employee_submission_requires_an_authorized_human_decision(compose, sess
 
     instance, sibling = employee("Assignment reviewer"), employee("Sibling reviewer")
     url = f"{INSTANCES}/{instance['id']}"
-    grant = {"action": "grant", "generation": instance["generation"], "operation_id": identity(), "member_id": member.user["id"], "permissions": 1}
-    eventually(lambda: session.request("POST", url + "/lifecycle", json=grant, expected=(200, 202)).json()["complete"], timeout=120, interval=1)
+    assert session.request("PUT", f"{url}/sharing/{member.user['id']}").json() == {"outcome": "done"}
     assert member.request("GET", url).json()["access"] == "shared"
     initial = invariants(compose, session, member, instance, sibling)
     assert initial["notifications"] == [True, False]

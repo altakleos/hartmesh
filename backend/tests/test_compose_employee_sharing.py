@@ -43,13 +43,11 @@ def colleague(compose):
 
 def grant_chat(manager, instance, person, *, snapshot_url=None):
     url = f"{INSTANCES}/{instance['id']}"
-    current = manager.request("GET", url).json()
-    change = {"action": "grant", "operation_id": uuid.uuid4().hex, "generation": current["generation"], "member_id": person.user["id"], "permissions": 1}
-    eventually(lambda: manager.request("POST", url + "/lifecycle", json=change, expected=(200, 202)).json()["complete"], timeout=120, interval=2)
+    generation = manager.request("GET", url).json()["generation"]
+    assert manager.request("PUT", f"{url}/sharing/{person.user['id']}").json() == {"outcome": "done"}
     granted = person.request("GET", url).json()
-    assert granted["access"] == "shared"
-    # Changing the active resident's grants contains it before the next run.
-    # The lifecycle receipt confirms the grant; execution readiness is separate.
+    # Sharing restarts nothing, so the synth is as ready as it was.
+    assert granted["access"] == "shared" and granted["generation"] == generation
     offer = person.request("GET", snapshot_url).json()["answerer"] if snapshot_url else None
     started = time.monotonic()
     await_execution_ready(person, timeout=90)

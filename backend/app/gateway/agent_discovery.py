@@ -71,9 +71,26 @@ async def _home(service, instance, actor):
     return {"state": state, "workspace": workspace}
 
 
-def view(instance):
-    """A synth as the routes return it to a person with access."""
+async def views(service, actor, instances):
+    """Synths as the routes return them to this person, who has access to each."""
+    async with service._sf() as session:
+        shared = await agent_access.sharing(session, [instance.id for instance in instances], actor.subject_id)
+    return [_view(instance, shared[instance.id]) for instance in instances]
+
+
+async def view(service, actor, instance):
+    return (await views(service, actor, [instance]))[0]
+
+
+def _view(instance, shared):
     document = jsonable_encoder(asdict(instance))
+    owns = agent_access.manages(instance.access)
+    document |= {
+        "shared_count": shared.count,
+        "shared_by": shared.by,
+        "shared_at": _date(shared.at),
+        "is_new": instance.owner_seen_at is None if owns else shared.unseen,
+    }
     # Why it has no owner, and who had it, are for the person who gives it one.
     for name in ("previous_owner_id", "ownerless_reason", "owner_seen_at"):
         del document[name]
@@ -115,7 +132,7 @@ async def detail(app, service, instance, *, actor):
 
         state = await execution_state(app, instance.id)
     return {
-        **view(instance),
+        **await view(service, actor, instance),
         "home_generation": home_generation,
         "activity": {"running_runs": len(run_ids), "running": running, "last_active_at": _date(last_active), "open_conversations": count},
         "home": home,

@@ -152,7 +152,7 @@ async def test_current_execution_retry_preserves_actual_native(capture_environme
         if foreign:
             from app.gateway.auth.models import User
             from app.gateway.auth.repositories.sqlite import SQLiteUserRepository
-            from deerflow.agent_instances.lifecycle import InstanceLifecycle
+            from deerflow.agent_instances.sharing import change_person
             from deerflow.spaces.attachments import SpaceAttachments
 
             # There are no attached workspaces. A provider without containment
@@ -160,8 +160,7 @@ async def test_current_execution_retry_preserves_actual_native(capture_environme
             SpaceAttachments(e.app.state.agent_instances.files, object())
             peer = await SQLiteUserRepository(e.e.sf).create_user(User(email="colleague@example.com", password_hash="offline-placeholder"))
             requester = PrincipalRef("human", str(peer.id))
-            granted = await InstanceLifecycle(e.app.state.agent_instances).change(actor=actor, instance_id=e.instance.id, expected_generation=e.instance.generation, operation_id=uuid4().hex, action="grant", member=requester, permissions=3)
-            assert granted["complete"]
+            assert await change_person(e.app.state.agent_instances, actor=actor, instance_id=e.instance.id, user_id=requester.subject_id, share=True) == "done"
         if kind == "stop":
             conversation = await e.app.state.agent_conversations.create(actor=requester, instance_id=e.instance.id, creation_id=uuid4().hex)
             execution = await e.app.state.agent_conversations.execution(actor=requester, thread_id=conversation["thread_id"])

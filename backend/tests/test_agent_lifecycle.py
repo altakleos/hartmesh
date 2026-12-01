@@ -10,7 +10,7 @@ from test_storage_spaces_attachments import ContainedProvider
 
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied, LifecyclePending, NotOwner
 from deerflow.agent_instances.lifecycle import InstanceLifecycle
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentInstanceRow, AgentLifecycleRow
+from deerflow.persistence.agent_instances.model import AgentInstanceRow, AgentLifecycleRow
 from deerflow.persistence.spaces.model import SpaceGrantRow
 from deerflow.spaces.attachments import ResourceMount, SpaceAttachments
 
@@ -104,7 +104,7 @@ async def test_adoption_preserves_identity_and_does_not_resume_a_paused_synth(in
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("action", ["archive", "supervise"])
+@pytest.mark.parametrize("action", ["archive", "supervise", "grant"])
 async def test_the_removed_lifecycle_actions_are_refused(instances, monkeypatch, action):
     import httpx
     from test_agent_conversation_http import app_for
@@ -119,33 +119,6 @@ async def test_the_removed_lifecycle_actions_are_refused(instances, monkeypatch,
         await lifecycle.change(actor=ALICE, instance_id=agent.id, expected_generation=agent.generation, operation_id=operation(), action=action)
     async with sf() as session:
         assert await session.scalar(select(func.count()).select_from(AgentLifecycleRow)) == 0
-
-
-@pytest.mark.asyncio
-async def test_sharing_writes_one_row_without_a_level_and_never_one_for_the_owner_or_on_a_private_synth(instances):
-    agents, authority, sf, lifecycle, attachments, provider, memory = await lifecycle_fixture(instances)
-    agent = await create(agents)
-
-    async def grant(person, permissions):
-        current = await agents.get(actor=ALICE, instance_id=agent.id)
-        return await lifecycle.change(actor=ALICE, instance_id=agent.id, expected_generation=current.generation, operation_id=operation(), action="grant", member=person, permissions=permissions)
-
-    with pytest.raises(AgentConflict):
-        await grant(ALICE, 7)
-    assert (await grant(BOB, 1))["complete"] and (await grant(BOB, 7))["complete"]
-    async with sf() as session:
-        [row] = (await session.scalars(select(AgentInstanceGrantRow))).all()
-        assert (row.user_id, row.shared_by, row.seen_at) == ("bob", "alice", None) and row.shared_at is not None
-        assert [held.subject_id for held in (await session.scalars(select(SpaceGrantRow).where(SpaceGrantRow.space_id == agent.home_id))).all()] == [agent.principal.subject_id]
-    assert (await grant(BOB, 0))["complete"]
-    with pytest.raises(AgentDenied):
-        await agents.get(actor=BOB, instance_id=agent.id)
-    async with sf() as session, session.begin():
-        (await session.get(AgentInstanceRow, agent.id)).sharing = "private"
-    with pytest.raises(AgentConflict):
-        await grant(BOB, 1)
-    async with sf() as session:
-        assert await session.scalar(select(func.count()).select_from(AgentInstanceGrantRow)) == 0
 
 
 @pytest.mark.asyncio
@@ -257,7 +230,7 @@ async def test_a_brief_sent_again_is_the_same_operation_and_another_one_is_refus
 
 
 @pytest.mark.asyncio
-async def test_everyone_with_access_reads_the_synth_and_its_brief_and_only_the_owner_the_list_of_people(instances, monkeypatch):
+async def test_everyone_with_access_reads_the_synth_its_brief_and_its_list_of_people(instances, monkeypatch):
     import httpx
     from test_agent_conversation_http import app_for
 
@@ -272,10 +245,9 @@ async def test_everyone_with_access_reads_the_synth_and_its_brief_and_only_the_o
         assert projection.status_code == 200 and projection.json()["instance"]["id"] == agent.id, projection.text
         endpoint = f"/api/agent-instances/{agent.id}"
         assert (await client.get(endpoint + "/definition")).status_code == 200
-        assert (await client.get(endpoint + "/grants")).status_code == 403
+        assert (await client.get(endpoint + "/sharing")).json() == {"owner_id": "alice", "people": [{"user_id": "bob"}]}
         await owned_by(agents, agent, BOB)
-        grants = await client.get(endpoint + "/grants")
-        assert grants.status_code == 200 and {v["user_id"] for v in grants.json()["grants"]} == {"alice", "bob"}, grants.text
+        assert (await client.get(endpoint + "/sharing")).json() == {"owner_id": "bob", "people": [{"user_id": "alice"}]}
         assert (await client.get(endpoint)).status_code == 200
 
 
@@ -435,7 +407,6 @@ async def test_company_copy_rechecks_source_when_first_target_enrolls(instances,
     from sqlalchemy import func, select
     from test_agent_conversation_http import app_for
 
-    from deerflow.persistence.agent_instances.model import AgentInstanceRow
     from deerflow.persistence.thread_meta.sql import ThreadMetaRepository
 
     agents, authority, sf, lifecycle, attachments, provider, memory = await lifecycle_fixture(instances)
@@ -488,8 +459,7 @@ async def test_the_next_owner_abandons_an_operation_only_after_exact_containment
     writer = await attachments.attach(actor=agent.principal, incarnation=operation(), resources=[ResourceMount(home.id, home.generation, "home", writable=True)])
     key = operation()
     provider.uncertain = True
-    fields = {"member": BOB, "permissions": 1}
-    pending = await lifecycle.change(actor=ALICE, instance_id=agent.id, expected_generation=agent.generation, operation_id=key, action="grant", **fields)
+    pending = await lifecycle.change(actor=ALICE, instance_id=agent.id, expected_generation=agent.generation, operation_id=key, action="suspend")
     await owned_by(agents, agent, BOB)
     original = agents.directory.human
 
@@ -513,7 +483,7 @@ async def test_the_next_owner_abandons_an_operation_only_after_exact_containment
     restored = await lifecycle.change(actor=BOB, instance_id=agent.id, expected_generation=done["instance"].generation, operation_id=operation(), action="restore")
     assert restored["instance"].status == "active"
 
-    replay = await lifecycle.change(actor=BOB, instance_id=agent.id, expected_generation=agent.generation, operation_id=key, action="grant", **fields)
+    replay = await lifecycle.change(actor=BOB, instance_id=agent.id, expected_generation=agent.generation, operation_id=key, action="suspend")
     assert replay["complete"] and replay["abandoned"] and replay["instance"].status == "active"
 
 

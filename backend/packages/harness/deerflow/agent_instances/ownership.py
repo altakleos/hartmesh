@@ -11,6 +11,7 @@ from sqlalchemy import func, select, text
 
 from deerflow.agent_instances import agent_access
 from deerflow.agent_instances.contract import SHARED, AgentConflict, AgentDenied, IsOwner, PersonUnavailable, SynthOwnerLimit, SynthPrivate
+from deerflow.agent_instances.directory import InstanceDirectory
 from deerflow.config import agents_api_config
 from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentInstanceRow, AgentLifecycleRow
 from deerflow.persistence.spaces.model import SpaceRow
@@ -26,7 +27,7 @@ async def hold_people(session, user_ids):
     synth rows. SQLite has one writer, which stands in for them.
     """
     if session.get_bind().dialect.name == "postgresql":
-        for user_id in sorted(set(user_ids)):
+        for user_id in sorted(user_id for user_id in set(user_ids) if InstanceDirectory.is_person_id(user_id)):
             await session.execute(text("SELECT pg_advisory_xact_lock(hashtext(:key))"), {"key": "agent-personal:" + user_id})
 
 

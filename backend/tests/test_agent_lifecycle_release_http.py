@@ -62,7 +62,7 @@ async def test_http_only_if_idle_uses_the_owning_registry_run_ids(instances, reg
     app = app_for(agents, authority, ThreadMetaRepository(sf, instance_authority=authority), monkeypatch, actor=ALICE)
     app.add_exception_handler(Refusal, refusal_handler)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test", cookies={"access_token": "fixture"}) as client:
-        response = await client.post(f"/api/agent-instances/{agent.id}/lifecycle", json={"generation": agent.generation, "operation_id": operation(), "action": "grant", "member_id": "bob", "permissions": 1, "only_if_idle": True})
+        response = await client.post(f"/api/agent-instances/{agent.id}/lifecycle", json={"generation": agent.generation, "operation_id": operation(), "action": "suspend", "only_if_idle": True})
         assert response.status_code == 409, response.text
         assert response.json()["reason"] == "work-in-flight" and response.json()["run_ids"] == ["actual-running-task"]
 

@@ -47,10 +47,9 @@ class InstanceDirectory:
 
         An account that is on but cannot sign in yet (inert) is on.
         """
-        try:
-            person = PrincipalRef("human", user_id)
-        except ValueError:
+        if not self.is_person_id(user_id):
             return False
+        person = PrincipalRef("human", user_id)
         answer = getattr(self.human, "account_on", None)
         if callable(answer):
             return await answer(person, session=session)
@@ -60,10 +59,16 @@ class InstanceDirectory:
     async def person_name(self, user_id, session=None) -> str:
         """The name a refusal calls this person by, or their id when the host has none."""
         name = getattr(self.human, "display_name", None)
+        return (await name(PrincipalRef("human", user_id), session=session) if callable(name) and self.is_person_id(user_id) else None) or user_id
+
+    @staticmethod
+    def is_person_id(user_id) -> bool:
+        """Whether this can be a person's id at all, before anything is asked about it."""
         try:
-            return (await name(PrincipalRef("human", user_id), session=session) if callable(name) else None) or user_id
+            PrincipalRef("human", user_id)
         except ValueError:
-            return user_id
+            return False
+        return True
 
     async def lookup(self, reference: PrincipalRef) -> ResolvedPrincipal | None:
         async with self.session_factory() as session, session.begin():

@@ -42,9 +42,9 @@ THREADS = {
 }
 FILES = {"folder", "selection", "text", "content", "download", "home-operation", "save-file", "save-scoped-file", "change-files", "change-scoped-files", "artifact", "artifact-download"}
 MEMORY = {"memory", "memory-export", "clear-memory", "import-memory", "add-fact", "change-fact", "delete-fact"}
-LIFECYCLE = {"pause", "delete", "restore", "adopt-brief", "grant", "abandon"}
+LIFECYCLE = {"pause", "delete", "restore", "adopt-brief", "abandon"}
 MANAGING = (
-    {"grants", "hand-over", "lifecycle", "copy", "give-connection", "remove-connection", "rename", "decline", "adopt", "proposals", "proposal", "command", "ask"}
+    {"share", "unshare", "hand-over", "lifecycle", "copy", "give-connection", "remove-connection", "rename", "decline", "adopt", "proposals", "proposal", "command", "ask"}
     | LIFECYCLE
     | {"save-file", "save-scoped-file", "change-files", "change-scoped-files", "home-operation"}
     | MEMORY
