@@ -94,6 +94,7 @@ ROUTES = {
     "grant": ("POST", AGENT + "/lifecycle", {"json": {"operation_id": OPERATION, "generation": STALE, "action": "grant", "member_id": "carol", "permissions": 1}}),
     "abandon": ("POST", AGENT + "/lifecycle/abandon", {"json": {"operation_id": OPERATION, "generation": STALE}}),
     "clear-memory": ("DELETE", AGENT + "/memory", {}),
+    "clear-memory-profile": ("DELETE", AGENT + "/memory/profile", {}),
     "import-memory": ("POST", AGENT + "/memory/import", {"json": {"document": {}}}),
     "add-fact": ("POST", AGENT + "/memory/facts", {"json": {"content": "Fact"}}),
     "change-fact": ("PATCH", AGENT + "/memory/facts/missing", {"json": {"content": "Fact"}}),

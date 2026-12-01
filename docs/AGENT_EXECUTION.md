@@ -344,10 +344,17 @@ of those backends is unchanged.
 
 `GET /api/agent-instances/{id}/memory` and `/memory/export` return the admitted
 document. `/memory/facts` supports POST and PATCH/DELETE by fact ID. DELETE
-`/memory` clears facts and summaries. POST `/memory/import` accepts an explicit
-`document` replacement. Read needs `agents:read` and `memory:read`; mutation needs
-`agents:write`, `memory:read` and `memory:write` in addition to mandatory grants.
-Imports normalize/cap facts and replace only this instance's summaries.
+`/memory` clears facts and summaries. DELETE `/memory/profile` empties the
+summaries an earlier assistant kept and keeps the facts. POST `/memory/import`
+accepts an explicit `document` replacement. Only the owner calls these routes:
+a person with access who is not the owner gets `not-owner`, a synth without an
+owner answers `ownerless`, and anyone else gets `unavailable`. Read needs
+`agents:read` and `memory:read`; mutation needs `agents:write`, `memory:read`
+and `memory:write` in addition. A fact's `source` in an answer or an export is
+`conversation`, `assignment` or `manual`, never a thread id. Imports normalize
+and cap facts and bring no summaries and no thread ids. Every run of the synth
+uses the one memory, whoever sends, without any summary; the step that writes it
+is given the synth's brief and labels each turn with its sender's name.
 
 Clear/import advance a SQL epoch in the same commit. Queued jobs retain their
 original epoch across reload/CAS retries; generation, current grants, Space and
