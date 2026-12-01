@@ -27,7 +27,11 @@ import { AreaFiles } from "./area-files";
 import { useRefusalReader } from "./refusal-reader";
 import { WorkActivation, WorkActivationRefusal } from "./work-activation";
 import { WorkAttemptBox, WorkContainedNotice } from "./work-attempt-box";
-import { WorkSources as Sources } from "./work-sources";
+import {
+  SourcePlaceOptions,
+  sourceAt,
+  WorkSources as Sources,
+} from "./work-sources";
 
 interface Props {
   instance: SynthDetail;
@@ -796,25 +800,10 @@ export function AssignmentForm({
               value={space}
               onChange={(event) => setSpace(event.target.value)}
             >
-              <option value="">—</option>
-              {homeId && (
-                <>
-                  <option value={`${homeId}:library`}>
-                    {t.synths.library.switch}
-                  </option>
-                  <option value={`${homeId}:assignments`}>{copy.title}</option>
-                </>
-              )}
-              {spaces.data?.spaces
-                .filter(
-                  (item) =>
-                    item.custody.kind === "company" && item.id !== homeId,
-                )
-                .map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.name}
-                  </option>
-                ))}
+              <SourcePlaceOptions
+                homeId={homeId}
+                spaces={spaces.data?.spaces ?? []}
+              />
             </select>
           </label>
           <label>
@@ -835,16 +824,7 @@ export function AssignmentForm({
               (hasUnavailable && !replaceUnavailable)
             }
             onClick={() => {
-              // A place of the synth is the first folder of the path.
-              const [space_id = "", place] = space.split(":");
-              setSources([
-                ...sources,
-                {
-                  kind: "space_file",
-                  space_id,
-                  path: place ? `${place}/${path}` : path,
-                },
-              ]);
+              setSources([...sources, sourceAt(space, path)]);
               setSourcesChanged(true);
               setPath("");
             }}

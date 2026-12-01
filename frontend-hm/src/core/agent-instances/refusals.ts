@@ -112,6 +112,8 @@ export function synthRefusal(
       return copy["not-in-folder"](file);
     case "files-full":
       return filesFull(t, reader);
+    case "storage-busy":
+      return t.agentInstances.filesBusy(name);
     case "source-not-shared":
       return copy["source-not-shared"](name, file);
     default:

@@ -8,7 +8,11 @@ import { Input } from "@/components/ui/input";
 import { ActorName } from "@/components/workspace/actor-name";
 import { AIBadge } from "@/components/workspace/instances/ai-badge";
 import { useRefusalReader } from "@/components/workspace/instances/refusal-reader";
-import { sourceURL } from "@/components/workspace/instances/work-sources";
+import {
+  sourceAt,
+  SourcePlaceOptions,
+  sourceURL,
+} from "@/components/workspace/instances/work-sources";
 import { synthURL } from "@/core/agent-instances/addresses";
 import * as workAPI from "@/core/agent-instances/api";
 import {
@@ -262,8 +266,9 @@ export function RequestDetail({
       if (definite) setPending(null);
       setError(
         definite
-          ? (synthRefusal(t, e.reason, reader) ??
-              t.agentInstances.operationError)
+          ? (synthRefusal(t, e.reason, reader, {
+              file: path.split("/").at(-1) ?? "",
+            }) ?? t.agentInstances.operationError)
           : c.unconfirmed,
       );
       if (definite) await query.refetch();
@@ -405,9 +410,7 @@ export function RequestDetail({
                 disposition,
                 ...(text.trim() ? { text } : {}),
                 ...(choice ? { choice } : {}),
-                ...(space && path
-                  ? { sources: [{ kind: "space_file", space_id: space, path }] }
-                  : {}),
+                ...(space && path ? { sources: [sourceAt(space, path)] } : {}),
               },
             });
           }}
@@ -474,15 +477,10 @@ export function RequestDetail({
                     setSpace(e.target.value);
                   }}
                 >
-                  <option value="">—</option>
-                  {!spaces.isError &&
-                    spaces.data?.spaces
-                      .filter((s) => (s.permissions & 1) !== 0)
-                      .map((s) => (
-                        <option key={s.id} value={s.id}>
-                          {s.name}
-                        </option>
-                      ))}
+                  <SourcePlaceOptions
+                    homeId={synth.data?.home_id ?? null}
+                    spaces={spaces.isError ? [] : (spaces.data?.spaces ?? [])}
+                  />
                 </select>
               </label>
               <label>

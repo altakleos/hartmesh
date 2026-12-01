@@ -1,10 +1,10 @@
-import type { VisibleWorkSource } from "@/core/agent-instances/api";
+import type { VisibleWorkSource, WorkSource } from "@/core/agent-instances/api";
 import type { RefusalReader } from "@/core/agent-instances/refusals";
 import { areaContentURL } from "@/core/agent-instances/synth-files";
 import type { SynthView } from "@/core/agent-instances/synths";
 import { agentBrowserURL } from "@/core/file-areas/browser-protocol";
 import { useI18n } from "@/core/i18n/hooks";
-import { spaceFileURL } from "@/core/spaces/api";
+import { spaceFileURL, type StorageSpace } from "@/core/spaces/api";
 
 type SourceSynth = Pick<SynthView, "id" | "home_id">;
 type FileSource = Extract<VisibleWorkSource, { kind: "space_file" }>;
@@ -31,6 +31,47 @@ export function sourceURL(
         rest.join("/"),
       )
     : null;
+}
+
+/** The places a source may be chosen from: the synth's library and assignments, and Shared. */
+export function SourcePlaceOptions({
+  homeId,
+  spaces,
+}: {
+  homeId: string | null;
+  spaces: readonly Pick<StorageSpace, "id" | "name" | "custody">[];
+}) {
+  const { t } = useI18n();
+  return (
+    <>
+      <option value="">—</option>
+      {homeId && (
+        <>
+          <option value={`${homeId}:library`}>{t.synths.library.switch}</option>
+          <option value={`${homeId}:assignments`}>{t.agentWork.title}</option>
+        </>
+      )}
+      {spaces
+        .filter(
+          (space) => space.custody.kind === "company" && space.id !== homeId,
+        )
+        .map((space) => (
+          <option key={space.id} value={space.id}>
+            {space.name}
+          </option>
+        ))}
+    </>
+  );
+}
+
+/** The source at a path of a chosen place; a place of the synth is the first folder of the path. */
+export function sourceAt(choice: string, path: string): WorkSource {
+  const [space_id = "", place] = choice.split(":");
+  return {
+    kind: "space_file",
+    space_id,
+    path: place ? `${place}/${path}` : path,
+  };
 }
 
 export function WorkSources({

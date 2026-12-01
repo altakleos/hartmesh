@@ -115,7 +115,7 @@ beforeEach(() => {
     complete: true,
     operation_id: "token",
   });
-  rs.mocked(synths.removeMemoryProfile).mockReset().mockResolvedValue({});
+  rs.mocked(synths.removeMemoryProfile).mockReset().mockResolvedValue();
   rs.mocked(synths.getSynthDefinition).mockReset().mockResolvedValue({
     revision: "revision",
     brief: "Read the reports.",
