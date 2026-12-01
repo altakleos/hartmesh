@@ -647,11 +647,14 @@ async def test_agent_two_chats_use_one_qualified_home_with_real_aio_protocol(res
         from deerflow.tools.presentation import validate_presentation
 
         started = time.time()
+        # A conversation's uploads and outputs are its own folder of the Home.
+        own = f"conversations/{one['thread_id']}"
         creation = await await_drained(
             run_file_io(
                 first.sandbox.execute_command,
                 "cd /mnt/spaces/home && python3 -c \"import os; print('physical cwd:', os.getcwd()); assert os.getcwd() == '/mnt/spaces/home'; "
-                "open('uploads/input.txt','w').write('input'); open('outputs/result.txt','w').write('native output'); print('HARTMESH_OUTPUT_CREATED')\"",
+                f"[os.makedirs('{own}/' + name, exist_ok=True) for name in ('uploads', 'outputs')]; "
+                f"open('{own}/uploads/input.txt','w').write('input'); open('{own}/outputs/result.txt','w').write('native output'); print('HARTMESH_OUTPUT_CREATED')\"",
             )
         )
         assert "HARTMESH_OUTPUT_CREATED" in creation.splitlines(), creation
@@ -667,7 +670,7 @@ async def test_agent_two_chats_use_one_qualified_home_with_real_aio_protocol(res
             )
             assert "HARTMESH_NO_LINK" in untranslated.splitlines(), untranslated
             assert "No such file or directory" in untranslated and "HARTMESH_NOTHING_WRITTEN" in untranslated.splitlines(), untranslated
-        assert await await_drained(run_file_io(first.sandbox.read_file, "/mnt/spaces/home/outputs/result.txt")) == "native output"
+        assert await await_drained(run_file_io(first.sandbox.read_file, f"/mnt/spaces/home/{own}/outputs/result.txt")) == "native output"
         with execution_scope(first.execution) as environment:
             environment.provider = first
             presentation_runtime = SimpleNamespace(context={AGENT_EXECUTION_CONTEXT_KEY: first.execution, "thread_id": first.execution.thread_id}, state={"thread_data": first.execution.thread_paths})
