@@ -18,7 +18,6 @@ from deerflow.agent_instances.contract import DefinitionSnapshot
 from deerflow.agent_instances.conversations import AgentConversations
 from deerflow.agent_instances.human_input import HumanInput
 from deerflow.agent_instances.work import _date
-from deerflow.config.agents_config import AgentConfig
 from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow
 from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow, AgentConversationRow, AgentDefinitionRevisionRow, AgentInstanceRow, AgentLifecycleRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkRow
@@ -216,7 +215,6 @@ class WorkDetailProjection:
         captured_definition = DefinitionSnapshot.capture(owner_id=definition.owner_id, config=definition.config, soul=definition.soul)
         if captured_definition.revision != instance.definition_revision:
             raise AuthorityUnavailable()
-        policy_config = AgentConfig.model_validate(definition.config).work_policy
         pending_activation = rows[0][self.column + 12]
         for row in rows:
             marker, journal, binding, original_attempt = row[self.column + 13 : self.column + 17]
@@ -239,7 +237,7 @@ class WorkDetailProjection:
         record = _fields(work, _WORK)
         record.update(
             attempt=_fields(attempt, _ATTEMPT),
-            work_enabled=bool(policy_config and policy_config.enabled),
+            work_enabled=True,
             execution_available=self.record["execution_available"],
             needs_mandate_reconciliation=work.definition_revision != instance.definition_revision,
             activation_pending=pending_activation,

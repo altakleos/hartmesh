@@ -17,8 +17,7 @@ from app.telegram_bots.notifications import aware
 from app.telegram_bots.producer import ProductSourceRetired, _safe_json
 from app.telegram_bots.work_actions import _ACT_SCOPE, same_body, thaw
 from app.telegram_bots.work_result_identity import digest
-from deerflow.agent_instances.contract import AgentDenied, DefinitionSnapshot
-from deerflow.config.agents_config import AgentConfig
+from deerflow.agent_instances.contract import DefinitionSnapshot
 from deerflow.persistence.agent_instances.model import AgentDefinitionRevisionRow
 from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramInboundMarkRow
 from deerflow.utils.file_io import await_drained
@@ -268,12 +267,9 @@ class DraftProjection:
         ):
             raise AuthorityUnavailable()
         snapshot = DefinitionSnapshot.capture(owner_id=definition.owner_id, config=definition.config, soul=definition.soul)
-        policy = AgentConfig.model_validate(definition.config).work_policy
-        self.work_enabled = policy is not None and policy.enabled
+        self.work_enabled = True
         if snapshot.revision != instance.definition_revision:
             raise AuthorityUnavailable()
-        if self.require_work_policy and (policy is None or not policy.enabled):
-            raise AgentDenied("Assignments are unavailable", reason="work-off")
         if self.permissions is not None and self.permissions != permissions:
             raise AuthorityUnavailable()
         self.permissions = permissions
