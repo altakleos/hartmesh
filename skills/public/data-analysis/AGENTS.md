@@ -9,7 +9,8 @@ digests, and a namespace version. Directory relocation alone does not change a
 readable input's identity. Bump the namespace if table-mapping semantics change.
 
 Cache publication uses `open_analysis_cache()`: build in a private UUID directory
-under the chat's `.cache/data-analysis/generations-v1/` (or `DATA_ANALYSIS_CACHE_DIR`), close the DuckDB writer, reopen
+under the chat's `.cache/data-analysis/generations-v1/` (an AI agent's run: under
+its current directory inside `/mnt/spaces/home`; or `DATA_ANALYSIS_CACHE_DIR`), close the DuckDB writer, reopen
 read-only, then atomically replace one manifest containing its generation and map.
 Never publish metadata while an import writer still owns the database. Validate
 the manifest, allocator invariants and physical main-schema tables before reuse;

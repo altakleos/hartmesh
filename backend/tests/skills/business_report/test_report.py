@@ -2417,6 +2417,24 @@ def test_cache_limits_conversation_ownership_and_unavailable_storage(report, tmp
     assert not list(others.rglob("*.json"))
 
 
+def test_without_a_workspace_directory_the_input_is_read_each_time_and_nothing_is_cached(report, tmp_path, monkeypatch):
+    path = tmp_path / LARGE_XLSX.name
+    path.write_bytes(LARGE_XLSX.read_bytes())
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(report.input_cache, "WORKSPACE", tmp_path / "missing" / "workspace")
+    calls, original = [], report.read_tables
+
+    def count(*args, **kwargs):
+        calls.append(args[0])
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(report, "read_tables", count)
+    for _ in range(2):
+        report.read_table(str(path), cache=True)
+    assert len(calls) == 2
+    assert sorted(entry.name for entry in tmp_path.iterdir()) == [LARGE_XLSX.name]
+
+
 def test_source_read_failure_precedes_cache_hit(report, tmp_path, monkeypatch):
     cache = report.input_cache
     workspace = tmp_path / "workspace"

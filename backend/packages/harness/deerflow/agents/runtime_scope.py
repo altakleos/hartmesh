@@ -30,7 +30,8 @@ class RuntimeScope:
             lines += [
                 "- Your own files are at `/mnt/spaces/home`; files here persist across conversations.",
                 "- Default working directory: `/mnt/spaces/home`. Its children `uploads/` and `outputs/` hold inputs and output files.",
-                "- Compatibility aliases: `/mnt/user-data/workspace` names your own files; `/mnt/user-data/uploads` and `/mnt/user-data/outputs` name those children.",
+                "- Compatibility names: in commands and file paths, `/mnt/user-data/workspace` becomes your own files and `/mnt/user-data/uploads` and `/mnt/user-data/outputs` those children. "
+                "Inside a file they are not translated: in a script, use real or relative paths.",
                 "- Shared: `/mnt/user-data/shared`, files anyone at the company published for everyone, read-only. You cannot put anything here; a person uses Share with everyone in the app.",
                 "- File audience follows the current permissions on your files; it is neither requester-private nor automatically company-wide. Your file access does not grant a human access.",
                 "- Only your own files and Shared are mounted. The requester's My Files and Project directories are not inherited. A referenced external file is not automatically an input here.",

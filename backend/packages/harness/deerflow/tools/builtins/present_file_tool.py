@@ -56,15 +56,19 @@ def resolve_presented_filepath(
     if not thread_id:
         raise ValueError("Thread ID is not available in runtime context or runtime config")
 
-    from deerflow.agent_instances.conversations import AGENT_EXECUTION_CONTEXT_KEY, AgentExecution
+    from deerflow.agent_instances.run_paths import run_paths, translate_path
 
-    if isinstance((runtime.context or {}).get(AGENT_EXECUTION_CONTEXT_KEY), AgentExecution):
-        for prefix in ("/mnt/spaces/home/outputs/", OUTPUTS_VIRTUAL_PREFIX + "/"):
-            if filepath.startswith(prefix):
-                relative = filepath[len(prefix) :]
-                if not relative or any(part in {".", "..", ""} for part in relative.split("/")) or "\\" in relative:
-                    raise ValueError("Only a file within the instance home outputs can be presented")
-                return OUTPUTS_VIRTUAL_PREFIX + "/" + relative, Path("/mnt/spaces/home/outputs") / PurePosixPath(relative)
+    run_folders = run_paths(runtime.context)
+    if run_folders is not None:
+        # The run's own outputs folder, named either way. The stored form stays
+        # the compatibility name, which every reader of a presented path knows.
+        outputs = run_folders["outputs_path"]
+        actual = translate_path(filepath, run_folders)
+        if actual.startswith(outputs + "/"):
+            relative = actual[len(outputs) + 1 :]
+            if not relative or any(part in {".", "..", ""} for part in relative.split("/")) or "\\" in relative:
+                raise ValueError("Only a file within the instance home outputs can be presented")
+            return OUTPUTS_VIRTUAL_PREFIX + "/" + relative, Path(outputs) / PurePosixPath(relative)
         raise ValueError("Only files within the instance home outputs can be presented")
 
     from deerflow.spaces.chat_paths import ChatStoragePaths
