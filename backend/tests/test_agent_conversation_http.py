@@ -320,14 +320,18 @@ async def test_registered_instance_outputs_recheck_human_read_export_and_revocat
         read = await client.get(endpoint + "result.txt")
         assert read.status_code == 200 and read.content == b"result"
         assert (await client.get(endpoint + "missing.txt")).status_code == 404
-        assert (await client.get(endpoint + "result.txt", params={"download": "true"})).status_code == 403
         safe = await client.get(endpoint + "page.html")
         assert safe.status_code == 200 and safe.headers["content-disposition"].startswith("attachment")
-        home = await files.registry.set_grant(actor=ALICE, space_id=home.id, subject=BOB, permissions=Permission.READ | Permission.EXPORT, expected_generation=home.generation, acknowledge_existing_data=True)
+        # A person who may see the agent's work downloads what it presented,
+        # whatever Space grant they hold, and loses both with that level.
+        await files.registry.set_grant(actor=ALICE, space_id=home.id, subject=BOB, permissions=Permission(0), expected_generation=home.generation)
         exported = await client.get(endpoint + "result.txt", params={"download": "true"})
         assert exported.status_code == 200 and exported.content == b"result"
-        await files.registry.set_grant(actor=ALICE, space_id=home.id, subject=BOB, permissions=Permission(0), expected_generation=home.generation)
+        assert (await client.get(endpoint + "result.txt")).content == b"result"
+        async with agents._sf() as session, session.begin():
+            (await session.get(AgentInstanceGrantRow, (agent.id, "bob"))).permissions = int(AgentPermission.USE | AgentPermission.MANAGE)
         assert (await client.get(endpoint + "result.txt")).status_code == 404
+        assert (await client.get(endpoint + "result.txt", params={"download": "true"})).status_code == 404
         assert registered.update["artifacts"][0] == reference
 
 

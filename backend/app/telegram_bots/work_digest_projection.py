@@ -8,14 +8,15 @@ from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.sql.functions import FunctionElement
 
 from app.telegram_bots.producer import ProductSourceRetired
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentInstanceRow
+from deerflow.agent_instances import agent_access
+from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.telegram_bots.model import TelegramBotLinkRow, TelegramInstancePolicyRow
 
 
 def _member_base(link):
     # Account/identity/role rows belong to the outer authority read. Repeating
     # those one-to-many joins per member would multiply a ten-item digest.
-    bot, instance, grant, policy = TelegramBotLinkRow, AgentInstanceRow, AgentInstanceGrantRow, TelegramInstancePolicyRow
+    bot, instance, grant, policy = TelegramBotLinkRow, AgentInstanceRow, agent_access.people(), TelegramInstancePolicyRow
     return (
         select(bot, instance, grant.permissions, policy.policy, *[literal(None) for _ in range(4)])
         .join(instance, instance.id == bot.agent_ref)

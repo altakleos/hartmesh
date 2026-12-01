@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
 from enum import IntFlag, StrEnum
 from typing import Literal
 
@@ -36,6 +37,24 @@ class PrincipalRef:
     def __post_init__(self) -> None:
         if self.kind not in ("human", "nonhuman") or not isinstance(self.subject_id, str) or not _IDENTIFIER.fullmatch(self.subject_id):
             raise ValueError("Invalid storage principal reference")
+
+
+@dataclass(frozen=True)
+class HostActor(PrincipalRef):
+    """The host acting on one Space for a named subject, under a rule of its own.
+
+    ``rights`` answers in the admission's transaction, in the place of the
+    subject's stored grant on that Space; it gives nothing on any other. The
+    subject must still resolve and stays the one every record names. Only
+    trusted host code makes one, never a request.
+    """
+
+    space_id: str | None
+    rights: Callable[[object], Awaitable[Permission]] = field(compare=False, repr=False)
+
+    @property
+    def subject(self) -> PrincipalRef:
+        return PrincipalRef(self.kind, self.subject_id)
 
 
 @dataclass(frozen=True)

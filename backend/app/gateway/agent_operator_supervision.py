@@ -10,7 +10,8 @@ from sqlalchemy import func, select
 from app.gateway.agent_operator_actions import empty_closure
 from app.gateway.agent_operator_contract import CommandRefused
 from app.gateway.auth.mode import account_refusal
-from deerflow.agent_instances.contract import Refusal
+from deerflow.agent_instances import agent_access
+from deerflow.agent_instances.contract import ALL_AGENT_PERMISSIONS, AgentPermission, Refusal
 from deerflow.agent_instances.host_operations import human, require_orphaned
 from deerflow.agent_instances.lifecycle import InstanceLifecycle
 from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentInstanceRow, AgentLifecycleRow
@@ -39,7 +40,7 @@ def _intent_digest(event):
 
 
 async def _grants(session, instance_id, home_id):
-    instance = [dict(user_id=row.user_id, permissions=row.permissions) for row in (await session.scalars(select(AgentInstanceGrantRow).where(AgentInstanceGrantRow.instance_id == instance_id).order_by(AgentInstanceGrantRow.user_id))).all()]
+    instance = [dict(user_id=user_id, permissions=held) for user_id, held in await agent_access.everyone(session, instance_id)]
     space = [
         dict(principal_kind=row.principal_kind, subject_id=row.subject_id, permissions=row.permissions)
         for row in (await session.scalars(select(SpaceGrantRow).where(SpaceGrantRow.space_id == home_id).order_by(SpaceGrantRow.principal_kind, SpaceGrantRow.subject_id))).all()
@@ -90,8 +91,7 @@ class OperatorSupervision:
             # The caller first proves this exact intent and its permitted grant
             # deltas. Only that intent's target may now be an active manager.
             target = intent.details["target_id"]
-            grants = (await session.scalars(select(AgentInstanceGrantRow).where(AgentInstanceGrantRow.instance_id == instance.id))).all()
-            managers = {instance.supervisor_id} | {row.user_id for row in grants if row.permissions & 4 and row.user_id != target}
+            managers = {instance.supervisor_id} | {user_id for user_id, _held in await agent_access.everyone(session, instance.id, AgentPermission.MANAGE) if user_id != target}
             for identifier in sorted(managers):
                 if await human(self.agents, PrincipalRef("human", identifier), session) is not None:
                     raise Refusal("A customer manager can sign in", reason="managers-active")
@@ -277,10 +277,10 @@ class OperatorSupervision:
         await self._require_daemon()
         resume_handoff = False
         async with self.files.registry._sf() as session:
-            target_grant = await session.get(AgentInstanceGrantRow, (instance_id, identifier))
-            if instance.supervisor_id == identifier and target_grant is not None and target_grant.permissions & 4:
+            target_held = await agent_access.access(session, instance_id, identifier)
+            if instance.supervisor_id == identifier and agent_access.manages(target_held):
                 home_grant = await session.get(SpaceGrantRow, (instance.home_id, "human", identifier))
-                return self._supervision_answer(instance, target, target, verdict="unchanged", closure=empty_closure(), permissions={"instance": target_grant.permissions, "space": home_grant.permissions if home_grant else 0})
+                return self._supervision_answer(instance, target, target, verdict="unchanged", closure=empty_closure(), permissions={"instance": target_held, "space": home_grant.permissions if home_grant else 0})
             event = await self._recovery_intent(session, instance, identifier, replay=True)
             home = await session.get(SpaceRow, instance.home_id)
             if home is None:
@@ -293,7 +293,7 @@ class OperatorSupervision:
                 other = await session.scalar(
                     select(AgentLifecycleRow).where(AgentLifecycleRow.instance_id == instance_id, AgentLifecycleRow.phase == "pending", AgentLifecycleRow.operation_id != event.details["lifecycle_operation_id"]).limit(1)
                 )
-                resume_handoff = other is not None and target_grant is not None and target_grant.permissions == 7 and home_grant is not None and home_grant.permissions == 27
+                resume_handoff = other is not None and agent_access.manages(target_held, ALL_AGENT_PERMISSIONS) and home_grant is not None and home_grant.permissions == 27
                 await self._check_recovery_intent(session, instance, home, event, identifier, pending_handoff=other if resume_handoff else None)
             else:
                 await self._recovery_eligible(session, instance, intent=None)

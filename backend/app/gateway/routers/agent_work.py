@@ -16,8 +16,9 @@ router = APIRouter(prefix="/api/agent-instances", tags=["agent-work"], route_cla
 async def _work_capacity(agents, actor):
     from sqlalchemy import or_, select
 
+    from deerflow.agent_instances import agent_access
     from deerflow.agent_instances.contract import AgentPermission
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentInstanceRow
+    from deerflow.persistence.agent_instances.model import AgentInstanceRow
     from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkRow
 
     residents = agents.residents
@@ -33,17 +34,17 @@ async def _work_capacity(agents, actor):
         return capacity
     attempt_ids = {item["attempt_id"] for item in attempts if item.get("attempt_id") is not None}
     work_ids = {item["work_id"] for item in attempts if item.get("work_id") is not None}
+    person = agent_access.people()
     async with agents._sf() as session:
         rows = (
             await session.execute(
                 select(AgentWorkRow.id, AgentWorkRow.instance_id, AgentInstanceRow.name, AgentWorkRow.objective, AgentWorkAttemptRow.id, AgentWorkAttemptRow.requester_id, AgentWorkAttemptRow.created_at)
                 .join(AgentInstanceRow, AgentInstanceRow.id == AgentWorkRow.instance_id)
-                .join(AgentInstanceGrantRow, AgentInstanceGrantRow.instance_id == AgentInstanceRow.id)
+                .join(person, person.instance_id == AgentInstanceRow.id)
                 .outerjoin(AgentWorkAttemptRow, AgentWorkAttemptRow.work_id == AgentWorkRow.id)
                 .where(
-                    AgentInstanceGrantRow.user_id == actor.subject_id,
-                    AgentInstanceGrantRow.permissions.between(1, 7),
-                    AgentInstanceGrantRow.permissions.op("&")(int(AgentPermission.INSPECT)) != 0,
+                    person.user_id == actor.subject_id,
+                    agent_access.at_level(person, AgentPermission.INSPECT),
                     or_(AgentWorkRow.id.in_(work_ids), AgentWorkAttemptRow.id.in_(attempt_ids)),
                 )
             )

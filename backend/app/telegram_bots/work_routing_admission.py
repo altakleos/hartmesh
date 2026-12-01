@@ -11,9 +11,9 @@ from app.telegram_bots.work_actions import request_for
 from app.telegram_bots.work_interaction_delivery import acknowledged_source
 from app.telegram_bots.work_request_recovery import _RecoveryProjection
 from app.telegram_bots.work_routing_followups import FollowupAdmission, acknowledged_followup
+from deerflow.agent_instances import agent_access
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied
 from deerflow.agent_instances.human_input_contract import RequestCommand
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramBotLinkRow, TelegramCallbackRow, TelegramOutboxRow
 from deerflow.persistence.user.access import DisabledIdentityRow
 from deerflow.persistence.user.model import UserRow
@@ -158,7 +158,7 @@ class _RoutingActionProjection(_RecoveryProjection):
 
     def extend(self, query):
         query = super().extend(query)
-        user, grant, disabled = aliased(UserRow), aliased(AgentInstanceGrantRow), aliased(DisabledIdentityRow)
+        user, grant, disabled = aliased(UserRow), agent_access.people(), aliased(DisabledIdentityRow)
         result = (
             query.add_columns(user, grant.permissions, disabled)
             .outerjoin(user, user.id == self.recipient["user_id"])
@@ -173,14 +173,14 @@ class _RoutingActionProjection(_RecoveryProjection):
 
         bot, target, permissions, policy = rows[0][:4]
         work, request, unresolved, user, grant = rows[0][8:13]
-        if permissions & 6 != 6 or request.state == "closed":
+        if not agent_access.manages(permissions, agent_access.MANAGE_WORK) or request.state == "closed":
             raise AgentDenied("Routing is unavailable")
         if work.revision != self.source.seen["work_revision"] or request.revision != self.source.seen["revision"] or (target.custody == "company" and policy == "protected") != self.source.protected:
             raise AgentConflict("The request changed")
         if unresolved:
             raise CallbackRefused(None)
-        required = 3 if self.source.request["purpose"] == "information" else 6
-        if user is None or type(grant) is not int or grant & required != required or user.email != self.recipient["name"]:
+        required = agent_access.TAKE_PART if self.source.request["purpose"] == "information" else agent_access.MANAGE_WORK
+        if user is None or not agent_access.permits(grant, required) or user.email != self.recipient["name"]:
             raise AgentDenied("The recipient can no longer answer", reason="recipient-ineligible")
         try:
             self.recipient_owner.check_snapshot(user, [row[13] for row in rows])

@@ -8,8 +8,9 @@ from fastapi.encoders import jsonable_encoder
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import aliased
 
+from deerflow.agent_instances import agent_access
 from deerflow.agent_instances.contract import AgentPermission
-from deerflow.persistence.agent_instances.model import AgentConversationRow, AgentInstanceGrantRow, AgentInstanceRow
+from deerflow.persistence.agent_instances.model import AgentConversationRow, AgentInstanceRow
 from deerflow.persistence.spaces.model import SpaceRow
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
 
@@ -43,7 +44,7 @@ async def conversations(app, service, instance, *, actor, limit, offset):
 
 
 async def _home(service, instance, actor):
-    if instance.home_id is None or not instance.permissions & AgentPermission.INSPECT:
+    if instance.home_id is None or not agent_access.meets(instance.permissions, AgentPermission.INSPECT):
         return None
     from deerflow.persistence.spaces.lifecycle import SpaceAttachmentRow, SpaceMountRow
     from deerflow.spaces.attachments import AttachmentPending
@@ -78,12 +79,12 @@ async def detail(app, service, instance, *, actor):
         last_active = (await session.execute(query.with_only_columns(func.max(ThreadMetaRow.updated_at)))).scalar_one()
         count = (await session.execute(select(func.count()).select_from(readable))).scalar_one()
         home_generation = None
-        if instance.status == "active" and (home is not None or instance.permissions & AgentPermission.USE):
+        if instance.status == "active" and (home is not None or agent_access.meets(instance.permissions, AgentPermission.USE)):
             home_generation = await session.scalar(select(SpaceRow.generation).where(SpaceRow.id == instance.home_id, SpaceRow.status == "active"))
     registry = service.residents
     run_ids = registry.in_flight(instance.id) if registry is not None else ()
     running = []
-    if registry is not None and instance.permissions & AgentPermission.INSPECT:
+    if registry is not None and agent_access.meets(instance.permissions, AgentPermission.INSPECT):
         snapshot = registry.run_manager.task_runs("agent_instance_id")
         records = [(run_id, snapshot[run_id]) for run_id in run_ids if run_id in snapshot]
         work_ids = {row["metadata"]["agent_work_id"] for _, row in records if row["metadata"].get("agent_work_id") is not None}
@@ -119,14 +120,15 @@ async def list_instances(service, *, actor, custody, limit, offset, include_dele
 
     # Company inventory is the administrator's one additional read. A grant's
     # presence still decides whether the normal identity may be returned.
+    person = agent_access.people()
     async with service._sf() as session:
         rows = (
             await session.execute(
-                select(AgentInstanceRow, AgentInstanceGrantRow.permissions)
-                .outerjoin(AgentInstanceGrantRow, and_(AgentInstanceGrantRow.instance_id == AgentInstanceRow.id, AgentInstanceGrantRow.user_id == actor.subject_id))
+                select(AgentInstanceRow, person.permissions)
+                .outerjoin(person, and_(person.instance_id == AgentInstanceRow.id, person.user_id == actor.subject_id))
                 .where(
                     AgentInstanceRow.custody == "company",
-                    or_(AgentInstanceRow.status != "deleted", AgentInstanceGrantRow.permissions.is_not(None)),
+                    or_(AgentInstanceRow.status != "deleted", person.permissions.is_not(None)),
                     True if include_deleted else AgentInstanceRow.status != "deleted",
                     True if include_provisioning else AgentInstanceRow.status != "provisioning",
                 )

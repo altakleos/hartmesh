@@ -4,8 +4,8 @@ from sqlalchemy import and_, or_, select
 
 from app.telegram_bots.callbacks import CallbackRefused
 from app.telegram_bots.policy import POLICIES, pending_discard
-from deerflow.agent_instances.contract import AgentPermission
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentInstanceRow
+from deerflow.agent_instances import agent_access
+from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.telegram_bots.model import TelegramBotLinkRow, TelegramCallbackRow, TelegramInstancePolicyRow, TelegramOutboxRow
 from deerflow.persistence.user.access import DisabledIdentityRow
 from deerflow.persistence.user.model import UserRow
@@ -33,7 +33,7 @@ async def check_network_manager(host, link, writer, owner, *, captured=None, not
     engine = host.links.session_factory.kw.get("bind")
     if agents is None or agents.directory.session_factory.kw.get("bind") is not engine or writer.bind is not engine or not writer.in_transaction():
         raise CallbackRefused()
-    bot, instance, grant, policy = TelegramBotLinkRow, AgentInstanceRow, AgentInstanceGrantRow, TelegramInstancePolicyRow
+    bot, instance, grant, policy = TelegramBotLinkRow, AgentInstanceRow, agent_access.people(), TelegramInstancePolicyRow
     statement = (
         select(bot, instance.status, instance.custody, grant.permissions, policy.policy, UserRow, DisabledIdentityRow)
         .join(instance, instance.id == bot.agent_ref)
@@ -75,15 +75,14 @@ async def check_network_manager(host, link, writer, owner, *, captured=None, not
         or current.health != "ok"
         or status != "active"
         or custody not in {"personal", "company"}
-        or type(permissions) is not int
-        or not permissions & int(AgentPermission.USE)
+        or not agent_access.meets(permissions, agent_access.USE)
         or value not in POLICIES
         or value == "off"
         or pending_discard(current) is not None
         or getattr(host.authority.app.state, "agent_instances", None) is not agents
     ):
         raise CallbackRefused()
-    manager = bool(permissions & int(AgentPermission.MANAGE))
+    manager = agent_access.manages(permissions)
     if notice_manager is not None and manager is not notice_manager:
         raise CallbackRefused()
     if notice_manager is None and not manager:

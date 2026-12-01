@@ -15,6 +15,7 @@ from app.telegram_bots.work_control_admission import command
 from app.telegram_bots.work_input_capture import WorkInputCaptures
 from app.telegram_bots.work_input_previews import WorkInputPreviews, _InputGuard, _InputProjection, lock_input_origin
 from app.telegram_bots.work_interaction_delivery import acknowledged_source
+from deerflow.agent_instances import agent_access
 from deerflow.agent_instances.human_input import HumanInput
 from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow
 from deerflow.persistence.agent_instances.work import AgentWorkRow
@@ -171,4 +172,4 @@ class _ClosedProjection(_InputProjection):
         if unresolved or request.state != "closed" or request.closed_reason != self.source.request.get("closed_reason"):
             raise ProductSourceRetired()
         self._check_mark(rows, complete=self.complete)
-        self.replacement = rows[0][2] & 6 == 6 and any(row[-1] is not None and HumanInput._source_current(row[-1], work) for row in rows)
+        self.replacement = agent_access.manages(rows[0][2], agent_access.MANAGE_WORK) and any(row[-1] is not None and HumanInput._source_current(row[-1], work) for row in rows)

@@ -17,6 +17,7 @@ from app.telegram_bots.work_actions import same_body, thaw
 from app.telegram_bots.work_news_sources import WorkNewsRead
 from app.telegram_bots.work_result_identity import digest
 from app.telegram_bots.work_view_sources import WorkViewReader
+from deerflow.agent_instances import agent_access
 from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramCallbackRow, TelegramOutboxRow, TelegramPersonSettingsRow
 from deerflow.utils.file_io import await_drained
 
@@ -122,7 +123,7 @@ class AssignmentPromptProjection:
         self.facts.check_with_permissions(rows, held)
         if self.reopen is not None:
             self.reopen.check(rows)
-            if "agents:write" not in held or not self.facts.permissions & 2:
+            if "agents:write" not in held or not agent_access.meets(self.facts.permissions, agent_access.INSPECT):
                 raise ProductSourceRetired()
         delivery, settings = rows[0][self.delivery_column : self.delivery_column + 2]
         mark = rows[0][self.facts.column + 1]

@@ -6,6 +6,7 @@ from app.telegram_bots.producer import ProductSourceRetired
 from app.telegram_bots.work_actions import same_body
 from app.telegram_bots.work_request_source import same_displayed_basis
 from app.telegram_bots.work_requests import WorkRequestRead, present_request, seen_basis
+from deerflow.agent_instances import agent_access
 
 
 def read_comment(link, read):
@@ -43,7 +44,7 @@ def frozen_comment(link, data, value):
             or request["needs_routing"]
             or request["recipient_id"] != link.owner_user_id
             or not request["can_manage"]
-            or data["permissions"] & 6 != 6
+            or not agent_access.manages(data["permissions"], agent_access.MANAGE_WORK)
             or (request["work_id"], request["instance_id"], work["instance_id"]) != (work["id"], link.agent_ref, link.agent_ref)
             or (work["id"], request["id"], work["revision"], request["revision"], source.protected, request["purpose"])
             != (data["work_id"], data["request_id"], data["work_revision"], data["request_revision"], data["protected"], data["purpose"])

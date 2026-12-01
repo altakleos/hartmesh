@@ -6,8 +6,9 @@ from app.telegram_bots.attention_scope import scoped_projection
 from app.telegram_bots.authority import AuthorityUnavailable, CeilingRefused, _PreparedLiveOwner
 from app.telegram_bots.policy import POLICIES, pending_discard
 from app.telegram_bots.route_permissions import prepare_routes
+from deerflow.agent_instances import agent_access
 from deerflow.agent_instances.contract import AgentDenied
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentInstanceRow
+from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.channel_connections.model import ChannelConnectionRow
 from deerflow.persistence.telegram_bots.model import TelegramBotLinkRow, TelegramInstancePolicyRow
 from deerflow.persistence.user.access import DisabledIdentityRow, RoleLimitRow
@@ -33,7 +34,7 @@ async def prepare_attention(host, captured, *, require_inspect=True):
     # The joined snapshot supplies account facts. Capture its mode from the
     # same configuration as the provider, without a second config preparation.
     owner = _PreparedLiveOwner(captured.owner_user_id, "", routes.sign_on_only, routes.users, engine.sync_engine)
-    bot, instance, grant, policy, connection = TelegramBotLinkRow, AgentInstanceRow, AgentInstanceGrantRow, TelegramInstancePolicyRow, ChannelConnectionRow
+    bot, instance, grant, policy, connection = TelegramBotLinkRow, AgentInstanceRow, agent_access.people(), TelegramInstancePolicyRow, ChannelConnectionRow
     query = (
         select(bot, instance, grant.permissions, policy.policy, connection, UserRow, DisabledIdentityRow, RoleLimitRow)
         .join(instance, instance.id == bot.agent_ref)
@@ -74,9 +75,7 @@ async def prepare_attention(host, captured, *, require_inspect=True):
                 or current.health != "ok"
                 or target.status != "active"
                 or target.custody not in {"personal", "company"}
-                or type(permissions) is not int
-                or not 1 <= permissions <= 7
-                or permissions & (3 if require_inspect else 1) != (3 if require_inspect else 1)
+                or not agent_access.meets(permissions, agent_access.TAKE_PART if require_inspect else agent_access.USE)
                 or value not in POLICIES
                 or value == "off"
                 or pending_discard(current) is not None

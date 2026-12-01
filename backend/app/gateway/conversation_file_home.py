@@ -1,9 +1,10 @@
-"""Read a presented Home output as its human exporter, under current inspection rights."""
+"""Read a presented Home output as the host, under its reader's current inspection rights."""
 
 from fastapi import HTTPException
 
 from app.gateway.agent_conversations import inspection_for_read
 from app.gateway.routers.spaces import _ERRORS, _http_error
+from deerflow.agent_instances import agent_access
 from deerflow.agent_instances.contract import AgentDenied
 from deerflow.spaces.contract import Permission, SpaceDenied, SpaceNotFound
 from deerflow.spaces.filesystem import FileConflict, FileTooLarge, UnsafeSpacePath
@@ -17,7 +18,7 @@ async def admit_agent_presented_source(request, thread_id):
     home = inspection.instance.home_id
     files = inspection.authority.instances.files
     try:
-        async with files.registry.admitted(actor=inspection.requester, requests={home: (Permission.READ | Permission.EXPORT, inspection.home_generation)}) as (session, rows):
+        async with files.registry.admitted(actor=agent_access.area(inspection.instance, inspection.requester), requests={home: (Permission.READ | Permission.EXPORT, inspection.home_generation)}) as (session, rows):
             await inspection.authority.admit_file_export(session, inspection, rows[home][0].generation)
     except (AgentDenied, SpaceDenied, SpaceNotFound):
         raise HTTPException(403, "The agent's files require export access") from None
@@ -34,10 +35,10 @@ async def read_agent_presented_file(request, thread_id, path, *, maximum_bytes=N
     async def admit(session, rows):
         await inspection.authority.admit_file_export(session, inspection, rows[home][0].generation)
 
-    return await export_presented_output(inspection, path, maximum_bytes, admit)
+    return await export_presented_output(inspection, path, maximum_bytes, admit, actor=agent_access.area(inspection.instance, inspection.requester))
 
 
-async def export_presented_output(inspection, path, maximum_bytes, admit):
+async def export_presented_output(inspection, path, maximum_bytes, admit, *, actor):
     prefix = "/mnt/user-data/outputs/"
     if not path.startswith(prefix):
         raise HTTPException(404, "Conversation or file is unavailable")
@@ -46,7 +47,7 @@ async def export_presented_output(inspection, path, maximum_bytes, admit):
     if maximum_bytes is not None:
         maximum_bytes = min(maximum_bytes, MAX_TRANSFER_BYTES)
     try:
-        return await files.export_regular(actor=inspection.requester, space_id=home, path="outputs/" + path.removeprefix(prefix), maximum_bytes=maximum_bytes, controller_admission=admit)
+        return await files.export_regular(actor=actor, space_id=home, path="outputs/" + path.removeprefix(prefix), maximum_bytes=maximum_bytes, controller_admission=admit)
     except (AgentDenied, SpaceDenied, SpaceNotFound):
         raise HTTPException(403, "The agent's files require export access") from None
     except (FileNotFoundError, PermissionError, UnsafeSpacePath):

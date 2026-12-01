@@ -24,6 +24,7 @@ from app.gateway.run_output import RunOutputProjectionV2
 from app.telegram_bots.inbox import InboxRepository, InboxRow, PublicationRecord, PublicationScope, chat_input_parts, validate_chat_file
 from app.telegram_bots.links import BotLink, prepare_publication_guard
 from app.telegram_bots.producer import Outbox, freeze_reply_presentation
+from deerflow.agent_instances import agent_access
 from deerflow.runtime.runs.output_inventory import delivery_items
 from deerflow.utils.file_io import await_drained
 
@@ -257,7 +258,6 @@ async def fixed_source(host, link, key):
         "file.no_access",
     }:
         from app.telegram_bots.authority import get_local_provider, is_administrator
-        from deerflow.agent_instances.contract import AgentPermission
 
         view = await await_drained(host.authority.instance_view(link))
         values = {"name": view.name, "reader_is_administrator": await await_drained(is_administrator(link.owner_user_id))}
@@ -276,7 +276,7 @@ async def fixed_source(host, link, key):
             "stop.not_yours",
             "work.need_inspect",
         }:
-            manager = bool(view.permissions & AgentPermission.MANAGE)
+            manager = agent_access.manages(view.permissions)
             person = (
                 await await_drained(get_local_provider().get_user(view.supervisor.subject_id))
                 if not manager or key in {"net.blocked_ask", "file.no_access", "assign.no_access", "denied.start", "denied.other", "denied.change", "denied.withdraw", "stop.not_yours", "work.need_inspect"}
@@ -299,10 +299,9 @@ async def failure_button(host, link, key):
         return None
     from app.telegram_bots.pages import page_address
     from app.telegram_bots.presentation import page_permissions
-    from deerflow.agent_instances.contract import AgentPermission
 
     access = await await_drained(page_permissions(host.authority, link))
-    if key in {"refused.files_full", "file.files_full", "file.too_large_in"} and not access["permissions"] & AgentPermission.MANAGE:
+    if key in {"refused.files_full", "file.files_full", "file.too_large_in"} and not agent_access.manages(access["permissions"]):
         return None
     address = await await_drained(asyncio.to_thread(page_address, "web.files", link, **access))
     return {"page": "web.files", "url": address} if address else None

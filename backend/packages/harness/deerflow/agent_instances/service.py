@@ -12,6 +12,7 @@ from uuid import uuid4
 from sqlalchemy import delete, func, select, text
 from sqlalchemy.exc import IntegrityError
 
+from deerflow.agent_instances import agent_access
 from deerflow.agent_instances.contract import ALL_AGENT_PERMISSIONS, AgentConflict, AgentDenied, AgentInstance, AgentPermission, CompanyProvisioningDenied, DefinitionSnapshot, InstanceIdentity, Refusal
 from deerflow.agent_instances.directory import InstanceDirectory
 from deerflow.config.agents_api_config import get_agents_api_config
@@ -87,8 +88,7 @@ class AgentInstances:
             row = await session.scalar(select(AgentInstanceRow).where(AgentInstanceRow.home_id == home_id).with_for_update())
             if expected_instance is not None and (row is None or row.id != expected_instance.id or row.generation != expected_instance.generation or row.status not in {"active", "suspended", "archived"}):
                 raise SpaceDenied("This agent Home changed; refresh the conversation or Files tab")
-            grant = await session.get(AgentInstanceGrantRow, (row.id, subject.subject_id)) if row is not None else None
-            if grant is None or not grant.permissions & int(AgentPermission.INSPECT):
+            if row is None or await agent_access.access(session, row.id, subject.subject_id, AgentPermission.INSPECT) is None:
                 raise SpaceDenied(message)
 
         return admission
@@ -126,18 +126,19 @@ class AgentInstances:
         await self._human(actor)
         if not isinstance(permission, AgentPermission) or not 1 <= int(permission) <= 7:
             raise ValueError("A valid instance permission is required")
+        person = agent_access.people()
         async with reader_session(self._sf) as session:
             result = (
                 await session.execute(
-                    select(AgentInstanceRow, AgentInstanceGrantRow.permissions)
-                    .join(AgentInstanceGrantRow, AgentInstanceGrantRow.instance_id == AgentInstanceRow.id)
-                    .where(AgentInstanceRow.id == instance_id, True if include_deleted else AgentInstanceRow.status != "deleted", AgentInstanceGrantRow.user_id == actor.subject_id)
+                    select(AgentInstanceRow, person.permissions)
+                    .join(person, person.instance_id == AgentInstanceRow.id)
+                    .where(AgentInstanceRow.id == instance_id, True if include_deleted else AgentInstanceRow.status != "deleted", person.user_id == actor.subject_id)
                 )
             ).one_or_none()
         if result is None:
             raise AgentDenied("Agent instance is unavailable")
         view = self._view(*result)
-        if view.permissions & permission != permission:
+        if not agent_access.permits(view.permissions, permission):
             raise AgentDenied("This agent operation is not granted")
         return view
 
@@ -151,13 +152,14 @@ class AgentInstances:
         order = [AgentInstanceRow.created_at, AgentInstanceRow.id]
         if custody == "personal":
             order.insert(0, (AgentInstanceRow.owner_id == actor.subject_id).desc())
+        person = agent_access.people()
         async with self._sf() as session:
             results = (
                 await session.execute(
-                    select(AgentInstanceRow, AgentInstanceGrantRow.permissions)
-                    .join(AgentInstanceGrantRow, AgentInstanceGrantRow.instance_id == AgentInstanceRow.id)
+                    select(AgentInstanceRow, person.permissions)
+                    .join(person, person.instance_id == AgentInstanceRow.id)
                     .where(
-                        AgentInstanceGrantRow.user_id == actor.subject_id,
+                        person.user_id == actor.subject_id,
                         True if include_deleted else AgentInstanceRow.status != "deleted",
                         True if include_provisioning else AgentInstanceRow.status != "provisioning",
                         True if custody is None else AgentInstanceRow.custody == custody,
@@ -300,15 +302,14 @@ class AgentInstances:
                             raise AgentConflict("Creation identity belongs to another agent request")
                         if row.status not in {"provisioning", "active"}:
                             raise AgentConflict("Creation retry cannot reactivate an agent")
-                        grant = await session.get(AgentInstanceGrantRow, (row.id, actor.subject_id))
-                        if grant is None or not grant.permissions & int(AgentPermission.MANAGE):
+                        held = await agent_access.owner(session, row.id, actor.subject_id)
+                        if held is None:
                             raise AgentDenied("Creation retry requires current management access")
                         await self._stored_definition(session, row.definition_revision)
-                        return self._view(row, grant.permissions)
+                        return self._view(row, held)
                     if request.get("copy_from"):
-                        source_grant = await session.get(AgentInstanceGrantRow, (request["copy_from"], actor.subject_id))
-                        required = int(AgentPermission.INSPECT | AgentPermission.MANAGE)
-                        if source is None or source_grant is None or source.custody != "personal" or source.owner_id != actor.subject_id or source.status in {"deleted", "provisioning"} or source_grant.permissions & required != required:
+                        source_held = await agent_access.owner(session, request["copy_from"], actor.subject_id, agent_access.MANAGE_WORK)
+                        if source is None or source_held is None or source.custody != "personal" or source.owner_id != actor.subject_id or source.status in {"deleted", "provisioning"}:
                             raise AgentDenied("Company copying requires the current personal custodian with Inspect and Manage")
                         if source.generation != request["copy_generation"]:
                             raise AgentConflict("Personal source changed; review it before copying")
@@ -361,8 +362,8 @@ class AgentInstances:
                 async def admission(session):
                     await self._creation_authority(session, actor, instance.custody)
                     row = await session.get(AgentInstanceRow, instance.id, populate_existing=True)
-                    grant = await session.get(AgentInstanceGrantRow, (instance.id, actor.subject_id), populate_existing=True)
-                    if row is None or row.status not in {"provisioning", "active"} or row.creator_id != actor.subject_id or grant is None or not grant.permissions & int(AgentPermission.MANAGE):
+                    held = await agent_access.owner(session, instance.id, actor.subject_id, fresh=True)
+                    if row is None or row.status not in {"provisioning", "active"} or row.creator_id != actor.subject_id or held is None:
                         raise AgentDenied("Home binding requires current instance management access")
                     if row.home_id is not None:
                         raise _BoundHome()
@@ -405,23 +406,29 @@ class AgentInstances:
                 if attempt == len(self.files.catalog.volumes):
                     raise
 
+    @staticmethod
+    def _creating_host(instance, actor):
+        """The Home gave its creator every right at generation 1; each step checks the level itself."""
+        return agent_access.area(instance, actor, admitted=(HOME_MANAGER_ACCESS, 1))
+
     async def _ensure_home_grant(self, actor, instance, subject, permissions):
         async def admission(session):
             await self._creation_admission(session, actor, instance)
 
+        host = self._creating_host(instance, actor)
         for _ in range(4):
-            home = await self.files.registry.get(actor=actor, space_id=instance.home_id, permission=Permission.ADMIN)
+            home = await self.files.registry.get(actor=host, space_id=instance.home_id, permission=Permission.ADMIN)
             async with self._sf() as session:
                 existing = await session.get(SpaceGrantRow, (home.id, subject.kind, subject.subject_id))
             if existing is not None and existing.permissions == int(permissions):
                 return
             try:
-                await self.files.registry.set_grant(actor=actor, space_id=home.id, expected_generation=home.generation, subject=subject, permissions=permissions, acknowledge_existing_data=True, admission=admission)
+                await self.files.registry.set_grant(actor=host, space_id=home.id, expected_generation=home.generation, subject=subject, permissions=permissions, acknowledge_existing_data=True, admission=admission)
                 return
             except SpaceConflict:
                 # Never retry unknown filesystem/containment outcomes. Only
                 # a fresh metadata read can resolve a stale concurrent grant.
-                current = await self.files.registry.get(actor=actor, space_id=home.id, permission=Permission.ADMIN)
+                current = await self.files.registry.get(actor=host, space_id=home.id, permission=Permission.ADMIN)
                 if current.generation == home.generation:
                     raise
         raise AgentConflict("Concurrent home grants require retrying the same creation identity")
@@ -429,12 +436,12 @@ class AgentInstances:
     async def _creation_admission(self, session, actor, instance):
         """Caller holds the storage parent; only pending enrollment may grant."""
         row = (await session.execute(select(AgentInstanceRow).where(AgentInstanceRow.id == instance.id).with_for_update())).scalar_one_or_none()
-        grant = await session.get(AgentInstanceGrantRow, (instance.id, actor.subject_id))
-        if row is None or grant is None or row.creator_id != actor.subject_id or row.home_id != instance.home_id:
+        held = await agent_access.access(session, instance.id, actor.subject_id)
+        if row is None or held is None or row.creator_id != actor.subject_id or row.home_id != instance.home_id:
             raise AgentDenied("Creation requires current instance management access")
-        view = self._view(row, grant.permissions)
+        view = self._view(row, held)
         await self._creation_authority(session, actor, row.custody)
-        if not view.permissions & AgentPermission.MANAGE:
+        if not agent_access.manages(view.permissions):
             raise AgentDenied("Creation requires current instance management access")
         if row.status == "active":
             raise _ReadyInstance(view)
@@ -445,7 +452,7 @@ class AgentInstances:
     async def _finish(self, actor, instance, grants):
         # Storage parent locks precede the instance lock. Verify recorded grants
         # in that one transaction before publishing an executable identity.
-        async with self.files.registry.admitted(actor=actor, requests={instance.home_id: (Permission.ADMIN, None)}) as (session, _):
+        async with self.files.registry.admitted(actor=self._creating_host(instance, actor), requests={instance.home_id: (Permission.ADMIN, None)}) as (session, _):
             row = await self._creation_admission(session, actor, instance)
             for subject, permissions in grants:
                 await self.files.registry._actor(subject, session=session)
@@ -507,11 +514,11 @@ class AgentInstances:
             async with self._sf() as session, session.begin():
                 await self._reserve_writer(session)
                 row = (await session.execute(select(AgentInstanceRow).where(AgentInstanceRow.id == instance_id).with_for_update())).scalar_one_or_none()
-                grant = await session.get(AgentInstanceGrantRow, (instance_id, actor.subject_id))
-                if row is None or row.status == "deleted" or grant is None:
+                held = await agent_access.access(session, instance_id, actor.subject_id)
+                if row is None or row.status == "deleted" or held is None:
                     raise AgentDenied("Agent instance is unavailable")
-                view = self._view(row, grant.permissions)
-                if not view.permissions & AgentPermission.MANAGE:
+                view = self._view(row, held)
+                if not agent_access.manages(view.permissions):
                     raise AgentDenied("Managing this agent is not granted")
                 await self._human(actor, session=session)
                 if row.generation != expected_generation or row.generation >= 2**31 - 1 or row.status == "provisioning":
@@ -522,6 +529,6 @@ class AgentInstances:
                 row.generation += 1
                 row.updated_at = datetime.now(UTC)
                 await session.flush()
-                return self._view(row, grant.permissions)
+                return self._view(row, held)
 
         return await await_drained(perform())

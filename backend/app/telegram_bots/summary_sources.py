@@ -14,6 +14,7 @@ from app.telegram_bots.producer import ProductSourceRetired
 from app.telegram_bots.summary import sections
 from app.telegram_bots.work_actions import same_body
 from app.telegram_bots.work_digest_projection import _EntityArray
+from deerflow.agent_instances import agent_access
 from deerflow.agent_instances.human_input import HumanInput
 from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkRow
@@ -62,9 +63,9 @@ def _attention(facts, *, owner_user_id, permissions, can_write):
     pending = []
     for row in values["request"].values():
         work = works.get(row["work_id"])
-        required = 3 if row["purpose"] == "information" else 6
+        required = agent_access.TAKE_PART if row["purpose"] == "information" else agent_access.MANAGE_WORK
         addressed = row["recipient_id"] == owner_user_id
-        eligible = addressed and permissions & required == required
+        eligible = addressed and agent_access.permits(permissions, required)
         row["needs_routing"] = row["state"] != "closed" and not eligible
         if work is not None and addressed and eligible and can_write and row["state"] == "pending" and HumanInput._source_current(SimpleNamespace(**row), SimpleNamespace(**work)):
             pending.append(row)

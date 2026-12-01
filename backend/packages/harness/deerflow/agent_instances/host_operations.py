@@ -4,8 +4,9 @@ from datetime import UTC, datetime
 
 from sqlalchemy import select
 
+from deerflow.agent_instances import agent_access
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied, AgentPermission, Refusal
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentInstanceRow
+from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.spaces.contract import PrincipalRef
 from deerflow.spaces.recovery import SpaceRecovery
 
@@ -23,8 +24,7 @@ async def require_orphaned(agents, session, row):
         if await human(agents, PrincipalRef("human", row.owner_id), session) is not None:
             raise Refusal(f"{row.id} is an AI assistant and its owner's account is active: the owner deletes it in the product", reason="owner-active")
     else:
-        grants = (await session.scalars(select(AgentInstanceGrantRow).where(AgentInstanceGrantRow.instance_id == row.id))).all()
-        managers = {row.supervisor_id} | {grant.user_id for grant in grants if grant.permissions & int(AgentPermission.MANAGE)}
+        managers = {row.supervisor_id} | {user_id for user_id, _held in await agent_access.everyone(session, row.id, AgentPermission.MANAGE)}
         for identifier in sorted(managers):
             if await human(agents, PrincipalRef("human", identifier), session) is not None:
                 raise Refusal(f"{row.id} is an AI employee with a manager who can sign in: a manager deletes it in the product", reason="managers-active")

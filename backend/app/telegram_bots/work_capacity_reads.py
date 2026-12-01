@@ -11,7 +11,8 @@ from app.telegram_bots.authority import AuthorityUnavailable
 from app.telegram_bots.gateway_client import ChannelExecutionProtocolError
 from app.telegram_bots.work_capacity_text import Capacity
 from app.telegram_bots.work_result_identity import digest
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentInstanceRow
+from deerflow.agent_instances import agent_access
+from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.agent_instances.work import AgentWorkRow
 from deerflow.persistence.user.model import UserRow
 from deerflow.utils.file_io import await_drained
@@ -74,7 +75,7 @@ class CapacityProjection:
 
     def extend(self, query):
         self.column = len(query.column_descriptions)
-        work, instance, grant, person = aliased(AgentWorkRow), aliased(AgentInstanceRow), aliased(AgentInstanceGrantRow), aliased(UserRow)
+        work, instance, grant, person = aliased(AgentWorkRow), aliased(AgentInstanceRow), agent_access.people(), aliased(UserRow)
         shown = self.occupant
         return (
             query.add_columns(work, instance, grant.permissions, person.email)
@@ -93,9 +94,7 @@ class CapacityProjection:
             work is None
             or instance is None
             or (work.id, work.instance_id, work.objective, instance.name) != (shown.work_id, shown.instance_id, shown.objective, shown.instance_name)
-            or type(permissions) is not int
-            or not 1 <= permissions <= 7
-            or permissions & 2 != 2
+            or not agent_access.meets(permissions, agent_access.INSPECT)
         ):
             raise AuthorityUnavailable()
         scope = capacity_scope(self.link)

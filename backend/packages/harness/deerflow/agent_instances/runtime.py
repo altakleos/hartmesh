@@ -13,7 +13,8 @@ from uuid import uuid4
 
 import httpx
 
-from deerflow.agent_instances.contract import RESIDENT_INTERRUPTED, AgentDenied, AgentPermission, Refusal
+from deerflow.agent_instances import agent_access
+from deerflow.agent_instances.contract import RESIDENT_INTERRUPTED, AgentDenied, Refusal
 from deerflow.agent_instances.conversations import AGENT_EXECUTION_CONTEXT_KEY, AgentExecution
 from deerflow.runtime.turn_phases import TurnPhase, phase_span
 from deerflow.sandbox.exceptions import SandboxCapacityExceededError
@@ -216,7 +217,7 @@ def requester_can_manage(context: Mapping[str, object] | None) -> bool | None:
     execution = context.get(AGENT_EXECUTION_CONTEXT_KEY) if isinstance(context, Mapping) else None
     if not isinstance(execution, AgentExecution):
         return None
-    return bool(getattr(execution.instance, "permissions", 0) & AgentPermission.MANAGE)
+    return agent_access.manages(getattr(execution.instance, "permissions", None))
 
 
 def network_card_allowed(context: Mapping[str, object] | None) -> bool | None:

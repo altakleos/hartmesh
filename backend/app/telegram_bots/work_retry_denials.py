@@ -18,6 +18,7 @@ from app.telegram_bots.work_execution_sources import act_facts
 from app.telegram_bots.work_news_sources import WorkNewsRead
 from app.telegram_bots.work_result_identity import digest
 from app.telegram_bots.work_view_origins import acknowledged_view, anchor_signature
+from deerflow.agent_instances import agent_access
 from deerflow.agent_instances.contract import AgentDenied
 from deerflow.agent_instances.work import UNRESOLVED
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow
@@ -111,11 +112,11 @@ def action_requirements(source, act, owner_id, requester_id=None):
 
 
 def denial_reason(permissions, held, required, manage):
-    if not permissions & 2:
+    if not agent_access.meets(permissions, agent_access.INSPECT):
         return "inspect"
     if not set(required) <= held:
         return "capability"
-    return "manage" if manage and not permissions & 4 else None
+    return "manage" if manage and not agent_access.manages(permissions) else None
 
 
 def remaining_scope(act, native):

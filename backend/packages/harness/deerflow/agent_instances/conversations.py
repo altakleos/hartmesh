@@ -10,8 +10,9 @@ from uuid import uuid4
 from sqlalchemy import and_, false, or_, select
 from sqlalchemy.exc import IntegrityError
 
+from deerflow.agent_instances import agent_access
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied, AgentPermission, DefinitionSnapshot, InstanceIdentity
-from deerflow.persistence.agent_instances.model import AgentConversationRow, AgentInstanceGrantRow, AgentInstanceRow, AgentProtectedContextRow
+from deerflow.persistence.agent_instances.model import AgentConversationRow, AgentInstanceRow, AgentProtectedContextRow
 from deerflow.persistence.spaces.model import SpaceGrantRow
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.spaces.contract import MutationMode, Permission, PrincipalRef
@@ -135,8 +136,9 @@ class AgentConversations:
             await self.instances._human(actor)
         except AgentDenied:
             return false()
+        person = agent_access.people()
         async with self._sf() as session:
-            candidates = (await session.execute(select(AgentInstanceRow).join(AgentInstanceGrantRow).where(AgentInstanceGrantRow.user_id == user_id))).scalars().all()
+            candidates = (await session.execute(select(AgentInstanceRow).join(person, person.instance_id == AgentInstanceRow.id).where(person.user_id == user_id))).scalars().all()
         valid = []
         for row in candidates:
             try:
@@ -146,20 +148,19 @@ class AgentConversations:
             if identity.custody == "personal" and await self.instances.directory.human(PrincipalRef("human", identity.owner_id)) is None:
                 continue
             valid.append(identity.id)
-        permission_clause = AgentInstanceGrantRow.permissions.op("&")(int(permission)) == int(permission)
+        permission_clause = agent_access.at_level(person, permission)
         if permission == AgentPermission.INSPECT:
             protected = select(AgentProtectedContextRow.thread_id).where(AgentProtectedContextRow.thread_id == AgentConversationRow.thread_id).exists()
-            permission_clause = or_(permission_clause, and_(~protected, AgentConversationRow.requester_id == user_id, AgentInstanceGrantRow.permissions.op("&")(int(AgentPermission.USE)) == int(AgentPermission.USE)))
+            permission_clause = or_(permission_clause, and_(~protected, AgentConversationRow.requester_id == user_id, agent_access.at_level(person, AgentPermission.USE)))
         granted = (
             select(AgentConversationRow.thread_id)
             .join(AgentInstanceRow, AgentInstanceRow.id == AgentConversationRow.instance_id)
-            .join(AgentInstanceGrantRow, AgentInstanceGrantRow.instance_id == AgentInstanceRow.id)
+            .join(person, person.instance_id == AgentInstanceRow.id)
             .where(
                 AgentConversationRow.thread_id == ThreadMetaRow.thread_id,
                 AgentInstanceRow.id.in_(valid),
-                AgentInstanceGrantRow.user_id == user_id,
+                person.user_id == user_id,
                 permission_clause,
-                AgentInstanceGrantRow.permissions.between(1, 7),
                 AgentInstanceRow.status.in_(("active", "suspended", "archived")),
                 AgentInstanceRow.principal_id == "agent:" + AgentInstanceRow.id,
                 AgentInstanceRow.home_id.is_not(None),
@@ -175,14 +176,15 @@ class AgentConversations:
             await self.instances._human(actor)
         except AgentDenied:
             return False
+        person = agent_access.people()
         async with self._sf() as session:
             result = (
                 await session.execute(
-                    select(AgentInstanceRow, AgentInstanceGrantRow.permissions, AgentConversationRow.requester_id)
+                    select(AgentInstanceRow, person.permissions, AgentConversationRow.requester_id)
                     .join(AgentConversationRow, AgentConversationRow.instance_id == AgentInstanceRow.id)
                     .join(ThreadMetaRow, ThreadMetaRow.thread_id == AgentConversationRow.thread_id)
-                    .join(AgentInstanceGrantRow, AgentInstanceGrantRow.instance_id == AgentInstanceRow.id)
-                    .where(AgentConversationRow.thread_id == thread_id, AgentInstanceGrantRow.user_id == actor.subject_id)
+                    .join(person, person.instance_id == AgentInstanceRow.id)
+                    .where(AgentConversationRow.thread_id == thread_id, person.user_id == actor.subject_id)
                 )
             ).one_or_none()
         if result is None:
@@ -192,15 +194,15 @@ class AgentConversations:
             identity = InstanceIdentity.from_row(row)
         except (TypeError, ValueError):
             return False
-        if identity.status not in {"active", "suspended", "archived"} or type(permissions) is not int or not 1 <= permissions <= 7:
+        if identity.status not in {"active", "suspended", "archived"}:
             return False
         if identity.custody == "personal" and await self.instances.directory.human(PrincipalRef("human", identity.owner_id)) is None:
             return False
-        if permission == AgentPermission.INSPECT and requester_id == actor.subject_id and permissions & int(AgentPermission.USE):
+        if permission == AgentPermission.INSPECT and requester_id == actor.subject_id and agent_access.meets(permissions, AgentPermission.USE):
             async with self._sf() as session:
                 if await session.get(AgentProtectedContextRow, thread_id) is None:
                     return True
-        return permissions & int(permission) == int(permission)
+        return agent_access.permits(permissions, permission)
 
     async def mutation_allowed(self, session, thread_id, user_id):
         return await self.locked_permission(session, thread_id, user_id, permission=AgentPermission.MANAGE)
@@ -224,13 +226,9 @@ class AgentConversations:
             return False
         if identity.status == "deleted" or (permission == AgentPermission.INSPECT and identity.status not in {"active", "suspended", "archived"}):
             return False
-        grant = await session.get(AgentInstanceGrantRow, (binding.instance_id, user_id))
-        if grant is None or not 1 <= grant.permissions <= 7:
-            return False
-        if permission == AgentPermission.INSPECT and binding.requester_id == user_id and grant.permissions & int(AgentPermission.USE):
-            if await session.get(AgentProtectedContextRow, thread_id) is None:
-                return True
-        return grant.permissions & int(permission) == int(permission)
+        if permission == AgentPermission.INSPECT:
+            return await self._can_read(session, binding, user_id)
+        return await agent_access.access(session, binding.instance_id, user_id, permission) is not None
 
     async def create(self, *, actor, instance_id, thread_id=None, creation_id=None, metadata=None, display_name=None, permission=AgentPermission.USE, source_thread_id=None):
         from deerflow.persistence.thread_meta.sql import ThreadMetaRepository
@@ -252,9 +250,8 @@ class AgentConversations:
                 if source_thread is None:
                     raise AgentDenied("Branch source is unavailable")
             current = (await session.execute(select(AgentInstanceRow).where(AgentInstanceRow.id == instance_id).with_for_update())).scalar_one_or_none()
-            grant = await session.get(AgentInstanceGrantRow, (instance_id, actor.subject_id))
-            needed = int(permission | AgentPermission.USE)
-            if current is None or current.status != "active" or current.generation != view.generation or grant is None or grant.permissions & needed != needed:
+            held = await agent_access.access(session, instance_id, actor.subject_id, permission | AgentPermission.USE)
+            if current is None or current.status != "active" or current.generation != view.generation or held is None:
                 raise AgentDenied("Instance conversation admission changed")
             await self.instances._human(actor, session=session)
             if await session.get(AgentConversationRow, thread_id) is not None:
@@ -362,13 +359,10 @@ class AgentConversations:
     async def destination_audience(self, session, instance, binding, *, memory=False):
         """Consume resource recipients; enforce the existing source-domain grants."""
         recipients = (await session.execute(select(SpaceGrantRow).where(SpaceGrantRow.space_id == instance.home_id))).scalars().all()
-        requester_grant = await session.get(AgentInstanceGrantRow, (instance.id, binding.requester_id))
+        requester_held = await agent_access.access(session, instance.id, binding.requester_id, AgentPermission.USE)
         compatible = not (
-            requester_grant is not None
-            and type(requester_grant.permissions) is int
-            and 1 <= requester_grant.permissions <= 7
-            and requester_grant.permissions & int(AgentPermission.USE)
-            and not requester_grant.permissions & int(AgentPermission.INSPECT)
+            requester_held is not None
+            and not agent_access.meets(requester_held, AgentPermission.INSPECT)
             and await session.get(AgentProtectedContextRow, binding.thread_id) is None
             and await self.instances.directory.human(PrincipalRef("human", binding.requester_id)) is not None
         )
@@ -386,8 +380,7 @@ class AgentConversations:
                 await self.instances._human(reference, session=session)
             except AgentDenied:
                 continue
-            grant = await session.get(AgentInstanceGrantRow, (instance.id, reference.subject_id))
-            inspected = grant is not None and type(grant.permissions) is int and 1 <= grant.permissions <= 7 and bool(grant.permissions & int(AgentPermission.INSPECT))
+            inspected = await agent_access.access(session, instance.id, reference.subject_id, AgentPermission.INSPECT) is not None
             own_use = await self._can_read(session, binding, reference.subject_id)
             if not inspected and not own_use:
                 raise AgentDenied("The writable Home audience cannot read this conversation context")
@@ -398,10 +391,11 @@ class AgentConversations:
         return compatible
 
     async def _can_read(self, session, binding, user_id):
-        grant = await session.get(AgentInstanceGrantRow, (binding.instance_id, user_id))
-        if grant is None or type(grant.permissions) is not int or not 1 <= grant.permissions <= 7:
-            return False
-        return bool(grant.permissions & int(AgentPermission.INSPECT)) or bool(binding.requester_id == user_id and grant.permissions & int(AgentPermission.USE) and await session.get(AgentProtectedContextRow, binding.thread_id) is None)
+        """The level part of the read rule, for callers that already hold the locks."""
+        held = await agent_access.access(session, binding.instance_id, user_id)
+        if agent_access.meets(held, AgentPermission.INSPECT):
+            return True
+        return binding.requester_id == user_id and agent_access.meets(held, AgentPermission.USE) and await session.get(AgentProtectedContextRow, binding.thread_id) is None
 
     async def _copy_audience(self, session, source, destination):
         # Inspect recipients are identical within an instance. The only extra
@@ -425,7 +419,7 @@ class AgentConversations:
             identity = InstanceIdentity.from_row(instance)
         except (AttributeError, TypeError, ValueError):
             raise AgentDenied("Agent context authority is unavailable") from None
-        grant = await session.get(AgentInstanceGrantRow, (identity.id, execution.requester.subject_id))
+        held = await agent_access.access(session, identity.id, execution.requester.subject_id)
         binding = await session.get(AgentConversationRow, execution.thread_id)
         thread = threads.get(execution.thread_id)
         if (
@@ -440,9 +434,9 @@ class AgentConversations:
         ):
             raise AgentDenied("Agent context authority changed")
         await self.instances._human(execution.requester, session=session)
-        if grant is None or type(grant.permissions) is not int or not 1 <= grant.permissions <= 7 or not grant.permissions & int(AgentPermission.USE) or not await self._can_read(session, binding, execution.requester.subject_id):
+        if not agent_access.meets(held, AgentPermission.USE) or not await self._can_read(session, binding, execution.requester.subject_id):
             raise AgentDenied("Agent context access changed")
-        if mark_work and not grant.permissions & int(AgentPermission.INSPECT):
+        if mark_work and not agent_access.meets(held, AgentPermission.INSPECT):
             raise AgentDenied("Work context requires current Inspect", reason="grant-required")
         source = binding
         if source_thread_id is not None:
@@ -458,7 +452,7 @@ class AgentConversations:
         if (bearing or destination_bearing or mark_memory or mark_work) and not compatible:
             raise AgentDenied("Protected memory context audience is incompatible with writable Home")
         cross_requester = source.requester_id != binding.requester_id
-        if cross_requester and not grant.permissions & int(AgentPermission.INSPECT):
+        if cross_requester and not agent_access.meets(held, AgentPermission.INSPECT):
             raise AgentDenied("Copied context requires current Inspect")
         if (bearing or mark_memory or mark_work or cross_requester) and await session.get(AgentProtectedContextRow, execution.thread_id) is None:
             session.add(AgentProtectedContextRow(thread_id=execution.thread_id))
@@ -474,7 +468,7 @@ class AgentConversations:
         thread = await session.get(ThreadMetaRow, inspection.thread_id, with_for_update=True)
         instance = await session.get(AgentInstanceRow, inspection.instance.id, with_for_update=True)
         binding = await session.get(AgentConversationRow, inspection.thread_id)
-        grant = await session.get(AgentInstanceGrantRow, (inspection.instance.id, inspection.requester.subject_id))
+        held = await agent_access.access(session, inspection.instance.id, inspection.requester.subject_id, AgentPermission.INSPECT)
         if (
             inspection.authority is not self
             or thread is None
@@ -486,11 +480,8 @@ class AgentConversations:
             or instance.status not in {"active", "suspended", "archived"}
             or binding is None
             or binding.instance_id != instance.id
-            or grant is None
-            or type(grant.permissions) is not int
-            or not 1 <= grant.permissions <= 7
-            or not grant.permissions & int(AgentPermission.INSPECT)
-            or (manage and (not grant.permissions & int(AgentPermission.MANAGE) or instance.name != inspection.instance.name or instance.custody != inspection.instance.custody))
+            or held is None
+            or (manage and (not agent_access.manages(held) or instance.name != inspection.instance.name or instance.custody != inspection.instance.custody))
         ):
             raise AgentDenied("Agent output is unavailable")
         await self.instances._human(inspection.requester, session=session)
@@ -520,16 +511,14 @@ class AgentConversations:
             await self.instances._reserve_writer(session)
             thread = (await session.execute(select(ThreadMetaRow).where(ThreadMetaRow.thread_id == execution.thread_id).with_for_update())).scalar_one_or_none()
             parent = (await session.execute(select(AgentInstanceRow).where(AgentInstanceRow.id == execution.instance.id).with_for_update())).scalar_one_or_none()
-            grant = await session.get(AgentInstanceGrantRow, (execution.instance.id, execution.requester.subject_id))
+            held = await agent_access.access(session, execution.instance.id, execution.requester.subject_id, AgentPermission.USE)
             binding = await session.get(AgentConversationRow, execution.thread_id)
             if (
                 parent is None
                 or parent.status != "active"
                 or parent.generation != execution.instance.generation
                 or parent.definition_revision != execution.definition.revision
-                or grant is None
-                or not 1 <= grant.permissions <= 7
-                or not grant.permissions & int(AgentPermission.USE)
+                or held is None
                 or thread is None
                 or thread.incarnation != execution.thread_incarnation
                 or binding is None

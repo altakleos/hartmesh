@@ -17,6 +17,7 @@ from app.telegram_bots.work_management_actions import same_binding
 from app.telegram_bots.work_management_consent import ManagementConsent, ManagementModeWitness
 from app.telegram_bots.work_management_origins import origin_for
 from app.telegram_bots.work_view_origins import acknowledged_view
+from deerflow.agent_instances import agent_access
 from deerflow.agent_instances.contract import AgentDenied
 from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramCallbackRow, TelegramOutboxRow
 from deerflow.utils.file_io import await_drained
@@ -95,7 +96,7 @@ class RecoveryAuthority:
         saved = rows[0][self.column]
         if not same_binding(rows[0][0], self.act) or any(getattr(saved, key) != getattr(self.act, key) for key in _ACT_SCOPE) or not same_body(saved.body, self.act.body) or not same_body(saved.continuation, self.act.continuation):
             raise ProductSourceRetired()
-        if self.retry and saved.state != "done" and (rows[0][2] & 6 != 6 or "agents:write" not in held):
+        if self.retry and saved.state != "done" and (not agent_access.manages(rows[0][2], agent_access.MANAGE_WORK) or "agents:write" not in held):
             raise AgentDenied("Current management permission is required", reason="denied")
         if self.retry and saved.state != "done" and rows[0][0].acts_paused_since is not None:
             raise AgentDenied("Actions are temporarily paused", reason="actions-paused")

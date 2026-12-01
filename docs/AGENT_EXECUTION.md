@@ -315,7 +315,7 @@ belong to Space and keep their ordinary Storage Spaces behavior. SQL platform
 memory checks Space audience/lifecycle through READ admission; it does not claim
 an exclusive filesystem-edit window over a live native attachment.
 
-Current Inspect and Space READ admit whole-instance memory. Native execution also
+Current Inspect admits whole-instance memory, without a Space grant. Native execution also
 requires Use; Use-only execution disables injection, tools, capture and compaction
 flush. Losing Inspect stops further model/tool dispatch for a run that already
 injected instance memory. Definition `memory_enabled: false` and global memory
@@ -393,9 +393,12 @@ the file grant. In the Compose bundle every generic Space grant route refuses `o
 Access to an agent’s files follows its instance membership: Inspect gives 17
 (READ/EXPORT), Inspect plus Manage gives 27 (READ/WRITE/ADMIN/EXPORT), and a member
 without Inspect has no human file grant. Abandoning a grant restores the currently
-committed membership’s file grant.
-Domain Manage and current Space
-ADMIN are mandatory, alongside provider `agents:read`/`agents:write` ceilings.
+committed membership’s file grant. The Files tab, artifacts, presented files, memory
+and these actions do not read that grant: the host acts on the files under the
+person's current membership, checked again inside each storage transaction. While a
+grant is pending after its file half, that half already binds the member, who cannot
+abandon or resend the change that takes their own rights.
+Manage and Inspect are mandatory, alongside provider `agents:read`/`agents:write` ceilings.
 
 Optional `only_if_idle: true` checks the owning registry's actual run IDs inside
 withdrawal before changing state. Busy requests return HTTP409 `work-in-flight`

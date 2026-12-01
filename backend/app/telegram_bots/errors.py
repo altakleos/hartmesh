@@ -8,6 +8,7 @@ from app.channels.execution import ChannelExecutionProtocolError, ChannelExecuti
 from app.channels.execution_client import ValidatedRun
 from app.channels.outcomes import CreationRefusal, validate_creation_refusal
 from app.gateway.channel_execution import ChannelExecutionReceipt, receipt_from_run_kwargs
+from deerflow.agent_instances import agent_access
 from deerflow.runtime.runs.terminal import MODEL_REFUSED_STOP_REASON
 
 RUN_STOP_REASONS: Mapping[str, str] = MappingProxyType(
@@ -146,7 +147,7 @@ READER_FORMS: Mapping[str, tuple[str, str]] = MappingProxyType(
 
 def key_for_reader(key, permissions):
     forms = READER_FORMS.get(key)
-    return forms[0 if permissions & 4 else 1] if forms else key
+    return forms[0 if agent_access.manages(permissions) else 1] if forms else key
 
 
 def text_key_for(kind, exc):
