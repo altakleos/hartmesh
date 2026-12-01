@@ -5,18 +5,27 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 
 import pytest
+import pytest_asyncio
 from _storage_spaces_test_support import ALICE, BOB, operation
 from sqlalchemy import func, select
 from test_agent_instances import create as create_shared
-from test_agent_instances import instances as instances
-from test_agent_instances import pending_creation
+from test_agent_instances import make_instances, pending_creation
 
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied, Refusal
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentInstanceRow, AgentLifecycleRow
+from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentInstanceRow, AgentLifecycleRow, AgentMemoryRow
 from deerflow.persistence.spaces.files import SpaceBackingRow, SpaceFileOperationRow
 from deerflow.persistence.spaces.lifecycle import SpaceAttachmentRow, SpaceMountRow
 from deerflow.persistence.spaces.model import SpaceEventRow, SpaceRow
 from deerflow.spaces.contract import Permission, SpaceConflict, SpaceDenied
+
+
+@pytest_asyncio.fixture(name="instances", params=["sqlite", "postgres"])
+async def instances_with_memory(tmp_path, request, monkeypatch):
+    """The shared synth fixture, plus the memory table that deleting a synth empties."""
+    async for fixture in make_instances(tmp_path, request, monkeypatch):
+        async with fixture[2].kw["bind"].begin() as connection:
+            await connection.run_sync(lambda c: AgentMemoryRow.__table__.create(c, checkfirst=True))
+        yield fixture
 
 
 async def create(agents, **options):
