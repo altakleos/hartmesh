@@ -25,19 +25,19 @@ account changes retire queries and in-flight actions. Failed access revalidation
 hides protected cached details and counts.
 
 Each request records one primary human recipient. Creation defaults to the
-eligible human supervisor; no eligible default leaves Needs routing. Managers
-may explicitly select a recipient by name from the agent’s eligible members, or
-clear it. Attention remains available whenever agents are enabled, including
+agent's owner; without one it is left in Needs routing. The owner
+may explicitly select a recipient by name from the people with access, or
+clear it. Only the owner can be asked for a decision or a review. Attention remains available whenever agents are enabled, including
 while their execution is unavailable. Addressing grants no access and does
-not exclude another authorized human from helping. Supervisor changes do not
+not exclude another authorized human from helping. A change of owner does not
 retarget existing requests. If a recipient loses eligibility, its personal action
-count disappears and managers see Needs routing. Legitimately restoring the same
-identity's grants restores its existing addressed action; no grant is created.
+count disappears and the owner sees Needs routing. Legitimately restoring the same
+identity's access restores its existing addressed action; no grant is created.
 
-Inspect permits shared reads; Use plus Inspect permits factual responses.
-Manage plus Inspect permits routing, withdrawal and canonical Work decisions or
+Access permits shared reads and factual responses. The owner does
+routing, withdrawal and canonical Work decisions or
 reviews. Provider `agents:read` and `agents:write` are additional ceilings.
-Archived/deleted agents cannot receive factual responses. Authorized
+Deleted agents cannot receive factual responses. Authorized
 history and deliberate management remain available. PATs and caller-selected
 human/nonhuman identities are not accepted.
 

@@ -2406,7 +2406,7 @@ table; downgrade removes these choices, so subsequent upgrades use defaults.
 `POST /api/search` requires `threads:read`. Its title matches are literal;
 message matches additionally require `runs:read` and an installed search
 extension. `GET /api/threads/{id}/messages/around` requires `runs:read` and
-current ownership/instance Inspect. Both recheck instance access after reads.
+the conversation's current read rule. Both recheck instance access after reads.
 
 Legacy `GET/PATCH /api/projects/{id}/memory` reads facts or toggles extraction;
 `DELETE /memory/{fact_id}` removes a fact and `POST /memory/{fact_id}/promote`
