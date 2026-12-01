@@ -118,6 +118,7 @@ async def add(authority, *, actor, instance_id, thread_id, person_id):
         elif row.left_at is None:
             raise PeopleRefusal("already-participant", user_id=person_id)
         row.left_at, row.added_by, row.added_at = None, actor.subject_id, datetime.now(UTC)
+        row.pinned = row.archived = False
         return row
 
 

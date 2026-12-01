@@ -229,6 +229,8 @@ def _participants() -> sa.Table:
         sa.Column("added_by", sa.String(128), nullable=True),
         sa.Column("added_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("left_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("pinned", sa.Boolean(), nullable=False),
+        sa.Column("archived", sa.Boolean(), nullable=False),
     )
     sa.Index("ix_agent_conversation_participants_user", table.c.user_id, table.c.left_at, table.c.thread_id)
     return table
@@ -261,7 +263,13 @@ _instance_rows = sa.table(
 _grant_rows = sa.table("agent_instance_grants", sa.column("instance_id"), sa.column("user_id"), sa.column("shared_by"), sa.column("shared_at", _moment), sa.column("seen_at", _moment))
 _conversation_rows = sa.table("agent_conversations", *(sa.column(name) for name in ("thread_id", "instance_id", "requester_id", "kind", "work_id")))
 _lifecycle_rows = sa.table("agent_lifecycle_operations", *(sa.column(name) for name in ("instance_id", "operation_id", "actor_id", "generation", "home_generation", "home_id", "request", "phase", "prior_status", "resolved_by")))
-_participant_rows = sa.table("agent_conversation_participants", *(sa.column(name) for name in ("thread_id", "user_id", "added_by")), sa.column("added_at", _moment), sa.column("left_at", _moment))
+_participant_rows = sa.table(
+    "agent_conversation_participants",
+    *(sa.column(name) for name in ("thread_id", "user_id", "added_by")),
+    sa.column("added_at", _moment),
+    sa.column("left_at", _moment),
+    *(sa.column(name, sa.Boolean()) for name in ("pinned", "archived")),
+)
 _user_rows = sa.table("users", *(sa.column(name) for name in ("id", "oauth_provider", "oauth_id", "oauth_issuer", "released_at")))
 _disabled_rows = sa.table("disabled_identities", sa.column("issuer"), sa.column("subject"))
 _space_rows = sa.table("storage_spaces", *(sa.column(name) for name in ("id", "custody_kind", "custodian_kind", "custodian_id", "generation")))
@@ -665,21 +673,31 @@ def _set_kinds(bind) -> None:
     op.create_unique_constraint("uq_agent_conversations_work", "agent_conversations", ["work_id"])
 
 
-def _add_participant(bind, *, thread_id, user_id, added_at) -> None:
+def _add_participant(bind, *, thread_id, user_id, added_at, pinned=False, archived=False) -> None:
     # The stored time is copied in SQL, so no stored format can stop the upgrade.
-    values = sa.select(sa.literal(thread_id, sa.String()), sa.literal(user_id, sa.String()), sa.null(), added_at, sa.null())
-    bind.execute(_participant_rows.insert().from_select(["thread_id", "user_id", "added_by", "added_at", "left_at"], values))
+    values = sa.select(sa.literal(thread_id, sa.String()), sa.literal(user_id, sa.String()), sa.null(), added_at, sa.null(), sa.literal(pinned, sa.Boolean()), sa.literal(archived, sa.Boolean()))
+    bind.execute(_participant_rows.insert().from_select(["thread_id", "user_id", "added_by", "added_at", "left_at", "pinned", "archived"], values))
 
 
 def _add_participants(bind, people, now) -> None:
     conversations = bind.execute(sa.select(_conversation_rows.c.thread_id, _conversation_rows.c.instance_id, _conversation_rows.c.requester_id, _conversation_rows.c.kind)).all()
+    # Only the thread's owner, its requester, could pin or archive it before.
+    marks = {row.thread_id: _object(row.metadata_json) for row in bind.execute(sa.select(_thread_rows.c.thread_id, _thread_rows.c.metadata_json).join(_conversation_rows, _conversation_rows.c.thread_id == _thread_rows.c.thread_id))}
     present = set()
     moment = sa.literal(now, _moment)
     for row in conversations:
         if people.released(row.requester_id):
             continue
         started = sa.select(_thread_rows.c.created_at).where(_thread_rows.c.thread_id == row.thread_id).scalar_subquery()
-        _add_participant(bind, thread_id=row.thread_id, user_id=row.requester_id, added_at=sa.func.coalesce(started, moment, type_=_moment))
+        stored = marks.get(row.thread_id, {})
+        _add_participant(
+            bind,
+            thread_id=row.thread_id,
+            user_id=row.requester_id,
+            added_at=sa.func.coalesce(started, moment, type_=_moment),
+            pinned=stored.get("deerflow_pinned") is True,
+            archived=stored.get("deerflow_archived") is True,
+        )
         present.add((row.thread_id, row.requester_id))
 
     access = {tuple(row) for row in bind.execute(sa.select(_grant_rows.c.instance_id, _grant_rows.c.user_id))}

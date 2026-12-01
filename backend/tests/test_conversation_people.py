@@ -220,6 +220,67 @@ async def test_the_last_persons_removal_deletes_it_and_a_delete_with_others_in_i
     assert not await exists(case, telegram)
 
 
+PIN, ARCHIVE = "deerflow_pinned", "deerflow_archived"
+
+
+@pytest.mark.asyncio
+async def test_pin_and_archive_are_each_persons_own_and_every_other_key_is_everyones(instances, monkeypatch):
+    from langgraph.checkpoint.memory import InMemorySaver
+
+    case = await people_case(instances, monkeypatch)
+    case.app.state.checkpointer = InMemorySaver()
+    chat = await case.conversation(BOB)
+    other = await case.conversation(BOB, title="Budget")
+    for thread_id in (chat, other):
+        await case.add(BOB, thread_id, CAROL)
+    # A thread's stored keys, as before the upgrade, are read for nobody; this one is also the latest.
+    await case.threads.update_metadata(other, {PIN: True, ARCHIVE: True}, user_id=None)
+
+    async def seen(person, thread_id):
+        async with case.client(person) as client:
+            return (await client.get(f"/api/threads/{thread_id}")).json()
+
+    async def listed(person, **body):
+        async with case.client(person) as client:
+            return [row["thread_id"] for row in (await client.post("/api/threads/search", json=body)).json()]
+
+    async def patch(person, thread_id, metadata):
+        async with case.client(person) as client:
+            client.cookies.set("csrf_token", "token")
+            return await client.patch(f"/api/threads/{thread_id}", json={"metadata": metadata}, headers={"X-CSRF-Token": "token"})
+
+    before = await seen(BOB, chat)
+    answer = await patch(BOB, chat, {PIN: True, ARCHIVE: True})
+    assert answer.status_code == 200 and {key: answer.json()["metadata"][key] for key in (PIN, ARCHIVE)} == {PIN: True, ARCHIVE: True}
+    assert (await seen(BOB, chat))["updated_at"] == before["updated_at"]
+    stored = (await case.threads.get(chat, user_id=None))["metadata"]
+    assert PIN not in stored and ARCHIVE not in stored
+    assert {key: (await seen(CAROL, chat))["metadata"][key] for key in (PIN, ARCHIVE)} == {PIN: False, ARCHIVE: False}
+    assert {key: (await seen(BOB, other))["metadata"][key] for key in (PIN, ARCHIVE)} == {PIN: False, ARCHIVE: False}
+    assert await listed(BOB, archived=True) == [chat] and await listed(BOB, archived=False) == [other]
+    assert await listed(CAROL, archived=False) == [other, chat] and await listed(CAROL, archived=True) == []
+
+    # Pinned first by the caller's own pin; the other person keeps recency.
+    assert (await patch(BOB, chat, {ARCHIVE: False})).status_code == 200
+    assert await listed(BOB) == [chat, other] and await listed(CAROL) == [other, chat]
+    # Every other key changes for everyone in it, and is news.
+    answer = await patch(BOB, chat, {PIN: False, "topic": "pay"})
+    assert answer.json()["metadata"][PIN] is False and answer.json()["updated_at"] != before["updated_at"]
+    assert (await seen(CAROL, chat))["metadata"]["topic"] == "pay"
+
+    # A person added again starts with neither.
+    assert (await patch(CAROL, chat, {PIN: True, ARCHIVE: True})).status_code == 200
+    assert (await case.leave(CAROL, chat)).status_code == 204
+    assert (await case.add(BOB, chat, CAROL)).status_code in (200, 201)
+    assert {key: (await seen(CAROL, chat))["metadata"][key] for key in (PIN, ARCHIVE)} == {PIN: False, ARCHIVE: False}
+
+    # An assignment's conversation has nobody's row to hold them.
+    assignment = await case.conversation(BOB, kind="assignment")
+    for metadata in ({PIN: True}, {ARCHIVE: True}):
+        refused = await patch(BOB, assignment, metadata)
+        assert (refused.status_code, refused.json()["reason"]) == (409, "assignment-conversation")
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("gone", ["access", "account"])
 async def test_a_person_who_is_off_for_now_is_still_in_it_and_one_whose_seat_is_released_is_not(instances, monkeypatch, gone):

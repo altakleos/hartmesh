@@ -8,6 +8,7 @@ keeps the shape the preceding release left whatever the models become.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 import re
@@ -434,7 +435,7 @@ def conversations(seed):
     seed.synth("talk-private", custody="personal", owner="ann", people=("ann",))
     seed.synth("talk-deleted", owner="eve", status="deleted", people=("eve", "ben"))
 
-    seed.conversation("plain", "talk", "ben", created=EARLIER - timedelta(days=1))
+    seed.conversation("plain", "talk", "ben", created=EARLIER - timedelta(days=1), metadata={"deerflow_pinned": True, "deerflow_archived": "true"})
     seed.run("plain", "ann", minutes=30)
     seed.run("plain", "ann", minutes=10)
     seed.run("plain", "ann", minutes=20)
@@ -462,7 +463,7 @@ def conversations(seed):
     seed.run("all-gone", "ghost", minutes=5)
     seed.conversation("starter-gone", "talk", "eve")
     seed.run("starter-gone", "ben", minutes=5)
-    seed.conversation("former-colleague", "talk-private", "ben")
+    seed.conversation("former-colleague", "talk-private", "ben", metadata={"deerflow_archived": True, "deerflow_pinned": 1})
     seed.run("former-colleague", "ann", minutes=5)
     seed.conversation("deleted-synth", "talk-deleted", "ben")
     seed.run("deleted-synth", "eve", minutes=5)
@@ -863,6 +864,16 @@ def test_participants_were_added_when_they_started_or_first_wrote(world):
     assert at_the_migration(world, added["tombstone", "ann"])
 
 
+def test_the_starter_keeps_the_pin_and_archive_the_thread_held_and_everybody_else_starts_with_neither(world):
+    """Only a stored true counts; the thread keeps its stored keys, which are not read again."""
+    marks = {(row["thread_id"], row["user_id"]): (bool(row["pinned"]), bool(row["archived"])) for row in world.participants}
+    assert {key for key, value in marks.items() if any(value)} == {("plain", "ben"), ("former-colleague", "ben")}
+    assert marks["plain", "ben"] == (True, False) and marks["former-colleague", "ben"] == (False, True)
+    assert marks["plain", "ann"] == marks["former-colleague", "ann"] == (False, False)
+    stored = {row["thread_id"]: row["metadata_json"] for row in world.database.rows("threads_meta")}["plain"]
+    assert (json.loads(stored) if isinstance(stored, str) else stored) == {"deerflow_pinned": True, "deerflow_archived": "true"}
+
+
 def test_stored_times_have_the_form_the_product_writes(world):
     """SQLite stores text, and orders by it: the upgrade's own times must sort with the product's."""
     if world.database.backend != "sqlite":
@@ -940,7 +951,7 @@ COLUMNS = {
     "sharing previous_owner_id ownerless_since ownerless_reason owner_since owner_set_by owner_set_how owner_seen_at",
     "agent_instance_grants": "instance_id user_id shared_by shared_at seen_at",
     "agent_conversations": "thread_id instance_id requester_id creation_id kind work_id",
-    "agent_conversation_participants": "thread_id user_id added_by added_at left_at",
+    "agent_conversation_participants": "thread_id user_id added_by added_at left_at pinned archived",
     "synth_library_entries": "instance_id path saved_by saved_at source_kind source_id",
     "agent_lifecycle_operations": "instance_id operation_id actor_id generation home_generation home_id request attachment_ids phase prior_status resolved_by",
 }
