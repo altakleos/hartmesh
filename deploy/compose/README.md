@@ -124,9 +124,11 @@ do not suit the host or tenant. The resolver source must exist even when
 allowlist mode is selected; Compose refuses a missing file instead of
 creating an empty directory in its place.
 
-The seven storage keys reach `gateway/render_config.py` through the Gateway's
-`env_file`. Compose also interpolates each once, with an empty default, into
-`storage-init`, the only other service that reads these tenant keys.
+The six storage keys reach `gateway/render_config.py` through the Gateway's
+`env_file`. Compose also interpolates five of them once, with an empty default,
+into `storage-init`, the only other service that reads these tenant keys. The
+sixth, `HARTMESH_SYNTHS_PER_USER`, limits what one person may own and concerns
+the Gateway alone, so `storage-init` does not receive it.
 
 They reach the stack by different routes, on purpose. Both `HARTMESH_APP_SUBNET`
 uses are the same `${HARTMESH_APP_SUBNET:-...}` reference, so an override
@@ -2829,7 +2831,7 @@ The snapshot is taken before the database upgrade. No user-file transfer is
 performed by this upgrade. For the additive table/columns and guarded
 technical downgrade, see the [schema notes](../../CHANGELOG.md#schema-changes).
 
-The new storage layout applies to every upgrade, including when all seven keys
+The new storage layout applies to every upgrade, including when all six keys
 are absent. Give the administrator the [member upgrade notes](../../CHANGELOG.md#member-upgrade-notes)
 before the maintenance window. The following directories are not migrated into Spaces.
 
@@ -2854,7 +2856,7 @@ From release 88 the workspace of a synth has no `/mnt/user-data/workspace`, `/mn
 
 This release replaces AI assistants and AI employees with the synth. A synth is either a private synth, which only its owner can ever use, or a shared synth, which its owner shares with colleagues. Every AI employee becomes a shared synth owned by its supervisor, also one that only its supervisor could reach. Every AI assistant becomes a private synth owned by its owner, or a shared synth when a colleague has access to it, so that the colleague keeps it. If the owner's account is turned off, a shared synth has no owner and a private synth stays that person's. If the owner's seat was released, the synth becomes a shared synth without an owner. Everyone who could talk to an agent keeps access to it. Nothing is deleted, and no brief is changed.
 
-Before the window, check with the customer's administrator who supervises each AI employee; `ai list` shows it. That person becomes the owner, whatever access they have today, and as owner opens all the agent's earlier files and reads what it remembers. Where another person should own it, a person who can manage the agent changes the supervisor in the product, or the operator does with `ai supervise`, before the upgrade.
+Before the window, check with the customer's administrator who supervises each AI employee; `ai list` shows it. That person becomes the owner, whatever access they have today, and as owner opens all the agent's earlier files and reads what it remembers. Where another person should own it, a person who can manage the agent changes the supervisor in the product before the upgrade. Only when no manager of an AI employee can sign in, run on release 89 `ai supervise <id> --email ADDRESS` (or `--issuer URL --subject SUB`); it refuses otherwise, and it refuses every AI assistant.
 
 Before the window, tell the customer's administrator what people will notice:
 
@@ -2876,13 +2878,13 @@ While the old Gateway still runs, keep your own record and read the counts: `ai 
 
 The installation must already run the release before this one, which every customer receives first. Do not upgrade to this release from an earlier one.
 
-1. Snapshot the data disk at the platform, before `hm up`. It is the only way back: the first start relabels the storage before it changes the database.
-2. Stop the stack with `hm down`, and remove the old Gateway's exact holders with the existing upgrade procedure (§ "Upgrading a guest that already runs sandboxes").
-3. Replace `/opt/hartmesh` with the new bundle. With the stack down, `si status` must report that the plan fits.
-4. Run `hm up -d --wait`.
-5. Read `hm logs --no-log-prefix storage-init gateway`. Expect `storage-init: relabelled … spaces as synth`, the line `agents: upgrade to synths applied (0059_synths)` with its counts of private and shared synths, one `agents: files of synth … moved into its before-upgrade folder` line for each synth that had files, `storage: ready (…)` and `agents: ready (…)`. `ai status` must show `upgrade_moves_pending` 0. A move that waits says why, and the Gateway retries it every minute. A move that waits because its space is full does not finish on its own: grow the synth slots with an offline `si resize --kind synth <GiB>` (§ "Changing the counts and capacities") and restart the Gateway, which then moves that synth's files. A move that waits because a file change is pending, left unfinished before the upgrade, does not finish on its own either: the synth's owner accepts the change on the synth's Files tab, or, for a synth without an owner or when the owner cannot, you inspect it and settle it with `ai pending` and `ai settle --space <id> --operation <id>` (§ "`settle`"); when `ai settle` answers that it cannot be settled, as it does for an interrupted copy, inspect the files and run it again with `--discard`. The Gateway then moves the files within a minute. A move that waits because an operation that is not a file change is pending, such as a backup or a restore, is settled only by you: nobody in the product sees or accepts it. Inspect it and settle it with the same two commands; when `ai settle` answers that it cannot be settled, inspect the files and run it again with `--discard`. The Gateway then moves the files within a minute.
+1. Stop the stack with `hm down`, remove the old Gateway's exact holders with the existing upgrade procedure (§ "Upgrading a guest that already runs sandboxes"), then run `si quiesce`. Go on only when it exits 0 and `busy` is empty.
+2. Snapshot the data disk at the platform, before `hm up`. Keep it: it is the only way back, because the first start relabels the storage and changes the database. Nothing may write to the disk until `hm up`.
+3. Move the old bundle aside with `mv /opt/hartmesh /opt/hartmesh-89`, keep it, and unpack the new bundle at `/opt/hartmesh`. With the stack down, `si status` must report that the plan fits.
+4. Run `hm up -d --wait`, with `HARTMESH_PROVIDER_KEYS_SECRET` in the command's environment when the tenant stores provider keys or Telegram bots in the product (§ "Provider keys in the product"). Without it the Gateway is recreated and the stored keys are not applied.
+5. Read `hm logs --no-log-prefix storage-init gateway`. Expect `storage-init: relabelled … spaces as synth`, the line `agents: upgrade to synths applied (0059_synths)` with its counts of private and shared synths, one `agents: files of synth … moved into its before-upgrade folder` line for each synth that had files, `storage: ready (…)` and `agents: ready (…)`. `ai status` must show `upgrade_moves_pending` 0. A move that waits says why, and the Gateway retries it every minute. A move that waits because its space is full does not finish on its own: grow the synth slots offline: `hm stop gateway`, remove the workspace containers as in § "Upgrading a guest that already runs sandboxes" (`si resize` refuses while any container holds a slot, and a Gateway-only restart leaves idle workspaces running), then `si resize --kind synth <GiB>` (§ "Changing the counts and capacities") and `hm up -d --wait`, with the secret as in step 4. The Gateway then moves that synth's files. A move that waits because a file change is pending, left unfinished before the upgrade, does not finish on its own either: the synth's owner accepts the change on the synth's Files tab, or, for a synth without an owner or when the owner cannot, you inspect it and settle it with `ai pending` and `ai settle --space <id> --operation <id>` (§ "`settle`"); when `ai settle` answers that it cannot be settled, as it does for an interrupted copy, inspect the files and run it again with `--discard`. The Gateway then moves the files within a minute. A move that waits because an operation that is not a file change is pending, such as a backup or a restore, is settled only by you: nobody in the product sees or accepts it. Inspect it and settle it with the same two commands; when `ai settle` answers that it cannot be settled, inspect the files and run it again with `--discard`. The Gateway then moves the files within a minute.
 6. Read any over-limit lines. Surplus synth slots are kept; § "Changing the counts and capacities" says how to remove free ones.
-7. Remove the old keys from `.env`.
+7. Remove the old keys from `.env`. They are `HARTMESH_AI_ASSISTANTS_PER_USER`, `HARTMESH_AI_EMPLOYEES`, `HARTMESH_AI_ASSISTANT_STORAGE_GIB` and `HARTMESH_AI_EMPLOYEE_STORAGE_GIB`; the renderer warns while any remains.
 
 The first start writes these lines, beside those of § "Reading the start-up lines":
 
@@ -2964,7 +2966,12 @@ steps apply between releases that both carry `0059_synths`.
    If the required exclusion, inventory or old-build check cannot be established,
    use the verified pre-upgrade snapshot and matching bundle to roll back.
 
-Returning to a release before synths requires restoring the data-disk snapshot taken before the upgrade to synths. Replacing the bundle cannot undo it: an earlier Gateway refuses to start on the database head `0059_synths`, and earlier bundles do not know the relabelled slots or the moved files. `ai check-rollback` says so in its note. Everything done since the upgrade is lost. The restore follows the steps given for release 45.
+Returning to a release before synths requires restoring the data-disk snapshot taken before the upgrade to synths. Replacing the bundle cannot undo it: an earlier Gateway refuses to start on the database head `0059_synths`, and earlier bundles do not know the relabelled slots or the moved files. `ai check-rollback` says so in its note. Everything done since the upgrade is lost. To restore:
+
+1. Stop the stack with `hm down` and remove the holders (§ "Upgrading a guest that already runs sandboxes"). Run `si quiesce` from the new bundle, still at `/opt/hartmesh`, because the earlier bundle's inventory loader rejects the slot kind `synth`. Go on only when it exits 0 and reports no holders and no busy loop devices.
+2. Restore the data disk from the snapshot as § "Backup and restore" says, with the data-disk filesystem unmounted; use a stopped guest if the platform requires it. The `.env` comes back with it, with the synth keys written for the upgrade, which release 89 does not read.
+3. Move the new bundle aside with `mv /opt/hartmesh /opt/hartmesh-synths`, then put the old one back with `mv /opt/hartmesh-89 /opt/hartmesh`.
+4. Run `hm up -d --wait`, with `HARTMESH_PROVIDER_KEYS_SECRET` in the command's environment when the tenant stores provider keys or Telegram bots in the product, and read readiness and the logs.
 
 Returning to release 45 requires restoring the data-disk snapshot taken before
 the upgrade. Replacing only the bundle cannot roll back revision 0041.
@@ -3627,10 +3634,11 @@ by hand-over. With `HARTMESH_SYNTHS=0` synths are off: existing ones keep their
 files and do not run.
 
 A larger `HARTMESH_SYNTH_STORAGE_GIB` applies to new slots. Existing slots grow
-with an offline `si resize --kind synth <GiB>` and a Gateway restart. A smaller
-capacity affects future preparation only. An interrupted growth is continued
-with the same command; a smaller target cannot truncate an already extended
-image.
+with an offline `si resize --kind synth <GiB>`: stop the Gateway, remove the
+workspace containers that hold the slots, run the command and start again with
+`hm up -d --wait`. A smaller capacity affects future preparation only. An
+interrupted growth is continued with the same command; a smaller target cannot
+truncate an already extended image.
 
 Free slots beyond what the key calls for are surplus, and `ai verify` shows
 them with `use` `surplus`. To return one to the data disk, stop the Gateway,
