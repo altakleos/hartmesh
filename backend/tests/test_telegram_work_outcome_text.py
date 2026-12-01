@@ -17,7 +17,26 @@ class UnprintableDenied(AgentDenied):
 @pytest.mark.parametrize("kind,key", [("respond", "denied.respond"), ("decide", "denied.decide"), ("accept", "denied.accept"), ("changes_requested", "denied.changes"), ("route", "denied.other"), ("other", "denied.other")])
 def test_denial_uses_kind_and_class_without_exception_wording(kind, key):
     assert errors.text_key_for(kind, UnprintableDenied("private words")) == key
-    assert errors.text_key_for(kind, CeilingRefused()) == key
+
+
+@pytest.mark.parametrize("kind", ["respond", "decide", "accept", "changes_requested", "stop", "other"])
+def test_a_missing_account_permission_never_names_the_owner(kind):
+    """What the account may do is not who owns the synth, so no action gives an owner-only sentence for it."""
+    assert errors.text_key_for(kind, CeilingRefused()) == "denied.permission"
+    assert errors.text_key_for(kind, UnprintableDenied("private words", reason="not-owner")) != "denied.permission"
+
+
+@pytest.mark.parametrize("kind", ["respond", "decide", "accept", "changes_requested", "stop", "other"])
+def test_an_account_without_access_says_the_synth_is_not_available(kind):
+    from app.telegram_bots.authority import AccessOff
+
+    assert errors.text_key_for(kind, AccessOff()) == "access.agent_off"
+
+
+@pytest.mark.parametrize("kind,key", [("respond", "denied.respond"), ("decide", "denied.decide"), ("accept", "denied.accept"), ("changes_requested", "denied.changes")])
+@pytest.mark.parametrize("reason", ["not-owner", "ownerless"])
+def test_the_owner_only_sentences_stay_for_what_only_the_owner_may_do(kind, key, reason):
+    assert errors.text_key_for(kind, AgentDenied("private words", reason=reason)) == key
 
 
 @pytest.mark.parametrize("kind", ["decide", "accept"])
@@ -82,6 +101,14 @@ def test_outcome_previews_escape_full_typed_content_and_keep_navigation_web_only
     assert "".join(part["visible_text"] for part in result.parts).count("<unsafe & complete>") == 100
     assert all("<unsafe" not in part["html"] for part in result.parts)
     assert result.text.open_assignment and not result.text.retry_action
+
+
+@pytest.mark.parametrize("kind", ["respond", "decide", "accept", "changes_requested"])
+@pytest.mark.parametrize("reason,key", [("ceiling", "denied.permission"), ("access-off", "access.agent_off")])
+def test_an_action_refused_for_the_account_says_so(kind, reason, key):
+    from app.telegram_bots.work_outcomes import outcome_text
+
+    assert outcome_text(act(kind, state="refused", reason=reason), purpose="review", permissions="owner", attempt_status=None).key == key
 
 
 @pytest.mark.parametrize("kind,key", [("decide", "decide.saved_next"), ("accept", "review.done_line"), ("changes_requested", "review.changes_saved")])

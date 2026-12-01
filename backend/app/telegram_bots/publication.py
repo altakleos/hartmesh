@@ -213,6 +213,25 @@ def _try_again(record):
     return [[{"label": "label.try_again", "kind": "retry_message", "target_kind": "attempt", "target_id": record.publication_id}]]
 
 
+# Sentences a press is answered with that name the synth, so the reply carries its name at delivery.
+PRESS_REPLIES = frozenset(
+    {
+        "denied.respond",
+        "denied.decide",
+        "denied.accept",
+        "denied.changes",
+        "denied.other",
+        "start.already",
+        "start.not_settled",
+        "start.needs_review",
+        "start.closed",
+        "start.brief_changed",
+        "start.settings_changing",
+        "unavailable.fix",
+    }
+)
+
+
 async def fixed_source(host, link, key):
     """A fixed sentence with the values it needs. `host` is the supervisor or anything shaped like it."""
     values = {}
@@ -228,9 +247,10 @@ async def fixed_source(host, link, key):
         view = await await_drained(host.authority.instance_view(link))
         values = {"name": view.name, "reader_is_administrator": await await_drained(is_administrator(link.owner_user_id))}
     elif link.agent_kind == "instance" and key in {
+        *PRESS_REPLIES,
         "start.ws_1",
         "denied.start",
-        "denied.other",
+        "denied.permission",
         "denied.change",
         "denied.withdraw",
         "stop.not_yours",
@@ -266,7 +286,7 @@ async def fixed_source(host, link, key):
             "file.files_full",
             "file.too_large_in",
             "denied.start",
-            "denied.other",
+            "denied.permission",
             "denied.change",
             "denied.withdraw",
             "stop.not_yours",

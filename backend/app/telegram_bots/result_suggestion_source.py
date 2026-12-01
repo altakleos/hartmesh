@@ -48,7 +48,16 @@ def fresh_result_projection(reader, link, item, source):
         return ResultNoticeProjection(reader, link, item, source, any_owner=True)
     from app.telegram_bots.work_result_recovery import _ResultRecoveryProjection
 
-    return _ResultRecoveryProjection(replace(source, work={**source.work, "result_identity": item.payload["work_result_identity"], "result_navigation": item.payload["work_result_navigation"]}), any_owner=True)
+    class OldCardProjection(_ResultRecoveryProjection):
+        """An old card is read as it is now: a change to what it showed is final, never a reason to tap again."""
+
+        def check(self, rows):
+            work, request = rows[0][8:10]
+            if work.revision != self.source.seen["work_revision"] or request.revision != self.source.seen["revision"]:
+                raise ProductSourceRetired()
+            super().check(rows)
+
+    return OldCardProjection(replace(source, work={**source.work, "result_identity": item.payload["work_result_identity"], "result_navigation": item.payload["work_result_navigation"]}), any_owner=True)
 
 
 class SuggestionAdmissionProjection:

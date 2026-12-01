@@ -222,7 +222,7 @@ class SavedStartProof:
             meta.decision.check_snapshot(user, [row[self.column + 16] for row in rows])
             if instance.name != meta.values.get("name", instance.name) or (settings.locale, settings.timezone) != (meta.settings.locale, meta.settings.timezone):
                 raise DeliveryRetry(timedelta(seconds=1))
-            if meta.key in {"denied.start", "denied.other"}:
+            if meta.key in {"denied.start", "denied.permission"}:
                 if instance.status != "active" or not access or (self.required_routes or {"agents:write"}).issubset(meta.decision.held):
                     raise ProductSourceRetired()
             elif meta.key == "stop.not_yours":
@@ -269,7 +269,7 @@ class WorkSavedRefusals:
                 return None
             if stop_requester is not None:
                 if not required_routes.issubset(decision.held):
-                    key = "denied.other"
+                    key = "denied.permission"
                 elif not agent_access.manages(view.access) and stop_requester != link.owner_user_id:
                     key = "stop.not_yours"
                 else:
@@ -324,7 +324,7 @@ class WorkSavedRefusals:
             or type(intent["version"]) is not int
             or intent["version"] != 1
             or type(intent["key"]) is not str
-            or intent["key"] not in _LIFECYCLE | _UNAVAILABLE | {"denied.start", "denied.other", "denied.change", "denied.withdraw", "stop.not_yours"}
+            or intent["key"] not in _LIFECYCLE | _UNAVAILABLE | {"denied.start", "denied.permission", "denied.change", "denied.withdraw", "stop.not_yours"}
         ):
             raise ProductSourceRetired()
         if "gesture" in intent and (type(intent["gesture"]) is not dict or set(intent["gesture"]) != {"callback_id", "query_id"}):
@@ -390,7 +390,7 @@ class WorkSavedRefusals:
                 return None
             if proof.composite:
                 await proof.recheck_readiness(metadata)
-            if proof.stop_requester is not None and metadata.key in {"denied.other", "stop.not_yours"}:
+            if proof.stop_requester is not None and metadata.key in {"denied.permission", "stop.not_yours"}:
                 # Current Inspect allows the canonical Stop source to render
                 # its own proven denial, without a second competing reply.
                 return None

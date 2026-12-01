@@ -101,7 +101,9 @@ locale cache. An already-started SQL unit remains owned through cleanup beyond
 that budget.
 Past the acknowledgement `_tell_press_failed` owns the outcome: a refusal's key or
 `tap.failed`, as a reply. A spent row or a keyless refusal stays silent, having lost
-to a press that worked or is working. `_source_for` reads the thread to tell a deleted
+to a press that worked or is working. `execute_callback` asks
+`press_permissions.permission_denial` first and after any failure: a missing account
+permission is `denied.permission`, never an owner-only text. `_source_for` reads the thread to tell a deleted
 conversation from a failing Gateway. `keyboard_cleanup_row` takes spent buttons off
 their message in the writer that spends them.
 

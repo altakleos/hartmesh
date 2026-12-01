@@ -138,7 +138,7 @@ async def test_saved_stop_reports_current_permission(capture_environment, monkey
             if loss == "manage"
             else "tap.failed"
             if loss == "restore"
-            else "denied.other"
+            else "denied.permission"
         )
         supervisor = await e.owner_account()
         expected = render(key, "en-US", name=e.instance.name, product=e.host.product_name, person="other-requester@example.com", supervisor=str(supervisor.email))
@@ -165,5 +165,5 @@ async def test_saved_stop_reports_current_permission(capture_environment, monkey
         assert len(matching) == 1, (sent, act.reason, act.attempts)
         if loss == "restore":
             assert "Review the guide" in matching[0] and "Report verified gaps" in matching[0]
-            assert render("denied.other", "en-US", name=e.instance.name, supervisor=str(supervisor.email)) not in sent
+            assert render("denied.permission", "en-US") not in sent
         assert render("stop.failed", "en-US") not in sent, sent

@@ -150,3 +150,45 @@ async def test_resume_without_the_permission_to_start_says_so_and_never_names_th
         sent = [call.parameters.get("text") for call in e.normal.calls[before:] if call.endpoint == "sendMessage"]
         assert sent == [render("denied.start", "en-US")]
         assert bool(removed) is (when == "saving")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("entry", ["decision", "voice"])
+@pytest.mark.parametrize("cause,key", [("brief", "start.brief_changed"), ("settings", "start.settings_changing"), ("access", "access.agent_off")])
+async def test_resume_that_cannot_start_for_another_reason_says_that_reason(capture_environment, monkeypatch, tmp_path, entry, cause, key):
+    """Only a missing permission to start is told as one: no access and every other obstacle say what they are."""
+    from deerflow.agent_instances.contract import DefinitionSnapshot
+    from deerflow.persistence.agent_instances.model import AgentDefinitionRevisionRow, AgentInstanceRow, AgentLifecycleRow
+
+    await asyncio.to_thread(render_compose_config, tmp_path, monkeypatch, keys={"OPENAI_API_KEY": "sk-synthetic"})
+    async with installed_worker(capture_environment, monkeypatch, tmp_path) as e:
+        _work, _request, control = await (decision_confirmation(e) if entry == "decision" else voice_confirmation(e, monkeypatch))
+        async with e.e.sf.begin() as writer:
+            if cause == "brief":
+                snapshot = DefinitionSnapshot.capture(owner_id=e.link.owner_user_id, config={"name": "analyst", "skills": [], "mcp_plugins": [], "work_policy": {"enabled": True}}, soul="A brief the owner changed.")
+                writer.add(AgentDefinitionRevisionRow(revision=snapshot.revision, owner_id=snapshot.owner_id, config=snapshot.config, soul=snapshot.soul))
+                await writer.flush()
+                (await writer.get(AgentInstanceRow, e.instance.id)).definition_revision = snapshot.revision
+            elif cause == "settings":
+                writer.add(
+                    AgentLifecycleRow(
+                        instance_id=e.instance.id,
+                        operation_id=uuid4().hex,
+                        actor_id=e.link.owner_user_id,
+                        generation=e.instance.generation,
+                        home_generation=1,
+                        home_id=e.instance.home_id,
+                        request={},
+                        attachment_ids=[],
+                        phase="pending",
+                        prior_status="active",
+                    )
+                )
+            else:
+                await e.hold(writer, e.instance.id, e.link.owner_user_id, None)
+        before = len(e.normal.calls)
+        await tap(e, control, 7095)
+        await asyncio.wait_for(_delivered(e.e, e.host, e.clock), 30)
+        said = [call.parameters.get("text") for call in e.normal.calls[before:] if call.endpoint in {"sendMessage", "answerCallbackQuery"} and call.parameters.get("text")]
+        assert render(key, "en-US", name=e.instance.name, product=e.host.product_name) in said
+        assert render("denied.start", "en-US") not in said

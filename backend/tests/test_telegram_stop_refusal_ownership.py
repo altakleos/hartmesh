@@ -101,8 +101,7 @@ async def test_stop_reports_foreign_requester_after_manage_loss(capture_environm
         if change in {"restore", "requester"}:
             assert changed == [change] and not any("can stop it" in text for text in sent)
         elif change == "own-capability":
-            supervisor = await e.owner_account()
-            assert render("denied.other", "en-US", name=e.instance.name, supervisor=str(supervisor.email)) in sent
+            assert render("denied.permission", "en-US") in sent
         else:
             person = "current-requester@example.com" if change == "person" else str(account.email)
             assert render("stop.not_yours", "en-US", person=person, name=e.instance.name) in sent

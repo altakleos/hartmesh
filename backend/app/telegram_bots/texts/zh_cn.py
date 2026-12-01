@@ -253,6 +253,7 @@ TEXTS: dict[str, str] = {
     "denied.accept": "只有 {name} 的所有者可以接受此结果。",
     "denied.changes": "只有 {name} 的所有者可以要求修改。",
     "denied.other": "只有 {name} 的所有者可以这样做。",
+    "denied.permission": "你的账号没有执行此操作的权限。请联系管理员。",
     "stale.changed_resend": "发送消息后，内容发生了变化。下面是当前版本。",
     "stale.closed": "这个问题已关闭。",
     "stale.replaced": "这个问题已被替换。请查看较新的消息。",

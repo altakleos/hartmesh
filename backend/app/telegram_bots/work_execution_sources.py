@@ -474,7 +474,7 @@ class WorkExecutionProjection:
             if self.stop_requester is not None and original.requester_id != self.stop_requester:
                 raise ProductSourceRetired()
             if not {"agents:write", "runs:cancel"}.issubset(held):
-                notice = ExecutionNotice("denied.other")
+                notice = ExecutionNotice("denied.permission")
             elif not agent_access.manages(detail.permissions) and original.requester_id != self.link.owner_user_id:
                 if person is None:
                     raise ProductSourceRetired()
