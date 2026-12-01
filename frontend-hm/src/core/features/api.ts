@@ -100,7 +100,6 @@ export interface FeaturesResponse {
       per_user?: unknown;
       mine?: unknown;
     };
-    synth_connections?: unknown;
     administrator?: unknown;
   };
   people_search?: unknown;
@@ -255,14 +254,13 @@ export const EXECUTION_REASONS = [
 ] as const;
 export type ExecutionReason = (typeof EXECUTION_REASONS)[number];
 export interface AgentInstancesFeature {
+  /** Company connections reach the runs of synths. */
   connections?: boolean;
   known: boolean;
   enabled: boolean;
   execution: "ready" | "unavailable";
   reason: ExecutionReason | null;
   synths: { allowed: number; inUse: number; perUser: number; mine: number };
-  /** Company connections reach the runs of synths. */
-  synthConnections?: boolean;
   /** The caller may see every shared synth's owner and assign owners. */
   administrator?: boolean;
 }
@@ -306,9 +304,6 @@ export function selectAgentInstances(
       perUser: wholeCount(agents.synths?.per_user),
       mine: wholeCount(agents.synths?.mine),
     },
-    ...(agents.enabled && agents.synth_connections === true
-      ? { synthConnections: true }
-      : {}),
     ...(agents.enabled && agents.administrator === true
       ? { administrator: true }
       : {}),

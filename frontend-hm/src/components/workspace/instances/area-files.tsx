@@ -2,7 +2,6 @@
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
-import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -31,12 +30,11 @@ import {
 import type { SynthView } from "@/core/agent-instances/synths";
 import { awaitAbortable } from "@/core/api/abort";
 import { useAuth } from "@/core/auth/AuthProvider";
-import { useFileActionLifetime } from "@/core/file-areas/file-action-lifetime";
-import { keepInMyFiles } from "@/core/files/api";
 import { useI18n } from "@/core/i18n/hooks";
 import type { SpaceFile } from "@/core/spaces/api";
 import { useSpaceActionSignal } from "@/core/spaces/lifetime";
 
+import { CopyToMyFilesButton } from "./copy-to-my-files";
 import {
   FileRecoveryNotice,
   useFileRecovery,
@@ -212,7 +210,6 @@ function AreaRow({
 }) {
   const { t } = useI18n();
   const copy = t.synths.files;
-  const lifetime = useFileActionLifetime();
   const capture = useSpaceActionSignal(`${areaKey(area)}:${file.path}`);
   const [removing, setRemoving] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -285,22 +282,16 @@ function AreaRow({
             disabled={!writable}
           />
         )}
-        {!directory && area.kind === "conversation" && (
-          <Button
-            type="button"
-            variant="outline"
-            disabled={busy}
-            onClick={() =>
-              void act(async () => {
-                const kept = await keepInMyFiles(area.thread, {
-                  path: `/mnt/spaces/home/conversations/${area.thread}/${file.path}`,
-                });
-                lifetime.toasts.add(toast.success(t.files.saved(kept.name)));
-              })
-            }
-          >
-            {copy.copyToMyFiles}
-          </Button>
+        {!directory && area.kind !== "before-upgrade" && (
+          <CopyToMyFilesButton
+            source={{
+              instance_id: area.instance,
+              path: file.path,
+              ...(area.kind === "assignment"
+                ? { kind: "synth_assignment", work_id: area.work }
+                : { kind: "synth_working_file", thread_id: area.thread }),
+            }}
+          />
         )}
         {area.kind !== "assignment" && (!directory || whole) && (
           <Button

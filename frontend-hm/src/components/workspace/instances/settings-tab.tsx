@@ -209,7 +209,7 @@ function OwnerSettings() {
           <Button
             type="button"
             variant="outline"
-            disabled={unavailable || unconfirmed}
+            disabled={disabled || unconfirmed || !actions.canApply("suspend")}
             onClick={() => setPausing(true)}
           >
             {t.synths.pause.button}
@@ -218,7 +218,7 @@ function OwnerSettings() {
         {instance.status === "suspended" && (
           <Button
             type="button"
-            disabled={unavailable || unconfirmed}
+            disabled={disabled || unconfirmed || !actions.canApply("restore")}
             onClick={() => void actions.change({ action: "restore" })}
           >
             {t.synths.pause.resume}
@@ -227,11 +227,7 @@ function OwnerSettings() {
         <Button
           type="button"
           variant="destructive"
-          disabled={
-            disabled ||
-            unconfirmed ||
-            (!!block && block.reason !== "space-unverified")
-          }
+          disabled={disabled || unconfirmed || !actions.canApply("delete")}
           onClick={() => setDeleting(true)}
         >
           {copy.delete}

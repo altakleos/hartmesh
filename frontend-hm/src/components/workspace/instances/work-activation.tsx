@@ -4,7 +4,10 @@ import { Button } from "@/components/ui/button";
 import { usePersonName } from "@/components/workspace/person-name";
 import type { WorkCapacity, WorkRecord } from "@/core/agent-instances/api";
 import type { Refusal } from "@/core/agent-instances/errors";
-import type { AgentBlock } from "@/core/agent-instances/presentation";
+import {
+  filesBlocked,
+  type AgentBlock,
+} from "@/core/agent-instances/presentation";
 import {
   filesFull,
   pausedRefusal,
@@ -154,7 +157,7 @@ export function WorkActivation({
     pending,
     status: instance.status,
     execution: record.execution_available && !unavailable,
-    busy: instance.home?.state === "busy",
+    busy: filesBlocked(instance),
     reconcile: record.needs_mandate_reconciliation,
     capacity: capacity ?? null,
   });
@@ -176,7 +179,7 @@ export function WorkActivation({
       break;
     case "execution":
       sentence =
-        unavailable?.busy || instance.home?.state === "busy" ? (
+        unavailable?.busy || filesBlocked(instance) ? (
           t.agentInstances.filesBusy(name)
         ) : (
           <ExecutionNotice

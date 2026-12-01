@@ -6,7 +6,7 @@ rs.mock("@/core/auth/AuthProvider", () => ({
 }));
 rs.mock("@/core/features", () => ({
   useBranding: () => ({}),
-  useStorage: () => null,
+  useStorage: () => ({ state: "ready", own: "ready", reason: null }),
 }));
 rs.mock("@/core/agent-instances/synth-files", () => ({
   ...rs.requireActual<typeof files>("@/core/agent-instances/synth-files"),

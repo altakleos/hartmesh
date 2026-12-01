@@ -2,10 +2,10 @@ import { afterEach, expect, test } from "@rstest/core";
 import { screen } from "@testing-library/react";
 
 import {
-  sourceAt,
   sourceURL,
   WorkSources,
 } from "@/components/workspace/instances/work-sources";
+import { sharedSpaceOf } from "@/core/agent-instances/work-source";
 import { enUS } from "@/core/i18n/locales/en-US";
 
 import { synthView, SYNTH_ID } from "../../../../fixtures/synth";
@@ -48,27 +48,32 @@ test("a source opens through the route of its place", () => {
       `${base}/before-upgrade/files/content?path=outputs%2Fold.md`,
     ],
     [
-      source("before-upgrade/outputs/old.md", true),
-      `${base}/before-upgrade/files/content?path=outputs%2Fold.md`,
-    ],
-    [
-      source("handbook.md", false, "d".repeat(32)),
-      `/api/spaces/${"d".repeat(32)}/content?path=handbook.md`,
+      source("shared/handbook.md", false, "d".repeat(32)),
+      `/api/spaces/${"d".repeat(32)}/content?path=shared%2Fhandbook.md`,
     ],
     [source("conversations/thread/a.md"), null],
   ] as const)
     expect(sourceURL(synth, given)).toBe(url);
 });
-test("a chosen place becomes the first folder of the path", () => {
-  expect(sourceAt("home:library", "guide.md")).toEqual({
-    kind: "space_file",
-    space_id: "home",
-    path: "library/guide.md",
+test("only the mark of a source, never its path, says that it is from before the upgrade", () => {
+  expect(sourceURL(synth, source("library/old.md", true))).toBe(
+    `/api/agent-instances/${SYNTH_ID}/before-upgrade/files/content?path=library%2Fold.md`,
+  );
+  expect(sourceURL(synth, source("before-upgrade/new.md"))).toBeNull();
+});
+test("the Space of Shared is known only where a person sees one company Space", () => {
+  const space = (id: string, kind: "company" | "personal" = "company") => ({
+    id,
+    custody: { kind, principal: null },
+    status: "active" as const,
   });
-  expect(sourceAt("shared", "guide.md")).toMatchObject({
-    space_id: "shared",
-    path: "guide.md",
-  });
+  const mine = space("mine", "personal");
+  expect(sharedSpaceOf([mine, space("shared")], "home")).toBe("shared");
+  expect(sharedSpaceOf([space("home"), space("shared")], "home")).toBe(
+    "shared",
+  );
+  expect(sharedSpaceOf([space("shared"), space("other")], "home")).toBeNull();
+  expect(sharedSpaceOf([mine], "home")).toBeNull();
 });
 test("the owner opens a source from before the upgrade, and an unavailable one is shown as such", () => {
   show();

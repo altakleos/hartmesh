@@ -205,7 +205,7 @@ it("a reply refers to files in the library, the assignments or Shared, never to 
     })),
   });
   show();
-  await screen.findByRole("option", { name: "Company" });
+  await screen.findByRole("option", { name: "Shared" });
   const place = screen.getByLabelText(copy.space);
   await waitFor(() =>
     expect(
@@ -216,10 +216,10 @@ it("a reply refers to files in the library, the assignments or Shared, never to 
       "—",
       enUS.synths.library.switch,
       enUS.agentWork.title,
-      "Company",
+      "Shared",
     ]),
   );
-  fireEvent.change(place, { target: { value: `${HOME}:library` } });
+  fireEvent.change(place, { target: { value: "library" } });
   fireEvent.change(screen.getByLabelText(copy.path), {
     target: { value: "guide.md" },
   });

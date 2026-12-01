@@ -148,6 +148,32 @@ test("pause asks for consent and sends one lifecycle action without idle negotia
   expect(sent()[0]!.action).toBe("suspend");
   expect(sent()[0]).not.toHaveProperty("only_if_idle");
 });
+test.each([
+  ["moving", false],
+  ["busy", true],
+] as const)(
+  "while the files are %s, Pause, Resume and Delete are held back: %s",
+  (home, held) => {
+    for (const [status, names] of [
+      ["active", ["Pause", "Delete"]],
+      ["suspended", ["Resume", "Delete"]],
+    ] as const) {
+      const view = show({ status, home: { state: home, workspace: "absent" } });
+      for (const name of names)
+        expect(
+          screen.getByRole<HTMLButtonElement>("button", { name }).disabled,
+        ).toBe(held);
+      view.unmount();
+    }
+  },
+);
+test("the brief cannot be changed while the files are being moved", async () => {
+  show({ home: { state: "moving", workspace: "absent" } });
+  expect(
+    (await screen.findByLabelText<HTMLTextAreaElement>(copy.create.brief))
+      .disabled,
+  ).toBe(true);
+});
 test("resume is offered for a paused synth, whose brief cannot be changed", async () => {
   show({ status: "suspended" });
   expect(screen.queryByRole("textbox", { name: copy.create.brief })).toBeNull();

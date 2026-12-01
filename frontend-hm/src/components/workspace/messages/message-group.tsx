@@ -28,7 +28,6 @@ import {
 import { CodeBlock } from "@/components/ai-elements/code-block";
 import { Button } from "@/components/ui/button";
 import { useConversationFiles } from "@/components/workspace/chats/conversation-files";
-import { LIBRARY_ROOT } from "@/core/agent-instances/attached-paths";
 import {
   buildWriteFileArtifactURL,
   resolveArtifactURL,
@@ -597,6 +596,7 @@ function ToolCall({
   deferBrowserPreview = false,
   tokenDebugStep,
   browserView,
+  libraryPath,
   threadId,
 }: {
   id?: string;
@@ -610,6 +610,7 @@ function ToolCall({
   deferBrowserPreview?: boolean;
   tokenDebugStep?: TokenDebugStep;
   browserView?: BrowserViewMeta;
+  libraryPath?: string;
   threadId?: string;
 }) {
   const { t } = useI18n();
@@ -964,20 +965,14 @@ function ToolCall({
         icon={ListTodoIcon}
       ></ChainOfThoughtStep>
     );
-  } else if (
-    name === "save_to_library" &&
-    conversation.agent &&
-    typeof args.path === "string" &&
-    typeof result === "string" &&
-    result.includes(LIBRARY_ROOT)
-  ) {
+  } else if (conversation.agent && libraryPath) {
     return (
       <ChainOfThoughtStep
         key={id}
         label={resolveLabel(
           t.synths.files.savedBySynth(
             conversation.agent.name,
-            args.path.split("/").at(-1) ?? args.path,
+            libraryPath.split("/").at(-1) ?? libraryPath,
           ),
         )}
         icon={BookOpenTextIcon}
@@ -1026,6 +1021,8 @@ interface CoTToolCallStep extends GenericCoTStep<"toolCall"> {
   args: Record<string, unknown>;
   result?: string;
   browserView?: BrowserViewMeta;
+  /** Where the synth's own save to the library put the file. */
+  libraryPath?: string;
 }
 
 interface CoTAssistantTextStep extends GenericCoTStep<"assistantText"> {
@@ -1044,6 +1041,7 @@ function indexToolCallData(messages: Message[]) {
   const toolCallResults = new Map<string, string>();
   const browserViews = new Map<string, BrowserViewMeta>();
   const networkDenied = new Map<string, { host: string; port: number }>();
+  const libraryPaths = new Map<string, string>();
 
   for (const message of messages) {
     if (message.type !== "tool") {
@@ -1070,6 +1068,12 @@ function indexToolCallData(messages: Message[]) {
     if (!message.tool_call_id) continue;
 
     const toolCallId = message.tool_call_id;
+    const libraryPath: unknown =
+      artifact && typeof artifact === "object"
+        ? Reflect.get(artifact, "library_path")
+        : null;
+    if (typeof libraryPath === "string" && libraryPath)
+      libraryPaths.set(toolCallId, libraryPath);
     if (!toolCallResults.has(toolCallId)) {
       const result = extractTextFromMessage(message);
       if (result) {
@@ -1089,7 +1093,7 @@ function indexToolCallData(messages: Message[]) {
     }
   }
 
-  return { browserViews, toolCallResults, networkDenied };
+  return { browserViews, libraryPaths, toolCallResults, networkDenied };
 }
 
 function convertToSteps(
@@ -1097,7 +1101,7 @@ function convertToSteps(
   toolData = indexToolCallData(messages),
 ): CoTStep[] {
   const steps: CoTStep[] = [];
-  const { browserViews, toolCallResults } = toolData;
+  const { browserViews, libraryPaths, toolCallResults } = toolData;
   for (const [messageIndex, message] of messages.entries()) {
     if (message.type === "ai") {
       // Reasoning precedes the answer text it produced, so it is pushed first:
@@ -1146,6 +1150,7 @@ function convertToSteps(
             }
           }
           step.browserView = browserViews.get(toolCallId);
+          step.libraryPath = libraryPaths.get(toolCallId);
         }
         steps.push(step);
       }

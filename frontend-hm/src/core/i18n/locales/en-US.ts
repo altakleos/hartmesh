@@ -57,7 +57,6 @@ export function createEnUS(product: string): Translations {
       retry: "Retry exact submission",
       unconfirmed:
         "It is not confirmed that this was saved. Retry the exact submission; nothing is saved twice.",
-      receipt: "Saved response receipt",
       saved: "Saved",
       closed: "Closed",
       back: "Previous",
@@ -75,7 +74,6 @@ export function createEnUS(product: string): Translations {
       outcome: "Submitted outcome statement",
       state: "Request state",
       activity: "Last activity",
-      readState: "Read through revision",
       sources: "Source references",
       noPermission: "You do not have permission to see requests.",
       unavailableStill: (name) =>
@@ -223,8 +221,6 @@ export function createEnUS(product: string): Translations {
       acceptedBy: "Accepted by human reviewer",
       reportedComplete: (name) => `${name} reported complete`,
       creator: "Delegated by",
-      human: "Human",
-      nonhuman: "Synth",
       stop: "Stop",
       stopConfirm: (name) =>
         `Stop ${name} working on this? What ${name} has done so far stays in ${name}'s files, and the assignment stays open so you can press Resume later.`,
@@ -440,33 +436,18 @@ export function createEnUS(product: string): Translations {
             "A file change in a conversation you are not in did not finish. You can accept the files as they are.",
           pending: (name) =>
             `A change to ${name}'s files is still pending. New work that needs these files may have to wait.`,
-          lifecycle: (name, support) =>
-            `A backup or a restore of ${name}'s files did not finish. Ask ${support}.`,
           save: (path) => `Unfinished: saving ${path}`,
           folder: (path) => `Unfinished: making the folder ${path}`,
-          rename: (path, destination) =>
-            `Unfinished: renaming ${path} to ${destination}`,
           remove: (path) => `Unfinished: deleting ${path}`,
           copy: (path) => `Unfinished: copying a file to ${path}`,
           accept: "Accept the files as they are",
           confirm: (name) =>
             `${product} cannot confirm whether this change happened. Accepting stops what ${name} is doing now and keeps the files as they are. A running program stops and may leave a file unfinished. A reply already in progress may still arrive. For an assignment, check its status before continuing.`,
           acknowledge: "I understand that the file change may be unfinished.",
-          accepted: (folder, file) =>
-            `The current files were accepted. Look in ${folder} for ${file}.`,
-          active: "This change is still pending.",
           settled:
             "The service settled this file change. Check the files before continuing.",
-          absent: "No result is recorded for this change.",
           unknown: "The result of this change could not be confirmed.",
-          ready: (name) => `${name} can work again.`,
-          unconfirmed: (name) =>
-            `We could not confirm whether ${name} is ready for new work.`,
         },
-        root: (name) => `${name}'s files`,
-        name: "Name",
-        size: "Size",
-        modified: "Changed",
         drop: (name) => `Drop files here to give them to ${name}`,
         choose: "Choose files",
         newFolder: "New folder",
@@ -510,7 +491,6 @@ export function createEnUS(product: string): Translations {
       memoryInvalid:
         "That is not a memory export. Paste the text of a file made with Export memory.",
       create: {
-        namePlaceholder: "For example: Reporting analyst",
         nameInvalid: "Use a name of 1 to 128 characters.",
         roleHeading: (name) => `What will ${name} do?`,
         roleHeadingUnnamed: "What will this synth do?",
@@ -525,12 +505,7 @@ export function createEnUS(product: string): Translations {
         briefPlaceholder:
           "Describe the role in a few sentences: what to do, what to keep, and when to ask a person.",
         briefTooLong: "The brief is too long. Keep it to 65,536 characters.",
-        next: "Next",
-        back: "Back",
         slow: "This is taking longer than usual. Keep this window open.",
-        unconfirmed: (name) =>
-          `It is not confirmed that ${name} was added. Press Try again; a second one is not added.`,
-        failed: (name) => `${name} could not be added. Try again.`,
         briefFailed: "The brief could not be saved. Try again.",
       },
       filesBusy: (name) =>
@@ -612,9 +587,6 @@ export function createEnUS(product: string): Translations {
           `${name}'s files could not be checked, so they cannot be removed now; ${provider} can remove them later. ${name} will be deleted and will no longer count toward the number allowed.`,
         typeName: (name) => `Type ${name} to confirm`,
         deleting: (name) => `Deleting ${name}…`,
-        deleted: (name) => `${name} was deleted.`,
-        deletedClearing: (name) =>
-          `${name} was deleted. The files are still being cleared; the place will be free for a new synth in a few minutes.`,
         abandonConfirm: (name) =>
           `Give up this change? ${name} stays as before the change.`,
         abandonRefused:
@@ -657,9 +629,7 @@ export function createEnUS(product: string): Translations {
       start: "New conversation",
       home: "Open files",
       rename: "Rename",
-      suspend: "Pause",
       delete: "Delete",
-      restore: "Resume",
       pending: (name) =>
         `This change is not finished: it is not yet confirmed that ${name}'s workspace is closed. ${name} cannot work until the change is finished.`,
       retry: "Try again",

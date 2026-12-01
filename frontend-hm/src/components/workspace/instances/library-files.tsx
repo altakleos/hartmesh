@@ -62,6 +62,7 @@ import { AgentTransferRow } from "./agent-file-transfer";
 import { AgentAvailabilityNotice } from "./agent-header";
 import { AgentTextEditor } from "./agent-text-editor";
 import { useSynthConversations } from "./conversations-tab";
+import { CopyToMyFilesButton } from "./copy-to-my-files";
 import {
   FileOperationNotice,
   PendingFileChange,
@@ -597,6 +598,13 @@ export function LibraryFiles({
                   >
                     {t.synths.library.copyToConversation}
                   </Button>
+                  <CopyToMyFilesButton
+                    source={{
+                      kind: "synth_library",
+                      instance_id: instance.id,
+                      path: file.path,
+                    }}
+                  />
                 </>
               )}
               {writable && (

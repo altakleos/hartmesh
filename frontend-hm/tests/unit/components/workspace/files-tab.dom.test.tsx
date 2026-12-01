@@ -39,7 +39,7 @@ rs.mock("@/core/agent-instances/home-transfer-access", () => ({
 rs.mock("@/core/features", () => ({
   useFeatures: () => state.protocol,
   useAgentInstances: () => state.feature,
-  useStorage: () => null,
+  useStorage: () => ({ state: "ready", own: "ready", reason: null }),
   useBranding: () => ({ providerName: "Provider", supportURL: null }),
 }));
 const names = rs.hoisted(
@@ -230,6 +230,7 @@ test("everyone with access reads the library, and only its owner changes it", as
   expect(await actionsOf("note.txt")).toEqual([
     "Download",
     copy.library.copyToConversation,
+    copy.files.copyToMyFiles,
   ]);
   view.unmount();
   show();
@@ -240,6 +241,7 @@ test("everyone with access reads the library, and only its owner changes it", as
   expect(await actionsOf("note.txt")).toEqual([
     "Download",
     copy.library.copyToConversation,
+    copy.files.copyToMyFiles,
     "Rename",
     words.move,
     "Delete",
@@ -537,19 +539,66 @@ test("a save whose answer was lost is sent again as the same request", async () 
   await waitFor(() => expect(calls(route)).toHaveLength(2));
   expect(calls(route)[0]!.body).toEqual(calls(route)[1]!.body);
 });
+const MINE = `POST ${BASE}/files/copy-to-my-files`;
+test("a library file and an assignment's file are copied to My files, also while paused", async () => {
+  routes[MINE] = () => Response.json({ name: "note.txt" });
+  const view = show({ ...shared, status: "suspended" });
+  const menu = await more("note.txt");
+  fireEvent.click(menu.getByRole("button", { name: copy.files.copyToMyFiles }));
+  await waitFor(() => expect(calls(MINE)).toHaveLength(1));
+  view.unmount();
+  routes[`GET ${BASE}/work/work/files`] = listing(file("result.md"));
+  renderSynth(
+    <AreaFiles
+      synth={synthDetail({ name: "Nova", status: "suspended" })}
+      area={{ kind: "assignment", instance: id, work: "work" }}
+      reader={{ name: "Nova", isOwner: true, owner: "You" }}
+      empty="Nothing"
+    />,
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: copy.files.copyToMyFiles }),
+  );
+  await waitFor(() => expect(calls(MINE)).toHaveLength(2));
+  expect(calls(MINE).map(({ body }) => body)).toEqual([
+    {
+      source: { kind: "synth_library", instance_id: id, path: "note.txt" },
+    },
+    {
+      source: {
+        kind: "synth_assignment",
+        instance_id: id,
+        work_id: "work",
+        path: "result.md",
+      },
+    },
+  ]);
+});
+test("files from before the upgrade are not copied to My files", async () => {
+  routes[`GET ${EARLIER}`] = listing(file("old.txt"));
+  show({ before_upgrade: true }, "before-upgrade");
+  await screen.findByRole("link", { name: "old.txt" });
+  expect(
+    screen.queryByRole("button", { name: copy.files.copyToMyFiles }),
+  ).toBeNull();
+});
 test("a conversation's file is deleted or copied to My files", async () => {
   routes[`GET ${CONVERSATION}`] = listing(file("draft.md"));
   routes[`POST ${CONVERSATION}/remove`] = () =>
     Response.json({ complete: true, path: "draft.md" });
-  routes["POST /api/threads/thread/files"] = () =>
-    Response.json({ name: "draft.md" });
+  routes[MINE] = () => Response.json({ name: "draft.md" });
   await openPlanning();
   fireEvent.click(
     await screen.findByRole("button", { name: copy.files.copyToMyFiles }),
   );
   await waitFor(() =>
-    expect(calls("POST /api/threads/thread/files")[0]?.body).toEqual({
-      path: "/mnt/spaces/home/conversations/thread/draft.md",
+    expect(calls(MINE)[0]?.body).toEqual({
+      source: {
+        kind: "synth_working_file",
+        instance_id: id,
+        thread_id: "thread",
+        path: "draft.md",
+      },
     }),
   );
   fireEvent.click(screen.getByRole("button", { name: "Delete" }));

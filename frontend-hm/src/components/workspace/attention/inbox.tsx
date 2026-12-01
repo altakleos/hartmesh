@@ -4,15 +4,11 @@ import Link from "next/link";
 import { useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { ActorName } from "@/components/workspace/actor-name";
 import { AIBadge } from "@/components/workspace/instances/ai-badge";
 import { useRefusalReader } from "@/components/workspace/instances/refusal-reader";
-import {
-  sourceAt,
-  SourcePlaceOptions,
-  sourceURL,
-} from "@/components/workspace/instances/work-sources";
+import { SourceField } from "@/components/workspace/instances/source-field";
+import { sourceURL } from "@/components/workspace/instances/work-sources";
 import { synthURL } from "@/core/agent-instances/addresses";
 import * as workAPI from "@/core/agent-instances/api";
 import {
@@ -170,8 +166,8 @@ export function RequestDetail({
     [choice, setChoice] = useState(""),
     [disposition, setDisposition] = useState<api.Disposition>("supplied");
   const [note, setNote] = useState(""),
-    [space, setSpace] = useState(""),
-    [path, setPath] = useState("");
+    [source, setSource] = useState<workAPI.WorkSource | null>(null),
+    [sourceForm, setSourceForm] = useState(0);
   const [draftBasis, setDraftBasis] = useState<{
     request: number;
     assignment: number;
@@ -215,6 +211,10 @@ export function RequestDetail({
   // Until the synth is known to be private, it reads as one others can see.
   const shared = synth.data?.sharing !== "private";
   const current = query.data;
+  function clearSource() {
+    setSource(null);
+    setSourceForm((value) => value + 1);
+  }
   function captureDraft() {
     if (current && !draftBasis)
       setDraftBasis({
@@ -246,8 +246,7 @@ export function RequestDetail({
       setText("");
       setChoice("");
       setNote("");
-      setPath("");
-      setSpace("");
+      clearSource();
       setDraftBasis(null);
       setDecisionBasis(null);
       setAck(null);
@@ -267,7 +266,7 @@ export function RequestDetail({
       setError(
         definite
           ? (synthRefusal(t, e.reason, reader, {
-              file: path.split("/").at(-1) ?? "",
+              file: source?.path.split("/").at(-1) ?? "",
             }) ?? t.agentInstances.operationError)
           : c.unconfirmed,
       );
@@ -410,7 +409,7 @@ export function RequestDetail({
                 disposition,
                 ...(text.trim() ? { text } : {}),
                 ...(choice ? { choice } : {}),
-                ...(space && path ? { sources: [sourceAt(space, path)] } : {}),
+                ...(source ? { sources: [source] } : {}),
               },
             });
           }}
@@ -468,38 +467,19 @@ export function RequestDetail({
             <details>
               <summary>{c.file}</summary>
               <p>{c.fileNotice(r.instance_name)}</p>
-              <label>
-                {c.space}
-                <select
-                  value={space}
-                  onChange={(e) => {
-                    captureDraft();
-                    setSpace(e.target.value);
-                  }}
-                >
-                  <SourcePlaceOptions
-                    homeId={synth.data?.home_id ?? null}
-                    spaces={spaces.isError ? [] : (spaces.data?.spaces ?? [])}
-                  />
-                </select>
-              </label>
-              <label>
-                {c.path}
-                <Input
-                  maxLength={1024}
-                  value={path}
-                  onChange={(e) => {
-                    captureDraft();
-                    setPath(e.target.value);
-                  }}
-                />
-              </label>
+              <SourceField
+                key={sourceForm}
+                homeId={synth.data?.home_id ?? null}
+                spaces={spaces.isError ? [] : (spaces.data?.spaces ?? [])}
+                labels={c}
+                onChange={(chosen) => {
+                  captureDraft();
+                  setSource(chosen);
+                }}
+              />
               <Link href="/workspace/spaces">{t.storageSpaces.title}</Link>
             </details>
-            <Button
-              type="submit"
-              disabled={!text.trim() && !choice && !(space && path)}
-            >
+            <Button type="submit" disabled={!text.trim() && !choice && !source}>
               {c.send}
             </Button>
           </fieldset>
@@ -511,8 +491,7 @@ export function RequestDetail({
           onClick={() => {
             setText("");
             setChoice("");
-            setSpace("");
-            setPath("");
+            clearSource();
             setNote("");
             setDraftBasis(null);
             setDecisionBasis(null);

@@ -86,12 +86,17 @@ test("on a private synth it is saved at once", async () => {
   expect(screen.queryByRole("dialog")).toBeNull();
   await waitFor(() => expect(files.saveToLibrary).toHaveBeenCalledOnce());
 });
-test("while the files are being moved a presented file says so and cannot be opened, saved or downloaded", () => {
-  show({ home: { state: "busy", workspace: "absent" } });
-  expect(screen.getByText(enUS.agentInstances.filesBusy("Nova"))).toBeDefined();
-  expect(screen.queryByRole("button", save)).toBeNull();
-  expect(screen.queryByRole("link")).toBeNull();
-});
+test.each(["busy", "moving"] as const)(
+  "while the files are %s a presented file says so and cannot be opened, saved or downloaded",
+  (state) => {
+    show({ home: { state, workspace: "absent" } });
+    expect(
+      screen.getByText(enUS.agentInstances.filesBusy("Nova")),
+    ).toBeDefined();
+    expect(screen.queryByRole("button", save)).toBeNull();
+    expect(screen.queryByRole("link")).toBeNull();
+  },
+);
 test("while paused nothing is saved", () => {
   show({ status: "suspended" });
   expect(screen.getByRole<HTMLButtonElement>("button", save).disabled).toBe(

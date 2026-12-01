@@ -36,10 +36,12 @@ rs.mock("@/core/agent-instances/api", () => ({
   activateWork: rs.fn(),
 }));
 rs.mock("@/core/spaces/api", { spy: true });
+rs.mock("@/core/file-areas/workspace-folder", { spy: true });
 import { WorkPanel } from "@/components/workspace/instances/work-panel";
 import * as api from "@/core/agent-instances/api";
 import { pausedRefusal } from "@/core/agent-instances/refusals";
 import type { SynthDetail } from "@/core/agent-instances/synths";
+import { readWorkspaceFolder } from "@/core/file-areas/workspace-folder";
 import { enUS } from "@/core/i18n/locales/en-US";
 import { listSpaces } from "@/core/spaces/api";
 
@@ -606,17 +608,47 @@ it("a new source is chosen from the library, the assignments or Shared, never fr
   });
   show(shared);
   fireEvent.click(screen.getByText(copy.sources));
-  await screen.findByRole("option", { name: "Company" });
-  const place = screen.getByLabelText(copy.space);
+  await screen.findByRole("option", { name: "Shared" });
+  const place = () => screen.getByLabelText(copy.space);
   expect(
-    within(place)
+    within(place())
       .getAllByRole("option")
       .map((option) => option.textContent),
-  ).toEqual(["—", enUS.synths.library.switch, copy.title, "Company"]);
-  fireEvent.change(place, { target: { value: `${instance.home_id}:library` } });
+  ).toEqual(["—", enUS.synths.library.switch, copy.title, "Shared"]);
+  fireEvent.change(place(), { target: { value: "library" } });
   fireEvent.change(screen.getByLabelText(copy.path), {
     target: { value: "guide.md" },
   });
+  await press(copy.addSource);
+  rs.mocked(readWorkspaceFolder)
+    .mockResolvedValueOnce({
+      files: [],
+      directories: [
+        {
+          name: "Policies",
+          path: "Policies",
+          kind: "directory",
+          modified: 0,
+          size: 0,
+        },
+      ],
+      count: 1,
+      truncated: false,
+    })
+    .mockResolvedValueOnce({
+      files: [{ name: "travel.md", path: "Policies/travel.md" }],
+      count: 1,
+      truncated: false,
+    });
+  fireEvent.change(place(), { target: { value: "shared" } });
+  await press("Policies/");
+  await press("travel.md");
+  expect(
+    rs.mocked(readWorkspaceFolder).mock.calls.map((call) => call.slice(0, 2)),
+  ).toEqual([
+    ["shared", ""],
+    ["shared", "Policies"],
+  ]);
   await press(copy.addSource);
   fireEvent.change(screen.getByLabelText("Objective"), {
     target: { value: "Review" },
@@ -631,6 +663,11 @@ it("a new source is chosen from the library, the assignments or Shared, never fr
       kind: "space_file",
       space_id: instance.home_id,
       path: "library/guide.md",
+    },
+    {
+      kind: "space_file",
+      space_id: "shared",
+      path: "shared/Policies/travel.md",
     },
   ]);
 });

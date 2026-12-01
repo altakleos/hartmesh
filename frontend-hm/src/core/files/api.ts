@@ -114,6 +114,37 @@ export async function keepInMyFiles(
   return response.json() as Promise<MyFileInfo>;
 }
 
+/** A file of a synth that its reader can open. */
+export type SynthFileSource = { instance_id: string; path: string } & (
+  | { kind: "synth_library" }
+  | { kind: "synth_assignment"; work_id: string }
+  | { kind: "synth_working_file"; thread_id: string }
+);
+
+export async function copySynthFileToMyFiles(
+  source: SynthFileSource,
+  signal?: AbortSignal,
+): Promise<MyFileInfo> {
+  const response = await fetch(
+    `${getBackendBaseURL()}/api/agent-instances/${encodeURIComponent(source.instance_id)}/files/copy-to-my-files`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ source }),
+      signal,
+    },
+  );
+  if (!response.ok) {
+    const failure = await readFileAreaFailure(response, "Failed to copy file");
+    throw new MyFilesRequestError(
+      response.status,
+      failure.message,
+      failure.refusal,
+    );
+  }
+  return response.json() as Promise<MyFileInfo>;
+}
+
 /**
  * Whether a conversation's file can be kept: what the person gave it and what
  * it made for them. The workspace is scratch, and the person's own files are

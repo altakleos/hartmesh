@@ -12,6 +12,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { useConversationFiles } from "@/components/workspace/chats/conversation-files";
+import { filesBlocked } from "@/core/agent-instances/presentation";
 import {
   ArtifactRequestError,
   downloadArtifactArchive,
@@ -56,7 +57,7 @@ export function ArtifactFileList({
   const archiveAllowed =
     archiveDownloadsEnabled && !conversation.agent && !conversation.locked;
   // Nothing of a synth opens while its files are being changed or moved.
-  const moving = conversation.detail?.home?.state === "busy";
+  const moving = !!conversation.detail && filesBlocked(conversation.detail);
   const { localSkillManagement: canInstallSkill } = useCustomerAdministration();
   const { select: selectArtifact, setOpen } = useArtifacts();
   const [downloadingArchive, setDownloadingArchive] = useState(false);

@@ -100,9 +100,7 @@ export interface Translations {
     | "question"
     | "read"
     | "readNotice"
-    | "readState"
     | "reason"
-    | "receipt"
     | "refresh"
     | "requestLink"
     | "reset"
@@ -267,14 +265,12 @@ export interface Translations {
     | "error"
     | "high"
     | "history"
-    | "human"
     | "input"
     | "lastActivity"
     | "low"
     | "needsInput"
     | "next"
     | "nextAction"
-    | "nonhuman"
     | "normal"
     | "note"
     | "objective"
@@ -335,9 +331,7 @@ export interface Translations {
     | "start"
     | "home"
     | "rename"
-    | "suspend"
     | "delete"
-    | "restore"
     | "retry"
     | "abandon"
     | "abandoned"
@@ -406,7 +400,6 @@ export interface Translations {
     interrupted: (name: string) => string;
     interruptedByService: string;
     create: {
-      namePlaceholder: string;
       nameInvalid: string;
       roleHeading: (name: string) => string;
       roleHeadingUnnamed: string;
@@ -419,11 +412,7 @@ export interface Translations {
       useRoleBrief: string;
       briefPlaceholder: string;
       briefTooLong: string;
-      next: string;
-      back: string;
       slow: string;
-      unconfirmed: (name: string) => string;
-      failed: (name: string) => string;
       briefFailed: string;
     };
     files: {
@@ -432,27 +421,16 @@ export interface Translations {
         readerOwnerless: (name: string) => string;
         otherConversation: string;
         pending: (name: string) => string;
-        lifecycle: (name: string, support: string) => string;
         save: (path: string) => string;
         folder: (path: string) => string;
-        rename: (path: string, destination: string) => string;
         remove: (path: string) => string;
         copy: (path: string) => string;
         accept: string;
         confirm: (name: string) => string;
         acknowledge: string;
-        accepted: (folder: string, file: string) => string;
-        active: string;
         settled: string;
-        absent: string;
         unknown: string;
-        ready: (name: string) => string;
-        unconfirmed: (name: string) => string;
       };
-      root: (name: string) => string;
-      name: string;
-      size: string;
-      modified: string;
       drop: (name: string) => string;
       choose: string;
       newFolder: string;
@@ -563,8 +541,6 @@ export interface Translations {
       deleteUnverified: (name: string, provider: string) => string;
       typeName: (name: string) => string;
       deleting: (name: string) => string;
-      deleted: (name: string) => string;
-      deletedClearing: (name: string) => string;
       abandonConfirm: (name: string) => string;
       abandonRefused: string;
       automatic: (name: string) => string;

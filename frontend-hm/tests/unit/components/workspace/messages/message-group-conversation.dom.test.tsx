@@ -166,7 +166,7 @@ test.each([
   },
 );
 test("the synth's own save names the file, and a refused save does not claim it", () => {
-  const saving = (content: string): Message[] => [
+  const saving = (content: string, library_path?: string): Message[] => [
     {
       type: "ai",
       id: "save",
@@ -187,23 +187,25 @@ test("the synth's own save names the file, and a refused save does not claim it"
       tool_call_id: "save-call",
       name: "save_to_library",
       content,
+      ...(library_path && { artifact: { library_path } }),
     },
   ];
   const view = show(
     { locked: false, sentence: null, agent: binding },
-    saving("Saved to the library as /mnt/spaces/home/library/notes.md."),
+    saving("Any text", "reports/notes (2).md"),
     false,
   );
   expect(
-    screen.getByText("Researcher saved notes.md to the library."),
+    screen.getByText("Researcher saved notes (2).md to the library."),
   ).toBeDefined();
   view.unmount();
+  // The text of the result is never read, whatever it says.
   show(
     { locked: false, sentence: null, agent: binding },
-    saving("Refused: the files are full."),
+    saving("Saved to the library as /mnt/spaces/home/library/notes.md."),
     false,
   );
-  expect(screen.queryByText(/saved notes\.md/)).toBeNull();
+  expect(screen.queryByText(/Researcher saved/)).toBeNull();
 });
 test("a step of a synth asks which connection it used, and one of an ordinary chat does not", () => {
   const call = [

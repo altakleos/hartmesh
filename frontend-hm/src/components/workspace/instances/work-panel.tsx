@@ -25,13 +25,10 @@ import { useSpaceActionSignal } from "@/core/spaces/lifetime";
 
 import { AreaFiles } from "./area-files";
 import { useRefusalReader } from "./refusal-reader";
+import { SourceField } from "./source-field";
 import { WorkActivation, WorkActivationRefusal } from "./work-activation";
 import { WorkAttemptBox, WorkContainedNotice } from "./work-attempt-box";
-import {
-  SourcePlaceOptions,
-  sourceAt,
-  WorkSources as Sources,
-} from "./work-sources";
+import { WorkSources as Sources } from "./work-sources";
 
 interface Props {
   instance: SynthDetail;
@@ -650,8 +647,7 @@ export function AssignmentForm({
   );
   const [replaceUnavailable, setReplaceUnavailable] = useState(false);
   const [sourcesChanged, setSourcesChanged] = useState(false);
-  const [space, setSpace] = useState("");
-  const [path, setPath] = useState("");
+  const [chosen, setChosen] = useState<api.WorkSource | null>(null);
   const spaces = useQuery({
     queryKey: [
       "work-source-spaces",
@@ -794,39 +790,26 @@ export function AssignmentForm({
             ))}
           </ul>
           {spaces.error && <p role="status">{copy.unavailableSource}</p>}
-          <label>
-            {copy.space}
-            <select
-              value={space}
-              onChange={(event) => setSpace(event.target.value)}
-            >
-              <SourcePlaceOptions
-                homeId={homeId}
-                spaces={spaces.data?.spaces ?? []}
-              />
-            </select>
-          </label>
-          <label>
-            {copy.path}
-            <Input
-              value={path}
-              maxLength={1024}
-              onChange={(event) => setPath(event.target.value)}
-            />
-          </label>
+          <SourceField
+            key={sources.length}
+            homeId={homeId}
+            spaces={spaces.data?.spaces ?? []}
+            labels={copy}
+            onChange={setChosen}
+          />
           <Button
             type="button"
             variant="outline"
             disabled={
-              !space ||
-              !path ||
+              !chosen ||
               sources.length >= 16 ||
               (hasUnavailable && !replaceUnavailable)
             }
             onClick={() => {
-              setSources([...sources, sourceAt(space, path)]);
+              if (!chosen) return;
+              setSources([...sources, chosen]);
               setSourcesChanged(true);
-              setPath("");
+              setChosen(null);
             }}
           >
             {copy.addSource}

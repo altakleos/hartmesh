@@ -43,9 +43,9 @@ describe("agent instance feature discovery", () => {
   it("reads the administrator and connection switches only when the answer says so", () => {
     expect(
       api.selectAgentInstances(
-        features({ ...full, administrator: true, synth_connections: true }),
+        features({ ...full, administrator: true, connections: true }),
       ),
-    ).toMatchObject({ administrator: true, synthConnections: true });
+    ).toMatchObject({ administrator: true, connections: true });
     expect(
       api.selectAgentInstances(features({ ...full, administrator: "true" }))
         .administrator,

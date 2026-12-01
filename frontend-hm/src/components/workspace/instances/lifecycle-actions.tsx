@@ -19,7 +19,11 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import * as api from "@/core/agent-instances/api";
-import { agentBlock, hasCeiling } from "@/core/agent-instances/presentation";
+import {
+  agentBlock,
+  hasCeiling,
+  lifecycleAllowed,
+} from "@/core/agent-instances/presentation";
 import { synthRefusal } from "@/core/agent-instances/refusals";
 import {
   getSynth,
@@ -161,10 +165,10 @@ function Coordinator({
         ? observed.current.detail
         : current.current,
     ) => {
-      if (!admission.current.canManage || !isOwner(detail)) return false;
-      const block = agentBlock(detail, admission.current.feature);
       return (
-        !block || (block.reason === "space-unverified" && action === "delete")
+        admission.current.canManage &&
+        isOwner(detail) &&
+        lifecycleAllowed(detail, admission.current.feature, action)
       );
     },
     [],

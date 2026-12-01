@@ -3,6 +3,7 @@ import type {
   ExecutionReason,
 } from "@/core/features/api";
 
+import type { LifecycleChange } from "./api";
 import type { SynthDetail } from "./synths";
 
 export function hasCeiling(
@@ -35,6 +36,27 @@ export function agentBlock(
     return { reason: feature.reason, busy: false };
   if (instance.execution.execution === "unavailable")
     return { reason: instance.execution.reason, busy: false };
-  if (instance.home?.state === "busy") return { reason: null, busy: true };
+  if (filesBlocked(instance)) return { reason: null, busy: true };
   return null;
+}
+
+/** Nothing opens, is sent or starts while the files are being changed or moved. */
+export function filesBlocked(instance: Pick<SynthDetail, "home">): boolean {
+  return ["busy", "moving"].includes(instance.home?.state ?? "");
+}
+
+/** An incomplete move does not stop Pause, Resume and Delete; nor do unchecked files stop Delete. */
+export function lifecycleAllowed(
+  instance: Parameters<typeof agentBlock>[0],
+  feature: Parameters<typeof agentBlock>[1],
+  action?: LifecycleChange["action"],
+): boolean {
+  const block = agentBlock(instance, feature);
+  if (!block) return true;
+  if (block.reason === "space-unverified") return action === "delete";
+  return (
+    block.busy &&
+    instance.home?.state === "moving" &&
+    (action === "suspend" || action === "restore" || action === "delete")
+  );
 }

@@ -21,7 +21,7 @@ export function createZhCN(product: string): Translations {
       empty: "此视图暂无请求。",
       unavailable: "当前部署或权限不支持关注事项。",
       notice: (name) =>
-        `回复会被保存，但不会启动任何工作。要让 ${name ?? "该 Synth"} 继续，请打开任务并点击“继续”。`,
+        `回复会被保存，但不会启动任何工作。要让 ${name ?? "该 Synth"} 继续，请打开任务并点击“恢复执行”。`,
       question: "问题",
       reason: "原因",
       expected: "预期回复",
@@ -52,7 +52,6 @@ export function createZhCN(product: string): Translations {
       stale: "请求已更改。回复前请检查当前问题。",
       retry: "重试原提交",
       unconfirmed: "尚未确认是否已保存。请重试相同的提交；不会重复保存。",
-      receipt: "已保存回复回执",
       saved: "已保存",
       closed: "已关闭",
       back: "上一页",
@@ -70,7 +69,6 @@ export function createZhCN(product: string): Translations {
       outcome: "已提交的结果陈述",
       state: "请求状态",
       activity: "最近活动",
-      readState: "已读至版本",
       sources: "来源引用",
       noPermission: "你没有查看请求的权限。",
       unavailableStill: (name) =>
@@ -209,8 +207,6 @@ export function createZhCN(product: string): Translations {
       acceptedBy: "人工审核接受人",
       reportedComplete: (name) => `${name}已报告完成`,
       creator: "委派人",
-      human: "人员",
-      nonhuman: "Synth",
       stop: "停止",
       stopConfirm: (name) =>
         `停止${name}处理此任务吗？${name}已经完成的内容会保留在${name}的文件中，任务保持开放，你之后可以点击恢复。`,
@@ -413,31 +409,17 @@ export function createZhCN(product: string): Translations {
             "你未参与的某个对话中有一项文件更改未完成。你可以按现状接受这些文件。",
           pending: (name) =>
             `${name} 的文件仍有一项变更待确认。需要用到这些文件的新工作可能要稍候。`,
-          lifecycle: (name, support) =>
-            `${name} 的文件有一次备份或还原未完成。请联系${support}。`,
           save: (path) => `尚未完成：保存 ${path}`,
           folder: (path) => `尚未完成：创建文件夹 ${path}`,
-          rename: (path, destination) =>
-            `尚未完成：将 ${path} 重命名为 ${destination}`,
           remove: (path) => `尚未完成：删除 ${path}`,
           copy: (path) => `尚未完成：将文件复制到 ${path}`,
           accept: "接受文件现状",
           confirm: (name) =>
             `${product} 无法确认这项变更是否已完成。接受后会停止 ${name} 当前的工作，文件将保持现状。正在运行的程序会停止，文件可能不完整。已经开始的回复仍可能送达。如果涉及任务，请先检查任务状态，再继续。`,
           acknowledge: "我了解这项文件变更可能尚未完成。",
-          accepted: (folder, file) =>
-            `已接受文件现状。请在${folder}中查看 ${file}。`,
-          active: "这项变更仍待确认。",
           settled: "服务已处理这项文件变更。请先检查文件，再继续。",
-          absent: "没有这项变更的结果记录。",
           unknown: "无法确认这项变更的结果。",
-          ready: (name) => `${name} 可以重新开始工作。`,
-          unconfirmed: (name) => `尚未确认${name}是否可以重新开始工作。`,
         },
-        root: (name) => `${name} 的文件`,
-        name: "名称",
-        size: "大小",
-        modified: "更改时间",
         drop: (name) => `将文件拖到此处以提供给 ${name}`,
         choose: "选择文件",
         newFolder: "新建文件夹",
@@ -477,7 +459,6 @@ export function createZhCN(product: string): Translations {
         "内容过大，无法导入记忆。请粘贴使用“导出记忆”生成的文件内容。",
       memoryInvalid: "这不是记忆导出文件。请粘贴使用“导出记忆”生成的文件内容。",
       create: {
-        namePlaceholder: "例如：报告分析师",
         nameInvalid: "名称须为 1 至 128 个字符。",
         roleHeading: (name) => `${name} 将做什么？`,
         roleHeadingUnnamed: "此 Synth 将做什么？",
@@ -491,12 +472,7 @@ export function createZhCN(product: string): Translations {
         briefPlaceholder:
           "用几句话描述职责：做什么、保留什么，以及何时向人提问。",
         briefTooLong: "职责说明过长。最多可包含 65,536 个字符。",
-        next: "下一步",
-        back: "返回",
         slow: "用时比平常更长。请保持此窗口打开。",
-        unconfirmed: (name) =>
-          `尚未确认是否已添加 ${name}。请点击重试，不会重复添加。`,
-        failed: (name) => `无法添加 ${name}。请重试。`,
         briefFailed: "无法保存职责说明。请重试。",
       },
       filesBusy: (name) =>
@@ -576,9 +552,6 @@ export function createZhCN(product: string): Translations {
           `${name} 的文件未能通过检查，因此现在无法删除；${provider} 可稍后删除这些文件。${name} 将被删除，不再计入允许的数量。`,
         typeName: (name) => `输入 ${name} 以确认`,
         deleting: (name) => `正在删除 ${name}…`,
-        deleted: (name) => `${name} 已删除。`,
-        deletedClearing: (name) =>
-          `${name} 已删除。文件仍在清理；几分钟后即可空出位置用于新的 Synth。`,
         abandonConfirm: (name) => `放弃这项更改？${name} 会保持更改前的状态。`,
         abandonRefused: "暂时无法放弃这项更改。请重试。",
         automatic: (name) =>
@@ -618,9 +591,7 @@ export function createZhCN(product: string): Translations {
       start: "新建对话",
       home: "打开文件",
       rename: "重命名",
-      suspend: "暂停",
       delete: "删除",
-      restore: "恢复",
       pending: (name) =>
         `这项更改尚未完成：尚未确认 ${name} 的工作环境已关闭。更改完成前，${name} 无法工作。`,
       retry: "重试",

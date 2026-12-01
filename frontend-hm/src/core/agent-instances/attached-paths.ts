@@ -1,5 +1,3 @@
-/** A save that the host refused names no place in the library. */
-export const LIBRARY_ROOT = "/mnt/spaces/home/library/";
 const ORDINARY_UPLOADS = "/mnt/user-data/uploads/";
 const SYNTH_UPLOADS =
   /^\/mnt\/spaces\/home\/conversations\/[^/]+\/uploads\/[^/]+$/;
