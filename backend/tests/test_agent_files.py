@@ -14,6 +14,7 @@ from test_agent_instances import instances as instances
 
 from deerflow.persistence.spaces.files import SpaceBackingRow, SpaceFileOperationRow
 from deerflow.persistence.spaces.lifecycle import SpaceAttachmentRow, SpaceMountRow
+from deerflow.persistence.user.model import UserRow
 from deerflow.spaces.backings import BackingUnavailable
 from deerflow.spaces.contract import SpaceConflict
 from deerflow.spaces.filesystem import FileConflict, SpaceFull
@@ -21,6 +22,8 @@ from deerflow.spaces.filesystem import FileConflict, SpaceFull
 
 async def setup(instances, monkeypatch):
     agents, files, sf, _ = instances
+    async with sf.kw["bind"].begin() as connection:
+        await connection.run_sync(UserRow.__table__.create, checkfirst=True)
     agent = await create(agents)
     # This adapter tests admission/math; only CI qualifies native capacity.
     monkeypatch.setattr(files, "quota", AsyncMock(return_value={"available_bytes": 8 << 20, "available_inodes": 100}))
