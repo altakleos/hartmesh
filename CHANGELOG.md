@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.2.0+hartmesh.87] - 2026-12-01
+
+### Chat usage
+
+Streamed chats through the DeepSeek adapter count cumulative provider usage
+once per model call. The live stream and completed run report the same input
+and output totals. Repeated cache-read and cache-write counters are counted once.
+
+### Schema changes
+
+No database schema changes since v2.2.0+hartmesh.86.
+
 ## [2.2.0+hartmesh.86] - 2026-11-28
 
 ### Sandbox network approvals
