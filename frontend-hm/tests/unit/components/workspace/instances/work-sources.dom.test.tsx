@@ -5,7 +5,6 @@ import {
   sourceURL,
   WorkSources,
 } from "@/components/workspace/instances/work-sources";
-import { sharedSpaceOf } from "@/core/agent-instances/work-source";
 import { enUS } from "@/core/i18n/locales/en-US";
 
 import { synthView, SYNTH_ID } from "../../../../fixtures/synth";
@@ -60,20 +59,6 @@ test("only the mark of a source, never its path, says that it is from before the
     `/api/agent-instances/${SYNTH_ID}/before-upgrade/files/content?path=library%2Fold.md`,
   );
   expect(sourceURL(synth, source("before-upgrade/new.md"))).toBeNull();
-});
-test("the Space of Shared is known only where a person sees one company Space", () => {
-  const space = (id: string, kind: "company" | "personal" = "company") => ({
-    id,
-    custody: { kind, principal: null },
-    status: "active" as const,
-  });
-  const mine = space("mine", "personal");
-  expect(sharedSpaceOf([mine, space("shared")], "home")).toBe("shared");
-  expect(sharedSpaceOf([space("home"), space("shared")], "home")).toBe(
-    "shared",
-  );
-  expect(sharedSpaceOf([space("shared"), space("other")], "home")).toBeNull();
-  expect(sharedSpaceOf([mine], "home")).toBeNull();
 });
 test("the owner opens a source from before the upgrade, and an unavailable one is shown as such", () => {
   show();

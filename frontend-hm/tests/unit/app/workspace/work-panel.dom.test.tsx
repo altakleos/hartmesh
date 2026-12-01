@@ -35,7 +35,6 @@ rs.mock("@/core/agent-instances/api", () => ({
   commandWork: rs.fn(),
   activateWork: rs.fn(),
 }));
-rs.mock("@/core/spaces/api", { spy: true });
 rs.mock("@/core/file-areas/workspace-folder", { spy: true });
 import { WorkPanel } from "@/components/workspace/instances/work-panel";
 import * as api from "@/core/agent-instances/api";
@@ -43,7 +42,6 @@ import { pausedRefusal } from "@/core/agent-instances/refusals";
 import type { SynthDetail } from "@/core/agent-instances/synths";
 import { readWorkspaceFolder } from "@/core/file-areas/workspace-folder";
 import { enUS } from "@/core/i18n/locales/en-US";
-import { listSpaces } from "@/core/spaces/api";
 
 import { workInstance, workRecord } from "../../../fixtures/agent-work";
 import { cleanSynth, renderSynth } from "../../helpers/render-synth";
@@ -98,7 +96,9 @@ function current(value: api.WorkRecord) {
   rs.mocked(api.getWork).mockResolvedValue(value);
 }
 beforeEach(() => {
-  rs.mocked(listSpaces).mockResolvedValue({ spaces: [] });
+  rs.mocked(readWorkspaceFolder)
+    .mockReset()
+    .mockResolvedValue({ files: [], count: 0, truncated: false });
   state.user = "alice";
   rs.mocked(api.listWork).mockReset().mockResolvedValue({ work: [] });
   rs.mocked(api.getWork)
@@ -591,21 +591,29 @@ it("requires consent to replace unavailable sources and strips projection fields
   ]);
 });
 it("a new source is chosen from the library, the assignments or Shared, never from a person's files", async () => {
-  rs.mocked(listSpaces).mockResolvedValue({
-    spaces: [
-      ["shared", "Company", "company"],
-      ["mine", "My files", "personal"],
-    ].map(([id, name, kind]) => ({
-      id: id!,
-      backing_handle: "test",
-      name: name!,
-      custody: { kind: kind as "company", principal: null },
-      mode: "native" as const,
-      generation: 1,
-      status: "active" as const,
-      permissions: 15,
-    })),
-  });
+  rs.mocked(readWorkspaceFolder).mockImplementation(async (_area, folder) =>
+    folder
+      ? {
+          files: [{ name: "travel.md", path: "Policies/travel.md" }],
+          count: 1,
+          truncated: false,
+        }
+      : {
+          files: [],
+          directories: [
+            {
+              name: "Policies",
+              path: "Policies",
+              kind: "directory" as const,
+              modified: 0,
+              size: 0,
+            },
+          ],
+          count: 1,
+          truncated: false,
+          spaceId: "shared",
+        },
+  );
   show(shared);
   fireEvent.click(screen.getByText(copy.sources));
   await screen.findByRole("option", { name: "Shared" });
@@ -620,35 +628,10 @@ it("a new source is chosen from the library, the assignments or Shared, never fr
     target: { value: "guide.md" },
   });
   await press(copy.addSource);
-  rs.mocked(readWorkspaceFolder)
-    .mockResolvedValueOnce({
-      files: [],
-      directories: [
-        {
-          name: "Policies",
-          path: "Policies",
-          kind: "directory",
-          modified: 0,
-          size: 0,
-        },
-      ],
-      count: 1,
-      truncated: false,
-    })
-    .mockResolvedValueOnce({
-      files: [{ name: "travel.md", path: "Policies/travel.md" }],
-      count: 1,
-      truncated: false,
-    });
+  await screen.findByRole("option", { name: "Shared" });
   fireEvent.change(place(), { target: { value: "shared" } });
   await press("Policies/");
   await press("travel.md");
-  expect(
-    rs.mocked(readWorkspaceFolder).mock.calls.map((call) => call.slice(0, 2)),
-  ).toEqual([
-    ["shared", ""],
-    ["shared", "Policies"],
-  ]);
   await press(copy.addSource);
   fireEvent.change(screen.getByLabelText("Objective"), {
     target: { value: "Review" },
@@ -670,6 +653,13 @@ it("a new source is chosen from the library, the assignments or Shared, never fr
       path: "shared/Policies/travel.md",
     },
   ]);
+});
+it("Shared is not offered where no Space holds it", async () => {
+  show(shared);
+  fireEvent.click(screen.getByText(copy.sources));
+  await waitFor(() => expect(readWorkspaceFolder).toHaveBeenCalled());
+  await screen.findByRole("option", { name: enUS.synths.library.switch });
+  expect(screen.queryByRole("option", { name: "Shared" })).toBeNull();
 });
 it("lets the owner discard a stale note and answer the current blocker", async () => {
   let value = record({

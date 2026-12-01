@@ -6,32 +6,45 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { WorkSource } from "@/core/agent-instances/api";
-import { sharedSpaceOf } from "@/core/agent-instances/work-source";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { readWorkspaceFolder } from "@/core/file-areas/workspace-folder";
 import { useI18n } from "@/core/i18n/hooks";
 import type { SharedFileInfo } from "@/core/shared/api";
-import type { StorageSpace } from "@/core/spaces/api";
 
 type Place = "" | "library" | "assignments" | "shared";
+
+function useSharedFolder(folder: string) {
+  const { user } = useAuth();
+  return useQuery({
+    queryKey: [
+      "work-source-shared",
+      user?.id,
+      user?.system_role,
+      user?.permissions,
+      folder,
+    ],
+    queryFn: ({ signal }) =>
+      readWorkspaceFolder<SharedFileInfo>("shared", folder, signal),
+    retry: false,
+    gcTime: 0,
+  });
+}
 
 /** Chooses a file of the synth's library, of its assignments, or of Shared. */
 export function SourceField({
   homeId,
-  spaces,
   labels,
   onChange,
 }: {
   homeId: string | null;
-  spaces: readonly StorageSpace[];
   labels: { space: string; path: string };
   onChange: (source: WorkSource | null) => void;
 }) {
   const { t } = useI18n();
   const [place, setPlace] = useState<Place>("");
   const [path, setPath] = useState("");
-  const shared = sharedSpaceOf(spaces, homeId);
-  const spaceId = place === "shared" ? shared : homeId;
+  const root = useSharedFolder("");
+  const shared = root.isError ? null : (root.data?.spaceId ?? null);
   function choose(next: Place, file: string) {
     setPlace(next);
     setPath(file);
@@ -60,7 +73,7 @@ export function SourceField({
           {shared && <option value="shared">{t.shared.title}</option>}
         </select>
       </label>
-      {place === "shared" && spaceId && (
+      {place === "shared" && shared && (
         <SharedFolder pick={(file) => choose("shared", file)} />
       )}
       {place !== "" && place !== "shared" && (
@@ -83,22 +96,9 @@ export function SourceField({
 }
 
 function SharedFolder({ pick }: { pick: (path: string) => void }) {
-  const { user } = useAuth();
   const { t } = useI18n();
   const [folder, setFolder] = useState("");
-  const list = useQuery({
-    queryKey: [
-      "work-source-shared",
-      user?.id,
-      user?.system_role,
-      user?.permissions,
-      folder,
-    ],
-    queryFn: ({ signal }) =>
-      readWorkspaceFolder<SharedFileInfo>("shared", folder, signal),
-    retry: false,
-    gcTime: 0,
-  });
+  const list = useSharedFolder(folder);
   if (list.isPending) return <p role="status">{t.common.loading}</p>;
   if (list.isError)
     return (

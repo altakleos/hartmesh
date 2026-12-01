@@ -20,7 +20,6 @@ import type { WorkPolicy } from "@/core/agents/types";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useFileActionLifetime } from "@/core/file-areas/file-action-lifetime";
 import { useI18n } from "@/core/i18n/hooks";
-import { listSpaces } from "@/core/spaces/api";
 import { useSpaceActionSignal } from "@/core/spaces/lifetime";
 
 import { AreaFiles } from "./area-files";
@@ -610,7 +609,6 @@ export function AssignmentForm({
 }) {
   const { t } = useI18n();
   const copy = t.agentWork;
-  const { user } = useAuth();
   const [objective, setObjective] = useState(record?.objective ?? suggested);
   const [criteria, setCriteria] = useState(
     record?.success_criteria ?? suggestedCriteria,
@@ -648,17 +646,6 @@ export function AssignmentForm({
   const [replaceUnavailable, setReplaceUnavailable] = useState(false);
   const [sourcesChanged, setSourcesChanged] = useState(false);
   const [chosen, setChosen] = useState<api.WorkSource | null>(null);
-  const spaces = useQuery({
-    queryKey: [
-      "work-source-spaces",
-      user?.id,
-      user?.system_role,
-      user?.permissions,
-    ],
-    queryFn: ({ signal }) => listSpaces(signal),
-    retry: false,
-    gcTime: 0,
-  });
   return (
     <form
       className="flex flex-col gap-3 rounded border p-3"
@@ -789,11 +776,9 @@ export function AssignmentForm({
               </li>
             ))}
           </ul>
-          {spaces.error && <p role="status">{copy.unavailableSource}</p>}
           <SourceField
             key={sources.length}
             homeId={homeId}
-            spaces={spaces.data?.spaces ?? []}
             labels={copy}
             onChange={setChosen}
           />

@@ -35,14 +35,14 @@ rs.mock("@/core/agent-instances/synths", () => ({
   getSynth: rs.fn(),
 }));
 rs.mock("@/core/people/api", { spy: true });
-rs.mock("@/core/spaces/api", { spy: true });
+rs.mock("@/core/file-areas/workspace-folder", { spy: true });
 import { RequestDetail } from "@/components/workspace/attention/inbox";
 import * as workAPI from "@/core/agent-instances/api";
 import * as synths from "@/core/agent-instances/synths";
 import * as api from "@/core/attention/api";
+import { readWorkspaceFolder } from "@/core/file-areas/workspace-folder";
 import { enUS } from "@/core/i18n/locales/en-US";
 import { getPeople } from "@/core/people/api";
-import { listSpaces } from "@/core/spaces/api";
 
 import { inputRequest } from "../../../fixtures/attention";
 import { synthDetail } from "../../../fixtures/synth";
@@ -81,7 +81,9 @@ const press = async (name: string) =>
 const disabled = (name: string) =>
   screen.getByRole<HTMLButtonElement>("button", { name }).disabled;
 beforeEach(() => {
-  rs.mocked(listSpaces).mockResolvedValue({ spaces: [] });
+  rs.mocked(readWorkspaceFolder)
+    .mockReset()
+    .mockResolvedValue({ files: [], count: 0, truncated: false });
   rs.mocked(synths.getSynth)
     .mockReset()
     .mockResolvedValue(synthDetail({ name: "Nova", home_id: HOME }));
@@ -187,22 +189,11 @@ it("says who can read a reply only when the synth is shared", async () => {
   );
 });
 it("a reply refers to files in the library, the assignments or Shared, never to a person's own", async () => {
-  rs.mocked(listSpaces).mockResolvedValue({
-    spaces: (
-      [
-        ["shared", "Company", "company"],
-        ["mine", "My files", "personal"],
-      ] as const
-    ).map(([space, name, kind]) => ({
-      id: space,
-      backing_handle: "test",
-      name,
-      custody: { kind, principal: null },
-      mode: "native" as const,
-      generation: 1,
-      status: "active" as const,
-      permissions: 15,
-    })),
+  rs.mocked(readWorkspaceFolder).mockResolvedValue({
+    files: [],
+    count: 0,
+    truncated: false,
+    spaceId: "shared",
   });
   show();
   await screen.findByRole("option", { name: "Shared" });

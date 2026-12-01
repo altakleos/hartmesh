@@ -11,9 +11,12 @@ import {
 rs.mock("@/core/auth/AuthProvider", () => ({
   useAuth: () => ({ user: { id: "reader", permissions: ["*"] } }),
 }));
-rs.mock("@/core/spaces/api", () => ({
-  ...rs.requireActual<typeof spacesApi>("@/core/spaces/api"),
-  listSpaces: rs.fn(async () => ({ spaces: [] })),
+rs.mock("@/core/file-areas/workspace-folder", () => ({
+  readWorkspaceFolder: rs.fn(async () => ({
+    files: [],
+    count: 0,
+    truncated: false,
+  })),
 }));
 rs.mock("@/core/agent-instances/api", () => ({
   ...rs.requireActual<typeof api>("@/core/agent-instances/api"),
@@ -26,7 +29,6 @@ import { FileActionLifetimeProvider } from "@/core/file-areas/file-action-lifeti
 import { I18nContext } from "@/core/i18n/context";
 import { enUS } from "@/core/i18n/locales/en-US";
 import { zhCN } from "@/core/i18n/locales/zh-CN";
-import type * as spacesApi from "@/core/spaces/api";
 import type { AgentTarget } from "@/core/telegram-bots/web-pages";
 
 import { synthDetail } from "../../../../fixtures/synth";

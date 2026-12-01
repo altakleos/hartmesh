@@ -20,7 +20,6 @@ import * as api from "@/core/attention/api";
 import { useAttention } from "@/core/attention/hooks";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useI18n } from "@/core/i18n/hooks";
-import { listSpaces } from "@/core/spaces/api";
 import { useSpaceActionSignal } from "@/core/spaces/lifetime";
 
 export function AttentionInbox({
@@ -184,13 +183,6 @@ export function RequestDetail({
     queryKey: [...key, "history", historyOffset],
     queryFn: ({ signal }) => api.getHistory(id, historyOffset ?? 0, signal),
     enabled: historyOffset !== null && !query.isError,
-    retry: false,
-    gcTime: 0,
-  });
-  const spaces = useQuery({
-    queryKey: [...key, "spaces"],
-    queryFn: ({ signal }) => listSpaces(signal),
-    enabled: !!query.data?.request.can_answer && !query.isError,
     retry: false,
     gcTime: 0,
   });
@@ -470,7 +462,6 @@ export function RequestDetail({
               <SourceField
                 key={sourceForm}
                 homeId={synth.data?.home_id ?? null}
-                spaces={spaces.isError ? [] : (spaces.data?.spaces ?? [])}
                 labels={c}
                 onChange={(chosen) => {
                   captureDraft();
