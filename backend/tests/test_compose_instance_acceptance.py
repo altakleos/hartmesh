@@ -1585,7 +1585,7 @@ def test_creation_past_the_count_is_refused_for_each_kind(compose, session, empl
     compose.state["synth_slots_in_use"] = occupied + remaining
 
 
-def test_deleted_agents_slot_is_reused_at_once(compose, session, employee):
+def test_deleted_agents_slot_is_reused_by_the_same_kind_at_once(compose, session, employee):
     previous = compose.state["last_company_employee"]
     slot = listed_agent(compose, previous["id"])["space"]["slot_id"]
     removed = session.request(
