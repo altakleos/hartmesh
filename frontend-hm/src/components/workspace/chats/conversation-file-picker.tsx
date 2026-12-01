@@ -163,7 +163,10 @@ function FilePicker({
   useLayoutEffect(() => () => owner.current?.abort(), []);
 
   const lostAgentSource =
-    !agentSources && (browse !== "recent" || !!source?.instanceName);
+    !agentSources &&
+    (browse !== "recent" ||
+      (!!source?.instanceName &&
+        source.instanceId !== destination.instance?.id));
   useLayoutEffect(() => {
     if (lostAgentSource) {
       owner.current?.abort();
@@ -405,7 +408,15 @@ function FilePicker({
           </div>
         ) : source ? (
           <>
-            <Files key={source.thread_id} source={source} select={select} />
+            <Files
+              key={`${source.thread_id}:${source.library}`}
+              source={source}
+              select={(file) =>
+                file.folder
+                  ? setSource({ ...source, library: file.path })
+                  : select(file)
+              }
+            />
             <Button
               variant="outline"
               type="button"

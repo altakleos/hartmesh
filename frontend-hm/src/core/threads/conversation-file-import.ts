@@ -1,5 +1,8 @@
 import { instanceBaseURL, request, write } from "@/core/agent-instances/api";
+import { isAttachedPath } from "@/core/agent-instances/attached-paths";
+import { copyFromLibrary } from "@/core/agent-instances/synth-files";
 import { getBackendBaseURL } from "@/core/config";
+import { readAgentFolder } from "@/core/file-areas/browser-protocol";
 import type { FileInMessage } from "@/core/messages/utils";
 import { shouldShowInPrimaryThreadLists } from "@/core/sidecar/thread";
 
@@ -15,8 +18,12 @@ export interface ImportSource {
   title: string | null;
   instanceId?: string;
   instanceName?: string;
+  /** The folder of the synth's library, where it is not a conversation. */
+  library?: string;
 }
 export interface PresentedFile {
+  /** A folder opens instead of being copied. */
+  folder?: boolean;
   filename: string;
   run_id: string;
   path: string;
@@ -51,9 +58,6 @@ export interface ImportReceipt {
   size: number;
   sha256: string;
 }
-/** A file attached to a conversation with a synth, at its real place. */
-const SYNTH_UPLOADS =
-  /^\/mnt\/spaces\/home\/conversations\/[^/]+\/uploads\/[^/]+$/;
 export type SavedAttachment = Required<FileInMessage>;
 export function importedAttachment(receipt: ImportReceipt): SavedAttachment {
   const { filename, virtual_path, size, sha256 } = receipt;
@@ -62,12 +66,8 @@ export function importedAttachment(receipt: ImportReceipt): SavedAttachment {
     !filename ||
     /[\\/\p{Cc}]/u.test(filename) ||
     [".", ".."].includes(filename) ||
-    !(
-      virtual_path === `/mnt/user-data/uploads/${filename}` ||
-      (typeof virtual_path === "string" &&
-        SYNTH_UPLOADS.test(virtual_path) &&
-        virtual_path.endsWith(`/uploads/${filename}`))
-    ) ||
+    !isAttachedPath(virtual_path) ||
+    !virtual_path.endsWith(`/uploads/${filename}`) ||
     !Number.isSafeInteger(size) ||
     size < 0 ||
     typeof sha256 !== "string" ||
@@ -124,6 +124,33 @@ export async function presentedImportFiles(
   cursor: PresentedCursor | null,
   signal: AbortSignal,
 ) {
+  if (source.library !== undefined && source.instanceId) {
+    const { files } = await readAgentFolder(
+      source.instanceId,
+      source.library,
+      signal,
+    );
+    return {
+      items: files
+        .filter(
+          (file) =>
+            !file.name.startsWith(".") &&
+            (file.kind === "file" || file.kind === "directory"),
+        )
+        .map(
+          (file): PresentedFile => ({
+            folder: file.kind === "directory",
+            filename: file.name,
+            run_id: "",
+            path: file.path,
+            size: file.kind === "file" ? file.size : null,
+            modified: file.modified,
+            available: file.accessible,
+          }),
+        ),
+      next: null,
+    };
+  }
   const query = new URLSearchParams({ limit: "20" });
   if (cursor) {
     query.set("before_created_at", cursor.before_created_at);
@@ -147,6 +174,16 @@ export async function importConversationFile(
   // A file does not go straight from one synth's conversation to another's.
   if (home && source.instanceName && source.instanceId !== home.id)
     throw new Error("Unsupported file destination");
+  if (home && source.library !== undefined)
+    return importedAttachment(
+      await copyFromLibrary(
+        home.id,
+        destination.threadId,
+        file.path,
+        operation,
+        signal,
+      ),
+    );
   const base = getBackendBaseURL();
   const url = home
     ? `${instanceBaseURL(home.id)}/conversations/${thread}/files/from-conversation?operation_id=${operation}`

@@ -7,54 +7,6 @@ import type { UserMemory } from "@/core/memory/types";
 
 import type { SynthView } from "./synths";
 
-export type Custody = "personal" | "company";
-
-export interface AgentInstance {
-  id: string;
-  name: string;
-  principal: { kind: "nonhuman"; subject_id: string };
-  custody: Custody;
-  owner_id: string | null;
-  creator_id: string;
-  supervisor: { kind: "human"; subject_id: string };
-  definition_revision: string;
-  home_id: string | null;
-  status: "provisioning" | "active" | "suspended" | "archived" | "deleted";
-  generation: number;
-  permissions: number;
-}
-
-export interface AgentInstanceSummary {
-  id: string;
-  name: string;
-  supervisor_name: string | null;
-  status: AgentInstance["status"];
-}
-
-export interface AgentInstanceDetail extends AgentInstance {
-  home_generation?: number | null;
-  activity: {
-    running_runs: number;
-    running: {
-      run_id: string;
-      thread_id: string;
-      requester_id: string;
-      work_id: string | null;
-      objective: string | null;
-    }[];
-    last_active_at: string | null;
-    open_conversations: number;
-  };
-  home: {
-    state: "available" | "busy" | "unverified";
-    workspace: "running" | "starting" | "absent";
-  } | null;
-  execution: {
-    execution: "ready" | "unavailable";
-    reason: ExecutionReason | null;
-  };
-}
-
 export interface InstanceRole {
   id: string;
   name: string;
@@ -64,35 +16,12 @@ export interface InstanceRole {
   work_policy: WorkPolicy | null;
 }
 
-export interface InstanceConversation {
-  thread_id: string;
-  requester_id: string;
-  title: string | null;
-  updated_at: string;
-  running: boolean;
-}
-
-export type AgentListEntry = AgentInstance | AgentInstanceSummary;
-
-export function isFullInstance(entry: AgentListEntry): entry is AgentInstance {
-  return "permissions" in entry;
-}
-
-export interface UnfinishedCreation {
+/** The synth a conversation is with. Its people are read on their own. */
+export interface ConversationSynth {
   id: string;
   name: string;
-  created_at: string;
-}
-
-export interface InstanceList {
-  instances: AgentListEntry[];
-  ai_assistants: {
-    per_user: number;
-    allowed: number;
-    in_use: number;
-    mine: number;
-  };
-  unfinished: UnfinishedCreation[];
+  status: SynthView["status"];
+  requester_id: string;
 }
 
 export interface LifecycleChange {
@@ -197,39 +126,12 @@ export function operationID() {
   return crypto.randomUUID().replaceAll("-", "");
 }
 
-export function listInstances(
-  custody?: Custody,
-  offset = 0,
-  signal?: AbortSignal,
-) {
-  const query = new URLSearchParams({ limit: "100", offset: String(offset) });
-  if (custody) query.set("custody", custody);
-  return request<InstanceList>(`${base()}?${query}`, { signal });
-}
-
 export function removeUnfinished(id: string, signal?: AbortSignal) {
   return request<void>(base(id), { method: "DELETE", signal });
 }
 
-export function getInstance(id: string, signal?: AbortSignal) {
-  return request<AgentInstanceDetail>(`${base(id)}?include_deleted=true`, {
-    signal,
-  });
-}
-
 export function listInstanceRoles(signal?: AbortSignal) {
   return request<{ roles: InstanceRole[] }>(`${base()}/roles`, { signal });
-}
-
-export function listInstanceConversations(
-  id: string,
-  offset = 0,
-  signal?: AbortSignal,
-) {
-  return request<{ conversations: InstanceConversation[] }>(
-    `${base(id)}/conversations?limit=50&offset=${offset}`,
-    { signal },
-  );
 }
 
 export function renameInstance(
@@ -278,7 +180,7 @@ export function getConversationInstance(
   threadId: string,
   signal?: AbortSignal,
 ) {
-  return request<{ instance: AgentInstance | null }>(
+  return request<{ instance: ConversationSynth | null }>(
     `${base()}/conversations/${encodeURIComponent(threadId)}/instance`,
     { signal },
   );
@@ -422,7 +324,6 @@ export interface WorkRecord extends Omit<WorkAssignment, "sources"> {
   execution_available: boolean;
   execution_reason?: ExecutionReason | null;
   availability: "explicit_activation" | "records_only" | "unavailable";
-  work_enabled: boolean;
   needs_mandate_reconciliation: boolean;
   current_contents: "not_checked";
   created_at: string;

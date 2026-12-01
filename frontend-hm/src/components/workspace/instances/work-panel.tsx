@@ -14,28 +14,23 @@ import {
   synthRefusal,
   type RefusalReader,
 } from "@/core/agent-instances/refusals";
-import { areaContentURL } from "@/core/agent-instances/synth-files";
-import { isOwner } from "@/core/agent-instances/synths";
+import { isOwner, type SynthDetail } from "@/core/agent-instances/synths";
 import { workAttemptLabel } from "@/core/agent-instances/work-presentation";
 import type { WorkPolicy } from "@/core/agents/types";
 import { useAuth } from "@/core/auth/AuthProvider";
-import { agentBrowserURL } from "@/core/file-areas/browser-protocol";
 import { useFileActionLifetime } from "@/core/file-areas/file-action-lifetime";
 import { useI18n } from "@/core/i18n/hooks";
-import { listSpaces, spaceFileURL } from "@/core/spaces/api";
+import { listSpaces } from "@/core/spaces/api";
 import { useSpaceActionSignal } from "@/core/spaces/lifetime";
 
 import { AreaFiles } from "./area-files";
 import { useRefusalReader } from "./refusal-reader";
 import { WorkActivation, WorkActivationRefusal } from "./work-activation";
-import {
-  WorkAttemptBox,
-  WorkContainedNotice,
-  type WorkInstance,
-} from "./work-attempt-box";
+import { WorkAttemptBox, WorkContainedNotice } from "./work-attempt-box";
+import { WorkSources as Sources } from "./work-sources";
 
 interface Props {
-  instance: WorkInstance;
+  instance: SynthDetail;
   unavailable?: AgentBlock | null;
   policy?: WorkPolicy | null;
   canRead: boolean;
@@ -260,6 +255,7 @@ function WorkControls({
         !unresolved(detail.data) && (
           <WorkActivationRefusal
             instance={instance}
+            reader={reader}
             refusal={activationFailure.refusal}
             action={activationFailure.action}
             capacity={records.isError ? undefined : records.data?.work_capacity}
@@ -598,6 +594,7 @@ export function AssignmentForm({
   cancel,
   suggested = "",
   suggestedCriteria = "",
+  suggestedDue = null,
 }: {
   record?: api.WorkRecord;
   homeId: string | null;
@@ -608,6 +605,7 @@ export function AssignmentForm({
   cancel?: () => void;
   suggested?: string;
   suggestedCriteria?: string;
+  suggestedDue?: string | null;
 }) {
   const { t } = useI18n();
   const copy = t.agentWork;
@@ -632,7 +630,11 @@ export function AssignmentForm({
       .slice(0, 16);
   };
   const [due, setDue] = useState(
-    record?.due_at ? localDate(record.due_at) : "",
+    record?.due_at
+      ? localDate(record.due_at)
+      : suggestedDue
+        ? localDate(suggestedDue)
+        : "",
   );
   const [sources, setSources] = useState<api.WorkSource[]>(
     record?.sources
@@ -872,66 +874,6 @@ export function AssignmentForm({
   );
 }
 
-/** Where a source opens: a place of the synth through its own routes, or Shared. */
-function sourceURL(
-  instance: WorkInstance,
-  source: Extract<api.VisibleWorkSource, { kind: "space_file" }>,
-): string | null {
-  if (source.space_id !== instance.home_id)
-    return spaceFileURL(source.space_id, source.path);
-  if (source.before_upgrade)
-    return areaContentURL(
-      { kind: "before-upgrade", instance: instance.id },
-      source.path.replace(/^before-upgrade\//, ""),
-    );
-  const [place, ...rest] = source.path.split("/");
-  if (place === "library")
-    return agentBrowserURL(instance.id, "content", rest.join("/"));
-  const work = rest.shift();
-  return place === "assignments" && work
-    ? areaContentURL(
-        { kind: "assignment", instance: instance.id, work },
-        rest.join("/"),
-      )
-    : null;
-}
-
-export function Sources({
-  sources,
-  instance,
-  reader,
-}: {
-  sources: api.VisibleWorkSource[];
-  instance: WorkInstance;
-  reader: RefusalReader;
-}) {
-  const { t } = useI18n();
-  return (
-    <ul>
-      {sources.map((source, index) => {
-        if (source.kind !== "space_file")
-          return <li key={index}>{t.agentWork.unavailableSource}</li>;
-        const href =
-          source.before_upgrade && !reader.isOwner
-            ? null
-            : sourceURL(instance, source);
-        return (
-          <li key={index}>
-            {href ? <a href={href}>{source.path}</a> : source.path}
-            {source.before_upgrade && !reader.isOwner && (
-              <span className="text-muted-foreground block text-sm">
-                {reader.owner === null
-                  ? t.synths.work.sourceBeforeUpgradeOwnerless(reader.name)
-                  : t.synths.work.sourceBeforeUpgrade(reader.owner)}
-              </span>
-            )}
-          </li>
-        );
-      })}
-    </ul>
-  );
-}
-
 function WorkDetail({
   record,
   instance,
@@ -952,7 +894,7 @@ function WorkDetail({
   suggest,
 }: {
   record: api.WorkRecord;
-  instance: WorkInstance;
+  instance: SynthDetail;
   lifecyclePending: boolean;
   unavailable?: AgentBlock | null;
   capacity?: api.WorkCapacity;
@@ -1036,6 +978,7 @@ function WorkDetail({
       <Sources sources={record.sources} instance={instance} reader={reader} />
       <WorkAttemptBox
         instance={instance}
+        reader={reader}
         record={record}
         manager={manager}
         collaborate={collaborate}

@@ -28,11 +28,17 @@ import {
 import { CodeBlock } from "@/components/ai-elements/code-block";
 import { Button } from "@/components/ui/button";
 import { useConversationFiles } from "@/components/workspace/chats/conversation-files";
+import { LIBRARY_ROOT } from "@/core/agent-instances/attached-paths";
+import {
+  connectionCallText,
+  useConnectionCall,
+} from "@/core/agent-instances/connection-calls";
 import {
   buildWriteFileArtifactURL,
   resolveArtifactURL,
 } from "@/core/artifacts/utils";
 import { useI18n } from "@/core/i18n/hooks";
+import { getMessageRunId } from "@/core/messages/run-duration";
 import { formatTokenCount } from "@/core/messages/usage";
 import type { TokenDebugStep } from "@/core/messages/usage-model";
 import {
@@ -584,6 +590,7 @@ function browserToolLabel(
 
 function ToolCall({
   id,
+  runId,
   messageId,
   name,
   args,
@@ -596,6 +603,7 @@ function ToolCall({
   threadId,
 }: {
   id?: string;
+  runId?: string;
   messageId?: string;
   name: string;
   args: Record<string, unknown>;
@@ -612,6 +620,12 @@ function ToolCall({
     useArtifacts();
   const conversation = useConversationFiles();
   const artifactViewsEnabled = !conversation.agent && !conversation.locked;
+  const connectionCall = useConnectionCall(
+    conversation.agent ? threadId : undefined,
+    runId,
+    id,
+    result !== undefined,
+  );
   const browserViewPanel = useMaybeBrowserView();
   const tokenLabel = tokenDebugStep
     ? formatDebugToken(tokenDebugStep, t)
@@ -959,13 +973,37 @@ function ToolCall({
         icon={ListTodoIcon}
       ></ChainOfThoughtStep>
     );
+  } else if (
+    name === "save_to_library" &&
+    conversation.agent &&
+    typeof args.path === "string" &&
+    typeof result === "string" &&
+    result.includes(LIBRARY_ROOT)
+  ) {
+    return (
+      <ChainOfThoughtStep
+        key={id}
+        label={resolveLabel(
+          t.synths.files.savedBySynth(
+            conversation.agent.name,
+            args.path.split("/").at(-1) ?? args.path,
+          ),
+        )}
+        icon={BookOpenTextIcon}
+      />
+    );
   } else {
     const description: string | undefined = (args as { description: string })
       ?.description;
+    const used =
+      connectionCall && conversation.agent
+        ? connectionCallText(t, connectionCall, conversation.agent.name)
+        : null;
     return (
       <ChainOfThoughtStep
         key={id}
         label={resolveLabel(description ?? t.toolCalls.useTool(name))}
+        description={used}
         icon={WrenchIcon}
       ></ChainOfThoughtStep>
     );
@@ -983,6 +1021,7 @@ interface CoTReasoningStep extends GenericCoTStep<"reasoning"> {
 }
 
 interface CoTToolCallStep extends GenericCoTStep<"toolCall"> {
+  runId?: string;
   name: string;
   args: Record<string, unknown>;
   result?: string;
@@ -1091,6 +1130,7 @@ function convertToSteps(
           id: tool_call.id,
           messageId: message.id,
           type: "toolCall",
+          runId: getMessageRunId(message),
           name: tool_call.name,
           args: tool_call.args,
         };

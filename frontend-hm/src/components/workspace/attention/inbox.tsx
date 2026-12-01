@@ -7,15 +7,21 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ActorName } from "@/components/workspace/actor-name";
 import { AIBadge } from "@/components/workspace/instances/ai-badge";
+import { useRefusalReader } from "@/components/workspace/instances/refusal-reader";
+import { sourceURL } from "@/components/workspace/instances/work-sources";
+import { synthURL } from "@/core/agent-instances/addresses";
 import * as workAPI from "@/core/agent-instances/api";
+import {
+  synthRefusal,
+  type RefusalReader,
+} from "@/core/agent-instances/refusals";
+import { getSynth, type SynthView } from "@/core/agent-instances/synths";
 import * as api from "@/core/attention/api";
 import { useAttention } from "@/core/attention/hooks";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useI18n } from "@/core/i18n/hooks";
-import { listSpaces, spaceFileURL } from "@/core/spaces/api";
+import { listSpaces } from "@/core/spaces/api";
 import { useSpaceActionSignal } from "@/core/spaces/lifetime";
-
-import { InputRecipientSelect, NO_RECIPIENT } from "./recipient-select";
 
 export function AttentionInbox({
   work,
@@ -41,7 +47,7 @@ export function AttentionInbox({
         </>
       )}
       <nav className="flex flex-wrap gap-2" aria-label={c.title}>
-        {(["pending", "routing", "answered", "all"] as const).map((v) => (
+        {(["pending", "answered", "all"] as const).map((v) => (
           <Button
             key={v}
             aria-pressed={view === v}
@@ -158,23 +164,16 @@ export function RequestDetail({
   });
   const [text, setText] = useState(""),
     [choice, setChoice] = useState(""),
-    [disposition, setDisposition] =
-      useState<api.Reply["disposition"]>("supplied");
-  const [recipient, setRecipient] = useState(""),
-    [note, setNote] = useState(""),
+    [disposition, setDisposition] = useState<api.Disposition>("supplied");
+  const [note, setNote] = useState(""),
     [space, setSpace] = useState(""),
     [path, setPath] = useState("");
-  const [recipientValid, setRecipientValid] = useState(false);
   const [draftBasis, setDraftBasis] = useState<{
     request: number;
     assignment: number;
   } | null>(null);
   const [ack, setAck] = useState<number | null>(null),
     [decisionBasis, setDecisionBasis] = useState<number | null>(null);
-  const [routingBasis, setRoutingBasis] = useState<{
-    revision: number;
-    request_revision: number;
-  } | null>(null);
   const [pending, setPending] = useState<Intent | null>(null),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
@@ -191,10 +190,26 @@ export function RequestDetail({
   const spaces = useQuery({
     queryKey: [...key, "spaces"],
     queryFn: ({ signal }) => listSpaces(signal),
-    enabled: !!query.data?.request.can_respond && !query.isError,
+    enabled: !!query.data?.request.can_answer && !query.isError,
     retry: false,
     gcTime: 0,
   });
+  const synth = useQuery({
+    queryKey: [...key, "synth", query.data?.request.instance_id],
+    queryFn: ({ signal }) => getSynth(query.data!.request.instance_id, signal),
+    enabled: !!query.data && !query.isError,
+    retry: false,
+    gcTime: 0,
+  });
+  const reader = useRefusalReader(
+    synth.data ?? {
+      name: query.data?.request.instance_name ?? "",
+      access: "shared",
+      owner_id: "",
+    },
+  );
+  // Until the synth is known to be private, it reads as one others can see.
+  const shared = synth.data?.sharing !== "private";
   const current = query.data;
   function captureDraft() {
     if (current && !draftBasis)
@@ -224,8 +239,6 @@ export function RequestDetail({
         );
       if (signal.aborted) return;
       setPending(null);
-      setRecipient("");
-      setRoutingBasis(null);
       setText("");
       setChoice("");
       setNote("");
@@ -247,7 +260,12 @@ export function RequestDetail({
         e.status >= 400 &&
         e.status < 500;
       if (definite) setPending(null);
-      setError(definite ? t.agentInstances.operationError : c.unconfirmed);
+      setError(
+        definite
+          ? (synthRefusal(t, e.reason, reader) ??
+              t.agentInstances.operationError)
+          : c.unconfirmed,
+      );
       if (definite) await query.refetch();
     } finally {
       busyRef.current = false;
@@ -318,20 +336,15 @@ export function RequestDetail({
       <p>
         {c.activity}: {new Date(r.updated_at).toLocaleString()}
       </p>
-      <p>
-        {c.recipient}:{" "}
-        {r.needs_routing || !r.recipient_id ? (
-          c.recipientMissing
-        ) : (
-          <ActorName id={r.recipient_id} />
-        )}
-      </p>
+      {synth.data?.owner_id === null && (
+        <p>{c.waitingOwner(r.instance_name)}</p>
+      )}
       {r.read_revision > 0 && (
         <p>{r.read_revision === r.revision ? c.readCurrent : c.readStale}</p>
       )}
       <Link
         className="underline"
-        href={`/workspace/instances?instance=${r.instance_id}&tab=work&work=${r.work_id}`}
+        href={synthURL(r.instance_id, { tab: "work", work: r.work_id })}
       >
         {c.openWork}
       </Link>
@@ -354,23 +367,29 @@ export function RequestDetail({
       </Button>
       <p>{c.readNotice}</p>
       {r.state === "answered" && <p>{c.noAssessment(r.instance_name)}</p>}
-      <SourceList sources={r.sources} />
+      <SourceList sources={r.sources} synth={synth.data} reader={reader} />
       <h3>{c.responses}</h3>
       <ul className="space-y-2">
         {responses.map((response) => (
           <li key={response.id} className="border-l pl-3">
             <p>
               <ActorName id={response.actor_id} kind={response.actor_kind} /> ·{" "}
-              {new Date(response.created_at).toLocaleString()} ·{" "}
-              {c[response.disposition]}
+              {new Date(response.created_at).toLocaleString()}
+              {api.DISPOSITIONS.filter(
+                (value) => value === response.disposition,
+              ).map((value) => ` · ${c[value]}`)}
             </p>
             <p className="whitespace-pre-wrap">{response.text}</p>
             <p>{response.choice}</p>
-            <SourceList sources={response.sources} />
+            <SourceList
+              sources={response.sources}
+              synth={synth.data}
+              reader={reader}
+            />
           </li>
         ))}
       </ul>
-      {r.can_respond && (
+      {r.can_answer && (
         <form
           className="space-y-3"
           onSubmit={(e) => {
@@ -397,7 +416,7 @@ export function RequestDetail({
             disabled={disabled || stale}
             className="flex flex-col gap-3"
           >
-            <p>{c.shared(r.instance_name)}</p>
+            {shared && <p>{c.shared(r.instance_name)}</p>}
             <label>
               {c.text}
               <textarea
@@ -436,9 +455,7 @@ export function RequestDetail({
                   setDisposition(e.target.value as typeof disposition);
                 }}
               >
-                {(
-                  ["supplied", "cannot_provide", "wrong_recipient"] as const
-                ).map((v) => (
+                {api.DISPOSITIONS.map((v) => (
                   <option key={v} value={v}>
                     {c[v]}
                   </option>
@@ -491,64 +508,25 @@ export function RequestDetail({
         </form>
       )}
       {stale && <p role="alert">{c.stale}</p>}
-      {(stale || decisionBasis !== null || routingBasis !== null) &&
-        !pending && (
-          <Button
-            onClick={() => {
-              setText("");
-              setChoice("");
-              setSpace("");
-              setPath("");
-              setNote("");
-              setDraftBasis(null);
-              setRecipient("");
-              setRoutingBasis(null);
-              setDecisionBasis(null);
-              setAck(null);
-              void query.refetch();
-            }}
-          >
-            {c.reset}
-          </Button>
-        )}
-      {r.can_manage && (
+      {(stale || decisionBasis !== null) && !pending && (
+        <Button
+          onClick={() => {
+            setText("");
+            setChoice("");
+            setSpace("");
+            setPath("");
+            setNote("");
+            setDraftBasis(null);
+            setDecisionBasis(null);
+            setAck(null);
+            void query.refetch();
+          }}
+        >
+          {c.reset}
+        </Button>
+      )}
+      {r.can_decide && (
         <fieldset disabled={disabled} className="space-y-3 border-t pt-3">
-          <InputRecipientSelect
-            instance={r.instance_id}
-            purpose={r.purpose}
-            enabled={r.can_manage}
-            value={recipient}
-            validity={setRecipientValid}
-            choose={(value) => {
-              setRoutingBasis(
-                (b) =>
-                  b ?? {
-                    revision: r.revision,
-                    request_revision: r.request_revision,
-                  },
-              );
-              setRecipient(value);
-            }}
-          />
-          <Button
-            disabled={
-              !recipientValid ||
-              routingBasis?.revision !== r.revision ||
-              routingBasis?.request_revision !== r.request_revision
-            }
-            onClick={() =>
-              void execute({
-                kind: "command",
-                body: {
-                  ...commandBase,
-                  action: "route",
-                  recipient_id: recipient === NO_RECIPIENT ? null : recipient,
-                },
-              })
-            }
-          >
-            {c.route}
-          </Button>
           <label>
             {c.note}
             <textarea
@@ -575,7 +553,11 @@ export function RequestDetail({
             <>
               <h3>{c.outcome}</h3>
               <p>{work.outcome?.statement}</p>
-              <SourceList sources={work.outcome?.sources ?? []} />
+              <SourceList
+                sources={work.outcome?.sources ?? []}
+                synth={synth.data}
+                reader={reader}
+              />
               <label>
                 <input
                   type="checkbox"
@@ -663,21 +645,42 @@ export function RequestDetail({
     </section>
   );
 }
-function SourceList({ sources }: { sources: api.InputRequest["sources"] }) {
+function SourceList({
+  sources,
+  synth,
+  reader,
+}: {
+  sources: api.InputRequest["sources"];
+  synth?: SynthView;
+  reader: RefusalReader;
+}) {
   const { t } = useI18n();
   return (
     <ul>
-      {sources.map((s, i) => (
-        <li key={i}>
-          {s.kind === "space_file" ? (
-            <a className="underline" href={spaceFileURL(s.space_id, s.path)}>
-              {s.path} · {t.attention.unchecked}
-            </a>
-          ) : (
-            t.attention.sourceUnavailable
-          )}
-        </li>
-      ))}
+      {sources.map((s, i) => {
+        if (s.kind !== "space_file")
+          return <li key={i}>{t.attention.sourceUnavailable}</li>;
+        const closed = s.before_upgrade && !reader.isOwner;
+        const href = closed || !synth ? null : sourceURL(synth, s);
+        return (
+          <li key={i}>
+            {href ? (
+              <a className="underline" href={href}>
+                {s.path} · {t.attention.unchecked}
+              </a>
+            ) : (
+              s.path
+            )}
+            {closed && (
+              <span className="text-muted-foreground block text-sm">
+                {reader.owner === null
+                  ? t.synths.work.sourceBeforeUpgradeOwnerless(reader.name)
+                  : t.synths.work.sourceBeforeUpgrade(reader.owner)}
+              </span>
+            )}
+          </li>
+        );
+      })}
     </ul>
   );
 }

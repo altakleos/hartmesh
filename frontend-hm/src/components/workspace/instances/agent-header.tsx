@@ -14,7 +14,6 @@ import {
 import { synthURL } from "@/core/agent-instances/addresses";
 import * as api from "@/core/agent-instances/api";
 import { dateText, dateTimeText } from "@/core/agent-instances/dates";
-import { legacyDetail } from "@/core/agent-instances/legacy";
 import {
   agentBlock,
   hasCeiling,
@@ -275,7 +274,7 @@ function HeaderContent({
       {feature.connections && status === "active" && (
         <ConnectionDisclosure instance={instance} />
       )}
-      <TelegramInstanceState instance={legacyDetail(instance)} />
+      <TelegramInstanceState instance={instance} />
       {usable && (
         <div className="flex flex-wrap gap-2">
           <Button
@@ -297,7 +296,7 @@ function HeaderContent({
           )}
         </div>
       )}
-      <TelegramInstanceConnect instance={legacyDetail(instance)} />
+      <TelegramInstanceConnect instance={instance} />
       {brief !== undefined && usable && (
         <details>
           <summary>{synths.create.brief}</summary>
@@ -335,7 +334,7 @@ function HeaderContent({
           />
         ) : (
           <p role="alert">
-            {(error !== true && synthRefusal(t, error.reason, reader)) ||
+            {(error === true ? null : synthRefusal(t, error.reason, reader)) ??
               copy.operationError}
           </p>
         ))}

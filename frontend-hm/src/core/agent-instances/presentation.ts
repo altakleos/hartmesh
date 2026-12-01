@@ -3,15 +3,7 @@ import type {
   ExecutionReason,
 } from "@/core/features/api";
 
-import type { AgentInstanceDetail } from "./api";
-
-export const USE = 1,
-  INSPECT = 2,
-  MANAGE = 4;
-
-export function canManageInstance(permissions: number) {
-  return (permissions & (MANAGE | INSPECT)) === (MANAGE | INSPECT);
-}
+import type { SynthDetail } from "./synths";
 
 export function hasCeiling(
   permissions: readonly string[] | null | undefined,
@@ -33,7 +25,7 @@ export interface AgentBlock {
 
 /** Execution readiness is independent of whether a workspace is starting. */
 export function agentBlock(
-  instance: Pick<AgentInstanceDetail, "execution" | "home">,
+  instance: Pick<SynthDetail, "execution" | "home">,
   feature: Pick<
     AgentInstancesFeature,
     "known" | "enabled" | "execution" | "reason"

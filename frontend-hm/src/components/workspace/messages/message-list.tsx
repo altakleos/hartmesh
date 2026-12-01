@@ -33,6 +33,7 @@ import {
   type ConversationNotice,
 } from "@/core/agent-instances/conversation-notices";
 import { isSomeoneElses } from "@/core/agent-instances/conversation-presentation";
+import type { SynthDetail } from "@/core/agent-instances/synths";
 import { extractArtifactsFromThread } from "@/core/artifacts/utils";
 import { useI18n } from "@/core/i18n/hooks";
 import { getArtifactArchiveCandidatesByGroupIndex } from "@/core/messages/artifact-archive";
@@ -318,6 +319,8 @@ export function MessageList({
   sentTurn,
   showPackageOrigins = false,
   agentTarget,
+  synth,
+  givesAssignments = false,
   archiveDownloadsEnabled = true,
   className,
   testId,
@@ -350,6 +353,10 @@ export function MessageList({
   showPackageOrigins?: boolean;
   /** Whose conversation this is; without one no link under an answer is drawn. */
   agentTarget?: AgentTarget;
+  /** The synth whose conversation this is, while its details are known. */
+  synth?: SynthDetail | null;
+  /** Whether a proposed assignment is given here rather than in Telegram. */
+  givesAssignments?: boolean;
   archiveDownloadsEnabled?: boolean;
   className?: string;
   testId?: string;
@@ -1416,7 +1423,13 @@ export function MessageList({
                   ? withRunDuration(
                       group,
                       groupIndex,
-                      <AssignmentCard draft={draft} target={agentTarget} />,
+                      <AssignmentCard
+                        draft={draft}
+                        target={agentTarget}
+                        synth={synth}
+                        threadId={threadId}
+                        confirm={givesAssignments}
+                      />,
                     )
                   : null;
               } else if (group.type === "assistant:clarification") {

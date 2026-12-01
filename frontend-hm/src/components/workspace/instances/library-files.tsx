@@ -736,16 +736,16 @@ function LibraryOrigin({ file, name }: { file: LibraryFile; name: string }) {
   const person = usePersonName(file.saved_by ?? "", true) ?? "…";
   if (!file.saved_by)
     return (
-      <p>
+      <span>
         {copy.madeBy(
           name,
           dateText(new Date(file.modified * 1000).toISOString(), locale),
         )}
-      </p>
+      </span>
     );
   const date = dateText(file.saved_at ?? null, locale);
   return (
-    <p>
+    <span>
       {file.source_kind === "conversation"
         ? copy.savedFromConversation(person, date)
         : file.source_kind === "assignment"
@@ -753,7 +753,7 @@ function LibraryOrigin({ file, name }: { file: LibraryFile; name: string }) {
           : file.source_kind === "before-upgrade"
             ? copy.savedFromBeforeUpgrade(person, date)
             : copy.addedBy(person, date)}
-    </p>
+    </span>
   );
 }
 

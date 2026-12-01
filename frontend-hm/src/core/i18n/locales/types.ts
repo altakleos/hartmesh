@@ -19,7 +19,6 @@ export interface Translations {
   people: {
     you: string;
     youInline: string;
-    aManager: string;
     formerNamed: (person: string) => string;
     former: string;
     unknown: string;
@@ -36,7 +35,8 @@ export interface Translations {
   };
   auth: { noSeats: string };
   attention: {
-    navCount: (pending: number, routing: number) => string;
+    navCount: (pending: number) => string;
+    waitingOwner: (name: string) => string;
     notice: (name?: string) => string;
     noAssessment: (name: string) => string;
     unconfirmed: string;
@@ -44,10 +44,6 @@ export interface Translations {
     unavailableStill: (name?: string) => string;
     loadError: string;
     emptyPending: string;
-    recipient: string;
-    recipientDefault: (supervisor: string) => string;
-    recipientNone: string;
-    recipientMissing: string;
     shared: (name: string) => string;
     fileNotice: (name: string) => string;
     savedAt: (time: string) => string;
@@ -86,10 +82,8 @@ export interface Translations {
     | "choices"
     | "closed"
     | "create"
-    | "createUnavailable"
     | "decide"
     | "decision"
-    | "defaultRecipient"
     | "disposition"
     | "empty"
     | "expected"
@@ -115,8 +109,6 @@ export interface Translations {
     | "responses"
     | "retry"
     | "review"
-    | "route"
-    | "routing"
     | "saved"
     | "send"
     | "sources"
@@ -126,25 +118,23 @@ export interface Translations {
     | "supplied"
     | "text"
     | "title"
-    | "unassign"
     | "unavailable"
     | "unchecked"
-    | "withdraw"
-    | "wrong_recipient",
+    | "withdraw",
     string
   >;
   assignmentCard: {
     title: (name: string) => string;
+    audience: (name: string) => string;
+    audiencePrivate: string;
     deadline: string;
     note: (name: string) => string;
   };
   agentWork: {
     execution: (name: string) => string;
     openConversation: string;
-    newConversation: string;
     recordsOnly: (name: string) => string;
     reportedComplete: (name: string) => string;
-    policyNotice: string;
     due: string;
     inputNotice: (name: string) => string;
     stop: string;
@@ -166,19 +156,18 @@ export interface Translations {
     recoverActivation: string;
     recoverActivationNote: string;
     cancel: string;
-    visibility: (supervisor: string) => string;
-    giveNeedsChat: (name: string, supervisor: string) => string;
-    reconcileNeeded: (name: string) => string;
+    reconcileNeeded: (name: string, owner: string) => string;
+    reconcileNeededOwnerless: (name: string) => string;
     reconcile_mandate: string;
     sharedNotice: (name: string) => string;
-    policyDisabled: (name: string) => string;
     advanced: string;
     reconcileAttempt: string;
     containmentReceipt: (name: string) => string;
     containmentNotice: (name: string) => string;
     latest: string;
     manualFirst: (name: string) => string;
-    unresolvedAsk: (supervisor: string) => string;
+    unresolvedAsk: (owner: string) => string;
+    unresolvedAskOwnerless: (name: string) => string;
     host: string;
     attemptStatus: {
       starting: string;
@@ -198,8 +187,6 @@ export interface Translations {
       restarting: (name: string, action: string) => string;
       startingElsewhere: (name: string, action: string) => string;
       startFailed: (name: string, action: string, support: string) => string;
-      full: (name: string, support: string) => string;
-      fullAsk: (name: string, supervisor: string, support: string) => string;
     };
     workLimit: {
       one: string;
@@ -293,7 +280,6 @@ export interface Translations {
     | "objective"
     | "open"
     | "path"
-    | "policyEnabled"
     | "previous"
     | "priority"
     | "progress"
@@ -344,43 +330,20 @@ export interface Translations {
     denied: (name: string, host: string, provider: string) => string;
   };
   agentInstances: Record<
-    | "description"
-    | "legacyUnavailable"
     | "administratorSupport"
-    | "bringBack"
-    | "makeEmployee"
-    | "makeEmployeeNotice"
     | "name"
-    | "custody"
-    | "personal"
-    | "company"
-    | "supervisor"
-    | "definition"
     | "start"
     | "home"
-    | "spaces"
-    | "manage"
     | "rename"
     | "suspend"
-    | "archive"
     | "delete"
     | "restore"
-    | "adopt"
-    | "supervise"
-    | "grant"
-    | "member"
-    | "use"
-    | "inspect"
-    | "manageAccess"
-    | "grantsNotice"
-    | "retention"
     | "retry"
     | "abandon"
     | "abandoned"
     | "unconfirmed"
     | "refresh"
     | "loading"
-    | "none"
     | "more"
     | "fact"
     | "addFact"
@@ -389,28 +352,13 @@ export interface Translations {
     | "exportMemory"
     | "importMemory"
     | "replaceMemory"
-    | "confirm"
-    | "companyCopy"
-    | "companyCopyNotice"
-    | "status"
-    | "active"
-    | "suspended"
-    | "archived"
-    | "deleted"
-    | "provisioning"
-    | "instructions"
-    | "businessDefinition"
-    | "useOnly"
-    | "operationError"
-    | "source",
+    | "operationError",
     string
   > & {
     connections: {
-      peopleNeedInspect: (name: string) => string;
       heading: string;
       intro: (name: string) => string;
       adminControl: string;
-      exposure: (name: string) => string;
       empty: string;
       loadFailed: string;
       writeFailed: string;
@@ -427,9 +375,6 @@ export interface Translations {
       unsupported: string;
       active: (name: string, names: string) => string;
       disclosure: (name: string) => string;
-      chatUse: (name: string) => string;
-      chatOnly: (person: string, name: string) => string;
-      manage: (name: string) => string;
       packageOrigin: (source: string, person: string) => string;
       reasons: Record<
         | "switched-off"
@@ -445,42 +390,23 @@ export interface Translations {
     welcome: {
       title: (name: string) => string;
       body: (name: string) => string;
-      ownFiles: (name: string) => string;
-      assistantNoMyFiles: (name: string) => string;
       sharedReadable: (name: string) => string;
       prefilled: string;
       firstMessage: (name: string) => string;
       tipFiles: (name: string) => string;
       tipWork: (name: string) => string;
-      tipAccess: string;
-      companyNotice: (name: string) => string;
     };
-    chat: {
-      subline: (
-        kind: "personal" | "company",
-        own: boolean,
-        owner: string,
-        supervisor: string,
-      ) => string;
-      alsoWorking: string;
-      colleagues: (person: string, name: string) => string;
-    };
-    fileNeedsInspect: (name: string, supervisor: string) => string;
+    chat: { alsoWorking: string };
     busy: (name: string) => string;
     conversationLimit: (name: string) => string;
     restarting: (name: string) => string;
     startingElsewhere: (name: string) => string;
-    fullStart: (name: string, support: string) => string;
-    fullStartAsk: (name: string, supervisor: string, support: string) => string;
     interruptedByManager: (name: string) => string;
     interruptedByRecovery: (name: string) => string;
     interrupted: (name: string) => string;
     interruptedByService: string;
     create: {
-      title: (kind: "personal" | "company") => string;
-      step: (n: number) => string;
       namePlaceholder: string;
-      nameHelp: (kind: "personal" | "company") => string;
       nameInvalid: string;
       roleHeading: (name: string) => string;
       roleHeadingUnnamed: string;
@@ -491,28 +417,14 @@ export interface Translations {
       replaceBrief: string;
       keepBrief: string;
       useRoleBrief: string;
-      brief: (name: string) => string;
-      briefUnnamed: (kind: "personal" | "company") => string;
-      briefHelp: (name: string) => string;
-      briefHelpUnnamed: (kind: "personal" | "company") => string;
       briefPlaceholder: string;
-      briefRequired: string;
       briefTooLong: string;
-      useCustomAgent: string;
-      useRole: string;
-      customAgent: string;
-      customAgentNone: string;
       next: string;
       back: string;
-      supervisorHeading: (name: string) => string;
-      supervisorHelp: (name: string) => string;
-      settingUp: (name: string) => string;
       slow: string;
       unconfirmed: (name: string) => string;
       failed: (name: string) => string;
       briefFailed: string;
-      companyRefused: string;
-      addedNoConversation: (name: string) => string;
     };
     files: {
       recovery: {
@@ -528,13 +440,10 @@ export interface Translations {
         copy: (path: string) => string;
         accept: string;
         confirm: (name: string) => string;
-        inspect: (folder: string, file: string) => string;
         acknowledge: string;
         accepted: (folder: string, file: string) => string;
-        rootFolder: string;
         active: string;
         settled: string;
-        hostUnconfirmed: string;
         absent: string;
         unknown: string;
         ready: (name: string) => string;
@@ -544,10 +453,6 @@ export interface Translations {
       name: string;
       size: string;
       modified: string;
-      uploadsHint: (name: string) => string;
-      outputsHint: (name: string) => string;
-      producedBy: (name: string, date: string) => string;
-      add: string;
       drop: (name: string) => string;
       choose: string;
       newFolder: string;
@@ -556,27 +461,19 @@ export interface Translations {
       move: string;
       moveTo: string;
       deleteConfirm: (file: string) => string;
-      needsInspect: (name: string, supervisor: string) => string;
-      readOnlyHint: (name: string) => string;
-      emptyRoot: (name: string) => string;
-      emptyRootReader: string;
       uploading: (percent: number) => string;
       saved: (name: string) => string;
       savedAs: (file: string) => string;
       refused: (file: string) => string;
       noAccess: (name: string) => string;
-      full: (name: string, support: string) => string;
-      fullAsk: (name: string, supervisor: string, support: string) => string;
       tooLarge: (file: string, max: string) => string;
       listFailed: (name: string) => string;
-      accessNotSaved: (name: string) => string;
       listLive: (name: string) => string;
       invalidName: string;
       reserved: (name: string) => string;
       nameTaken: string;
       fileChanged: string;
       folderNotEmpty: string;
-      notActive: (name: string) => string;
       notFound: string;
       actionFailed: string;
       checkAgain: string;
@@ -597,72 +494,20 @@ export interface Translations {
     memoryInvalid: string;
     providerFallback: string;
     filesBusy: (name: string) => string;
-    assistants: {
-      title: string;
-      description: string;
-      add: string;
-      none: string;
-      othersHeading: string;
-      ownerLine: (owner: string) => string;
-      allowance: (count: number, max: number, name: string) => string;
-      limitReached: (count: number, max: number, name: string) => string;
-      limitUnfinished: (name: string) => string;
-      noneFree: (administrator: boolean, provider: string) => string;
-      noPermission: string;
-      notOffered: string;
-      listFailed: string;
-    };
-    employees: {
-      title: string;
-      description: string;
-      add: string;
-      none: string;
-      adminsAdd: string;
-      supervisorLine: (supervisor: string) => string;
-      allowance: (count: number, max: number) => string;
-      limitReached: (max: number, provider: string) => string;
-      notOffered: string;
-      listFailed: string;
-    };
-    group: {
-      active: string;
-      paused: string;
-      retired: string;
-      unfinished: string;
-    };
+    group: { unfinished: string };
     unfinished: (name: string) => string;
     finishSetup: string;
     remove: string;
     unfinishedElsewhere: (name: string) => string;
     unfinishedCompleted: (name: string) => string;
-    marker: { ai: string; aiAssistant: string; aiEmployee: string };
+    marker: { ai: string };
     conversations: {
       with: (person: string) => string;
-      empty: string;
       untitled: string;
-      yours: string;
       running: string;
-      ownOnly: string;
       loadFailed: string;
-      noUse: (supervisor: string) => string;
     };
     access: {
-      heading: (name: string) => string;
-      use: string;
-      inspect: string;
-      manage: string;
-      useHelp: (name: string) => string;
-      inspectHelp: (name: string) => string;
-      chatOnlyNote: (person: string, name: string) => string;
-      manageHelp: (name: string) => string;
-      supervisorNote: (name: string) => string;
-      supervisorHint: (name: string) => string;
-      filesFollow: (name: string) => string;
-      onlyYou: string;
-      manageIncludes: string;
-      manageNeedsInspect: (name: string) => string;
-      lastManager: (name: string) => string;
-      ownManage: string;
       add: string;
       searchHint: string;
       noResults: string;
@@ -671,9 +516,6 @@ export interface Translations {
       notFoundFull: string;
       searchFailed: string;
       alreadyHasAccess: (person: string) => string;
-      saved: string;
-      remove: string;
-      removeConfirm: (person: string, name: string) => string;
     };
     interrupt: {
       title: (name: string) => string;
@@ -689,68 +531,42 @@ export interface Translations {
     lifecycleAction: {
       suspend: string;
       restore: string;
-      archive: string;
       delete: string;
       adopt: string;
-      supervise: string;
-      grant: string;
     };
     unavailable: StorageUnavailableTranslations;
-    header: {
-      line: (
-        kind: "personal" | "company",
-        own: boolean,
-        owner: string,
-        supervisor: string,
-      ) => string;
-      yourAccess: string;
-    };
     state: {
       working: string;
       idle: string;
       lastActive: (time: string) => string;
       neverUsed: string;
       paused: string;
-      retired: string;
-      deleted: string;
       unfinished: string;
       unavailable: string;
       changing: string;
     };
     notFound: string;
     backToList: string;
-    pausedNotice: (name: string) => string;
-    retiredNotice: (name: string) => string;
-    deletedNotice: (name: string) => string;
-    accessWithdrawn: (name: string) => string;
     tabs: {
       conversations: string;
       files: string;
       work: string;
-      memory: string;
-      access: string;
       settings: string;
     };
     pending: (name: string) => string;
     settings: {
       renamed: string;
-      assignments: (name: string) => string;
       briefNote: (name: string) => string;
       briefApplied: string;
-      useCustomAgent: string;
-      pauseConfirm: (name: string) => string;
       runningNow: (name: string) => string;
-      retireConfirm: (name: string, kind: "personal" | "company") => string;
       deleteConfirm: (name: string) => string;
       deleteUnverified: (name: string, provider: string) => string;
       typeName: (name: string) => string;
       deleting: (name: string) => string;
       deleted: (name: string) => string;
-      deletedClearing: (name: string, kind: "personal" | "company") => string;
+      deletedClearing: (name: string) => string;
       abandonConfirm: (name: string) => string;
       abandonRefused: string;
-      employeeName: string;
-      employeeAdded: (name: string) => string;
       automatic: (name: string) => string;
     };
   };
@@ -1058,11 +874,8 @@ export interface Translations {
     };
   };
   storageSpaces: {
-    agentFilesOf: (name: string) => string;
-    agentFilesRecoveryNote: (name: string) => string;
-    agentFilesUnknown: string;
-    agentFilesRecoveryUnknown: string;
     membersHint: string;
+    openSynths: string;
     createOff: string;
     confirmAction: string;
     recovery: string;
@@ -1445,18 +1258,11 @@ export interface Translations {
     synthsMarkOwnerless: (count: number, ownerless: number) => string;
     synthsOff: string;
     synthsUnavailable: string;
-    myAssistants: string;
-    aiEmployees: string;
-    assistantsOff: string;
-    aiEmployeesOff: string;
-    agentsUnavailable: string;
     recentChats: string;
     newChat: string;
     chats: string;
     demoChats: string;
-    agents: string;
     scheduledTasks: string;
-    agentsDisabledTooltip: string;
     channels: string;
     files: string;
   };

@@ -13,7 +13,6 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { TelegramInstanceNote } from "@/components/workspace/telegram/instance-controls";
-import { legacyInstance } from "@/core/agent-instances/legacy";
 import { useBranding } from "@/core/features";
 import { useI18n } from "@/core/i18n/hooks";
 
@@ -59,10 +58,7 @@ export function DeleteAgentDialog({
               )
             : copy.settings.deleteConfirm(instance.name)}
         </DialogDescription>
-        <TelegramInstanceNote
-          instance={legacyInstance(instance)}
-          kind="delete"
-        />
+        <TelegramInstanceNote instance={instance} kind="delete" />
         {instance.working && <p>{copy.settings.runningNow(instance.name)}</p>}
         <label htmlFor={id}>{copy.settings.typeName(instance.name)}</label>
         <Input

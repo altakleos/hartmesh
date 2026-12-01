@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { usePromptInputController } from "@/components/ai-elements/prompt-input";
 import type { FileInMessage } from "@/core/messages/utils";
 
+import { isAttachedPath } from "./attached-paths";
 import { useAgentFileTransfers } from "./file-transfers";
 
 type SavedConversationFile = FileInMessage & {
@@ -15,17 +16,13 @@ function savedReference(
   path: string | undefined,
   size: number | undefined,
 ): SavedConversationFile | null {
-  if (
-    !path?.startsWith("/mnt/user-data/uploads/") ||
-    !Number.isSafeInteger(size) ||
-    size! < 0
-  )
+  if (!isAttachedPath(path) || !Number.isSafeInteger(size) || size! < 0)
     return null;
   const filename = path.split("/").at(-1);
   return filename &&
     !/[\\/\p{Cc}]/u.test(filename) &&
     ![".", ".."].includes(filename) &&
-    path === `/mnt/user-data/uploads/${filename}`
+    path.endsWith(`/uploads/${filename}`)
     ? { path, filename, size: size!, status: "uploaded" }
     : null;
 }

@@ -1,33 +1,35 @@
 import { useEffect, useId, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
-import {
-  usePersonName,
-  useSupervisorName,
-} from "@/components/workspace/person-name";
+import { usePersonName } from "@/components/workspace/person-name";
 import type { WorkCapacity, WorkRecord } from "@/core/agent-instances/api";
 import type { Refusal } from "@/core/agent-instances/errors";
 import type { AgentBlock } from "@/core/agent-instances/presentation";
+import {
+  filesFull,
+  pausedRefusal,
+  synthRefusal,
+  type RefusalReader,
+} from "@/core/agent-instances/refusals";
+import type { SynthDetail } from "@/core/agent-instances/synths";
 import { workActivationBlock } from "@/core/agent-instances/work-presentation";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useBranding, useStorage } from "@/core/features";
 import { EXECUTION_REASONS } from "@/core/features/api";
 import { useI18n } from "@/core/i18n/hooks";
 
-import { ExecutionNotice, ProviderSupportLink } from "./execution-notice";
-import type { WorkInstance } from "./work-attempt-box";
+import { ExecutionNotice } from "./execution-notice";
 
 export interface WorkActivationProps {
-  instance: WorkInstance;
+  instance: SynthDetail;
+  reader: RefusalReader;
   record: WorkRecord;
   allowed: boolean;
-  policyEnabled: boolean;
   pending: boolean;
   unavailable?: AgentBlock | null;
   capacity?: WorkCapacity;
   disabled: boolean;
-  canCreateConversation: boolean;
-  activate: (newConversation: boolean) => void;
+  activate: () => void;
 }
 function CapacityLine({ entry }: { entry: WorkCapacity["running"][number] }) {
   const { t } = useI18n();
@@ -48,11 +50,13 @@ function CapacityLine({ entry }: { entry: WorkCapacity["running"][number] }) {
 }
 export function WorkActivationRefusal({
   instance,
+  reader,
   refusal,
   action,
   capacity,
 }: {
-  instance: WorkInstance;
+  instance: SynthDetail;
+  reader: RefusalReader;
   refusal: Refusal;
   action: string;
   capacity?: WorkCapacity;
@@ -61,15 +65,10 @@ export function WorkActivationRefusal({
   const { user } = useAuth();
   const branding = useBranding();
   const storage = useStorage();
-  const supervisor = useSupervisorName(instance.supervisor.subject_id);
   const copy = t.agentWork;
-  const support =
-    user?.system_role === "admin"
-      ? (branding.providerName ?? t.agentInstances.providerFallback)
-      : t.agentInstances.administratorSupport;
   const name = instance.name;
-  let sentence: React.ReactNode = t.agentInstances.operationError;
-  let help = false;
+  let sentence: React.ReactNode =
+    synthRefusal(t, refusal.reason, reader) ?? t.agentInstances.operationError;
   switch (refusal.reason) {
     case "busy":
       sentence = copy.attempt.busy(name, action);
@@ -81,11 +80,7 @@ export function WorkActivationRefusal({
       sentence = copy.attempt.restarting(name, action);
       break;
     case "files-full":
-      sentence =
-        (instance.permissions & 6) === 6
-          ? copy.attempt.full(name, support)
-          : copy.attempt.fullAsk(name, supervisor, support);
-      help = true;
+      sentence = filesFull(t, reader);
       break;
     case "storage-busy":
       sentence = t.agentInstances.filesBusy(name);
@@ -128,28 +123,17 @@ export function WorkActivationRefusal({
       );
     }
   }
-  return (
-    <div role="alert">
-      {sentence}
-      {help && user?.system_role === "admin" && (
-        <ProviderSupportLink
-          provider={branding.providerName}
-          supportURL={branding.supportURL}
-        />
-      )}
-    </div>
-  );
+  return <div role="alert">{sentence}</div>;
 }
 export function WorkActivation({
   instance,
+  reader,
   record,
   allowed,
-  policyEnabled,
   pending,
   unavailable,
   capacity,
   disabled,
-  canCreateConversation,
   activate,
 }: WorkActivationProps) {
   const { t } = useI18n();
@@ -157,7 +141,6 @@ export function WorkActivation({
   const branding = useBranding();
   const storage = useStorage();
   const copy = t.agentWork;
-  const [newConversation, setNewConversation] = useState(false);
   const [free, setFree] = useState(false);
   const full = !!capacity && capacity.in_use >= capacity.max;
   const previousFull = useRef(full);
@@ -170,7 +153,6 @@ export function WorkActivation({
   const blocked = workActivationBlock({
     pending,
     status: instance.status,
-    policy: policyEnabled,
     execution: record.execution_available && !unavailable,
     busy: instance.home?.state === "busy",
     reconcile: record.needs_mandate_reconciliation,
@@ -190,13 +172,7 @@ export function WorkActivation({
       sentence = t.agentInstances.pending(name);
       break;
     case "paused":
-      sentence = t.agentInstances.pausedNotice(name);
-      break;
-    case "retired":
-      sentence = t.agentInstances.retiredNotice(name);
-      break;
-    case "policy":
-      sentence = copy.policyDisabled(name);
+      sentence = pausedRefusal(t, reader);
       break;
     case "execution":
       sentence =
@@ -220,7 +196,10 @@ export function WorkActivation({
         );
       break;
     case "reconcile":
-      sentence = copy.reconcileNeeded(name);
+      sentence =
+        reader.owner === null
+          ? copy.reconcileNeededOwnerless(name)
+          : copy.reconcileNeeded(name, reader.owner);
       break;
     case "capacity":
       sentence =
@@ -231,24 +210,13 @@ export function WorkActivation({
   }
   return (
     <div className="space-y-2">
-      {record.attempt && canCreateConversation && (
-        <label className="flex items-center gap-2">
-          <input
-            type="checkbox"
-            checked={newConversation}
-            disabled={disabled}
-            onChange={(event) => setNewConversation(event.target.checked)}
-          />
-          {copy.newConversation}
-        </label>
-      )}
       <Button
         disabled={disabled || !!blocked}
         aria-describedby={sentence ? description : undefined}
         onClick={() => {
           if (disabled || blocked) return;
           setFree(false);
-          activate(newConversation);
+          activate();
         }}
       >
         {record.attempt ? copy.resume : copy.activate}

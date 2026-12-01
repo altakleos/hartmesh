@@ -31,6 +31,7 @@ import {
 import { cn } from "@/lib/utils";
 
 import { useArtifacts } from "./context";
+import { SynthFileActions } from "./synth-file-actions";
 
 export function ArtifactFileList({
   archiveDownloadsEnabled = true,
@@ -54,6 +55,8 @@ export function ArtifactFileList({
   const conversation = useConversationFiles();
   const archiveAllowed =
     archiveDownloadsEnabled && !conversation.agent && !conversation.locked;
+  // Nothing of a synth opens while its files are being changed or moved.
+  const moving = conversation.detail?.home?.state === "busy";
   const { localSkillManagement: canInstallSkill } = useCustomerAdministration();
   const { select: selectArtifact, setOpen } = useArtifacts();
   const [downloadingArchive, setDownloadingArchive] = useState(false);
@@ -185,7 +188,7 @@ export function ArtifactFileList({
             <CardHeader className="grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 pr-2 pl-1">
               <CardTitle className="relative min-w-0 pl-8 leading-tight [overflow-wrap:anywhere] break-words">
                 <div className="min-w-0">
-                  {conversation.agent && !conversation.locked ? (
+                  {conversation.agent && !conversation.locked && !moving ? (
                     <a
                       href={urlOfArtifact({ filepath: file, threadId })}
                       target="_blank"
@@ -222,7 +225,7 @@ export function ArtifactFileList({
                       {t.common.install}
                     </Button>
                   )}
-                {!conversation.locked && (
+                {!conversation.locked && !moving && (
                   <Button variant="ghost" asChild>
                     <a
                       href={urlOfArtifact({
@@ -241,6 +244,19 @@ export function ArtifactFileList({
                 )}
               </CardAction>
             </CardHeader>
+            {conversation.detail &&
+              !conversation.locked &&
+              (moving ? (
+                <p className="text-sm" role="status">
+                  {t.agentInstances.filesBusy(conversation.detail.name)}
+                </p>
+              ) : (
+                <SynthFileActions
+                  synth={conversation.detail}
+                  threadId={threadId}
+                  file={file}
+                />
+              ))}
           </Card>
         ))}
       </ul>

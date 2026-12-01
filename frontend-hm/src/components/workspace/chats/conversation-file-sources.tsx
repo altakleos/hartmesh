@@ -209,6 +209,24 @@ export function ConversationFileSources({
           {copy.browseAgents}
         </Button>
       )}
+      {destination.instance && (
+        <Button
+          variant="outline"
+          type="button"
+          onClick={() => {
+            const { id, name } = destination.instance!;
+            select({
+              thread_id: "",
+              title: t.synths.library.switch,
+              instanceId: id,
+              instanceName: name,
+              library: "",
+            });
+          }}
+        >
+          {t.synths.library.switch}
+        </Button>
+      )}
       {typeof browse === "object" && <p>{browse.name}</p>}
       {browse === "agents" ? (
         <Agents select={setBrowse} />

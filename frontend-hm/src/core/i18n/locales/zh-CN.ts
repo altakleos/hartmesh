@@ -7,41 +7,34 @@ export function createZhCN(product: string): Translations {
     people: {
       you: "你",
       youInline: "你",
-      aManager: "一位管理员",
       formerNamed: (person) => `${person}（已停用）`,
       former: "一位前同事",
       unknown: "一位同事",
     },
     attention: {
-      navCount: (pending, routing) =>
-        routing === 0
-          ? `${pending} 项等待你的回复`
-          : `${pending} 项等待你的回复，${routing} 项等待指定接收人`,
+      navCount: (pending) => `${pending} 条等待你回复`,
+      waitingOwner: (name) => `${name} 无所有者，它的问题会等待下一位所有者。`,
       title: "关注事项",
       pending: "需要你的输入",
-      routing: "需要指定接收人",
       answered: "等待核查",
       all: "共享请求",
       empty: "此视图暂无请求。",
       unavailable: "当前部署或权限不支持关注事项。",
       notice: (name) =>
-        `回复会保存，但不会启动工作。要让${name ?? "AI 助理或 AI 员工"}继续，请打开任务并点击恢复。`,
+        `回复会被保存，但不会启动任何工作。要让 ${name ?? "该 Synth"} 继续，请打开任务并点击“继续”。`,
       question: "问题",
       reason: "原因",
       expected: "预期回复",
       information: "信息",
       decision: "决定",
       review: "结果审核",
-      recipient: "谁来回答",
-      defaultRecipient: "留空以使用符合权限的人类主管。",
       create: "请求人类输入",
       purpose: "用途",
       choices: "选项（可选，每行一个）",
-      shared: (name) => `所有能查看${name}全部工作的人都能阅读问题和回复。`,
+      shared: (name) => `共享给 ${name} 的每个人都可以阅读问题和回复。`,
       send: "提交回复",
       supplied: "已提供信息",
       cannot_provide: "无法提供",
-      wrong_recipient: "接收人有误",
       text: "回复",
       choice: "选项",
       disposition: "回复类型",
@@ -49,8 +42,6 @@ export function createZhCN(product: string): Translations {
       readNotice: "阅读不会解决此请求。",
       history: "请求历史",
       responses: "人类回复",
-      route: "指定接收人",
-      unassign: "清除接收人",
       withdraw: "撤回请求",
       note: "决定或撤回原因",
       decide: "记录正式决定",
@@ -58,7 +49,7 @@ export function createZhCN(product: string): Translations {
       ack: "我已审核此确切结果陈述及回复。尚未核查来源的当前内容。",
       refresh: "刷新",
       reset: "放弃过期表单并重新加载",
-      stale: "请求已更改。回复前请检查当前问题和接收人。",
+      stale: "请求已更改。回复前请检查当前问题。",
       retry: "重试原提交",
       unconfirmed: "尚未确认是否已保存。请重试相同的提交；不会重复保存。",
       receipt: "已保存回复回执",
@@ -79,22 +70,18 @@ export function createZhCN(product: string): Translations {
       outcome: "已提交的结果陈述",
       state: "请求状态",
       activity: "最近活动",
-      recipientMissing: "暂时无人。管理者需要选择一位同事。",
       readState: "已读至版本",
       sources: "来源引用",
-      createUnavailable: "新请求需要启用策略且已协调的活动 Work。",
-      noPermission: "您没有查看请求的权限。",
+      noPermission: "你没有查看请求的权限。",
       unavailableStill: (name) =>
-        `您仍可阅读请求并回复。回复会保留，直到${name ?? "AI 助理和 AI 员工"}能够再次工作。`,
+        `你仍然可以阅读问题并回复。回复会一直保留，直到 ${name ?? "Synth"} 可以再次工作。`,
       loadError: "无法加载请求。请检查连接并刷新。",
       emptyPending:
-        "目前没有需要您提供的信息。AI 助理或 AI 员工需要您提供文件、事实或决定时，请求会显示在这里。",
-      recipientDefault: (supervisor) => `${supervisor}（监督者）`,
-      recipientNone: "暂时无人",
+        "没有需要你处理的事项。当 Synth 需要你提供文件、信息或决定时，问题会显示在这里。",
       savedAt: (time) => `已于${time}保存。`,
-      readCurrent: "您已阅读最新版本。",
+      readCurrent: "你已阅读最新版本。",
       readStale: "阅读后已有更改。",
-      sourceUnavailable: "您已无法访问此文件。",
+      sourceUnavailable: "你已无法访问此文件。",
       closedReason: {
         resolved: "已回答并检查",
         superseded: "已由新问题替代",
@@ -112,7 +99,7 @@ export function createZhCN(product: string): Translations {
         cancel: "已关闭：任务已撤回",
         reopen: "已关闭：任务已重新开放",
         changes_requested: "已关闭：已要求更改",
-        reconcile_mandate: "已按更新后的工作说明检查",
+        reconcile_mandate: "已按更新后的职责说明检查",
         other: "已更新",
       },
     },
@@ -120,13 +107,15 @@ export function createZhCN(product: string): Translations {
       title: (name) => `${name} 提议的任务`,
       deadline: "提及的截止时间",
       note: (name) =>
-        `此提议来自与 ${name} 的 Telegram 对话，请在那里确认或放弃。此消息没有保存或启动任务。已确认的任务会显示在“工作”页签。`,
+        `此提议来自与 ${name} 的 Telegram 对话，请在那里确认或放弃。此消息没有保存或启动任务。已确认的任务会显示在任务标签页。`,
+      audience: (name) =>
+        `共享给 ${name} 的每个人都将看到此任务及其备注和结果。这里提到的本对话文件会被复制到任务中。`,
+      audiencePrivate: "这里提到的本对话文件会被复制到任务中。",
     },
     agentWork: {
       stopPending: (name) => `正在停止${name}的工作，可能需要一分钟。`,
       stopNothing: (name) => `没有需要停止的工作：${name}已经停止处理此任务。`,
       stopFailed: "无法停止工作，请重试。",
-      newConversation: "使用新对话",
       reconcileAttempt: "手动关闭此工作",
       containmentReceipt: (name) => `关闭${name}工作环境的更改`,
       containmentNotice: (name) =>
@@ -159,16 +148,9 @@ export function createZhCN(product: string): Translations {
       },
       resetResponse: "为当前记录重置回复",
       replaceUnavailable: "替换引用列表，包括删除不可访问的引用。",
-      title: "工作",
+      title: "任务",
       recordsOnly: (name) =>
         `保存任务不会启动工作。点击“执行此工作”或“恢复”后，${name}才开始工作。`,
-      visibility: (supervisor) =>
-        `要查看和分配任务，您需要“可聊天”和“可查看所有工作”权限。请联系${supervisor}。`,
-      policyDisabled: (name) =>
-        `${name}的任务功能已关闭。管理者可以在${name}的设置标签页开启。以前保存的任务仍可阅读。`,
-      policyEnabled: "启用工作跟踪",
-      policyNotice:
-        "这会更改定义。使用该定义的 AI 助理和 AI 员工会保留当前设置，直到管理者应用更新后的工作说明。不会自动启动任何工作。",
       reviewRequired: "要求人工审核",
       responsibility: "职责",
       objective: "目标",
@@ -177,7 +159,7 @@ export function createZhCN(product: string): Translations {
       due: "截止时间（本地时间；不会自动启动）",
       delegate: "委派工作",
       sharedNotice: (name) =>
-        `所有能查看${name}全部工作的人都能阅读任务和备注。请只填写您愿意分享的内容。`,
+        `共享给 ${name} 的每个人都可以看到每个任务及其备注、问题、回答、结果和文件。请只写你愿意共享的内容。`,
       empty: "暂无工作记录。",
       open: "待处理",
       blocked: "受阻",
@@ -194,13 +176,15 @@ export function createZhCN(product: string): Translations {
       cancel: "撤回任务",
       reopen: "重新打开工作",
       changes_requested: "要求修改",
-      reconcile_mandate: "按更新后的工作说明确认",
+      reconcile_mandate: "按更新后的职责说明确认",
       accept: "接受结果陈述",
-      reconcileNeeded: (name) =>
-        `保存此任务后，${name}的工作说明已更改。管理者需要确认任务仍然适用，${name}才能处理。`,
+      reconcileNeeded: (name, owner) =>
+        `此任务保存后，${name} 的职责说明发生了变化。${owner} 需要确认任务仍然适用，${name} 才能继续。`,
+      reconcileNeededOwnerless: (name) =>
+        `此任务保存后，${name} 的职责说明发生了变化。需要由它的下一位所有者确认任务仍然适用，${name} 才能继续。`,
       note: "备注或回复",
       input: "提供事实信息",
-      decide: "记录管理员决定",
+      decide: "记录所有者的决定",
       inputNotice: (name) =>
         `此处提供的信息不会解决问题或批准决定，也不会启动工作。要让${name}继续，请点击恢复。`,
       unchecked: "尚未检查当前内容。引用不证明文件存在，也不证明内容已经审核。",
@@ -226,10 +210,10 @@ export function createZhCN(product: string): Translations {
       reportedComplete: (name) => `${name}已报告完成`,
       creator: "委派人",
       human: "人员",
-      nonhuman: "AI 员工",
+      nonhuman: "Synth",
       stop: "停止",
       stopConfirm: (name) =>
-        `停止${name}处理此任务吗？${name}已经完成的内容会保留在${name}的文件中，任务保持开放，您之后可以点击恢复。`,
+        `停止${name}处理此任务吗？${name}已经完成的内容会保留在${name}的文件中，任务保持开放，你之后可以点击恢复。`,
       stopNow: "立即停止",
       keepWorking: "继续工作",
       stopped: (person, time) =>
@@ -241,35 +225,30 @@ export function createZhCN(product: string): Translations {
         `服务重启或维护导致工作停止。${name}已经完成的内容保留在${name}的文件中。点击恢复以继续。`,
       stoppedPlain: "已停止。点击恢复以继续。",
       uncertainWaiting: (name) =>
-        `${name}的最后一步没有返回结果。待${name}的其他对话结束后，将关闭${name}的工作环境；之后可恢复此任务。`,
+        `${name}的最后一步没有返回结果。待${name}的其他工作结束后，将关闭${name}的工作环境；之后可恢复此任务。`,
       attemptFailed: (name, support) =>
         `${name}因错误停止了此任务。请点击恢复以重试；如果持续发生，请联系${support}。`,
       endedWithoutReport: (name) =>
         `${name}停止了工作，但没有报告结果或在此任务上提问。${name}最后写下的内容在对话中。如果${name}在那里提问，请先在对话中回答或编辑任务，然后点击恢复。`,
       recoverActivationNote: "这不会重复启动工作。",
-      giveNeedsChat: (name, supervisor) =>
-        `要向${name}分配任务，您还需要“可聊天”权限。请联系${supervisor}。`,
       advanced: "高级",
       latest: "（最新）",
       manualFirst: (name) =>
         `请在${name}的设置标签页暂停并恢复${name}，然后返回此处。`,
-      unresolvedAsk: (supervisor) => `请联系${supervisor}检查此情况。`,
+      unresolvedAsk: (owner) => `请 ${owner} 查看此事。`,
+      unresolvedAskOwnerless: (name) => `请联系管理员为 ${name} 指定所有者。`,
       host: "服务",
       attempt: {
         busy: (name, action) =>
           `同时运行的工作过多，因此${name}未能启动。请稍后再次点击${action}。`,
         runLimit: (name, action) =>
-          `${name}已在两个对话中工作。请在其中一个结束后点击${action}。`,
+          `${name} 已在同时处理两项工作。请在其中一项结束后点击${action}。`,
         restarting: (name, action) =>
-          `${name}的工作环境正在重启。请几分钟后再次点击${action}。`,
+          `${name} 需要重新启动。请几分钟后再次点击${action}。`,
         startingElsewhere: (name, action) =>
-          `另一个对话正在启动${name}。请稍后再次点击${action}。`,
+          `${name} 正在为其他工作启动。请稍后再次点击${action}。`,
         startFailed: (name, action, support) =>
           `${name}的工作环境无法启动，未执行任何工作。请点击${action}重试；如果持续发生，请联系${support}。`,
-        full: (name, support) =>
-          `${name}的文件空间已满，因此${name}无法启动。请在${name}的文件标签页删除文件，或联系${support}增加空间。`,
-        fullAsk: (name, supervisor, support) =>
-          `${name}的文件空间已满，因此${name}无法启动。请联系${supervisor}删除文件，或联系${support}增加空间。`,
       },
       workLimit: {
         one: "另一个任务正在运行，此处一次只能运行一个。该任务结束后即可启动此任务。",
@@ -301,7 +280,7 @@ export function createZhCN(product: string): Translations {
         cancel: "任务已撤回",
         reopen: "任务已重新开放",
         changes_requested: "已要求更改",
-        reconcile_mandate: "已按更新后的工作说明检查",
+        reconcile_mandate: "已按更新后的职责说明检查",
         reconcile_attempt: "已手动关闭",
         stop: "已请求停止",
         attempt_settled: "工作已结束",
@@ -322,7 +301,7 @@ export function createZhCN(product: string): Translations {
         idle: (name) =>
           `${name}没有完成此任务，且${name}的工作环境在一段时间未使用后关闭。`,
         lifecycle: (name) =>
-          `管理者在${name}处理此任务时暂停或停用了${name}，或更改了${name}的权限、监督者或工作说明，关闭了${name}的工作环境。`,
+          `${name} 工作期间，其所有者暂停了 ${name} 或修改了职责说明，这停止了这项工作。`,
         storageRecovery: (name) =>
           `这项任务期间，${name} 的工作区已关闭。请先检查文件，再继续。`,
         operator: (name, provider) =>
@@ -339,7 +318,7 @@ export function createZhCN(product: string): Translations {
     sandboxNetwork: {
       title: "网站被阻止",
       blocked: (name, host, minutes, provider) =>
-        `${name} 尝试访问 ${host}，但该网站不在允许列表中。您可以让 ${name} 的全部对话和任务在 ${minutes} 分钟内访问 ${host}，或继续阻止 ${host}。永久列表由 ${provider} 设置。`,
+        `${name} 尝试访问 ${host}，但该网站不在允许列表中。你可以让 ${name} 的全部对话和任务在 ${minutes} 分钟内访问 ${host}，或继续阻止 ${host}。永久列表由 ${provider} 设置。`,
       neverAllowed: "公司内部网络中的地址始终不能被允许。",
       allow: (minutes) => `允许 ${minutes} 分钟`,
       keepBlocked: "继续阻止",
@@ -352,57 +331,48 @@ export function createZhCN(product: string): Translations {
       deniedAskOwnerless: (name, host, support) =>
         `${name} 无法访问 ${host}，该网站不在允许列表中。请联系管理员为 ${name} 指定所有者，或联系 ${support} 将 ${host} 添加到列表。`,
       denied: (name, host, provider) =>
-        `${name} 无法访问 ${host}，该网站不在允许列表中。如需暂时允许，请在您自己的对话中让 ${name} 访问 ${host}，并在询问时允许该网站。然后请 ${name} 重试，或在已结束的任务上点击恢复。永久列表由 ${provider} 设置。`,
+        `${name} 无法访问 ${host}，该网站不在允许列表中。如需暂时允许，请在你自己的对话中让 ${name} 访问 ${host}，并在询问时允许该网站。然后请 ${name} 重试，或在已结束的任务上点击恢复。永久列表由 ${provider} 设置。`,
     },
     agentInstances: {
       connections: {
-        peopleNeedInspect: (name) =>
-          `要管理哪些人能与${name}协作，你还需要「可查看全部工作」权限。请让另一位管理者为你授予此权限。`,
-        heading: "连接",
+        heading: "公司连接",
         intro: (name) =>
-          `你可以把公司的 MCP 连接分配给${name}，用于对话、任务和产品自动继续的工作。每次操作都可以直接执行，无需事先询问。`,
+          `开启公司连接后，${name} 可以在每个对话和任务中使用它。它使用公司的账号。`,
         adminControl: "管理员可以随时更改连接使用的服务和账号。",
-        exposure: (name) =>
-          `${name}能读取的任何内容都可能通过这些连接发出。即使限制聊天权限，${name}也可能根据读到的内容采取行动，包括连接从公司外部带回的信息。请只分配工作所需的连接。`,
         empty: "公司还没有 MCP 连接。管理员可以在设置中的「工具」里添加。",
         loadFailed: "无法加载当前连接。",
         writeFailed: "无法确认更改。请先检查当前连接，再决定是否重试。",
-        giveTitle: (name, connection) => `将「${connection}」分配给${name}？`,
+        giveTitle: (name, connection) => `为 ${name} 开启 ${connection}？`,
         giveScope: (name) =>
           `${name}可以在对话、任务以及获准软件包发起的工作中使用此连接，也可以用它为无人值守的大型任务生成最终回复。以上用途均无需事先询问。`,
         giveData: (name) =>
-          `${name}可以读取的任何内容，包括对话、附件、文件和公司「共享」文件夹里的内容，都可能被发送到该服务。它可能根据他人的请求或读到的内容采取行动，包括公司外部人员通过连接返回的信息。你决定谁能聊天以及分配哪些连接，外部服务决定返回什么内容。`,
+          `${name}可以读取的任何内容，包括对话、附件、文件和公司「共享」文件夹里的内容，都可能被发送到该服务。它可能根据他人的请求或读到的内容采取行动，包括公司外部人员通过连接返回的信息。你决定共享给谁以及开启哪些连接，外部服务决定返回什么内容。`,
         giveAccount:
           "无论由谁提出请求，服务看到的都是连接配置的账号。管理员可以随时更改服务或账号。",
         brief: (name) =>
-          `你可以通过工作说明指导${name}，但说明无法限制连接实际执行的操作。`,
+          `你可以通过职责说明指导${name}，但说明无法限制连接实际执行的操作。`,
         members: (count, name) =>
-          `目前有 ${count} 人可以与${name}聊天并要求它使用此连接。`,
-        give: "分配连接",
-        changed: "连接或聊天成员已变化。请关闭此窗口，核对最新信息。",
-        givenBy: (person, date) => `${person}于${date}分配`,
-        givenOn: (date) => `于${date}分配`,
-        unsupported: "此连接无法分配。",
+          `共有 ${count} 人可以与 ${name} 对话，并要求它使用此连接。`,
+        give: "开启",
+        changed: "连接或共享对象已变化。请关闭此窗口，核对最新信息。",
+        givenBy: (person, date) => `${person} 于 ${date} 开启`,
+        givenOn: (date) => `于 ${date} 开启`,
+        unsupported: "此连接无法开启。",
         active: (name, names) =>
-          `${name}可以使用：${names}。你在此输入或附加的内容可能被发往这些服务。`,
+          `当你在此发送消息时，${name} 可以使用：${names}。你输入或附加的内容可能被发往这些服务。`,
         disclosure: (name) =>
-          `${name}使用这些连接时无需事先询问。根据他人的请求或自己读到的内容，${name}可能发出你输入或附加的内容，以及它文件中的任何信息。能够管理${name}的人决定为它分配哪些连接。`,
-        chatUse: (name) => `任何能与${name}聊天的人都可以要求它使用连接。`,
-        chatOnly: (person, name) =>
-          `${person}可以要求${name}使用连接，包括发出其文件中的信息。`,
-        manage: (name) =>
-          `更改工作说明、权限、连接和文件，以及暂停、停用或删除${name}。`,
+          `${name} 使用这些连接前不会征求任何人的同意。${name} 资料库中的任何内容也可能通过它们发出。`,
         packageOrigin: (source, person) => `由${source}为${person}发起`,
         reasons: {
           "switched-off": "管理员已关闭此连接。",
-          "not-remote": "此连接会在服务器上启动程序，因此无法分配。",
+          "not-remote": "此连接会启动程序而不是连接到服务，因此无法开启。",
           "per-person-credentials":
-            "此连接使用每个人自己的凭据，因此无法分配。",
+            "此连接使用每个人自己的凭据，因此无法开启。",
           "per-request-credentials":
-            "此连接从每次请求中获取凭据，因此无法分配。",
+            "此连接从每次请求中获取凭据，因此无法开启。",
           "agent-credential":
-            "提供方已将此连接专门保留给一个智能体，因此无法分配。",
-          "long-running": "此连接会在后台运行长任务，因此无法分配。",
+            "你的服务提供方已将此连接专门保留给一个 Synth，因此无法开启。",
+          "long-running": "此连接会在后台运行长任务，因此无法开启。",
           ambiguous:
             "此连接与另一个连接使用相同的标识。管理员需要移除其中一个，然后重新添加。",
         },
@@ -410,55 +380,29 @@ export function createZhCN(product: string): Translations {
       welcome: {
         title: (name) => `${name} 已准备好`,
         body: (name) => `${name} 会在对话之间保留文件和记忆。`,
-        ownFiles: (name) =>
-          `${name} 在自己的文件中工作，不会操作您的文件或浏览器。要给 ${name} 文件，请在这里附加。`,
-        assistantNoMyFiles: (name) => `${name} 无法查看我的文件。`,
         sharedReadable: (name) => `${name} 可以阅读共享文件。`,
         prefilled: "消息框中已准备好第一条消息。只有点击发送后才会发送。",
         firstMessage: (name) =>
           `你好，${name}。请简要介绍你的角色、可以交给你的工作，以及如何交接文件。`,
         tipFiles: (name) => `附加文件以交给 ${name}。`,
-        tipWork: (name) => `在工作标签页给 ${name} 分配任务。`,
-        tipAccess: "在访问权限标签页添加同事。",
-        companyNotice: (name) =>
-          `任何可以查看 ${name} 所有工作的人，都可以阅读与这位 AI 员工的对话。`,
+        tipWork: (name) => `在任务标签页给 ${name} 分配任务。`,
       },
-      chat: {
-        subline: (kind, own, owner, supervisor) =>
-          kind === "company"
-            ? `AI 员工 · 监督者：${supervisor}`
-            : own
-              ? "您的 AI 助理"
-              : `${owner} 的 AI 助理`,
-        alsoWorking: "还在另一个对话中工作",
-        colleagues: (person, name) =>
-          `这是 ${person} 与 ${name} 的对话。${person} 可以阅读您在此发送的内容。`,
-      },
-      fileNeedsInspect: (name, supervisor) =>
-        `要打开 ${name} 的文件，您需要“可查看所有工作”权限。请联系 ${supervisor}。`,
+      chat: { alsoWorking: "同时也在处理其他事情" },
       busy: (name) =>
         `同时运行的工作过多，因此 ${name} 未能启动。请稍后再次发送消息。`,
       conversationLimit: (name) =>
-        `${name} 已在两个对话中工作。请在其中一个结束后再次发送消息。`,
+        `${name} 已在同时处理两项工作。请在其中一项结束后再次发送消息。`,
       restarting: (name) =>
-        `${name} 的工作环境正在重启，等待另一个对话结束。请几分钟后再次发送消息。`,
+        `${name} 需要重新启动，正在等待其他工作完成。请几分钟后再次发送消息。`,
       startingElsewhere: (name) =>
-        `另一个对话正在启动 ${name}。请稍后再次发送消息。`,
-      fullStart: (name, support) =>
-        `${name} 的文件空间已满，因此 ${name} 无法启动。请在 ${name} 的文件标签页删除文件，或联系 ${support} 增加空间。`,
-      fullStartAsk: (name, supervisor, support) =>
-        `${name} 的文件空间已满，因此 ${name} 无法启动。请联系 ${supervisor} 删除文件，或联系 ${support} 增加空间。`,
+        `${name} 正在为其他工作启动。请稍后再次发送消息。`,
       interruptedByManager: (name) =>
-        `管理者更改了 ${name} 的设置，重启了 ${name} 的工作环境并停止了此回复。${name} 文件中已保存的内容没有丢失。请再次发送消息以继续。`,
+        `${name} 的所有者更改了 ${name} 的设置，重启了 ${name} 的工作环境并停止了此回复。${name} 文件中已保存的内容没有丢失。请再次发送消息以继续。`,
       interruptedByRecovery: (name) =>
         `这次回复期间，${name} 的工作区已关闭。请先检查文件，再继续。`,
       interrupted: (name) =>
         `${name} 的工作环境已重启，停止了此回复。请再次发送消息。`,
       interruptedByService: "服务已重启，停止了此回复。请再次发送消息。",
-      bringBack: "重新启用",
-      makeEmployee: "用这份职责说明创建 AI 员工",
-      makeEmployeeNotice:
-        "这会添加一位使用相同职责说明的独立 AI 员工。不会复制文件和记忆；请在新 AI 员工的文件标签页添加所需文件。",
       files: {
         recovery: {
           reader: (name, owner) =>
@@ -480,16 +424,11 @@ export function createZhCN(product: string): Translations {
           accept: "接受文件现状",
           confirm: (name) =>
             `${product} 无法确认这项变更是否已完成。接受后会停止 ${name} 当前的工作，文件将保持现状。正在运行的程序会停止，文件可能不完整。已经开始的回复仍可能送达。如果涉及任务，请先检查任务状态，再继续。`,
-          inspect: (folder, file) =>
-            `请在${folder}中查看 ${file}。上传的文件名可能带有编号。`,
           acknowledge: "我了解这项文件变更可能尚未完成。",
           accepted: (folder, file) =>
             `已接受文件现状。请在${folder}中查看 ${file}。`,
-          rootFolder: "顶层文件夹",
           active: "这项变更仍待确认。",
           settled: "服务已处理这项文件变更。请先检查文件，再继续。",
-          hostUnconfirmed:
-            "服务已检查这项变更，但无法确认结果。请先检查文件，再继续。",
           absent: "没有这项变更的结果记录。",
           unknown: "无法确认这项变更的结果。",
           ready: (name) => `${name} 可以重新开始工作。`,
@@ -499,10 +438,6 @@ export function createZhCN(product: string): Translations {
         name: "名称",
         size: "大小",
         modified: "更改时间",
-        uploadsHint: (name) => `他人提供给 ${name} 的文件`,
-        outputsHint: (name) => `${name} 生成的文件`,
-        producedBy: (name, date) => `由 ${name} 于 ${date} 生成`,
-        add: "添加文件",
         drop: (name) => `将文件拖到此处以提供给 ${name}`,
         choose: "选择文件",
         newFolder: "新建文件夹",
@@ -511,32 +446,19 @@ export function createZhCN(product: string): Translations {
         move: "移动",
         moveTo: "要移动到的文件夹（留空表示顶层）",
         deleteConfirm: (file) => `删除 ${file}？此操作无法撤销。`,
-        needsInspect: (name, supervisor) =>
-          `要查看 ${name} 的文件，您需要“可查看所有工作”权限。请联系 ${supervisor}。`,
-        readOnlyHint: (name) =>
-          `要提供文件给 ${name}，请在与 ${name} 的对话中附加文件。`,
-        emptyRoot: (name) => `此处尚无内容。拖放文件以提供给 ${name}。`,
-        emptyRootReader: "此处尚无内容。",
         uploading: (percent) => `正在上传… ${percent}%`,
         saved: (name) => `已保存在 ${name} 的文件中`,
         savedAs: (file) => `已另存为 ${file}`,
         refused: (file) => `无法保存 ${file}。请重试。`,
-        noAccess: (name) => `您已无法提供文件给 ${name}。`,
-        full: (name, support) =>
-          `${name} 的文件已满。请在 ${name} 的“文件”标签页删除文件，或联系 ${support} 增加容量。`,
-        fullAsk: (name, supervisor, support) =>
-          `${name} 的文件已满。请联系 ${supervisor} 删除文件，或联系 ${support} 增加容量。`,
+        noAccess: (name) => `你已无法提供文件给 ${name}。`,
         tooLarge: (file, max) => `${file} 大于单个文件的上限 ${max}。`,
         listFailed: (name) => `无法加载 ${name} 的文件。请刷新。`,
-        accessNotSaved: (name) =>
-          `尚未保存您对 ${name} 文件的访问权限。请管理者在 ${name} 的“访问权限”标签页重新保存您的权限。`,
-        listLive: (name) => `${name} 正在工作，文件可能在您查看时更改。`,
+        listLive: (name) => `${name} 正在工作，你查看时文件可能会变化。`,
         invalidName: "不能使用该名称。",
         reserved: (name) => `该文件夹供 ${name} 自身的工具使用。`,
         nameTaken: "此处已有同名内容。",
-        fileChanged: "文件在您打开后已更改。请重新加载，您的文本会保留。",
+        fileChanged: "文件在你打开后已更改。请重新加载，你的文本会保留。",
         folderNotEmpty: "删除文件夹前，请先清空其中的内容。",
-        notActive: (name) => `${name} 已暂停或停用，无法更改 ${name} 的文件。`,
         notFound: "该文件或文件夹已不存在。请刷新列表。",
         actionFailed: "操作未成功。请重试。",
         checkAgain: "再次检查",
@@ -555,14 +477,7 @@ export function createZhCN(product: string): Translations {
         "内容过大，无法导入记忆。请粘贴使用“导出记忆”生成的文件内容。",
       memoryInvalid: "这不是记忆导出文件。请粘贴使用“导出记忆”生成的文件内容。",
       create: {
-        title: (kind) =>
-          kind === "personal" ? "添加 AI 助理" : "添加 AI 员工",
-        step: (n) => `第 ${n} 步，共 2 步`,
         namePlaceholder: "例如：报告分析师",
-        nameHelp: (kind) =>
-          kind === "personal"
-            ? "在所有显示这位 AI 助理的地方使用的名称。"
-            : "在所有显示这位 AI 员工的地方使用的名称。",
         nameInvalid: "名称须为 1 至 128 个字符。",
         roleHeading: (name) => `${name} 将做什么？`,
         roleHeadingUnnamed: "此 Synth 将做什么？",
@@ -570,89 +485,23 @@ export function createZhCN(product: string): Translations {
         roleBlankDescription: "自行描述职责。",
         rolesNone: "尚未设置现成的角色。请在下方描述职责。",
         rolesFailed: "无法加载现成的角色。请在下方描述职责，或重试。",
-        replaceBrief: "将您编辑的说明替换为这个角色的说明？",
-        keepBrief: "保留您的说明",
+        replaceBrief: "将你编辑的说明替换为这个角色的说明？",
+        keepBrief: "保留你的说明",
         useRoleBrief: "使用角色的说明",
-        brief: (name) => `${name} 负责什么`,
-        briefUnnamed: (kind) =>
-          kind === "personal" ? "这位 AI 助理负责什么" : "这位 AI 员工负责什么",
-        briefHelp: (name) =>
-          `这些内容将成为 ${name} 的常驻指令。您可在 ${name} 的“设置”标签页更改。`,
-        briefHelpUnnamed: (kind) =>
-          kind === "personal"
-            ? "这些内容将成为这位 AI 助理的常驻指令。您可在“设置”标签页更改。"
-            : "这些内容将成为这位 AI 员工的常驻指令。您可在“设置”标签页更改。",
         briefPlaceholder:
           "用几句话描述职责：做什么、保留什么，以及何时向人提问。",
-        briefRequired: "请简要描述职责。",
         briefTooLong: "职责说明过长。最多可包含 65,536 个字符。",
-        useCustomAgent: "使用您的自定义智能体",
-        useRole: "改为描述职责",
-        customAgent: "自定义智能体",
-        customAgentNone: "您尚无自定义智能体。",
         next: "下一步",
         back: "返回",
-        supervisorHeading: (name) => `谁负责 ${name}`,
-        supervisorHelp: (name) =>
-          `对 ${name} 负责的人。${name} 的问题会优先发送给此人。`,
-        settingUp: (name) => `正在设置 ${name}…`,
         slow: "用时比平常更长。请保持此窗口打开。",
         unconfirmed: (name) =>
           `尚未确认是否已添加 ${name}。请点击重试，不会重复添加。`,
         failed: (name) => `无法添加 ${name}。请重试。`,
         briefFailed: "无法保存职责说明。请重试。",
-        companyRefused: "只有管理员可以添加 AI 员工。",
-        addedNoConversation: (name) =>
-          `已添加 ${name}，但无法打开首个对话。请点击“新建对话”重试。`,
       },
       filesBusy: (name) =>
         `${name} 的文件正在更改，暂时无法使用。请过几分钟再试。`,
-      assistants: {
-        title: "我的助理",
-        description:
-          "AI 助理属于您：在不同对话间保留职责说明、文件和记忆；只有您能使用，除非您添加同事。AI 助理看不到“我的文件”，需要您提供文件。",
-        add: "添加 AI 助理",
-        none: "尚无 AI 助理。",
-        othersHeading: "同事授权您访问的 AI 助理",
-        ownerLine: (owner) => `${owner} 的 AI 助理`,
-        allowance: (count, max, name) =>
-          max === 1
-            ? count === 0
-              ? "您可以添加 1 位 AI 助理。"
-              : `${name} 是您的 AI 助理。每人可拥有 1 位。`
-            : `您已有 ${count} 位 AI 助理，每人最多可有 ${max} 位。`,
-        limitReached: (count, max, name) =>
-          max === 1
-            ? `您已有 AI 助理 ${name}，每人只能有一位。请在 ${name} 的“设置”标签页删除 ${name} 后再添加，或请管理员添加 AI 员工。`
-            : `您已有 ${count} 位 AI 助理，已达个人上限。请在某位 AI 助理的“设置”标签页删除后再添加，或请管理员添加 AI 员工。`,
-        limitUnfinished: (name) =>
-          `${name} 的设置未完成，仍计入您的 AI 助理数量。请先在“未完成”下完成或移除 ${name}。`,
-        noneFree: (administrator, provider) =>
-          `目前无法添加 AI 助理：此处允许的 AI 助理名额已用完。${administrator ? `请联系 ${provider} 增加名额` : "请联系管理员"}。`,
-        noPermission: "您无权添加 AI 助理。请联系管理员。",
-        notOffered: "此处不提供 AI 助理。",
-        listFailed: "无法加载您的 AI 助理。请检查连接并刷新。",
-      },
-      employees: {
-        title: "AI 员工",
-        description:
-          "AI 员工属于公司：人员离职后仍可继续工作，有一位监督者，并始终标为 AI。",
-        add: "添加 AI 员工",
-        none: "尚无 AI 员工。",
-        adminsAdd: "由管理员添加 AI 员工。",
-        supervisorLine: (supervisor) => `由 ${supervisor} 监督`,
-        allowance: (count, max) => `${count} / ${max} 位 AI 员工`,
-        limitReached: (max, provider) =>
-          `此处允许的 ${max} 位 AI 员工名额已用完。请删除不再需要的 AI 员工，或联系 ${provider} 增加名额。`,
-        notOffered: "此处不提供 AI 员工。",
-        listFailed: "无法加载 AI 员工。请检查连接并刷新。",
-      },
-      group: {
-        active: "在用",
-        paused: "已暂停",
-        retired: "已停用",
-        unfinished: "未完成",
-      },
+      group: { unfinished: "未完成" },
       unfinished: (name) => `${name} 的设置未完成。`,
       finishSetup: "完成设置",
       remove: "移除",
@@ -660,31 +509,6 @@ export function createZhCN(product: string): Translations {
         `请在创建 ${name} 的浏览器中完成设置。否则请移除 ${name} 并重新创建。未完成的 Synth 会在 24 小时后被移除。`,
       unfinishedCompleted: (name) => `${name} 已在此期间完成设置，因此未移除。`,
       access: {
-        heading: (name) => `谁可以与 ${name} 一起工作`,
-        use: "可对话",
-        inspect: "可查看所有工作",
-        manage: "可管理",
-        useHelp: (name) =>
-          `与 ${name} 开始对话并附加文件。打开 ${name} 的文件需要“可查看所有工作”权限。能与 ${name} 对话的人可以向其询问文件中的任何内容。`,
-        inspectHelp: (name) =>
-          `打开 ${name} 的文件，阅读所有对话、工作标签页和 ${name} 的记忆。`,
-        chatOnlyNote: (person, name) =>
-          `只有“可对话”权限时，${person} 可与 ${name} 对话并附加文件，但无法打开 ${name} 生成的文件、分配任务或查看他人的对话。能与 ${name} 对话的人可以向其询问文件中的任何内容。`,
-        manageHelp: (name) =>
-          `更改职责说明、访问权限和文件；暂停、停用或删除 ${name}。`,
-        supervisorNote: (name) =>
-          `对 ${name} 负责。${name} 的问题会优先发送给此人。`,
-        supervisorHint: (name) =>
-          `只有能管理 ${name} 的人才能成为监督者。请先授予“可管理”权限。`,
-        filesFollow: (name) =>
-          `能查看 ${name} 所有工作的人可以打开 ${name} 的文件。还能管理的人可以更改这些文件。`,
-        onlyYou: "只有您有访问权限。",
-        manageIncludes: "“可管理”包含“可查看所有工作”。",
-        manageNeedsInspect: (name) =>
-          `要管理 ${name}，您还需要“可查看所有工作”权限。请其他管理者为您授权。`,
-        lastManager: (name) =>
-          `${name} 至少需要一位管理者。请先授予他人“可管理”权限。`,
-        ownManage: "您不能移除自己的“可管理”权限。请其他管理者操作。",
         add: "添加同事",
         searchHint: "输入同事邮箱地址的开头。",
         noResults: "没有匹配的同事。",
@@ -694,10 +518,6 @@ export function createZhCN(product: string): Translations {
           "公司中没有使用该邮箱地址的账户。请检查拼写，或请管理员添加此人。",
         searchFailed: "查找失败。请重试。",
         alreadyHasAccess: (person) => `${person} 已有访问权限。`,
-        saved: "已保存。",
-        remove: "移除访问权限",
-        removeConfirm: (person, name) =>
-          `移除 ${person} 对 ${name} 的访问权限？${person} 将无法再看到 ${name} 的对话或文件。`,
       },
       interrupt: {
         title: (name) => `${name} 正在工作`,
@@ -716,74 +536,40 @@ export function createZhCN(product: string): Translations {
       lifecycleAction: {
         suspend: "暂停",
         restore: "恢复",
-        archive: "停用",
         delete: "删除",
         adopt: "已应用职责说明",
-        supervise: "已更改监督者",
-        grant: "已更改访问权限",
       },
       conversations: {
         with: (person) => `与 ${person} 的对话`,
-        empty: "尚无对话。",
         untitled: "未命名对话",
-        yours: "您的对话",
         running: "工作中",
-        ownOnly: "您只能看到自己的对话。能查看所有工作的人可以看到每个对话。",
         loadFailed: "无法加载对话。请刷新重试。",
-        noUse: (supervisor) =>
-          `您可以阅读对话，但无法开始新对话。请联系 ${supervisor} 获取“可对话”权限。`,
       },
-      marker: { ai: "AI", aiAssistant: "AI 助理", aiEmployee: "AI 员工" },
-      header: {
-        line: (kind, own, owner, supervisor) =>
-          kind === "company"
-            ? `AI 员工 · 由 ${supervisor} 监督`
-            : own
-              ? "您的 AI 助理"
-              : `${owner} 的 AI 助理 · 由 ${supervisor} 监督`,
-        yourAccess: "您的权限：",
-      },
+      marker: { ai: "AI" },
       state: {
         working: "正在工作",
         idle: "空闲",
         lastActive: (time) => `上次工作于 ${time}`,
         neverUsed: "尚未使用",
         paused: "已暂停",
-        retired: "已停用",
-        deleted: "已删除",
         unfinished: "未完成",
         unavailable: "目前无法工作",
         changing: "正在更改",
       },
       notFound: "你无法使用此 Synth。",
       backToList: "返回 Synth 列表",
-      pausedNotice: (name) =>
-        `${name} 已暂停。管理者可在 ${name} 的“设置”标签页恢复 ${name}。`,
-      retiredNotice: (name) => `${name} 已停用。文件和过往对话仍可阅读。`,
-      deletedNotice: (name) => `${name} 已删除。`,
-      accessWithdrawn: (name) => `您不再有权访问 ${name}。`,
       tabs: {
         conversations: "对话",
         files: "文件",
-        work: "工作",
-        memory: "记忆",
-        access: "访问权限",
+        work: "任务",
         settings: "设置",
       },
       settings: {
         renamed: "已重命名。",
-        assignments: (name) => `${name} 可在工作标签页接受任务`,
         briefNote: (name) =>
           `保存职责说明会停止 ${name} 当前的工作，下一条消息会让它重新开始。之后，未完成的任务需要你在任务标签页确认后才能继续。`,
         briefApplied: "职责说明已保存。",
-        useCustomAgent: "改为应用您的某个自定义智能体",
-        pauseConfirm: (name) =>
-          `这会暂停 ${name} 的工作。对话、文件和记忆会保留。您随时可恢复 ${name}。`,
-        runningNow: (name) => `${name} 正在工作。这项工作会停止。`,
-        retireConfirm: (name, kind) =>
-          kind === "personal"
-            ? `这会结束此角色。当前有权限的人仍可阅读过往对话和文件。删除 ${name} 前，${name} 仍计入您的 AI 助理数量。`
-            : `这会结束此角色。当前有权限的人仍可阅读过往对话和文件。删除 ${name} 前，${name} 仍计入允许的 AI 员工数量。`,
+        runningNow: (name) => `${name} 正在工作，这项工作会停止。`,
         deleteConfirm: (name) =>
           `这会删除 ${name}、它的记忆、资料库及其所有文件，且无法撤销。之后任何人都无法再打开与 ${name} 的对话。它的文件清理完成后（需要几分钟），名额即可用于新的 Synth。`,
         deleteUnverified: (name, provider) =>
@@ -791,30 +577,25 @@ export function createZhCN(product: string): Translations {
         typeName: (name) => `输入 ${name} 以确认`,
         deleting: (name) => `正在删除 ${name}…`,
         deleted: (name) => `${name} 已删除。`,
-        deletedClearing: (name, kind) =>
-          kind === "personal"
-            ? `${name} 已删除。文件仍在清理；几分钟后即可空出位置用于新的 AI 助理。`
-            : `${name} 已删除。文件仍在清理；几分钟后即可空出位置用于新的 AI 员工。`,
+        deletedClearing: (name) =>
+          `${name} 已删除。文件仍在清理；几分钟后即可空出位置用于新的 Synth。`,
         abandonConfirm: (name) => `放弃这项更改？${name} 会保持更改前的状态。`,
         abandonRefused: "暂时无法放弃这项更改。请重试。",
-        employeeName: "新 AI 员工的名字",
-        employeeAdded: (name) => `已添加 ${name}。`,
         automatic: (name) =>
           `不会按时间表启动 ${name}。只有在有人发送消息或启动任务时，${name} 才会工作。`,
       },
       administratorSupport: "管理员",
       providerFallback: "服务提供方",
       unavailable: {
-        serverNotReady:
-          "服务器尚未设置好，暂时无法安全运行 AI 助理和 AI 员工。",
+        serverNotReady: "服务器尚未设置好，暂时无法安全运行 Synth。",
         serverCheckFailed:
-          "服务器的安全检查失败，AI 助理和 AI 员工暂时无法启动。他们的文件会保留。",
-        agentsPaused: (provider) => `${provider} 已暂停 AI 助理和 AI 员工。`,
+          "服务器的安全检查失败，Synth 暂时无法启动。它们的文件会保留。",
+        agentsPaused: (provider) => `${provider} 已暂停 Synth。`,
         serverMoved: (name, provider) =>
           `${name} 暂时无法工作：服务已迁移到新服务器，${provider} 需要确认迁移。${name} 的文件会保留。`,
         filesUnchecked: (name) =>
           `${name} 的文件未通过安全检查，因此无法工作。文件会保留，其他内容不受影响。`,
-        agentsWait: "在此之前，AI 助理和 AI 员工无法工作。",
+        agentsWait: "在此之前 Synth 无法工作。",
         diskTooSmall: (provider) =>
           `文件暂时不可用：部署的存储小于配置要求。在 ${provider} 修复前，对话可以继续，但无法使用文件。`,
         storageMissing: (provider) =>
@@ -827,46 +608,24 @@ export function createZhCN(product: string): Translations {
           `文件暂时不可用：服务器安全检查未通过。所有文件都已保留。在 ${provider} 修复前，对话可以继续，但无法使用文件。`,
         next: (provider) => `请联系 ${provider} 修复此问题。`,
         reference: (code) => `支持参考：${code}`,
-        askAdmin: "请联系管理员。",
+        askAdmin: "请联系你的服务提供方。",
       },
       unconfirmed: "尚未确认更改已保存。请重试；不会重复执行。",
       abandon: "放弃这项更改",
       abandoned: "先前的更改已放弃。未发生任何更改。",
 
-      description: "拥有独立主目录和记忆的持久化个人与公司智能体。",
-      legacyUnavailable: "持久化实例需要启用智能体管理并配置合格的存储空间。",
       name: "名字",
-      custody: "归属",
-      personal: "个人",
-      company: "公司",
-      supervisor: "监督者",
-      definition: "定义",
       start: "新建对话",
       home: "打开文件",
-      spaces: "浏览空间和项目",
-      manage: "管理实例",
       rename: "重命名",
       suspend: "暂停",
-      archive: "停用",
       delete: "删除",
       restore: "恢复",
-      adopt: "应用更新后的职责说明",
-      supervise: "更改监督者",
-      grant: "更新访问权限",
-      member: "成员用户 ID",
-      use: "使用",
-      inspect: "查看",
-      manageAccess: "管理",
-      grantsNotice:
-        "智能体权限与主目录访问权限相互独立。请在空间中编辑资源权限。",
-      retention:
-        "这些操作停止智能体环境，但保留主目录数据和人员权限。共享项目也会保留。",
       pending: (name) =>
         `这项更改尚未完成：尚未确认 ${name} 的工作环境已关闭。更改完成前，${name} 无法工作。`,
       retry: "重试",
       refresh: "刷新",
       loading: "加载中…",
-      none: "暂无实例。",
       more: "加载更多",
       memory: (name) => `${name} 记住的内容`,
       memoryNotice: (name) =>
@@ -878,22 +637,8 @@ export function createZhCN(product: string): Translations {
       exportMemory: "导出记忆",
       importMemory: "导入记忆",
       replaceMemory: "替换记忆",
-      confirm: "确认操作",
       confirmMemory: (name) => `这将更改 ${name} 的全部记忆，且无法撤销。`,
-      companyCopy: "创建公司副本",
-      companyCopyNotice:
-        "创建独立的公司实例后，请在空间中明确复制所选主目录文件，并导出和导入记忆。凭据不会被复制。",
-      status: "状态",
-      active: "运行中",
-      suspended: "已暂停",
-      archived: "已归档",
-      deleted: "已移除",
-      provisioning: "配置中",
-      instructions: "职责说明",
-      businessDefinition: "定义名称",
-      useOnly: "使用权限允许访问您自己的非受保护对话；实例记忆需要查看权限。",
-      operationError: "智能体操作失败。请刷新后再重试。",
-      source: "原始定义",
+      operationError: "操作未成功。请刷新页面后重试。",
       memoryUnavailable: (name) => `目前无法显示 ${name} 的记忆。`,
     },
     synths: {
@@ -1308,16 +1053,8 @@ export function createZhCN(product: string): Translations {
       },
     },
     storageSpaces: {
-      agentFilesOf: (name) =>
-        `这些是 ${name} 的文件。在 ${name} 的“访问权限”标签页更改谁可以使用文件；在 ${name} 的“设置”标签页暂停、停用或删除 ${name}。`,
-      agentFilesRecoveryNote: (name) =>
-        `备份、恢复或修复文件会关闭 ${name} 的工作环境。进行中的回复或任务会停止；在备份、恢复或修复完成之前，${name} 无法工作。`,
-      agentFilesUnknown:
-        "这些文件属于一位 AI 助理或 AI 员工。请在该 AI 助理或 AI 员工的“访问权限”标签页更改谁可以使用文件，并在“设置”标签页暂停、停用或删除该 AI 助理或 AI 员工。",
-      agentFilesRecoveryUnknown:
-        "备份、恢复或修复会关闭该 AI 助理或 AI 员工的工作环境。进行中的回复或任务会停止；文件操作完成前，工作无法继续。",
-      membersHint:
-        "AI 助理或 AI 员工的文件位于该 AI 助理或 AI 员工的“文件”标签页。",
+      membersHint: "Synth 的文件位于该 Synth 页面的文件标签页。",
+      openSynths: "打开 Synth 列表",
       createOff: "此处不能创建新的 Space。",
       confirmAction: "确认操作",
       recovery: "备份与恢复",
@@ -1628,7 +1365,7 @@ export function createZhCN(product: string): Translations {
         saved: "已保存在本对话中",
         savedAs: (file) => `已保存为 ${file}`,
         refused: (file) => `${file} 未能保存。请重试。`,
-        noAccess: (name) => `您已无法向 ${name} 提供文件。`,
+        noAccess: (name) => `你已无法向 ${name} 提供文件。`,
         tooLarge: (file, max) => `${file} 超过单个文件的大小上限 ${max}。`,
       },
       placeholder: "今天我能为你做些什么？",
@@ -1752,19 +1489,12 @@ export function createZhCN(product: string): Translations {
         `${count} 个新的，${ownerless} 个无所有者`,
       synthsOff: "此处不提供 Synth。",
       synthsUnavailable: "Synth 暂时不可用。",
-      myAssistants: "我的 AI 助理",
-      aiEmployees: "AI 员工",
-      assistantsOff: "此处不提供 AI 助理。",
-      aiEmployeesOff: "此处不提供 AI 员工。",
-      agentsUnavailable: "AI 助理和 AI 员工暂时不可用。",
       newChat: "新对话",
       chats: "对话",
       channels: "渠道",
       recentChats: "最近的对话",
       demoChats: "演示对话",
-      agents: "智能体",
       scheduledTasks: "定时任务",
-      agentsDisabledTooltip: "功能未启用",
       files: "文件",
     },
 
@@ -1916,7 +1646,7 @@ export function createZhCN(product: string): Translations {
         interrupted: "任务中断。你可以请智能体根据已保存的结果重新回复。",
         cancelled: "任务已停止。",
         stopped_by_requester: "你已停止此任务。",
-        stopped_by_manager: "管理者已停止此任务。",
+        stopped_by_manager: "已被 Synth 的所有者停止。",
         source_ended: "原始请求已停止。",
         start_timeout: "任务未能在规定时间内启动。",
         time_limit: "任务已达到时限。",
@@ -2606,11 +2336,10 @@ export function createZhCN(product: string): Translations {
       },
       tools: {
         connection: {
-          givenCount: (n) => `已分配给 ${n} 个 AI 智能体`,
-          changedFor: (n) =>
-            `此更改将在这 ${n} 个 AI 智能体的下一次操作时生效。`,
+          givenCount: (n) => `已为 ${n} 个 Synth 开启`,
+          changedFor: (n) => `此更改将在这 ${n} 个 Synth 的下一次操作时生效。`,
           removeGiven: (name, n) =>
-            `要移除「${name}」吗？聊天中将无法使用其工具，${n} 个 AI 智能体将失去此连接。日后即使添加同名连接，能够管理它们的人也需要重新分配。`,
+            `要移除「${name}」吗？聊天中将无法使用其工具，${n} 个 Synth 将失去此连接。日后即使添加同名连接，它们的所有者也需要重新开启。`,
           discardJson: "放弃表单更改并打开 JSON 编辑器",
           changed: "编辑期间此连接已更改。请重新打开以查看当前设置。",
           add: "添加连接",
@@ -2650,7 +2379,7 @@ export function createZhCN(product: string): Translations {
         title: "工具",
         description: "个人对话、自定义智能体和定时任务使用各自配置的连接。",
         agentGrantScope:
-          "个人 AI 助理和 AI 员工使用在各自的“访问权限”选项卡中授予的公司连接。授权适用于对话、任务、由获准软件包发起的工作，以及无人值守的大型任务的最终回复。智能体调用服务时无需逐次征求许可。",
+          "Synth 的所有者可以在该 Synth 的设置标签页为它开启公司连接。开启后，该连接可用于该 Synth 的每个对话和任务。",
         adminRequired: "需要管理员权限才能管理 MCP 工具。",
         empty: "暂无 MCP 工具。",
         addServer: "添加服务器",

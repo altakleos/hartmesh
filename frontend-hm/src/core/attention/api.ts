@@ -1,4 +1,8 @@
-import { request, write, type WorkSource } from "@/core/agent-instances/api";
+import {
+  request,
+  write,
+  type VisibleWorkSource,
+} from "@/core/agent-instances/api";
 import { getBackendBaseURL } from "@/core/config";
 
 export interface InputRequest {
@@ -17,17 +21,15 @@ export interface InputRequest {
   reason: string;
   expected_response: string;
   choices: string[];
-  sources: (WorkSource | { kind: "unavailable" })[];
+  sources: VisibleWorkSource[];
   state: "pending" | "answered" | "closed";
   closed_reason: string | null;
-  recipient_id: string | null;
   creator_id: string;
-  needs_routing: boolean;
   read_revision: number;
   can_recover_response: boolean;
   can_recover_management: boolean;
-  can_respond: boolean;
-  can_manage: boolean;
+  can_answer: boolean;
+  can_decide: boolean;
   updated_at: string;
   receipt?: {
     operation_id: string;
@@ -42,8 +44,9 @@ export interface InputResponse {
   request_revision: number;
   text?: string;
   choice?: string;
-  disposition: "supplied" | "cannot_provide" | "wrong_recipient";
-  sources: (WorkSource | { kind: "unavailable" })[];
+  /** A reply saved before the upgrade can carry an answer that is gone since. */
+  disposition: string;
+  sources: VisibleWorkSource[];
   created_at: string;
 }
 export interface CreateInput {
@@ -55,13 +58,14 @@ export interface CreateInput {
   reason: string;
   expected_response: string;
   choices?: string[];
-  recipient_id?: string | null;
 }
+export const DISPOSITIONS = ["supplied", "cannot_provide"] as const;
+export type Disposition = (typeof DISPOSITIONS)[number];
 export interface Reply {
   operation_id: string;
   expected_request_revision: number;
   expected_assignment_revision: number;
-  disposition: InputResponse["disposition"];
+  disposition: Disposition;
   text?: string;
   choice?: string;
   sources?: { kind: "space_file"; space_id: string; path: string }[];
@@ -70,15 +74,14 @@ export interface RequestCommand {
   operation_id: string;
   expected_revision: number;
   expected_request_revision: number;
-  action: "route" | "withdraw";
-  recipient_id?: string | null;
+  action: "withdraw";
   note?: string;
   response_ids?: string[];
 }
-export type InboxView = "pending" | "answered" | "routing" | "all";
+export type InboxView = "pending" | "answered" | "all";
 export interface Inbox {
   requests: InputRequest[];
-  counts: { pending: number; routing: number; answered: number };
+  counts: { pending: number; answered: number };
   has_more: boolean;
 }
 const base = () => `${getBackendBaseURL()}/api/human-input`;

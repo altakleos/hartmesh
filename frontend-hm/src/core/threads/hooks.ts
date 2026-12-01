@@ -15,6 +15,7 @@ import { toast } from "sonner";
 
 import type { PromptInputMessage } from "@/components/ai-elements/prompt-input";
 
+import { isAttachedPath } from "../agent-instances/attached-paths";
 import {
   readRefusal,
   refusalSentence,
@@ -190,8 +191,7 @@ function savedAgentAttachments(value: unknown): FileInMessage[] {
     if (!item || typeof item !== "object" || Array.isArray(item)) return [];
     const file = item as Record<string, unknown>;
     return typeof file.filename === "string" &&
-      typeof file.path === "string" &&
-      file.path.startsWith("/mnt/user-data/uploads/") &&
+      isAttachedPath(file.path) &&
       typeof file.size === "number" &&
       Number.isSafeInteger(file.size) &&
       file.size >= 0 &&

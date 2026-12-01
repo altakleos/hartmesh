@@ -76,25 +76,13 @@ export function workStopCause(
 export function workActivationBlock(state: {
   pending: boolean;
   status: string;
-  policy: boolean;
   execution: boolean;
   busy: boolean;
   reconcile: boolean;
   capacity: { max: number; in_use: number } | null;
-}):
-  | "pending"
-  | "paused"
-  | "retired"
-  | "policy"
-  | "execution"
-  | "reconcile"
-  | "capacity"
-  | null {
+}): "pending" | "paused" | "execution" | "reconcile" | "capacity" | null {
   if (state.pending) return "pending";
-  if (state.status === "suspended") return "paused";
-  if (state.status === "archived" || state.status === "deleted")
-    return "retired";
-  if (!state.policy) return "policy";
+  if (state.status !== "active") return "paused";
   if (!state.execution || state.busy) return "execution";
   if (state.reconcile) return "reconcile";
   if (state.capacity && state.capacity.in_use >= state.capacity.max)

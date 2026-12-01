@@ -34,7 +34,6 @@ import {
   synthURL,
 } from "@/core/agent-instances/addresses";
 import * as api from "@/core/agent-instances/api";
-import { legacyDetail } from "@/core/agent-instances/legacy";
 import { agentBlock, hasCeiling } from "@/core/agent-instances/presentation";
 import {
   getSynth,
@@ -279,28 +278,23 @@ function InstanceContent({
             ))}
           </nav>
           <div role="tabpanel" aria-label={copy.tabs[tab]}>
-            {tab === "conversations" && (
-              <ConversationsTab instance={legacyDetail(current)} />
-            )}
+            {tab === "conversations" && <ConversationsTab instance={current} />}
             {tab === "files" && (
               <FilesTab
-                instance={legacyDetail(current)}
+                instance={current}
+                place={address.place}
+                folder={address.folder}
                 changed={refresh}
-                initialFolder={address.folder}
               />
             )}
             {tab === "work" && (
               <WorkPanel
-                instance={legacyDetail(current)}
+                instance={current}
                 unavailable={block}
                 policy={policy}
                 canRead={hasCeiling(user?.permissions, "agents:read")}
                 canWrite={hasCeiling(user?.permissions, "agents:write")}
                 canActivate={hasCeiling(user?.permissions, "runs:create")}
-                canCreateConversation={hasCeiling(
-                  user?.permissions,
-                  "threads:write",
-                )}
                 canStop={hasCeiling(user?.permissions, "runs:cancel")}
                 initialWork={search.get("work")}
                 lifecyclePending={changing}

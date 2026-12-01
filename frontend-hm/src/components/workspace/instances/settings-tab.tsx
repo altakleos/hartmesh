@@ -16,7 +16,6 @@ import { TelegramInstanceNote } from "@/components/workspace/telegram/instance-c
 import { TelegramPolicySection } from "@/components/workspace/telegram/policy-section";
 import { readSynthAddress } from "@/core/agent-instances/addresses";
 import * as api from "@/core/agent-instances/api";
-import { legacyInstance } from "@/core/agent-instances/legacy";
 import { agentBlock } from "@/core/agent-instances/presentation";
 import { isOwner } from "@/core/agent-instances/synths";
 import { awaitAbortable } from "@/core/api/abort";
@@ -172,10 +171,7 @@ function OwnerSettings() {
         />
         {error && <p role="alert">{error}</p>}
         {unconfirmed && <p role="status">{copy.unconfirmed}</p>}
-        <TelegramInstanceNote
-          instance={legacyInstance(instance)}
-          kind="rename"
-        />
+        <TelegramInstanceNote instance={instance} kind="rename" />
         <Button type="button" disabled={disabled} onClick={() => void rename()}>
           {unconfirmed ? copy.retry : copy.rename}
         </Button>

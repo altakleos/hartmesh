@@ -745,6 +745,10 @@ export default function ChatPage() {
                         activeRunId={activeRunId}
                         activeRunStartedAt={activeRunStartedAt}
                         agentTarget={agentTarget}
+                        synth={synthConversation ? instance : null}
+                        givesAssignments={
+                          people.kind === "conversation" && !withdrawn
+                        }
                         showPackageOrigins={
                           !isMock && agentTarget?.kind === "agent"
                         }
