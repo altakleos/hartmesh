@@ -16,6 +16,7 @@ from test_native_create_bridge import fixture as fixture
 from app.gateway.auth.models import User
 from app.gateway.auth.repositories.sqlite import SQLiteUserRepository
 from app.gateway.storage_spaces import build_storage_services
+from deerflow.config.agents_api_config import AgentsApiConfig
 from deerflow.config.storage_spaces_config import StoragePlan, StorageSpacesConfig
 from deerflow.features.resources import StorageFeatureLinkRow
 from deerflow.persistence.agent_instances.model import AgentDefinitionRevisionRow, AgentInstanceGrantRow, AgentInstanceRow, AgentLifecycleRow
@@ -59,9 +60,9 @@ async def operator(tmp_path, request, monkeypatch):
         other = User(email="other@example.com")
         await repository.create_user(owner)
         await repository.create_user(other)
-        plan = StoragePlan(users=1, user_gib=1, ai_assistants_per_user=1, ai_assistant_gib=1, ai_employees=1, ai_employee_gib=1, company_gib=1)
+        plan = StoragePlan(users=1, user_gib=1, synths=2, synth_gib=1, company_gib=1)
         config = StorageSpacesConfig(enabled=True, inventory_path=str(tmp_path / "inventory.v2.json"), plan=plan)
-        for spec, kind in zip(catalog.volumes.values(), ("user", "assistant", "employee", "company"), strict=True):
+        for spec, kind in zip(catalog.volumes.values(), ("user", "synth", "synth", "company"), strict=True):
             spec.kind = kind
         files, agents = build_storage_services(config, catalog, sf, repository)
 
@@ -75,7 +76,7 @@ async def operator(tmp_path, request, monkeypatch):
                 assert args == ("ps", "--no-trunc", "--format", "{{.Names}}")
                 return SimpleNamespace(returncode=0, stdout="", stderr="")
 
-        app_config = SimpleNamespace(storage_spaces=config, sandbox=SimpleNamespace(replicas=2))
+        app_config = SimpleNamespace(storage_spaces=config, sandbox=SimpleNamespace(replicas=2), agents_api=AgentsApiConfig(enabled=True, synths=2, synths_per_user=3))
         monkeypatch.setattr("app.gateway.storage_spaces.AGENTS_HOLD_PATH", tmp_path / "agents-hold")
         command = OperatorCommands(files=files, agents=agents, repository=repository, runs=RunRepository(sf), config=app_config, adapter=Docker(), home=tmp_path)
         command.fixture = SimpleNamespace(sf=sf, catalog=catalog, owner=owner, other=other, path=tmp_path)
@@ -144,6 +145,40 @@ async def test_verify_lists_missing_bound_slot_and_does_not_repair_inventory(ope
     assert row["holder_id"] == agent.id and row["space_id"] == agent.home_id
     assert row["used_bytes"] is row["empty"] is None and row["max_bytes"] == binding.max_bytes
     assert removed.slot_id not in operator.fixture.catalog.volumes
+
+
+@pytest.mark.asyncio
+async def test_verify_shows_a_slot_not_yet_relabelled_with_its_recorded_kind_and_counts_it_as_a_synth_slot(operator):
+    """A slot that storage preparation has not relabelled yet is shown as recorded, used and counted as a synth slot."""
+    agent = await create(operator)
+    async with operator.fixture.sf() as session:
+        binding = (await session.scalars(select(SpaceBackingRow))).one()
+    for spec, kind in zip(operator.fixture.catalog.volumes.values(), ("user", "assistant", "employee", "company"), strict=True):
+        spec.kind = kind
+    document = await operator.run("verify")
+    rows = {row["slot_id"]: row for row in document["spaces"]}
+    assert [rows[slot]["kind"] for slot in operator.fixture.catalog.volumes] == ["user", "assistant", "employee", "company"]
+    bound = rows[binding.slot_id]
+    assert bound["use"] == "synth" and bound["holder_id"] == agent.id
+    assert set(document["plan"]) == {"company", "user", "synth"}
+    assert document["plan"]["synth"] == {"allowed_key": 2, "prepared": 2, "in_use": 1}
+
+
+@pytest.mark.asyncio
+async def test_status_reports_the_three_kinds_the_synth_key_and_the_per_person_key(operator):
+    from app.gateway.gateway_observation import publish
+
+    lifetime = publish(operator.fixture.path, started_at=datetime.now(UTC) - timedelta(seconds=10))
+    try:
+        document = await operator.run("status")
+        assert set(document["spaces"]) == set(document["unclaimed"]) == set(document["surplus"]) == {"company", "user", "synth"}
+        assert document["spaces"]["synth"]["allowed_key"] == 2 and document["per_user"] == 3
+        assert (document["execution"], document["reason"]) == ("ready", None)
+        operator.config.storage_spaces.plan = operator.config.storage_spaces.plan.model_copy(update={"synths": 0})
+        document = await operator.run("status")
+        assert (document["execution"], document["reason"]) == ("none", "agents-none")
+    finally:
+        lifetime.close()
 
 
 @pytest.mark.asyncio
@@ -602,7 +637,7 @@ async def test_export_writes_a_private_external_archive_without_changing_home(op
     document = await operator.run("export", instance_id=agent.id, end_running_work=False, wait_seconds=0)
     archive = destination / Path(document["path"]).name
     assert document["returncode"] == 0 and document["verdict"] == "exported" and archive.exists()
-    assert document["space"] == {"space_id": agent.home_id, "slot_id": binding.slot_id, "kind": "assistant"}
+    assert document["space"] == {"space_id": agent.home_id, "slot_id": binding.slot_id, "kind": "synth"}
     assert archive.stat().st_mode & 0o777 == 0o600
     assert ownership == ([(1000, 1000)] if (os.getuid(), os.getgid()) != (1000, 1000) else [])
     assert hashlib.sha256(archive.read_bytes()).hexdigest() == document["sha256"] and archive.stat().st_size == document["bytes"]
@@ -1275,7 +1310,7 @@ async def test_gateway_logs_operator_delete_only_after_actual_slot_reclamation(o
 
     monkeypatch.setattr(module, "reclaim_released_user_spaces", no_users)
     caplog.set_level(logging.INFO)
-    expected = f"agents: employee {agent.id} deleted by the operator; space {slot} released"
+    expected = f"agents: synth {agent.id} deleted by the operator; space {slot} released"
     provider.proof_error = RuntimeError("absence is unconfirmed")
     assert await module.finish_releases(app) == 0
     assert expected not in caplog.messages

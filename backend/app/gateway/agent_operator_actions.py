@@ -309,7 +309,7 @@ class OperatorActions:
                     kind=kind,
                     verdict="workspace_closed",
                     owner=owner_document,
-                    space={"space_id": instance.home_id, "slot_id": slot, "release": None, "use": kind if slot else None},
+                    space={"space_id": instance.home_id, "slot_id": slot, "release": None, "use": "synth" if slot else None},
                     workspace_closed=workspace_closed,
                     **closure,
                 )
@@ -412,7 +412,7 @@ class OperatorActions:
                 returncode=code,
                 instance_id=instance_id,
                 verdict="exported",
-                space={"space_id": instance.home_id, "slot_id": binding.slot_id, "kind": "assistant" if instance.custody == "personal" else "employee"},
+                space={"space_id": instance.home_id, "slot_id": binding.slot_id, "kind": "synth"},
                 workspace_closed=bool(closure["attachments"]),
                 **archive,
                 **closure,

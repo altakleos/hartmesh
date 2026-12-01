@@ -160,7 +160,7 @@ def test_loop_zeroout_keeps_reserved_blocks_and_unprotected_control_loses_them(t
     from app.gateway.storage_init import KINDS, StorageInitializer
     from deerflow.config.storage_spaces_config import StoragePlan
 
-    plan = StoragePlan(users=1, user_gib=1, ai_assistants_per_user=0, ai_assistant_gib=1, ai_employees=0, ai_employee_gib=1, company_gib=1)
+    plan = StoragePlan(users=1, user_gib=1, synths=0, synth_gib=1, company_gib=1)
     table = tmp_path / "zeroout-fstab"
     table.write_text("# isolated zeroout fixture\n", encoding="utf-8")
     tool = StorageInitializer(tmp_path / "zeroout-pool", plan, capacities=dict.fromkeys(KINDS, 64 << 20), fstab_path=table)
@@ -205,7 +205,7 @@ def typed_prepared_pool():
     data_dir.chmod(0o755)
     fstab = data_dir / "test-fstab"
     fstab.write_text("# native fixture only\n", encoding="utf-8")
-    plan = StoragePlan(users=1, user_gib=1, ai_assistants_per_user=0, ai_assistant_gib=1, ai_employees=0, ai_employee_gib=1, company_gib=1)
+    plan = StoragePlan(users=1, user_gib=1, synths=0, synth_gib=1, company_gib=1)
     tool = StorageInitializer(data_dir, plan, capacities=dict.fromkeys(KINDS, 64 << 20), fstab_path=fstab)
     with tool.locked(repair_pool=True):
         doc = tool.prepare()
@@ -253,7 +253,7 @@ def test_scheduled_trim_preserves_reserved_images_and_unprotected_control_loses_
     assert trim is not None, "Native trim regression requires util-linux fstrim"
     table = tmp_path / "trim-fstab"
     table.write_text("# isolated native trim fixture\n", encoding="utf-8")
-    plan = StoragePlan(users=1, user_gib=1, ai_assistants_per_user=0, ai_assistant_gib=1, ai_employees=0, ai_employee_gib=1, company_gib=1)
+    plan = StoragePlan(users=1, user_gib=1, synths=0, synth_gib=1, company_gib=1)
     tool = StorageInitializer(tmp_path / "trim-pool", plan, capacities=dict.fromkeys(KINDS, 64 << 20), fstab_path=table)
     try:
         with tool.locked(repair_pool=True):
@@ -302,7 +302,7 @@ def test_prepare_restores_a_trimmed_image_and_keeps_its_files(typed_prepared_poo
     assert trim is not None, "Native restore regression requires util-linux fstrim"
     table = tmp_path / "trim-fstab"
     table.write_text("# isolated native restore fixture\n", encoding="utf-8")
-    plan = StoragePlan(users=1, user_gib=1, ai_assistants_per_user=0, ai_assistant_gib=1, ai_employees=0, ai_employee_gib=1, company_gib=1)
+    plan = StoragePlan(users=1, user_gib=1, synths=0, synth_gib=1, company_gib=1)
     tool = StorageInitializer(tmp_path / "restore-pool", plan, capacities=dict.fromkeys(KINDS, 64 << 20), fstab_path=table)
     try:
         with tool.locked(repair_pool=True):

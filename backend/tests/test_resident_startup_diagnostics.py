@@ -87,7 +87,7 @@ async def test_startup_agent_line_follows_execution_readiness(monkeypatch, caplo
     status = ss.ExecutionStatus()
     app = SimpleNamespace(state=SimpleNamespace(agent_execution=status, storage_spaces=SimpleNamespace(catalog=SimpleNamespace(volumes={}))))
     monkeypatch.setattr(ss, "storage_state", AsyncMock(return_value=SimpleNamespace(state="ready")))
-    monkeypatch.setattr(ss, "get_agents_api_config", lambda: SimpleNamespace(ai_assistants_per_user=1, ai_employees=1))
+    monkeypatch.setattr(ss, "get_agents_api_config", lambda: SimpleNamespace(synths=2, synths_per_user=1))
     monkeypatch.setattr(ss, "execution_state", AsyncMock(return_value=SimpleNamespace(execution=execution, reason=reason)))
     counts = {kind: SimpleNamespace(in_use=0, allowed=1, allowed_key=1, prepared=1) for kind in KINDS}
     caplog.set_level(logging.INFO, logger=ss.__name__)

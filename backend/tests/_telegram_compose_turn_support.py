@@ -335,7 +335,7 @@ async def _seat_person(app, root, monkeypatch):
     for volume, kind in zip(catalog.volumes.values(), ("user", "user", "user", "company"), strict=True):
         volume.kind, volume.max_bytes, volume.max_inodes = kind, 1 << 30, 1 << 20
     await files.registry.host_create(name="Company", custody=Custody.company(), mode=MutationMode.NATIVE, feature=None, kind="company")
-    plan = StoragePlan(users=3, user_gib=1, ai_assistants_per_user=0, ai_assistant_gib=1, ai_employees=0, ai_employee_gib=1, company_gib=1)
+    plan = StoragePlan(users=3, user_gib=1, synths=0, synth_gib=1, company_gib=1)
     app.state.storage_spaces, app.state.storage_spaces_config = files, StorageSpacesConfig(enabled=True, inventory_path=str(root / "inventory.v2.json"), user_spaces=False, plan=plan)
     app.state.agent_execution = spaces.ExecutionStatus(host_id="qualified-test-host")
     await spaces.assign_user_space(app, await users.create_user(User(id=UUID(OWNER), email="turn@example.com")))

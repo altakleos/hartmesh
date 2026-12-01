@@ -142,7 +142,7 @@ async def test_borrowed_allowance_works_with_one_database_connection(seated_acco
             await connection.run_sync(UserRow.__table__.create)
     sf = async_sessionmaker(engine, expire_on_commit=False)
     repo = SQLiteUserRepository(sf)
-    config = StorageSpacesConfig(enabled=True, inventory_path=str(tmp_path / "unused.json"), plan=StoragePlan(users=1, user_gib=1, ai_assistants_per_user=0, ai_assistant_gib=1, ai_employees=0, ai_employee_gib=1, company_gib=1))
+    config = StorageSpacesConfig(enabled=True, inventory_path=str(tmp_path / "unused.json"), plan=StoragePlan(users=1, user_gib=1, synths=0, synth_gib=1, company_gib=1))
     files = SimpleNamespace(registry=SimpleNamespace(_sf=sf), catalog=SimpleNamespace(volumes={"slot": SimpleNamespace(kind="user")}))
     app = SimpleNamespace(state=SimpleNamespace(storage_spaces=files, storage_spaces_config=config))
 

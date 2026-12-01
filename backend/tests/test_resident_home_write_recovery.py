@@ -59,7 +59,7 @@ async def turns(execution, fixture, monkeypatch):
     host.admission.open(host.provider)
     host._startup_settled = True
     agents.execution_probe = lambda instance_id: module.execution_state(app, instance_id)
-    monkeypatch.setattr(module, "get_agents_api_config", lambda: SimpleNamespace(enabled=True, ai_assistants_per_user=2, ai_employees=2))
+    monkeypatch.setattr(module, "get_agents_api_config", lambda: SimpleNamespace(enabled=True, synths=4, synths_per_user=2))
     monkeypatch.setattr(module, "hold_present", lambda: False)
     monkeypatch.setattr(runtime, "qualified_attachments", AsyncMock(return_value=(host.provider, mounts)))
     monkeypatch.setattr(agents.files, "quota", AsyncMock(return_value={"available_bytes": 2 << 30, "available_inodes": 50000}))
