@@ -93,7 +93,9 @@ def create_employees(session):
     )
     employees = []
     for index in (1, 2):
-        instance = session.request("POST", "/api/agent-instances", json={"creation_id": uuid.uuid4().hex, "name": f"Notice reader {index}", "sharing": "shared", "brief": "Read requested notices.", "settings": {"model": "acceptance-model", "skills": [], "allowed_subagents": ["general-purpose"], "work_policy": {"enabled": True}}}, expected=201).json()
+        settings = {"model": "acceptance-model", "skills": [], "allowed_subagents": ["general-purpose"], "work_policy": {"enabled": True}}
+        body = {"creation_id": uuid.uuid4().hex, "name": f"Notice reader {index}", "sharing": "shared", "brief": "Read requested notices.", "settings": settings}
+        instance = session.request("POST", "/api/agent-instances", json=body, expected=201).json()
         employees.append(new_conversation(session, {"instance": instance, "definition": name}))
     return employees
 
