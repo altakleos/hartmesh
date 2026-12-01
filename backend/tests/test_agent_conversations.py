@@ -190,7 +190,7 @@ async def test_execution_fails_closed_if_resource_or_instance_changes(instances)
     agent = await create(agents)
     chat = await authority.create(actor=ALICE, instance_id=agent.id, thread_id=operation())
     execution = await authority.execution(actor=ALICE, thread_id=chat["thread_id"])
-    assert execution.thread_paths["workspace_path"] == "/mnt/spaces/home"
+    assert execution.thread_paths["workspace_path"] == f"/mnt/spaces/home/conversations/{execution.thread_id}"
     assert "files_path" not in execution.thread_paths and "shared_path" not in execution.thread_paths
     await agents.rename(actor=ALICE, instance_id=agent.id, expected_generation=agent.generation, name="Renamed")
     with pytest.raises(AgentDenied):
