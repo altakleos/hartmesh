@@ -145,12 +145,12 @@ Only ordinary new chats prewarm while the person types. `useThreadChat` mints
 the thread ID on new-page entry; `usePrewarmWorkspace` posts once to
 `POST /api/threads/{id}/workspace/prewarm`. `prewarmThreadWorkspace` never rejects:
 the first turn builds the sandbox if prewarm failed. Existing/mock chats and
-AI assistant/AI employee conversations never prewarm.
+conversations with a synth never prewarm.
 
 `selectAgentInstances` fails closed. `readRefusal` alone decodes run/HTTP refusals;
 remember a stream’s thread refusal before the SDK sees it. Unknown canonical
-`agent_instance` bindings keep file/legacy controls inert. Agent file requests
-require current Inspect (“Can see all work”); Use may attach input. Render a card
+`agent_instance` bindings keep file/legacy controls inert. Everyone in a synth's
+conversation opens its files and may attach input. Render a card
 for every tool message carrying a validated human-input request. Disabled
 controls retain their localized explanation.
 
@@ -193,29 +193,44 @@ Edit-and-rerun is deliberately latest-turn-only. `core/messages/utils.ts::getLat
 - **Environment validation** uses `@t3-oss/env-nextjs` with Zod schemas (`src/env.js`). Skip with `SKIP_ENV_VALIDATION=1`
 - **Subtask step history and runtime metadata** (`core/tasks/`) — the subtask card shows a subagent's full step timeline (#3779): its assistant reasoning turns interleaved with the tools it ran. The task tool's model-visible `description` is an optional progress label; `MessageList` uses the required `prompt` (then the localized generic subtask label) when a provider omits it, so a valid task call never renders a blank card title. `Subtask.steps[]` is accumulated live from `task_running` events (appended via `mergeSteps`, not overwritten) and backfilled on expand for historical runs by `fetchSubtaskSteps`, which pages the events endpoint scoped to one task (GET `/runs/{runId}/events?event_types=subagent.step&task_id=…&after_seq=…`) until a short page, so the run-wide limit can't truncate the timeline. `task_started` carries the effective `model_name`; `task_running` carries a cumulative usage snapshot after each completed LLM call. `core/tasks/lifecycle.ts` normalizes these additive events, and `computeNextSubtask` keeps the largest cumulative total so replayed or late SSE frames cannot double-count or roll the folded card backward. Terminal ToolMessage metadata (`subagent_model_name` / `subagent_token_usage`) restores the same values from normal history after reload; no per-card event fetch is needed. `core/tasks/steps.ts` is the pure step model: `messageToStep` (live), `eventsToSteps` (reload), `mergeSteps` (dedup by `message_index`), and `stepsForDisplay` (what the card renders — keeps tool steps + AI steps with text, drops the trailing final-answer AI step when completed since it's shown as `result`). `core/tasks/context.tsx`'s `useUpdateSubtask` applies updates against a `tasksRef` mirroring the latest state (not a closure snapshot), so a late-resolving `fetchSubtaskSteps` backfill merges into current state instead of clobbering SSE steps or sibling subtasks that arrived meanwhile. The owning `run_id` is carried onto history content messages in `buildVisibleHistoryMessages` so the card can resolve the events endpoint.
 
-### Employee Settings and Work
+### Synths
 
-Employee configuration proposals use the installed feature flag and current Inspect + Manage.
-Show the captured diff beside the current revision. Adopt sends the reviewed digest and
-generation. After a lost response, read the submitted proposal once under the same
-action scope. An uncertain decision can be refreshed manually.
+`core/agent-instances/synths.ts` holds the views and requests. Only `isOwner` decides what a
+reader may change; only `sharing`, fixed at creation, decides between the private and the
+shared form of a text, never `shared_count`; `owner_id === null` is a synth without an owner.
+`useRefusalReader` and `refusals.ts` turn a refusal code into the sentence for that reader;
+server prose is never shown. A code the table does not hold reads as the general error.
+Mark notices as seen with the `loaded_at` of the list the page first showed, once per visit.
+Only Settings' Memory section reads memory, and only for the owner.
 
-Work controls separate delegation, explicit activation and review. Use+Inspect delegates with adopted
-policy defaults; Manage+Inspect changes assignments and reviews exact statements.
-Retain uncertain mutation bodies/IDs, retire actions on account/permission changes,
+The conversation routes answer who may read: a 404 from `GET …/participants` withdraws the
+conversation. Senders come from the Gateway's stamp (`senderOf`), so nobody edits or repeats
+another person's message. Branching, adding people and leaving follow the conversation's kind.
+A line about an added person is placed by time and is no message.
+
+Work controls separate delegation, explicit activation and review. Everyone with access
+delegates, starts and resumes; the owner changes assignments, answers questions and reviews
+exact statements; the requester or the owner stops an attempt. Sources are chosen from the
+library, the assignments and Shared (`work-sources.tsx`). An attempt's conversation is a link
+only while `conversation_readable` holds. Retain uncertain mutation bodies/IDs, retire actions on account/permission changes,
 and capture revisions for drafts and acknowledgements. Source projections carry
 read-only availability metadata: strip it from command DTOs and require explicit
 consent before replacing unavailable references. Definition policy settings do not
-change an existing instance until deliberate adoption. Activation requires current
-Use+Inspect plus run/agent ceilings. Preserve conversation creation and activation
-identities across unknown replies; receipt recovery never changes the bound thread.
+change an existing synth until its owner saves the brief. Activation requires current
+access plus run/agent ceilings and names no conversation. Preserve the activation
+identity across unknown replies; receipt recovery never changes the bound thread.
 Unresolved attempts prohibit replacement. Polling preserves captured draft/review
 bases. Candidate reports are separate from submitted outcomes; a response starts no
 run. Work Stop captures its attempt/revisions; guarded retries never stop a replacement.
 Stopping/uncertain recovery stays collapsed under Advanced and requires exact
-completed containment receipts and current Home ADMIN. Work and Attention use
-Space content URLs with exact paths. Current grants determine recipients. Requests and
-replies remain available during execution holds and never start work.
+completed containment receipts and the owner. Work and Attention open a source through the
+route of its place with its exact path. Questions and replies remain available during
+execution holds and never start work.
+
+`area-files.tsx` shows one conversation's, one assignment's or the earlier files;
+`library-files.tsx` the library. Each shows only the unfinished changes of its own place.
+`storage-busy` replaces the list, for the owner too. A save to the library of a shared synth
+asks first; repeat an unanswered one with its operation.
 
 ### Interaction Ownership
 
@@ -248,8 +263,9 @@ fallback. Batch followup receipts invalidate existing thread/history/input queri
 rendering or refresh never launches work. Confirmed background cancellation first
 cancels older list/detail reads so they cannot restore a stale running card.
 
-Assignment proposal artifacts render as passive `assistant:assignment-card` groups
-only in instance conversations. Validate version, tool identity and bounded draft
-fields; keep the result among steps and the card terminal. Plain-text details and
-the Work link offer no mutation or Telegram-draft state. Full adapter contract:
+Assignment proposal artifacts render as `assistant:assignment-card` groups only in
+conversations with a synth. Validate version, tool identity and bounded draft
+fields; keep the result among steps and the card terminal. In a web conversation the
+card opens the assignment form with the draft; in a Telegram one its plain-text details
+and the Assignments link offer no mutation or Telegram-draft state. Full adapter contract:
 [Work guide](../../backend/docs/TELEGRAM_WORK.md).
