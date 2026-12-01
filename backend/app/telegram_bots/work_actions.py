@@ -160,12 +160,12 @@ class WorkActionMethods(ContinuationActionMethods, ManagementActionMethods, Stop
             return await self._stop_chain_receipt(act, receipt_reader=reader)
         actor = PrincipalRef("human", link.owner_user_id)
         body = request_for(act.kind, act.body, identity=act.id)
-        if act.kind == "activate" and (act.operation_ids or "activation_context" in (act.continuation or {})):
-            from app.telegram_bots.work_start_conversations import context_receipt
-
-            return await context_receipt(self, act)
         if act.kind in {"activate", "activate_context"}:
+            from app.telegram_bots.work_start_conversations import names_conversation
             from deerflow.agent_instances.work_execution import WorkExecution
+
+            if names_conversation(act):
+                return thaw(act.result) if act.state == "done" else None
 
             return await WorkExecution(self.work).activation_receipt(actor=actor, instance_id=act.instance_id, work_id=act.work_id, request=body)
         async with self.session_factory() as session:
@@ -566,6 +566,7 @@ class ActsWorker:
         self._task = None
         self._stopping = False
         self._continuation_after = ""
+        self._passed_on_closed = False
 
     async def stop(self):
         self._stopping = True
@@ -591,6 +592,11 @@ class ActsWorker:
         if not self.available():
             return
         now = self.acts.outbox.clock()
+        if not self._passed_on_closed:
+            from app.telegram_bots.work_passed_on import close_passed_on
+
+            await close_passed_on(self.acts.session_factory, now)
+            self._passed_on_closed = True
         async with self.acts.session_factory() as reader:
             ids = list(
                 await reader.scalars(
@@ -599,6 +605,8 @@ class ActsWorker:
                         TelegramActRow.kind.in_(WORK_ACT_KINDS),
                         TelegramActRow.first_attempt_at.is_not(None),
                         or_(
+                            # A Start saved with a conversation is closed, whatever it waited for.
+                            and_(TelegramActRow.kind.in_(("activate", "activate_context")), TelegramActRow.body["thread_id"].as_string().is_not(None), TelegramActRow.state.in_(("pending", "waiting", "uncertain"))),
                             and_(TelegramActRow.state == "pending", TelegramActRow.reason.is_(None)),
                             and_(TelegramActRow.kind == "stop", TelegramActRow.state == "conflict", TelegramActRow.reason == "changed"),
                             and_(TelegramActRow.kind.in_(("activate", "activate_context")), TelegramActRow.state == "waiting", TelegramActRow.reason == "busy"),

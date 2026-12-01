@@ -135,7 +135,7 @@ class WorkCapacityOfferProjection:
         if captured.kind == "activate_context":
             from app.telegram_bots.work_start_conversation_sources import ContextParentProjection
 
-            self.activation_parent = ContextParentProjection(captured, for_effect=False)
+            self.activation_parent = ContextParentProjection(captured)
         else:
             self.activation_parent = ActivationParentProjection(captured, for_effect=False)
         try:

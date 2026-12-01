@@ -50,7 +50,7 @@ class JournalStartProof:
         self.chat, self.link, self.act, self.root = chat, link, act, root
         self.callback_id, self.parent_id = callback.id, parent.id
         self.original, self.signature = original, signature(act, root)
-        self.parent = ContextParentProjection(act, for_effect=False) if root is not None else ActivationParentProjection(act, for_effect=False)
+        self.parent = ContextParentProjection(act) if root is not None else ActivationParentProjection(act, for_effect=False)
         self.anchor_signature = origin["signature"]
 
     @classmethod

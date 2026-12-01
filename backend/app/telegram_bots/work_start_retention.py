@@ -42,7 +42,7 @@ def closed_activation(journal, binding, attempt, *, work_id, context=None):
             return False
         if journal.kind == "activate" and (journal.operation_ids or "activation_context" in (journal.continuation or {}) or context is not None and any(value is not None for value in context[:3])):
             return closed_context(journal, binding, context, work_id=work_id)
-        body = request_for("activate", journal.body, identity=journal.id)
+        request_for("activate", journal.body, identity=journal.id)
         if (journal.link_id, journal.owner_user_id, journal.bot_id, journal.binding_generation, journal.telegram_user_id, journal.chat_id, journal.instance_id, journal.work_id, journal.request_id, journal.message_id) != (
             binding.id,
             binding.owner_user_id,
@@ -54,11 +54,9 @@ def closed_activation(journal, binding, attempt, *, work_id, context=None):
             work_id,
             None,
             None,
-        ) or not same_body(journal.body, body.model_dump(mode="json")):
-            return False
-        if attempt is not None and (
-            (attempt.work_id, attempt.activation_id, attempt.requester_id, attempt.thread_id) != (journal.work_id, journal.id, journal.owner_user_id, body.thread_id) or not same_body(attempt.request, body.model_dump(mode="json"))
         ):
+            return False
+        if attempt is not None and ((attempt.work_id, attempt.activation_id, attempt.requester_id) != (journal.work_id, journal.id, journal.owner_user_id) or not same_body(attempt.request, journal.body)):
             return False
         if journal.state != "done":
             # An exact replay can be refused while its original runless launch
@@ -105,14 +103,15 @@ def closed_context(root, binding, context, *, work_id):
         if original_exists:
             return False
         if child is None:
-            return marker["phase"] == "planning" and root.state == "refused" and root.reason == "cancelled" and root.cancel_requested_at is not None and attempt is None and event is None
+            ended = marker["phase"] == "ended" or marker["phase"] == "planning" and root.reason == "cancelled" and root.cancel_requested_at is not None
+            return ended and root.state == "refused" and attempt is None and event is None
         require_context_child(_snapshot(root), _snapshot(child))
         if not closed_activation(child, binding, attempt, work_id=work_id):
             return False
         if root.state == "done":
             qualify_context_receipt(_snapshot(root), _snapshot(child), event, attempt, root.result["receipt"])
             return child.state == "done" and root.result.get("activation_context_child_id") == child.id and same_body(root.result["receipt"], child.result)
-        return marker["phase"] == "ended" and root.state == "refused" and child.state in {"refused", "conflict"} and attempt is None and event is None
+        return marker["phase"] == "ended" and root.state == "refused" and child.state in {"refused", "conflict"}
     except (TypeError, KeyError, ValueError, AttributeError):
         return False
 

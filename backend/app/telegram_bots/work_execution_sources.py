@@ -20,6 +20,7 @@ from app.telegram_bots.work_details import WorkDetailProjection, _fields
 from app.telegram_bots.work_news_sources import WorkNewsRead
 from app.telegram_bots.work_result_identity import digest
 from app.telegram_bots.work_start_controls import displayed_start
+from app.telegram_bots.work_start_conversations import names_conversation
 from app.telegram_bots.work_stop_controls import displayed_stop
 from app.telegram_bots.work_stop_retries import parent_of, validate_child
 from app.telegram_bots.work_view_origins import anchor_signature
@@ -92,7 +93,8 @@ def qualify_execution_origin(link, act, callback, parent, controls, *, activatio
             raise ValueError()
         require_execution_scope(link, act)
         parsed = request_for(act.kind, act.body, identity=act.id)
-        if not same_body(parsed.model_dump(mode="json", exclude_unset=True), act.body):
+        conversation = {"thread_id": act.body["thread_id"]} if names_conversation(act) else {}
+        if not same_body({**parsed.model_dump(mode="json", exclude_unset=True), **conversation}, act.body):
             raise ValueError()
         if activation_parent is not None:
             from app.telegram_bots.work_continuation_state import require_child
@@ -425,7 +427,7 @@ class WorkExecutionProjection:
         elif act.kind == "stop" and act.operation_ids and act.state == "done":
             raise ProductSourceRetired()
         if original is not None:
-            if act.kind == "activate" and ((original.requester_id, original.thread_id) != (effective.owner_user_id, effective.body["thread_id"]) or not same_body(original.request, effective.body)):
+            if act.kind == "activate" and (original.requester_id != effective.owner_user_id or not same_body(original.request, effective.body)):
                 raise ProductSourceRetired()
             if act.kind == "stop" and (original.id != act.body["attempt_id"] or act.stop_dispatch is not None and original.thread_id != act.stop_dispatch["thread_id"]):
                 raise ProductSourceRetired()
@@ -437,9 +439,11 @@ class WorkExecutionProjection:
         if act.kind == "activate" and act.operation_ids:
             from dataclasses import replace
 
-            from app.telegram_bots.work_start_conversations import context_deadline, exact_runless_promise, qualify_child_operation
+            from app.telegram_bots.work_start_conversations import qualify_child_operation
 
-            if child is None:
+            if child is None and act.reason == "conversation-changed" and act.state == "refused":
+                effective = act
+            elif child is None:
                 if self.allow_empty:
                     self.source = None
                     return
@@ -448,11 +452,11 @@ class WorkExecutionProjection:
             events = {value.id: value for row in rows if (value := row[self.delivery_column + 7]) is not None}
             if len(attempts) > 1 or len(events) > 1:
                 raise ProductSourceRetired()
-            try:
-                qualify_child_operation(effective, event, original, allow_absent=True)
-                promise = exact_runless_promise(effective, event, original, deadline=context_deadline(act))
-            except ValueError:
-                raise ProductSourceRetired() from None
+            if child is not None:
+                try:
+                    qualify_child_operation(effective, event, original, allow_absent=True)
+                except ValueError:
+                    raise ProductSourceRetired() from None
             notice_act = replace(effective, kind="activate")
         else:
             notice_act = act
@@ -495,10 +499,6 @@ class WorkExecutionProjection:
                 notice = replace(notice, key=failure.text_key if failure is not None else "tap.failed", preview=failure is None)
             else:
                 notice = replace(notice, key="denied.other", preview=False)
-        if notice is not None and act.kind == "activate" and act.operation_ids and self.clock.now() >= context_deadline(act) and not promise:
-            from dataclasses import replace
-
-            notice = replace(notice, retry=False)
         if notice is None:
             if self.allow_empty:
                 if act.kind == "activate" and act.state == "done":

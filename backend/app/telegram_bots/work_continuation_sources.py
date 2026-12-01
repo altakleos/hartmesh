@@ -166,7 +166,7 @@ class ActivationParentProjection:
             promise is not None
             and promise.run_id is None
             and promise.status in UNRESOLVED
-            and (promise.work_id, promise.activation_id, promise.requester_id, promise.thread_id) == (self.effective_child.work_id, self.effective_child.id, self.effective_child.owner_user_id, self.effective_child.body["thread_id"])
+            and (promise.work_id, promise.activation_id, promise.requester_id) == (self.effective_child.work_id, self.effective_child.id, self.effective_child.owner_user_id)
             and same_body(promise.request, self.effective_child.body)
         )
         if (
