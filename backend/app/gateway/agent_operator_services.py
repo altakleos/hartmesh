@@ -357,7 +357,7 @@ class OperatorCommands(OperatorActions, OperatorSettlement, OperatorSupervision)
             execution=execution,
             reason=execution_reason,
             reason_text=text,
-            spaces={kind: {**asdict(value), "unverified": sum(row["kind"] == kind and row["state"] == "unverified" for row in slots), "capacity_bytes": capacities[kind]} for kind, value in allowances.items()},
+            spaces={kind: {**asdict(value), "unverified": sum(canonical_kind(row["kind"]) == kind and row["state"] == "unverified" for row in slots), "capacity_bytes": capacities[kind]} for kind, value in allowances.items()},
             per_user=self.config.agents_api.synths_per_user,
             unclaimed={kind: sum(canonical_kind(row["kind"]) == kind and row["use"] == "unclaimed" for row in slots) for kind in KINDS},
             surplus={kind: sum(canonical_kind(row["kind"]) == kind and row["use"] == "surplus" for row in slots) for kind in KINDS},

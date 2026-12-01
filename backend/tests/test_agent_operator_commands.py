@@ -182,6 +182,34 @@ async def test_status_reports_the_three_kinds_the_synth_key_and_the_per_person_k
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("kinds", [("user", "synth", "synth", "company"), ("user", "assistant", "employee", "company")])
+async def test_status_counts_an_unverified_slot_as_a_synth_slot_whichever_name_the_inventory_records(operator, kinds):
+    from app.gateway.gateway_observation import publish
+
+    lifetime = publish(operator.fixture.path, started_at=datetime.now(UTC) - timedelta(seconds=10))
+    catalog = operator.fixture.catalog
+    specs = list(catalog.volumes.values())
+    for spec, kind in zip(specs, kinds, strict=True):
+        spec.kind = kind
+    original, failing = catalog.verify, specs[1].slot_id
+
+    def verify(slot, **kwargs):
+        if slot == failing:
+            raise RuntimeError("fixture slot fails its proof")
+        return original(slot, **kwargs)
+
+    catalog.verify = verify
+    try:
+        document = await operator.run("status")
+        assert document["storage"] == "incomplete"
+        assert document["spaces"]["synth"]["unverified"] == 1 and document["spaces"]["user"]["unverified"] == document["spaces"]["company"]["unverified"] == 0
+        assert document["unclaimed"]["synth"] == 1
+    finally:
+        catalog.verify = original
+        lifetime.close()
+
+
+@pytest.mark.asyncio
 async def test_status_requires_actual_gateway_lifetime_and_keeps_daemon_outage_an_answer(operator):
     from app.gateway.gateway_observation import GatewayObservationUnavailable, publish
 
