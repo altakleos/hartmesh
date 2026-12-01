@@ -26,7 +26,8 @@ The archive::
     projects/<id>/documents/<id>/...       originals and existing converted Markdown, excluding trash
     preferences.json                      the person's saved UI preferences
     telegram.json                         the person's Telegram settings, their bots without
-                                          tokens, and their acts without bodies
+                                          tokens, and their acts without bodies; a synth is
+                                          named only while the person has access to it
 
 It holds no credential: no token, provider key or connection secret is in any
 of these, and nothing an administrator configured for the whole company. The
@@ -177,10 +178,14 @@ async def telegram_export_document(user_id: str) -> dict[str, Any] | None:
     def stamp(value: Any) -> str | None:
         return None if value is None else value.isoformat()
 
+    from deerflow.agent_instances import agent_access
+
     async with sessions() as session:
         settings = await session.get(TelegramPersonSettingsRow, user_id)
         links = list(await session.scalars(select(TelegramBotLinkRow).where(TelegramBotLinkRow.owner_user_id == user_id).order_by(TelegramBotLinkRow.created_at, TelegramBotLinkRow.id)))
         acts = list(await session.scalars(select(TelegramActRow).where(TelegramActRow.owner_user_id == user_id).order_by(TelegramActRow.created_at, TelegramActRow.id)))
+        # A synth is named only while the person has access to it: an unshare takes its id away from what they download.
+        named = {ref for ref in {link.agent_ref for link in links if link.agent_kind == "instance"} | {act.instance_id for act in acts if act.instance_id} if await agent_access.access(session, ref, user_id) is not None}
     if settings is None and not links:
         return None
     return {
@@ -202,7 +207,7 @@ async def telegram_export_document(user_id: str) -> dict[str, Any] | None:
             {
                 "id": link.id,
                 "agent_kind": link.agent_kind,
-                "agent_ref": link.agent_ref,
+                "agent_ref": link.agent_ref if link.agent_kind != "instance" or link.agent_ref in named else None,
                 "bot_username": link.bot_username,
                 "origin": link.origin,
                 "state": link.state,
@@ -216,6 +221,7 @@ async def telegram_export_document(user_id: str) -> dict[str, Any] | None:
         "acts": [
             {"id": act.id, "kind": act.kind, "state": act.state, "reason": act.reason, "bot_id": act.bot_id, "instance_id": act.instance_id, "work_id": act.work_id, "request_id": act.request_id, "created_at": stamp(act.created_at)}
             for act in acts
+            if act.instance_id is None or act.instance_id in named
         ],
     }
 
