@@ -8,11 +8,12 @@ from uuid import uuid4
 
 from sqlalchemy import select
 
+from deerflow.agent_instances import agent_access
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied
 from deerflow.agent_instances.human_input_contract import CreateRequest, RequestCommand, Respond
 from deerflow.agent_instances.work import DELEGATE, INSPECT, MANAGE, UNRESOLVED, _date
 from deerflow.persistence.agent_instances.human_input import HumanInputEventRow, HumanInputReadRow, HumanInputRequestRow, HumanInputResponseRow
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentInstanceRow, AgentLifecycleRow
+from deerflow.persistence.agent_instances.model import AgentInstanceRow, AgentLifecycleRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow, AgentWorkRow
 from deerflow.spaces.contract import PrincipalRef
 from deerflow.utils.file_io import await_drained
@@ -31,8 +32,7 @@ class HumanInput:
             await self.agents._human(PrincipalRef("human", user_id), session=session)
         except AgentDenied:
             return False
-        grant = await session.get(AgentInstanceGrantRow, (parent.id, user_id))
-        return bool(grant and 1 <= grant.permissions <= 7 and grant.permissions & permission == permission)
+        return await agent_access.access(session, parent.id, user_id, permission) is not None
 
     @staticmethod
     def _source_current(row, work):
@@ -45,7 +45,7 @@ class HumanInput:
     async def _project(self, session, actor, parent, work, row, *, can_write=True):
         eligible = await self._eligible(session, parent, row.recipient_id, DELEGATE if row.purpose == "information" else MANAGE)
         read = await session.get(HumanInputReadRow, (row.id, actor.subject_id))
-        grant = await session.get(AgentInstanceGrantRow, (parent.id, actor.subject_id))
+        manager = await agent_access.owner(session, parent.id, actor.subject_id, MANAGE) is not None
         current = row.state != "closed" and self._source_current(row, work)
         response_eligible = await self._eligible(session, parent, actor.subject_id, DELEGATE)
         values = {c.name: _date(v) if isinstance(v, datetime) else v for c in row.__table__.columns if (v := getattr(row, c.name)) is not None}
@@ -61,9 +61,9 @@ class HumanInput:
                 "needs_routing": row.state != "closed" and not eligible,
                 "read_revision": read.revision if read else 0,
                 "can_recover_response": bool(can_write and response_eligible),
-                "can_recover_management": bool(can_write and grant.permissions & MANAGE == MANAGE),
+                "can_recover_management": bool(can_write and manager),
                 "can_respond": bool(current and can_write and response_eligible),
-                "can_manage": bool(current and can_write and grant.permissions & MANAGE == MANAGE),
+                "can_manage": bool(current and can_write and manager),
                 "execution_available": False,
                 "assessment_available": False,
             },
@@ -90,12 +90,13 @@ class HumanInput:
             raise ValueError("Unknown Attention view")
         await self.agents._human(actor)
         async with self._sf() as session:
+            person = agent_access.people()
             query = (
                 select(HumanInputRequestRow, AgentInstanceRow, AgentWorkRow)
                 .join(AgentInstanceRow, AgentInstanceRow.id == HumanInputRequestRow.instance_id)
                 .join(AgentWorkRow, AgentWorkRow.id == HumanInputRequestRow.work_id)
-                .join(AgentInstanceGrantRow, AgentInstanceGrantRow.instance_id == AgentInstanceRow.id)
-                .where(AgentInstanceGrantRow.user_id == actor.subject_id, AgentInstanceGrantRow.permissions.between(1, 7), AgentInstanceGrantRow.permissions.op("&")(int(INSPECT)) != 0, AgentInstanceRow.status != "provisioning")
+                .join(person, person.instance_id == AgentInstanceRow.id)
+                .where(person.user_id == actor.subject_id, agent_access.at_level(person, INSPECT), AgentInstanceRow.status != "provisioning")
                 .order_by(HumanInputRequestRow.updated_at.desc(), HumanInputRequestRow.id.desc())
             )
             if instance_id is not None:
@@ -138,16 +139,16 @@ class HumanInput:
                 await self.work._parent(session, actor, instance_id, INSPECT)
                 scan, found = basis, []
                 while len(found) <= limit:
+                    person = agent_access.people()
                     query = (
                         select(HumanInputRequestRow, AgentInstanceRow, AgentWorkRow)
                         .join(AgentInstanceRow, AgentInstanceRow.id == HumanInputRequestRow.instance_id)
                         .join(AgentWorkRow, AgentWorkRow.id == HumanInputRequestRow.work_id)
-                        .join(AgentInstanceGrantRow, AgentInstanceGrantRow.instance_id == AgentInstanceRow.id)
+                        .join(person, person.instance_id == AgentInstanceRow.id)
                         .where(
                             HumanInputRequestRow.instance_id == instance_id,
-                            AgentInstanceGrantRow.user_id == actor.subject_id,
-                            AgentInstanceGrantRow.permissions.between(1, 7),
-                            AgentInstanceGrantRow.permissions.op("&")(int(INSPECT)) != 0,
+                            person.user_id == actor.subject_id,
+                            agent_access.at_level(person, INSPECT),
                             AgentInstanceRow.status != "provisioning",
                             *scan.where(HumanInputRequestRow),
                         )

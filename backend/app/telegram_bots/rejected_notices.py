@@ -12,7 +12,8 @@ from app.telegram_bots.producer import DeliveryClaimRetired, DeliveryEligibility
 from app.telegram_bots.work_actions import same_body
 from app.telegram_bots.work_digest_navigation import _same_item
 from app.telegram_bots.work_result_navigation import NavigationOrigin
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentInstanceRow
+from deerflow.agent_instances import agent_access
+from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.telegram_bots.model import TelegramBotLinkRow, TelegramInstancePolicyRow, TelegramOutboxRow, TelegramPersonSettingsRow
 from deerflow.utils.file_io import await_drained
 
@@ -100,7 +101,7 @@ class _PlanProjection(RejectedProjection):
         if self.link.agent_kind != "instance":
             return query
         self.target_column = len(query.column_descriptions)
-        instance, grant, policy = aliased(AgentInstanceRow), aliased(AgentInstanceGrantRow), aliased(TelegramInstancePolicyRow)
+        instance, grant, policy = aliased(AgentInstanceRow), agent_access.people(), aliased(TelegramInstancePolicyRow)
         return (
             query.add_columns(instance, grant.permissions, policy.policy)
             .outerjoin(instance, instance.id == self.link.agent_ref)
@@ -118,7 +119,7 @@ class _PlanProjection(RejectedProjection):
         if self.link.agent_kind == "instance":
             instance, permission, policy = rows[0][self.target_column : self.target_column + 3]
             policy = "allowed" if instance is not None and instance.custody == "personal" or policy is None else policy
-            if instance is None or instance.status != "active" or type(permission) is not int or not permission & 1 or policy != "allowed":
+            if instance is None or instance.status != "active" or not agent_access.meets(permission, agent_access.USE) or policy != "allowed":
                 raise DeliveryClaimRetired()
 
 

@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 
 from sqlalchemy import select
 
+from deerflow.agent_instances import agent_access
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied, AgentPermission, DefinitionSnapshot, Refusal
 from deerflow.persistence.agent_instances.model import AgentDefinitionRevisionRow, AgentInstanceGrantRow, AgentInstanceRow, AgentLifecycleRow
 from deerflow.persistence.spaces.lifecycle import SpaceAttachmentRow, SpaceMountRow
@@ -39,20 +40,20 @@ class InstanceLifecycle:
             await verify_association(session, intent, view)
             if self.proposal_admission is not None:
                 await self.proposal_admission(session)
-            if not await self._stored_file_grant(session, view.home_id, actor) & Permission.ADMIN:
+            if not await agent_access.area(view, actor).rights(session) & Permission.ADMIN:
                 raise AgentDenied("Resolving an adoption requires Home administration")
         return view
 
     async def _parent(self, session, actor, instance_id):
         row = (await session.execute(select(AgentInstanceRow).where(AgentInstanceRow.id == instance_id).with_for_update())).scalar_one_or_none()
-        grant = await session.get(AgentInstanceGrantRow, (instance_id, actor.subject_id))
-        if row is None or grant is None:
+        held = await agent_access.access(session, instance_id, actor.subject_id)
+        if row is None or held is None:
             raise AgentDenied("Agent lifecycle is unavailable")
-        view = self.agents._view(row, grant.permissions)
-        if not view.permissions & AgentPermission.MANAGE:
+        view = self.agents._view(row, held)
+        if not agent_access.manages(held):
             raise AgentDenied("Agent lifecycle requires current Manage")
         await self.agents._human(actor, session=session)
-        return row, grant, view
+        return row, held, view
 
     @staticmethod
     def _match(intent, actor, generation, request, *, company=False):
@@ -78,12 +79,11 @@ class InstanceLifecycle:
         await self.agents.files._volume(session, home)
 
     async def _grant_ready(self, session, actor, instance_id, member, permissions):
-        required = int(AgentPermission.INSPECT | AgentPermission.MANAGE)
-        if member == actor and permissions & required != required:
+        if member == actor and not agent_access.manages(permissions, agent_access.MANAGE_WORK):
             raise AgentDenied("Do not retire your own lifecycle management grant")
-        if permissions & int(AgentPermission.MANAGE) == 0:
-            managers = (await session.execute(select(AgentInstanceGrantRow).where(AgentInstanceGrantRow.instance_id == instance_id))).scalars().all()
-            live = [g for g in managers if g.user_id != member.subject_id and g.permissions & int(AgentPermission.MANAGE) and await self._human_or_none(session, PrincipalRef("human", g.user_id)) is not None]
+        if not agent_access.manages(permissions):
+            managers = await agent_access.everyone(session, instance_id, AgentPermission.MANAGE)
+            live = [user_id for user_id, _held in managers if user_id != member.subject_id and await self._human_or_none(session, PrincipalRef("human", user_id)) is not None]
             if not live:
                 raise AgentDenied("Retain a current human manager")
 
@@ -94,23 +94,17 @@ class InstanceLifecycle:
         return resolved if resolved is not None and resolved.reference == member else None
 
     @staticmethod
-    def _file_permissions(permissions):
-        if not permissions & int(AgentPermission.INSPECT):
-            return Permission(0)
-        return Permission.READ | Permission.EXPORT | (Permission.WRITE | Permission.ADMIN if permissions & int(AgentPermission.MANAGE) else Permission(0))
-
-    @staticmethod
     async def _stored_file_grant(session, home_id, member):
         grant = await session.get(SpaceGrantRow, (home_id, member.kind, member.subject_id))
         return _stored_permissions(grant.permissions, MutationMode.NATIVE) if grant is not None else Permission(0)
 
     async def _committed_file_permissions(self, session, instance_id, member):
-        grant = await session.get(AgentInstanceGrantRow, (instance_id, member.subject_id))
-        if grant is None or await self._human_or_none(session, member) is None:
+        held = await agent_access.access(session, instance_id, member.subject_id)
+        if held is None or await self._human_or_none(session, member) is None:
             return Permission(0)
-        return self._file_permissions(grant.permissions)
+        return agent_access.home_rights(held)
 
-    async def _sync_file_grant(self, actor, view, operation_id, *, compensate=False, expected_generation=None):
+    async def _sync_file_grant(self, actor, view, operation_id, *, host, compensate=False, expected_generation=None):
         """Write files first, fenced by the exact still-suspended intent."""
         async with self.agents._sf() as session:
             intent = await session.get(AgentLifecycleRow, (view.id, operation_id))
@@ -121,11 +115,11 @@ class InstanceLifecycle:
             if compensate and (view.generation != expected_generation or view.generation != generation + 1 or view.status != "suspended"):
                 raise AgentConflict("Lifecycle generation changed")
             member = PrincipalRef("human", request["member_id"])
-            target = await self._committed_file_permissions(session, view.id, member) if compensate else self._file_permissions(request["permissions"])
-        home = await self.agents.files.registry.get(actor=actor, space_id=view.home_id, permission=Permission.ADMIN)
+            target = await self._committed_file_permissions(session, view.id, member) if compensate else agent_access.home_rights(request["permissions"])
+        home = await self.agents.files.registry.get(actor=host, space_id=view.home_id, permission=Permission.ADMIN)
 
         async def admission(session):
-            row, _grant, current = await self._parent(session, actor, view.id)
+            row, _held, current = await self._parent(session, actor, view.id)
             live = await session.get(AgentLifecycleRow, (view.id, operation_id))
             if live is None or live.phase != "pending":
                 raise AgentConflict("Lifecycle intent is unavailable")
@@ -144,7 +138,7 @@ class InstanceLifecycle:
         async with self.agents._sf() as session:
             stored = await self._stored_file_grant(session, home.id, member)
         if stored != target:
-            await self.agents.files.registry.set_grant(actor=actor, space_id=home.id, subject=member, permissions=target, expected_generation=home.generation, acknowledge_existing_data=True, admission=admission)
+            await self.agents.files.registry.set_grant(actor=host, space_id=home.id, subject=member, permissions=target, expected_generation=home.generation, acknowledge_existing_data=True, admission=admission)
         return member, target
 
     async def abandon(self, *, actor, instance_id, expected_generation, operation_id):
@@ -157,8 +151,9 @@ class InstanceLifecycle:
             if terminal is not None:
                 view = await self._proposal_access(session, terminal, view, actor, refresh=True)
             abandoned = terminal is not None and terminal.phase == "abandoned" and terminal.home_id == view.home_id and (terminal.actor_id == actor.subject_id or view.custody == "company")
+        host = agent_access.area(view, actor)
         if abandoned:
-            await self.agents.files.registry.get(actor=actor, space_id=view.home_id, permission=Permission.ADMIN)
+            await self.agents.files.registry.get(actor=host, space_id=view.home_id, permission=Permission.ADMIN)
             return {"instance": view, "complete": True, "abandoned": True, "operation_id": operation_id}
         if getattr(self.agents.files, "attachments", None) is None:
             from deerflow.agent_instances.runtime import qualified_attachments
@@ -166,9 +161,9 @@ class InstanceLifecycle:
             await qualified_attachments(self.agents.files)
 
         async def perform():
-            reset = await self._sync_file_grant(actor, view, operation_id, compensate=True, expected_generation=expected_generation)
-            async with self.agents.files.registry.admitted(actor=actor, requests={view.home_id: (Permission.ADMIN, None)}) as (session, homes):
-                row, grant, current = await self._parent(session, actor, instance_id)
+            reset = await self._sync_file_grant(actor, view, operation_id, host=host, compensate=True, expected_generation=expected_generation)
+            async with self.agents.files.registry.admitted(actor=host, requests={view.home_id: (Permission.ADMIN, None)}) as (session, homes):
+                row, held, current = await self._parent(session, actor, instance_id)
                 intent = await session.get(AgentLifecycleRow, (instance_id, operation_id))
                 if intent is None or (intent.actor_id != actor.subject_id and current.custody != "company") or intent.home_id != current.home_id or current.home_id != view.home_id:
                     raise AgentConflict("Pending lifecycle intent is unavailable")
@@ -187,7 +182,7 @@ class InstanceLifecycle:
                 intent.home_generation = homes[current.home_id][0].generation
                 intent.resolved_by = actor.subject_id
                 row.updated_at = datetime.now(UTC)
-                return {"instance": self.agents._view(row, grant.permissions), "complete": True, "abandoned": True, "operation_id": operation_id}
+                return {"instance": self.agents._view(row, held), "complete": True, "abandoned": True, "operation_id": operation_id}
 
         return await await_drained(perform())
 
@@ -286,8 +281,13 @@ class InstanceLifecycle:
                         ids = []
                 else:
                     ids = None
+            # The person's level admits them to the Home once. The later steps keep
+            # those rights until the Home records others for the person; the
+            # withdrawal and the completion check management under the parent.
+            entry = agent_access.area(view, actor)
             if ids is None:
-                home_generation = (await self.agents.files.registry.get(actor=actor, space_id=view.home_id, permission=Permission.ADMIN)).generation
+                home = await self.agents.files.registry.get(actor=entry, space_id=view.home_id, permission=Permission.ADMIN)
+                home_generation = home.generation
             attachments = getattr(self.agents.files, "attachments", None)
             if attachments is None:
                 from deerflow.agent_instances.runtime import qualified_attachments
@@ -299,7 +299,7 @@ class InstanceLifecycle:
                     run_ids = list(runs_in_flight())
                     if run_ids:
                         raise Refusal(WORK_IN_FLIGHT_DETAIL.format(name=view.name), reason="work-in-flight", run_ids=run_ids)
-                row, grant, current = await self._parent(session, actor, instance_id)
+                row, _held, current = await self._parent(session, actor, instance_id)
                 if host_admission is not None:
                     await host_admission(session)
                 if current.home_id != view.home_id:
@@ -360,6 +360,9 @@ class InstanceLifecycle:
                 row.generation += 1
                 row.updated_at = datetime.now(UTC)
 
+            if ids is not None:
+                home = await self.agents.files.registry.get(actor=entry, space_id=view.home_id, permission=Permission.ADMIN)
+            host = agent_access.area(view, actor, admitted=(home.permissions, home.generation))
             try:
                 # An empty committed scope must never become an all-current retry.
                 if ids is None or ids:
@@ -367,7 +370,7 @@ class InstanceLifecycle:
                     # through task registration. Serialize its idle sample and our
                     # committed withdrawal; physical containment runs after release.
                     guard = self.agents.residents.entry(view).lock if only_if_idle and ids is None and self.agents.residents is not None else None
-                    await attachments.retire(reason="lifecycle", actor=actor, space_id=view.home_id, expected_generation=home_generation, attachment_ids=ids, admission=withdraw, admission_guard=guard)
+                    await attachments.retire(reason="lifecycle", actor=host, space_id=view.home_id, expected_generation=home_generation, attachment_ids=ids, admission=withdraw, admission_guard=guard)
             except _Complete as terminal:
                 return {"instance": await self.agents.get(actor=actor, instance_id=instance_id, permission=AgentPermission.MANAGE, include_deleted=True), "complete": True, "abandoned": terminal.args[0], "operation_id": operation_id}
             except AttachmentPending:
@@ -378,11 +381,11 @@ class InstanceLifecycle:
                 return {"instance": await self.agents.get(actor=actor, instance_id=instance_id, permission=AgentPermission.MANAGE, include_deleted=True), "complete": False, "operation_id": operation_id}
 
             if action == "grant":
-                await self._sync_file_grant(actor, view, operation_id)
+                await self._sync_file_grant(actor, view, operation_id, host=host)
 
             async def finalize():
-                async with self.agents.files.registry.admitted(actor=actor, requests={view.home_id: (Permission.ADMIN, None)}) as (session, homes):
-                    row, grant, current = await self._parent(session, actor, instance_id)
+                async with self.agents.files.registry.admitted(actor=host, requests={view.home_id: (Permission.ADMIN, None)}) as (session, homes):
+                    row, _held, current = await self._parent(session, actor, instance_id)
                     if host_admission is not None:
                         await host_admission(session)
                     intent = await session.get(AgentLifecycleRow, (instance_id, operation_id))
@@ -414,7 +417,7 @@ class InstanceLifecycle:
                         row.supervisor_id = supervisor.subject_id
                     if member is not None:
                         await self._grant_ready(session, actor, instance_id, member, permissions)
-                        if await self._stored_file_grant(session, current.home_id, member) != self._file_permissions(permissions):
+                        if await self._stored_file_grant(session, current.home_id, member) != agent_access.home_rights(permissions):
                             raise AgentConflict("The member's grant on the files changed; retry the operation")
                         member_grant = await session.get(AgentInstanceGrantRow, (instance_id, member.subject_id))
                         if permissions:
@@ -429,7 +432,8 @@ class InstanceLifecycle:
                     row.updated_at = datetime.now(UTC)
                     intent.phase = "complete"
                     intent.resolved_by = actor.subject_id
-                    return {"instance": self.agents._view(row, grant.permissions), "complete": True, "operation_id": operation_id}
+                    held = await agent_access.access(session, instance_id, actor.subject_id)
+                    return {"instance": self.agents._view(row, held), "complete": True, "operation_id": operation_id}
 
             try:
                 return await finalize()

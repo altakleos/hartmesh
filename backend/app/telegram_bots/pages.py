@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 from urllib.parse import quote, urlencode, urlsplit, urlunsplit
 
 from app.telegram_bots.config import load_config
+from deerflow.agent_instances import agent_access
 from deerflow.agent_instances.contract import AgentPermission
 from deerflow.config.app_config import get_app_config
 
@@ -97,7 +98,7 @@ def page_address(
     if key == "web.conversation" or key == "web.resultTooLarge":
         return conversation()
     if key == "web.fileTooLarge":
-        if link.agent_kind == "instance" and permissions is not None and permissions & (AgentPermission.MANAGE | AgentPermission.INSPECT) == AgentPermission.MANAGE | AgentPermission.INSPECT:
+        if link.agent_kind == "instance" and agent_access.manages(permissions, agent_access.MANAGE_WORK):
             return workspace("/instances", instance=link.agent_ref, tab="files")
         return conversation()
     if key == "web.addAssistant":
@@ -126,7 +127,7 @@ def page_address(
     if key not in _TABS:
         return None
     required = AgentPermission.MANAGE if key in _MANAGE else AgentPermission.INSPECT if key in _INSPECT else AgentPermission(0)
-    if required and (permissions is None or permissions & required != required):
+    if required and not agent_access.permits(permissions, required):
         return None
     if key == "web.memory" and (ceilings is None or "memory:read" not in ceilings):
         return None

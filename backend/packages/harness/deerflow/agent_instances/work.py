@@ -7,17 +7,18 @@ from uuid import uuid4
 from sqlalchemy import and_, func, select
 from sqlalchemy.orm import aliased
 
+from deerflow.agent_instances import agent_access
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied, AgentPermission, Refusal
 from deerflow.agent_instances.work_contract import AssignmentFields, DelegateWork, WorkBlocker, WorkCommand, WorkOutcome, WorkReview, WorkSource
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentInstanceRow, AgentLifecycleRow
+from deerflow.persistence.agent_instances.model import AgentInstanceRow, AgentLifecycleRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow, AgentWorkRow
 from deerflow.persistence.spaces.model import SpaceGrantRow, SpaceRow
 from deerflow.spaces.contract import Permission, PrincipalRef
 from deerflow.utils.file_io import await_drained
 
 INSPECT = AgentPermission.INSPECT
-DELEGATE = AgentPermission.USE | INSPECT
-MANAGE = AgentPermission.MANAGE | INSPECT
+DELEGATE = agent_access.TAKE_PART
+MANAGE = agent_access.MANAGE_WORK
 UNRESOLVED = ("starting", "running", "stopping", "uncertain")
 _UNREAD = object()
 
@@ -35,11 +36,11 @@ class AgentWork:
         query = select(AgentInstanceRow).where(AgentInstanceRow.id == instance_id)
         row = (await session.execute(query.with_for_update().execution_options(populate_existing=True) if lock else query)).scalar_one_or_none()
         await self.agents._human(actor, session=session)
-        grant = await session.get(AgentInstanceGrantRow, (instance_id, actor.subject_id))
-        if row is None or grant is None or row.status == "provisioning":
+        held = await agent_access.access(session, instance_id, actor.subject_id)
+        if row is None or held is None or row.status == "provisioning":
             raise AgentDenied("Work requires current instance visibility", reason="not-visible")
-        view = self.agents._view(row, grant.permissions)
-        if view.permissions & permission != permission:
+        view = self.agents._view(row, held)
+        if not agent_access.permits(view.permissions, permission):
             raise AgentDenied("Work requires Inspect and the relevant Use or Manage grant", reason="grant-required")
         return row, view
 
@@ -177,11 +178,12 @@ class AgentWork:
         async with self._sf() as session:
             if instance_id is not None:
                 await self._parent(session, actor, instance_id, INSPECT)
+            person = agent_access.people()
             query = self._with_attempt(
                 select(AgentWorkRow, AgentInstanceRow)
                 .join(AgentInstanceRow, AgentInstanceRow.id == AgentWorkRow.instance_id)
-                .join(AgentInstanceGrantRow, AgentInstanceGrantRow.instance_id == AgentWorkRow.instance_id)
-                .where(AgentInstanceGrantRow.user_id == actor.subject_id, AgentInstanceGrantRow.permissions.between(1, 7), AgentInstanceGrantRow.permissions.op("&")(int(INSPECT)) != 0)
+                .join(person, person.instance_id == AgentWorkRow.instance_id)
+                .where(person.user_id == actor.subject_id, agent_access.at_level(person, INSPECT))
                 .order_by(AgentWorkRow.created_at.desc(), AgentWorkRow.id.desc())
                 .limit(limit)
                 .offset(offset)
@@ -209,15 +211,15 @@ class AgentWork:
             await self.agents._human(actor)
             async with self._sf() as session:
                 await self._parent(session, actor, instance_id, INSPECT)
+                person = agent_access.people()
                 query = self._with_attempt(
                     select(AgentWorkRow, AgentInstanceRow)
                     .join(AgentInstanceRow, AgentInstanceRow.id == AgentWorkRow.instance_id)
-                    .join(AgentInstanceGrantRow, AgentInstanceGrantRow.instance_id == AgentInstanceRow.id)
+                    .join(person, person.instance_id == AgentInstanceRow.id)
                     .where(
                         AgentWorkRow.instance_id == instance_id,
-                        AgentInstanceGrantRow.user_id == actor.subject_id,
-                        AgentInstanceGrantRow.permissions.between(1, 7),
-                        AgentInstanceGrantRow.permissions.op("&")(int(INSPECT)) != 0,
+                        person.user_id == actor.subject_id,
+                        agent_access.at_level(person, INSPECT),
                         *basis.where(AgentWorkRow),
                     )
                     .order_by(AgentWorkRow.created_at, AgentWorkRow.id)
@@ -237,19 +239,19 @@ class AgentWork:
 
     async def _count_active(self, *, actor, instance_id):
         await self.agents._human(actor)
+        person = agent_access.people()
         async with self._sf() as session:
             count = await session.scalar(
                 select(func.count(AgentWorkAttemptRow.id))
                 .select_from(AgentInstanceRow)
-                .join(AgentInstanceGrantRow, AgentInstanceGrantRow.instance_id == AgentInstanceRow.id)
+                .join(person, person.instance_id == AgentInstanceRow.id)
                 .outerjoin(AgentWorkRow, AgentWorkRow.instance_id == AgentInstanceRow.id)
                 .outerjoin(AgentWorkAttemptRow, and_(AgentWorkAttemptRow.work_id == AgentWorkRow.id, AgentWorkAttemptRow.status.in_(UNRESOLVED)))
                 .where(
                     AgentInstanceRow.id == instance_id,
                     AgentInstanceRow.status != "provisioning",
-                    AgentInstanceGrantRow.user_id == actor.subject_id,
-                    AgentInstanceGrantRow.permissions.between(1, 7),
-                    AgentInstanceGrantRow.permissions.op("&")(int(INSPECT)) != 0,
+                    person.user_id == actor.subject_id,
+                    agent_access.at_level(person, INSPECT),
                 )
                 .group_by(AgentInstanceRow.id)
             )
@@ -278,25 +280,24 @@ class AgentWork:
             async with self._sf() as session:
                 await self._parent(session, actor, instance_id, INSPECT)
                 await self._row(session, instance_id, work_id)
+                person = agent_access.people()
                 found = (
                     await session.execute(
-                        select(AgentWorkAttemptRow, AgentInstanceGrantRow.permissions)
+                        select(AgentWorkAttemptRow, person.permissions)
                         .join(AgentWorkRow, AgentWorkRow.id == AgentWorkAttemptRow.work_id)
-                        .join(AgentInstanceGrantRow, AgentInstanceGrantRow.instance_id == AgentWorkRow.instance_id)
+                        .join(person, person.instance_id == AgentWorkRow.instance_id)
                         .where(
                             AgentWorkAttemptRow.id == attempt_id,
                             AgentWorkRow.id == work_id,
                             AgentWorkRow.instance_id == instance_id,
-                            AgentInstanceGrantRow.user_id == actor.subject_id,
-                            AgentInstanceGrantRow.permissions.between(1, 7),
+                            person.user_id == actor.subject_id,
                         )
                     )
                 ).one_or_none()
                 if found is None:
                     return None
-                attempt, permissions = found
-                held = AgentPermission(permissions)
-                if held & INSPECT != INSPECT or not (held & MANAGE == MANAGE or held & DELEGATE == DELEGATE and attempt.requester_id == actor.subject_id):
+                attempt, held = found
+                if not (agent_access.manages(held, MANAGE) or agent_access.meets(held, DELEGATE) and attempt.requester_id == actor.subject_id):
                     raise AgentDenied("Stopping an attempt requires Manage or its requester")
                 return {
                     "id": attempt.id,
@@ -359,14 +360,14 @@ class AgentWork:
             await session.execute(select(SpaceRow).where(SpaceRow.id == space_id).with_for_update())
 
     async def _admit_sources(self, session, actor, parent, sources):
-        audience = (await session.execute(select(AgentInstanceGrantRow).where(AgentInstanceGrantRow.instance_id == parent.id, AgentInstanceGrantRow.permissions.op("&")(int(INSPECT)) != 0))).scalars().all()
+        audience = await agent_access.everyone(session, parent.id, INSPECT)
         for source in sources or []:
             payload = source.model_dump()
             if not await self._can_read_source(session, actor, payload):
                 raise AgentDenied("Source is unavailable", reason="source-unavailable")
-            for member in audience:
-                self.agents._view(parent, member.permissions)
-                principal = PrincipalRef("human", member.user_id)
+            for user_id, held in audience:
+                self.agents._view(parent, held)
+                principal = PrincipalRef("human", user_id)
                 try:
                     await self.agents._human(principal)
                 except AgentDenied:
@@ -417,7 +418,7 @@ class AgentWork:
                     raise AgentConflict("New Work requires an active AI employee with an enabled adopted Work policy", reason="agent-not-active" if parent.status != "active" else "work-off")
                 if await session.scalar(select(AgentLifecycleRow.operation_id).where(AgentLifecycleRow.instance_id == instance_id, AgentLifecycleRow.phase == "pending")):
                     raise AgentConflict("Resolve the pending lifecycle operation before delegating", reason="lifecycle-pending")
-                if request.model_fields_set & {"priority", "due_at", "review_required"} and not view.permissions & AgentPermission.MANAGE:
+                if request.model_fields_set & {"priority", "due_at", "review_required"} and not agent_access.manages(view.permissions):
                     raise AgentDenied("Assignment overrides require Manage plus Inspect", reason="manage-required")
                 if policy.review_required and request.review_required is False:
                     raise AgentConflict("The adopted policy requires review", reason="review-required")
@@ -482,7 +483,7 @@ class AgentWork:
                     attempt = await session.get(AgentWorkAttemptRow, request.attempt_id)
                     if attempt is None or attempt.work_id != row.id:
                         raise Refusal("There is no running attempt to stop", reason="no-running-attempt", status=409)
-                    if not view.permissions & AgentPermission.MANAGE and not (view.permissions & AgentPermission.USE and attempt.requester_id == actor.subject_id):
+                    if not agent_access.manages(view.permissions) and not (agent_access.meets(view.permissions, AgentPermission.USE) and attempt.requester_id == actor.subject_id):
                         raise AgentDenied("Stopping an attempt requires Manage or its requester")
                 receipt = await self._receipt(session, actor, parent, request, work_id)
                 if receipt is not None:
@@ -534,8 +535,7 @@ class AgentWork:
             attempt = await session.get(AgentWorkAttemptRow, request.attempt_id)
             containment = await session.get(AgentLifecycleRow, (parent.id, request.containment_operation_id))
             home = await session.get(SpaceRow, parent.home_id)
-            grant = await session.get(SpaceGrantRow, (parent.home_id, "human", actor.subject_id))
-            if home is None or grant is None or not self.agents.files.registry._view(home, grant.permissions).permissions & Permission.ADMIN:
+            if home is None or not await agent_access.area(parent, actor).rights(session) & Permission.ADMIN:
                 raise AgentDenied("Attempt recovery requires current Home ADMIN")
             if (
                 not attempt

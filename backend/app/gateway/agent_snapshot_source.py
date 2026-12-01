@@ -3,17 +3,17 @@
 from dataclasses import dataclass
 
 from fastapi import HTTPException
-from sqlalchemy import select
 
 from app.gateway.agent_conversations import _authority, inspection_for_read
 from app.gateway.auth_disabled import AUTH_SOURCE_SESSION
 from app.gateway.conversation_file_home import export_presented_output
 from app.gateway.deps import get_user_repo
 from app.gateway.snapshot_manifest import SnapshotAgent
+from deerflow.agent_instances import agent_access
 from deerflow.agent_instances.contract import AgentDenied, AgentPermission
 from deerflow.agent_instances.conversations import AgentConversations, AgentExecution
 from deerflow.agent_instances.host_operations import human
-from deerflow.persistence.agent_instances.model import AgentConversationRow, AgentInstanceGrantRow
+from deerflow.persistence.agent_instances.model import AgentConversationRow
 from deerflow.spaces.contract import Permission, PrincipalRef, SpaceDenied
 
 _READ_EXPORT = Permission.READ | Permission.EXPORT
@@ -84,7 +84,7 @@ class AgentSnapshotSource:
             raise SpaceDenied("Source conversation is unavailable") from exc
 
     async def read(self, path, maximum_bytes):
-        return await export_presented_output(self.inspection, path, maximum_bytes, self.guard)
+        return await export_presented_output(self.inspection, path, maximum_bytes, self.guard, actor=self.actor)
 
     async def recheck(self):
         try:
@@ -99,12 +99,11 @@ class AgentSnapshotSource:
             await self.guard(session, rows)
             binding = await session.get(AgentConversationRow, i.thread_id)
             starter_id = binding.requester_id
-            grants = (await session.scalars(select(AgentInstanceGrantRow).where(AgentInstanceGrantRow.instance_id == i.instance.id, AgentInstanceGrantRow.permissions.between(1, 7)))).all()
             chat = inspect = 0
-            for grant in grants:
-                if await human(i.authority.instances, PrincipalRef("human", grant.user_id), session) is not None:
-                    chat += bool(grant.permissions & AgentPermission.USE)
-                    inspect += bool(grant.permissions & AgentPermission.INSPECT)
+            for user_id, held in await agent_access.everyone(session, i.instance.id):
+                if await human(i.authority.instances, PrincipalRef("human", user_id), session) is not None:
+                    chat += agent_access.meets(held, AgentPermission.USE)
+                    inspect += agent_access.meets(held, AgentPermission.INSPECT)
         starter_can_read = await i.authority.allowed(actor=PrincipalRef("human", starter_id), thread_id=i.thread_id, permission=AgentPermission.INSPECT)
         repo = get_user_repo()
         names = {}

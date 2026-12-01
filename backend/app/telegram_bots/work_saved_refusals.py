@@ -23,7 +23,8 @@ from app.telegram_bots.work_execution_sources import act_facts, execution_origin
 from app.telegram_bots.work_result_identity import digest
 from app.telegram_bots.work_result_navigation import NavigationOrigin
 from app.telegram_bots.work_start_conversations import context_plan
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentInstanceRow
+from deerflow.agent_instances import agent_access
+from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow
 from deerflow.persistence.channel_connections.model import ChannelConnectionRow
 from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramCallbackRow, TelegramOutboxRow, TelegramPersonSettingsRow
@@ -144,7 +145,7 @@ class SavedStartProof:
             aliased(UserRow),
             aliased(DisabledIdentityRow),
             aliased(ChannelConnectionRow),
-            aliased(AgentInstanceGrantRow),
+            agent_access.people(),
             aliased(TelegramOutboxRow),
             aliased(RoleLimitRow),
         )
@@ -220,27 +221,28 @@ class SavedStartProof:
             raise ProductSourceRetired()
         if self.metadata is not None:
             meta = self.metadata
+            chats, sees, takes_part = (agent_access.meets(permissions, level) for level in (agent_access.USE, agent_access.INSPECT, agent_access.TAKE_PART))
             meta.live_owner.check_snapshot(user, [row[self.column + 10] for row in rows])
             meta.decision.check_snapshot(user, [row[self.column + 16] for row in rows])
             if instance.name != meta.values["name"] or supervisor != meta.values.get("supervisor", supervisor) or (settings.locale, settings.timezone) != (meta.settings.locale, meta.settings.timezone):
                 raise DeliveryRetry(timedelta(seconds=1))
             if meta.key in {"denied.start", "assign.no_access"}:
-                if instance.status != "active" or type(permissions) is not int or not permissions & 1 or permissions & 2 and (not self.composite or self.required_routes.issubset(meta.decision.held)):
+                if instance.status != "active" or not chats or sees and (not self.composite or self.required_routes.issubset(meta.decision.held)):
                     raise ProductSourceRetired()
             elif meta.key == "denied.other":
-                if instance.status != "active" or type(permissions) is not int or permissions & 3 != 3 or (self.required_routes or {"agents:write"}).issubset(meta.decision.held):
+                if instance.status != "active" or not takes_part or (self.required_routes or {"agents:write"}).issubset(meta.decision.held):
                     raise ProductSourceRetired()
             elif meta.key == "work.need_inspect":
-                if instance.status != "active" or type(permissions) is not int or not permissions & 1 or permissions & 2:
+                if instance.status != "active" or not chats or sees:
                     raise ProductSourceRetired()
             elif meta.key == "stop.not_yours":
-                if instance.status != "active" or type(permissions) is not int or permissions & 3 != 3 or permissions & 4 or self.stop_requester == self.link.owner_user_id or not self.required_routes.issubset(meta.decision.held):
+                if instance.status != "active" or not takes_part or agent_access.manages(permissions) or self.stop_requester == self.link.owner_user_id or not self.required_routes.issubset(meta.decision.held):
                     raise ProductSourceRetired()
             elif meta.key in {"denied.change", "denied.withdraw"}:
-                if instance.status != "active" or type(permissions) is not int or not permissions & 1 or permissions & 6 == 6 and self.required_routes.issubset(meta.decision.held):
+                if instance.status != "active" or not chats or agent_access.manages(permissions, agent_access.MANAGE_WORK) and self.required_routes.issubset(meta.decision.held):
                     raise ProductSourceRetired()
             elif meta.key == "assign.no_work" or meta.key in _UNAVAILABLE:
-                if not self.composite or instance.status != "active" or type(permissions) is not int or permissions & 3 != 3 or not self.required_routes.issubset(meta.decision.held):
+                if not self.composite or instance.status != "active" or not takes_part or not self.required_routes.issubset(meta.decision.held):
                     raise ProductSourceRetired()
                 if meta.key in _UNAVAILABLE and instance.custody != meta.values["custody"]:
                     raise ProductSourceRetired()
@@ -250,9 +252,9 @@ class SavedStartProof:
                     if current_url != meta.settings_url:
                         raise ProductSourceRetired()
             elif meta.key in {"agent.paused", "agent.retired"}:
-                if instance.status != {"agent.paused": "suspended", "agent.retired": "archived"}[meta.key] or type(permissions) is not int or not permissions & 1:
+                if instance.status != {"agent.paused": "suspended", "agent.retired": "archived"}[meta.key] or not chats:
                     raise ProductSourceRetired()
-            elif meta.key == "access.agent_off" and meta.can_read and type(permissions) is int and permissions & 1:
+            elif meta.key == "access.agent_off" and meta.can_read and chats:
                 raise ProductSourceRetired()
         if self.captured is not None:
             current = Outbox._sending(rows[0][0], delivery, link_id=self.link.id, part_id=self.captured.part["part_id"], claim_owner=self.captured.claim_owner, claim_id=self.captured.claim_id, token_revision=self.captured.token_revision)
@@ -283,19 +285,19 @@ class WorkSavedRefusals:
             if view.status != "active":
                 return None
             if stop_requester is not None:
-                if not view.permissions & 2:
+                if not agent_access.meets(view.permissions, agent_access.INSPECT):
                     key = "work.need_inspect"
                 elif not required_routes.issubset(decision.held):
                     key = "denied.other"
-                elif not view.permissions & 4 and stop_requester != link.owner_user_id:
+                elif not agent_access.manages(view.permissions) and stop_requester != link.owner_user_id:
                     key = "stop.not_yours"
                 else:
                     return None
             elif management_kind is not None:
-                if view.permissions & 6 == 6 and required_routes.issubset(decision.held):
+                if agent_access.manages(view.permissions, agent_access.MANAGE_WORK) and required_routes.issubset(decision.held):
                     return None
                 key = "denied.change" if management_kind == "edit" else "denied.withdraw"
-            elif not view.permissions & 2:
+            elif not agent_access.meets(view.permissions, agent_access.INSPECT):
                 key = "assign.no_access" if assignment else "denied.start"
             elif composite and not required_routes.issubset(decision.held):
                 key = "denied.start"

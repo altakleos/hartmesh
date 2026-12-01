@@ -10,9 +10,10 @@ from app.telegram_bots.authority import AuthorityUnavailable, require
 from app.telegram_bots.instance_file_authority import _SCOPE
 from app.telegram_bots.links import BotLink
 from app.telegram_bots.policy import POLICIES, pending_discard
-from deerflow.agent_instances.contract import AgentDenied, AgentPermission
+from deerflow.agent_instances import agent_access
+from deerflow.agent_instances.contract import AgentDenied
 from deerflow.agent_instances.service import AgentInstances
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentInstanceRow
+from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.spaces.model import SpaceGrantRow, SpaceRow
 from deerflow.persistence.telegram_bots.model import TelegramBotLinkRow, TelegramInstancePolicyRow
 from deerflow.persistence.user.access import DisabledIdentityRow
@@ -61,7 +62,7 @@ class _FileExport:
         if home is None or home[0].generation != self.home_generation:
             raise SpaceDenied("The original file Home is no longer available")
         await self.guard.check(writer)
-        bot, instance, grant, policy = TelegramBotLinkRow, AgentInstanceRow, AgentInstanceGrantRow, TelegramInstancePolicyRow
+        bot, instance, grant, policy = TelegramBotLinkRow, AgentInstanceRow, agent_access.people(), TelegramInstancePolicyRow
         facts = (
             await writer.execute(
                 select(bot, instance, grant.permissions, policy.policy, SpaceRow.generation, SpaceRow.status, SpaceGrantRow.permissions, UserRow, DisabledIdentityRow)
@@ -89,9 +90,7 @@ class _FileExport:
             or target.custody not in {"personal", "company"}
             or (target.id, target.principal_id, target.home_id, target.generation, target.definition_revision)
             != (self.instance.id, self.instance.principal.subject_id, self.instance.home_id, self.instance.generation, self.instance.definition_revision)
-            or type(permissions) is not int
-            or not 1 <= permissions <= 7
-            or permissions & 3 != 3
+            or not agent_access.meets(permissions, agent_access.TAKE_PART)
             or value not in POLICIES
             or value == "off"
             or pending_discard(actual) is not None
@@ -163,7 +162,7 @@ async def prepare_file_export(authority, link, *, current):
 
         instance = await authority.instance_view(link)
         check()
-        if instance.status != "active" or not instance.permissions & AgentPermission.INSPECT:
+        if instance.status != "active" or not agent_access.meets(instance.permissions, agent_access.INSPECT):
             raise AgentDenied("The current file recipient is unavailable")
         await require(link.owner_user_id, "agents:read", "threads:read", "runs:read")
         check()

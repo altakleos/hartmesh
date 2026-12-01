@@ -10,7 +10,7 @@ from app.telegram_bots.authority import AccessOff, _PreparedLiveOwner
 from app.telegram_bots.config import load_config
 from app.telegram_bots.producer import ProductSourceRetired
 from app.telegram_bots.work_request_source import _RequestProjection
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
+from deerflow.agent_instances import agent_access
 from deerflow.persistence.telegram_bots.model import TelegramBotLinkRow
 from deerflow.persistence.user.access import DisabledIdentityRow
 from deerflow.persistence.user.model import UserRow
@@ -44,7 +44,7 @@ class RoutingCandidates:
         query = self.response.extend(query)
         # Compact correlated facts keep each complete delivery out of the
         # candidate/account-disable cross product. Password hashes never enter it.
-        user, grant, disabled = aliased(UserRow), aliased(AgentInstanceGrantRow), aliased(DisabledIdentityRow)
+        user, grant, disabled = aliased(UserRow), agent_access.people(), aliased(DisabledIdentityRow)
         fields = {column.name: getattr(user, column.name) for column in UserRow.__table__.columns if column.name != "password_hash"}
         fields.update(permissions=grant.permissions, disabled_issuer=disabled.issuer, disabled_subject=disabled.subject, disabled_at=disabled.disabled_at)
         args = [value for pair in fields.items() for value in pair]
@@ -66,7 +66,7 @@ class RoutingCandidates:
 
         self.response.check(rows)
         self._mode_current()
-        required = 3 if self.source.request["purpose"] == "information" else 6
+        required = agent_access.TAKE_PART if self.source.request["purpose"] == "information" else agent_access.MANAGE_WORK
         latest_wrong = max((row for row in self.source.responses if row["disposition"] == "wrong_recipient"), key=lambda row: (row["created_at"], row["id"]), default=None)
         excluded = latest_wrong["actor_id"] if latest_wrong else None
         users, facts = {}, {}
@@ -79,7 +79,7 @@ class RoutingCandidates:
         repository = bind_user_repo(self.sessions)
         recipients, eligible = [], set()
         for user in users.values():
-            if user.permissions & required != required:
+            if not agent_access.permits(user.permissions, required):
                 continue
             user.password_hash = None
             for key in ("last_sign_in_at", "released_at"):

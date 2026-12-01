@@ -23,6 +23,7 @@ from app.telegram_bots.work_management_recovery import ManagementRecoveryProof, 
 from app.telegram_bots.work_news_sources import WorkNewsRead
 from app.telegram_bots.work_result_identity import digest
 from app.telegram_bots.work_view_sources import WorkViewReader, detail_read
+from deerflow.agent_instances import agent_access
 from deerflow.persistence.agent_instances.work import AgentWorkEventRow
 from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramCallbackRow, TelegramOutboxRow, TelegramPersonSettingsRow
 from deerflow.utils.file_io import await_drained
@@ -284,7 +285,7 @@ class WorkManagementProjection:
         if self.detail is not None:
             self.detail.check_with_permissions(rows, held)
         root, act, event, delivery, settings = self.check_ownership(rows)
-        if not self.origin_only and (rows[0][2] & 6 != 6 or "agents:write" not in held):
+        if not self.origin_only and (not agent_access.manages(rows[0][2], agent_access.MANAGE_WORK) or "agents:write" not in held):
             raise ProductSourceRetired()
         source = management_source(
             self.link,

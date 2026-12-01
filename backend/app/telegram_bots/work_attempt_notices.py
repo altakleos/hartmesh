@@ -10,6 +10,7 @@ from app.telegram_bots.result_notice_sources import fields
 from app.telegram_bots.work_actions import same_body
 from app.telegram_bots.work_event_source import event_signature
 from app.telegram_bots.work_result_identity import digest
+from deerflow.agent_instances import agent_access
 from deerflow.persistence.agent_instances.model import AgentConversationRow, AgentInstanceRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow
 from deerflow.persistence.models.run_event import RunEventRow
@@ -84,7 +85,7 @@ class AttemptNotice:
         if key == "attempt.stopped_restart" and intervened or key == "attempt.no_result" and (event.result.get("status") != "open" or event.result.get("outcome") is not None or event.result.get("blocker") is not None):
             raise ProductSourceRetired()
         reason = attempt.contained_reason if contained else run.stop_reason if run is not None and key == "attempt.failed" else None
-        manager = bool(rows[0][2] & 4)
+        manager = agent_access.manages(rows[0][2])
         user = rows[0][5]
         limited = any(row[7] is not None and row[7].role != "admin" and (not user.oauth_issuer or row[7].issuer == issuer_key(user.oauth_issuer)) for row in rows) if user.oauth_id and user.oauth_provider else False
         thread_id, excerpt = None, None

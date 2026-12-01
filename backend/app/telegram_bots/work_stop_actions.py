@@ -8,6 +8,7 @@ from sqlalchemy.orm import aliased
 from app.telegram_bots.authority import AccessOff, AuthorityUnavailable, CeilingRefused, internal_request, require
 from app.telegram_bots.work_stop_retries import STOP_REPEATS as STOP_REPEATS
 from app.telegram_bots.work_stop_retries import StopRetryMethods
+from deerflow.agent_instances import agent_access
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied, Refusal
 from deerflow.agent_instances.work_contract import WorkCommand
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkRow
@@ -453,7 +454,7 @@ class StopDispatchProjection(StopProjection):
             or saved.cancel_requested_at is not None
             and saved.kind not in {"edit", "cancel"}
             or (attempt.id, attempt.thread_id, attempt.run_id, attempt.status, attempt.requester_id) != (original["id"], original["thread_id"], original["run_id"], original["status"], original["requester_id"])
-            or permissions & 6 != 6
+            or not agent_access.manages(permissions, agent_access.MANAGE_WORK)
             and attempt.requester_id != self.act.owner_user_id
             or (event.action, event.actor_kind, event.actor_id) != (self.act.kind, "human", self.act.owner_user_id)
             or not same_body(event.request, self.act.body)

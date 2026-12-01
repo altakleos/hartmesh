@@ -16,6 +16,7 @@ from app.telegram_bots.producer import ProductSourceRetired
 from app.telegram_bots.work_actions import _ACT_SCOPE, same_body, thaw
 from app.telegram_bots.work_management_actions import same_binding
 from app.telegram_bots.work_result_identity import digest
+from deerflow.agent_instances import agent_access
 from deerflow.agent_instances.contract import AgentConflict
 from deerflow.agent_instances.work_contract import WorkCommand
 from deerflow.persistence.agent_instances.work import AgentWorkRow
@@ -154,7 +155,7 @@ class EditDraftProjection:
         row, work = rows[0][self.column : self.column + 2]
         snapshot_edit(self.link, row)
         if (
-            rows[0][2] & 6 != 6
+            not agent_access.manages(rows[0][2], agent_access.MANAGE_WORK)
             or "agents:write" not in held
             or not same_binding(rows[0][0], self.saved)
             or any(getattr(row, key) != getattr(self.saved, key) for key in _ACT_SCOPE)

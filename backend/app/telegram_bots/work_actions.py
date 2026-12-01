@@ -24,6 +24,7 @@ from app.telegram_bots.work_delegate_actions import DelegateActionMethods
 from app.telegram_bots.work_management_actions import ManagementActionMethods
 from app.telegram_bots.work_start_actions import ActivationActionMethods
 from app.telegram_bots.work_stop_actions import StopActionMethods
+from deerflow.agent_instances import agent_access
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied, Refusal
 from deerflow.agent_instances.human_input import HumanInput
 from deerflow.agent_instances.human_input_contract import RequestCommand, Respond
@@ -118,7 +119,7 @@ class WorkActionMethods(ContinuationActionMethods, ManagementActionMethods, Stop
             raise AgentDenied("The receipt service is unavailable")
         await require(link.owner_user_id, "agents:read")
         view = await self.authority.instance_view(link)
-        if view.permissions & 3 != 3:
+        if not agent_access.meets(view.permissions, agent_access.TAKE_PART):
             raise AgentDenied("Receipt recovery requires current Use and Inspect")
         key = {"suspended": "agent.paused", "archived": "agent.retired"}.get(view.status)
         if key is None:

@@ -18,6 +18,7 @@ from app.telegram_bots.work_edit_drafts import snapshot_edit
 from app.telegram_bots.work_management_edit_records import read_editor, read_input
 from app.telegram_bots.work_management_origins import ManagementOpening, displayed_management, origin_for
 from app.telegram_bots.work_management_retention import closed_edit
+from deerflow.agent_instances import agent_access
 from deerflow.persistence.agent_instances.work import AgentWorkEventRow
 from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramCallbackRow, TelegramOutboxRow
 
@@ -81,7 +82,7 @@ class ManagementEditFrame:
                 allowed = closed_edit(normalized, _snapshot(native), {(event.instance_id, event.operation_id): event} if event is not None else {}, {}) and native.state == "refused" and native.reason == "unchanged" and native.attempts == 0
             active = editor_for(parent)
             if (
-                rows[0][2] & 6 != 6
+                not agent_access.manages(rows[0][2], agent_access.MANAGE_WORK)
                 or "agents:write" not in held
                 or control.kind != "assign_edit"
                 or source["key"] != "management.edit"

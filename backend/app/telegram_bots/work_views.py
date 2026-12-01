@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from app.telegram_bots.callbacks import canonical_keyboard
 from app.telegram_bots.render import _clip, render, render_plain
 from app.telegram_bots.split import split_html, visible_text
+from deerflow.agent_instances import agent_access
 from deerflow.agent_instances.contract import AgentDenied
 from deerflow.agent_instances.work import UNRESOLVED
 
@@ -30,11 +31,11 @@ def work_management_permissions(record):
 
 def work_buttons(record, *, owner_id, permissions, held, request=None, lifecycle_pending=False, can_reuse_conversation=False):
     """Caller supplies a source-qualified record and current owner ceilings."""
-    if type(permissions) is not int or not 1 <= permissions <= 7 or permissions & 3 != 3 or "agents:read" not in held:
+    if type(permissions) is not int or not agent_access.meets(permissions, agent_access.TAKE_PART) or "agents:read" not in held:
         raise AgentDenied("Work details require current Use and Inspect")
     work_id = record["id"]
     writable = "agents:write" in held
-    manager = writable and permissions & 6 == 6
+    manager = writable and agent_access.manages(permissions, agent_access.MANAGE_WORK)
     attempt = record.get("attempt") or {}
     active = attempt.get("status") in UNRESOLVED
     closed = record["status"] in {"completed", "cancelled"}

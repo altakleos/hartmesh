@@ -12,6 +12,7 @@ from pydantic import Field, model_validator
 
 from app.gateway.authz import require_permission
 from app.gateway.routers.spaces import StrictRequest, _actor, _http_error
+from deerflow.agent_instances import agent_access
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied, CompanyProvisioningDenied, DefinitionSnapshot
 from deerflow.agent_instances.service import AgentInstances
 from deerflow.agents.memory.manager import MemoryConflictError, MemoryCorruptionError, _get_host_memory_manager
@@ -221,8 +222,7 @@ async def remove_unfinished_instance(instance_id: str, request: Request):
 async def create_company_copy(instance_id: str, body: CreateCompanyCopy, request: Request):
     from sqlalchemy import select
 
-    from deerflow.agent_instances.contract import AgentPermission
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentInstanceRow
+    from deerflow.persistence.agent_instances.model import AgentInstanceRow
 
     service = await _service(request)
     await _require_ready(request, service)
@@ -238,16 +238,11 @@ async def create_company_copy(instance_id: str, body: CreateCompanyCopy, request
         async with service._sf() as session, session.begin():
             await service._reserve_writer(session)
             row = (await session.execute(select(AgentInstanceRow).where(AgentInstanceRow.id == instance_id).with_for_update())).scalar_one_or_none()
-            grant = await session.get(AgentInstanceGrantRow, (instance_id, actor.subject_id))
-            if row is None or grant is None:
+            held = await agent_access.access(session, instance_id, actor.subject_id)
+            if row is None or held is None:
                 raise AgentDenied("Personal source is unavailable")
-            view = service._view(row, grant.permissions)
-            if (
-                view.custody != "personal"
-                or view.owner_id != actor.subject_id
-                or view.status in {"deleted", "provisioning"}
-                or view.permissions & (AgentPermission.INSPECT | AgentPermission.MANAGE) != AgentPermission.INSPECT | AgentPermission.MANAGE
-            ):
+            view = service._view(row, held)
+            if view.custody != "personal" or view.owner_id != actor.subject_id or view.status in {"deleted", "provisioning"} or not agent_access.manages(view.permissions, agent_access.MANAGE_WORK):
                 raise AgentDenied("Company copying requires the current personal custodian with Inspect and Manage")
             await service._human(actor, session=session)
             if view.generation != body.generation:
@@ -291,7 +286,7 @@ async def instance_connections(instance_id: str, request: Request):
     service = await _service(request)
     actor = await _actor(request)
     view = await _connection_reader(service, actor, instance_id)
-    manager = bool(view.permissions & AgentPermission.MANAGE)
+    manager = agent_access.manages(view.permissions)
     if not await run_file_io(agent_connections_enabled):
         return {"connections": []}
     rows = await run_file_io(list_connections, instance_id, manager=manager)
@@ -305,19 +300,9 @@ async def instance_connections(instance_id: str, request: Request):
         for row in rows:
             if row["given_by"] in former:
                 row["given_by"] = None
-        from sqlalchemy import select
-
-        from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
-
         async with service._sf() as session:
-            can_chat = await session.scalars(
-                select(AgentInstanceGrantRow.user_id).where(
-                    AgentInstanceGrantRow.instance_id == instance_id,
-                    AgentInstanceGrantRow.permissions.bitwise_and(int(AgentPermission.USE)) != 0,
-                )
-            )
             count = 0
-            for user_id in can_chat:
+            for user_id, _held in await agent_access.everyone(session, instance_id, AgentPermission.USE):
                 try:
                     await service._human(PrincipalRef("human", user_id), session=session)
                 except AgentDenied:
@@ -362,16 +347,12 @@ async def remove_instance_connection(instance_id: str, connection_id: str, reque
 @router.get("/{instance_id}/grants")
 @require_permission("agents", "read")
 async def instance_grants(instance_id: str, request: Request):
-    from sqlalchemy import select
-
     from deerflow.agent_instances.contract import AgentPermission
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 
     service = await _service(request)
     await service.get(actor=await _actor(request), instance_id=instance_id, permission=AgentPermission.MANAGE, include_deleted=True)
     async with service._sf() as session:
-        grants = (await session.execute(select(AgentInstanceGrantRow).where(AgentInstanceGrantRow.instance_id == instance_id).order_by(AgentInstanceGrantRow.user_id))).scalars().all()
-        return {"grants": [{"user_id": grant.user_id, "permissions": grant.permissions} for grant in grants]}
+        return {"grants": [{"user_id": user_id, "permissions": held} for user_id, held in await agent_access.everyone(session, instance_id)]}
 
 
 @router.patch("/{instance_id}")

@@ -17,6 +17,7 @@ from app.telegram_bots.producer import DeliveryClaimRetired, DeliveryRetry, Perm
 from app.telegram_bots.settings import SettingsRepository, _snapshot
 from app.telegram_bots.work_event_source import require_event_source, unsolicited_event
 from app.telegram_bots.work_requests import WorkRequestRead, present_request, seen_basis
+from deerflow.agent_instances import agent_access
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied
 from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow
 from deerflow.persistence.agent_instances.work import AgentWorkRow
@@ -543,7 +544,7 @@ class _RequestProjection:
             raise ProductSourceRetired()
         if work.revision != self.source.work["revision"]:
             raise DeliveryRetry(timedelta(seconds=5))
-        if (self.basis["version"] in {5, 6} or self.source.request["purpose"] != "information") and permissions & 6 != 6:
+        if (self.basis["version"] in {5, 6} or self.source.request["purpose"] != "information") and not agent_access.manages(permissions, agent_access.MANAGE_WORK):
             raise ProductSourceRetired()
         protected = target.custody == "company" and policy == "protected"
         if (
