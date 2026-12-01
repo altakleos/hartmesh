@@ -49,6 +49,7 @@ async def activate_work_run(request, service, execution, work_id, body, *, admis
     from app.gateway.run_models import RunCreateRequest
     from app.gateway.services import start_run
     from deerflow.agent_instances.contract import Refusal
+    from deerflow.agent_instances.resident_preparation import require_free_room
     from deerflow.agent_instances.runtime import admit_storage
 
     residents = service.agents.residents
@@ -84,6 +85,7 @@ async def activate_work_run(request, service, execution, work_id, body, *, admis
                     await execution.authority.require_ready(execution)
                     try:
                         async with residents.entry(execution.instance).lock:
+                            await require_free_room(execution)
                             reservation = await residents.admit(execution.instance, work=True)
                     except Refusal as refusal:
                         # Capacity may have yielded while a peer committed this

@@ -109,6 +109,7 @@ async def resident_run_admission(execution, run_manager, *, idempotency_key):
         yield None
         return
     from deerflow.agent_instances.contract import ExecutionUnavailable, ResidentStartingElsewhere
+    from deerflow.agent_instances.resident_preparation import require_free_room
 
     async with residents.entry(execution.instance).lock:
         record = await run_manager.find_idempotent_run(execution.thread_id, idempotency_key, user_id=execution.requester.subject_id) if idempotency_key is not None else None
@@ -120,6 +121,7 @@ async def resident_run_admission(execution, run_manager, *, idempotency_key):
                 if state is not None and state.execution != "ready":
                     raise ExecutionUnavailable(state.reason)
                 await residents.admit(execution.instance, work=False)
+                await require_free_room(execution)
                 await residents.take_slot(execution.instance, wait=True)
             elif residents.reservation_for(execution.instance, execution.work.attempt_id) is None:
                 raise ResidentStartingElsewhere(execution.instance.name)

@@ -90,6 +90,7 @@ async def recheck_creation_refusal(host, link, record, original):
     from app.channels.execution import ChannelExecutionProtocolError
     from app.channels.outcomes import validate_creation_refusal
     from app.telegram_bots.publication import channel_execution_scope
+    from deerflow.agent_instances.resident_preparation import require_free_room
     from deerflow.spaces.contract import PrincipalRef
 
     scope = channel_execution_scope(record)
@@ -110,6 +111,7 @@ async def recheck_creation_refusal(host, link, record, original):
             residents = conversations.instances.residents
             if residents is not None:
                 await residents.admit(execution.instance, work=False)
+                await require_free_room(execution)
         except Refusal as error:
             if error.status != 409:
                 raise

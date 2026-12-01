@@ -39,6 +39,9 @@ class FixtureVolume:
     data_path: object
     control_path: object
     device: int = field(init=False)
+    # Room for a run; a fixture never qualifies a native quota.
+    available_bytes: int = 1 << 30
+    available_inodes: int = 1 << 16
 
     def __post_init__(self):
         self.device = self.data_path.stat().st_dev

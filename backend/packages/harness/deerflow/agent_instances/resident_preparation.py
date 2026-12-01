@@ -27,6 +27,21 @@ async def _validate(execution):
         raise ResidentStartFailed(execution.instance.name) from exc
 
 
+async def require_free_room(execution):
+    """Refuse a run whose Home is too full to work in, warm workspace or not."""
+    instance = execution.instance
+    try:
+        quota = await execution.authority.instances.files.quota(actor=instance.principal, space_id=instance.home_id)
+    except (AgentDenied, Refusal):
+        raise
+    except SpaceOperationPending as exc:
+        raise ResidentFilesBusy(instance.name, cause=exc.cause) from exc
+    except Exception as exc:
+        raise ResidentStartFailed(instance.name) from exc
+    if quota["available_bytes"] < SPACE_MIN_FREE_BYTES or quota["available_inodes"] < SPACE_MIN_FREE_INODES:
+        raise ResidentFilesFull(instance.name)
+
+
 async def _retained(execution, residents, mounts, attached):
     facts = await mounts.retained_attachment(attached.id)
     if (
@@ -217,9 +232,7 @@ async def _attachment(execution, environment, residents, mounts, run_id):
             await residents.take_slot(instance, wait=True)
             # Capacity waiting releases the event loop; authority may change.
             await _validate(execution)
-            quota = await execution.authority.instances.files.quota(actor=instance.principal, space_id=instance.home_id)
-            if quota["available_bytes"] < SPACE_MIN_FREE_BYTES or quota["available_inodes"] < SPACE_MIN_FREE_INODES:
-                raise ResidentFilesFull(instance.name)
+            await require_free_room(execution)
             invoked = True
             with phase_span(TurnPhase.SANDBOX_CREATE):
                 attached = await await_drained(mounts.attach(actor=instance.principal, incarnation=claim.incarnation, resources=resources))
