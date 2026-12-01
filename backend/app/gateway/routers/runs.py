@@ -12,10 +12,11 @@ import logging
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 
-from app.gateway.agent_conversations import admit_run, require_conversation
+from app.gateway.agent_conversations import admit_run, offers_synths, require_conversation
 from app.gateway.authz import require_permission
 from app.gateway.deps import get_feedback_repo, get_run_event_store, get_run_manager, get_run_store, get_stream_bridge
 from app.gateway.pagination import trim_run_message_page
+from app.gateway.refusals import SynthUnavailable
 from app.gateway.run_models import RunCreateRequest
 from app.gateway.services import (
     abuild_checkpoint_state_accessor,
@@ -111,7 +112,8 @@ async def _resolve_run(run_id: str, request: Request) -> dict:
     if record is not None and not await require_conversation(request, record["thread_id"]):
         record = await run_store.get(run_id)  # Legacy requester isolation remains unchanged.
     if record is None:
-        raise HTTPException(status_code=404, detail=f"Run {run_id} not found")
+        # One answer, whether there is no such run or the caller may not see it.
+        raise SynthUnavailable() if offers_synths(request) else HTTPException(status_code=404, detail=f"Run {run_id} not found")
     return record
 
 

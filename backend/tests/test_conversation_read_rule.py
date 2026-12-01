@@ -12,6 +12,7 @@ from types import SimpleNamespace
 import pytest
 from _conversation_people_test_support import ADMIN, CAROL, DAVE, UNAVAILABLE, people_case
 from _storage_spaces_test_support import ALICE, BOB, operation
+from fastapi import HTTPException
 from fastapi.routing import APIRoute
 from starlette.routing import WebSocketRoute
 from test_agent_conversations import join
@@ -120,11 +121,17 @@ def test_every_route_that_names_a_conversation_is_gated_or_listed_here(gateway):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("instances", ["sqlite"], indirect=True)
-@pytest.mark.parametrize("outsider", OUTSIDERS)
+@pytest.mark.parametrize("outsider", [*OUTSIDERS, "unknown"])
 async def test_every_route_of_a_thread_answers_a_person_outside_it_as_an_unknown_conversation(instances, monkeypatch, gateway, outsider):
+    """Byte for byte, so that the answer does not tell whether there is such a conversation."""
+    from app.gateway.agent_conversations import _may_be_new
+
     case = await people_case(instances, monkeypatch)
     chat, run_id = await told(case, monkeypatch)
-    person = await outside(case, chat, outsider)
+    if outsider == "unknown":
+        person, chat, run_id = CAROL, operation(), operation()
+    else:
+        person = await outside(case, chat, outsider)
     for name, value in case.app.state._state.items():
         monkeypatch.setattr(gateway.state, name, value, raising=False)
     case.app = gateway
@@ -134,6 +141,8 @@ async def test_every_route_of_a_thread_answers_a_person_outside_it_as_an_unknown
         for method, template in _named(gateway):
             if method == "WEBSOCKET" or not (template.startswith("/api/threads/{thread_id}") or ELSEWHERE.get(template) == "read rule"):
                 continue
+            if outsider == "unknown" and _may_be_new(method, template.removeprefix("/api/threads/{thread_id}").strip("/").split("/")):
+                continue  # A page makes the id of a new chat, and may write into it before the host has kept it.
             url = _path(template, {"thread_id": chat, "run_id": run_id, "instance_id": case.agent.id})
             options = {"headers": {"X-CSRF-Token": "token"}}
             if template.startswith("/api/agent-instances/"):
@@ -146,12 +155,76 @@ async def test_every_route_of_a_thread_answers_a_person_outside_it_as_an_unknown
                     options |= {"json": {"source_thread_id": "other", "source_run_id": "run", "path": "/mnt/user-data/outputs/a.txt"}}
                 elif method == "POST":
                     options |= {"files": {"file": ("note.txt", b"note")}}
-            elif template.startswith("/api/runs/") and outsider == "deleted":
-                continue  # Its runs are deleted with it, so there is nothing to name.
             answer = await client.request(method, url, **options)
             assert (answer.status_code, answer.content) == (404, b"" if method == "HEAD" else UNAVAILABLE), (method, template, answer.status_code, answer.text[:200])
             asked += 1
-    assert asked > 80
+    assert asked > 70
+
+
+@pytest.mark.asyncio
+async def test_a_route_that_takes_a_thread_in_its_body_does_not_tell_them_apart_either(instances, monkeypatch):
+    from app.gateway.agent_conversations import reject_legacy_binding
+    from app.gateway.routers import shared_conversations
+
+    case = await people_case(instances, monkeypatch)
+    case.app.include_router(shared_conversations.router)
+    chat, unknown = await case.conversation(BOB), operation()
+    async with case.client(CAROL) as client:
+        for method, url, options in (
+            ("GET", "/api/shared-conversations/draft?thread_id={}", {}),
+            ("POST", "/api/shared-conversations", {"json": {"snapshot": "a" * 64}}),
+        ):
+            answers = []
+            for thread_id in (chat, unknown):
+                body = {"json": {**options["json"], "thread_id": thread_id}} if "json" in options else {}
+                answers.append(await client.request(method, url.format(thread_id), **body))
+            assert [(answer.status_code, answer.content) for answer in answers] == [(404, UNAVAILABLE)] * 2, url
+    # A schedule that reuses a thread asks its own check next, which answers both alike.
+    request = SimpleNamespace(app=case.app, state=SimpleNamespace(auth_source="session", user=SimpleNamespace(id="carol")), cookies={"access_token": "carol"})
+    for thread_id in (chat, unknown):
+        await reject_legacy_binding(request, thread_id, answers_unknown=True)
+        assert not await case.threads.check_access(thread_id, "carol", require_existing=True)
+
+
+@pytest.mark.asyncio
+async def test_a_chat_the_host_has_anything_of_is_known_and_an_ordinary_one_answers_as_before(instances, monkeypatch):
+    """A new chat's run is admitted before its row is written, and an old chat may have only its checkpoint."""
+    from langgraph.checkpoint.memory import InMemorySaver
+    from test_threads_router import _write_checkpoint
+
+    case = await people_case(instances, monkeypatch)
+    case.app.state.checkpointer = InMemorySaver()
+    starting, old = operation(), operation()
+    await case.app.state.run_manager.create(starting, user_id="carol")
+    await _write_checkpoint(case.app.state.checkpointer, old, operation(), [], step=1)
+    own = (await case.threads.create(operation(), user_id="carol"))["thread_id"]
+    others = (await case.threads.create(operation(), user_id="bob"))["thread_id"]
+    async with case.client(CAROL) as client:
+        for thread_id in (starting, old, own):
+            assert (await client.get(f"/api/threads/{thread_id}/runs")).status_code == 200
+            assert (await client.get(f"/api/agent-instances/conversations/{thread_id}/instance")).json() == {"instance": None}
+        assert (await client.get(f"/api/threads/{others}/runs")).json() == {"detail": f"Thread {others} not found"}
+        assert (await client.get(f"/api/agent-instances/conversations/{others}/instance")).content == UNAVAILABLE
+        assert (await client.get(f"/api/threads/{operation()}/runs")).content == UNAVAILABLE
+
+
+@pytest.mark.asyncio
+async def test_a_token_learns_of_a_conversation_only_from_its_person_who_reads_it(instances, monkeypatch):
+    from app.gateway import agent_conversations
+    from app.gateway.auth_disabled import AUTH_SOURCE_PAT
+    from app.gateway.refusals import SynthUnavailable
+
+    case = await people_case(instances, monkeypatch)
+    chat = await case.conversation(BOB)
+
+    def token(person):
+        return SimpleNamespace(app=case.app, scope={"app": case.app}, state=SimpleNamespace(auth_source=AUTH_SOURCE_PAT, user=SimpleNamespace(id=person.subject_id)))
+
+    with pytest.raises(SynthUnavailable):
+        await agent_conversations.require_conversation(token(CAROL), chat)
+    with pytest.raises(HTTPException) as refused:
+        await agent_conversations.require_conversation(token(BOB), chat)
+    assert refused.value.status_code == 403
 
 
 @pytest.mark.asyncio

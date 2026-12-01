@@ -1,5 +1,6 @@
 """Instance conversation authority is mandatory alongside route ceilings."""
 
+import logging
 from collections.abc import Mapping
 from contextlib import asynccontextmanager
 
@@ -10,6 +11,9 @@ from app.gateway.request_path import get_request_route_path
 from app.gateway.routers.spaces import _actor
 from deerflow.agent_instances.contract import AgentDenied
 from deerflow.agent_instances.conversations import AgentConversations
+from deerflow.spaces.contract import PrincipalRef
+
+logger = logging.getLogger(__name__)
 
 
 def _authority(request):
@@ -25,11 +29,49 @@ async def require_conversation(request, thread_id):
     authority = _authority(request)
     if not isinstance(authority, AgentConversations) or await authority.binding(thread_id) is None:
         return False
-    actor = await _actor(request)
+    try:
+        actor = await _actor(request)
+    except HTTPException as exc:
+        # A token carries no right on a synth. Its person is told so of a
+        # conversation they read, and of nothing else.
+        person = getattr(getattr(request.state, "user", None), "id", None)
+        if exc.status_code != 403 or person is None or not await authority.allowed(actor=PrincipalRef("human", str(person)), thread_id=thread_id):
+            raise SynthUnavailable() from None
+        raise
     if not await authority.allowed(actor=actor, thread_id=thread_id):
         raise SynthUnavailable()
     request.state.agent_conversation_thread_id = thread_id
     return True
+
+
+def offers_synths(request) -> bool:
+    authority = _authority(request)
+    return isinstance(authority, AgentConversations) and authority.instances is not None
+
+
+async def thread_known(request, thread_id) -> bool:
+    """Whether anything of this thread was ever kept; also of one from before threads had rows."""
+    from deerflow.runtime.checkpointer.thread_spans import root_checkpoint_exists
+
+    state = request.app.state
+    try:
+        if (store := getattr(state, "thread_store", None)) is not None and await store.get(thread_id, user_id=None) is not None:
+            return True
+        # A run is admitted before its new thread's row is written.
+        if (manager := getattr(state, "run_manager", None)) is not None and await manager.has_inflight(thread_id):
+            return True
+        if (runs := getattr(state, "run_store", None)) is not None and await runs.list_by_thread(thread_id, user_id=None, limit=1):
+            return True
+        checkpointer = getattr(state, "checkpointer", None)
+        return checkpointer is not None and await root_checkpoint_exists(checkpointer, thread_id) is not False
+    except Exception:
+        logger.warning("Whether a thread is known could not be read", exc_info=True)
+        return True
+
+
+def _may_be_new(method, suffix):
+    """What a person does in a chat whose id their page made and the host has not kept yet."""
+    return suffix[:1] in (["uploads"], ["workspace"], ["browser"]) or (method == "PUT" and suffix == ["goal"])
 
 
 async def admit_request(request):
@@ -43,6 +85,10 @@ async def admit_request(request):
     thread_id = parts[2]
     suffix = parts[3:]
     if not await require_conversation(request, thread_id):
+        # An id that names nothing answers as a synth's conversation the person
+        # may not see, so that neither tells which of the two it is.
+        if offers_synths(request) and not _may_be_new(request.method, suffix) and not await thread_known(request, thread_id):
+            raise SynthUnavailable()
         return
     # These legacy paths resolve requester-owned directories, browser sessions,
     # external publications or scheduler identities. They are not instance views.
@@ -161,6 +207,13 @@ async def inspection_for_read(request, thread_id, *, user_id=None):
         raise SynthUnavailable() from None
 
 
-async def reject_legacy_binding(request, thread_id):
-    if await require_conversation(request, thread_id):
+async def reject_legacy_binding(request, thread_id, *, answers_unknown=False):
+    """``answers_unknown``: the caller refuses next a thread the person may not use, as an unknown one."""
+    try:
+        bound = await require_conversation(request, thread_id)
+    except SynthUnavailable:
+        if not answers_unknown:
+            raise
+        return
+    if bound:
         raise HTTPException(501, "This legacy feature has no instance adapter; use Home Space resources")
