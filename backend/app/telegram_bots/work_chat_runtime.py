@@ -34,7 +34,7 @@ from app.telegram_bots.work_stop_controls import WorkStopAdmissions
 from app.telegram_bots.work_view_delivery import WorkViewPlans
 from app.telegram_bots.work_view_reviews import WorkViewReviews
 from app.telegram_bots.work_view_sources import WorkViewReader
-from deerflow.agent_instances.contract import AgentConflict, AgentDenied
+from deerflow.agent_instances.contract import AgentConflict, AgentDenied, NotOwner, Ownerless
 from deerflow.utils.file_io import await_drained
 
 logger = logging.getLogger(__name__)
@@ -391,7 +391,7 @@ class WorkChatRuntime:
                 controller = self.assignment_admissions if assignment else self.stops if row.kind == "stop_attempt" else self.starts
                 try:
                     act = await controller.stage(link, row.id, **scope)
-                except (AgentDenied, CeilingRefused):
+                except (AgentDenied, NotOwner, Ownerless, CeilingRefused):
                     if await self.denials.offer(link, row, guard=guard, query_id=query_id):
                         return True
                     raise
