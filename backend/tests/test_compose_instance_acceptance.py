@@ -345,9 +345,25 @@ def member(compose):
     person.client.close()
 
 
+def synth_path(thread_id, leaf, name):
+    """The real path of a file in one synth conversation's own folder, as its runs present it."""
+    return f"/mnt/spaces/home/conversations/{thread_id}/{leaf}/{name}"
+
+
+def give_input(session, employee, thread_id, content=MARKER):
+    """Attach the file the scripted model reads first to one synth conversation's uploads."""
+    return session.request(
+        "POST",
+        f"/api/agent-instances/{employee['instance']['id']}/conversations/{thread_id}/files",
+        params={"operation_id": uuid.uuid4().hex},
+        files={"file": ("input.txt", content, "text/plain")},
+        expected=201,
+    ).json()
+
+
 @pytest.fixture(scope="module")
 def employee(compose, session):
-    """Share one personal AI assistant and its adopted Work-enabled definition."""
+    """One private synth with assignments on, owned by the administrator."""
     definition = session.request(
         "POST",
         "/api/agents",
@@ -360,10 +376,11 @@ def employee(compose, session):
     slot = compose.psql("SELECT b.slot_id FROM storage_spaces s JOIN storage_space_backings b ON b.backing_handle=s.backing_handle WHERE s.id=" + sql(instance["home_id"]))
     assert compose.state["inventory"][slot]["kind"] == "synth"
     root = compose.state["inventory"][slot]["mount_path"] + "/data"
-    # The pre-run Space WRITE route is available now; composer transfers are
-    # stage-four qualification and must not be claimed by this setup.
+    # No person opens a synth's Home as a Space; a file reaches one
+    # conversation's own folder through that conversation's upload route.
     session.request("GET", f"/api/spaces/{instance['home_id']}", expected=404)
-    session.request("PUT", f"/api/agent-instances/{instance['id']}/home/content", params={"path": "uploads/input.txt", "operation_id": uuid.uuid4().hex}, content=MARKER)
+    given = give_input(session, {"instance": instance}, thread["thread_id"])
+    assert given["path"] == "uploads/input.txt" and given["sandbox_path"] == synth_path(thread["thread_id"], "uploads", "input.txt")
     return {"instance": instance, "thread_id": thread["thread_id"], "slot": slot, "root": root, "definition": definition["name"], "brief": brief, "settings": settings}
 
 
@@ -600,6 +617,17 @@ def user_mounts(compose, entry, thread_id, role, *, shared=True):
 
 def artifact(person, thread_id):
     response = person.request("GET", f"/api/threads/{thread_id}/artifacts/mnt/user-data/outputs/acceptance.txt")
+    assert response.content == ARTIFACT
+
+
+def assignment_output(work_id, name):
+    """The real path of a file an attempt writes to its assignment's outputs."""
+    return f"/mnt/spaces/home/assignments/{work_id}/outputs/{name}"
+
+
+def synth_artifact(person, thread_id):
+    """A synth's run presents its file by the real path in its conversation's folder."""
+    response = person.request("GET", f"/api/threads/{thread_id}/artifacts" + synth_path(thread_id, "outputs", "acceptance.txt"))
     assert response.content == ARTIFACT
 
 
@@ -1087,8 +1115,9 @@ def test_full_user_space_refuses_upload_and_new_conversation_with_files_full(com
 
 def test_bundle_runs_an_agent_and_its_space_survives_gateway_restart_and_workspace_loss(compose, session, employee):
     thread_id = employee["thread_id"]
+    output = synth_path(thread_id, "outputs", "acceptance.txt")
     session.run(thread_id)
-    artifact(session, thread_id)
+    synth_artifact(session, thread_id)
     first, entry = workspace(compose, employee)
     home = mounted(entry, "/mnt/spaces/home")
     assert home["Source"] == employee["root"] and home["RW"] is True and home["Propagation"] == "rprivate"
@@ -1107,7 +1136,7 @@ def test_bundle_runs_an_agent_and_its_space_survives_gateway_restart_and_workspa
     assert tenant["RW"] is False
     for slot in (employee["slot"], shared["slot"]):
         assert labels["hartmesh.storage.space." + slot] == "1"
-    assert compose.invoke(["docker", "exec", entry["Id"], "cat", "/mnt/spaces/home/outputs/acceptance.txt"]).stdout.encode() == ARTIFACT
+    assert compose.invoke(["docker", "exec", entry["Id"], "cat", output]).stdout.encode() == ARTIFACT
     # The host translates these names; the container holds no link for them.
     for name in ("workspace", "uploads", "outputs"):
         assert compose.invoke(["docker", "exec", entry["Id"], "ls", "-d", "/mnt/user-data/" + name], check=False).returncode != 0
@@ -1116,16 +1145,18 @@ def test_bundle_runs_an_agent_and_its_space_survives_gateway_restart_and_workspa
     inspect_mode = "import os, stat, sys; assert os.geteuid() == 1000; print(oct(stat.S_IMODE(os.stat(sys.argv[1]).st_mode)))"
     sandbox = ["docker", "exec", entry["Id"]]
     assert compose.invoke([*sandbox, "id", "-u"]).stdout.strip() == "1000"
-    compose.invoke([*sandbox, "sh", "-ec", "echo workspace > /mnt/spaces/home/outputs/workspace-edit.txt && chmod 500 /mnt/spaces/home"])
+    # The synth writes a file to its library, which the owner then edits
+    # through the receipt-scoped route the Files tab uses.
+    compose.invoke([*sandbox, "sh", "-ec", "echo workspace > /mnt/spaces/home/library/workspace-edit.txt && chmod 500 /mnt/spaces/home"])
     eventually(lambda: compose.gateway("python", "-c", inspect_mode, employee["root"]) == "0o770", timeout=100)
     session.request(
         "PUT",
-        f"/api/agent-instances/{employee['instance']['id']}/home/content",
-        params={"operation_id": uuid.uuid4().hex, "path": "outputs/workspace-edit.txt", "expected_sha256": hashlib.sha256(b"workspace\n").hexdigest()},
+        f"/api/agent-instances/{employee['instance']['id']}/home/operations/content",
+        params={"operation_id": uuid.uuid4().hex, "path": "workspace-edit.txt", "expected_sha256": hashlib.sha256(b"workspace\n").hexdigest()},
         content=b"updated",
         headers={"Content-Type": "application/octet-stream"},
     )
-    assert compose.invoke([*sandbox, "cat", "/mnt/spaces/home/outputs/workspace-edit.txt"]).stdout == "updated"
+    assert compose.invoke([*sandbox, "cat", "/mnt/spaces/home/library/workspace-edit.txt"]).stdout == "updated"
     # Keep the Gateway's group access. Ownership must be proved even when
     # the ordinary confined open still succeeds against this test volume.
     root = employee["root"]
@@ -1169,7 +1200,7 @@ asyncio.run(check(sys.argv[1], Path(sys.argv[2])))
     compose.invoke([*sandbox, "chmod", "000", "/mnt/spaces/home"])
     compose.run("up", "-d", "--wait", timeout=240)
     assert compose.gateway("python", "-c", inspect_mode, employee["root"]) == "0o770"
-    artifact(session, thread_id)
+    synth_artifact(session, thread_id)
     session.run(thread_id)
     second, _entry = workspace(compose, employee)
     assert second["container_id"] == first["container_id"]
@@ -1180,8 +1211,8 @@ asyncio.run(check(sys.argv[1], Path(sys.argv[2])))
     session.run(thread_id)
     third, _entry = workspace(compose, employee)
     assert third["container_id"] != second["container_id"]
-    artifact(session, thread_id)
-    assert compose.gateway("python", "-c", "from pathlib import Path; import sys; print((Path(sys.argv[1])/'outputs/acceptance.txt').read_bytes().hex())", employee["root"]) == ARTIFACT.hex()
+    synth_artifact(session, thread_id)
+    assert compose.gateway("python", "-c", "from pathlib import Path; import sys; print((Path(sys.argv[1])/sys.argv[2]).read_bytes().hex())", employee["root"], output.removeprefix("/mnt/spaces/home/")) == ARTIFACT.hex()
 
 
 def test_runtime_alias_is_on_the_workspace_and_the_chat_sandbox_and_not_on_the_relay_and_the_probe(compose, session, employee):
@@ -1243,10 +1274,12 @@ def test_work_activation_on_a_real_workspace_settles_succeeded_and_submits_the_o
     assert settled["status"] == "submitted" and settled["outcome"]["attempt_id"] == settled["attempt"]["id"]
     assert settled["outcome"]["statement"] == "Acceptance outcome: outputs/proof.txt written."
     assert activated["thread_id"] == settled["attempt"]["thread_id"] != employee["thread_id"] and settled["attempt"]["conversation_readable"] is True
-    proof = session.request("GET", f"/api/threads/{activated['thread_id']}/artifacts/mnt/user-data/outputs/proof.txt")
+    # The attempt wrote to the outputs of its assignment's own folder.
+    proof_path = assignment_output(work["id"], "proof.txt")
+    proof = session.request("GET", f"/api/threads/{activated['thread_id']}/artifacts" + proof_path)
     assert proof.content == b"WORK-ACCEPTANCE-PROOF\n"
     _identity, entry = workspace(compose, employee)
-    assert compose.invoke(["docker", "exec", entry["Id"], "cat", "/mnt/spaces/home/outputs/proof.txt"]).stdout == "WORK-ACCEPTANCE-PROOF\n"
+    assert compose.invoke(["docker", "exec", entry["Id"], "cat", proof_path]).stdout == "WORK-ACCEPTANCE-PROOF\n"
 
 
 def test_attempt_in_flight_leaves_a_slot_for_an_ordinary_chat(compose, session, employee):
@@ -1300,13 +1333,15 @@ def attachment_awaiting_commit(compose, session, employee, workspace_id, browser
     space = employee["instance"]["home_id"]
     path = "uploads/" + name
     thread = browser.thread if browser else employee["thread_id"]
+    # The operation names the file by its path in the Home, inside the conversation's folder.
+    home_path = f"conversations/{thread}/{path}"
     endpoint = f"/api/agent-instances/{employee['instance']['id']}/conversations/{thread}/files/operations"
-    predicate = f"space_id={sql(space)} AND request->>'path'={sql(path)}"
+    predicate = f"space_id={sql(space)} AND request->>'path'={sql(home_path)}"
     trigger = "acceptance_file_" + operation
     compose.psql(
         f"CREATE FUNCTION {trigger}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_advisory_xact_lock(hashtext({sql(trigger)})); RETURN NEW; END $$; "
         f"CREATE TRIGGER {trigger} BEFORE UPDATE OF phase ON storage_space_file_operations FOR EACH ROW "
-        f"WHEN (OLD.space_id={sql(space)} AND OLD.request->>'path'={sql(path)} AND OLD.phase='pending' AND NEW.phase='complete' AND NEW.result->>'resolution' IS NULL) EXECUTE FUNCTION {trigger}();"
+        f"WHEN (OLD.space_id={sql(space)} AND OLD.request->>'path'={sql(home_path)} AND OLD.phase='pending' AND NEW.phase='complete' AND NEW.result->>'resolution' IS NULL) EXECUTE FUNCTION {trigger}();"
     )
     try:
         with ThreadPoolExecutor(max_workers=1) as client:
@@ -1325,8 +1360,8 @@ def attachment_awaiting_commit(compose, session, employee, workspace_id, browser
                 eventually(waiting, timeout=25, interval=0.25)
                 row_id, phase = compose.psql(f"SELECT operation_id,phase FROM storage_space_file_operations WHERE {predicate}").split("|")
                 assert phase == "pending"
-                assert compose.invoke(["docker", "exec", workspace_id, "cat", "/mnt/spaces/home/" + path]).stdout.encode() == content
-                outcome = dict(operation=operation, row_id=row_id, name=name, path=path, endpoint=endpoint, sha256=hashlib.sha256(content).hexdigest(), predicate=predicate)
+                assert compose.invoke(["docker", "exec", workspace_id, "cat", "/mnt/spaces/home/" + home_path]).stdout.encode() == content
+                outcome = dict(operation=operation, row_id=row_id, name=name, path=path, home_path=home_path, endpoint=endpoint, sha256=hashlib.sha256(content).hexdigest(), predicate=predicate)
                 yield outcome
                 if browser:
                     outcome["proxy_status"] = browser.observe_interruption()
@@ -1354,8 +1389,8 @@ def check_recovered_attachment(compose, session, employee, outcome):
         compose.gateway(
             "python",
             "-c",
-            "import hashlib,json,sys; from pathlib import Path; print(json.dumps({p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in Path(sys.argv[1],'uploads').glob(sys.argv[2]+'*')}))",
-            employee["root"],
+            "import hashlib,json,sys; from pathlib import Path; print(json.dumps({p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in Path(sys.argv[1]).glob(sys.argv[2]+'*')}))",
+            employee["root"] + "/" + outcome["home_path"].rpartition("/")[0],
             outcome["name"].removesuffix(".txt"),
         )
     )
@@ -1405,21 +1440,17 @@ def test_new_activation_is_admitted_after_a_contained_attempt(compose, session, 
     settled = await_attempt(session, employee, prior["id"], {"succeeded"})
     assert settled["status"] == "submitted" and settled["outcome"]["attempt_id"] == activated["activation_receipt"]["attempt_id"]
     _identity, entry = workspace(compose, employee)
-    assert compose.invoke(["docker", "exec", entry["Id"], "cat", "/mnt/spaces/home/outputs/proof.txt"]).stdout == "WORK-ACCEPTANCE-PROOF\n"
+    assert compose.invoke(["docker", "exec", entry["Id"], "cat", assignment_output(prior["id"], "proof.txt")]).stdout == "WORK-ACCEPTANCE-PROOF\n"
 
 
 def give_file(session, employee, content):
     instance_id = employee["instance"]["id"]
-    session.request("POST", f"/api/agent-instances/{instance_id}/home/files", json={"operation_id": uuid.uuid4().hex, "action": "remove", "path": "uploads/input.txt"})
-    saved = session.request(
-        "POST",
-        f"/api/agent-instances/{instance_id}/conversations/{employee['thread_id']}/files",
-        params={"operation_id": uuid.uuid4().hex},
-        files={"file": ("input.txt", content, "text/plain")},
-        expected=201,
-    ).json()
+    thread_id = employee["thread_id"]
+    # Take the conversation's earlier input away, so the new one keeps its name.
+    session.request("POST", f"/api/agent-instances/{instance_id}/conversations/{thread_id}/files/remove", json={"operation_id": uuid.uuid4().hex, "path": "uploads/input.txt"})
+    saved = give_input(session, employee, thread_id, content)
     assert saved["path"] == "uploads/input.txt" and saved["sha256"] == hashlib.sha256(content).hexdigest()
-    assert saved["size"] == len(content) and saved["sandbox_path"] == "/mnt/user-data/uploads/input.txt"
+    assert saved["size"] == len(content) and saved["sandbox_path"] == synth_path(thread_id, "uploads", "input.txt")
     return [{"filename": "input.txt", "path": saved["sandbox_path"], "size": saved["size"], "status": "uploaded"}]
 
 
@@ -1428,46 +1459,41 @@ def test_file_given_while_the_workspace_runs_is_read_by_the_running_agent(compos
     content = MARKER + b"-while-running"
     files = give_file(session, employee, content)
     answered = time.monotonic()
-    assert compose.invoke(["docker", "exec", identity["container_id"], "cat", "/mnt/spaces/home/uploads/input.txt"], timeout=2).stdout.encode() == content
+    assert compose.invoke(["docker", "exec", identity["container_id"], "cat", synth_path(employee["thread_id"], "uploads", "input.txt")], timeout=2).stdout.encode() == content
     assert time.monotonic() - answered < 2
     assert workspace(compose, employee)[0] == identity
     run = session.run(employee["thread_id"], files=files)
     assert workspace(compose, employee)[0] == identity
 
-    # Export the actual run's presented bytes from this Home into a personal chat.
-    output_path = "/mnt/user-data/outputs/acceptance.txt"
+    # Export the actual run's presented file from its conversation's folder into
+    # a personal chat. The export reads the file as it is now, not as presented.
     agent_thread = employee["thread_id"]
+    output_path = synth_path(agent_thread, "outputs", "acceptance.txt")
     produced = session.request("GET", f"/api/threads/{agent_thread}/presented-files").json()["files"]
     assert any(item["run_id"] == run["run_id"] and item["path"] == output_path and item["available"] for item in produced)
     ordinary_digest = hashlib.sha256(ARTIFACT).hexdigest()
     home_bytes = b"The Home's updated file.\n"
     home_digest = hashlib.sha256(home_bytes).hexdigest()
-    revised = session.request(
-        "PUT",
-        f"/api/agent-instances/{employee['instance']['id']}/home/operations/content",
-        params={"path": "outputs/acceptance.txt", "expected_sha256": ordinary_digest, "operation_id": uuid.uuid4().hex},
-        headers={"Content-Type": "application/octet-stream", "Content-Length": str(len(home_bytes))},
-        content=home_bytes,
-    ).json()
-    assert revised["sha256"] == home_digest
+    compose.invoke(["docker", "exec", identity["container_id"], "sh", "-ec", 'printf "%s\\n" "$1" > "$2"', "sh", home_bytes.decode().rstrip("\n"), output_path])
+    assert compose.invoke(["docker", "exec", identity["container_id"], "cat", output_path]).stdout.encode() == home_bytes
     personal = session.thread()
     source = {"source_thread_id": agent_thread, "source_run_id": run["run_id"], "path": output_path}
     exported = session.request("POST", f"/api/threads/{personal}/uploads/from-conversation", json=source).json()
     assert exported["sha256"] == home_digest
     assert session.request("GET", f"/api/threads/{personal}/artifacts/mnt/user-data/uploads/acceptance.txt").content == home_bytes
 
-    # Give the ordinary chat's independently produced file to the running Home.
+    # Give the ordinary chat's independently produced file to the running synth's conversation.
     ordinary = compose.state["admin_thread"]
     delivered = session.request("GET", f"/api/threads/{ordinary}/presented-files").json()["files"]
-    item = next(item for item in delivered if item["path"] == output_path and item["available"])
+    item = next(item for item in delivered if item["path"] == "/mnt/user-data/outputs/acceptance.txt" and item["available"])
     source = {"source_thread_id": ordinary, "source_run_id": item["run_id"], "path": item["path"]}
     home_url = f"/api/agent-instances/{employee['instance']['id']}/conversations/{agent_thread}/files"
     nonce = uuid.uuid4().hex
     session.request("POST", home_url + "/from-conversation", params={"operation_id": nonce}, json={**source, "acknowledge_disclosure": False}, expected=409)
     saved = session.request("POST", home_url + "/from-conversation", params={"operation_id": nonce}, json={**source, "acknowledge_disclosure": True}, expected=201).json()
-    assert saved["virtual_path"] == "/mnt/user-data/uploads/acceptance.txt"
+    assert saved["virtual_path"] == synth_path(agent_thread, "uploads", "acceptance.txt")
     assert saved["sha256"] == ordinary_digest and saved["size"] == len(ARTIFACT)
-    real_path = saved["virtual_path"].replace("/mnt/user-data/", "/mnt/spaces/home/", 1)
+    real_path = saved["virtual_path"]
     assert compose.invoke(["docker", "exec", identity["container_id"], "cat", real_path]).stdout.encode() == ARTIFACT
     status = session.request("GET", home_url + "/operations/" + nonce, params={"filename": "acceptance.txt"}).json()
     assert status["status"] == "complete" and status["file"]["sandbox_path"] == saved["virtual_path"]
@@ -1483,7 +1509,7 @@ def test_file_given_while_no_workspace_runs_is_present_at_the_next_run(compose, 
     session.run(employee["thread_id"], files=files)
     current, _entry = workspace(compose, employee)
     assert current["container_id"] != previous["container_id"]
-    assert compose.invoke(["docker", "exec", current["container_id"], "cat", "/mnt/spaces/home/uploads/input.txt"]).stdout.encode() == content
+    assert compose.invoke(["docker", "exec", current["container_id"], "cat", synth_path(employee["thread_id"], "uploads", "input.txt")]).stdout.encode() == content
 
 
 def test_forty_mebibyte_file_arrives_with_the_same_sha256(compose, session, employee, tmp_path):
@@ -1498,16 +1524,17 @@ def test_forty_mebibyte_file_arrives_with_the_same_sha256(compose, session, empl
             digest.update(chunk)
     assert payload.stat().st_size == 40 * 1024 * 1024
     identity, _entry = workspace(compose, employee)
+    # The owner puts the file in the synth's library.
     with payload.open("rb") as stream:
         saved = session.request(
             "PUT",
             f"/api/agent-instances/{employee['instance']['id']}/home/content",
-            params={"path": "uploads/forty-mebibytes.bin", "operation_id": uuid.uuid4().hex},
+            params={"path": "forty-mebibytes.bin", "operation_id": uuid.uuid4().hex},
             headers={"Content-Length": str(payload.stat().st_size), "Content-Type": "application/octet-stream"},
             content=iter(lambda: stream.read(65536), b""),
         ).json()
-    assert saved["sha256"] == digest.hexdigest() and saved["size"] == payload.stat().st_size
-    assert compose.invoke(["docker", "exec", identity["container_id"], "sha256sum", "/mnt/spaces/home/uploads/forty-mebibytes.bin"]).stdout.split()[0] == digest.hexdigest()
+    assert saved["path"] == "forty-mebibytes.bin" and saved["sha256"] == digest.hexdigest() and saved["size"] == payload.stat().st_size
+    assert compose.invoke(["docker", "exec", identity["container_id"], "sha256sum", "/mnt/spaces/home/library/forty-mebibytes.bin"]).stdout.split()[0] == digest.hexdigest()
     assert workspace(compose, employee)[0] == identity
 
 
@@ -1613,7 +1640,9 @@ def test_deleted_agents_slot_is_reused_by_the_same_kind_at_once(compose, session
 
 
 def new_conversation(session, employee):
+    """A new conversation with the synth, holding in its own folder the input its runs read."""
     thread = session.request("POST", f"/api/agent-instances/{employee['instance']['id']}/conversations", json={"creation_id": uuid.uuid4().hex}, expected=201).json()
+    give_input(session, employee, thread["thread_id"])
     return {**employee, "thread_id": thread["thread_id"]}
 
 
