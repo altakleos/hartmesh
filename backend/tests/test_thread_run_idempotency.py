@@ -306,7 +306,7 @@ async def test_wait_original_request_keeps_checkpoint_when_retry_overlaps():
         config={"configurable": {"checkpoint_id": "cp-a"}},
         values={"messages": [{"type": "ai", "content": "FIRST_RUN_RESULT"}]},
     )
-    request = SimpleNamespace(headers={}, is_disconnected=AsyncMock(return_value=False))
+    request = SimpleNamespace(headers={}, is_disconnected=AsyncMock(return_value=False), state=SimpleNamespace())
 
     async def fake_start_run(body, thread_id, request, *, idempotency_key=None, require_existing_thread=False):
         del body, thread_id, request, idempotency_key, require_existing_thread
@@ -376,7 +376,7 @@ async def test_wait_peer_refreshes_status_after_owner_completes():
     assert reused.store_only is True
     assert reused.idempotency_reused is True
     assert reused.status == RunStatus.running
-    request = SimpleNamespace(headers={}, is_disconnected=AsyncMock(return_value=False))
+    request = SimpleNamespace(headers={}, is_disconnected=AsyncMock(return_value=False), state=SimpleNamespace())
 
     async def fake_start_run(body, thread_id, request, *, idempotency_key=None, require_existing_thread=False):
         del body, thread_id, request, idempotency_key, require_existing_thread
@@ -481,7 +481,7 @@ async def test_sse_consumer_reused_terminal_missing_stream_yields_gap():
         store_only=True,
         idempotency_reused=True,
     )
-    request = SimpleNamespace(headers={}, is_disconnected=AsyncMock(return_value=False))
+    request = SimpleNamespace(headers={}, is_disconnected=AsyncMock(return_value=False), state=SimpleNamespace())
 
     frames = [
         frame
@@ -514,7 +514,7 @@ async def test_sse_consumer_observer_join_keeps_end_after_sticky_reuse_flag():
         on_disconnect=DisconnectMode.continue_,
         idempotency_reused=True,
     )
-    request = SimpleNamespace(headers={}, is_disconnected=AsyncMock(return_value=False))
+    request = SimpleNamespace(headers={}, is_disconnected=AsyncMock(return_value=False), state=SimpleNamespace())
 
     frames = [frame async for frame in sse_consumer(_LocalBridge(), record, request, MagicMock(), apply_on_disconnect=False)]
 
@@ -540,7 +540,7 @@ async def test_sse_consumer_default_path_keeps_end_after_sticky_reuse_flag():
         store_only=True,
         idempotency_reused=True,
     )
-    request = SimpleNamespace(headers={}, is_disconnected=AsyncMock(return_value=False))
+    request = SimpleNamespace(headers={}, is_disconnected=AsyncMock(return_value=False), state=SimpleNamespace())
 
     frames = [frame async for frame in sse_consumer(_LocalBridge(), record, request, MagicMock())]
 
@@ -562,7 +562,7 @@ async def test_sse_consumer_missing_stream_gap_requires_explicit_flag():
         on_disconnect=DisconnectMode.continue_,
         store_only=True,
     )
-    request = SimpleNamespace(headers={}, is_disconnected=AsyncMock(return_value=False))
+    request = SimpleNamespace(headers={}, is_disconnected=AsyncMock(return_value=False), state=SimpleNamespace())
 
     default_frames = [frame async for frame in sse_consumer(_LocalBridge(), record, request, MagicMock(), apply_on_disconnect=True)]
     gap_frames = [
@@ -600,7 +600,7 @@ async def test_observer_join_stays_end_after_real_manager_reuse():
         idempotency_key="http-run:same",
     )
     await manager.set_status(first.run_id, RunStatus.success)
-    request = SimpleNamespace(headers={}, is_disconnected=AsyncMock(return_value=False))
+    request = SimpleNamespace(headers={}, is_disconnected=AsyncMock(return_value=False), state=SimpleNamespace())
 
     async def _frames(*, apply_on_disconnect: bool = True, emit_gap_on_missing_stream: bool = False):
         record = await manager.get(first.run_id)

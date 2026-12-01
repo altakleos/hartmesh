@@ -71,7 +71,7 @@ async def test_only_the_owner_switches_a_company_connection_on_or_off(instances,
 
     for method in ("PUT", "DELETE"):
         denied = await ask(shared_app, method, f"{path}/{row['id']}")
-        assert (denied.status_code, denied.json()) == (403, {"detail": "Only the owner, who owns Analyst, can do this.", "reason": "not-owner", "owner_id": "alice"})
+        assert (denied.status_code, denied.json()) == (403, {"detail": "Only alice, who owns Analyst, can do this.", "reason": "not-owner", "owner_id": "alice"})
         # Somebody with no access to the synth is told it does not exist, never that they are not its owner.
         stranger = await ask(shared_app, method, f"/api/agent-instances/{private.id}/connections/{row['id']}")
         assert (stranger.status_code, stranger.json()) == (404, {"detail": "This synth is not available.", "reason": "unavailable"})

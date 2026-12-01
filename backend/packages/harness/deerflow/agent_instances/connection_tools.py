@@ -191,7 +191,9 @@ class InstanceConnectionTool(BaseTool):
             if (await resolve()).server != result.definition:
                 raise ConnectionRefused("changed")
         except (ConnectionRefused, AgentDenied) as exc:
-            reason = exc.reason or "not-available"
+            # A refusal that is no reason of a call, such as the person having left
+            # the conversation, is told as the connection not being available.
+            reason = exc.reason if exc.reason in _GUIDANCE else "not-available"
             if reason != "audit-unavailable":
                 await record("refused", reason)
             raise ConnectionRefused(reason) from None
