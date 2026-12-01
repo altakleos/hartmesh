@@ -22,7 +22,8 @@ from deerflow.runtime.runs.output_inventory import build_event_inventory_evidenc
 pytestmark = pytest.mark.asyncio
 
 
-def question_basis(record, *, files=False, network_card=False, hosts=("one.example",)):
+def question_basis(record, *, files=None, network_card=False, hosts=("one.example",)):
+    """``files`` is the path a run presented, as the conversation's own folder names it."""
     denial = denial_basis(record, hosts=hosts)
     question = source_basis(record, **({"payload": network_request()} if network_card else {}))
     offset = len(denial["messages"])
@@ -36,7 +37,7 @@ def question_basis(record, *, files=False, network_card=False, hosts=("one.examp
     receipt = question["projection"]["output"]["output_evidence"]
     doc["output_receipt_sha256"] = output_receipt_digest(receipt)
     if files:
-        doc["items"].append({"kind": "file", "path": "/mnt/user-data/outputs/result.txt", "surfaces": ["presentation_reference"], "witnesses": [{"kind": "root_snapshot", "root_epoch": doc["root_epoch"], "message_id": "tool-0"}]})
+        doc["items"].append({"kind": "file", "path": files, "surfaces": ["presentation_reference"], "witnesses": [{"kind": "root_snapshot", "root_epoch": doc["root_epoch"], "message_id": "tool-0"}]})
     question["projection"]["inventory"] = {
         "state": "matched",
         "document": doc,
@@ -80,7 +81,7 @@ async def test_mixed_question_delivers_file_then_controls_then_denial(network, e
     e = network
     assert exports is e
     e.services.file_bytes_budget = FileBytesBudget(50_000_000)
-    e.seed = question_basis(e.record, files=True)
+    e.seed = question_basis(e.record, files=e.result)
     item = await offer(e)
     assert item.payload["reply_basis"]["version"] == 7
     e.request.enqueue("sendDocument", result=sent(e, identity=701))
@@ -92,7 +93,7 @@ async def test_mixed_question_delivers_file_then_controls_then_denial(network, e
     assert [call.endpoint for call in calls] == ["sendDocument", "sendMessage", "sendMessage"]
     assert calls[1].parameters["reply_markup"]["inline_keyboard"]
     assert "one.example" in calls[2].parameters["text"] and "reply_markup" not in calls[2].parameters
-    assert e.native_reads == ["outputs/result.txt"] and e.services.file_bytes_budget.used == 0
+    assert e.native_reads == [e.stored] and e.services.file_bytes_budget.used == 0
 
 
 @pytest.mark.parametrize("change", ["unissued", "other_artifact"])
