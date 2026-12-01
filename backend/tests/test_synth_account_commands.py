@@ -331,8 +331,9 @@ async def test_turning_a_person_on_gives_back_the_synths_still_waiting_and_their
 async def test_a_synth_deleted_or_released_meanwhile_gets_no_owner_when_the_account_is_turned_on(world):
     deleted, final = await world.synth("shared", world.peer), await world.synth("shared", world.peer)
     await world.disable()
+    # The operator's delete takes a synth without an owner.
+    assert await world.service.host_delete(deleted.id, host_id="fixture-host") == deleted.home_id
     async with world.sf() as session, session.begin():
-        (await session.get(AgentInstanceRow, deleted.id)).status = "deleted"
         (await session.get(AgentInstanceRow, final.id)).ownerless_reason = "seat-released"
     assert (await world.enable())["synths"] == {"owner_again": 0}
     assert await world.owners(deleted) == (None, world.owner, "account-off")
