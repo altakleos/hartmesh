@@ -14,7 +14,15 @@ test.describe("UI polish mobile regressions", () => {
     await page.getByRole("button", { name: /toggle sidebar/i }).click();
 
     await expect(page.getByRole("link", { name: /new chat/i })).toBeVisible();
-    await expect(page.getByRole("link", { name: /agents/i })).toBeVisible();
+    // One entry leads to synths; custom agents are reached from Settings.
+    await expect(page.getByRole("link", { name: "Synths" })).toHaveAttribute(
+      "href",
+      "/workspace/synths",
+    );
+    await expect(page.getByRole("link", { name: "Synths" })).toBeVisible();
+    await expect(
+      page.getByRole("link", { name: /agents|assistants|ai employees/i }),
+    ).toHaveCount(0);
     await expect
       .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
       .toBeLessThanOrEqual(375);
