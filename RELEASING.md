@@ -342,16 +342,31 @@ notification preferences and the operator’s package switch.
 ### Upgrade rehearsal
 
 Rehearse a release that changes stored data in place before cutting it. The workflow
-installs the previous release's published bundle on a data disk of its own, makes
-two people, a shared AI assistant and an AI employee, runs each agent once with a
-file, copies the quiesced disk and starts the candidate on the same `.env`. The old
-conversations, stored links, files, `ai list` and `ai pending` must be as before
-and each agent must run again. `way_back=snapshot` then restores the disk copy with
-the older bundle; `way_back=bundle` puts the older bundle on the upgraded data, which
-an older Gateway refuses when the release added a migration. Read
-`upgrade-rehearsal.json` and the `*-before.json` files in the attempt's artifact; a
-release's own assertions go in `UPGRADE_CHECKS` of
-`backend/tests/test_compose_upgrade_rehearsal.py`.
+installs a published release's bundle on a data disk of its own, creates data through
+that release, copies the quiesced disk and starts the candidate on the same `.env`.
+What the two releases are is read from their bundles and databases, never from a
+version number. Two jobs run per dispatch:
+
+- `agents`: from a release with AI assistants and AI employees, the people and agents
+  of `AGENTS` in `backend/tests/_compose_upgrade_rehearsal.py`: both kinds, retired and
+  deleted agents, a lifecycle change left pending for each action, a pending copy and
+  backup, a protected mark, a Telegram thread, a turned-off owner, a released one, a
+  full Home and Homes with a top-level `library` and `before-upgrade`. The `.env`
+  holds the old keys and synth keys below what is in use. On the disk copy it first
+  rehearses a start with `--scale storage-init=0` and a Gateway killed while a Home's
+  files move, putting the copy back after each. After the kept upgrade it checks the
+  start-up lines, `ai list` and `ai status`, the moved files on the host, who reads which
+  conversation and file, settles the waiting moves as the runbook says, and runs again.
+- `no-agents`: an installation that offered no agents gets synths from absent keys.
+
+`way_back=snapshot` restores the disk copy with the older bundle and its own `.env`:
+`ai list`, `ai status`, the pending operations, every Home and the conversations must
+be as saved, and a file must open. An upgrade that turns agents into synths refuses
+`way_back=bundle` before it starts; between two releases with synths, `bundle` puts the
+older bundle on the upgraded data. Read `upgrade-rehearsal.json` in each job's
+artifact: every check is `passed`, `failed`, `not-run` or `not-applicable`, and only
+`passed` counts. Checks marked `awaiting_code` expect documented behaviour that the
+tree does not produce yet.
 
 ```sh
 gh workflow run upgrade-rehearsal.yml --repo altakleos/hartmesh --ref <release-branch> \
