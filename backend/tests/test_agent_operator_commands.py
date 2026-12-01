@@ -331,8 +331,8 @@ async def test_status_reads_incomplete_while_a_slot_fails_verification(operator,
         assert (await operator.run("status"))["storage"] == "ready"
         original = operator._slots
 
-        async def failing(snapshot):
-            slots, allowances = await original(snapshot)
+        async def failing(snapshot, moves=None):
+            slots, allowances = await original(snapshot, moves)
             return [{**slots[0], "state": "unverified"}, *slots[1:]], allowances
 
         monkeypatch.setattr(operator, "_slots", failing)
