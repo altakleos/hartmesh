@@ -79,7 +79,7 @@ async def test_result_file_upload_precedes_card_and_arms_controls_after_whole_ac
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("work_exports", ["review"], indirect=True)
+@pytest.mark.parametrize("work_exports", ["review", "external_review"], indirect=True)
 @pytest.mark.parametrize("answer", ["resident", "pending"])
 async def test_a_stored_source_is_not_read_while_the_synths_files_are_busy(work_exports, monkeypatch, answer):
     from test_telegram_bot_adapter import message
@@ -109,12 +109,14 @@ async def test_a_stored_source_is_not_read_while_the_synths_files_are_busy(work_
         await e.sender.tick()
         await e.sender.drain()
         e.delivery_clock.advance(2)
-    assert asked == [e.home.id] and not e.native_reads
+    assert asked == [e.source_space.id] and not e.native_reads
     assert not [call for call in sdk.calls if call.endpoint in {"sendDocument", "sendPhoto", "sendMediaGroup"}]
     async with e.db.sessions() as reader:
         row = await reader.get(TelegramOutboxRow, identity)
     sent = [call.parameters["text"] for call in sdk.calls if call.endpoint == "sendMessage"]
-    expected = render("file.out_busy", "en-US", name=e.instance.name, file="result.txt", product=e.channel._services.product_name)
+    # Only the synth's own files are "being changed"; a result file kept in another Space keeps the plain failure.
+    key = "file.out_busy" if e.source_space.id == e.home.id else "file.out_failed"
+    expected = render(key, "en-US", name=e.instance.name, file="result.txt", product=e.channel._services.product_name)
     assert expected in sent, (row.state, row.parts, sent, e.dispatch_errors)
     assert e.channel._services.file_bytes_budget.used == 0
 

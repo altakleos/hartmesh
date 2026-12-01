@@ -155,7 +155,9 @@ async def send_result_file(channel, saved, capture):
         failure = "file.too_large_out"
     except Exception as error:
         _forget_exception(error)
-        failure = "ambiguous" if upload_started else "file.out_busy" if files_busy(error) else "file.out_failed"
+        # A result file may be kept in another Space, whose contention says nothing about the synth's files.
+        own = bool(exports) and all(export.source["space_id"] == export.instance.home_id for export in exports)
+        failure = "ambiguous" if upload_started else "file.out_busy" if own and files_busy(error) else "file.out_failed"
     finally:
         data = buffers = hash_inputs = None
         if batch is not None:
