@@ -1,5 +1,7 @@
 """Known save refusals retain current wording and the original retry owner."""
 
+from contextlib import contextmanager
+
 import pytest
 from _telegram_repository_test_support import db as db
 from sqlalchemy import func, select
@@ -10,26 +12,26 @@ from test_telegram_work_preview_recovery import dispatch
 from test_telegram_work_source_delivery import work_delivery as work_delivery
 from test_work_attention_pages import work_pages as work_pages
 
-from deerflow.agent_instances.contract import DefinitionSnapshot
-from deerflow.persistence.agent_instances.model import AgentDefinitionRevisionRow, AgentInstanceRow
+from deerflow.agent_instances.contract import AgentConflict
 from deerflow.persistence.agent_instances.work import AgentWorkEventRow, AgentWorkRow
 from deerflow.persistence.telegram_bots.model import TelegramOutboxRow
 
 
-async def set_work_policy(e, enabled):
-    async with e.db.sessions.begin() as writer:
-        instance = await writer.get(AgentInstanceRow, e.instance.id)
-        old = await writer.get(AgentDefinitionRevisionRow, instance.definition_revision)
-        snapshot = DefinitionSnapshot.capture(owner_id=old.owner_id, config={**old.config, "work_policy": {**old.config["work_policy"], "enabled": enabled}}, soul=old.soul)
-        if await writer.get(AgentDefinitionRevisionRow, snapshot.revision) is None:
-            writer.add(AgentDefinitionRevisionRow(revision=snapshot.revision, owner_id=snapshot.owner_id, config=snapshot.config, soul=snapshot.soul))
-            await writer.flush()
-        instance.definition_revision = snapshot.revision
+@contextmanager
+def changing(e, monkeypatch):
+    """Something else is being done to the synth, so the service saves nothing now."""
+
+    async def refuse(*, admission=None, **kwargs):
+        raise AgentConflict("Something else is being done to the synth", reason="lifecycle-pending")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(e.acts.work, "delegate", refuse)
+        yield
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("manager", [False, True])
-async def test_saved_work_off_refusal_is_delivered_and_can_retry_same_operation(work_delivery, manager):
+async def test_saved_refusal_is_delivered_and_can_retry_same_operation(work_delivery, monkeypatch, manager):
     e = work_delivery
     e.sender.outbox.config = e.sender.outbox.config.model_copy(update={"public_base_url": "https://product.example.test"})
     plans, draft, _ = await prepare_card(e)
@@ -38,22 +40,21 @@ async def test_saved_work_off_refusal_is_delivered_and_can_retry_same_operation(
     async with e.db.sessions.begin() as writer:
         if not manager:
             await e.db.hold(writer, e.instance.id, e.link.owner_user_id, "shared")
-    await set_work_policy(e, False)
-    refused = await e.acts.check(admitted.id)
-    assert (refused.state, refused.reason) == ("conflict", "work-off")
+    with changing(e, monkeypatch):
+        refused = await e.acts.check(admitted.id)
+    assert (refused.state, refused.reason) == ("conflict", "lifecycle-pending")
     await plans.observe(e.link, draft.id)
     async with e.db.sessions() as reader:
         row = await reader.get(TelegramOutboxRow, e.identity)
         source = row.payload["work_news_basis"]["source"]
-        assert source["work"]["notice"]["key"] == "assign.no_work"
+        assert source["work"]["notice"]["key"] == "assign.not_saved" and "settings_url" not in source["work"]
         controls = [button for line in row.payload["product_keyboard_basis"] for button in line]
         assert any(button.get("kind") == "act_check" and button["target_id"] == admitted.id for button in controls)
-        assert any("tab=settings" in button.get("url", "") for button in controls) is manager
+        assert not any("tab=settings" in button.get("url", "") for button in controls)
         assert await reader.scalar(select(func.count()).select_from(AgentWorkEventRow).where(AgentWorkEventRow.operation_id == admitted.id)) == 0
         assert await reader.scalar(select(func.count()).select_from(AgentWorkRow)) == 1
     await dispatch_edit(e, 6431)
     assert not e.dispatch_errors, e.dispatch_errors
-    await set_work_policy(e, True)
     retry = await selected(e, "act_check")
     saved = await plans.retry(e.link, retry.id, chat_id=e.link.chat_id, message_id=retry.message_id, message_thread_id=None, guard=await guard_for(e))
     assert saved.state == "done" and saved.id == admitted.id
@@ -63,24 +64,25 @@ async def test_saved_work_off_refusal_is_delivered_and_can_retry_same_operation(
 
 
 @pytest.mark.asyncio
-async def test_work_off_wording_is_retired_when_current_policy_is_enabled(work_delivery):
+async def test_a_refusal_saved_while_assignments_could_be_switched_off_can_be_retried(work_delivery):
+    from deerflow.persistence.telegram_bots.model import TelegramActRow
+
     e = work_delivery
     plans, draft, _ = await prepare_card(e)
     await dispatch(e, 6441)
     _button, admitted = await save_card(e, plans)
-    await set_work_policy(e, False)
-    assert (await e.acts.check(admitted.id)).reason == "work-off"
-    await plans.observe(e.link, draft.id)
-    await set_work_policy(e, True)
+    async with e.db.sessions.begin() as writer:
+        row = await writer.get(TelegramActRow, admitted.id)
+        row.state, row.reason, row.attempts = "conflict", "work-off", 1
     await plans.observe(e.link, draft.id)
     async with e.db.sessions() as reader:
-        row = await reader.get(TelegramOutboxRow, e.identity)
-        source = row.payload["work_news_basis"]["source"]
+        source = (await reader.get(TelegramOutboxRow, e.identity)).payload["work_news_basis"]["source"]
         assert source["work"]["notice"]["key"] == "assign.not_saved"
-        assert not source["work"].get("settings_url")
     await dispatch_edit(e, 6441)
     assert not e.dispatch_errors, e.dispatch_errors
-    assert not any("switched off" in call.parameters.get("text", "") for call in e.channel.bot.request.calls)
+    retry = await selected(e, "act_check")
+    saved = await plans.retry(e.link, retry.id, chat_id=e.link.chat_id, message_id=retry.message_id, message_thread_id=None, guard=await guard_for(e))
+    assert saved.state == "done" and saved.id == admitted.id
 
 
 @pytest.mark.asyncio
@@ -93,8 +95,8 @@ async def test_refusal_last_sdk_fence_rechecks_grants_and_actual_receipt(work_de
     plans, draft, _ = await prepare_card(e)
     await dispatch(e, 6451)
     _button, admitted = await save_card(e, plans)
-    await set_work_policy(e, False)
-    assert (await e.acts.check(admitted.id)).reason == "work-off"
+    with changing(e, monkeypatch):
+        assert (await e.acts.check(admitted.id)).reason == "lifecycle-pending"
     await plans.observe(e.link, draft.id)
     sources = e.channel._services.assignment_sources
     original, changed = sources.settings.get, []
@@ -104,7 +106,6 @@ async def test_refusal_last_sdk_fence_rechecks_grants_and_actual_receipt(work_de
         if not changed:
             changed.append(True)
             if change == "receipt":
-                await set_work_policy(e, True)
                 current = await e.acts._work_record(admitted.id)
                 saved = await e.acts.check(admitted.id, expected={"id": current.id, "kind": current.kind, "body": current.body, "attempts": current.attempts})
                 changed.append(saved.state)

@@ -211,7 +211,7 @@ async def test_deleted_synth_removes_owner_and_colleague_links(lifecycle):
         username=None,
         code=code_of(await e.db.links.mint_code(other)),
         start_identity={"update_id": 2201, "message_id": 2201, "chat_id": 7_000_000_004},
-        hello_parts=[{"source_ref": {"key": "hello.assistant", "values": {"email": "colleague@example.com", "name": "Fixture employee", "product": "HartMesh", "role": None}}}, {"source_ref": {"key": "hello.privacy", "values": {}}}],
+        hello_parts=[{"source_ref": {"key": "hello.synth", "values": {"email": "colleague@example.com", "name": "Fixture employee", "product": "HartMesh", "role": None}}}, {"source_ref": {"key": "hello.privacy", "values": {}}}],
     )
     await e.db.links.end_pending(other.id, skip_reason="superseded")
     normal, updates = RecordingRequest(), RecordingRequest()

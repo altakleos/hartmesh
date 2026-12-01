@@ -13,6 +13,7 @@ from test_telegram_instance_presentation import presentation as presentation
 
 from app.telegram_bots.commands import CallbackCommands
 from app.telegram_bots.producer import OutboxSender
+from app.telegram_bots.render import render_plain
 from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 from deerflow.persistence.telegram_bots.model import TelegramOutboxRow
 
@@ -38,7 +39,7 @@ async def delivery(lists):
 async def offer(e, *, topic=None):
     from telegram import Update
 
-    incoming = message(e, 1901, content="/employees")
+    incoming = message(e, 1901, content="/synths")
     if topic is not None:
         raw = incoming.to_dict()
         raw["message"]["message_thread_id"] = topic
@@ -55,12 +56,12 @@ async def offer(e, *, topic=None):
 async def test_list_replay_sends_one_owner_bound_list_with_open_link(delivery):
     e = delivery
     identity = await offer(e)
-    assert await e.channel.handle_update(message(e, 1901, content="/employees"))
+    assert await e.channel.handle_update(message(e, 1901, content="/synths"))
     e.request.enqueue("sendMessage", result=sent(e, identity=901))
     await drain(e)
     calls = [call for call in e.request.calls if call.endpoint == "sendMessage"]
     assert len(calls) == 1
-    assert calls[0].parameters["text"] == "AI employees you can chat with:\nFixture employee: nothing in progress"
+    assert calls[0].parameters["text"] == "Shared with you:\nFixture employee: nothing in progress"
     assert calls[0].parameters["reply_markup"]["inline_keyboard"][0][0]["url"] == "https://t.me/instance_fixture_bot"
     assert (await e.services.outbox.get(e.link, identity)).parts[0]["state"] == "sent"
 
@@ -113,7 +114,7 @@ async def test_list_uses_current_language_for_text_and_url_labels(delivery):
     e.request.enqueue("sendMessage", result=sent(e, identity=902))
     await drain(e)
     call = next(call for call in e.request.calls if call.endpoint == "sendMessage")
-    assert call.parameters["text"] == "你可以聊天的 AI 员工：\nFixture employee：没有正在处理的事"
+    assert call.parameters["text"] == "共享给你的：\nFixture employee：没有正在处理的事"
     assert call.parameters["reply_markup"]["inline_keyboard"][0][0]["text"] == "打开 Fixture employee"
 
 
@@ -201,7 +202,7 @@ async def test_multipart_list_defers_links_and_preserves_acknowledged_lines(deli
     e.request.enqueue("sendMessage", result=sent(e, identity=902))
     await drain(e)
     calls = [call for call in e.request.calls if call.endpoint == "sendMessage"]
-    assert len(calls[-1].parameters["reply_markup"]["inline_keyboard"]) == 20
+    assert len(calls[-1].parameters["reply_markup"]["inline_keyboard"]) == 21  # Twenty synths and New synth.
     assert calls[-1].parameters["text"] != first.parameters["text"]
     if relocate:
         assert calls[-1].parameters.get("message_thread_id") is None
@@ -211,26 +212,39 @@ async def test_empty_list_keeps_owner_authority_without_any_target_rows(delivery
     e = delivery
     async with e.db.sessions.begin() as writer:
         await e.db.hold_every(writer, e.link.owner_user_id, None)
-    assert await e.channel.handle_update(message(e, 1901, content="/employees"))
+    assert await e.channel.handle_update(message(e, 1901, content="/synths"))
     e.request.enqueue("sendMessage", result=sent(e, identity=901))
     await drain(e)
     call = next(call for call in e.request.calls if call.endpoint == "sendMessage")
-    assert call.parameters["text"] == "No AI employees you can chat with yet. Administrators add AI employees."
+    assert call.parameters["text"] == "You have no synth yet, and none is shared with you. Synths are created in HartMesh on the web."
     assert not call.parameters.get("reply_markup", {}).get("inline_keyboard")
 
 
-@pytest.mark.parametrize("empty", [False, True])
-async def test_assistants_dispatch_reads_the_bound_owners_personal_list(delivery, empty):
+@pytest.mark.parametrize("word", ["assistants", "employees"])
+async def test_the_two_earlier_list_commands_are_unknown_commands(delivery, word):
+    e = delivery
+    e.live.config.model_extra["telegram_bots"] = {"enabled": True, "public_base_url": "https://product.example"}
+    assert await e.channel.handle_update(message(e, 1901, content="/" + word))
+    e.request.enqueue("sendMessage", result=sent(e, identity=901))
+    await drain(e)
+    calls = [call for call in e.request.calls if call.endpoint == "sendMessage"]
+    assert [call.parameters["text"] for call in calls] == [render_plain("cmd.unknown", "en", command=word)]
+    assert e.observed == []
+    async with e.db.sessions() as reader:
+        assert not [row for row in await reader.scalars(select(TelegramOutboxRow)) if "agent_list_basis" in row.payload]
 
+
+@pytest.mark.parametrize("empty", [False, True])
+async def test_the_list_reads_what_the_bound_owner_owns(delivery, empty):
     e = delivery
     async with e.db.sessions.begin() as writer:
         await e.db.hold_every(writer, e.link.owner_user_id, None if empty else "owner")
     e.live.config.model_extra["telegram_bots"] = {"enabled": True, "public_base_url": "https://product.example"}
-    assert await e.channel.handle_update(message(e, 1901, content="/assistants"))
+    assert await e.channel.handle_update(message(e, 1901, content="/synths"))
     e.request.enqueue("sendMessage", result=sent(e, identity=901))
     await drain(e)
     text = next(call.parameters["text"] for call in e.request.calls if call.endpoint == "sendMessage")
-    assert ("You have no AI assistants yet." if empty else "Fixture employee") in text
+    assert ("You have no synth yet" if empty else "Your synths:\nFixture employee") in text
     assert e.observed and all(entry[2] == e.link.owner_user_id for entry in e.observed)
 
 
@@ -241,5 +255,5 @@ async def test_work_commands_only_point_to_the_other_chats(delivery, word):
     e.request.enqueue("sendMessage", result=sent(e, identity=901))
     await drain(e)
     text = next(call.parameters["text"] for call in e.request.calls if call.endpoint == "sendMessage")
-    assert text == "This is the ordinary chat. /assistants and /employees open the chats of AI assistants and AI employees. Start and manage assignments on the web."
+    assert text == "This is the ordinary chat. /synths opens the chats of synths. Start and manage assignments on the web."
     assert e.observed == []

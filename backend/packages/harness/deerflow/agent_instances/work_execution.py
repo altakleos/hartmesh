@@ -144,7 +144,7 @@ class WorkExecution:
         return policy
 
     async def reserve(self, *, execution, work_id, request: ActivateWork, before_admit: Callable[[str], None] | None = None, on_rollback: Callable[[], None] | None = None, admission=None):
-        request = ActivateWork.model_validate(request.model_dump())
+        request = ActivateWork.model_validate(request.model_dump(exclude_unset=True))
         if request.thread_id not in {None, execution.thread_id} or not execution.execution_allowed:
             raise AgentDenied("Activation requires the admitted conversation", reason="conversation-mismatch")
         await execution.authority.validate(execution)
@@ -154,7 +154,7 @@ class WorkExecution:
                 parent, row = await self._locked(session, execution, work_id)
                 attempt = await session.scalar(select(AgentWorkAttemptRow).where(AgentWorkAttemptRow.work_id == row.id, AgentWorkAttemptRow.activation_id == request.operation_id))
                 if attempt is not None:
-                    if attempt.requester_id != execution.requester.subject_id or attempt.request != request.model_dump(mode="json"):
+                    if attempt.requester_id != execution.requester.subject_id or attempt.request != request.model_dump(mode="json", exclude_unset=True):
                         raise AgentConflict("Activation identity belongs to another request", reason="operation-mismatch")
                     if admission is not None and attempt.run_id is None and attempt.status in UNRESOLVED:
                         # A saved launch promise can still create a run. Its
@@ -186,7 +186,7 @@ class WorkExecution:
                     status="starting",
                     thread_id=execution.thread_id,
                     incarnation=execution.thread_incarnation,
-                    request=request.model_dump(mode="json"),
+                    request=request.model_dump(mode="json", exclude_unset=True),
                 )
                 session.add(attempt)
                 self._advance(row)
@@ -233,14 +233,14 @@ class WorkExecution:
         its original starting attempt may still need the host launch recovery.
         Current access and the original actor/body remain mandatory.
         """
-        request = ActivateWork.model_validate(request.model_dump())
+        request = ActivateWork.model_validate(request.model_dump(exclude_unset=True))
         async with self._sf() as session:
             parent, _ = await self.work._parent(session, actor, instance_id)
             receipt = await self.work._receipt(session, actor, parent, request, work_id)
             if receipt is None:
                 return None
             attempt = await session.scalar(select(AgentWorkAttemptRow).where(AgentWorkAttemptRow.work_id == work_id, AgentWorkAttemptRow.activation_id == request.operation_id))
-            if attempt is None or attempt.requester_id != actor.subject_id or attempt.request != request.model_dump(mode="json"):
+            if attempt is None or attempt.requester_id != actor.subject_id or attempt.request != request.model_dump(mode="json", exclude_unset=True):
                 raise AgentConflict("Activation receipt binding changed", reason="operation-mismatch")
             if attempt.run_id is None and attempt.status in UNRESOLVED:
                 return None

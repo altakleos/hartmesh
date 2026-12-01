@@ -246,42 +246,6 @@ async def test_queued_conflict_yields_to_fresh_preview_before_sdk(work_delivery,
 
 
 @pytest.mark.asyncio
-async def test_canonical_receipt_wins_after_presentation_transfer(work_delivery, monkeypatch):
-    from test_telegram_work_callback_recovery import test_actual_general_routing_refreshes_a_withdrawn_recipient
-    from test_telegram_work_interaction_delivery import guard_for
-
-    from app.telegram_bots.work_actions import request_for
-    from app.telegram_bots.work_outcome_recovery import WorkOutcomeRecovery
-    from deerflow.agent_instances.contract import PrincipalRef
-    from deerflow.agent_instances.human_input import HumanInput
-    from deerflow.persistence.telegram_bots.model import TelegramActRow
-
-    e = work_delivery
-    await test_actual_general_routing_refreshes_a_withdrawn_recipient(e, monkeypatch, True, False)
-    plans = e.channel._services.work_callbacks.outcomes
-    async with e.db.sessions.begin() as writer:
-        await e.db.hold(writer, e.instance.id, e.recipient_id, "shared")
-        saved = await writer.scalar(select(TelegramActRow))
-        identity, body, request_id = saved.id, saved.body, saved.request_id
-        assert saved.state == "refused"
-    # Actual canonical success becomes visible independently of the old journal.
-    await HumanInput(plans.acts.work).command(actor=PrincipalRef("human", e.link.owner_user_id), request_id=request_id, request=request_for("route", body, identity=identity))
-
-    async def forbidden(*args, **kwargs):
-        pytest.fail("Receipt observation must not execute a command")
-
-    monkeypatch.setattr(HumanInput, "command", forbidden)
-    observer = WorkOutcomeRecovery(plans)
-    try:
-        await observer.tick(e.link, guard=await guard_for(e))
-    finally:
-        await observer.stop()
-    async with e.db.sessions() as reader:
-        current = await reader.get(TelegramActRow, identity)
-        assert current.state == "done" and current.body == body
-
-
-@pytest.mark.asyncio
 async def test_refresh_waits_for_actual_sdk_ack_before_transferring_outcome(work_delivery):
     import asyncio
 

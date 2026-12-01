@@ -76,7 +76,7 @@ async def test_default_and_durable_policy_counts_use_grants_and_connected_links(
         username=None,
         code=code_of(await api.db.links.mint_code(link)),
         start_identity={"update_id": 201, "message_id": 101, "chat_id": 7_000_000_001},
-        hello_parts=[{"source_ref": {"key": "hello.employee", "values": {"agent": "Fixture employee", "email": "fixture@example.test"}}}, {"source_ref": {"key": "hello.privacy", "values": {}}}],
+        hello_parts=[{"source_ref": {"key": "hello.synth", "values": {"name": "Fixture employee", "email": "fixture@example.test"}}}, {"source_ref": {"key": "hello.privacy", "values": {}}}],
     )
     response = await api.client.put(api.path, json={"policy": "protected"})
     assert response.status_code == 200 and response.json() == {"policy": "protected", "people": 2, "connected": 1}

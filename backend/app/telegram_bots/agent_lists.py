@@ -102,9 +102,8 @@ def present_list(snapshot: AgentList, *, link, bots, details: dict[str, AgentLis
     if snapshot.more:
         display.append({"key": "agents.more", "values": {"product": product}})
     address = page_address("web.addSynth", link)
-    if address is None:
-        raise ChannelExecutionProtocolError()
-    keyboard.append([{"label": "label.add_synth", "url": address}])
+    if address is not None:
+        keyboard.append([{"label": "label.add_synth", "url": address}])
     return AgentListPresentation(render_lines(display, locale), canonical_keyboard(keyboard), tuple(display))
 
 

@@ -3,7 +3,7 @@
 import pytest
 import pytest_asyncio
 from _telegram_repository_test_support import db as db
-from sqlalchemy import update
+from sqlalchemy import delete, update
 from test_telegram_instance import instance_environment
 from test_telegram_threads import close
 
@@ -70,19 +70,61 @@ async def test_role_requires_access_valid_definition_suffix_and_current_catalog(
         assert "Private" not in str(result)
 
 
-@pytest.mark.parametrize("sharing,words", [("private", "personal"), ("shared", "company")])
-async def test_a_telegram_chat_has_no_other_reader_whoever_the_synth_is_shared_with(presentation, sharing, words):
+MEMORY = "remembers what it learns in every conversation and assignment, and may use it with anyone it is shared with, now or later."
+
+
+async def shown(e, key):
+    """What the person reads in Telegram now, from a source saved earlier."""
+    from app.telegram_bots.presentation import instance_values
+
+    values = {**await instance_values(e.live.authority, e.link, product="HartMesh"), "email": "reader@example.test"}
+    return await e.channel._render_source(e.link, {"key": key, "values": values})
+
+
+@pytest.mark.parametrize("key", ["hello.synth", "privacy.full"])
+async def test_who_reads_is_the_same_before_during_and_after_sharing_and_whatever_the_brief(presentation, key):
     e = presentation
     await definition(e, "custom")
     async with e.db.sessions.begin() as writer:
-        (await writer.get(AgentInstanceRow, e.link.agent_ref)).sharing = sharing
+        await e.db.hold_every(writer, e.link.owner_user_id, "owner")
+    before = await shown(e, key)
+    assert MEMORY in before and "You can see and change what it remembers." in before
+    assert "Only you and Fixture employee can read this conversation" in before
+    async with e.db.sessions.begin() as writer:
         writer.add(AgentInstanceGrantRow(instance_id=e.link.agent_ref, user_id="another-reader"))
+    assert await shown(e, key) == before
+    async with e.db.sessions.begin() as writer:
+        await writer.execute(delete(AgentInstanceGrantRow))
+    assert await shown(e, key) == before
+    await definition(e, "another-brief")
+    assert await shown(e, key) == before
+
+
+@pytest.mark.parametrize("key", ["hello.synth", "privacy.full"])
+async def test_a_private_synth_says_only_that_nobody_but_its_owner_can_use_it(presentation, key):
+    e = presentation
+    await definition(e, "custom")
+    async with e.db.sessions.begin() as writer:
+        await e.db.hold_every(writer, e.link.owner_user_id, "owner")
+        await writer.execute(update(AgentInstanceRow).values(sharing="private"))
+    text = await shown(e, key)
+    assert "Only you can use Fixture employee. It can never be shared." in text
+    assert "remembers" not in text and "can read this conversation" not in text
+
+
+async def test_a_message_queued_before_the_synth_lost_its_owner_is_sent_in_the_current_form(presentation):
     from app.telegram_bots.presentation import instance_values
 
-    values = await instance_values(e.live.authority, e.link, product="HartMesh")
-    assert values["custody"] == words and values["read_by_others"] is False
-    assert values["role"] is None and values["role_description"] is None
-    assert values["name"] == "Fixture employee"
+    e = presentation
+    await definition(e, "custom")
+    async with e.db.sessions.begin() as writer:
+        await e.db.hold_every(writer, e.link.owner_user_id, "owner")
+    saved = {"key": "privacy.full", "values": await instance_values(e.live.authority, e.link, product="HartMesh")}
+    async with e.db.sessions.begin() as writer:
+        await e.db.hold_every(writer, e.link.owner_user_id, "shared")
+    text = await e.channel._render_source(e.link, saved)
+    assert "Its next owner will be able to see what it remembers." in text
+    assert "You can see and change" not in text
 
 
 async def test_help_privacy_and_pages_use_current_instance_grants(presentation):
@@ -93,16 +135,23 @@ async def test_help_privacy_and_pages_use_current_instance_grants(presentation):
     e.live.config.model_extra["telegram_bots"] = {"enabled": True, "public_base_url": "https://app.example"}
     commands = CallbackCommands(e.services)
     help_ = await commands._presentation("help", e.link)
-    assert help_["key"] == "help.agent" and help_["values"]["custody"] == "company"
+    assert help_["key"] == "help.agent" and help_["values"]["sharing"] == "shared"
     privacy = await commands._presentation("privacy", e.link)
-    assert privacy["values"]["read_by_others"] is False
-    pages = await commands._web_keyboard(e.link)
-    assert any("tab=files" in button["url"] for row in pages for button in row)
+    assert privacy["key"] == "privacy.full" and privacy["values"]["sharing"] == "shared"
+
+    async def urls():
+        return [button["url"] for row in await commands._web_keyboard(e.link) for button in row]
+
     async with e.db.sessions.begin() as writer:
         await e.db.hold(writer, e.link.agent_ref, e.link.owner_user_id, "shared")
-    pages = await commands._web_keyboard(e.link)
-    assert any("tab=files" in button["url"] for row in pages for button in row)
-    assert not any("tab=memory" in button["url"] or "tab=access" in button["url"] for row in pages for button in row)
+    pages = await urls()
+    assert any("tab=files" in url for url in pages) and any("tab=settings" in url for url in pages)
+    assert not any("memory" in url or "tab=access" in url for url in pages)
+    async with e.db.sessions.begin() as writer:
+        await e.db.hold(writer, e.link.agent_ref, e.link.owner_user_id, "owner")
+    pages = await urls()
+    assert any("tab=settings&section=memory" in url for url in pages)
+    assert not any("tab=access" in url for url in pages)
 
 
 @pytest.mark.parametrize(("locale", "terms"), [("en-US", ("memory", "files", "assignments")), ("zh-CN", ("记忆", "文件", "任务"))])
@@ -125,9 +174,9 @@ async def test_new_conversation_explains_retained_agent_data(presentation, monke
     complete.assert_awaited_once_with(e.link, origin="original command")
 
 
-@pytest.mark.parametrize("custody", ["personal", "company"])
+@pytest.mark.parametrize("sharing", ["private", "shared"])
 @pytest.mark.parametrize("locale", ["en-US", "zh-CN"])
-async def test_instance_profile_names_kind_and_registers_current_menu(presentation, custody, locale):
+async def test_synth_profile_names_it_and_registers_current_menu(presentation, sharing, locale):
     from test_telegram_profile import script, sent
 
     from app.telegram_bots.profile import ProfileSync
@@ -136,7 +185,7 @@ async def test_instance_profile_names_kind_and_registers_current_menu(presentati
     await e.db.settings.update(e.link.owner_user_id, locale=locale)
     await definition(e, "custom")
     async with e.db.sessions.begin() as writer:
-        await writer.execute(update(AgentInstanceRow).where(AgentInstanceRow.id == e.link.agent_ref).values(sharing="private" if custody == "personal" else "shared"))
+        await writer.execute(update(AgentInstanceRow).where(AgentInstanceRow.id == e.link.agent_ref).values(sharing=sharing))
     # The actual SDK request recorder belongs to the channel created by the fixture.
     e.request = e.channel.bot.request
     script(e)
@@ -147,14 +196,15 @@ async def test_instance_profile_names_kind_and_registers_current_menu(presentati
     assert menu[1]["description"] == ("Hand over a piece of work" if locale == "en-US" else "交付一项工作")
     assert menu[3]["description"] == ("Stop what is in progress" if locale == "en-US" else "停止正在进行的工作")
     assert "status" not in {item["command"] for item in menu}
-    kind = ("AI assistant" if custody == "personal" else "AI employee") if locale == "en-US" else ("AI 助理" if custody == "personal" else "AI 员工")
-    assert kind in sent(e, "setMyShortDescription")["short_description"]
-    assert kind in sent(e, "setMyDescription")["description"]
+    assert "Synth" in sent(e, "setMyShortDescription")["short_description"]
+    description = sent(e, "setMyDescription")["description"]
+    assert "Fixture employee" in description and "synth" in description.lower()
     assert "Private definition" not in str(e.request.calls)
 
 
 @pytest.mark.parametrize("locale", ["en-US", "zh-CN"])
-async def test_existing_profile_three_gets_work_menu_once_on_startup(presentation, locale):
+@pytest.mark.parametrize("version", [3, 4])
+async def test_an_earlier_profile_gets_the_current_menu_once_on_startup(presentation, locale, version):
     from test_telegram_profile import count, script, sent
 
     from app.telegram_bots.profile import ProfileSync
@@ -165,20 +215,20 @@ async def test_existing_profile_three_gets_work_menu_once_on_startup(presentatio
     await e.db.settings.update(e.link.owner_user_id, locale=locale)
     async with e.db.sessions.begin() as writer:
         row = await writer.get(TelegramBotLinkRow, e.link.id)
-        row.profile_version, row.profile_pending = 3, False
+        row.profile_version, row.profile_pending = version, False
     e.request = e.channel.bot.request
     script(e)
     sync = ProfileSync(e.services)
     await sync.push_owed()
     assert [item["command"] for item in sent(e, "setMyCommands")["commands"]] == ["work", "assign", "new", "stop", "settings", "help"]
-    assert (await e.db.links.get(e.link.id)).profile_version == 4
+    assert (await e.db.links.get(e.link.id)).profile_version == 5
     assert count(e, "setMyCommands") == 1
     await sync.push_owed()
     assert count(e, "setMyCommands") == 1
 
 
-@pytest.mark.parametrize("custody", ["personal", "company"])
-async def test_connect_records_instance_hello_and_silent_privacy(presentation, custody):
+@pytest.mark.parametrize("sharing", ["private", "shared"])
+async def test_connect_records_instance_hello_and_silent_privacy(presentation, sharing):
     from _telegram_repository_test_support import code_of, rows
     from test_telegram_bot_handlers import message
 
@@ -188,7 +238,7 @@ async def test_connect_records_instance_hello_and_silent_privacy(presentation, c
     e = presentation
     await definition(e, "custom")
     async with e.db.sessions.begin() as writer:
-        await writer.execute(update(AgentInstanceRow).where(AgentInstanceRow.id == e.link.agent_ref).values(sharing="private" if custody == "personal" else "shared"))
+        await writer.execute(update(AgentInstanceRow).where(AgentInstanceRow.id == e.link.agent_ref).values(sharing=sharing))
     e.services.strangers = StrangerLedger()
     e.link = await e.db.links.unbind(e.link, actor_id=e.link.owner_user_id)
     e.channel.link = e.link
@@ -197,8 +247,7 @@ async def test_connect_records_instance_hello_and_silent_privacy(presentation, c
     planned = [row for row in await rows(e.db, TelegramOutboxRow) if row.binding_generation == e.channel.link.binding_generation and row.state != "skipped"]
     assert len(planned) == 1
     first, privacy = planned[0].parts
-    assert first["source_ref"]["key"] == ("hello.assistant" if custody == "personal" else "hello.employee")
-    assert first["source_ref"]["values"]["read_by_others"] is False
+    assert first["source_ref"]["key"] == "hello.synth" and first["source_ref"]["values"]["sharing"] == sharing
     assert privacy["source_ref"]["key"] == "hello.privacy" and privacy["silent"] is True
 
 
@@ -278,7 +327,7 @@ async def test_saved_role_presentation_requires_inspect_at_delivery(presentation
     assert (await e.live.authority.delivery(e.link, item, item.parts[0])).decision != "allow"
 
 
-async def test_a_colleagues_synth_has_the_shared_hello_without_naming_readers(presentation):
+async def test_a_colleagues_synth_says_who_can_see_what_it_remembers(presentation):
     from uuid import uuid4
 
     from app.telegram_bots.presentation import instance_values
@@ -293,9 +342,9 @@ async def test_a_colleagues_synth_has_the_shared_hello_without_naming_readers(pr
         await e.db.hold(writer, e.link.agent_ref, e.link.owner_user_id, "shared")
         await writer.execute(update(AgentInstanceRow).where(AgentInstanceRow.id == e.link.agent_ref).values(owner_id=owner, previous_owner_id=None, ownerless_since=None, ownerless_reason=None))
     values = await instance_values(e.live.authority, e.link, product="HartMesh")
-    assert values["custody"] == "company" and values["owner"] is None and values["read_by_others"] is False
-    text = render_plain("hello.employee", "en", email="reader@example.test", **values)
-    assert "People who can see all" not in text
+    assert values["sharing"] == "shared" and values["owner"] == "colleague@example.com" and values["reader_is_manager"] is False
+    text = render_plain("hello.synth", "en", email="reader@example.test", **values)
+    assert "colleague@example.com can see and change what it remembers." in text
 
 
 async def test_invalid_adopted_definition_omits_role_without_blocking_fixed_commands(presentation):
@@ -336,14 +385,14 @@ async def test_rename_pushes_name_and_picture_to_every_bot_and_records_full_targ
             await writer.execute(update(AgentInstanceRow).where(AgentInstanceRow.id == e.link.agent_ref).values(name=renamed))
         identity = await e.live.authority.instance_identity(e.link)
         for transport in (e, second):
-            assert await e.db.links.owe_instance_profile(await e.db.links.get(transport.link.id), name=identity.name, custody="company")
+            assert await e.db.links.owe_instance_profile(await e.db.links.get(transport.link.id), name=identity.name)
             script(transport)
         await sync.push_owed()
         for transport in (e, second):
             assert count(transport, "setMyName") == count(transport, "setMyProfilePhoto") == 2
             row = await e.db.links.get(transport.link.id)
-            assert row.notices["profile_target"] == {"name": renamed, "custody": "company"}
-            assert not await e.db.links.owe_instance_profile(row, name=renamed, custody="company")
+            assert row.notices["profile_target"] == {"name": renamed}
+            assert not await e.db.links.owe_instance_profile(row, name=renamed)
             assert row.profile_pending is False
     finally:
         await second.channel.stop()

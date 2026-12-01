@@ -506,11 +506,9 @@ async def test_staged_review_reply_is_materialized_by_a_reopened_runtime(work_de
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("change", ["inspect", "manager", "recipient", "cleanup", "operation", "witness_message", "witness_expiry"])
+@pytest.mark.parametrize("change", ["inspect", "manager", "handover", "cleanup", "operation", "witness_message", "witness_expiry"])
 async def test_last_review_reply_fence_rechecks_actual_owners(work_delivery, monkeypatch, change, *, journal=False, composite=False):
     from app.gateway.auth.models import User
-    from deerflow.agent_instances.human_input_contract import RequestCommand
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 
     e = work_delivery
     if journal:
@@ -552,22 +550,10 @@ async def test_last_review_reply_fence_rechecks_actual_owners(work_delivery, mon
             settings = await original(*args, **kwargs)
             if not changed:
                 changed.append(True)
-                if change == "recipient":
+                if change == "handover":
                     colleague = await e.live.users.create_user(User(email="current-reviewer@example.test"))
                     async with e.db.sessions.begin() as writer:
-                        writer.add(AgentInstanceGrantRow(instance_id=e.instance.id, user_id=str(colleague.id)))
-                    source = await owner.requests.reader.read_request(e.link, result["human_input_request_id"])
-                    await e.human.command(
-                        actor=e.actor,
-                        request_id=source.request["id"],
-                        request=RequestCommand(
-                            operation_id=uuid4().hex,
-                            action="route",
-                            expected_revision=source.seen["revision"],
-                            expected_request_revision=source.seen["request_revision"],
-                            recipient_id=str(colleague.id),
-                        ),
-                    )
+                        await e.db.hold(writer, e.instance.id, e.link.owner_user_id, "shared", next_owner=str(colleague.id))
                 elif change == "operation":
                     await foreign_promise(e, operation_id)
                 else:
@@ -611,7 +597,7 @@ async def test_last_review_reply_fence_rechecks_actual_owners(work_delivery, mon
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("composite,change", [(False, "inspect"), (False, "operation"), (False, "journal"), (True, "manager"), (True, "recipient"), (True, "origin"), (True, "witness_expiry")])
+@pytest.mark.parametrize("composite,change", [(False, "inspect"), (False, "operation"), (False, "journal"), (True, "manager"), (True, "handover"), (True, "origin"), (True, "witness_expiry")])
 async def test_saved_refusal_review_rechecks_source_and_native_absence(work_delivery, monkeypatch, composite, change):
     await test_last_review_reply_fence_rechecks_actual_owners(work_delivery, monkeypatch, change, journal=True, composite=composite)
 
@@ -778,127 +764,6 @@ async def test_saved_review_retention_rejects_another_actual_work_ack(work_deliv
         assert not e.launches
     finally:
         await owner.stop()
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("composite", [False, True])
-@pytest.mark.parametrize("later_replay", [None, "before", "after"])
-async def test_context_recovered_start_uses_its_actual_refused_child_review(work_delivery, monkeypatch, composite, later_replay, *, damage=None, fallback=False):
-    from test_telegram_start_context_delivery import consent, start
-    from test_telegram_start_context_ownership import arm_conversation_change
-
-    from app.gateway import work_execution
-    from app.telegram_bots.work_start_conversations import context_plan
-
-    e = work_delivery
-    parent, button = await consent(e, monkeypatch, "composite" if composite else "news")
-    if composite:
-        actual = await e.acts._work_record(parent.id)
-        e.work = dict(actual.result)
-    calls = arm_conversation_change(e, monkeypatch)
-    native, results = work_execution.activate_work, []
-
-    async def submit_before_effective_call(*args, **kwargs):
-        if len(calls) == 1:
-            results.append(await submit_current_work(e))
-        return await native(*args, **kwargs)
-
-    monkeypatch.setattr(work_execution, "activate_work", submit_before_effective_call)
-    root = await start(e, parent, "composite" if composite else "news")
-    assert len(calls) == 2 and len(results) == 1
-    effective = await e.acts._work_record(context_plan(root)["child_id"])
-    assert effective.kind == "activate_context" and effective.reason == "awaiting-review" and effective.state in {"refused", "conflict"}
-    if later_replay == "before":
-        e.clock.advance(7201)
-        root = await e.acts.check(root.id)
-        assert root.state == "uncertain"
-    owner = await runtime(e, preserve=True)
-    if fallback:
-        import app.gateway.authz as authz
-
-        resolve = authz.resolve_route_permissions
-
-        async def read_only(*args, **kwargs):
-            return [permission for permission in await resolve(*args, **kwargs) if permission != "agents:write"]
-
-        monkeypatch.setattr(authz, "resolve_route_permissions", read_only)
-    try:
-        identity = await owner.chat.executions.observe(e.link, root.id, guard=owner.chat.guard(e.channel, e.link))
-        if later_replay == "after":
-            e.clock.advance(7201)
-            root = await e.acts.check(root.id)
-            assert root.state == "uncertain"
-            await owner.stop()
-            owner = await runtime(e, preserve=True)
-            assert await owner.chat.executions.observe(e.link, root.id, guard=owner.chat.guard(e.channel, e.link)) == identity
-        async with e.db.sessions() as reader:
-            row = await reader.get(TelegramOutboxRow, identity)
-            if fallback:
-                assert row.payload["work_execution_intent"]["act_id"] == root.id
-                assert "work_start_refusal_intent" not in row.payload
-                assert row.work_id == root.work_id
-            else:
-                assert row.payload.get("work_start_refusal_intent", {}).get("mode") == "act"
-                assert row.payload["work_start_refusal_intent"]["act_id"] == root.id
-                assert row.request_id == results[0]["human_input_request_id"]
-            assert await reader.get(TelegramCallbackRow, effective.id) is None
-            assert await reader.scalar(select(AgentWorkAttemptRow.id).where(AgentWorkAttemptRow.activation_id.in_([root.id, effective.id]))) is None
-            assert (await reader.get(TelegramCallbackRow, button.id)).payload["work_action_id"] == (parent.id if composite else root.id)
-        e.identity = identity
-        from datetime import timedelta
-
-        # Native activity also queues real status plans. Keep those background
-        # deliveries queued while this SDK probe sends the manual reply.
-        async with e.db.sessions.begin() as writer:
-            for pending in await writer.scalars(select(TelegramOutboxRow).where(TelegramOutboxRow.id != identity, TelegramOutboxRow.state == "pending")):
-                pending.not_before = owner.host.outbox.clock() + timedelta(hours=1)
-        changed = []
-        if damage is not None:
-            sources = e.channel._services.work_execution_sources if fallback else e.channel._services.work_result_sources
-            settings_get = sources.settings.get
-
-            async def retire(*args, **kwargs):
-                settings = await settings_get(*args, **kwargs)
-                if not changed:
-                    changed.append(True)
-                    if damage == "native":
-                        await foreign_promise(e, effective.id)
-                    else:
-                        async with e.db.sessions.begin() as writer:
-                            if damage == "root":
-                                await writer.delete(await writer.get(TelegramActRow, root.id))
-                            elif damage == "origin":
-                                await writer.delete(await writer.get(TelegramCallbackRow, button.id))
-                            else:
-                                (await writer.get(TelegramActRow, effective.id)).attempts += 1
-                return settings
-
-            monkeypatch.setattr(sources.settings, "get", retire)
-        before = len(e.channel.bot.request.calls)
-        await dispatch(e, 6463)
-        if damage is not None:
-            assert changed
-            assert not [call for call in e.channel.bot.request.calls[before:] if call.endpoint in {"sendMessage", "sendDocument", "sendMediaGroup"}]
-        elif e.dispatch_errors:
-            raise e.dispatch_errors[0]
-        elif fallback:
-            sent = [call.parameters["text"] for call in e.channel.bot.request.calls[before:] if call.endpoint == "sendMessage"]
-            assert sent and all("The complete current review result." not in text for text in sent)
-        assert not e.launches
-    finally:
-        await owner.stop()
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("composite,damage", [(False, "child"), (True, "root"), (False, "native")])
-async def test_context_review_last_sdk_fence_requires_both_actual_journals(work_delivery, monkeypatch, composite, damage):
-    await test_context_recovered_start_uses_its_actual_refused_child_review(work_delivery, monkeypatch, composite, None, damage=damage)
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("damage", [None, "origin"])
-async def test_ineligible_context_review_keeps_qualified_execution_notice(work_delivery, monkeypatch, damage):
-    await test_context_recovered_start_uses_its_actual_refused_child_review(work_delivery, monkeypatch, False, None, damage=damage, fallback=True)
 
 
 async def ready_response(e, monkeypatch):

@@ -97,7 +97,7 @@ async def denial_for(e, retry, act_id, query_id):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("kind", ["activate", "stop"])
 @pytest.mark.parametrize("change", ["access", "capability"])
-async def test_current_execution_retry_preserves_actual_native(capture_environment, monkeypatch, tmp_path, kind, change, *, context=False, foreign=False, carrier=False, known_stop=False, contend=False, observer_race=False):
+async def test_current_execution_retry_preserves_actual_native(capture_environment, monkeypatch, tmp_path, kind, change, *, foreign=False, carrier=False, known_stop=False, contend=False, observer_race=False):
     await asyncio.to_thread(render_compose_config, tmp_path, monkeypatch, keys={"OPENAI_API_KEY": "sk-synthetic"})
     async with installed_worker(capture_environment, monkeypatch, tmp_path) as e, AsyncExitStack() as phase:
         monkeypatch.setattr("app.telegram_bots.inbox._now", e.clock.now)
@@ -109,7 +109,7 @@ async def test_current_execution_retry_preserves_actual_native(capture_environme
             try:
                 result = await read_denial(*args, **kwargs)
                 if observer_race and not e.denial_observed:
-                    assert kind == "activate" and change == "capability" and not (context or foreign or carrier)
+                    assert kind == "activate" and change == "capability" and not (foreign or carrier)
                     e.denial_observed = True
                     anchor = args[0].item.payload["work_retry_denial"]["callback"]["payload"]["anchor_outbox_id"]
                     async with e.e.sf() as reader:
@@ -192,25 +192,9 @@ async def test_current_execution_retry_preserves_actual_native(capture_environme
         else:
             actual_command = e.host.acts.work.command
             monkeypatch.setattr(e.host.acts.work, "command", unknown)
-        damaged = []
-        if context:
-            from deerflow.persistence.thread_meta.model import ThreadMetaRow
-
-            locked = WorkExecution._locked
-
-            async def changed(service, session, execution, work_id, **kwargs):
-                if not damaged:
-                    damaged.append(execution.thread_id)
-                    async with e.e.sf.begin() as writer:
-                        actual = await writer.get(ThreadMetaRow, execution.thread_id)
-                        assert actual is not None
-                        await writer.delete(actual)
-                return await locked(service, session, execution, work_id, **kwargs)
-
-            monkeypatch.setattr(WorkExecution, "_locked", changed)
         await tap(e, control, 7112)
         original = await e.host.acts._work_record(control.id)
-        assert original.state in ({"refused"} if context else {"pending", "uncertain"}) and original.attempts == 1 and len(calls) == 1, (original.state, original.reason, original.operation_ids, original.continuation, len(calls), damaged)
+        assert original.state in {"pending", "uncertain"} and original.attempts == 1 and len(calls) == 1, (original.state, original.reason, original.operation_ids, original.continuation, len(calls))
         # Drain automatic action retries and observers before driving expiry.
         # An owner in a receipt read can legitimately make a worker tick skip.
         await e.host.notifications.worker.stop()
@@ -245,19 +229,10 @@ async def test_current_execution_retry_preserves_actual_native(capture_environme
             finally:
                 await worker.stop()
             original = await e.host.acts._work_record(control.id)
-            assert original.state in ({"uncertain", "refused"} if context else {"uncertain"}) and original.attempts == 1
+            assert original.state == "uncertain" and original.attempts == 1
         # Keep the positive denial's genuine acknowledged card stable. The
         # explicit race case below drives the real observer through this lock.
         await phase.enter_async_context(owned_retry_observation(e))
-        if context and original.state == "refused":
-            assert original.reason == "conversation-changed"
-        effective = original
-        if context:
-            from app.telegram_bots.work_start_conversations import context_child_id
-
-            assert len(damaged) == 1
-            effective = await e.host.acts._work_record(context_child_id(original.id))
-            assert effective.kind == "activate_context" and effective.state == "uncertain" and effective.attempts == 1
         guard = e.host.notifications.chat.guard(e.channel, e.link)
 
         async def observe():
@@ -274,7 +249,7 @@ async def test_current_execution_retry_preserves_actual_native(capture_environme
         await asyncio.wait_for(deliver_owned(e, identity), 30)
         retry = await button(e, "act_check", target=original.id)
         async with e.e.sf() as reader:
-            native = await reader.get(AgentWorkAttemptRow, native_scope.attempt_id) if native_scope else await reader.scalar(select(AgentWorkAttemptRow).where(AgentWorkAttemptRow.activation_id == effective.id))
+            native = await reader.get(AgentWorkAttemptRow, native_scope.attempt_id) if native_scope else await reader.scalar(select(AgentWorkAttemptRow).where(AgentWorkAttemptRow.activation_id == original.id))
             assert native is not None and native.run_id is None
             native_id = native.id
         if foreign:
@@ -300,7 +275,7 @@ async def test_current_execution_retry_preserves_actual_native(capture_environme
             async with e.e.sf.begin() as writer:
                 await e.hold(writer, e.instance.id, e.link.owner_user_id, None)
         elif change != "manage":
-            policy = {"routes": {"allow": "*", "deny": ["threads:write" if context else "runs:create" if kind == "activate" else "runs:cancel"]}}
+            policy = {"routes": {"allow": "*", "deny": ["runs:create" if kind == "activate" else "runs:cancel"]}}
             monkeypatch.setattr(
                 peek_loaded_app_config(), "authorization", AuthorizationConfig.model_validate({"enabled": True, "provider": {"use": "deerflow.authz.rbac:RbacAuthorizationProvider", "config": {"roles": {"admin": policy, "user": policy}}}})
             )
@@ -313,8 +288,8 @@ async def test_current_execution_retry_preserves_actual_native(capture_environme
             monkeypatch.setattr(e.host.sender, "tick", paused_tick)
         supervisor = await e.owner_account()
         inline = change in {"paused", "access"}
-        key = "agent.paused" if change == "paused" else "access.agent_off" if change == "access" else "denied.start" if kind == "activate" else "stop.not_yours" if change == "manage" else "denied.other"
-        expected = render(key, "en-US", name=e.instance.name, product=e.host.product_name, supervisor=str(supervisor.email), person="colleague@example.com" if foreign else "")
+        key = "agent.paused" if change == "paused" else "access.agent_off" if change == "access" else "stop.not_yours" if change == "manage" else "denied.other"
+        expected = render(key, "en-US", name=e.instance.name, product=e.host.product_name, owner=str(supervisor.email), person="colleague@example.com" if foreign else "")
         before = len(e.normal.calls)
         await tap(e, retry, 7113)
         if not inline:
@@ -358,16 +333,9 @@ async def test_current_execution_retry_preserves_actual_native(capture_environme
         else:
             assert current == original
         assert len(calls) == 1
-        if context:
-            assert await e.host.acts._work_record(effective.id) == effective
         async with e.e.sf() as reader:
             assert (await reader.get(AgentWorkAttemptRow, native_id)).run_id is None
             assert await reader.get(TelegramActRow, retry.id) is None
-
-
-@pytest.mark.asyncio
-async def test_context_retry_checks_its_actual_threads_capability(capture_environment, monkeypatch, tmp_path):
-    await test_current_execution_retry_preserves_actual_native(capture_environment, monkeypatch, tmp_path, "activate", "capability", context=True)
 
 
 @pytest.mark.asyncio

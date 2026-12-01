@@ -140,16 +140,16 @@ async def test_sdk_final_snapshot_requires_original_event_after_preparation(work
 
 
 @pytest.mark.asyncio
-async def test_routed_question_intent_cannot_refresh_into_a_new_notification(work_delivery):
-    from uuid import uuid4
-
+async def test_revised_question_intent_cannot_refresh_into_a_new_notification(work_delivery):
     from app.telegram_bots.producer import ProductSourceRetired
     from app.telegram_bots.work_event_delivery import WorkEventDelivery
-    from deerflow.agent_instances.human_input_contract import RequestCommand
+    from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow
 
     e = work_delivery
     identity, req = await queued(e)
-    await e.human.command(actor=e.actor, request_id=req["id"], request=RequestCommand(operation_id=uuid4().hex, action="route", expected_revision=1, expected_request_revision=1, recipient_id=e.actor.subject_id))
+    async with e.db.sessions.begin() as writer:
+        row = await writer.get(HumanInputRequestRow, req["id"])
+        row.revision = row.request_revision = 2
     with pytest.raises(ProductSourceRetired):
         await WorkEventDelivery(e.plans).materialize(e.link, identity)
     async with e.db.sessions() as reader:

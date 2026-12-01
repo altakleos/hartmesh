@@ -47,7 +47,8 @@ async def test_cannot_choices_and_prompt_save_nothing_and_keep_original_basis(wo
     e = work_pages
     source = await WorkRequestReader(work=e.human.work, authority=e.live.authority, links=e.db.links).read_request(e.link, e.request["id"])
     menu = present_interaction(source, {"view": "cannot"}, locale="en")
-    assert [[button["kind"] for button in line] for line in menu.keyboard] == [["hi_cannot"], ["hi_wrong"], ["back"]]
+    assert [[button["kind"] for button in line] for line in menu.keyboard] == [["hi_cannot"], ["back"]]
+    assert "label.wrong_recipient" not in str(menu.keyboard)
     prompt = present_interaction(source, {"view": "prompt", "purpose": "cannot"}, locale="en")
     assert not prompt.keyboard
     assert "In a few words, why?" in prompt.parts[-1]["visible_text"]

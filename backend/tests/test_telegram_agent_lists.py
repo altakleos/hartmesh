@@ -10,32 +10,38 @@ def entry(number, *, access="owner", **changes):
     return {"id": str(number), "name": f"Agent {number}", "access": access, "status": "active", **changes}
 
 
-def body(entries, *, per_user=100, mine=0):
-    return {"instances": entries, "ai_assistants": {"per_user": per_user, "mine": mine}}
+def body(entries):
+    return {"instances": entries}
 
 
-def presentation(monkeypatch, payload, *, custody="personal", administrator=False, details=None, bots=()):
+def presentation(monkeypatch, payload, *, details=None, bots=(), web=True):
     from app.telegram_bots import agent_lists
 
-    monkeypatch.setattr(agent_lists, "page_address", lambda key, link, **kw: "https://product.example/" + (kw["target"][1] if "target" in kw else key))
+    monkeypatch.setattr(agent_lists, "page_address", lambda key, link, **kw: "https://product.example/" + (kw["target"][1] if "target" in kw else key) if web else None)
     link = SimpleNamespace(agent_kind="lead_agent", agent_ref="lead_agent", owner_user_id="person")
-    snapshot = agent_lists.select_agents(payload, owner_user_id="person", custody=custody)
-    return agent_lists.present_list(snapshot, link=link, bots=bots, details=details or {}, locale="en", product="Product", administrator=administrator)
+    snapshot = agent_lists.select_agents(payload, owner_user_id="person")
+    return agent_lists.present_list(snapshot, link=link, bots=bots, details=details or {}, locale="en", product="Product")
 
 
-def test_own_list_holds_only_the_persons_usable_synths(monkeypatch):
-    result = presentation(monkeypatch, body([entry("shared", access="shared"), entry("pending", status="provisioning"), entry("deleted", status="deleted"), entry("mine")]))
-    assert result.text == "Your AI assistants:\nAgent mine"
-    assert [row[0]["label_values"] for row in result.keyboard[:-1]] == [{"name": "Agent mine"}]
-    assert result.keyboard[-1][0]["label"] == "label.add_assistant"
+def test_owned_synths_come_before_shared_ones_and_unusable_ones_are_left_out(monkeypatch):
+    result = presentation(monkeypatch, body([entry("shared", access="shared"), entry("pending", status="provisioning"), entry("deleted", status="deleted"), entry("mine"), entry("paused", status="suspended")]))
+    assert result.text == "Your synths:\nAgent mine\nAgent paused\nShared with you:\nAgent shared"
+    assert [row[0]["label_values"] for row in result.keyboard[:-1]] == [{"name": "Agent mine"}, {"name": "Agent paused"}, {"name": "Agent shared"}]
+    assert result.keyboard[-1][0]["label"] == "label.add_synth"
 
 
 @pytest.mark.parametrize("count", [21, 30, 500])
 def test_twenty_lines_and_more_marker_have_only_twenty_agent_buttons(monkeypatch, count):
-    result = presentation(monkeypatch, body([entry(i, access="shared") for i in range(count)]), custody="company")
-    assert len(result.keyboard) == 20
+    result = presentation(monkeypatch, body([entry(i, access="shared") for i in range(count)]))
+    assert len(result.keyboard) == 21  # Twenty synths and New synth.
     assert result.text.count("\nAgent ") == 20
     assert result.text.endswith("More are in Product on the web.")
+
+
+def test_shared_synths_never_push_an_owned_one_out_of_the_twenty(monkeypatch):
+    result = presentation(monkeypatch, body([*(entry(i, access="shared") for i in range(30)), entry("mine")]))
+    assert result.text.startswith("Your synths:\nAgent mine\nShared with you:\nAgent 0\n")
+    assert result.text.count("\nAgent ") == 20
 
 
 def test_full_raw_page_warns_even_when_only_one_entry_qualifies(monkeypatch):
@@ -44,30 +50,17 @@ def test_full_raw_page_warns_even_when_only_one_entry_qualifies(monkeypatch):
     assert len(result.keyboard) == 2
 
 
-@pytest.mark.parametrize("per_user,mine,offered", [(0, 0, False), (1, 1, False), (2, 3, False), (2, 1, True)])
-def test_add_assistant_respects_quota_without_hiding_existing_agents(monkeypatch, per_user, mine, offered):
-    result = presentation(monkeypatch, body([entry(1)], per_user=per_user, mine=mine))
-    assert "Agent 1" in result.text
-    assert (result.keyboard[-1][0]["label"] == "label.add_assistant") is offered
-    empty = presentation(monkeypatch, body([], per_user=per_user, mine=mine))
-    assert empty.text == "You have no AI assistants yet."
-    assert bool(empty.keyboard) is offered
+@pytest.mark.parametrize("web", [False, True])
+def test_the_empty_list_says_where_synths_are_created_and_links_there(monkeypatch, web):
+    result = presentation(monkeypatch, body([]), web=web)
+    assert result.text == "You have no synth yet, and none is shared with you. Synths are created in Product on the web."
+    assert [row[0]["label"] for row in result.keyboard] == (["label.add_synth"] if web else [])
 
 
-@pytest.mark.parametrize("administrator", [False, True])
-def test_the_shared_list_leaves_out_own_synths_and_only_admin_can_add(monkeypatch, administrator):
-    result = presentation(monkeypatch, body([entry("mine")]), custody="company", administrator=administrator)
-    assert result.text == "No AI employees you can chat with yet." + ("" if administrator else " Administrators add AI employees.")
-    assert bool(result.keyboard) is administrator
-    if administrator:
-        assert result.keyboard[-1][0]["label"] == "label.add_employee"
-
-
-def test_each_list_has_only_its_own_group(monkeypatch):
-    own = presentation(monkeypatch, body([entry(1), entry(2, access="shared")]))
-    assert "colleagues" not in own.text and "Agent 2" not in own.text
-    shared = presentation(monkeypatch, body([entry(1), entry(2, access="shared")]), custody="company")
-    assert "Agent 2" in shared.text and "Agent 1" not in shared.text
+@pytest.mark.parametrize("access,heading,other", [("owner", "Your synths:", "Shared with you:"), ("shared", "Shared with you:", "Your synths:")])
+def test_a_group_with_nothing_in_it_has_no_heading(monkeypatch, access, heading, other):
+    result = presentation(monkeypatch, body([entry(1, access=access)]))
+    assert result.text == heading + "\nAgent 1" and other not in result.text
 
 
 def test_each_line_shows_role_and_work_and_only_owners_bot_is_opened(monkeypatch):
@@ -83,18 +76,17 @@ def test_each_line_shows_role_and_work_and_only_owners_bot_is_opened(monkeypatch
     assert result.keyboard[0][0]["label_values"] == {"name": "<Maya>"}
 
 
-@pytest.mark.parametrize("payload", [{}, {"instances": "bad"}, body([entry(1), entry(1)]), body([entry(1, access=None)]), body([entry(1, access=True)]), body([entry(i) for i in range(501)]), body([], mine=-1)])
+@pytest.mark.parametrize("payload", [{}, {"instances": "bad"}, body([entry(1), entry(1)]), body([entry(1, access=None)]), body([entry(1, access=True)]), body([entry(i) for i in range(501)])])
 def test_malformed_gateway_discovery_is_refused(payload):
     from app.channels.execution import ChannelExecutionProtocolError
     from app.telegram_bots.agent_lists import select_agents
 
     with pytest.raises(ChannelExecutionProtocolError):
-        select_agents(payload, owner_user_id="person", custody="personal")
+        select_agents(payload, owner_user_id="person")
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("custody", ["personal", "company"])
-async def test_list_read_uses_gateway_owner_maximum_page_and_retains_response(custody):
+async def test_list_read_uses_gateway_owner_maximum_page_and_retains_response():
     from app.telegram_bots.gateway_client import GatewayClientOwner
 
     calls, checks = [], []
@@ -108,11 +100,11 @@ async def test_list_read_uses_gateway_owner_maximum_page_and_retains_response(cu
 
     client = GatewayClientOwner(gateway_url="https://gateway.example/root", langgraph_url="https://runtime.example/other/api", transport=httpx.MockTransport(respond))
     try:
-        assert await client.get_agent_instances("person", custody=custody, before_dispatch=guard) == body([])
+        assert await client.get_agent_instances("person", before_dispatch=guard) == body([])
         request = calls[0]
         assert request.url.host == "gateway.example"
         assert request.url.path == "/root/api/agent-instances"
-        assert dict(request.url.params) == {"filter": "mine" if custody == "personal" else "shared", "limit": "500"}
+        assert dict(request.url.params) == {"limit": "500"}
         assert request.headers["X-DeerFlow-Owner-User-Id"] == "person"
         assert len(checks) >= 3
         assert not client._responses
@@ -142,7 +134,7 @@ async def test_lost_read_guard_refuses_and_closes_without_retaining_private_resu
     client = GatewayClientOwner(gateway_url="https://gateway.example", langgraph_url="https://runtime.example/api", transport=httpx.MockTransport(respond))
     try:
         with pytest.raises(ChannelExecutionProtocolError):
-            await client.get_agent_instances("person", custody="personal", before_dispatch=guard)
+            await client.get_agent_instances("person", before_dispatch=guard)
         assert len(calls) == (0 if when == "leaf" else 1)
         assert not client._responses
         assert all(response.is_closed for response in responses)
@@ -170,7 +162,7 @@ async def test_cancellation_during_list_decode_drains_before_client_close(monkey
 
     monkeypatch.setattr(gateway_client, "_decode", held_decode)
     client = gateway_client.GatewayClientOwner(gateway_url="https://gateway.example", langgraph_url="https://runtime.example/api", transport=httpx.MockTransport(lambda request: httpx.Response(200, json=body([]))))
-    request = asyncio.create_task(client.get_agent_instances("person", custody="personal", before_dispatch=guard))
+    request = asyncio.create_task(client.get_agent_instances("person", before_dispatch=guard))
     stop = None
     try:
         assert await asyncio.to_thread(entered.wait, 3)
@@ -192,8 +184,8 @@ async def test_cancellation_during_list_decode_drains_before_client_close(monkey
 
 def test_the_own_list_stops_at_twenty_lines(monkeypatch):
     result = presentation(monkeypatch, body([entry(i) for i in range(25)]))
-    assert result.text.startswith("Your AI assistants:\nAgent 0\n")
-    assert len(result.keyboard) == 21  # Twenty agents and Add.
+    assert result.text.startswith("Your synths:\nAgent 0\n")
+    assert len(result.keyboard) == 21  # Twenty synths and New synth.
 
 
 def test_chinese_omits_punctuation_for_unreadable_role():
@@ -227,7 +219,7 @@ async def test_final_cleanup_cannot_return_a_read_after_its_guard_retires(monkey
         await original_close(response)
 
     monkeypatch.setattr(client, "_close_response", held_close)
-    read = client.get_agent_instances("person", custody="personal", before_dispatch=guard) if route == "instances" else client.get_features("person", before_dispatch=guard)
+    read = client.get_agent_instances("person", before_dispatch=guard) if route == "instances" else client.get_features("person", before_dispatch=guard)
     task = asyncio.create_task(read)
     try:
         await asyncio.wait_for(entered.wait(), 3)

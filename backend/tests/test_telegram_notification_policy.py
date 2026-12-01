@@ -561,7 +561,7 @@ async def test_proactive_source_specific_plans_wait_for_their_final_authority_in
         elif unsupported == "work_plan":
             row.payload = {**row.payload, "work_request_basis": {"version": 1}}
         elif unsupported == "role":
-            row.parts = [{**row.parts[0], "source_ref": {"key": "hello.employee", "values": {"role": "private role"}}}]
+            row.parts = [{**row.parts[0], "source_ref": {"key": "hello.synth", "values": {"role": "private role"}}}]
         elif unsupported == "files_link":
             row.parts = [{**row.parts[0], "url_button": {"page": "web.files"}}]
         elif unsupported == "list":

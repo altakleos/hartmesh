@@ -164,19 +164,14 @@ async def test_later_attempt_is_ordered_by_work_revision_even_with_older_wall_cl
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("kind", ["respond", "route"])
-async def test_request_actions_match_both_request_and_work_events(work_delivery, kind):
+async def test_request_actions_match_both_request_and_work_events(work_delivery):
     from uuid import uuid4
 
     from app.telegram_bots.work_outcome_reads import WorkOutcomeReader
 
     e = work_delivery
     actions = admissions(e)
-    options = dict(operation_id=uuid4().hex, request_id=e.request["id"], request_revision=1)
-    if kind == "respond":
-        result = await actions.acts.respond(e.link, **options, assignment_revision=1, text="The complete answer")
-    else:
-        result = await actions.acts.route(e.link, **options, recipient_id=e.link.owner_user_id)
+    result = await actions.acts.respond(e.link, operation_id=uuid4().hex, request_id=e.request["id"], request_revision=1, assignment_revision=1, text="The complete answer")
     assert result.state == "done"
     read = await WorkOutcomeReader(e.reader, actions.acts).read(e.link, result.id)
     assert read.receipt["receipt"]["operation_id"] == result.id and not read.continued
