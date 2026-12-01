@@ -15,12 +15,12 @@ from deerflow.sandbox.path_patterns import PATH_START_BOUNDARY
 
 _NAMES = (("workspace", "workspace_path"), ("uploads", "uploads_path"), ("outputs", "outputs_path"))
 
-# The token the local sandbox translates, for the same reasons: the root must
-# start a path, so an artifact URL is left alone, and the tail ends where a
-# shell word or a ``:``-joined list entry ends. ``translate_path`` then decides
-# by whole segments, so a sibling such as ``outputs-old`` and the read-only
-# ``shared`` mount keep their names.
-_COMMAND_PATH = re.compile(rf"{PATH_START_BOUNDARY}{re.escape(VIRTUAL_PATH_PREFIX)}(?=/|$|[^\w./-])(/[^\s\"';&|<>():,]*)?")
+# Only the name itself is replaced, so whatever follows it (a quoted space, an
+# escape, a glob, a closing quote) stays as the model wrote it. The root must
+# start a path, as in the local sandbox, so an artifact URL is left alone; the
+# name must be a whole segment, so a sibling such as ``outputs-old`` and the
+# read-only ``shared`` mount keep theirs.
+_COMMAND_NAME = re.compile(rf"{PATH_START_BOUNDARY}{re.escape(VIRTUAL_PATH_PREFIX)}/({'|'.join(name for name, _ in _NAMES)})(?![\w.~-])")
 
 
 def run_paths(context: object) -> dict[str, str] | None:
@@ -48,7 +48,9 @@ def translate_path(path: str, paths: Mapping[str, str]) -> str:
 
 
 def translate_command(command: str, paths: Mapping[str, str]) -> str:
-    """*command* with every compatibility name in its text replaced likewise."""
-    if VIRTUAL_PATH_PREFIX not in command:
-        return command
-    return _COMMAND_PATH.sub(lambda match: translate_path(match.group(0), paths), command)
+    """*command* with every compatibility name in its text replaced likewise.
+
+    The text of a command includes what it writes, such as a here-document.
+    """
+    folders = {name: paths[key] for name, key in _NAMES}
+    return _COMMAND_NAME.sub(lambda match: folders[match.group(1)], command)

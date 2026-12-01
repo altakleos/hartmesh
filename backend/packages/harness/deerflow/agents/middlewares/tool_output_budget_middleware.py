@@ -480,9 +480,10 @@ def _build_fallback(
 
 
 def _resolve_outputs_path(request: ToolCallRequest) -> str | None:
-    """Best-effort extraction of the thread outputs path."""
+    """Best-effort extraction of the thread's outputs path on this host."""
     runtime = getattr(request, "runtime", None)
-    if runtime is None:
+    if runtime is None or _resolve_sandbox_outputs_dir(request) is not None:
+        # An agent's outputs folder exists only in its workspace.
         return None
     state = getattr(runtime, "state", None)
     if state is None:

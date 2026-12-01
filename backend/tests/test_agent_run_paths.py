@@ -176,6 +176,11 @@ def test_the_async_tools_take_the_same_path(monkeypatch):
         ("x=/mnt/user-data/outputs/a:/mnt/user-data/uploads/b", f"x={HOME}/outputs/a:{HOME}/uploads/b"),
         ("cat <<'E' > /mnt/user-data/outputs/s.sh\ncp /mnt/user-data/uploads/a .\nE", f"cat <<'E' > {HOME}/outputs/s.sh\ncp {HOME}/uploads/a .\nE"),
         ("(cd /mnt/user-data/workspace)", f"(cd {HOME})"),
+        ("echo `ls /mnt/user-data/outputs` $(ls /mnt/user-data/uploads)", f"echo `ls {HOME}/outputs` $(ls {HOME}/uploads)"),
+        ('python -c "print(\\"/mnt/user-data/outputs\\")"', f'python -c "print(\\"{HOME}/outputs\\")"'),
+        ("cat /mnt/user-data/uploads/a\\ b.csv /mnt/user-data/uploads/*.csv", f"cat {HOME}/uploads/a\\ b.csv {HOME}/uploads/*.csv"),
+        ("sed 's#/mnt/user-data/outputs#x#' a", f"sed 's#{HOME}/outputs#x#' a"),
+        ("cat file:///mnt/user-data/uploads/a", f"cat file://{HOME}/uploads/a"),
         ("tar czf /mnt/user-data/outputs/x.tgz -C /mnt/user-data/workspace .", f"tar czf {HOME}/outputs/x.tgz -C {HOME} ."),
     ],
 )
@@ -345,8 +350,11 @@ def test_an_oversized_result_is_saved_in_the_runs_outputs_under_the_name_the_mod
     real = translate_path(virtual, FOLDERS["two"])
     assert client.files == {real: "text" * 50}
     assert all("/mnt/user-data" not in sent for sent in client.sent) and any(real in sent for sent in client.sent)
-    ordinary = SimpleNamespace(runtime=SimpleNamespace(context={"thread_id": "chat"}))
+    # The folder exists only in the workspace: no call writes it on this host.
+    assert budget._resolve_outputs_path(request) is None
+    ordinary = SimpleNamespace(runtime=SimpleNamespace(context={"thread_id": "chat"}, state={"thread_data": OTHER}))
     assert budget._resolve_sandbox_outputs_dir(ordinary) is None
+    assert budget._resolve_outputs_path(ordinary) == OTHER["outputs_path"]
 
 
 @pytest.mark.parametrize("wrapper", ["sync", "async"])
