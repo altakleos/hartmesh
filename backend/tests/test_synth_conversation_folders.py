@@ -3,7 +3,7 @@
 import pytest
 import pytest_asyncio
 from _storage_spaces_test_support import BOB, operation
-from _synth_files_test_support import make_surface
+from _synth_files_test_support import CAROL, make_surface
 from sqlalchemy import update
 from test_agent_instances import instances as instances
 
@@ -58,6 +58,44 @@ async def test_the_maintenance_pass_removes_only_folders_of_deleted_conversation
     async with surface.sf() as session, session.begin():
         await session.execute(update(RunRow).where(RunRow.thread_id == held).values(status="error"))
     assert await sweep(surface.agents) == 1 and not paths[held].exists()
+
+
+@pytest.mark.asyncio
+async def test_delete_by_the_only_participant_removes_the_folder_also_while_a_workspace_is_open(surface):
+    from test_upgrade_move import open_workspace
+
+    chat = await surface.chat(BOB)
+    path = await folder(surface, chat)
+    await open_workspace(surface)
+    deleted_now = await surface.call(BOB, "DELETE", f"/api/threads/{chat}")
+    assert deleted_now.status_code == 200, deleted_now.text
+    assert not path.exists()
+
+
+@pytest.mark.asyncio
+async def test_the_last_participant_leaving_removes_the_folder_and_an_earlier_one_does_not(surface):
+    chat = await surface.chat(BOB, CAROL)
+    path = await folder(surface, chat)
+    leave = f"/conversations/{chat}/participants/leave"
+    assert (await surface.post(CAROL, leave)).status_code == 204
+    assert path.is_dir()
+    assert (await surface.post(BOB, leave)).status_code == 204
+    assert not path.exists()
+
+
+@pytest.mark.asyncio
+async def test_a_conversation_nobody_remains_in_is_deleted_with_its_folder_by_the_maintenance_pass(surface):
+    from datetime import UTC, datetime
+
+    from app.gateway.conversation_people import delete_abandoned_conversations
+    from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow
+
+    chat = await surface.chat(BOB)
+    path = await folder(surface, chat)
+    async with surface.sf() as session, session.begin():
+        await session.execute(update(AgentConversationParticipantRow).where(AgentConversationParticipantRow.thread_id == chat).values(left_at=datetime.now(UTC)))
+    assert await delete_abandoned_conversations(surface.app) == 1
+    assert not path.exists()
 
 
 @pytest.mark.asyncio

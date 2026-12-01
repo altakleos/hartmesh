@@ -184,6 +184,33 @@ async def test_a_source_that_changes_during_the_copy_answers_500_and_leaves_noth
 
 
 @pytest.mark.asyncio
+async def test_a_branch_whose_history_cannot_be_written_after_the_copy_leaves_no_folder(surface, monkeypatch):
+    from app.gateway.routers import threads as routes
+
+    chat = await conversation_with_files(surface, BOB)
+    before = await bound_threads(surface)
+    folders = set(((await surface.root()) / "conversations").iterdir())
+    real = routes.build_checkpoint_state_mutation_accessor
+
+    def failing(*args, **kwargs):
+        accessor, config = real(*args, **kwargs)
+
+        class Failing:
+            graph = getattr(accessor, "graph", None)
+
+            async def aupdate(self, *args, **kwargs):
+                raise RuntimeError("the checkpoint store is down")
+
+        return Failing(), config
+
+    monkeypatch.setattr(routes, "build_checkpoint_state_mutation_accessor", failing)
+    failed = await branch(surface, BOB, chat)
+    assert failed.status_code == 500
+    assert await bound_threads(surface) == before
+    assert set(((await surface.root()) / "conversations").iterdir()) == folders
+
+
+@pytest.mark.asyncio
 async def test_a_colleague_added_to_the_branch_opens_its_copied_files(surface):
     chat = await conversation_with_files(surface, BOB)
     new = (await branch(surface, BOB, chat)).json()["thread_id"]

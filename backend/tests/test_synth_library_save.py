@@ -118,7 +118,8 @@ async def tool_run(surface, person, thread, *, helper=False):
     execution = await surface.authority.execution(actor=person, thread_id=thread)
     context = {AGENT_EXECUTION_CONTEXT_KEY: execution, "thread_id": thread}
     if helper:
-        context["is_subagent"] = True
+        # What the helper executor puts in a helper's context.
+        context["sandbox_command_scope_id"] = "helper-lease"
     return execution, SimpleNamespace(context=context, tool_call_id="call-" + operation()[:8], state={}), execution_scope, InstanceSandboxProvider
 
 

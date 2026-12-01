@@ -98,10 +98,11 @@ async def test_shared_and_represented_ordinary_files_keep_only_their_immediate_s
         # presentation is a new source with that conversation's audience.
         data = b"Summary prepared by the first agent"
         output = "summary.txt"
-        (origin_root / "outputs").mkdir(exist_ok=True)
-        (origin_root / "outputs" / output).write_bytes(data)
+        # The synth presented it from the conversation's own folder.
+        (origin_root / "conversations" / origin / "outputs").mkdir(parents=True, exist_ok=True)
+        (origin_root / "conversations" / origin / "outputs" / output).write_bytes(data)
+        from_agent = await record_delivery(origin, f"/mnt/spaces/home/conversations/{origin}/outputs/{output}")
         virtual = "/mnt/user-data/outputs/" + output
-        from_agent = await record_delivery(origin, virtual)
         first_copy = await client.post(f"/api/threads/{personal_chat}/uploads/from-conversation", json=from_agent)
         assert first_copy.status_code == 200, first_copy.text
         personal_data = user_root / "conversations" / personal_chat / "user-data"
