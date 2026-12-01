@@ -56,8 +56,8 @@ describe("shared conversation views", () => {
   });
 });
 
-describe("agent snapshots", () => {
-  it("negotiates agent publishing independently from ordinary publishing", () => {
+describe("conversations with a synth", () => {
+  it("are never offered for publishing, whatever the service names", () => {
     expect(
       sharedConversationOperations({
         shared_conversations: {
@@ -65,6 +65,6 @@ describe("agent snapshots", () => {
           operations: ["publish", "agent_publish"],
         },
       }),
-    ).toEqual(["publish", "agent_publish"]);
+    ).toEqual(["publish"]);
   });
 });

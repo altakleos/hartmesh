@@ -20,10 +20,6 @@ class AgentDenied(PermissionError):
         self.reason = reason
 
 
-class CompanyProvisioningDenied(AgentDenied):
-    """A current human lacks host authority to provision company AI employees."""
-
-
 class AgentConflict(RuntimeError):
     """Stale instance generation or reused creation identity with another intent."""
 
@@ -225,3 +221,100 @@ class AgentInstance(InstanceIdentity):
         super().__post_init__()
         if self.access not in {"owner", "shared"}:
             raise ValueError("Invalid access to a synth")
+
+
+class NotOwner(Refusal):
+    """A person with access asked for what only the synth's owner does."""
+
+    reason = "not-owner"
+    status = 403
+
+    sentence = "Only {owner}, who owns {name}, can do this."
+
+    def __init__(self, name: str, owner_id: str, *, owner: str | None = None):
+        super().__init__(self.sentence.format(owner=owner or "the owner", name=name), owner_id=owner_id)
+        self.name = name
+
+    def named(self, owner: str) -> str:
+        """The fallback sentence naming the owner the way the people directory does."""
+        return self.sentence.format(owner=owner, name=self.name)
+
+
+class Ownerless(Refusal):
+    """Nothing about a synth without an owner changes until it has one."""
+
+    reason = "ownerless"
+
+    def __init__(self, name: str):
+        super().__init__(f"{name} has no owner right now, so this cannot be changed. An administrator can assign an owner.")
+
+
+class SynthPrivate(Refusal):
+    """Raised after the owner check, so that only the owner learns a synth is private."""
+
+    reason = "synth-private"
+
+    def __init__(self):
+        super().__init__("A private synth cannot be shared or handed to another person.")
+
+
+class LifecyclePending(Refusal):
+    reason = "lifecycle-pending"
+
+    def __init__(self, name: str, operation_id: str):
+        super().__init__(f"Something else is being done to {name} right now. Try again when it has finished.", operation_id=operation_id)
+
+
+class PersonUnavailable(Refusal):
+    reason = "person-unavailable"
+
+    def __init__(self, person: str, user_id: str):
+        super().__init__(f"{person} cannot be chosen, because their account is turned off or no longer exists.", user_id=user_id)
+
+
+class IsOwner(Refusal):
+    reason = "is-owner"
+
+    def __init__(self, person: str, name: str, user_id: str):
+        super().__init__(f"{person} owns {name}, so this does not apply to them.", user_id=user_id)
+
+
+class SynthOwnerLimit(Refusal):
+    """A person owns as many synths as one person may; ``person`` names them to somebody else."""
+
+    reason = "synth-owner-limit"
+
+    def __init__(self, user_id: str, *, per_user: int, mine: int, person: str | None = None):
+        if person is not None:
+            detail = f"{person} already owns as many synths as one person can own here ({per_user}), so they cannot receive another."
+        else:
+            detail = f"You own {mine} synths, and each person can own at most {per_user}. To create one, first delete synths, or hand over shared ones, until you own fewer than {per_user}."
+        super().__init__(detail, per_user=per_user, mine=mine, user_id=user_id)
+
+
+class SynthLimit(Refusal):
+    """The company has as many synths as it may; ``mine`` and ``administrator`` say what the reader can do about it."""
+
+    reason = "synth-limit"
+
+    def __init__(self, *, allowed: int, in_use: int, mine: int, administrator: bool):
+        super().__init__(
+            f"The company has as many synths as are allowed ({allowed}). One must be deleted by its owner before a new one can be created.",
+            allowed=allowed,
+            in_use=in_use,
+            mine=mine,
+            administrator=administrator,
+        )
+
+
+class SynthNoneFree(Refusal):
+    """The company may have another synth, and no prepared storage is free for it."""
+
+    reason = "synth-none-free"
+
+    def __init__(self, *, allowed: int, in_use: int):
+        super().__init__(
+            "No synth can be created right now: the storage for a new synth is not ready. If a synth was deleted a moment ago, try again in a few minutes. Otherwise ask your provider.",
+            allowed=allowed,
+            in_use=in_use,
+        )

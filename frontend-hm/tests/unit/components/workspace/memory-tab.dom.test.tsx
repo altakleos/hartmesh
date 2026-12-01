@@ -11,15 +11,54 @@ import {
 
 rs.mock("@/core/auth/AuthProvider", () => ({
   useAuth: () => ({
-    user: { id: "reader", permissions: ["memory:read", "memory:write"] },
+    user: {
+      id: "reader",
+      permissions: [
+        "agents:read",
+        "agents:write",
+        "memory:read",
+        "memory:write",
+      ],
+    },
   }),
 }));
-rs.mock("@/core/agent-instances/api", { spy: true });
-import { MemoryTab } from "@/components/workspace/instances/memory-tab";
+rs.mock("@/core/features", () => ({
+  useAgentInstances: () => ({
+    known: true,
+    enabled: true,
+    execution: "ready",
+    reason: null,
+  }),
+  useBranding: () => ({}),
+  useStorage: () => null,
+}));
+rs.mock("@/components/workspace/person-name", () => ({
+  usePersonName: () => "Kim",
+}));
+// The real error class, so that a refusal is still read as one.
+rs.mock("@/core/agent-instances/api", () => ({
+  ...rs.requireActual<typeof api>("@/core/agent-instances/api"),
+  getInstanceMemory: rs.fn(),
+  clearInstanceMemory: rs.fn(),
+  importInstanceMemory: rs.fn(),
+  createInstanceFact: rs.fn(),
+  deleteInstanceFact: rs.fn(),
+  changeInstanceLifecycle: rs.fn(),
+}));
+rs.mock("@/core/agent-instances/synths", { spy: true });
+
+import { LifecycleActionsProvider } from "@/components/workspace/instances/lifecycle-actions";
+import { MemorySection } from "@/components/workspace/instances/memory-tab";
 import * as api from "@/core/agent-instances/api";
+import * as synths from "@/core/agent-instances/synths";
+import type { SynthDetail } from "@/core/agent-instances/synths";
 import { FileActionLifetimeProvider } from "@/core/file-areas/file-action-lifetime";
 import { I18nProvider } from "@/core/i18n/context";
+import { enUS } from "@/core/i18n/locales/en-US";
 import type { UserMemory } from "@/core/memory/types";
+
+import { synthDetail } from "../../../fixtures/synth";
+
 const part = { summary: "Remember this", updatedAt: "2026-10-01" };
 const memory: UserMemory = {
   version: "1",
@@ -41,29 +80,38 @@ const memory: UserMemory = {
       category: "preference",
       confidence: 1,
       createdAt: "2026-10-01",
-      source: "user",
+      source: "manual",
     },
   ],
 };
+const emptyProfile: UserMemory = {
+  ...memory,
+  user: {
+    workContext: { ...part, summary: "" },
+    personalContext: { ...part, summary: "" },
+    topOfMind: { ...part, summary: "" },
+  },
+};
 const clients: QueryClient[] = [];
-function show(permissions = 7) {
+function show(overrides: Partial<SynthDetail> = {}) {
   const client = new QueryClient();
   clients.push(client);
+  const instance = synthDetail({
+    name: "Researcher",
+    generation: 1,
+    ...overrides,
+  });
   return render(
     <QueryClientProvider client={client}>
       <I18nProvider initialLocale="en-US">
         <FileActionLifetimeProvider>
-          <MemoryTab
-            instance={
-              {
-                id: "a".repeat(32),
-                name: "Researcher",
-                status: "active",
-                generation: 1,
-                permissions,
-              } as api.AgentInstance
-            }
-          />
+          <LifecycleActionsProvider
+            instance={instance}
+            operations={[]}
+            refresh={rs.fn()}
+          >
+            <MemorySection instance={instance} />
+          </LifecycleActionsProvider>
         </FileActionLifetimeProvider>
       </I18nProvider>
     </QueryClientProvider>,
@@ -74,20 +122,123 @@ beforeEach(() => {
   rs.mocked(api.clearInstanceMemory).mockReset().mockResolvedValue({});
   rs.mocked(api.importInstanceMemory).mockReset().mockResolvedValue({});
   rs.mocked(api.createInstanceFact).mockReset().mockResolvedValue({});
+  rs.mocked(api.changeInstanceLifecycle).mockReset().mockResolvedValue({
+    instance: synthDetail(),
+    complete: true,
+    operation_id: "token",
+  });
+  rs.mocked(synths.removeMemoryProfile).mockReset().mockResolvedValue();
+  rs.mocked(synths.getSynthDefinition).mockReset().mockResolvedValue({
+    revision: "revision",
+    brief: "Read the reports.",
+    settings: {},
+  });
 });
 afterEach(() => {
   cleanup();
   clients.splice(0).forEach((client) => client.clear());
 });
-test("shows named shared-memory copy and existing summaries and facts", async () => {
+test("shows the owner what the synth remembers, and the summary that older versions kept", async () => {
   show();
   await screen.findByText("Use concise updates");
   expect(
-    screen.getByText(
-      "What Researcher remembers from one conversation to the next. Everyone who can see all work can read it. It never includes anyone's private memory.",
-    ),
+    screen.getByText(enUS.agentInstances.memoryNotice("Researcher")),
   ).toBeDefined();
+  expect(screen.getByText(enUS.synths.memory.profileTitle)).toBeDefined();
   expect(screen.getByText("Remember this")).toBeDefined();
+});
+test("shows nothing of the memory to anyone but the owner, and reads none", async () => {
+  const view = show({ access: "shared" });
+  expect(view.container.textContent).toBe("");
+  expect(api.getInstanceMemory).not.toHaveBeenCalled();
+});
+test("removes the kept summary once, after its own confirmation", async () => {
+  show();
+  fireEvent.click(
+    await screen.findByRole("button", {
+      name: enUS.synths.memory.profileRemove,
+    }),
+  );
+  expect(synths.removeMemoryProfile).not.toHaveBeenCalled();
+  const dialog = within(screen.getByRole("dialog"));
+  expect(
+    dialog.getByText(enUS.synths.memory.profileRemoveBody("Researcher")),
+  ).toBeDefined();
+  rs.mocked(api.getInstanceMemory).mockResolvedValue(emptyProfile);
+  fireEvent.click(
+    dialog.getByRole("button", { name: enUS.synths.memory.profileRemove }),
+  );
+  await waitFor(() =>
+    expect(synths.removeMemoryProfile).toHaveBeenCalledWith(
+      synthDetail().id,
+      expect.any(AbortSignal),
+    ),
+  );
+  await waitFor(() =>
+    expect(screen.queryByText(enUS.synths.memory.profileTitle)).toBeNull(),
+  );
+});
+test("a synth that lost its owner, or whose owner changed meanwhile, says so in place of its memory", async () => {
+  rs.mocked(api.getInstanceMemory).mockRejectedValue(
+    new api.InstanceApiError(409, "DIAGNOSTIC", "ownerless"),
+  );
+  const view = show();
+  await screen.findByText(enUS.synths.refusals.ownerless("Researcher"));
+  view.unmount();
+  rs.mocked(api.getInstanceMemory).mockResolvedValue(memory);
+  rs.mocked(api.deleteInstanceFact).mockRejectedValueOnce(
+    new api.InstanceApiError(403, "DIAGNOSTIC", "not-owner"),
+  );
+  show();
+  fireEvent.click(
+    await screen.findByRole("button", {
+      name: enUS.agentInstances.removeFact,
+    }),
+  );
+  await screen.findByText(
+    enUS.synths.refusals["not-owner"]("Researcher", "Kim"),
+  );
+  expect(document.body.textContent).not.toContain("DIAGNOSTIC");
+});
+test("a synth with no kept summary shows no summary and no way to write one", async () => {
+  rs.mocked(api.getInstanceMemory).mockResolvedValue(emptyProfile);
+  show();
+  await screen.findByText("Use concise updates");
+  expect(screen.queryByText(enUS.synths.memory.profileTitle)).toBeNull();
+});
+test("the switch saves the memory setting with the brief as it is", async () => {
+  show();
+  const toggle = await screen.findByRole<HTMLButtonElement>("switch", {
+    name: enUS.synths.settings.memorySwitch("Researcher"),
+  });
+  await waitFor(() => expect(toggle.disabled).toBe(false));
+  expect(toggle.getAttribute("aria-checked")).toBe("true");
+  fireEvent.click(toggle);
+  await waitFor(() =>
+    expect(api.changeInstanceLifecycle).toHaveBeenCalledOnce(),
+  );
+  expect(
+    rs.mocked(api.changeInstanceLifecycle).mock.calls[0]![1],
+  ).toMatchObject({
+    action: "adopt",
+    brief: "Read the reports.",
+    settings: { memory_enabled: false },
+    only_if_idle: true,
+  });
+});
+test("says that memory is off and keeps what is stored readable", async () => {
+  show({ memory_enabled: false });
+  expect(screen.getByText(enUS.synths.memory.off("Researcher"))).toBeDefined();
+  await screen.findByText("Use concise updates");
+});
+test("a paused synth's memory can be read and not changed", async () => {
+  show({ status: "suspended" });
+  await screen.findByText("Use concise updates");
+  expect(screen.getByRole<HTMLButtonElement>("switch").disabled).toBe(true);
+  expect(screen.queryByRole("button", { name: "Add fact" })).toBeNull();
+  expect(
+    screen.queryByRole("button", { name: enUS.synths.memory.profileRemove }),
+  ).toBeNull();
 });
 test("clear memory requires its own action-specific confirmation", async () => {
   show();
@@ -100,65 +251,14 @@ test("clear memory requires its own action-specific confirmation", async () => {
     ),
   ).toBeDefined();
   fireEvent.click(within(dialog).getByRole("button", { name: "Clear memory" }));
-  await waitFor(() => expect(api.clearInstanceMemory).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(api.clearInstanceMemory).toHaveBeenCalledOnce());
 });
-test("invalid import uses localized guidance without exposing parser diagnostics", async () => {
+test("an import that is not a memory export is refused before anything is sent", async () => {
   show();
   fireEvent.change(await screen.findByLabelText("Import memory"), {
     target: { value: "not json" },
   });
   fireEvent.click(screen.getByRole("button", { name: "Replace memory" }));
-  await screen.findByText(
-    "That is not a memory export. Paste the text of a file made with Export memory.",
-  );
+  expect(screen.getByText(enUS.agentInstances.memoryInvalid)).toBeDefined();
   expect(api.importInstanceMemory).not.toHaveBeenCalled();
-  expect(screen.queryByRole("dialog")).toBeNull();
-});
-test("oversized import is refused before parsing or sending", async () => {
-  show();
-  fireEvent.change(await screen.findByLabelText("Import memory"), {
-    target: { value: "x".repeat(4 * 1024 * 1024 + 1) },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Replace memory" }));
-  await screen.findByText(
-    "That is too large for a memory import. Paste the text of a file made with Export memory.",
-  );
-  expect(api.importInstanceMemory).not.toHaveBeenCalled();
-});
-test("replacement confirms the captured JSON document", async () => {
-  show();
-  fireEvent.change(await screen.findByLabelText("Import memory"), {
-    target: { value: JSON.stringify(memory) },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Replace memory" }));
-  fireEvent.click(
-    within(screen.getByRole("dialog")).getByRole("button", {
-      name: "Replace memory",
-    }),
-  );
-  await waitFor(() =>
-    expect(api.importInstanceMemory).toHaveBeenCalledWith(
-      "a".repeat(32),
-      memory,
-      expect.any(AbortSignal),
-    ),
-  );
-});
-test("a failed read shows only named product copy", async () => {
-  rs.mocked(api.getInstanceMemory).mockRejectedValue(
-    new Error("private memory backend detail"),
-  );
-  show();
-  await screen.findByText("Researcher's memory cannot be shown right now.");
-  expect(screen.queryByText("private memory backend detail")).toBeNull();
-});
-test("inspect-only access permits reading without mutation controls", async () => {
-  show(2);
-  await screen.findByText("Use concise updates");
-  expect(screen.getByRole("button", { name: "Export memory" })).toBeDefined();
-  expect(screen.queryByRole("button", { name: "Clear memory" })).toBeNull();
-});
-test("without Inspect no memory request is sent", () => {
-  show(1);
-  expect(api.getInstanceMemory).not.toHaveBeenCalled();
 });

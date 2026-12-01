@@ -58,7 +58,7 @@ async def test_the_sql_and_the_python_decision_agree_for_every_relation(instance
             assert await agent_access.owner(session, agent.id, "bob", deleted=True, lock=True) is (held == "owner")
             person = agent_access.people()
             assert await session.scalar(select(person.c.access).where(person.c.instance_id == agent.id, person.c.user_id == "bob")) == held
-            assert await session.scalar(select(func.count()).select_from(AgentInstanceRow).where(AgentInstanceRow.id == agent.id, agent_access.has_access("bob"))) == bool(held)
+            assert await session.scalar(select(func.count()).select_from(AgentInstanceRow).where(AgentInstanceRow.id == agent.id, agent_access.has_access("bob"))) == bool(seen)
             assert dict(await agent_access.everyone(session, agent.id)).get("bob") == held
             rights = select(agent_access.file_rights(literal(agent.home_id), literal("bob"), literal(0)))
             assert (await session.scalar(rights) or 0) == RIGHTS[seen]
@@ -232,11 +232,15 @@ async def test_the_host_leaves_no_space_grant_behind(instances):
 WRITERS = {
     "packages/harness/deerflow/agent_instances/agent_access.py",
     "packages/harness/deerflow/agent_instances/service.py",
-    "packages/harness/deerflow/agent_instances/lifecycle.py",
+    "packages/harness/deerflow/agent_instances/ownership.py",
+    "packages/harness/deerflow/agent_instances/sharing.py",
     "packages/harness/deerflow/persistence/agent_instances/model.py",
     "packages/harness/deerflow/persistence/models/__init__.py",
     "app/gateway/agent_operator_services.py",
     "app/gateway/auth/accounts.py",
+    # The changes of owner, and what an administrator counts and a person has not seen.
+    "packages/harness/deerflow/agent_instances/ownership.py",
+    "packages/harness/deerflow/agent_instances/company.py",
 }
 
 
@@ -250,8 +254,8 @@ def _sources():
 
 def test_only_the_functions_and_the_writers_of_the_rows_name_the_table():
     assert {name for name, text in _sources() if "AgentInstanceGrantRow" in text} == WRITERS
-    # None asks whether one person has a row.
-    for name in WRITERS - {"packages/harness/deerflow/agent_instances/agent_access.py"}:
+    # None asks whether one person has a row. A released seat ends every row of its person.
+    for name in WRITERS - {"packages/harness/deerflow/agent_instances/agent_access.py", "packages/harness/deerflow/agent_instances/ownership.py"}:
         text = (BACKEND / name).read_text(encoding="utf-8")
         assert "AgentInstanceGrantRow.user_id ==" not in text, name
 

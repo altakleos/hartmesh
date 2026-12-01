@@ -1,0 +1,150 @@
+import { describe, expect, it } from "@rstest/core";
+
+import {
+  creationRefusal,
+  pausedNotice,
+  synthRefusal,
+} from "@/core/agent-instances/refusals";
+import { enUS, zhCN } from "@/core/i18n/locales";
+
+const owner = { name: "Nova", isOwner: true, owner: "Ana" };
+const colleague = { name: "Nova", isOwner: false, owner: "Ana" };
+const ownerless = { name: "Nova", isOwner: false, owner: null };
+
+describe("refusal sentences name only what their reader can do", () => {
+  it("has three forms for full files", () => {
+    expect(synthRefusal(enUS, "files-full", owner)).toContain(
+      "delete files on Nova's Files tab",
+    );
+    expect(synthRefusal(enUS, "files-full", colleague)).toContain(
+      "ask Ana to remove files from the library",
+    );
+    expect(synthRefusal(enUS, "files-full", ownerless)).not.toMatch(/ask/i);
+  });
+
+  it("tells the owner to resume, others whom to ask, and a synth without an owner that an administrator assigns one", () => {
+    expect(synthRefusal(enUS, "synth-paused", owner)).toBe(
+      "Nova is paused. Resume it on the Settings tab.",
+    );
+    expect(synthRefusal(enUS, "synth-paused", colleague)).toContain(
+      "until Ana resumes it",
+    );
+    expect(synthRefusal(enUS, "synth-paused", ownerless)).toContain(
+      "until an administrator assigns an owner",
+    );
+    expect(pausedNotice(enUS, colleague)).toContain("until Ana resumes it");
+    expect(synthRefusal(enUS, "agent-not-active", ownerless)).toContain(
+      "its assignments cannot start or change",
+    );
+  });
+
+  it("tells the owner to share first and anyone else to ask the owner", () => {
+    const details = { person: "Ben" };
+    expect(synthRefusal(enUS, "no-access", owner, details)).toBe(
+      "Ben cannot be added: Nova is not shared with them. Share Nova with Ben first.",
+    );
+    expect(synthRefusal(enUS, "no-access", colleague, details)).toContain(
+      "Ask Ana to share Nova with Ben first.",
+    );
+    expect(synthRefusal(enUS, "no-access", ownerless, details)).toContain(
+      "nobody can share Nova",
+    );
+  });
+
+  it("never asks an owner who is not there", () => {
+    for (const reason of [
+      "not-owner",
+      "ownerless",
+      "synth-paused",
+      "agent-not-active",
+      "files-full",
+      "no-access",
+    ])
+      for (const t of [enUS, zhCN])
+        expect(synthRefusal(t, reason, ownerless)).not.toMatch(
+          /null|undefined/,
+        );
+  });
+
+  it("leaves unknown codes to the caller", () => {
+    expect(synthRefusal(enUS, "future-code", owner)).toBeNull();
+    expect(synthRefusal(enUS, undefined, owner)).toBeNull();
+  });
+});
+
+describe("why a synth cannot be created", () => {
+  const full = { allowed: 10, in_use: 10, mine: 0, administrator: false };
+
+  it("tells an owner of a synth to delete one, and anyone else that an owner must", () => {
+    expect(
+      creationRefusal(enUS, "synth-limit", { ...full, mine: 1 }, "Acme"),
+    ).toEqual([
+      "The company has as many synths as are allowed (10). Delete one of yours that is no longer needed, or ask the owner of another synth to delete it.",
+    ]);
+    expect(creationRefusal(enUS, "synth-limit", full, "Acme")).toEqual([
+      "The company has as many synths as are allowed (10). One must be deleted by its owner before a new one can be created.",
+    ]);
+  });
+
+  it("adds what an administrator can do", () => {
+    const text = creationRefusal(
+      enUS,
+      "synth-limit",
+      { ...full, administrator: true },
+      "Acme",
+    );
+    expect(text).toHaveLength(2);
+    expect(text![1]).toContain("Synth owners page");
+    expect(text![1]).toContain("ask Acme to allow more");
+  });
+
+  it("says the company is over its number to every reader alike", () => {
+    for (const mine of [0, 1])
+      expect(
+        creationRefusal(
+          enUS,
+          "synth-limit",
+          { allowed: 10, in_use: 12, mine, administrator: true },
+          "Acme",
+        ),
+      ).toEqual([
+        "The company has 12 synths and 10 are allowed. No synth can be created until there are fewer than 10.",
+      ]);
+  });
+
+  it("names the personal limit and the provider where only they can help", () => {
+    expect(
+      creationRefusal(
+        enUS,
+        "synth-owner-limit",
+        { mine: 5, per_user: 5 },
+        "Acme",
+      ),
+    ).toEqual([
+      "You own 5 synths, and each person can own at most 5. To create one, first delete synths, or hand over shared ones, until you own fewer than 5.",
+    ]);
+    expect(creationRefusal(enUS, "synth-none-free", {}, "Acme")![0]).toContain(
+      "ask your provider",
+    );
+  });
+});
+
+describe("counts", () => {
+  it("writes one person, one synth and one file in the singular", () => {
+    expect(enUS.synths.card.sharedWith(1)).toBe("Shared with 1 person");
+    expect(enUS.synths.card.sharedWith(2)).toBe("Shared with 2 people");
+    expect(enUS.synths.share.titleMany(1)).toBe("Share 1 synth");
+    expect(enUS.synths.company.assignTitle(1)).toBe(
+      "Assign an owner to 1 synth",
+    );
+    expect(enUS.synths.company.changeTitle(1)).toBe(
+      "Change the owner of 1 synth",
+    );
+    expect(enUS.synths.conversations.people("Ana", 1)).toBe(
+      "You, Ana and 1 other",
+    );
+    expect(enUS.synths.conversations.people("Ana", 2)).toBe(
+      "You, Ana and 2 others",
+    );
+  });
+});

@@ -10,7 +10,7 @@ from _storage_spaces_test_support import ALICE, BOB, make_storage_fixture, opera
 from sqlalchemy import func, select
 
 from deerflow.agent_instances import agent_access
-from deerflow.agent_instances.contract import AgentConflict, AgentDenied, DefinitionSnapshot
+from deerflow.agent_instances.contract import AgentConflict, AgentDenied, DefinitionSnapshot, NotOwner, Ownerless, Refusal
 from deerflow.agent_instances.directory import InstanceDirectory
 from deerflow.agent_instances.service import AgentInstances
 from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow, AgentConversationRow, AgentDefinitionRevisionRow, AgentInstanceGrantRow, AgentInstanceRow, AgentLifecycleRow, SynthLibraryEntryRow
@@ -26,7 +26,7 @@ async def make_instances(tmp_path, request, monkeypatch):
 
     # Identity/storage tests exercise multiple independent instances. Creation
     # limit cases set their own policy after this shared fixture is established.
-    monkeypatch.setattr(agents_api_config, "_agents_api_config", agents_api_config.get_agents_api_config().model_copy(update={"ai_assistants_per_user": 10}))
+    monkeypatch.setattr(agents_api_config, "_agents_api_config", agents_api_config.get_agents_api_config().model_copy(update={"synths_per_user": 10}))
     async for files, sf, catalog in make_storage_fixture(tmp_path, request):
         async with sf.kw["bind"].begin() as connection:
             models = (AgentDefinitionRevisionRow, AgentInstanceRow, AgentInstanceGrantRow, AgentLifecycleRow, AgentWorkRow, AgentConversationRow, AgentConversationParticipantRow, SynthLibraryEntryRow)
@@ -51,8 +51,28 @@ async def share(service, agent, *people):
             session.add(AgentInstanceGrantRow(instance_id=agent.id, user_id=person.subject_id, shared_by=agent.owner_id))
 
 
-async def create(service, *, actor=ALICE, creation_id=None, name="Analyst", custody="personal", shared_with=None, snapshot=None):
-    agent = await service.create(actor=actor, creation_id=creation_id or operation(), name=name, custody=custody, definition=snapshot or definition(actor.subject_id))
+def as_sent(snapshot):
+    """The brief and the settings a person would send to create a synth like this revision."""
+    from deerflow.agent_instances.brief import SETTINGS
+
+    return {"brief": snapshot.soul, "settings": {name: value for name, value in snapshot.config.items() if name in SETTINGS}}
+
+
+async def create(service, *, actor=ALICE, creation_id=None, name="Analyst", sharing="shared", shared_with=None, snapshot=None, custody=None):
+    """A synth this person creates, shared unless asked otherwise; ``custody`` is an older name that chooses nothing.
+
+    Its revision is then the definition's exact document, as for a synth that came
+    through the upgrade, so that what it remembers is filed under that name.
+    """
+    snapshot = snapshot or definition(actor.subject_id)
+    agent = await service.create(actor=actor, creation_id=creation_id or operation(), name=name, sharing=sharing, **as_sent(snapshot))
+    if agent.definition_revision != snapshot.revision:
+        async with service._sf() as session, session.begin():
+            if await session.get(AgentDefinitionRevisionRow, snapshot.revision) is None:
+                session.add(AgentDefinitionRevisionRow(revision=snapshot.revision, owner_id=snapshot.owner_id, config=snapshot.config, soul=snapshot.soul))
+                await session.flush()
+            (await session.get(AgentInstanceRow, agent.id)).definition_revision = snapshot.revision
+        agent = await service.get(actor=actor, instance_id=agent.id)
     if shared_with is not None:
         await share(service, agent, shared_with)
     return agent
@@ -93,11 +113,14 @@ def host(agent, person=ALICE):
     return agent_access.area(agent, person, admitted=agent_access.home_rights("owner"))
 
 
-async def pending_creation(service, *, with_home=False, actor=ALICE, custody="personal"):
-    snapshot = definition(actor.subject_id)
-    request = {"name": "Unfinished", "custody": custody, "definition_name": snapshot.config["name"]}
-    pending = await service._enroll(actor, request, snapshot, operation())
-    return await service._bind_home(actor, pending, custody) if with_home else pending
+async def pending_creation(service, *, with_home=False, actor=ALICE, sharing="shared", custody=None):
+    """A creation that stopped after its first transaction, or after its Home was bound."""
+    from deerflow.agent_instances.brief import first_revision
+
+    creation_id = operation()
+    snapshot = first_revision(author=actor, creation_id=creation_id, brief="Help.", settings={})
+    pending = await service._enroll(actor, {"name": "Unfinished", "sharing": sharing, "brief": "Help."}, snapshot, creation_id)
+    return await service._bind_home(actor, pending) if with_home else pending
 
 
 @pytest.mark.asyncio
@@ -146,6 +169,7 @@ async def test_a_synth_is_returned_with_its_sharing_the_callers_access_and_how_i
     service, _files, sf, _catalog = instances
     agent = await create(service, shared_with=BOB)
     fields = {"id", "principal", "name", "owner_id", "creator_id", "definition_revision", "home_id", "status", "generation", "sharing", "ownerless_since", "owner_since", "owner_set_by", "owner_set_how", "access", "before_upgrade"}
+    fields |= {"shared_count", "shared_by", "shared_at", "is_new"}
     for person, access in ((ALICE, "owner"), (BOB, "shared")):
         app = app_for(service, None, None, monkeypatch, actor=person)
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test", cookies={"access_token": "fixture"}) as client:
@@ -171,8 +195,8 @@ async def test_an_ownerless_synth_keeps_working_for_the_people_it_is_shared_with
         row.owner_id, row.previous_owner_id, row.ownerless_reason, row.ownerless_since = None, "alice", "account-off", datetime.now(UTC)
     assert (await service.get(actor=BOB, instance_id=agent.id)).access == "shared"
     assert (await service.directory.lookup(agent.principal)).reference == agent.principal
-    for person in (ALICE, BOB):
-        with pytest.raises(AgentDenied):
+    for person, refusal in ((ALICE, AgentDenied), (BOB, Ownerless)):
+        with pytest.raises(refusal):
             await service.rename(actor=person, instance_id=agent.id, expected_generation=agent.generation, name="Changed")
     with pytest.raises(AgentDenied):
         await service.get(actor=ALICE, instance_id=agent.id)
@@ -227,7 +251,7 @@ async def test_an_unfinished_creation_is_removed_by_its_owner_or_the_person_who_
     app = app_for(service, None, None, monkeypatch, actor=BOB)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test", cookies={"access_token": "fixture"}) as client:
         response = await client.delete("/api/agent-instances/" + pending.id)
-    assert response.status_code == (204 if person in {"owner", "creator"} else 404)
+    assert response.status_code == {"owner": 204, "creator": 204, "colleague": 403, "stranger": 404}[person]
     async with sf() as session:
         assert (await session.get(AgentInstanceRow, pending.id) is None) is (person in {"owner", "creator"})
 
@@ -269,13 +293,12 @@ async def test_abandon_creation_with_a_space_marks_the_agent_and_its_space_delet
         assert (event.actor_kind, event.actor_id) == ("human", on_behalf_of or "alice")
         assert event.details == {"retained_backups": False, "retained_binding": True, "by": "host", "cause": "creation-abandoned"}
         assert await session.scalar(select(SpaceBackingRow).where(SpaceBackingRow.space_id == home.id)) is not None
-    assert (await service.personal_counts(actor=ALICE))["mine"] == 0
+    assert (await service.counts(actor=ALICE))["mine"] == 0
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("status", ["active", "suspended", "deleted"])
 async def test_abandon_creation_refuses_a_row_that_is_not_provisioning(instances, status):
-    from deerflow.agent_instances.contract import Refusal
     from deerflow.persistence.spaces.model import SpaceRow
 
     service, _files, sf, _catalog = instances
@@ -317,7 +340,7 @@ async def test_abandon_creation_restarts_with_parent_lock_when_a_home_was_bound_
 
     async def bind_before_reserving(session):
         if not bound:
-            bound.append(await service._bind_home(ALICE, pending, "personal"))
+            bound.append(await service._bind_home(ALICE, pending))
         await reserve(session)
 
     monkeypatch.setattr(service, "_reserve_writer", bind_before_reserving)
@@ -436,7 +459,8 @@ async def test_two_instances_from_one_definition_have_independent_persistent_pri
     assert retained.principal == first.principal and retained.home_id == first.home_id
     assert await files.read(actor=retained.principal, space_id=retained.home_id, path=".notes", max_bytes=20) == b"first"
     async with sf() as session:
-        assert await session.scalar(select(func.count()).select_from(AgentDefinitionRevisionRow)) == 1
+        # One stored document serves both: a revision is kept once by its hash.
+        assert await session.scalar(select(func.count()).select_from(AgentDefinitionRevisionRow).where(AgentDefinitionRevisionRow.revision == first.definition_revision)) == 1
 
 
 @pytest.mark.asyncio
@@ -461,12 +485,12 @@ async def test_a_person_a_synth_is_shared_with_uses_it_and_changes_nothing(insta
     for person in (ALICE, BOB):
         with pytest.raises(SpaceNotFound):
             await files.registry.get(actor=person, space_id=agent.home_id)
-    with pytest.raises(AgentDenied):
+    with pytest.raises(NotOwner):
         await service.rename(actor=BOB, instance_id=agent.id, expected_generation=agent.generation, name="Company analyst")
-    with pytest.raises(AgentDenied):
+    with pytest.raises(NotOwner):
         await service.get(actor=BOB, instance_id=agent.id, owner=True)
-    with pytest.raises(AgentDenied):
-        await create(service, actor=BOB, custody="company")
+    # Anybody creates a synth of their own.
+    assert (await create(service, actor=BOB, snapshot=definition("bob"))).owner_id == "bob"
     async with sf() as session:
         row = await session.get(AgentInstanceRow, agent.id)
         assert row.owner_id == "alice" and row.principal_id != row.creator_id
@@ -540,8 +564,6 @@ async def test_definition_is_an_adopted_snapshot_not_mutable_requester_configura
     assert saved.soul == "Original" and saved.revision == snapshot.revision
     with pytest.raises(AgentDenied):
         await service.definition(actor=BOB, instance_id=agent.id)
-    with pytest.raises(AgentDenied):
-        await create(service, snapshot=definition(owner="bob"))
 
 
 @pytest.mark.asyncio
@@ -575,9 +597,12 @@ def request_app(service, *, actor=ALICE, permissions=("agents:read", "agents:wri
     from fastapi import FastAPI
 
     from app.gateway.authz import AuthContext
+    from app.gateway.refusals import refusal_handler
     from app.gateway.routers.agent_instances import router
+    from deerflow.agent_instances.contract import Refusal
 
     app = FastAPI()
+    app.add_exception_handler(Refusal, refusal_handler)
     app.state.agent_instances = service
     app.state.storage_spaces = service.files
 
@@ -589,47 +614,9 @@ def request_app(service, *, actor=ALICE, permissions=("agents:read", "agents:wri
         request.state.auth_source = source
         return await call_next(request)
 
+    app.add_exception_handler(Refusal, refusal_handler)
     app.include_router(router)
     return app
-
-
-@pytest.mark.asyncio
-async def test_http_adopts_only_host_loaded_definitions_and_reuses_exact_creation_identity(instances, monkeypatch):
-    from types import SimpleNamespace
-
-    import httpx
-
-    from app.gateway.routers import agent_instances as routes
-
-    service, _, _, _ = instances
-    loaded = []
-
-    async def approved(request, actor, name):
-        loaded.append((actor, name))
-        return definition(actor.subject_id, name)
-
-    monkeypatch.setattr(routes, "_load_definition", approved)
-    monkeypatch.setattr(routes, "get_agents_api_config", lambda: SimpleNamespace(enabled=True))
-    app = request_app(service)
-    body = {"creation_id": operation(), "name": "Analyst", "definition_name": "analyst"}
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
-        forged = await client.post("/api/agent-instances", json={**body, "owner_id": "bob", "principal": {"kind": "human", "subject_id": "alice"}})
-        assert forged.status_code == 422 and loaded == []
-        first = await client.post("/api/agent-instances", json=body)
-        assert first.status_code == 201, first.text
-        assert first.json()["principal"]["kind"] == "nonhuman" and first.json()["home_id"]
-
-        # A committed retry does not depend on the source definition still existing.
-        async def removed(*args):
-            raise FileNotFoundError("definition removed")
-
-        monkeypatch.setattr(routes, "_load_definition", removed)
-        again = await client.post("/api/agent-instances", json=body)
-        assert again.status_code == 201 and again.json() == first.json()
-        changed = await client.post("/api/agent-instances", json={**body, "definition_name": "another"})
-        assert changed.status_code == 409
-        listed = await client.get("/api/agent-instances")
-        assert listed.json()["instances"][0]["id"] == first.json()["id"]
 
 
 @pytest.mark.asyncio
@@ -642,7 +629,7 @@ async def test_http_provider_ceiling_and_credential_kind_precede_creation(instan
 
     service, _, _, _ = instances
     monkeypatch.setattr(routes, "get_agents_api_config", lambda: SimpleNamespace(enabled=True))
-    body = {"creation_id": operation(), "name": "Analyst", "definition_name": "analyst"}
+    body = {"creation_id": operation(), "name": "Analyst", "sharing": "shared", "brief": ""}
     for app, status in [(request_app(service, permissions=("agents:read",)), 403), (request_app(service, permissions=("agents:write",)), 403), (request_app(service, actor=None), 401), (request_app(service, source="pat"), 403)]:
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
             assert (await client.post("/api/agent-instances", json=body)).status_code == status
@@ -696,7 +683,7 @@ async def test_creation_retry_rejects_corrupted_adopted_definition(instances):
     async with sf() as session, session.begin():
         (await session.get(AgentDefinitionRevisionRow, agent.definition_revision)).soul = "unrecorded revision"
     with pytest.raises(AgentConflict):
-        await service.creation(actor=ALICE, creation_id=key)
+        await create(service, creation_id=key)
 
 
 @pytest.mark.asyncio
@@ -740,17 +727,20 @@ async def test_cancelled_creation_drains_owned_home_and_grant_writes(instances, 
 
 
 @pytest.mark.asyncio
-async def test_new_instance_rejects_corrupted_deduplicated_revision_before_enrollment(instances):
+async def test_a_new_synth_is_refused_before_enrollment_when_its_stored_first_revision_is_corrupted(instances, monkeypatch):
+    """A creation's revision is unique to it, so only a stored document that differs from its hash can collide."""
+    from deerflow.agent_instances.brief import first_revision
+
     service, files, sf, _ = instances
-    snapshot = definition()
-    first = await create(service, snapshot=snapshot)
+    creation_id = operation()
+    snapshot = first_revision(author=ALICE, creation_id=creation_id, brief="Help.", settings={})
     async with sf() as session, session.begin():
-        (await session.get(AgentDefinitionRevisionRow, first.definition_revision)).soul = "unrecorded bytes"
+        session.add(AgentDefinitionRevisionRow(revision=snapshot.revision, owner_id="alice", config=snapshot.config, soul="unrecorded bytes"))
     with pytest.raises(AgentConflict):
-        await create(service, snapshot=snapshot)
+        await service.create(actor=ALICE, creation_id=creation_id, name="Analyst", sharing="shared", brief="Help.")
     async with sf() as session:
-        assert await session.scalar(select(func.count()).select_from(AgentInstanceRow)) == 1
-        assert await session.scalar(select(func.count()).select_from(SpaceRow)) == 1
+        assert await session.scalar(select(func.count()).select_from(AgentInstanceRow)) == 0
+        assert await session.scalar(select(func.count()).select_from(SpaceRow)) == 0
 
 
 @pytest.mark.parametrize("malformed", ["id", "revision", "creator", "owner", "name"])
@@ -916,7 +906,8 @@ async def test_company_connection_routes_follow_live_grants_and_provider_switch(
         [row] = (await manager.get(path)).json()["connections"]
         give = path + "/" + row["id"]
         assert (await member.get(path)).json() == {"connections": []}
-        assert (await member.put(give)).status_code == 404
+        refused = await member.put(give)
+        assert (refused.status_code, refused.json()["reason"], refused.json()["owner_id"]) == (403, "not-owner", ALICE.subject_id)
         async with http(ALICE, source="pat") as token:
             assert (await token.put(give)).status_code == 403
         async with http(ALICE, permissions=("agents:read",)) as limited:
@@ -925,7 +916,7 @@ async def test_company_connection_routes_follow_live_grants_and_provider_switch(
         assert response.status_code == 204, response.text
         assert installation_id("records", json.loads(file.read_text())["mcpServers"]["records"]) == installation_id("records", server)
         assert (await member.get(path)).json() == {"connections": [{"name": "records", "host": "example.test"}]}
-        assert (await member.delete(give)).status_code == 404
+        assert (await member.delete(give)).json()["reason"] == "not-owner"
         give = path + "/" + (await manager.get(path)).json()["connections"][0]["id"]
         enabled = False
         assert (await member.get(path)).json() == {"connections": []}
@@ -968,6 +959,12 @@ async def test_admin_connection_counts_follow_current_registry_and_live_instance
     async with sf() as session, session.begin():
         (await session.get(AgentInstanceRow, first.id)).status = "deleted"
     assert await counts() == {"notices": 1}
+    # An administrator learns nothing of a private synth, not even that it uses a connection.
+    async with sf() as session, session.begin():
+        (await session.get(AgentInstanceRow, second.id)).sharing = "private"
+    assert await counts() == {"notices": 0}
+    async with sf() as session, session.begin():
+        (await session.get(AgentInstanceRow, second.id)).sharing = "shared"
     raw = json.loads(file.read_text())
     raw["mcpServers"]["notices"] = source
     file.write_text(json.dumps(raw))
@@ -1007,5 +1004,5 @@ async def test_connection_manager_read_rechecks_authority_before_delivering_regi
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=request_app(service)), base_url="http://test") as client:
         path = f"/api/agent-instances/{employee.id}/connections"
         response = await client.get(path)
-        assert changed and response.status_code == 404 and "notices" not in response.text
+        assert changed and response.status_code == 403 and "notices" not in response.text
         assert (await client.get(path)).json() == {"connections": []}

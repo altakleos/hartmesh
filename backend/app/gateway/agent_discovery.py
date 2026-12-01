@@ -75,7 +75,9 @@ async def _home(service, instance, actor):
 
 async def views(service, actor, instances):
     """Synths as the routes return them to this person, who has access to each."""
-    return [_view(instance, earlier=await _earlier(service, instance)) for instance in instances]
+    async with service._sf() as session:
+        shared = await agent_access.sharing(session, [instance.id for instance in instances], actor.subject_id)
+    return [_view(instance, shared[instance.id], earlier=await _earlier(service, instance)) for instance in instances]
 
 
 async def view(service, actor, instance):
@@ -95,8 +97,15 @@ async def _earlier(service, instance) -> bool:
         return False
 
 
-def _view(instance, *, earlier):
+def _view(instance, shared, *, earlier):
     document = jsonable_encoder(asdict(instance)) | {"before_upgrade": earlier}
+    owns = agent_access.manages(instance.access)
+    document |= {
+        "shared_count": shared.count,
+        "shared_by": shared.by,
+        "shared_at": _date(shared.at),
+        "is_new": instance.owner_seen_at is None if owns else shared.unseen,
+    }
     # Why it has no owner, and who had it, are for the person who gives it one.
     for name in ("previous_owner_id", "ownerless_reason", "owner_seen_at"):
         del document[name]

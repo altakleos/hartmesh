@@ -15,7 +15,6 @@ python -m app.gateway.agent_instances pending [--after <cursor>]
 python -m app.gateway.agent_instances verify
 python -m app.gateway.agent_instances close-workspace <instance-id>
 python -m app.gateway.agent_instances export <instance-id>
-python -m app.gateway.agent_instances supervise <instance-id> --email person@example.com
 python -m app.gateway.agent_instances delete <instance-id>
 python -m app.gateway.agent_instances adopt-host --from <old-engine-id> --acknowledge-old-host-gone
 python -m app.gateway.agent_instances settle --space <space-id> --operation <operation-id>
@@ -41,7 +40,7 @@ the entire scan against the native journal and live Docker inventory. Keep
 external writers and automatic restarts disabled through the older build's
 startup. See the [downgrade procedure](../deploy/compose/README.md#rolling-back).
 
-Workspace closure, export, supervision recovery and deletion accept
+Workspace closure, export and deletion accept
 `--end-running-work` and `--wait-seconds` (default 120). Without the first flag,
 live leased runs refuse closure. The flag authorizes workspace removal; the
 Gateway ends runs and settles Work. Lease expiry alone does not confirm an ended
@@ -55,18 +54,10 @@ them and rejects special nodes or source replacements. Completed archives remain
 available even when the wait for Gateway settlement expires. Nothing removes
 these archives automatically; the operator owns their retention.
 
-`supervise` recovers a company AI employee only when its supervisor and every
-other human manager cannot sign in. Select a unique account with `--email`, or
-use `--issuer` plus `--subject`. The command closes the workspace, gives the live
-human account Use/Inspect/Manage, then Space read/write/administer/export, and runs
-the product lifecycle as that person. Its exact immutable recovery intent allows
-interrupted grants to resume without granting a different target or host authority.
-If a product lifecycle is pending, `manager_added` means the human manager has
-access and must resolve the product operation. Existing supervision returns its
-actual current grants without adding permissions. AI assistants remain personal
-and cannot be handed to another owner through this command.
+`supervise` is refused: an AI agent has an owner, or none, and no supervisor.
 
-`delete` applies only to orphaned AI agents. It records deletion and waits for the
+`delete` applies only to an AI agent without an owner, or to a private one whose
+owner's account is turned off or released. It records deletion and waits for the
 running Gateway's guarded reclamation; it does not empty or free a slot itself.
 An unconfirmed release stays allocated. The Gateway writes the operator-deletion
 audit line only after actual verified reclamation.
@@ -231,12 +222,17 @@ Gateway startup applies the migration through the existing bootstrap.
 ## Qualified Linux backing
 
 See the [Compose storage runbook](../deploy/compose/README.md#storage-and-agents)
-for the shared-mount preflight, seven planning keys, pool layout, operator verbs
+for the shared-mount preflight, six planning keys, pool layout, operator verbs
 and snapshot rollback. The renderer and operator CLI both use
-`ABSENT_MEANS_DEFAULT = True`: absent keys prepare ten User, ten AI assistant,
-ten AI employee and one company slot, 1 GiB each. Allocation needs 31 GiB plus
+`ABSENT_MEANS_DEFAULT = True`: absent keys prepare ten User, ten agent (`synth`)
+and one company slot, 1 GiB each. Allocation needs 21 GiB plus
 `max(4 GiB, 10% of disk size)` headroom. Counts permit creation; preparation does
-not create agents. Both agent counts set to zero keep personal/company storage enabled.
+not create agents. `HARTMESH_SYNTHS=0` keeps personal/company storage enabled.
+`HARTMESH_SYNTHS_PER_USER` (default 5) limits how many agents one person may own and
+sizes no slot. `storage-init prepare` relabels slots an earlier release recorded as
+`assistant` or `employee` as `synth` before it checks the fit; until then every
+reader counts them as `synth` slots. The four earlier agent keys are ignored, and
+the renderer names any that remain in `.env`.
 
 
 The opt-in host filesystem adapter exposes a product file API and browser. It supports
@@ -954,6 +950,37 @@ credential writes. Enablement changes an entire provider identity: if any covere
 account was released, it refuses before changing disablement or held work.
 The existing `released` operator field still denotes email release; `released_at`
 distinguishes a seat release.
+
+Each command changes the synths of the account in its own transaction, and decides
+by whether a synth is private or shared, never by who it is shared with now:
+
+| Synths of the person | `disable` | `enable` | `release-seat` |
+| --- | --- | --- | --- |
+| Shared, finished | No owner; they keep working for the people they are shared with | The person owns again those still without an owner | No owner, for good |
+| Private | Stay theirs, usable by nobody and on no list | Usable again | Deleted with their Spaces, memory and library records |
+| Still being created | Left to the 24-hour removal | Unchanged | Deleted |
+| Shared with the person | Access kept | Access kept | Access removed |
+
+A synth that loses its owner keeps no pending lifecycle operation, whoever began
+it; its status before the operation comes back, and so do those of the operations
+a person being turned off began on other synths. `disable` prints `synths` with
+`ownerless` (a repeat prints the same) and `operations_abandoned`; `enable` prints
+`synths.owner_again`; `release-seat` prints `synths` with `deleted`,
+`ownerless_final` and `sharing_removed`, and `conversations.to_delete`: the
+conversations nobody remains in, which the command does not delete. A person
+remains in a conversation while they have not left it and their seat is not
+released, whatever their account's state or their access to the synth. Turning an
+account on checks no limit and never undoes an owner given meanwhile.
+
+`GET /api/agent-instances/company` gives an administrator the synths without an
+owner (paged by `limit` and `offset`), the id, name and owner of every other shared
+synth, and the counts. `POST /api/agent-instances/company/owner`, with
+`operation_id`, `instance_ids` and `owner_id`, makes one person the owner of each,
+one transaction per synth, and answers one outcome per synth. A private synth, an
+unknown id, a deleted synth and one still being created all answer `unavailable`.
+The owner before stays a person the synth is shared with, unless their seat is
+released. No limit applies, and nothing restarts. The `administrator` field of the
+features answer says whether the caller may use both.
 
 Startup and minute-based maintenance attempt physical reclamation before User
 assignment and ordinary operation settlement, using one retained maintenance task.

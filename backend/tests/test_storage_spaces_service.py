@@ -76,7 +76,7 @@ async def test_creation_never_claims_nonempty_or_already_bound_root(space_file_s
     assert (catalog.verified[first_slot].data_path / "operator-data").read_bytes() == b"retain"
 
 
-@pytest.mark.parametrize("kind", ["user", "company", "assistant", "employee"])
+@pytest.mark.parametrize("kind", ["user", "company", "synth"])
 @pytest.mark.asyncio
 async def test_typed_assignment_creates_layout_and_atomic_role_link(space_file_storage, kind):
     import stat
@@ -88,7 +88,7 @@ async def test_typed_assignment_creates_layout_and_atomic_role_link(space_file_s
     files, sf, catalog = space_file_storage
     async with sf.kw["bind"].begin() as connection:
         await connection.run_sync(StorageFeatureLinkRow.__table__.create)
-    for spec, slot_kind in zip(catalog.volumes.values(), ["employee", "assistant", "company", "user"], strict=True):
+    for spec, slot_kind in zip(catalog.volumes.values(), ["synth", "synth", "company", "user"], strict=True):
         spec.kind = slot_kind
     space_id = await files.assign(kind=kind, actor=ALICE, name="Assigned", custody=Custody.company() if kind == "company" else Custody.personal(ALICE), mode=MutationMode.NATIVE)
     async with sf() as session:
@@ -111,14 +111,16 @@ async def test_typed_assignment_creates_layout_and_atomic_role_link(space_file_s
     assert binding.slot_id not in files.unclaimed_slots[kind]
 
 
+@pytest.mark.parametrize("recorded", ["synth", "assistant", "employee"])
 @pytest.mark.asyncio
-async def test_provisioning_skips_wrong_kind_failed_and_nonempty_slots(space_file_storage):
+async def test_provisioning_skips_wrong_kind_failed_and_nonempty_slots(space_file_storage, recorded):
+    """A synth takes a free slot recorded as synth, or as an older agent kind not yet relabelled; never a user or company slot."""
     from deerflow.spaces.backings import BackingUnavailable
     from deerflow.spaces.service import SpaceCapacityExhausted
 
     files, _, catalog = space_file_storage
     slots = list(catalog.volumes)
-    for slot, kind in zip(slots, ["company", "assistant", "assistant", "assistant"], strict=True):
+    for slot, kind in zip(slots, ["company", recorded, recorded, recorded], strict=True):
         catalog.volumes[slot].kind = kind
     (catalog.verified[slots[2]].control_path / "retained").write_bytes(b"keep")
     original = catalog.verify
@@ -129,13 +131,33 @@ async def test_provisioning_skips_wrong_kind_failed_and_nonempty_slots(space_fil
         return original(slot, **kwargs)
 
     catalog.verify = verify
-    async with files.provisioning(actor=ALICE, name="Assistant", custody=Custody.personal(ALICE), mode=MutationMode.NATIVE, kind="assistant"):
+    async with files.provisioning(actor=ALICE, name="Synth", custody=Custody.personal(ALICE), mode=MutationMode.NATIVE, kind="synth"):
         pass
-    assert files.bound_slots["assistant"] == {slots[3]}
-    assert files.unclaimed_slots["assistant"] == {slots[1], slots[2]}
+    assert files.bound_slots[recorded] == {slots[3]}
+    assert files.unclaimed_slots[recorded] == {slots[1], slots[2]}
     with pytest.raises(SpaceCapacityExhausted):
-        async with files.provisioning(actor=ALICE, name="Another", custody=Custody.personal(ALICE), mode=MutationMode.NATIVE, kind="assistant"):
+        async with files.provisioning(actor=ALICE, name="Another", custody=Custody.personal(ALICE), mode=MutationMode.NATIVE, kind="synth"):
             pytest.fail("claimed another kind or retained/unverified slot")
+
+
+@pytest.mark.asyncio
+async def test_a_slot_not_yet_relabelled_serves_a_synth_and_an_older_kind_is_asked_for_by_nobody(space_file_storage):
+    from deerflow.persistence.spaces.files import SpaceBackingRow
+
+    files, sf, catalog = space_file_storage
+    for slot, kind in zip(catalog.volumes, ["company", "user", "assistant", "employee"], strict=True):
+        catalog.volumes[slot].kind = kind
+    bound = []
+    for name in ("first", "second"):
+        async with files.provisioning(actor=ALICE, name=name, custody=Custody.personal(ALICE), mode=MutationMode.NATIVE, kind="synth") as (_session, space):
+            bound.append(space.id)
+    async with sf() as session:
+        slots = [(await session.execute(select(SpaceBackingRow.slot_id).where(SpaceBackingRow.space_id == space_id))).scalar_one() for space_id in bound]
+    assert sorted(catalog.volumes[slot].kind for slot in slots) == ["assistant", "employee"]
+    for asked in ("assistant", "employee", "gateway"):
+        with pytest.raises(ValueError, match="Unknown storage kind"):
+            async with files.provisioning(actor=ALICE, name="Nothing", custody=Custody.personal(ALICE), mode=MutationMode.NATIVE, kind=asked):
+                pass
 
 
 @pytest.mark.asyncio
@@ -143,7 +165,7 @@ async def test_untyped_inventory_can_assign_each_kind_and_reload_bound_slots(spa
     files, _, catalog = space_file_storage
     for spec in catalog.volumes.values():
         spec.kind = None
-    for kind in ("user", "assistant", "employee", "company"):
+    for kind in ("user", "synth", "synth", "company"):
         async with files.provisioning(actor=ALICE, name=kind, custody=Custody.personal(ALICE), mode=MutationMode.NATIVE, kind=kind):
             pass
     restarted = SpaceFiles(files.registry, catalog)

@@ -29,18 +29,6 @@ export function usePersonName(id: string, inline = false): string | null {
   return usePersonNames([id], inline).get(id) ?? null;
 }
 
-/** Sentences asking for help must name someone the reader can actually ask. */
-export function useSupervisorName(id: string): string {
-  const { user } = useAuth();
-  const { t } = useI18n();
-  const people = usePeople(!id || id === user?.id ? [] : [id]);
-  const result = people.get(id);
-  if (id === user?.id || result?.status !== "ready" || !result.person?.active)
-    return t.people.aManager;
-  const trimmed = result.person.name?.trim();
-  return trimmed?.length ? trimmed : result.person.email;
-}
-
 export function PersonName({
   id,
   inline = false,

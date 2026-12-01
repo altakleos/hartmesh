@@ -28,6 +28,12 @@ import {
 import { Button } from "@/components/ui/button";
 import { useConversationFiles } from "@/components/workspace/chats/conversation-files";
 import { useCopiedTurns } from "@/components/workspace/shared-conversations/history";
+import {
+  placeNotices,
+  type ConversationNotice,
+} from "@/core/agent-instances/conversation-notices";
+import { isSomeoneElses } from "@/core/agent-instances/conversation-presentation";
+import type { SynthDetail } from "@/core/agent-instances/synths";
 import { extractArtifactsFromThread } from "@/core/artifacts/utils";
 import { useI18n } from "@/core/i18n/hooks";
 import { getArtifactArchiveCandidatesByGroupIndex } from "@/core/messages/artifact-archive";
@@ -109,6 +115,7 @@ import { useMaybeSidecar } from "../sidecar/context";
 import { Tooltip } from "../tooltip";
 
 import { AssignmentCard } from "./assignment-card";
+import { ConversationNotices } from "./conversation-notices";
 import { ConversationOutline } from "./conversation-outline";
 import {
   HumanInputCard,
@@ -305,10 +312,15 @@ function LoadMoreHistoryIndicator({
   );
 }
 
+const NO_NOTICES: readonly ConversationNotice[] = [];
+const NO_TIMES: ReadonlyMap<string, number> = new Map();
+
 export function MessageList({
   sentTurn,
   showPackageOrigins = false,
   agentTarget,
+  synth,
+  givesAssignments = false,
   archiveDownloadsEnabled = true,
   className,
   testId,
@@ -328,6 +340,9 @@ export function MessageList({
   activeRunStartedAt = null,
   canEdit = false,
   canBranch = false,
+  synthReader,
+  notices = NO_NOTICES,
+  messageTimes = NO_TIMES,
   enableSidecarActions = true,
   enableConversationOutline = false,
   sidecarSurface = false,
@@ -338,6 +353,10 @@ export function MessageList({
   showPackageOrigins?: boolean;
   /** Whose conversation this is; without one no link under an answer is drawn. */
   agentTarget?: AgentTarget;
+  /** The synth whose conversation this is, while its details are known. */
+  synth?: SynthDetail | null;
+  /** Whether a proposed assignment is given here rather than in Telegram. */
+  givesAssignments?: boolean;
   archiveDownloadsEnabled?: boolean;
   className?: string;
   testId?: string;
@@ -374,6 +393,10 @@ export function MessageList({
   activeRunStartedAt?: number | null;
   canEdit?: boolean;
   canBranch?: boolean;
+  /** Who reads a conversation with a synth: only their own messages are theirs to change. */
+  synthReader?: string;
+  notices?: readonly ConversationNotice[];
+  messageTimes?: ReadonlyMap<string, number>;
   enableSidecarActions?: boolean;
   enableConversationOutline?: boolean;
   sidecarSurface?: boolean;
@@ -848,6 +871,29 @@ export function MessageList({
     [groupedMessages, thread.isLoading],
   );
   const latestEditableHumanMessageId = latestEditableTurn?.humanMessage.id;
+  // The reply to someone else's message is not the reader's to repeat.
+  const someoneElsesGroups = useMemo(() => {
+    const indices = new Set<number>();
+    if (synthReader === undefined) return indices;
+    let elses = false;
+    groupedMessages.forEach((group, index) => {
+      const human = group.messages.find((message) => message.type === "human");
+      if (group.type === "human" && human)
+        elses = isSomeoneElses(human, synthReader);
+      if (elses) indices.add(index);
+    });
+    return indices;
+  }, [groupedMessages, synthReader]);
+  const placed = useMemo(
+    () =>
+      placeNotices(
+        groupedMessages,
+        messageTimes,
+        notices,
+        hasMoreHistory === true,
+      ),
+    [groupedMessages, messageTimes, notices, hasMoreHistory],
+  );
   const replayActionBusy =
     regeneratingMessageId != null ||
     branchingMessageId != null ||
@@ -1198,7 +1244,8 @@ export function MessageList({
         <WebPageLinks keys={webPageKeys} target={agentTarget} />
       ) : null;
 
-    if (!content && !links && displays.length === 0) {
+    const additions = placed.before.get(groupIndex);
+    if (!content && !links && displays.length === 0 && !additions) {
       return null;
     }
 
@@ -1207,6 +1254,7 @@ export function MessageList({
         key={`duration-group:${group.id ?? groupIndex}`}
         className="flex w-full flex-col gap-2"
       >
+        {additions && <ConversationNotices notices={additions} />}
         {content}
         {links}
         {displays.map((display) => (
@@ -1268,6 +1316,7 @@ export function MessageList({
                           <MessageListItem
                             message={msg}
                             employeeConversation={showPackageOrigins}
+                            synthReader={synthReader}
                             isLoading={
                               thread.isLoading &&
                               groupIndex === groupedMessages.length - 1
@@ -1291,6 +1340,7 @@ export function MessageList({
                               Boolean(msg.id) &&
                               !copiedTurns.frozen.has(msg.id!) &&
                               msg.id === latestEditableHumanMessageId &&
+                              !someoneElsesGroups.has(groupIndex) &&
                               canEdit &&
                               !replayActionBusy &&
                               Boolean(onEditAndRegenerateMessage)
@@ -1361,7 +1411,8 @@ export function MessageList({
                         ),
                         group.id !== undefined &&
                           branchableAssistantGroupIds.has(group.id),
-                        group.id === latestAssistantGroupId,
+                        group.id === latestAssistantGroupId &&
+                          !someoneElsesGroups.has(groupIndex),
                       )}
                   </div>,
                 );
@@ -1372,7 +1423,13 @@ export function MessageList({
                   ? withRunDuration(
                       group,
                       groupIndex,
-                      <AssignmentCard draft={draft} target={agentTarget} />,
+                      <AssignmentCard
+                        draft={draft}
+                        target={agentTarget}
+                        synth={synth}
+                        threadId={threadId}
+                        confirm={givesAssignments}
+                      />,
                     )
                   : null;
               } else if (group.type === "assistant:clarification") {
@@ -1637,6 +1694,9 @@ export function MessageList({
               );
             }}
           />
+          {placed.after.length > 0 && (
+            <ConversationNotices notices={placed.after} />
+          )}
           {thread.isLoading && !hasActiveAssistantText && (
             <div className="w-full">
               <RunActivity startTime={turnStartTime} label={activityLabel} />

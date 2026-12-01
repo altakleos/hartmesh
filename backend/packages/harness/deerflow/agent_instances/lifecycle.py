@@ -5,18 +5,19 @@ from datetime import UTC, datetime
 from sqlalchemy import select
 
 from deerflow.agent_instances import agent_access
-from deerflow.agent_instances.contract import SHARED, AgentConflict, AgentDenied, DefinitionSnapshot, Refusal
-from deerflow.persistence.agent_instances.model import AgentDefinitionRevisionRow, AgentInstanceGrantRow, AgentInstanceRow, AgentLifecycleRow
+from deerflow.agent_instances.brief import settings_of
+from deerflow.agent_instances.contract import AgentConflict, AgentDenied, DefinitionSnapshot, Refusal
+from deerflow.persistence.agent_instances.model import AgentDefinitionRevisionRow, AgentLifecycleRow
 from deerflow.persistence.spaces.lifecycle import SpaceAttachmentRow, SpaceMountRow
 from deerflow.persistence.spaces.model import SpaceGrantRow, SpaceRow
 from deerflow.spaces.attachments import AttachmentPending
-from deerflow.spaces.contract import MutationMode, Permission, PrincipalRef, SpaceConflict, validate_generation
+from deerflow.spaces.contract import MutationMode, Permission, SpaceConflict, validate_generation
 from deerflow.spaces.recovery import SpaceRecovery
 from deerflow.spaces.registry import _stored_permissions
 from deerflow.utils.file_io import await_drained
 
 WORK_IN_FLIGHT_DETAIL = "{name} is working right now. Apply the change when {name} is idle, or send it again without only_if_idle to stop that work."
-ACTIONS = frozenset({"suspend", "restore", "delete", "adopt", "grant"})
+ACTIONS = frozenset({"suspend", "restore", "delete", "adopt"})
 
 
 class _Complete(Exception):
@@ -44,11 +45,7 @@ class InstanceLifecycle:
 
     async def _parent(self, session, actor, instance_id):
         """The synth's row, locked, for its current owner."""
-        row = (await session.execute(select(AgentInstanceRow).where(AgentInstanceRow.id == instance_id).with_for_update())).scalar_one_or_none()
-        if row is None or not await agent_access.owner(session, instance_id, actor.subject_id):
-            raise AgentDenied("Agent lifecycle requires the current owner")
-        await self.agents._human(actor, session=session)
-        return row, self.agents._view(row, agent_access.OWNER)
+        return await self.agents.owned(session, actor, instance_id)
 
     @staticmethod
     def _match(intent, generation, request):
@@ -71,20 +68,25 @@ class InstanceLifecycle:
         # Existing provider verification; never adopt a folder or reconstruct roots.
         await self.agents.files._volume(session, home)
 
-    async def _grant_ready(self, session, current, member, adds):
-        """Only a shared synth is shared, and its owner is not one of the people on its list."""
-        if current.sharing != SHARED:
-            raise AgentConflict("A private synth cannot be shared")
-        if member.subject_id == current.owner_id:
-            raise AgentConflict("The owner always has access")
-        if adds:
-            await self.agents._human(member, session=session)
+    async def target(self, *, actor, instance_id, operation_id):
+        """The owner's synth. A deleted one only for an operation that ended, whose answer outlives it.
+
+        Asked before anything else of the synth is read, so that a deleted synth
+        answers as an unknown one whatever the state of its storage.
+        """
+        view = await self.agents.get(actor=actor, instance_id=instance_id, owner=True, include_deleted=True)
+        if view.status == "deleted":
+            async with self.agents._sf() as session:
+                operation = await session.get(AgentLifecycleRow, (instance_id, operation_id))
+            if operation is None or operation.phase == "pending":
+                raise AgentDenied("Agent instance is unavailable")
+        return view
 
     async def abandon(self, *, actor, instance_id, expected_generation, operation_id):
         """Resolve obsolete intent without effects or reactivating a resident."""
         validate_generation(expected_generation)
         self.agents.files._operation_id(operation_id)
-        view = await self.agents.get(actor=actor, instance_id=instance_id, owner=True, include_deleted=True)
+        view = await self.target(actor=actor, instance_id=instance_id, operation_id=operation_id)
         async with self.agents._sf() as session:
             terminal = await session.get(AgentLifecycleRow, (instance_id, operation_id))
             abandoned = terminal is not None and terminal.phase == "abandoned" and terminal.home_id == view.home_id
@@ -129,12 +131,9 @@ class InstanceLifecycle:
             result = []
             for intent in intents:
                 retry = {"operation_id": intent.operation_id, "generation": intent.generation, "action": intent.request["action"]}
-                for name in ("member_id", "permissions"):
-                    if name in intent.request:
-                        retry[name] = intent.request[name]
                 if intent.request.get("definition_revision"):
                     snapshot = await self.agents._stored_definition(session, intent.request["definition_revision"])
-                    retry["definition_name"] = snapshot.config["name"].lower()
+                    retry |= {"brief": snapshot.soul, "settings": settings_of(snapshot)}
                 result.append(
                     {
                         "operation_id": intent.operation_id,
@@ -166,18 +165,16 @@ class InstanceLifecycle:
         current = await session.scalar(select(SpaceAttachmentRow.id).join(SpaceMountRow, SpaceMountRow.attachment_id == SpaceAttachmentRow.id).where(SpaceMountRow.space_id == intent.home_id, SpaceAttachmentRow.phase != "fenced").limit(1))
         return current is None
 
-    async def change(self, *, actor, instance_id, expected_generation, operation_id, action, definition=None, member=None, permissions=None, only_if_idle=False, runs_in_flight=None, host_admission=None, proposal=None, load_source=None):
+    async def change(self, *, actor, instance_id, expected_generation, operation_id, action, definition=None, only_if_idle=False, runs_in_flight=None, host_admission=None, proposal=None):
         validate_generation(expected_generation)
         self.agents.files._operation_id(operation_id)
         if host_admission is not None and not callable(host_admission):
             raise ValueError("Host lifecycle admission must be callable")
         if action not in ACTIONS:
             raise ValueError("Unknown agent lifecycle action")
-        if (action == "adopt") != (definition is not None) or (action == "grant") != (member is not None and permissions is not None):
+        if (action == "adopt") != (definition is not None):
             raise ValueError("Lifecycle action fields do not match")
-        if action != "grant" and (member is not None or permissions is not None):
-            raise ValueError("Grant fields require a grant action")
-        if proposal is not None and (action != "adopt" or not callable(load_source) or not only_if_idle):
+        if proposal is not None and (action != "adopt" or not only_if_idle):
             raise ValueError("Proposal adoption requires an idle-only reviewed definition")
         request = {"action": action}
         if definition is not None:
@@ -185,19 +182,11 @@ class InstanceLifecycle:
                 raise ValueError("Adoption requires a host-authorized captured definition")
             definition = definition.validated()
             request["definition_revision"] = definition.revision
-        if member is not None:
-            # 0 ends the person's access and any other number gives it.
-            if not isinstance(member, PrincipalRef) or member.kind != "human" or type(permissions) is not int or not 0 <= permissions <= 7:
-                raise ValueError("Sharing requires a human and an explicit choice")
-            request.update(member_id=member.subject_id, permissions=permissions)
 
         async def perform():
-            view = await self.agents.get(actor=actor, instance_id=instance_id, owner=True, include_deleted=True)
+            view = await self.target(actor=actor, instance_id=instance_id, operation_id=operation_id)
             async with self.agents._sf() as session:
                 existing = await session.get(AgentLifecycleRow, (instance_id, operation_id))
-                # Only the answer of the owner's own completed change outlives the synth.
-                if view.status == "deleted" and (existing is None or existing.phase == "pending"):
-                    raise AgentDenied("Removed agents are unavailable")
                 if existing is not None:
                     view = await self._proposal_access(session, existing, view, actor, expected=proposal, refresh=True)
                     self._match(existing, expected_generation, request)
@@ -241,22 +230,18 @@ class InstanceLifecycle:
                     if row.generation != intent.generation + 1 or row.status != "suspended" or not set(candidates) <= set(intent.attachment_ids):
                         raise AgentConflict("Lifecycle containment scope changed")
                     return
-                pending = await session.scalar(select(AgentLifecycleRow.operation_id).where(AgentLifecycleRow.instance_id == instance_id, AgentLifecycleRow.phase == "pending"))
-                if pending is not None or current.generation != expected_generation or current.generation >= 2**31 - 1 or current.status == "provisioning":
+                await self.agents.require_settled(session, row)
+                if current.generation != expected_generation or current.generation >= 2**31 - 1 or current.status == "provisioning":
                     raise AgentConflict("Agent lifecycle changed; resolve its current intent")
                 if action == "restore" and (current.status == "active" or candidates):
                     raise AgentConflict("Restore requires an inactive agent without conflicting native views")
                 if len(candidates) > 32:
                     raise AgentConflict("Containment scope exceeds the qualified bound")
-                if action == "grant":
-                    await self._grant_ready(session, current, member, bool(permissions))
                 if proposal is not None:
                     if self.proposal_admission is not None:
                         await self.proposal_admission(session)
-                    await proposal.bind(session, self.agents, actor, current, operation_id, definition, load_source)
+                    await proposal.bind(session, self.agents, actor, current, operation_id, definition)
                 if definition is not None:
-                    if definition.owner_id != actor.subject_id:
-                        raise AgentDenied("Fresh definition adoption requires its current human owner")
                     stored = await session.get(AgentDefinitionRevisionRow, definition.revision)
                     if stored is None:
                         session.add(AgentDefinitionRevisionRow(revision=definition.revision, owner_id=definition.owner_id, config=definition.config, soul=definition.soul))
@@ -329,13 +314,6 @@ class InstanceLifecycle:
                         if await self.agents._stored_definition(session, definition.revision) != definition:
                             raise AgentConflict("Adopted definition revision changed")
                         row.definition_revision = definition.revision
-                    if member is not None:
-                        await self._grant_ready(session, current, member, bool(permissions))
-                        member_grant = await session.get(AgentInstanceGrantRow, (instance_id, member.subject_id))
-                        if permissions and member_grant is None:
-                            session.add(AgentInstanceGrantRow(instance_id=instance_id, user_id=member.subject_id, shared_by=actor.subject_id, shared_at=datetime.now(UTC)))
-                        elif not permissions and member_grant is not None:
-                            await session.delete(member_grant)
                     row.status = {"suspend": "suspended", "delete": "deleted", "restore": "active"}.get(action, intent.prior_status)
                     row.updated_at = datetime.now(UTC)
                     intent.phase = "complete"

@@ -16,8 +16,8 @@ if os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("HARTMESH_VERIFY
     pytest.skip("requires the mounted snapshot publication rehearsal", allow_module_level=True)
 
 from _compose_browser_session import signed_in_browser, verify_image
-from _compose_gateway_restart import start_gateway, stop_gateway
-from test_compose_instance_acceptance import ARTIFACT, MARKER, Bundle, Person, await_execution_ready, company, eventually, required, sql
+from _compose_gateway_restart import start_gateway
+from test_compose_instance_acceptance import ARTIFACT, MARKER, Person, await_execution_ready, company, eventually, required, sql
 from test_compose_instance_acceptance import compose as compose
 from test_compose_instance_acceptance import member as member
 from test_compose_instance_acceptance import session as session
@@ -43,13 +43,11 @@ def colleague(compose):
 
 def grant_chat(manager, instance, person, *, snapshot_url=None):
     url = f"{INSTANCES}/{instance['id']}"
-    current = manager.request("GET", url).json()
-    change = {"action": "grant", "operation_id": uuid.uuid4().hex, "generation": current["generation"], "member_id": person.user["id"], "permissions": 1}
-    eventually(lambda: manager.request("POST", url + "/lifecycle", json=change, expected=(200, 202)).json()["complete"], timeout=120, interval=2)
+    generation = manager.request("GET", url).json()["generation"]
+    assert manager.request("PUT", f"{url}/sharing/{person.user['id']}").json() == {"outcome": "done"}
     granted = person.request("GET", url).json()
-    assert granted["access"] == "shared"
-    # Changing the active resident's grants contains it before the next run.
-    # The lifecycle receipt confirms the grant; execution readiness is separate.
+    # Sharing restarts nothing, so the synth is as ready as it was.
+    assert granted["access"] == "shared" and granted["generation"] == generation
     offer = person.request("GET", snapshot_url).json()["answerer"] if snapshot_url else None
     started = time.monotonic()
     await_execution_ready(person, timeout=90)
@@ -140,10 +138,9 @@ def attachment_chip(attachment):
 
 def test_manager_shares_a_colleagues_words_and_home_output(compose, session, member, colleague):
     result = {"backend": verify_image(compose, "gateway", required("BACKEND_REF"))}
-    definition = session.request(
-        "POST", "/api/agents", json={"name": "sharing-review", "model": "acceptance-model", "skills": [], "mcp_plugins": [], "allowed_subagents": [], "soul": "Use the available file tools for the requested report."}, expected=201
-    ).json()
-    instance = session.request("POST", INSTANCES, json={"creation_id": uuid.uuid4().hex, "name": "Report assistant", "definition_name": definition["name"], "custody": "company"}, expected=201).json()
+    settings = {"model": "acceptance-model", "skills": [], "allowed_subagents": []}
+    body = {"creation_id": uuid.uuid4().hex, "name": "Report assistant", "sharing": "shared", "brief": "Use the available file tools for the requested report.", "settings": settings}
+    instance = session.request("POST", INSTANCES, json=body, expected=201).json()
     url = f"{INSTANCES}/{instance['id']}"
     grant_chat(session, instance, member)
     home = "/api/file-browser/v1/agents/" + instance["id"]
@@ -217,7 +214,7 @@ def test_manager_shares_a_colleagues_words_and_home_output(compose, session, mem
     result.update(source=source, publication=publication, destination=thread, message_count=len(seed["message_ids"]), member_file=file["publication_id"], copied_sha256=file["sha256"])
 
     # A later share has a different digest. Interrupt only its delivered Home file;
-    # the complete, earlier snapshot remains available to test the older reader.
+    # the complete, earlier snapshot stays readable while the Gateway is down.
     assert member.run(source)["status"] == "success"
     second, second_body = agent_draft(session, source)
     assert second["snapshot"] != draft["snapshot"]
@@ -228,34 +225,17 @@ def test_manager_shares_a_colleagues_words_and_home_output(compose, session, mem
     shared["control"] = Path(volume["mount_path"]) / "control"
     interrupted = cut_at_publication(session, compose, shared, second, second_body)
 
-    older = Bundle()
-    directory = Path(required("SNAPSHOT_FLOOR_DIR"))
-    older.command = ["docker", "compose", "--project-directory", str(directory), "--env-file", required("HARTMESH_BUNDLE_ENV_FILE")]
-    floor_image = next(ref for ref in (directory / "images.txt").read_text().splitlines() if "/hartmesh-backend@sha256:" in ref)
-    start_gateway(older, session)
-    try:
-        result["floor"] = verify_image(older, "gateway", floor_image)
-        eventually(lambda: phase(older, shared, interrupted["operation"]) == "complete|host-reconciled", timeout=150, interval=1)
-        assert session.request("GET", "/api/shared/" + interrupted["path"]).content == ARTIFACT
-        older_row = next(item for item in colleague.request("GET", "/api/shared").json()["files"] if item["publication_id"] == file["publication_id"])
-        assert older_row["from_thread_id"] == source
-        colleague.request("GET", state_url.format(thread))
-        colleague.request("GET", state_url.format(source), expected=(403, 404))
-        prior_detail = colleague.request("GET", entry).json()
-        assert prior_detail["with"] == detail["with"] and prior_detail["answerer"] == {"kind": "assistant"}
-        for key in ("messages", "files", "transcript"):
-            assert prior_detail[key] == detail[key]
-        assert publication in {row["publication_id"] for row in colleague.request("GET", SHARED).json()["conversations"]}
-        assert colleague.request("GET", seed_url).json() == seed
-        fallback = colleague.request("POST", entry + "/continue", json={**old_offer, "request_id": str(uuid.uuid4())}).json()
-        assert fallback["answerer"] == {"kind": "assistant"} and fallback["thread_id"] not in (thread, source)
-        assert compose.psql("SELECT count(*) FROM agent_conversations WHERE thread_id=" + sql(fallback["thread_id"])) == "0"
-        session.request("DELETE", entry)
-        assert session.request("GET", home + "/content", params={"path": saved}).content == ARTIFACT
-        result.update(floor_fallback=fallback["thread_id"], interrupted_operation=interrupted["operation"], floor_resolution=phase(older, shared, interrupted["operation"]), copied_bytes_survived_removal=True)
-    finally:
-        stop_gateway(older)
-        start_gateway(compose, session)
+    # The killed Gateway starts again and settles the cut publication itself. No older bundle is started on this data.
+    start_gateway(compose, session)
     assert verify_image(compose, "gateway", required("BACKEND_REF")) == result["backend"]
+    eventually(lambda: phase(compose, shared, interrupted["operation"]) == "complete|host-reconciled", timeout=150, interval=1)
+    assert session.request("GET", "/api/shared/" + interrupted["path"]).content == ARTIFACT
+    colleague.request("GET", state_url.format(thread))
+    colleague.request("GET", state_url.format(source), expected=(403, 404))
+    assert publication in {row["publication_id"] for row in colleague.request("GET", SHARED).json()["conversations"]}
+    assert colleague.request("GET", seed_url).json() == seed
+    session.request("DELETE", entry)
+    assert session.request("GET", home + "/content", params={"path": saved}).content == ARTIFACT
+    result.update(interrupted_operation=interrupted["operation"], resolution=phase(compose, shared, interrupted["operation"]), copied_bytes_survived_removal=True)
     result["complete"] = True
     (Path(required("EVIDENCE")) / "agent-sharing.json").write_text(json.dumps(result, indent=2), encoding="utf-8")

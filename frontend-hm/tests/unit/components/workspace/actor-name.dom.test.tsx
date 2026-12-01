@@ -8,12 +8,12 @@ rs.mock("@/core/auth/AuthProvider", () => ({
   }),
 }));
 rs.mock("@/core/people/api", () => ({ getPeople: rs.fn() }));
-rs.mock("@/core/agent-instances/api", () => ({
-  ...rs.requireActual<typeof api>("@/core/agent-instances/api"),
-  getInstance: rs.fn(),
+rs.mock("@/core/agent-instances/synths", () => ({
+  ...rs.requireActual<typeof synths>("@/core/agent-instances/synths"),
+  getSynth: rs.fn(),
 }));
 import { ActorName } from "@/components/workspace/actor-name";
-import * as api from "@/core/agent-instances/api";
+import * as synths from "@/core/agent-instances/synths";
 import { I18nProvider } from "@/core/i18n/context";
 import { getPeople } from "@/core/people/api";
 
@@ -37,7 +37,7 @@ function show(id: string, kind?: "human" | "nonhuman" | "host", known = true) {
 }
 beforeEach(() => {
   rs.mocked(getPeople).mockReset().mockResolvedValue({ users: [] });
-  rs.mocked(api.getInstance).mockReset().mockResolvedValue(workInstance());
+  rs.mocked(synths.getSynth).mockReset().mockResolvedValue(workInstance());
 });
 afterEach(() => {
   cleanup();
@@ -49,8 +49,8 @@ test("the service and current agent show names and the AI badge without a direct
   view.unmount();
   show(`agent:${workInstance().id}`, "nonhuman");
   expect(screen.getByText("Researcher")).toBeTruthy();
-  expect(screen.getByRole("img", { name: "AI employee" })).toBeTruthy();
-  expect(api.getInstance).not.toHaveBeenCalled();
+  expect(screen.getByRole("img", { name: "Synth" })).toBeTruthy();
+  expect(synths.getSynth).not.toHaveBeenCalled();
   expect(getPeople).not.toHaveBeenCalled();
 });
 test("an inactive human and an id missing from the directory use the people presentation", async () => {
@@ -74,7 +74,7 @@ test("an inactive human and an id missing from the directory use the people pres
 test("an agent omitted from the current detail is read under current access and never prints its identifier", async () => {
   show(`agent:${workInstance().id}`, "nonhuman", false);
   await screen.findByText("Researcher");
-  expect(api.getInstance).toHaveBeenCalledWith(
+  expect(synths.getSynth).toHaveBeenCalledWith(
     workInstance().id,
     expect.any(AbortSignal),
   );

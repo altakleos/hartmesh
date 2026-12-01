@@ -62,18 +62,18 @@ describe("WebPageLinks", () => {
       kind: "agent",
       id: "a".repeat(32),
       name: "Maya",
-      permissions: 6,
+      access: "owner",
     };
-    show(["access", "agentSettings", "files", "work"], agent);
+    show(["agentSettings", "files", "work"], agent);
     expect(screen.queryByTestId("web-page-links")).toBeNull();
   });
 
-  it("offers an agent's Memory only with the memory ceiling", () => {
+  it("offers a synth's Memory to its owner only, with the memory ceiling", () => {
     const agent: AgentTarget = {
       kind: "agent",
       id: "a".repeat(32),
       name: "Maya",
-      permissions: 2,
+      access: "owner",
     };
     show(["memory"], agent);
     expect(links()).toEqual([]);
@@ -85,14 +85,13 @@ describe("WebPageLinks", () => {
     };
     show(["memory"], agent);
     expect(links()).toHaveLength(1);
+    cleanup();
+    show(["memory"], { ...agent, access: "shared" });
+    expect(links()).toEqual([]);
   });
 
-  it("offers Add AI employee to an administrator only", () => {
-    show(["addEmployee"]);
-    expect(links()).toEqual([]);
-    cleanup();
-    auth.user = { id: "alice", system_role: "admin", permissions: [] };
-    show(["addEmployee"]);
-    expect(links()).toEqual([["Add AI employee", "/workspace/employees"]]);
+  it("offers adding a synth to everyone", () => {
+    show(["addSynth"]);
+    expect(links().map((link) => link[1])).toEqual(["/workspace/synths"]);
   });
 });

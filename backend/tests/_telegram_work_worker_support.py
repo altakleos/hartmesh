@@ -45,7 +45,7 @@ from app.telegram_bots.config import load_config
 from app.telegram_bots.deployment import CopyGuard
 from app.telegram_bots.gateway_client import GatewayClientOwner
 from app.telegram_bots.supervisor import TelegramSupervisor
-from deerflow.agent_instances.contract import DefinitionSnapshot, Refusal
+from deerflow.agent_instances.contract import Refusal
 from deerflow.agent_instances.conversations import AgentConversations
 from deerflow.agent_instances.directory import InstanceDirectory
 from deerflow.agent_instances.runtime import InstanceSandboxProvider
@@ -173,8 +173,9 @@ async def installed_worker(e, monkeypatch, tmp_path, *, custody="personal"):
         actor=owner,
         creation_id=uuid4().hex,
         name="Documentation assistant",
-        custody=custody,
-        definition=DefinitionSnapshot.capture(owner_id=OWNER, config={"name": "analyst", "skills": [], "mcp_plugins": [], "work_policy": {"enabled": True}}, soul="Review documentation and report verified findings."),
+        sharing="private" if custody == "personal" else "shared",
+        brief="Review documentation and report verified findings.",
+        settings={"skills": [], "work_policy": {"enabled": True}},
     )
     async with e.sf() as reader:
         backing = await reader.scalar(select(SpaceBackingRow).where(SpaceBackingRow.space_id == instance.home_id))

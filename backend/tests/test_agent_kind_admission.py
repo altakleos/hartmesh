@@ -7,20 +7,20 @@ from unittest.mock import AsyncMock
 import pytest
 from _storage_spaces_test_support import ALICE, BOB, operation
 from sqlalchemy import func, select
-from test_agent_instances import create, definition
+from test_agent_instances import create
 from test_agent_instances import instances as instances
 
 from deerflow.agent_instances.contract import AgentDenied, Refusal
-from deerflow.agent_instances.service import prepared_as
 from deerflow.config import agents_api_config
 from deerflow.config.agents_api_config import AgentsApiConfig
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.spaces.files import SpaceBackingRow
+from deerflow.spaces.contract import InvalidPrincipal
 
 
 @pytest.fixture(autouse=True)
 def configuration(monkeypatch, request):
-    monkeypatch.setattr(agents_api_config, "_agents_api_config", AgentsApiConfig(enabled=True, ai_assistants_per_user=10, ai_employees=10))
+    monkeypatch.setattr(agents_api_config, "_agents_api_config", AgentsApiConfig(enabled=True, synths=10, synths_per_user=10))
     if "single_connection" in request.node.name:
         import _storage_spaces_test_support as support
 
@@ -29,14 +29,20 @@ def configuration(monkeypatch, request):
 
 
 def policy(service, *, prepared=4, allowed_key=4):
+    """The allowance of synth slots as the Gateway reads it: every synth that is not deleted is in use."""
+
     async def allowance(kind, *, session):
-        assert session.in_transaction() and session.is_active
+        assert kind == "synth" and session.in_transaction() and session.is_active
         assert session.bind is service._sf.kw["bind"]
-        count = await session.scalar(select(func.count()).select_from(AgentInstanceRow).where(prepared_as("personal" if kind == "assistant" else "company"), AgentInstanceRow.status.in_(("provisioning", "active", "suspended"))))
+        count = await session.scalar(select(func.count()).select_from(AgentInstanceRow).where(AgentInstanceRow.status != "deleted"))
         allowed = min(prepared, max(allowed_key, count))
         return SimpleNamespace(allowed=allowed, allowed_key=allowed_key, prepared=prepared, in_use=count, free=allowed - count)
 
     service.allowance_of = allowance
+
+
+def limits(*, synths=10, per_user=10):
+    agents_api_config.set_agents_api_config(AgentsApiConfig(enabled=True, synths=synths, synths_per_user=per_user))
 
 
 async def row_count(sf):
@@ -46,56 +52,99 @@ async def row_count(sf):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("limit", [0, 1])
-async def test_assistant_per_user_limit_precedes_new_enrollment_and_applies_to_admin(instances, limit):
+async def test_a_person_at_their_own_limit_is_refused_by_name_of_the_limit_administrators_included(instances, limit):
     service, _files, sf, _catalog = instances
-    agents_api_config.set_agents_api_config(AgentsApiConfig(enabled=True, ai_assistants_per_user=limit, ai_employees=4))
+    limits(synths=4, per_user=limit)
     policy(service)
     if limit:
         await create(service)
     with pytest.raises(Refusal) as error:
         await create(service)
-    assert error.value.reason == "ai-assistant-limit" and error.value.status == 409
-    assert error.value.extra == {"per_user": limit, "mine": limit, "allowed": 4, "in_use": limit}
+    assert error.value.reason == "synth-owner-limit" and error.value.status == 409
+    assert error.value.extra == {"per_user": limit, "mine": limit, "user_id": "alice"}
+    assert error.value.detail.startswith(f"You own {limit} synths, and each person can own at most {limit}.")
     assert await row_count(sf) == limit
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("status", ["provisioning", "active", "suspended", "ownerless"])
+async def test_the_company_at_its_limit_refuses_and_unfinished_paused_and_ownerless_synths_count(instances, status):
+    service, _files, sf, _catalog = instances
+    policy(service, allowed_key=2)
+    first, _second = await create(service, actor=BOB), await create(service)
+    async with sf() as session, session.begin():
+        row = await session.get(AgentInstanceRow, first.id)
+        if status == "ownerless":
+            from datetime import UTC, datetime
+
+            row.owner_id, row.previous_owner_id, row.ownerless_since, row.ownerless_reason = None, "bob", datetime.now(UTC), "account-off"
+        else:
+            row.status = status
+    for actor, mine, administrator in ((ALICE, 1, True), (BOB, 0 if status == "ownerless" else 1, False)):
+        with pytest.raises(Refusal) as error:
+            await create(service, actor=actor)
+        assert error.value.reason == "synth-limit"
+        assert error.value.extra == {"allowed": 2, "in_use": 2, "mine": mine, "administrator": administrator}
+        assert "as many synths as are allowed (2)" in error.value.detail
+    assert await row_count(sf) == 2
+
+
+@pytest.mark.asyncio
+async def test_a_deleted_synth_counts_toward_no_limit(instances):
+    service, _files, sf, _catalog = instances
+    limits(per_user=1)
+    policy(service, allowed_key=1)
+    first = await create(service)
+    async with sf() as session, session.begin():
+        (await session.get(AgentInstanceRow, first.id)).status = "deleted"
+    assert (await create(service)).id != first.id
+
+
+@pytest.mark.asyncio
+async def test_an_installation_above_its_key_keeps_every_synth_and_adds_none(instances):
+    """``allowed`` is the key's value even where more synths are in use than it allows."""
+    service, _files, sf, _catalog = instances
+    policy(service, allowed_key=3)
+    for _ in range(3):
+        await create(service)
+    policy(service, allowed_key=1)
+    with pytest.raises(Refusal) as error:
+        await create(service, actor=BOB)
+    assert error.value.reason == "synth-limit" and (error.value.extra["allowed"], error.value.extra["in_use"]) == (1, 3)
+    async with sf() as session:
+        assert set(await session.scalars(select(AgentInstanceRow.status))) == {"active"} and await row_count(sf) == 3
+
+
+@pytest.mark.asyncio
+async def test_without_a_storage_allowance_the_company_limit_is_the_key(instances):
+    service, _files, sf, _catalog = instances
+    limits(synths=1)
+    await create(service)
+    with pytest.raises(Refusal) as error:
+        await create(service, actor=BOB)
+    assert (error.value.reason, error.value.extra["allowed"]) == ("synth-limit", 1)
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("prepared", [0, 1])
-async def test_assistant_zero_or_negative_free_capacity_refuses_without_a_new_row(instances, prepared):
+async def test_no_free_storage_refuses_without_a_new_row(instances, prepared):
     service, _files, sf, _catalog = instances
     policy(service)
     if prepared:
-        await create(service)
         await create(service)
     policy(service, prepared=prepared)
     before = await row_count(sf)
     with pytest.raises(Refusal) as error:
         await create(service)
-    assert error.value.reason == "ai-assistant-none-free"
-    assert error.value.extra == {"per_user": 10, "mine": before, "allowed": prepared, "in_use": before}
+    assert error.value.reason == "synth-none-free"
+    assert error.value.extra == {"allowed": 4, "in_use": before}
     assert await row_count(sf) == before
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("allowed_key", [0, 1])
-async def test_employee_key_or_count_refuses_with_truthful_in_use(instances, allowed_key):
-    service, _files, sf, _catalog = instances
-    policy(service)
-    await create(service, custody="company")
-    policy(service, allowed_key=allowed_key)
-    with pytest.raises(Refusal) as error:
-        await create(service, custody="company")
-    assert error.value.reason == "ai-employee-limit"
-    assert error.value.extra == {"allowed": allowed_key, "in_use": 1}
-    assert await row_count(sf) == 1
-    with pytest.raises(AgentDenied):
-        await create(service, actor=BOB, custody="company", snapshot=definition("bob"))
 
 
 @pytest.mark.asyncio
 async def test_exact_creation_retry_bypasses_counts_and_allocates_no_second_home(instances):
     service, _files, sf, _catalog = instances
-    agents_api_config.set_agents_api_config(AgentsApiConfig(enabled=True, ai_assistants_per_user=1, ai_employees=1))
+    limits(synths=2, per_user=1)
     policy(service, prepared=1, allowed_key=1)
     creation_id = operation()
     original = await create(service, creation_id=creation_id)
@@ -107,95 +156,99 @@ async def test_exact_creation_retry_bypasses_counts_and_allocates_no_second_home
 
 
 @pytest.mark.asyncio
-async def test_simultaneous_creations_at_the_last_place_commit_only_one_intent(instances):
+async def test_simultaneous_creations_at_the_companys_last_place_commit_only_one(instances):
     service, _files, sf, _catalog = instances
-    policy(service, prepared=1, allowed_key=1)
-    outcomes = await asyncio.gather(create(service), create(service), return_exceptions=True)
+    policy(service, prepared=4, allowed_key=1)
+    outcomes = await asyncio.gather(create(service), create(service, actor=BOB), return_exceptions=True)
     accepted = [value for value in outcomes if not isinstance(value, BaseException)]
     refused = [value for value in outcomes if isinstance(value, Refusal)]
-    assert len(accepted) == len(refused) == 1 and refused[0].reason == "ai-assistant-none-free"
+    assert len(accepted) == len(refused) == 1 and refused[0].reason == "synth-limit"
     assert await row_count(sf) == 1
 
 
 @pytest.mark.asyncio
-async def test_custody_assigns_its_own_typed_slot_and_does_not_consume_another_kind(instances):
+async def test_two_creations_at_once_by_a_person_with_room_for_one_create_one(instances):
+    service, _files, sf, _catalog = instances
+    limits(per_user=1)
+    policy(service)
+    outcomes = await asyncio.gather(create(service), create(service), return_exceptions=True)
+    accepted = [value for value in outcomes if not isinstance(value, BaseException)]
+    refused = [value for value in outcomes if isinstance(value, Refusal)]
+    assert len(accepted) == len(refused) == 1 and refused[0].reason == "synth-owner-limit", outcomes
+    assert await row_count(sf) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("recorded", ["synth", "assistant", "employee"])
+async def test_every_synth_takes_a_synth_slot_and_never_consumes_a_user_or_company_slot(instances, recorded):
+    """A slot not yet relabelled still serves, whichever older kind it carries."""
     service, _files, sf, catalog = instances
     specs = list(catalog.volumes.values())
-    for spec, kind in zip(specs, ("employee", "assistant", "user", "company"), strict=True):
+    for spec, kind in zip(specs, ("user", recorded, recorded, "company"), strict=True):
         spec.kind = kind
-    policy(service, prepared=1, allowed_key=1)
-    assistant = await create(service)
-    employee = await create(service, custody="company")
+    policy(service, prepared=2, allowed_key=4)
+    first = await create(service, sharing="private")
+    second = await create(service)
     async with sf() as session:
-        rows = (await session.scalars(select(SpaceBackingRow).where(SpaceBackingRow.space_id.in_((assistant.home_id, employee.home_id))))).all()
-    by_home = {row.space_id: catalog.volumes[row.slot_id].kind for row in rows}
-    assert by_home == {assistant.home_id: "assistant", employee.home_id: "employee"}
+        rows = (await session.scalars(select(SpaceBackingRow).where(SpaceBackingRow.space_id.in_((first.home_id, second.home_id))))).all()
+    assert sorted(catalog.volumes[row.slot_id].kind for row in rows) == [recorded, recorded]
+    with pytest.raises(Refusal):
+        await create(service)
 
 
 @pytest.mark.asyncio
 async def test_typed_physical_exhaustion_retains_unfinished_identity_and_retry_never_takes_another_kind(instances):
     service, _files, sf, catalog = instances
     specs = list(catalog.volumes.values())
-    for spec, kind in zip(specs, ("assistant", "employee", "user", "company"), strict=True):
+    for spec, kind in zip(specs, ("synth", "user", "user", "company"), strict=True):
         spec.kind = kind
     policy(service)
     await create(service)
     creation_id = operation()
     with pytest.raises(Refusal) as error:
         await create(service, creation_id=creation_id)
-    assert error.value.reason == "ai-assistant-none-free"
+    assert error.value.reason == "synth-none-free"
     async with sf() as session:
         pending = await session.scalar(select(AgentInstanceRow).where(AgentInstanceRow.creation_id == creation_id))
         assert pending.status == "provisioning" and pending.home_id is None
         pending_id = pending.id
         assert await session.scalar(select(func.count()).select_from(SpaceBackingRow)) == 1
-    specs[2].kind = "assistant"
+    specs[2].kind = "synth"
     resumed = await create(service, creation_id=creation_id)
     assert resumed.id == pending_id and resumed.status == "active"
     async with sf() as session:
         binding = await session.scalar(select(SpaceBackingRow).where(SpaceBackingRow.space_id == resumed.home_id))
-    assert catalog.volumes[binding.slot_id].kind == "assistant"
+    assert catalog.volumes[binding.slot_id].kind == "synth"
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("request_kind", ["personal", "company", "company-copy"])
-async def test_http_late_kind_capacity_refusal_retains_intent_and_exact_retry_resumes_it(instances, monkeypatch, request_kind):
+@pytest.mark.parametrize("sharing", ["private", "shared"])
+async def test_http_late_capacity_refusal_retains_intent_and_exact_retry_resumes_it(instances, sharing):
     import httpx
-
-    from app.gateway.routers import agent_instances as routes
 
     service, _files, sf, catalog = instances
     specs = list(catalog.volumes.values())
-    for spec, kind in zip(specs, ("assistant", "employee", "user", "company"), strict=True):
+    for spec, kind in zip(specs, ("synth", "user", "user", "company"), strict=True):
         spec.kind = kind
     policy(service)
-    custody = "personal" if request_kind == "personal" else "company"
-    await create(service, custody=custody)
-    body = {"creation_id": operation(), "name": "New AI assistant" if custody == "personal" else "New AI employee"}
-    if request_kind == "company-copy":
-        source = await create(service)
-        endpoint = f"/api/agent-instances/{source.id}/company-copy"
-        body["generation"] = source.generation
-    else:
-        endpoint = "/api/agent-instances"
-        body.update(custody=custody, definition_name="analyst")
-        monkeypatch.setattr(routes, "_load_definition", AsyncMock(return_value=definition()))
+    await create(service, sharing=sharing)
+    body = {"creation_id": operation(), "name": "New synth", "sharing": sharing, "brief": "Help."}
     async with sf() as session:
         original_bindings = await session.scalar(select(func.count()).select_from(SpaceBackingRow))
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=http_app(service)), base_url="http://test") as client:
-        response = await client.post(endpoint, json=body)
+        response = await client.post("/api/agent-instances", json=body)
         assert response.status_code == 409, response.text
-        assert response.json()["reason"] == ("ai-assistant-none-free" if custody == "personal" else "ai-employee-limit")
+        assert response.json()["reason"] == "synth-none-free"
         assert response.json()["allowed"] == 4 and response.json()["in_use"] == 2
         async with sf() as session:
             pending = await session.scalar(select(AgentInstanceRow).where(AgentInstanceRow.creation_id == body["creation_id"]))
             assert pending is not None and pending.status == "provisioning" and pending.home_id is None
             pending_id = pending.id
             assert await session.scalar(select(func.count()).select_from(SpaceBackingRow)) == original_bindings
-        specs[2].kind = "assistant" if custody == "personal" else "employee"
-        response = await client.post(endpoint, json=body)
+        specs[2].kind = "synth"
+        response = await client.post("/api/agent-instances", json=body)
         assert response.status_code == 201, response.text
-        assert response.json()["id"] == pending_id and response.json()["status"] == "active"
+        assert response.json()["id"] == pending_id and response.json()["status"] == "active" and response.json()["sharing"] == sharing
         async with sf() as session:
             binding = await session.scalar(select(SpaceBackingRow).where(SpaceBackingRow.space_id == response.json()["home_id"]))
             assert binding.slot_id == specs[2].slot_id
@@ -239,20 +292,6 @@ async def test_actual_single_connection_creation_and_exact_retry_borrow_all_writ
 
 
 @pytest.mark.asyncio
-async def test_actual_single_connection_http_company_copy_borrows_source_snapshot_writer(instances):
-    import httpx
-
-    service, files, sf, _catalog = instances
-    await sql_human(service, files, sf)
-    policy(service)
-    source = await create(service)
-    async with asyncio.timeout(5), httpx.AsyncClient(transport=httpx.ASGITransport(app=http_app(service)), base_url="http://test") as client:
-        response = await client.post(f"/api/agent-instances/{source.id}/company-copy", json={"creation_id": operation(), "generation": source.generation, "name": "Company copy"})
-    assert response.status_code == 201, response.text
-    assert response.json()["owner_id"] == "alice" and response.json()["id"] != source.id
-
-
-@pytest.mark.asyncio
 async def test_actual_single_connection_http_conversation_creation_borrows_writer(instances):
     import httpx
     from test_agent_conversations import conversations
@@ -269,53 +308,49 @@ async def test_actual_single_connection_http_conversation_creation_borrows_write
 
 
 @pytest.mark.asyncio
-async def test_company_copy_non_admin_is_forbidden_only_after_visible_source_admission(instances):
-    import httpx
-
+@pytest.mark.parametrize("sharing", ["private", "shared"])
+async def test_anybody_creates_a_synth_of_either_kind_and_owns_it(instances, sharing):
+    """No administrator right is needed, also for a shared synth."""
     service, _files, _sf, _catalog = instances
-    source = await create(service, actor=BOB, snapshot=definition("bob"))
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=http_app(service, actor=BOB)), base_url="http://test") as client:
-        body = {"creation_id": operation(), "generation": source.generation, "name": "Company copy"}
-        response = await client.post(f"/api/agent-instances/{source.id}/company-copy", json=body)
-        hidden = await client.post(f"/api/agent-instances/{operation()}/company-copy", json={**body, "creation_id": operation()})
-    assert response.status_code == 403
-    assert hidden.status_code == 404
+    policy(service)
+    synth = await create(service, actor=BOB, sharing=sharing)
+    assert (synth.owner_id, synth.creator_id, synth.sharing, synth.status) == ("bob", "bob", sharing, "active")
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("status", ["provisioning", "active", "suspended", "deleted"])
-async def test_personal_count_includes_unfinished_and_paused_but_excludes_deleted(instances, status):
+@pytest.mark.parametrize("phase", ["binding", "publication"])
+async def test_a_creator_turned_off_midway_leaves_the_creation_unfinished_and_a_retry_once_on_finishes_it(instances, monkeypatch, phase):
     service, _files, sf, _catalog = instances
     policy(service)
-    first = await create(service)
-    async with sf() as session, session.begin():
-        (await session.get(AgentInstanceRow, first.id)).status = status
-    agents_api_config.set_agents_api_config(AgentsApiConfig(enabled=True, ai_assistants_per_user=1, ai_employees=4))
-    if status == "deleted":
-        second = await create(service)
-        assert second.id != first.id
-    else:
-        with pytest.raises(Refusal) as error:
-            await create(service)
-        assert error.value.reason == "ai-assistant-limit" and error.value.extra["mine"] == 1
-
-
-@pytest.mark.asyncio
-async def test_company_retry_rechecks_current_provisioning_authority(instances):
-    from deerflow.spaces.contract import ResolvedPrincipal
-
-    service, _files, _sf, _catalog = instances
-    policy(service)
-    creation_id = operation()
-    await create(service, creation_id=creation_id, custody="company")
     human = service.directory.human
+    off = [False]
 
-    async def demoted(reference):
-        return ResolvedPrincipal(ALICE, False) if reference == ALICE else await human(reference)
+    async def current(reference):
+        return None if reference == ALICE and off[0] else await human(reference)
 
-    service.directory.human = demoted
-    with pytest.raises(AgentDenied, match="provisioning authority"):
-        await create(service, creation_id=creation_id, custody="company")
+    service.directory.human = current
+    method = "_bind_home" if phase == "binding" else "_finish"
+    original = getattr(service, method)
+
+    async def turn_off(*args):
+        off[0] = True
+        return await original(*args)
+
+    monkeypatch.setattr(service, method, turn_off)
+    creation_id = operation()
+    with pytest.raises((AgentDenied, InvalidPrincipal)):
+        await create(service, creation_id=creation_id)
+    async with sf() as session:
+        row = (await session.scalars(select(AgentInstanceRow))).one()
+        assert row.status == "provisioning"
+        assert (row.home_id is None) == (phase == "binding")
+        retained_id, retained_home = row.id, row.home_id
+    off[0] = False
+    monkeypatch.setattr(service, method, original)
+    ready = await create(service, creation_id=creation_id)
+    assert ready.id == retained_id and ready.status == "active"
+    if retained_home is not None:
+        assert ready.home_id == retained_home
 
 
 def http_app(service, *, actor=ALICE):
@@ -329,29 +364,33 @@ def http_app(service, *, actor=ALICE):
 
 
 @pytest.mark.asyncio
-async def test_list_reports_callers_current_ai_assistant_counts(instances):
+async def test_the_list_answers_the_callers_counts_and_when_it_was_read(instances):
+    from datetime import UTC, datetime
+
     import httpx
 
     service, _files, _sf, _catalog = instances
     policy(service)
     await create(service)
+    await create(service, actor=BOB)
+    before = datetime.now(UTC)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=http_app(service)), base_url="http://test") as client:
         response = await client.get("/api/agent-instances")
+    after = datetime.now(UTC)
     assert response.status_code == 200
-    assert response.json()["ai_assistants"] == {"per_user": 10, "allowed": 4, "in_use": 1, "mine": 1}
+    body = response.json()
+    assert body["synths"] == {"per_user": 10, "allowed": 4, "in_use": 2, "mine": 1}
+    assert "ai_assistants" not in body and before <= datetime.fromisoformat(body["loaded_at"]) <= after
 
 
 @pytest.mark.asyncio
-async def test_unavailable_creation_refuses_before_enrollment(instances, monkeypatch):
+async def test_unavailable_creation_refuses_before_enrollment(instances):
     import httpx
-
-    from app.gateway.routers import agent_instances as routes
 
     service, _files, sf, _catalog = instances
     service.execution_probe = AsyncMock(return_value=SimpleNamespace(execution="unavailable", reason="operator-hold"))
-    monkeypatch.setattr(routes, "_load_definition", AsyncMock(return_value=definition()))
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=http_app(service)), base_url="http://test") as client:
-        response = await client.post("/api/agent-instances", json={"creation_id": operation(), "name": "Analyst", "definition_name": "analyst"})
+        response = await client.post("/api/agent-instances", json={"creation_id": operation(), "name": "Analyst", "sharing": "private", "brief": ""})
     assert response.status_code == 409 and response.json()["reason"] == "execution-unavailable"
     assert response.json()["execution_reason"] == "operator-hold" and await row_count(sf) == 0
 
@@ -377,44 +416,6 @@ async def test_conversation_creation_checks_grants_then_execution_before_creatin
         denied = await client.post(f"/api/agent-instances/{instance.id}/conversations", json={"creation_id": operation()})
     assert denied.status_code == 404
     service.execution_probe.assert_not_awaited()
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("phase", ["binding", "publication"])
-async def test_revoked_company_authority_cannot_bind_or_publish_and_retry_preserves_intent(instances, monkeypatch, phase):
-    from deerflow.spaces.contract import ResolvedPrincipal
-
-    service, _files, sf, _catalog = instances
-    policy(service)
-    human = service.directory.human
-    revoked = [False]
-
-    async def current(reference):
-        return ResolvedPrincipal(ALICE, False) if reference == ALICE and revoked[0] else await human(reference)
-
-    service.directory.human = current
-    method = "_bind_home" if phase == "binding" else "_finish"
-    original = getattr(service, method)
-
-    async def demote(*args):
-        revoked[0] = True
-        return await original(*args)
-
-    monkeypatch.setattr(service, method, demote)
-    creation_id = operation()
-    with pytest.raises(AgentDenied, match="provisioning authority"):
-        await create(service, creation_id=creation_id, custody="company")
-    async with sf() as session:
-        row = (await session.scalars(select(AgentInstanceRow))).one()
-        assert row.status == "provisioning"
-        assert (row.home_id is None) == (phase == "binding")
-        retained_id, retained_home = row.id, row.home_id
-    revoked[0] = False
-    monkeypatch.setattr(service, method, original)
-    ready = await create(service, creation_id=creation_id, custody="company")
-    assert ready.id == retained_id and ready.status == "active"
-    if retained_home is not None:
-        assert ready.home_id == retained_home
 
 
 @pytest.mark.asyncio

@@ -210,7 +210,8 @@ class InstanceMemory:
             return pending.result()
         try:
             storage = _bridge(execution.owner_loop, self.bind(actor=execution.requester, instance_id=execution.instance.id, execution=execution))
-            manager = base.with_storage(storage)
+            # The synth's brief is the one this run was admitted with; a write made after the owner changed it is refused.
+            manager = base.with_storage(storage, synth=True, brief=execution.definition.soul)
             with self._lock:
                 if self._closed:
                     raise AgentDenied("The instance memory service is closed")
@@ -393,10 +394,36 @@ class SqlMemoryStorage(MemoryStorage):
 
         return self._call(write=True, operation=clear)
 
+    def clear_summaries(self):
+        """Empty the summaries an earlier assistant kept of its owner and keep every fact. Only the owner's own routes call it."""
+
+        def clear(row):
+            document = copy.deepcopy(row.document)
+            empty = create_empty_memory()
+            document["user"], document["history"] = empty["user"], empty["history"]
+            document["revision"] += 1
+            document["lastUpdated"] = utc_now_iso_z()
+            row.document = _document(document, self.scope.instance.id, incoming=True)
+            return document
+
+        return self._call(write=True, operation=clear)
+
     def replace_from_import(self, memory_data, *, agent_name, user_id, updater):
-        """Validate/cap through the existing updater, then retire older jobs."""
+        """Validate/cap through the existing updater, then retire older jobs.
+
+        An import brings facts and nothing else: no summary of anyone, and no conversation a fact was learned in.
+        The thread ids of an export (or of anybody's document) are not kept; what the owner imports is the owner's.
+        """
         if len(json.dumps(memory_data, ensure_ascii=False, allow_nan=False).encode("utf-8")) > MAX_DOCUMENT_BYTES:
             raise ValueError("The instance memory import exceeds 4 MiB")
+        if isinstance(memory_data, dict):
+            facts = memory_data.get("facts")
+            memory_data = {
+                **memory_data,
+                "user": {},
+                "history": {},
+                **({"facts": [{**fact, "source": "import"} if isinstance(fact, dict) else fact for fact in facts]} if isinstance(facts, list) else {}),
+            }
         token = _replacement.set(self)
         try:
             return updater.import_memory_data(memory_data, agent_name=agent_name, user_id=user_id, replace_shared_summaries=True)

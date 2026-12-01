@@ -141,7 +141,7 @@ test.each(["allow_temporary", "deny"])(
     expect(screen.queryByText(`You answered: ${value}`)).toBeNull();
   },
 );
-test("a managers-only refusal is associated with its network card even after its answer was recorded", () => {
+test("an owner-only refusal is associated with its network card even after its answer was recorded", () => {
   show({
     refused: "request",
     answered: {
@@ -155,13 +155,13 @@ test("a managers-only refusal is associated with its network card even after its
     },
   });
   expect(
-    screen.getByText("Only people who can manage Researcher can allow a site."),
+    screen.getByText("Only Researcher's owner can allow a site."),
   ).toBeDefined();
   expect(screen.queryByText(/example.test is allowed/)).toBeNull();
 });
 test("a matching network refusal is visible before the answered message returns", () => {
   show({ refused: "request" });
   expect(screen.getByRole("alert").textContent).toBe(
-    "Only people who can manage Researcher can allow a site.",
+    "Only Researcher's owner can allow a site.",
   );
 });

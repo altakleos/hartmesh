@@ -1,5 +1,6 @@
 "use client";
 
+import { useSearchParams } from "next/navigation";
 import { useEffect, useId, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -12,8 +13,11 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { TelegramInstanceNote } from "@/components/workspace/telegram/instance-controls";
+import { TelegramPolicySection } from "@/components/workspace/telegram/policy-section";
+import { readSynthAddress } from "@/core/agent-instances/addresses";
 import * as api from "@/core/agent-instances/api";
-import { agentBlock, INSPECT } from "@/core/agent-instances/presentation";
+import { agentBlock } from "@/core/agent-instances/presentation";
+import { isOwner } from "@/core/agent-instances/synths";
 import { awaitAbortable } from "@/core/api/abort";
 import { useAgentInstances } from "@/core/features";
 import { useI18n } from "@/core/i18n/hooks";
@@ -21,25 +25,70 @@ import { useSpaceActionSignal } from "@/core/spaces/lifetime";
 
 import { AgentAvailabilityNotice } from "./agent-header";
 import { BriefSettings } from "./brief-settings";
-import { CompanyCopyAction } from "./company-copy";
-import { ConfigurationProposals } from "./configuration-proposals";
 import { DeleteAgentDialog } from "./delete-agent-dialog";
+import { ConnectionsReadOnly, OwnerConnections } from "./instance-connections";
 import {
   LifecycleFailure,
   useLifecycleActions,
   useLifecycleModal,
 } from "./lifecycle-actions";
+import { MemorySection } from "./memory-tab";
+import { PeopleSection } from "./people-section";
+
+/** An address may name the section to show. */
+function Section({
+  id,
+  heading,
+  children,
+}: {
+  id: "people" | "connections" | "memory" | "telegram";
+  heading?: string;
+  children: React.ReactNode;
+}) {
+  const search = useSearchParams();
+  const wanted = readSynthAddress(search).section === id;
+  const element = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (wanted) element.current?.scrollIntoView?.({ block: "start" });
+  }, [wanted]);
+  return (
+    <section
+      ref={element}
+      id={`synth-${id}`}
+      aria-label={heading}
+      className="space-y-3"
+    >
+      {heading && <h3 className="text-lg font-medium">{heading}</h3>}
+      {children}
+    </section>
+  );
+}
 
 export function SettingsTab() {
   const { instance } = useLifecycleActions();
+  return isOwner(instance) ? <OwnerSettings /> : <SharedSettings />;
+}
+
+/** For a person it is shared with: there to read, and nothing can be changed. */
+function SharedSettings() {
+  const { instance, refresh } = useLifecycleActions();
   const { t } = useI18n();
-  return !(instance.permissions & INSPECT) ? (
-    <p>{t.agentInstances.access.manageNeedsInspect(instance.name)}</p>
-  ) : (
-    <SettingsControls />
+  const copy = t.agentInstances;
+  return (
+    <section className="space-y-5">
+      <h2 className="text-lg font-medium">{copy.tabs.settings}</h2>
+      <Section id="people">
+        <PeopleSection instance={instance} changed={() => void refresh()} />
+      </Section>
+      <Section id="connections" heading={copy.connections.heading}>
+        <ConnectionsReadOnly instance={instance} />
+      </Section>
+      <p>{copy.settings.automatic(instance.name)}</p>
+    </section>
   );
 }
-function SettingsControls() {
+
+function OwnerSettings() {
   const actions = useLifecycleActions();
   const { instance } = actions;
   const feature = useAgentInstances();
@@ -56,9 +105,7 @@ function SettingsControls() {
     null,
   );
   const [unconfirmed, setUnconfirmed] = useState(false);
-  const [confirmation, setConfirmation] = useState<
-    "suspend" | "archive" | null
-  >(null);
+  const [pausing, setPausing] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const block = agentBlock(instance, feature);
   const [briefBusy, setBriefBusy] = useState(false);
@@ -107,7 +154,7 @@ function SettingsControls() {
     }
   }
   return (
-    <section className="space-y-5">
+    <section className="space-y-8">
       <h2 className="text-lg font-medium">{copy.tabs.settings}</h2>
       {block && <AgentAvailabilityNotice instance={instance} block={block} />}
       <div className="space-y-2">
@@ -136,97 +183,90 @@ function SettingsControls() {
           onBusy={setBriefBusy}
         />
       )}
-      {feature.configurationProposals && instance.custody === "company" && (
-        <ConfigurationProposals />
+      <Section id="people">
+        <PeopleSection
+          instance={instance}
+          changed={() => void actions.refresh()}
+        />
+      </Section>
+      {feature.connections && (
+        <Section id="connections" heading={copy.connections.heading}>
+          <OwnerConnections instance={instance} disabled={actions.busy} />
+        </Section>
       )}
+      <Section id="memory" heading={copy.memory(instance.name)}>
+        <MemorySection
+          instance={instance}
+          lifecyclePending={actions.pending}
+          switchDisabled={unavailable || unconfirmed}
+        />
+      </Section>
+      <Section id="telegram">
+        <TelegramPolicySection instance={instance} />
+      </Section>
       <div className="flex flex-wrap gap-2">
         {instance.status === "active" && (
           <Button
             type="button"
             variant="outline"
-            disabled={unavailable || unconfirmed}
-            onClick={() => setConfirmation("suspend")}
+            disabled={disabled || unconfirmed || !actions.canApply("suspend")}
+            onClick={() => setPausing(true)}
           >
-            {copy.suspend}
+            {t.synths.pause.button}
           </Button>
         )}
         {instance.status === "suspended" && (
           <Button
             type="button"
-            disabled={unavailable || unconfirmed}
+            disabled={disabled || unconfirmed || !actions.canApply("restore")}
             onClick={() => void actions.change({ action: "restore" })}
           >
-            {copy.restore}
+            {t.synths.pause.resume}
           </Button>
         )}
-        {instance.status === "archived" && (
-          <Button
-            type="button"
-            disabled={unavailable || unconfirmed}
-            onClick={() => void actions.change({ action: "restore" })}
-          >
-            {copy.bringBack}
-          </Button>
-        )}
-        {instance.status !== "deleted" && (
-          <Button
-            type="button"
-            variant="destructive"
-            disabled={
-              disabled ||
-              unconfirmed ||
-              (!!block && block.reason !== "space-unverified")
-            }
-            onClick={() => setDeleting(true)}
-          >
-            {copy.delete}
-          </Button>
-        )}
+        <Button
+          type="button"
+          variant="destructive"
+          disabled={disabled || unconfirmed || !actions.canApply("delete")}
+          onClick={() => setDeleting(true)}
+        >
+          {copy.delete}
+        </Button>
       </div>
-      <CompanyCopyAction disabled={disabled || unconfirmed} />
       <p>{copy.settings.automatic(instance.name)}</p>
-      <ActionConfirmation
-        action={confirmation}
-        close={() => setConfirmation(null)}
-      />
+      <PauseConfirmation open={pausing} close={() => setPausing(false)} />
       <DeleteAgentDialog open={deleting} onOpenChange={setDeleting} />
     </section>
   );
 }
-function ActionConfirmation({
-  action,
+function PauseConfirmation({
+  open,
   close,
 }: {
-  action: "suspend" | "archive" | null;
+  open: boolean;
   close: () => void;
 }) {
   const actions = useLifecycleActions();
   const { instance } = actions;
   const { t } = useI18n();
   const copy = t.agentInstances;
-  useLifecycleModal(action !== null);
+  useLifecycleModal(open);
   const unknown =
     actions.receipt?.phase === "unconfirmed" &&
-    actions.receipt.body.action === action;
+    actions.receipt.body.action === "suspend";
   return (
     <Dialog
-      open={action !== null}
-      onOpenChange={(open) => {
-        if (!open && !actions.busy) close();
+      open={open}
+      onOpenChange={(value) => {
+        if (!value && !actions.busy) close();
       }}
     >
       <DialogContent showCloseButton={!actions.busy}>
-        <DialogTitle>
-          {action === "suspend" ? copy.suspend : copy.archive}
-        </DialogTitle>
+        <DialogTitle>{t.synths.pause.title(instance.name)}</DialogTitle>
         <DialogDescription>
-          {action === "suspend"
-            ? copy.settings.pauseConfirm(instance.name)
-            : copy.settings.retireConfirm(instance.name, instance.custody)}
+          {t.synths.pause.body(instance.name)}
         </DialogDescription>
-        {instance.activity.running_runs > 0 && (
-          <p>{copy.settings.runningNow(instance.name)}</p>
-        )}
+        {instance.working && <p>{copy.settings.runningNow(instance.name)}</p>}
         {unknown && <p role="status">{copy.unconfirmed}</p>}
         {!!actions.failure && <LifecycleFailure error={actions.failure} />}
         <DialogFooter>
@@ -242,27 +282,20 @@ function ActionConfirmation({
             type="button"
             disabled={
               actions.busy ||
-              !actions.canApply(action ?? undefined) ||
+              !actions.canApply("suspend") ||
               (actions.pending && !unknown)
             }
             onClick={() => {
-              if (unknown) {
-                void actions.retry().then((outcome) => {
-                  if (outcome === "complete" || outcome === "pending") close();
-                });
-                return;
-              }
-              if (action)
-                void actions.change({ action }).then((outcome) => {
-                  if (outcome === "complete" || outcome === "pending") close();
-                });
+              void (
+                unknown
+                  ? actions.retry()
+                  : actions.change({ action: "suspend" })
+              ).then((outcome) => {
+                if (outcome === "complete" || outcome === "pending") close();
+              });
             }}
           >
-            {unknown
-              ? copy.retry
-              : action === "suspend"
-                ? copy.suspend
-                : copy.archive}
+            {unknown ? copy.retry : t.synths.pause.button}
           </Button>
         </DialogFooter>
       </DialogContent>

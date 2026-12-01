@@ -516,6 +516,7 @@ class AgentWork:
         action = request.action
         if action == "reconcile_attempt":
             from deerflow.agent_instances.lifecycle import InstanceLifecycle
+            from deerflow.agent_instances.ownership import OWNER_CHANGES
 
             attempt = await session.get(AgentWorkAttemptRow, request.attempt_id)
             containment = await session.get(AgentLifecycleRow, (parent.id, request.containment_operation_id))
@@ -527,6 +528,8 @@ class AgentWork:
                 or attempt.work_id != row.id
                 or attempt.status not in UNRESOLVED
                 or not containment
+                # A change of owner contains nothing.
+                or containment.request.get("action") in OWNER_CHANGES
                 or containment.phase not in {"complete", "abandoned"}
                 or containment.generation < attempt.instance_generation
                 or containment.home_id != parent.home_id

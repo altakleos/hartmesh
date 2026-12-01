@@ -33,6 +33,7 @@ import {
   resolveArtifactURL,
 } from "@/core/artifacts/utils";
 import { useI18n } from "@/core/i18n/hooks";
+import { getMessageRunId } from "@/core/messages/run-duration";
 import { formatTokenCount } from "@/core/messages/usage";
 import type { TokenDebugStep } from "@/core/messages/usage-model";
 import {
@@ -49,6 +50,7 @@ import { useMaybeBrowserView } from "../browser-view";
 import { FlipDisplay } from "../flip-display";
 import { Tooltip } from "../tooltip";
 
+import { ConnectionUse } from "./connection-use";
 import { MarkdownContent } from "./markdown-content";
 import { NetworkDenials } from "./network-denials";
 
@@ -584,6 +586,7 @@ function browserToolLabel(
 
 function ToolCall({
   id,
+  runId,
   messageId,
   name,
   args,
@@ -593,9 +596,11 @@ function ToolCall({
   deferBrowserPreview = false,
   tokenDebugStep,
   browserView,
+  libraryPath,
   threadId,
 }: {
   id?: string;
+  runId?: string;
   messageId?: string;
   name: string;
   args: Record<string, unknown>;
@@ -605,6 +610,7 @@ function ToolCall({
   deferBrowserPreview?: boolean;
   tokenDebugStep?: TokenDebugStep;
   browserView?: BrowserViewMeta;
+  libraryPath?: string;
   threadId?: string;
 }) {
   const { t } = useI18n();
@@ -959,6 +965,19 @@ function ToolCall({
         icon={ListTodoIcon}
       ></ChainOfThoughtStep>
     );
+  } else if (conversation.agent && libraryPath) {
+    return (
+      <ChainOfThoughtStep
+        key={id}
+        label={resolveLabel(
+          t.synths.files.savedBySynth(
+            conversation.agent.name,
+            libraryPath.split("/").at(-1) ?? libraryPath,
+          ),
+        )}
+        icon={BookOpenTextIcon}
+      />
+    );
   } else {
     const description: string | undefined = (args as { description: string })
       ?.description;
@@ -966,6 +985,20 @@ function ToolCall({
       <ChainOfThoughtStep
         key={id}
         label={resolveLabel(description ?? t.toolCalls.useTool(name))}
+        description={
+          conversation.agent &&
+          threadId &&
+          runId &&
+          id &&
+          result !== undefined ? (
+            <ConnectionUse
+              threadId={threadId}
+              runId={runId}
+              callId={id}
+              name={conversation.agent.name}
+            />
+          ) : undefined
+        }
         icon={WrenchIcon}
       ></ChainOfThoughtStep>
     );
@@ -983,10 +1016,13 @@ interface CoTReasoningStep extends GenericCoTStep<"reasoning"> {
 }
 
 interface CoTToolCallStep extends GenericCoTStep<"toolCall"> {
+  runId?: string;
   name: string;
   args: Record<string, unknown>;
   result?: string;
   browserView?: BrowserViewMeta;
+  /** Where the synth's own save to the library put the file. */
+  libraryPath?: string;
 }
 
 interface CoTAssistantTextStep extends GenericCoTStep<"assistantText"> {
@@ -1005,6 +1041,7 @@ function indexToolCallData(messages: Message[]) {
   const toolCallResults = new Map<string, string>();
   const browserViews = new Map<string, BrowserViewMeta>();
   const networkDenied = new Map<string, { host: string; port: number }>();
+  const libraryPaths = new Map<string, string>();
 
   for (const message of messages) {
     if (message.type !== "tool") {
@@ -1031,6 +1068,12 @@ function indexToolCallData(messages: Message[]) {
     if (!message.tool_call_id) continue;
 
     const toolCallId = message.tool_call_id;
+    const libraryPath: unknown =
+      artifact && typeof artifact === "object"
+        ? Reflect.get(artifact, "library_path")
+        : null;
+    if (typeof libraryPath === "string" && libraryPath)
+      libraryPaths.set(toolCallId, libraryPath);
     if (!toolCallResults.has(toolCallId)) {
       const result = extractTextFromMessage(message);
       if (result) {
@@ -1050,7 +1093,7 @@ function indexToolCallData(messages: Message[]) {
     }
   }
 
-  return { browserViews, toolCallResults, networkDenied };
+  return { browserViews, libraryPaths, toolCallResults, networkDenied };
 }
 
 function convertToSteps(
@@ -1058,7 +1101,7 @@ function convertToSteps(
   toolData = indexToolCallData(messages),
 ): CoTStep[] {
   const steps: CoTStep[] = [];
-  const { browserViews, toolCallResults } = toolData;
+  const { browserViews, libraryPaths, toolCallResults } = toolData;
   for (const [messageIndex, message] of messages.entries()) {
     if (message.type === "ai") {
       // Reasoning precedes the answer text it produced, so it is pushed first:
@@ -1091,6 +1134,7 @@ function convertToSteps(
           id: tool_call.id,
           messageId: message.id,
           type: "toolCall",
+          runId: getMessageRunId(message),
           name: tool_call.name,
           args: tool_call.args,
         };
@@ -1106,6 +1150,7 @@ function convertToSteps(
             }
           }
           step.browserView = browserViews.get(toolCallId);
+          step.libraryPath = libraryPaths.get(toolCallId);
         }
         steps.push(step);
       }

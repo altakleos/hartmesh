@@ -118,7 +118,7 @@ async def test_change_while_sending_receipt_is_persisted(tmp_path, monkeypatch):
         [choice] = connections.list_connections(bound.instance.id, manager=True)
         connections.change_grant(bound.instance.id, choice["id"], "manager", give=True)
         [tool], _ = await runtime.issue_connection_tools(bound)
-        with pytest.raises(runtime.ConnectionRefused, match="took away"):
+        with pytest.raises(runtime.ConnectionRefused, match="switched this connection off"):
             await tool.ainvoke({"type": "tool_call", "name": tool.name, "id": "stopped", "args": {"text": "hello"}})
         assert outcomes == ["sending", "refused"]
         assert all(b'"tools/call"' not in req.body for req in stub.requests)

@@ -52,7 +52,7 @@ async def test_installed_form_accepts_only_a_live_employee_model_issuance(instan
 
     from langgraph.graph import END, START, MessagesState, StateGraph
     from langgraph.prebuilt import ToolNode
-    from test_agent_configuration_proposals import setup, source
+    from test_agent_configuration_proposals import setup
 
     from deerflow.agent_instances.conversations import AGENT_EXECUTION_CONTEXT_KEY
     from deerflow.agent_instances.middleware import InstanceAuthorityMiddleware
@@ -110,7 +110,7 @@ async def test_installed_form_accepts_only_a_live_employee_model_issuance(instan
         receipt = result.artifact["configuration_proposal"]
         assert receipt["field"] == "work_policy.enabled" and receipt["proposed_value"] is True
         owner = PrincipalRef("human", execution.instance.owner_id)
-        review = await service.detail(owner, execution.instance.id, receipt["id"], source)
+        review = await service.detail(owner, execution.instance.id, receipt["id"])
         assert review["status"] == "open" and not review["current_value"]
         state.id = None
         middleware._observe_response(state, SimpleNamespace(execution_info=SimpleNamespace(task_id="host-model-task")))
@@ -120,7 +120,7 @@ async def test_installed_form_accepts_only_a_live_employee_model_issuance(instan
         wrong = AIMessage(content="", tool_calls=[{"id": "bad", "name": broken.name, "args": {"enabled": False}}])
         middleware._observe_response(wrong, SimpleNamespace(execution_info=SimpleNamespace(task_id="wrong-package")))
         assert (await invoke(wrong, runtime)).status == "error"
-        rows = (await service.list(owner, execution.instance.id, source))["proposals"]
+        rows = (await service.list(owner, execution.instance.id))["proposals"]
         assert len(rows) == 2
         environment.run_record.abort_event.set()
         assert (await invoke(state, runtime)).status == "error"

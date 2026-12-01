@@ -25,7 +25,7 @@ def prepared_sample():
         "peak_bytes": 192 << 20,
         "observed_peak_bytes": 191 << 20,
         "reported_memory": {"limit_bytes": 256 << 20, "peak_bytes": 192 << 20},
-        "document": {"command": "prepare", "returncode": 0, "verdict": "complete", "prepared": {"user": 10, "assistant": 10, "employee": 10, "company": 1}, "spaces": [{"mounted": True} for _ in range(31)]},
+        "document": {"command": "prepare", "returncode": 0, "verdict": "complete", "prepared": {"user": 10, "synth": 20, "company": 1}, "spaces": [{"mounted": True} for _ in range(31)]},
     }
 
 
@@ -62,13 +62,42 @@ def test_process_exit_zero_cannot_qualify_bad_preparation_or_memory(mutation):
 
 def test_baseline_admission_removes_only_new_telemetry_and_margin_requirements():
     sample = prepared_sample()
+    sample["document"]["prepared"] = qualification.BASELINE_COUNTS
     sample["reported_memory"] = None
     sample["peak_bytes"] = 128 << 20
     sample["limit_bytes"] = 128 << 20
-    qualification.validate_sample(sample, require_telemetry=False, require_margin=False, expected_limit=128 << 20)
+    qualification.validate_sample(sample, require_telemetry=False, require_margin=False, expected_limit=128 << 20, expected_counts=qualification.BASELINE_COUNTS)
     sample["document"]["returncode"] = 1
     with pytest.raises(ValueError, match="did not complete"):
-        qualification.validate_sample(sample, require_telemetry=False, require_margin=False, expected_limit=128 << 20)
+        qualification.validate_sample(sample, require_telemetry=False, require_margin=False, expected_limit=128 << 20, expected_counts=qualification.BASELINE_COUNTS)
+
+
+def test_each_image_must_prepare_the_pool_its_own_keys_call_for():
+    """The image under test prepares synth slots and the baseline the older agent kinds; neither passes for the other."""
+    synth, older = prepared_sample(), prepared_sample()
+    older["document"]["prepared"] = {"user": 10, "assistant": 10, "employee": 10, "company": 1}
+    qualification.validate_sample(synth)
+    with pytest.raises(ValueError, match="all 31 spaces"):
+        qualification.validate_sample(older)
+    with pytest.raises(ValueError, match="all 31 spaces"):
+        qualification.validate_sample(synth, expected_counts=qualification.BASELINE_COUNTS)
+
+
+def test_the_fixture_gives_both_images_a_pool_of_the_same_size_and_the_image_under_test_ignores_the_older_keys():
+    """One .env feeds both images, so the memory readings compare like with like."""
+    from pathlib import Path
+
+    from app.gateway import storage_init
+    from deerflow.spaces.provision import plan_counts
+
+    environ = dict(line.split("=", 1) for line in qualification.fixture_env(Path("/srv/hartmesh-memory")))
+    assert plan_counts(storage_init.parse_plan(environ)) == qualification.COUNTS
+    older = {key: value for key, value in environ.items() if key.startswith("HARTMESH_AI_")}
+    assert set(older) == {"HARTMESH_AI_ASSISTANTS_PER_USER", "HARTMESH_AI_EMPLOYEES", "HARTMESH_AI_ASSISTANT_STORAGE_GIB", "HARTMESH_AI_EMPLOYEE_STORAGE_GIB"}
+    users = int(environ["HARTMESH_USERS"])
+    assert sum(qualification.COUNTS.values()) == sum(qualification.BASELINE_COUNTS.values()) == users + users * int(older["HARTMESH_AI_ASSISTANTS_PER_USER"]) + int(older["HARTMESH_AI_EMPLOYEES"]) + 1 == 31
+    # The image under test is unmoved by the older keys: the same plan with them removed.
+    assert storage_init.parse_plan({key: value for key, value in environ.items() if key not in older}) == storage_init.parse_plan(environ)
 
 
 @pytest.mark.parametrize("limit", [256 << 20, 384 << 20])
@@ -183,8 +212,11 @@ def test_failed_margin_retains_all_readings_and_never_passes_run(monkeypatch, tm
     monkeypatch.setattr(qualification, "command", lambda *args: "fixture-source")
     monkeypatch.setattr(qualification, "profile_service", lambda *args, **kwargs: {"fixture": True})
     monkeypatch.setattr(qualification, "verify_mounts", lambda *args: None)
+    events = []
+    monkeypatch.setattr(qualification, "use_older_kinds", lambda data: events.append(("older-kinds", data)))
 
     def measured(compose_file, directory, name, **kwargs):
+        events.append(("sample", name))
         sample = prepared_sample()
         sample["name"] = name
         if name == "candidate-empty-pool":
@@ -192,6 +224,7 @@ def test_failed_margin_retains_all_readings_and_never_passes_run(monkeypatch, tm
         elif name.startswith("baseline-"):
             sample["limit_bytes"] = 128 << 20
             sample["peak_bytes"] = 128 << 20
+            sample["document"]["prepared"] = qualification.BASELINE_COUNTS
         return sample
 
     monkeypatch.setattr(qualification, "measure", measured)
@@ -204,6 +237,65 @@ def test_failed_margin_retains_all_readings_and_never_passes_run(monkeypatch, tm
     assert result["margin_failures"] == ["candidate-empty-pool"]
     assert len(result["samples"]) == 16
     assert {row["name"] for row in result["samples"]} >= {"candidate-fresh-5", "candidate-restart-5", "baseline-fresh-5"}
+    # The baseline leg starts from the older kinds, once, after every candidate sample, so no restart reads a rewritten pool.
+    names = [value for kind, value in events if kind == "sample"]
+    assert [kind for kind, _ in events].count("older-kinds") == 1
+    turn = [kind for kind, _ in events].index("older-kinds")
+    assert all(name.startswith("candidate-") for name in names[:turn]) and len(names[:turn]) == 11
+    assert all(name.startswith("baseline-") for name in names[turn:])
+
+
+def synth_inventory(synths=20):
+    import json
+
+    slots = [{"slot_id": f"{index:032x}", "kind": "user", "max_bytes": 1 << 30} for index in range(10)]
+    slots += [{"slot_id": f"{100 + index:032x}", "kind": "synth", "max_bytes": 1 << 30} for index in range(synths)]
+    slots.append({"slot_id": f"{900:032x}", "kind": "company", "max_bytes": 1 << 30})
+    return json.dumps({"schema_version": 2, "volumes": slots}, sort_keys=True)
+
+
+def test_the_baseline_reads_the_inventory_with_only_the_older_kinds_and_nothing_else_changed():
+    import json
+
+    document = json.loads(qualification.older_inventory_text(synth_inventory()))
+    original = json.loads(synth_inventory())
+    kinds = [entry["kind"] for entry in document["volumes"]]
+    assert "synth" not in kinds and set(kinds) == {"user", "assistant", "employee", "company"}
+    assert {kind: kinds.count(kind) for kind in set(kinds)} == qualification.BASELINE_COUNTS
+    # Only the kind moves: identities, sizes and order are those the candidate prepared.
+    assert [{**entry, "kind": None} for entry in document["volumes"]] == [{**entry, "kind": None} for entry in original["volumes"]]
+    assert document["schema_version"] == 2
+
+
+@pytest.mark.parametrize("synths", [0, 19, 21])
+def test_an_inventory_without_the_candidates_twenty_synth_slots_is_not_passed_to_the_baseline(synths):
+    with pytest.raises(ValueError, match="synth slots"):
+        qualification.older_inventory_text(synth_inventory(synths))
+
+
+def test_the_pool_is_rewritten_in_place_and_read_back(monkeypatch, tmp_path):
+    written = []
+    state = {"text": synth_inventory()}
+
+    def read(*args):
+        assert args[:2] == ("sudo", "cat") and args[2] == str(tmp_path / "spaces/inventory.v2.json")
+        return state["text"].strip()
+
+    def tee(argv, *, input, **kwargs):
+        # In place through the host's root, so the file keeps its owner and mode.
+        assert argv == ["sudo", "tee", str(tmp_path / "spaces/inventory.v2.json")] and kwargs["check"] is True
+        written.append(input)
+        state["text"] = input
+
+    monkeypatch.setattr(qualification, "command", read)
+    monkeypatch.setattr(qualification.subprocess, "run", tee)
+    qualification.use_older_kinds(tmp_path)
+    assert len(written) == 1 and '"synth"' not in written[0] and written[0].endswith("\n")
+    # A write that did not land is a failed qualification, not a baseline that refuses its pool.
+    state["text"] = synth_inventory()
+    monkeypatch.setattr(qualification.subprocess, "run", lambda *a, **k: None)
+    with pytest.raises(ValueError, match="was not rewritten"):
+        qualification.use_older_kinds(tmp_path)
 
 
 @pytest.mark.parametrize("code", [errno.ENOENT, errno.ENODEV])

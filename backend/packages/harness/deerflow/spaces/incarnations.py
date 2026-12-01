@@ -6,7 +6,7 @@ import stat
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from deerflow.spaces.backings import BackingUnavailable
+from deerflow.spaces.backings import BackingUnavailable, canonical_kind
 from deerflow.spaces.filesystem import ConfinedFilesystem, FilesystemUnavailable
 
 BINDING_MARKER = ".space-binding"
@@ -130,7 +130,7 @@ class BoundVolume:
             raise BackingUnavailable("The bound resource roots are unavailable") from exc
         try:
             validate_marker(filesystem, self.backing_handle)
-            if self.managed_home or getattr(getattr(self.physical, "spec", None), "kind", None) in ("employee", "assistant"):
+            if self.managed_home or canonical_kind(getattr(getattr(self.physical, "spec", None), "kind", None)) == "synth":
                 if os.fstat(filesystem._data_fd).st_uid != os.fstat(filesystem._control_fd).st_uid:
                     raise BackingUnavailable("The bound Home root has an unqualified owner")
         except BaseException:

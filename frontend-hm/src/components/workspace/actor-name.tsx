@@ -2,15 +2,15 @@
 
 import { useQuery } from "@tanstack/react-query";
 
-import { getInstance, type AgentInstance } from "@/core/agent-instances/api";
 import { hasCeiling } from "@/core/agent-instances/presentation";
+import { getSynth, type SynthView } from "@/core/agent-instances/synths";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useI18n } from "@/core/i18n/hooks";
 
 import { AgentAvatar } from "./instances/agent-avatar";
 import { PersonName } from "./person-name";
 
-type NamedAgent = Pick<AgentInstance, "id" | "name" | "custody">;
+type NamedAgent = Pick<SynthView, "id" | "name">;
 function AgentActor({ id, instance }: { id: string; instance?: NamedAgent }) {
   const { user } = useAuth();
   const { t } = useI18n();
@@ -23,7 +23,7 @@ function AgentActor({ id, instance }: { id: string; instance?: NamedAgent }) {
       user?.permissions,
       id,
     ],
-    queryFn: ({ signal }) => getInstance(id, signal),
+    queryFn: ({ signal }) => getSynth(id, signal),
     enabled:
       !known &&
       /^[0-9a-f]{32}$/.test(id) &&

@@ -3,9 +3,53 @@ import { useEffect, useRef } from "react";
 
 import { useAuth } from "@/core/auth/AuthProvider";
 
-import { getInstance, getInstanceLifecycle, InstanceApiError } from "./api";
+import { getInstanceLifecycle, InstanceApiError } from "./api";
 import type { ConversationDetailStatus } from "./conversation-presentation";
-import { hasCeiling, INSPECT, MANAGE } from "./presentation";
+import { hasCeiling } from "./presentation";
+import { getParticipants, getSynth, isOwner } from "./synths";
+
+export const CONVERSATION_PEOPLE = "conversation-people";
+
+/** The people of one conversation, its kind and whether the reader left it. */
+export function useConversationPeople(
+  instance: string | null,
+  threadId: string,
+  enabled: boolean,
+) {
+  const { user } = useAuth();
+  const readable =
+    enabled &&
+    !!instance &&
+    !!user &&
+    hasCeiling(user.permissions, "threads:read");
+  const query = useQuery({
+    queryKey: [
+      CONVERSATION_PEOPLE,
+      user?.id,
+      user?.system_role,
+      user?.permissions,
+      instance,
+      threadId,
+    ],
+    queryFn: ({ signal }) => getParticipants(instance!, threadId, signal),
+    enabled: readable,
+    retry: false,
+    staleTime: 0,
+    refetchInterval: 30_000,
+    refetchIntervalInBackground: false,
+  });
+  const data = readable && !query.isError ? query.data : undefined;
+  return {
+    people: data?.participants,
+    kind: data?.kind ?? null,
+    requesterId: data?.requester_id ?? null,
+    left:
+      readable &&
+      query.error instanceof InstanceApiError &&
+      query.error.status === 404,
+    refresh: query.refetch,
+  };
+}
 
 export function useConversationDetails(
   instance: string | null,
@@ -26,7 +70,7 @@ export function useConversationDetails(
   ];
   const detail = useQuery({
     queryKey: [...scope, "detail"],
-    queryFn: ({ signal }) => getInstance(instance!, signal),
+    queryFn: ({ signal }) => getSynth(instance!, signal),
     enabled: readable,
     retry: false,
     staleTime: 0,
@@ -43,17 +87,13 @@ export function useConversationDetails(
       void refetch();
   }, [identity, readable, refreshKey, refetch]);
   const lifecycle = useQuery({
-    queryKey: [
-      ...scope,
-      "lifecycle",
-      current?.generation,
-      current?.permissions,
-    ],
+    queryKey: [...scope, "lifecycle", current?.generation, current?.access],
     queryFn: ({ signal }) => getInstanceLifecycle(instance!, signal),
     enabled:
       readable &&
-      current?.status === "suspended" &&
-      !!(current.permissions & (INSPECT | MANAGE)),
+      current !== null &&
+      current.status === "suspended" &&
+      isOwner(current),
     retry: false,
     staleTime: 0,
     gcTime: 0,

@@ -10,7 +10,7 @@ from _storage_spaces_test_support import ALICE, BOB, operation
 from fastapi import FastAPI
 from starlette.responses import StreamingResponse
 from test_agent_conversations import conversations, join
-from test_agent_instances import create
+from test_agent_instances import create, set_access
 from test_agent_instances import instances as instances_fixture
 
 from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
@@ -370,7 +370,7 @@ async def test_title_search_finds_another_requesters_conversation_while_the_pers
 
 
 @pytest.mark.asyncio
-async def test_a_shared_requester_can_cancel_a_bound_job_without_gaining_other_controls(instances, monkeypatch):
+async def test_a_shared_requester_can_only_cancel_a_bound_job_and_only_while_they_have_access(instances, monkeypatch):
     from app.gateway.routers import subagent_batches
 
     agents, authority, threads, sf = await conversations(instances)
@@ -397,3 +397,14 @@ async def test_a_shared_requester_can_cancel_a_bound_job_without_gaining_other_c
             assert (await client.post(f"{prefix}/mine/pause")).status_code == 409
             assert (await client.post(f"{prefix}/mine/cancel")).status_code == (200 if ceiling else 403)
             assert app.state.subagent_batch_service.cancel_batch.await_count == int(ceiling)
+    # The job is still theirs and can still be cancelled, but the conversation is not theirs to open.
+    await set_access(sf, agent.id, BOB, None)
+    app = app_for(agents, authority, threads, monkeypatch, permissions=["threads:read", "threads:write", "agents:read", "runs:cancel"])
+    app.include_router(subagent_batches.router)
+    app.state.subagent_batches_available = True
+    app.state.subagent_batch_repo = SimpleNamespace(get_batch=owned)
+    app.state.subagent_batch_service = SimpleNamespace(cancel_batch=AsyncMock(return_value=row))
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test", cookies={"access_token": "fixture"}) as client:
+        prefix = f"/api/threads/{thread_id}/subagent-batches"
+        assert {(await client.get(f"{prefix}/mine")).status_code, (await client.post(f"{prefix}/mine/cancel")).status_code} == {404}
+        assert app.state.subagent_batch_service.cancel_batch.await_count == 0

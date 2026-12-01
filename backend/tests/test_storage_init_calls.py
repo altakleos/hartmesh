@@ -18,7 +18,7 @@ from test_storage_spaces_startup import startup as startup
 from app.gateway import storage_spaces as ss
 
 IMAGE = "example.invalid/backend@sha256:" + "1" * 64
-KEYS = ("HARTMESH_USERS", "HARTMESH_USER_STORAGE_GIB", "HARTMESH_AI_ASSISTANTS_PER_USER", "HARTMESH_AI_ASSISTANT_STORAGE_GIB", "HARTMESH_AI_EMPLOYEES", "HARTMESH_AI_EMPLOYEE_STORAGE_GIB", "HARTMESH_COMPANY_STORAGE_GIB")
+KEYS = ("HARTMESH_USERS", "HARTMESH_USER_STORAGE_GIB", "HARTMESH_SYNTHS", "HARTMESH_SYNTH_STORAGE_GIB", "HARTMESH_COMPANY_STORAGE_GIB")
 
 
 @pytest.fixture(autouse=True)

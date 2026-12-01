@@ -67,6 +67,9 @@ rs.mock("@/components/workspace/messages/scheduled-task-card", () => ({
   ),
   taskPagePath: (id: string) => `/workspace/scheduled-tasks?task_id=${id}`,
 }));
+rs.mock("@/core/auth/AuthProvider", () => ({
+  useAuth: () => ({ user: { id: "reader" } }),
+}));
 rs.mock("next/link", () => ({
   default: ({ href, children }: { href: string; children: ReactNode }) => (
     <a href={href}>{children}</a>
@@ -164,7 +167,12 @@ describe("MessageList live run timer", () => {
 describe("MessageList historical assignment proposals", () => {
   it.each([
     [
-      { kind: "agent", id: "a".repeat(32), name: "Analyst", permissions: 3 },
+      {
+        kind: "agent",
+        id: "a".repeat(32),
+        name: "Analyst",
+        access: "shared",
+      },
       true,
     ],
     [{ kind: "chat" }, false],

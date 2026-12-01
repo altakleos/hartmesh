@@ -16,7 +16,7 @@ afterEach(() => {
   clients.splice(0).forEach((client) => client.clear());
   rs.useRealTimers();
 });
-function show(kind: "personal" | "company" = "personal") {
+function show() {
   const client = new QueryClient();
   clients.push(client);
   const invalidations = rs.spyOn(client, "invalidateQueries");
@@ -24,7 +24,7 @@ function show(kind: "personal" | "company" = "personal") {
     ...render(
       <QueryClientProvider client={client}>
         <I18nProvider initialLocale="en-US">
-          <DeletedAgentNotice kind={kind} />
+          <DeletedAgentNotice />
         </I18nProvider>
       </QueryClientProvider>,
     ),
@@ -37,7 +37,7 @@ test("a clearing notice refreshes actual feature counts every fifteen seconds fo
   const view = show();
   expect(
     screen.getByText(
-      "Researcher was deleted. The files are still being cleared; the place will be free for a new AI assistant in a few minutes.",
+      "Researcher was deleted. Its files are still being cleared; this takes a few minutes and needs nothing from you.",
     ),
   ).toBeDefined();
   expect(view.invalidations).toHaveBeenCalledTimes(1);
@@ -53,7 +53,7 @@ test("a clearing notice refreshes actual feature counts every fifteen seconds fo
 test("leaving the list retires feature polling", async () => {
   state.query = "deleted=Researcher&clearing=1";
   rs.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
-  const view = show("company");
+  const view = show();
   view.unmount();
   await act(async () => {
     await rs.advanceTimersByTimeAsync(30_000);

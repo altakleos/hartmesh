@@ -9,7 +9,10 @@ keep their own refusals, locks and transactions, and check that the person's
 account is on: these functions only answer, in the caller's session.
 """
 
-from sqlalchemy import and_, case, literal, or_, select, union_all
+from dataclasses import dataclass
+from datetime import datetime
+
+from sqlalchemy import and_, case, func, literal, or_, select, union_all
 from sqlalchemy.orm import aliased
 
 from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentInstanceRow
@@ -46,10 +49,10 @@ def people():
 
 
 def has_access(user_id):
-    """``access`` in SQL, for a query that reads ``AgentInstanceRow``."""
+    """``access`` in SQL, for a query that reads ``AgentInstanceRow``. A deleted synth gives nobody access."""
     grant = AgentInstanceGrantRow
     row = select(grant.user_id).where(grant.instance_id == AgentInstanceRow.id, grant.user_id == user_id).correlate(AgentInstanceRow).exists()
-    return or_(AgentInstanceRow.owner_id == user_id, row)
+    return and_(AgentInstanceRow.status != "deleted", or_(AgentInstanceRow.owner_id == user_id, row))
 
 
 async def access(session, instance_id, user_id, *, deleted=False, lock=False):
@@ -77,6 +80,29 @@ async def everyone(session, instance_id):
     """Each person with access to this synth and their relation to it, in user order."""
     row = people()
     return [tuple(found) for found in (await session.execute(select(row.c.user_id, row.c.access).where(row.c.instance_id == instance_id).order_by(row.c.user_id))).all()]
+
+
+@dataclass(frozen=True)
+class Sharing:
+    """What a synth's rows say to one person: how many people there are, and their own row."""
+
+    count: int = 0
+    by: str | None = None
+    at: datetime | None = None
+    unseen: bool = False
+
+
+async def sharing(session, instance_ids, user_id) -> dict[str, Sharing]:
+    """``Sharing`` of each of these synths for one person, read together.
+
+    It counts people and tells the person about their own row. It never tells a
+    private synth from a shared one, which the synth's own row does.
+    """
+    grant = AgentInstanceGrantRow
+    rows = select(grant).join(AgentInstanceRow, and_(AgentInstanceRow.id == grant.instance_id, AgentInstanceRow.owner_id.is_distinct_from(grant.user_id))).where(grant.instance_id.in_(list(instance_ids))).subquery()
+    counts = dict((await session.execute(select(rows.c.instance_id, func.count()).group_by(rows.c.instance_id))).tuples().all())
+    own = {row.instance_id: row for row in (await session.execute(select(rows).where(rows.c.user_id == user_id))).all()}
+    return {key: Sharing(counts.get(key, 0), *((row.shared_by, row.shared_at, row.seen_at is None) if (row := own.get(key)) is not None else ())) for key in instance_ids}
 
 
 def home_rights(held) -> Permission:

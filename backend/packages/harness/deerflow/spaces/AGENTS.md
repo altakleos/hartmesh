@@ -115,7 +115,13 @@ callers use `bound_volume_errors`: `refresh_bound_volumes` locks every Space row
 
 `provision.py` owns operator preparation and whole-plan byte/inode arithmetic.
 The legacy script imports its unchanged entry point. Typed schema-2 inventories
-carry user/assistant/employee/company kinds; schema-1 slots remain untyped.
+carry user/synth/company kinds; schema-1 slots remain untyped. Every agent slot is
+one `synth` slot, sized by `HARTMESH_SYNTH_STORAGE_GIB` and counted by `HARTMESH_SYNTHS`.
+An inventory written before that may still carry `assistant` or `employee`: the
+loader keeps the recorded kind, and every comparison goes through
+`backings.canonical_kind` / `slot_serves`, so such a slot counts and binds as a
+synth slot until `storage-init prepare` relabels it (one atomic republication,
+before the fit check). Never compare `spec.kind` to an agent kind directly.
 Preparation never runs in a request. The Compose CLI validates confined paths,
 holds one pool lock and publishes each completed slot atomically. Retained plus
 missing slots must stay within `MAX_SPACES`; lowering counts never erases slots.

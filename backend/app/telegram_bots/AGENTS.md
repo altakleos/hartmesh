@@ -112,9 +112,9 @@ to a press that worked or is working. `_source_for` reads the thread to tell a d
 conversation from a failing Gateway. `keyboard_cleanup_row` takes spent buttons off
 their message in the writer that spends them.
 
-`agent_lists.py` projects at most 20 Use-qualified entries from the Gateway’s
+`agent_lists.py` projects at most 20 entries the person has access to from the Gateway’s
 500-entry page. `agent_list_source.py` owns drained HTTP/role/Work reads;
-Inspect gates details and Attention owns recipient eligibility. Semantic lines
+access gates details and Attention owns recipient eligibility. Semantic lines
 fit both locales and render in the current language. `agent_list_authority.py`
 joins owner/role limits/binding/targets/Open-bots/claim in the final SDK check.
 Stale lists retire without blocking later messages. Ordinary bots dispatch
@@ -631,8 +631,8 @@ survive to the report while exception text stays out of the log.
 connection and supported owner-scoped target. Fixed product/status sources need
 no private-read ceiling; withdrawn execution-only permissions do not suppress a
 saved acknowledgement. Missing/disabled/released/inert accounts refuse delivery;
-unreadable config/provider/target state waits. Instance policy comes from current
-host custody and the stored employee setting; an unreadable policy waits rather
+unreadable config/provider/target state waits. Instance policy comes from the
+setting stored for that agent; an unreadable policy waits rather
 than selecting unprotected delivery. Disposable lifecycle notices have separate current
 context/protection checks so `access.off` can follow account disablement.
 Prepare live config off-loop, pass its mode to `account_refusal`, and call

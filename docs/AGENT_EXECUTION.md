@@ -1,11 +1,15 @@
 # AI assistants and AI employees
 
-An agent is a person’s own AI assistant or a company’s AI employee. API identifiers
+An agent here is a synth: the API and the data no longer tell an AI assistant from an
+AI employee, while the screens still use both names. A synth has one owner, or none
+while nobody has taken it over, and is private to its owner or shared with people.
+Everyone it is shared with has the same access: they chat with it, see its work, use
+its files and delegate to it. Only the owner changes, shares, pauses or deletes it. API identifiers
 such as `home`, `home_id`, `/home/` and `/mnt/spaces/home` retain their names; in this
 document they refer to the agent’s Space and files.
 
 A definition is reusable configuration. A persistent instance has a separate
-non-login identity, personal/company custody, human supervisor, adopted
+non-login identity, an owner, an adopted
 definition revision and a Storage Space. Two instances using one
 definition retain different principals and Spaces.
 
@@ -75,47 +79,53 @@ precede recovery. When startup qualification finishes later, actual execution
 readiness reports its confirmed containment counts once.
 
 Creation, conversations, replies, activations and lifecycle changes check current
-execution readiness. AI assistant creation can refuse `ai-assistant-limit` with
-`{per_user, mine, allowed, in_use}` or `ai-assistant-none-free`. AI employee
-creation can refuse `ai-employee-limit` with `{allowed, in_use}`; a caller without
-current company provisioning authority gets 403. The instance list also returns
-`ai_assistants` personal counts. Custody selects the kind: `personal` takes an
-assistant slot and `company` an employee slot. Unfinished and inactive instances
-count toward allowances; exact creation retries preserve admitted identities.
+execution readiness. Creation refuses `synth-limit` when the company has as many
+synths as `HARTMESH_SYNTHS` allows (`{allowed, in_use, mine, administrator}`,
+`allowed` being the key's value also above it), `synth-owner-limit` when the
+creator owns `HARTMESH_SYNTHS_PER_USER` (`{per_user, mine, user_id}`, administrators
+included), and `synth-none-free` when no prepared slot is free (`{allowed, in_use}`).
+Every synth that is not deleted counts, unfinished, paused and ownerless ones
+included; an ownerless synth counts toward nobody. Every synth takes a `synth`
+slot. The list returns the counts as `synths` (`{allowed, in_use, per_user, mine}`)
+and `loaded_at`, the server's time before the list was read, which
+`POST /notices/seen` takes back. Exact creation retries preserve admitted identities.
 
 
 `POST /api/agent-instances` requires provider permissions `agents:read` and
-`agents:write`. Send a UUID-hex `creation_id`, display `name`, and caller-visible
-custom `definition_name`. Optional `custody` is `personal` (default) or `company`;
-`supervisor_id` defaults to the requester. Company creation requires current
-host provisioning authority, and supervisors must be active humans.
+`agents:write`. Anybody may call it. Send a UUID-hex `creation_id`, a display
+`name`, `sharing` (`private` or `shared`, required, never changed afterwards), a
+`brief` of at most 65536 characters and optional `settings` (the fields of
+`AgentConfig` an owner chooses). The requester becomes the owner. The same
+`creation_id` with the same name, `sharing` and brief answers as the first
+request; with another one it gets 409.
 
-The host loads the definition in the authenticated caller's namespace and
-records its exact configuration and SOUL text under a SHA-256 revision. Requests
+The host stores the brief exactly as sent and every setting not sent at its
+default, under the configuration name `synth-<creation id>`, as a SHA-256
+revision. Nothing reads or writes a person's custom agents. Requests
 cannot provide an owner, principal, revision, filesystem path or configuration snapshot.
 The revision does not freeze remote models or future host behavior. Execution
 must still honor current model/tool/resource/provider policy.
 
 The server generates the instance ID and `agent:<id>` principal. Its stable
-Space is provisioned through Storage Spaces. Personal custody stays with
-the person; company custody has no personal owner. The resident receives
-explicit READ/WRITE/EXPORT, without ADMIN. Creator and supervisor initially
-receive Use, Inspect and Manage instance access; a different supervisor also
-receives explicit Space management access. Company custody confers no ambient
+Space is provisioned through Storage Spaces in company custody. The resident receives
+explicit READ/WRITE/EXPORT, without ADMIN, and holds the only grant on it: people
+reach the files through their access to the agent. Company custody confers no ambient
 audience or creator-private credentials.
 
-`GET /api/agent-instances` filters current grants in SQL before pagination.
-`GET /api/agent-instances/{id}` exposes identity to current Use, Inspect or Manage;
-`/definition` requires Inspect and exposes its
-adopted configuration under that same check. `PATCH /api/agent-instances/{id}`
-renames with the current `generation`, Manage, and provider `agents:write`.
-Rename retains principal, custody, revision and Space identity. Provider route
+`GET /api/agent-instances` filters by current access in SQL before pagination;
+`filter=mine` and `filter=shared` narrow it to the agents the person owns or has
+access to without owning.
+`GET /api/agent-instances/{id}` and `/definition` answer anyone with access. To
+anyone else the agent is unknown: the answer is the 404 of an identifier that does
+not exist. `PATCH /api/agent-instances/{id}`
+renames with the current `generation`, for the owner with provider `agents:write`.
+Rename retains principal, owner, revision and Space identity. Provider route
 ceilings supplement mandatory grants. PAT instance/storage scopes are unsupported.
 
 ## Interrupted creation
 
 Creation records a durable `provisioning` intent, atomically binds one qualified
-Space, and installs grants through the existing storage membership API. It
+Space, and installs the resident's grant through the existing storage membership API. It
 publishes `active` only after confirming those facts. Pending principals are
 unavailable to ordinary storage callers; only the exact trusted provisioning
 scope can validate a pending grant target.
@@ -127,23 +137,24 @@ inspectable pending intent; it never substitutes an ordinary folder. Ready
 retries do not recreate Spaces, restore revoked grants or reactivate suspended
 identities. Cancellation drains owned persistent work before returning.
 
-Company actors survive creator departure; personal actors require an active
-custodian. The agent’s Files tab reads its Space through existing storage routes.
+An agent whose owner's account is turned off or released does not run. One without
+an owner does, for the people it is shared with. The agent’s Files tab reads its
+Space through the agent's own file routes.
 
 ## Conversations and execution
 
 `POST /api/agent-instances/{id}/conversations` requires `agents:read`,
-`threads:write`, and current Use. Send only a UUID-hex `creation_id`; the server
+`threads:write`, and current access. Send only a UUID-hex `creation_id`; the server
 mints the conversation ID. Exact retries return that chat, and deleted-chat
 retries cannot recreate it or adopt old checkpoint data. Each conversation
 keeps its human requester for attribution; a separate durable binding selects
 the instance and adopted definition.
 
-Inspect reads all of the instance's conversations and evidence. Use also reads
-the caller's own instance conversations. Manage plus the relevant provider
-ceiling controls conversation mutation and deletion. Use can stop the caller's
-own run; stopping another requester or replacing active work requires Manage.
-Current grants control lists before pagination, history, streams, exports and
+A conversation is read by the people in it who still have access to the agent, and
+an assignment's conversation by everyone with access; the owner reads no other
+conversation. The same people may rename or delete it under the relevant provider
+ceiling. A person can stop their own run; stopping another requester or replacing
+active work is the owner's. Current access controls lists before pagination, history, streams, exports and
 run evidence. Revocation stops subsequent SSE frames. JSON metadata cannot bind
 an ordinary chat or change an instance identity.
 
@@ -196,12 +207,16 @@ The requester supplies attribution and current provider ceilings, rather than
 My Files, private memory, private skills or personal credentials. Instance
 definitions may reference currently enabled public skills. Private/legacy
 skill packages and personal MCP credentials stay outside the instance. With
-`agent_connections.enabled` on, managers can give or remove an eligible company
-HTTP/SSE connection through `PUT` or `DELETE` on
-`/api/agent-instances/{id}/connections/{selector}`. Obtain the opaque selector
-from the same instance’s `GET /connections` response. A person with Use or
-Inspect sees effective names and hosts. Switching a connection off preserves
-its grant; deleting and recreating the connection requires a fresh grant. Composer
+`agent_connections.enabled` on, the owner of a synth can switch an eligible company
+HTTP/SSE connection on or off for it through `PUT` or `DELETE` on
+`/api/agent-instances/{id}/connections/{selector}`; anyone else with access gets
+`not-owner`, and a synth without an owner `ownerless`. Obtain the opaque selector
+from the same instance’s `GET /connections` response. Anyone else with access sees
+the names and hosts of the connections switched on. Switching a connection
+off preserves its grant; deleting and recreating the connection requires a fresh
+grant. A switch stays on when the owner changes. A synth is never given a tool from
+a person's own connections: its runs and its helpers are assembled without them,
+whoever sends the message. Composer
 uploads use the direct agent file routes below.
 Public package bytes are captured with bounded readers, copied and verified in
 a content-addressed Space cache; they count against Space quotas. Run evidence
@@ -223,9 +238,9 @@ ordinary filesystem concurrency applies while the agent is running.
 
 | Endpoint | Current authority | Body and result |
 | --- | --- | --- |
-| `POST /api/agent-instances/{id}/conversations/{thread}/files?operation_id=…` | Use on this conversation, plus `threads:write` and `agents:read` ceilings | Multipart field `file`; returns 201 with `path`, `size`, `sha256`, `deduplicated` and `sandbox_path`. |
-| `PUT /api/agent-instances/{id}/home/content?path=…&operation_id=…` | Space WRITE, plus `agents:read/write` ceilings | Raw bytes; returns `path`, `size`, `sha256` and `deduplicated`. Add `expected_sha256` to edit the exact loaded revision. |
-| `POST /api/agent-instances/{id}/home/files` | Space WRITE, plus `agents:read/write` ceilings | JSON `operation_id`, `action` (`mkdir`, `rename`, `remove`), `path`, and `destination` only for rename; returns `complete` and `path`. |
+| `POST /api/agent-instances/{id}/conversations/{thread}/files?operation_id=…` | This conversation, plus `threads:write` and `agents:read` ceilings | Multipart field `file`; returns 201 with `path`, `size`, `sha256`, `deduplicated` and `sandbox_path`. |
+| `PUT /api/agent-instances/{id}/home/content?path=…&operation_id=…` | The owner, plus `agents:read/write` ceilings | Raw bytes; returns `path`, `size`, `sha256` and `deduplicated`. Add `expected_sha256` to edit the exact loaded revision. |
+| `POST /api/agent-instances/{id}/home/files` | The owner, plus `agents:read/write` ceilings | JSON `operation_id`, `action` (`mkdir`, `rename`, `remove`), `path`, and `destination` only for rename; returns `complete` and `path`. |
 
 Use a fresh 32-character lowercase UUID-hex operation ID per request. Exact
 retries return the recorded result only after checking current access; changing
@@ -256,8 +271,8 @@ opens file content, follows upload links or reads requester directories.
 These APIs add no database migration, native evidence format or configuration
 version. The Files tab and conversation composer use these routes; the next
 message carries saved references in `additional_kwargs.files`, using the returned
-`sandbox_path`, filename and size. Use alone can attach input but does not permit
-browsing or opening files; **Can see all work** (Inspect) is required for that.
+`sandbox_path`, filename and size. Anyone with access may browse, open and download
+files; only the owner changes them in the Files tab.
 
 ## Delivery stages and schema
 
@@ -315,21 +330,14 @@ belong to Space and keep their ordinary Storage Spaces behavior. SQL platform
 memory checks Space audience/lifecycle through READ admission; it does not claim
 an exclusive filesystem-edit window over a live native attachment.
 
-Current Inspect admits whole-instance memory, without a Space grant. Native execution also
-requires Use; Use-only execution disables injection, tools, capture and compaction
-flush. Losing Inspect stops further model/tool dispatch for a run that already
-injected instance memory. Definition `memory_enabled: false` and global memory
-disabling prevent execution reads and capture. Manual management remains available
-under Inspect, or Manage plus Inspect for edits, and provider memory/agent ceilings.
-Conversation-derived memories are shared instance data for this explicit audience.
+Current access admits memory for execution, without a Space grant. Losing access
+stops further model/tool dispatch. Definition `memory_enabled: false` and global memory
+disabling prevent execution reads and capture. Manual reading and editing is the
+owner's, under provider memory/agent ceilings.
+Conversation-derived memories are shared instance data for everyone with access.
 
-Memory execution also requires compatible conversation and writable Space readers,
-including an original requester with Use who has no Space grant. Memory-bearing
-history requires current Inspect for reads and execution. References and branches
-check destination readers against source readers; copies across original requesters
-retain this Inspect requirement across restarts and subsequent copies. Losing
-Inspect cannot reopen protected history through the original-requester Use exception.
-Inspect admits conversation/evidence reads without an additional Space READ grant.
+Memory execution also requires compatible conversation and writable Space readers.
+References and branches check destination readers against source readers.
 
 Facts and summaries use DeerMem's existing extraction, safety filters, capacity
 policy and lexical/relevance ranking. Derived access/eviction metadata stays in
@@ -342,10 +350,17 @@ of those backends is unchanged.
 
 `GET /api/agent-instances/{id}/memory` and `/memory/export` return the admitted
 document. `/memory/facts` supports POST and PATCH/DELETE by fact ID. DELETE
-`/memory` clears facts and summaries. POST `/memory/import` accepts an explicit
-`document` replacement. Read needs `agents:read` and `memory:read`; mutation needs
-`agents:write`, `memory:read` and `memory:write` in addition to mandatory grants.
-Imports normalize/cap facts and replace only this instance's summaries.
+`/memory` clears facts and summaries. DELETE `/memory/profile` empties the
+summaries an earlier assistant kept and keeps the facts. POST `/memory/import`
+accepts an explicit `document` replacement. Only the owner calls these routes:
+a person with access who is not the owner gets `not-owner`, a synth without an
+owner answers `ownerless`, and anyone else gets `unavailable`. Read needs
+`agents:read` and `memory:read`; mutation needs `agents:write`, `memory:read`
+and `memory:write` in addition. A fact's `source` in an answer or an export is
+`conversation`, `assignment` or `manual`, never a thread id. Imports normalize
+and cap facts and bring no summaries and no thread ids. Every run of the synth
+uses the one memory, whoever sends, without any summary; the step that writes it
+is given the synth's brief and labels each turn with its sender's name.
 
 Clear/import advance a SQL epoch in the same commit. Queued jobs retain their
 original epoch across reload/CAS retries; generation, current grants, Space and
@@ -358,20 +373,19 @@ Migration `0036_agent_instance_memory` adds `agent_instance_memory` for the
 instance document/epoch and `agent_protected_contexts` for durable Inspect-required
 conversation provenance after `0035`. No user-deletion cascade applies. Downgrade
 refuses used memory or provenance; configuration format is unchanged.
+`0059_synths` drops `agent_protected_contexts`.
 
 ## Lifecycle and product controls
 
-**My assistants** (`/workspace/assistants`) lists personal AI assistants;
-**AI employees** (`/workspace/employees`) lists company agents. Their page offers
-Conversations, Files, Work, Memory, Access and Settings according to current
-permissions. **Can work with**, **Can see all work** and **Can manage** correspond
-to Use, Inspect and Manage. Manage includes Inspect in the product controls.
+**My assistants** (`/workspace/assistants`) lists the agents a person owns;
+**AI employees** (`/workspace/employees`) lists those shared with them. Their page offers
+Conversations, Files and Work to everyone with access, and Memory, Access and
+Settings to the owner.
 
-The existing chat page uses the canonical thread row’s `agent_instance` binding,
-including `custody`. A failed or unknown binding keeps legacy actions and file
+The existing chat page uses the canonical thread row’s `agent_instance` binding. A failed or unknown binding keeps legacy actions and file
 requests unavailable. Bound conversations do not prewarm a sandbox or expose
 legacy browser, archive, sidecar or scheduling actions. Attachments use the agent
-file routes. Files open only after current Inspect is verified. Generic Spaces
+file routes. Files open only after current access is verified. Generic Spaces
 browsing and authorized copies retain current source/destination access checks;
 execution mounts no ambient requester or Project directory.
 
@@ -384,28 +398,49 @@ reads role starting points from `ui.roles` or the live tenant `roles.json`; chan
 one never changes an already adopted brief.
 
 `POST /api/agent-instances/{id}/lifecycle` accepts captured `generation`, UUID-hex
-`operation_id`, and `action`: `suspend`, `archive`, `delete`, `restore`, `adopt`,
-`supervise`, or `grant`. Adoption takes caller-visible `definition_name`, supervision
-takes `supervisor_id`, and grants take `member_id` plus explicit permission bits
-(Use1/Inspect2/Manage4; zero revokes). Inspect grants Space READ/EXPORT; Inspect
-plus Manage grants READ/WRITE/EXPORT/ADMIN. Membership without Inspect removes
-the file grant. In the Compose bundle every generic Space grant route refuses `owned-space`.
-Access to an agent’s files follows its instance membership: Inspect gives 17
-(READ/EXPORT), Inspect plus Manage gives 27 (READ/WRITE/ADMIN/EXPORT), and a member
-without Inspect has no human file grant. Abandoning a grant restores the currently
-committed membership’s file grant. The Files tab, artifacts, presented files, memory
-and these actions do not read that grant: the host acts on the files under the
-person's current membership, checked again inside each storage transaction. While a
-grant is pending after its file half, that half already binds the member, who cannot
-abandon or resend the change that takes their own rights.
-Manage and Inspect are mandatory, alongside provider `agents:read`/`agents:write` ceilings.
+`operation_id`, and `action`: `suspend`, `delete`, `restore` or `adopt`.
+`adopt` takes `brief` (text) and `settings`, and no other action does. The host builds
+the configuration: it keeps the configuration name the agent has, a setting that is
+not sent keeps its value, and no custom agent is read or written. `GET /{id}/definition`
+returns `revision`, `brief` and `settings`. Only the fields of
+`agent_instances/brief.py` are settings; any other is a 422.
+The Files tab, artifacts, presented files, memory and these actions act on the files
+as the host under the person's current access, checked again inside each storage
+transaction. Access gives READ/EXPORT; the owner also has WRITE/ADMIN. Generic Space
+routes answer as if an agent's Space did not exist.
+
+The actions are the owner's, alongside provider `agents:read`/`agents:write` ceilings.
+A person with access who is not the owner gets 403 `not-owner`; while there is no owner
+the answer is 409 `ownerless`. Both come after the 404 of an agent the person may not
+see. Another operation in progress is 409 `lifecycle-pending` with its `operation_id`.
+
+`POST /api/agent-instances/{id}/owner` with `operation_id` and `owner_id` hands a shared
+agent to another person at once. The giver stays one of the people it is shared with.
+The receiver's account must be on and have room under the per-person limit
+(`synth-owner-limit`). It moves no generation and stops no work, and the same request
+sent again by the giver answers the first result. Refused: `synth-private`,
+`person-unavailable`, `is-owner`.
+
+### Sharing
+
+`GET /api/agent-instances/{id}/sharing` lists, to everyone with access, the owner and the
+people. The owner adds and removes one person with `PUT` and `DELETE
+/{id}/sharing/{user_id}`, or several on up to 100 agents with `POST
+/api/agent-instances/sharing` (`instance_ids`, `add`, `remove`), which answers each agent
+in request order; a refusal on one undoes nothing on another. Only a shared agent has
+people; on a private one its owner gets `synth-private`. A change is one transaction that
+moves no generation, writes no Space grant and restarts nothing. After it commits, the
+removed person's replies, large jobs and assignment attempts on that agent are cancelled;
+a run that escapes is refused at its next model or tool call. Their conversations come
+back if they are added again. The view's `shared_count` counts the people; `sharing`
+alone tells a private agent from a shared one.
 
 Optional `only_if_idle: true` checks the owning registry's actual run IDs inside
 withdrawal before changing state. Busy requests return HTTP409 `work-in-flight`
 with `run_ids`. The flag is not stored, so the same operation may be retried
 without it. File activity and capacity reservations are not this run snapshot.
 
-Suspension/archive preserve principal, Space bytes, human storage grants
+Suspension preserves principal, Space bytes, the people it is shared with
 and independently owned Projects. Qualified Storage Spaces retirement records the
 exact attachment scope and inactive agent generation atomically before physical
 effects. HTTP202 means containment remains pending, never that the writer stopped.
@@ -421,32 +456,22 @@ operations omit it. Maintenance retries bindings that remain. Uncertain release
 proof is retained until physical reclamation can be confirmed.
 
 Deleted agents cannot be restored. Restore requires a retained active, qualified Space, current resident read/write
-grants, a live supervisor/custodian and a valid adopted definition. Conflicting or
-unresolved native views prevent restoration. It restores no old membership and
+grants and a valid adopted definition, and only the owner asks for it. Conflicting or
+unresolved native views prevent restoration. It restores no access that ended and
 does not reconstruct deleted Space backing. Use qualified Space recovery separately
 when storage itself needs recovery. Generations reject older runs and memory jobs.
-Company managers with current Space ADMIN may resolve the exact committed pending
-request after creator departure; original actor remains recorded and `resolved_by`
-identifies the current resolver. Personal intents remain actor-bound. Captured
-adoption retries do not require the mutable source definition to survive.
+The current owner may resolve the exact committed pending
+request another person made; original actor remains recorded and `resolved_by`
+identifies the resolver. A pending adoption keeps the revision it recorded, whoever
+resumes it.
 `POST /api/agent-instances/{id}/lifecycle/abandon` takes the pending operation ID
-and current instance generation. Current Manage/Space ADMIN may abandon obsolete
+and current instance generation. The owner may abandon obsolete
 intents only after their exact captured attachment scope is fenced. It records
 `phase=abandoned` and the resolver, retains the request/actor and suspended status,
-and performs no provider effects. An unfinished grant first resets Space access
-from current committed membership; a retired human receives no file grant.
-Reset failure or a changed grant leaves the intent pending. The final transaction
-rechecks both membership and file access. Use normal supervision/restore afterward.
+and performs no provider effects. Use restore afterward.
 Abandoned retries are terminal and cannot replay old grants or stop replacements.
 
-`POST /api/agent-instances/{personal-id}/company-copy` takes a creation identity,
-captured personal generation, name and optional supervisor. The current personal
-custodian needs Inspect/Manage and current company-provisioning authority. The
-separate company target adopts an explicit copy of the captured business definition;
-its Space and memory start empty. Select file transfers in Spaces under current
-READ/EXPORT/WRITE and disclosure admission, and transfer memory only through explicit
-export/import. Credentials, old principal, private user memory and legacy folders
-are never transferred implicitly. The personal instance remains independent.
+No route copies a synth. A new synth's Space and memory start empty.
 
 Migration `0037_agent_lifecycle` adds `agent_lifecycle_operations` after0036, with
 exact request/Space/attachment identity, original actor, prior status, generation,
@@ -457,28 +482,28 @@ refuses used intents. Historical migrations/ancestry fixtures remain immutable.
 
 `direct_fetch` records the requester’s admitted web-fetch capability. Sandbox
 egress uses the standing provider allowlist. A network card is available only
-in an interactive conversation belonging to a current manager, never during a
-Work attempt or for a Use-only requester. It offers Keep blocked or a temporary
+in an interactive conversation of the current owner, never during a
+Work attempt or for anyone else. It offers Keep blocked or a temporary
 allowance, which applies to that agent’s workspace across conversations and
 assignments. Current authority is checked again on the response.
 
 Every network request artifact carries `human_input.details` with `host`, `port`
 and `ttl_seconds`, including ordinary chats. Agent tool messages record denied
 connections in `sandbox_network_denied: {host, port}`. UI cards render from the
-request on any tool message. Work runs in autonomous mode and asks its supervisor
+request on any tool message. Work runs in autonomous mode and asks its owner
 through `report_work`/`request_input` instead of a conversational card.
 
 ## Operator tool
 
 Run `python -m app.gateway.agent_instances` through the privilege-dropping `ai`
-function in the [Compose runbook](../deploy/compose/README.md#commands). Its nine
-verbs are `list`, `status`, `close-workspace`, `verify`, `export`, `supervise`,
+function in the [Compose runbook](../deploy/compose/README.md#commands). Its
+verbs include `list`, `status`, `close-workspace`, `verify`, `export`,
 `delete`, `adopt-host` and `settle`. Each invocation emits one JSON document;
 exit 0 means complete, 1 refusal/failure, and 2 incomplete or unconfirmed effects.
 
-`delete` removes only an agent no eligible customer human can manage: a personal
-AI assistant whose owner is no longer live, or a company AI employee with no live
-supervisor or eligible Manage holder. The command rechecks this before committing
+`supervise` is refused: an agent has no supervisor. `delete` removes only an agent
+without an owner, or a private one whose owner's account is turned off or released.
+The command rechecks this before committing
 both tombstones. It does not free the slot: the running Gateway’s host release
 removes files/backups and returns it to the matching kind. `settle` reconciles
 one interrupted file operation/publication; `--discard` records a host decision

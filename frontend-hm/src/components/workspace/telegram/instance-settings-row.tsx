@@ -16,7 +16,7 @@ import { TelegramBotRow } from "./bot-row";
 import { TelegramConnectNotice } from "./instance-controls";
 import type { TelegramRowDialogState } from "./row-dialogs";
 
-/** Current detail supplies permissions and lifecycle as well as execution. */
+/** Current detail supplies access and lifecycle as well as execution. */
 export function TelegramInstanceSettingsRow({
   row,
   complete,
@@ -50,7 +50,7 @@ export function TelegramInstanceSettingsRow({
           kind: "agent" as const,
           id: current.id,
           name: current.name,
-          permissions: current.permissions,
+          access: current.access,
         },
       }
     : row;

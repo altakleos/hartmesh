@@ -11,7 +11,7 @@ def entry(number, *, access="owner", **changes):
 
 
 def body(entries, *, per_user=100, mine=0):
-    return {"instances": entries, "ai_assistants": {"per_user": per_user, "mine": mine}}
+    return {"instances": entries, "synths": {"per_user": per_user, "mine": mine}}
 
 
 def presentation(monkeypatch, payload, *, custody="personal", administrator=False, details=None, bots=()):

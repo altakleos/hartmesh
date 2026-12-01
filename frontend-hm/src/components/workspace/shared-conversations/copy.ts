@@ -31,50 +31,12 @@ export function useSnapshotCopy() {
     download: t.files.download,
     audience: (company: string | null) =>
       zh
-        ? `${company ?? "公司"}的所有人及其助手都可以阅读此副本及其文件。`
-        : `Everyone at ${company ?? "the company"} and their assistants can read this copy and its files.`,
-    needInspect: (supervisor: string) =>
-      zh
-        ? `分享还需要“可查看所有工作”权限。请联系${supervisor}。`
-        : `Sharing also requires “Can see all work”. Ask ${supervisor}.`,
-    needManager: (name: string, supervisor: string) =>
-      zh
-        ? `只有能管理${name}的人可以分享此对话。请联系${supervisor}。`
-        : `Only someone who can manage ${name} can share this conversation. Ask ${supervisor}.`,
+        ? `${company ?? "公司"}的所有人都可以阅读此副本及其文件。`
+        : `Everyone at ${company ?? "the company"} can read this copy and its files.`,
     after: (company: string | null) =>
       zh
-        ? `分享后，${company ?? "公司"}中可读取公司共享区的所有人及其助手都能阅读这些消息并打开文件。`
-        : `After sharing, everyone with access to Company shared at ${company ?? "the company"}, and their assistants, can read these messages and open these files.`,
-    currentAudience: (
-      name: string,
-      starter: string | null,
-      starterCanRead: boolean,
-      inspect: number,
-      chat: number,
-    ) => {
-      const reader = starter
-        ? zh
-          ? `发起人（${starter}）`
-          : `the conversation starter (${starter})`
-        : zh
-          ? "发起人"
-          : "the conversation starter";
-      return zh
-        ? `目前，可查看${name}所有工作的成员（${inspect} 人）能阅读消息并打开文件。${starterCanRead ? reader + "也能阅读这些消息。" : ""}可与${name}对话的成员（${chat} 人）可以向其询问文件内容。`
-        : `Today people who can see all of ${name}’s work (${inspect}) can read the messages and open the files.${starterCanRead ? " " + reader.charAt(0).toUpperCase() + reader.slice(1) + " can read the messages." : ""} People who can chat with ${name} (${chat}) can ask about the files’ contents.`;
-    },
-    authors: (names: string[]) =>
-      zh
-        ? `消息作者：${names.join("、")}`
-        : `Messages written by ${names.join(", ")}.`,
-    currentFiles: (name: string) =>
-      zh
-        ? `以下文件按${name}的文件区中当前版本分享。未作为结果提供的附件仍留在该文件区。`
-        : `The listed files are shared as they are now in ${name}’s files. Attachments that were never presented remain in that file area.`,
-    acknowledge: (company: string | null) =>
-      zh
-        ? `我确认${company ?? "公司"}中可读取公司共享区的所有人都能阅读这些消息和文件。`
-        : `I understand that everyone with access to Company shared at ${company ?? "the company"} will be able to read these messages and files.`,
+        ? `分享后，${company ?? "公司"}中可读取公司共享区的所有人都能阅读这些消息并打开文件。`
+        : `After sharing, everyone with access to Company shared at ${company ?? "the company"} can read these messages and open these files.`,
     freeze: zh
       ? "仅分享当前可见的消息和对话中提供的文件。后续消息、工具步骤以及未作为结果提供的附件不会被包含。"
       : "This copy includes the visible messages and the files presented in the conversation. Later messages, tool steps and attachments that were never presented stay out.",
@@ -111,25 +73,21 @@ export function useSnapshotCopy() {
       zh ? `与${name}继续对话` : `Continue with ${name}`,
     intoHome: (name: string, n: number) =>
       zh
-        ? `将把仍可用的文件（${n} 个）复制到${name}的文件区。可查看其工作的成员可打开副本，可与其聊天的成员可向其询问文件内容。从公司共享区移除对话后，这些人仍能访问副本。`
-        : `The available files (${n}) will be copied into ${name}’s files. People who can see this agent’s work can open the copies. People who can chat with the agent can ask for their contents. This access continues after removal from Company shared.`,
+        ? `仍可用的文件（${n} 个）将复制到你与 ${name} 的新对话中。只有该对话中的人可以在那里打开这些文件。`
+        : `The available files (${n}) will be copied into your new conversation with ${name}. Only the people in that conversation can open them there.`,
     reason: (name: string, reason?: string) => {
       if (reason === "no_access")
         return zh
-          ? `与${name}继续需要“可聊天”权限。接下来可由${product}回答。`
-          : `Continuing with ${name} requires “Can chat” access. ${product} can answer here.`;
-      if (
-        reason === "paused" ||
-        reason === "retired" ||
-        reason === "unavailable"
-      )
+          ? `与 ${name} 继续需要拥有 ${name} 的访问权限。接下来可由 ${product} 回答。`
+          : `Continuing with ${name} needs access to ${name}. ${product} can answer here.`;
+      if (reason === "paused" || reason === "unavailable")
         return zh
-          ? `${name}${reason === "paused" ? "已暂停" : reason === "retired" ? "已停用" : "暂不可用"}。接下来可由${product}回答。`
-          : `${name} is ${reason === "paused" ? "paused" : reason === "retired" ? "retired" : "unavailable"}. ${product} can answer here.`;
+          ? `${name}${reason === "paused" ? "已暂停" : "暂不可用"}。接下来可由${product}回答。`
+          : `${name} is ${reason === "paused" ? "paused" : "unavailable"}. ${product} can answer here.`;
       return null;
     },
     changedAnswerer: zh
-      ? "可回答此对话的助手已更改。请确认后再继续。"
+      ? "可回答此对话的对象已更改。请确认后再继续。"
       : "Who can answer has changed. Review the choice before continuing.",
     fallback: (who: string) =>
       zh
@@ -199,11 +157,11 @@ export function useSnapshotCopy() {
                 : "Finish the current turn before sharing.";
             case "continuation_interrupted":
               return zh
-                ? "之前的尝试可能已创建对话或复制了文件。当原先选择的助手可用时，请使用同一选项重试。"
+                ? "之前的尝试可能已创建对话或复制了文件。当原先的选择可用时，请使用同一选项重试。"
                 : "Your previous attempt may already have created the conversation or copied a file. Retry the original choice when it is available.";
             case "answerer_changed":
               return zh
-                ? "可回答此对话的助手已更改。请重新确认。"
+                ? "可回答此对话的对象已更改。请重新确认。"
                 : "Who can answer has changed. Review the choice again.";
             case "snapshot-acknowledgement-required":
               return zh

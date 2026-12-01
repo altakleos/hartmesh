@@ -4,21 +4,24 @@ import { useInfiniteQuery } from "@tanstack/react-query";
 import Link from "next/link";
 
 import { Button } from "@/components/ui/button";
-import { usePersonName } from "@/components/workspace/person-name";
-import * as api from "@/core/agent-instances/api";
-import { hasCeiling, INSPECT } from "@/core/agent-instances/presentation";
+import { PeopleLine } from "@/components/workspace/chats/people-line";
+import { dateTimeText } from "@/core/agent-instances/dates";
+import { hasCeiling } from "@/core/agent-instances/presentation";
+import {
+  CONVERSATION_PAGE,
+  listSynthConversations,
+  type SynthView,
+} from "@/core/agent-instances/synths";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useI18n } from "@/core/i18n/hooks";
 
-export function ConversationsTab({
-  instance,
-}: {
-  instance: api.AgentInstance;
-}) {
+/** The conversations with this synth that the reader is in, and no others. */
+export function useSynthConversations(
+  instance: Pick<SynthView, "id" | "generation" | "access">,
+  enabled = true,
+) {
   const { user } = useAuth();
-  const { t } = useI18n();
-  const copy = t.agentInstances;
-  const conversations = useInfiniteQuery({
+  return useInfiniteQuery({
     queryKey: [
       "agent-instances",
       user?.id,
@@ -26,90 +29,97 @@ export function ConversationsTab({
       user?.permissions,
       instance.id,
       "conversations",
-      instance.permissions,
+      instance.generation,
+      instance.access,
     ],
-    enabled: !!user && hasCeiling(user.permissions, "agents:read"),
+    enabled: enabled && !!user && hasCeiling(user.permissions, "threads:read"),
     initialPageParam: 0,
     queryFn: ({ pageParam, signal }) =>
-      api.listInstanceConversations(instance.id, pageParam, signal),
+      listSynthConversations(instance.id, pageParam, signal),
     getNextPageParam: (page, _pages, offset) =>
-      page.conversations.length === 50 ? offset + 50 : undefined,
+      page.conversations.length === CONVERSATION_PAGE
+        ? offset + CONVERSATION_PAGE
+        : undefined,
     retry: false,
   });
-  const rows = !conversations.isError
-    ? conversations.data?.pages.flatMap((page) => page.conversations)
-    : undefined;
+}
+
+export function ConversationsTab({ instance }: { instance: SynthView }) {
+  const { t, locale } = useI18n();
+  const copy = t.agentInstances.conversations;
+  const list = useSynthConversations(instance);
+  const rows = !list.isError
+    ? (list.data?.pages.flatMap((page) => page.conversations) ?? [])
+    : [];
   return (
     <section className="space-y-4">
       <div className="flex items-center justify-between gap-3">
-        <h2 className="text-lg font-semibold">{copy.tabs.conversations}</h2>
+        <h2 className="text-lg font-semibold">
+          {t.agentInstances.tabs.conversations}
+        </h2>
         <Button
           type="button"
           variant="outline"
-          disabled={conversations.isFetching}
-          onClick={() => void conversations.refetch()}
+          disabled={list.isFetching}
+          onClick={() => void list.refetch()}
         >
-          {copy.refresh}
+          {t.agentInstances.refresh}
         </Button>
       </div>
-      {(instance.permissions & INSPECT) === 0 && (
-        <p>{copy.conversations.ownOnly}</p>
+      {instance.sharing === "shared" && (
+        <p className="text-muted-foreground text-sm">
+          {t.synths.conversations.note}
+        </p>
       )}
-      {conversations.isPending ? (
-        <p role="status">{copy.loading}</p>
-      ) : conversations.isError ? (
-        <p role="alert">{copy.conversations.loadFailed}</p>
-      ) : !rows?.length ? (
-        <p>{copy.conversations.empty}</p>
+      {list.isPending ? (
+        <p role="status">{t.agentInstances.loading}</p>
+      ) : list.isError ? (
+        <div role="alert">
+          <p>{copy.loadFailed}</p>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => void list.refetch()}
+          >
+            {t.agentInstances.refresh}
+          </Button>
+        </div>
+      ) : !rows.length ? (
+        <p>{t.synths.conversations.empty(instance.name)}</p>
       ) : (
         <ul className="space-y-2">
           {rows.map((row) => (
-            <ConversationRow key={row.thread_id} row={row} />
+            <li key={row.thread_id} className="rounded border p-3">
+              <Link
+                className="font-medium underline"
+                href={`/workspace/chats/${encodeURIComponent(row.thread_id)}`}
+              >
+                {row.title?.trim() ? row.title : copy.untitled}
+              </Link>
+              <p className="text-muted-foreground flex flex-wrap gap-x-3 text-sm">
+                <span>
+                  <PeopleLine
+                    ids={row.participant_ids}
+                    count={row.participant_count}
+                  />
+                </span>
+                <span>{dateTimeText(row.updated_at, locale)}</span>
+                {row.running && <span>{copy.running}</span>}
+              </p>
+            </li>
           ))}
         </ul>
       )}
-      {conversations.hasNextPage && !conversations.isError && (
+      {list.hasNextPage && (
         <Button
           type="button"
           variant="outline"
-          disabled={conversations.isFetchingNextPage}
-          onClick={() => void conversations.fetchNextPage()}
+          disabled={list.isFetchingNextPage}
+          onClick={() => void list.fetchNextPage()}
         >
-          {copy.more}
+          {t.agentInstances.more}
         </Button>
       )}
     </section>
-  );
-}
-
-function ConversationRow({ row }: { row: api.InstanceConversation }) {
-  const { user } = useAuth();
-  const { t, locale } = useI18n();
-  const copy = t.agentInstances.conversations;
-  const person = usePersonName(row.requester_id, true);
-  const date = new Date(row.updated_at);
-  return (
-    <li className="space-y-1 rounded-lg border p-3">
-      <Link
-        className="font-medium underline"
-        href={`/workspace/chats/${encodeURIComponent(row.thread_id)}`}
-      >
-        {row.title ?? copy.untitled}
-      </Link>
-      <p className="text-muted-foreground text-sm">
-        {row.requester_id === user?.id ? copy.yours : copy.with(person ?? "…")}
-      </p>
-      <div className="flex gap-3 text-sm">
-        {Number.isFinite(date.valueOf()) && (
-          <time dateTime={row.updated_at}>
-            {new Intl.DateTimeFormat(locale, {
-              dateStyle: "medium",
-              timeStyle: "short",
-            }).format(date)}
-          </time>
-        )}
-        {row.running && <span>{copy.running}</span>}
-      </div>
-    </li>
   );
 }

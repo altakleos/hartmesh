@@ -69,9 +69,10 @@ describe("Continue into an agent conversation", () => {
     ).toBeUndefined();
   });
   it("accepts all negotiated fallback reasons and excludes incomplete or future answerer forms", () => {
-    for (const reason of ["no_access", "paused", "retired", "unavailable"]) {
+    for (const reason of ["no_access", "paused", "unavailable"]) {
       expect(validAnswerer({ kind: "assistant", reason })).toBe(true);
     }
+    expect(validAnswerer({ kind: "assistant", reason: "retired" })).toBe(false);
     expect(validAnswerer({ kind: "assistant" })).toBe(true);
     expect(validAnswerer({ kind: "assistant", reason: "new-reason" })).toBe(
       false,

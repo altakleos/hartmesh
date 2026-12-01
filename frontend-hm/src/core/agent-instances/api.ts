@@ -1,95 +1,11 @@
-import type { CreateAgentRequest, WorkPolicy } from "@/core/agents/types";
+import type { WorkPolicy } from "@/core/agents/types";
 import { awaitAbortable } from "@/core/api/abort";
 import { fetch } from "@/core/api/fetcher";
 import { getBackendBaseURL } from "@/core/config";
 import type { ExecutionReason } from "@/core/features/api";
 import type { UserMemory } from "@/core/memory/types";
-import { StorageRequestError, type StorageSpace } from "@/core/spaces/api";
 
-export type Custody = "personal" | "company";
-
-/** What the server says of a synth, in place of the fields the screens read. */
-interface ServerInstance {
-  sharing?: "private" | "shared";
-  access?: "owner" | "shared";
-  owner_id?: string | null;
-  creator_id?: string;
-}
-
-/**
- * Fill in the older fields the screens still read: which of the two texts a
- * synth has, one person answerable for it, and what the reader may do.
- */
-export function readInstance<T>(payload: T): T {
-  const row = payload as T & ServerInstance;
-  if (!row.sharing) return payload;
-  return {
-    ...payload,
-    custody: kindOf(row),
-    ...(row.access
-      ? {
-          permissions: row.access === "owner" ? 7 : 3,
-          supervisor: {
-            kind: "human",
-            subject_id: row.owner_id ?? row.creator_id ?? "",
-          },
-        }
-      : {}),
-  };
-}
-
-export function kindOf(row: {
-  sharing?: "private" | "shared";
-  custody?: Custody;
-}): Custody {
-  return row.custody ?? (row.sharing === "private" ? "personal" : "company");
-}
-
-export interface AgentInstance {
-  id: string;
-  name: string;
-  principal: { kind: "nonhuman"; subject_id: string };
-  custody: Custody;
-  owner_id: string | null;
-  creator_id: string;
-  supervisor: { kind: "human"; subject_id: string };
-  definition_revision: string;
-  home_id: string | null;
-  status: "provisioning" | "active" | "suspended" | "archived" | "deleted";
-  generation: number;
-  permissions: number;
-}
-
-export interface AgentInstanceSummary {
-  id: string;
-  name: string;
-  supervisor_name: string | null;
-  status: AgentInstance["status"];
-}
-
-export interface AgentInstanceDetail extends AgentInstance {
-  home_generation?: number | null;
-  activity: {
-    running_runs: number;
-    running: {
-      run_id: string;
-      thread_id: string;
-      requester_id: string;
-      work_id: string | null;
-      objective: string | null;
-    }[];
-    last_active_at: string | null;
-    open_conversations: number;
-  };
-  home: {
-    state: "available" | "busy" | "unverified";
-    workspace: "running" | "starting" | "absent";
-  } | null;
-  execution: {
-    execution: "ready" | "unavailable";
-    reason: ExecutionReason | null;
-  };
-}
+import type { SynthView } from "./synths";
 
 export interface InstanceRole {
   id: string;
@@ -100,61 +16,21 @@ export interface InstanceRole {
   work_policy: WorkPolicy | null;
 }
 
-export interface InstanceConversation {
-  thread_id: string;
-  requester_id: string;
-  title: string | null;
-  updated_at: string;
-  running: boolean;
-}
-
-export type AgentListEntry = AgentInstance | AgentInstanceSummary;
-
-export function isFullInstance(entry: AgentListEntry): entry is AgentInstance {
-  return "permissions" in entry;
-}
-
-export interface UnfinishedCreation {
+/** The synth a conversation is with. Its people are read on their own. */
+export interface ConversationSynth {
   id: string;
   name: string;
-  custody: Custody;
-  created_at: string;
-}
-
-export interface InstanceList {
-  instances: AgentListEntry[];
-  ai_assistants: {
-    per_user: number;
-    allowed: number;
-    in_use: number;
-    mine: number;
-  };
-  unfinished: UnfinishedCreation[];
-}
-
-export interface CreateInstance {
-  creation_id: string;
-  name: string;
-  definition_name: string;
-  custody: Custody;
-  supervisor_id?: string;
+  status: SynthView["status"];
+  requester_id: string;
 }
 
 export interface LifecycleChange {
   operation_id: string;
   generation: number;
-  action:
-    | "suspend"
-    | "archive"
-    | "delete"
-    | "restore"
-    | "adopt"
-    | "supervise"
-    | "grant";
-  definition_name?: string;
-  supervisor_id?: string;
-  member_id?: string;
-  permissions?: number;
+  action: "suspend" | "delete" | "restore" | "adopt";
+  /** Both are sent with `adopt` and with nothing else. */
+  brief?: string;
+  settings?: Record<string, unknown>;
   only_if_idle?: boolean;
 }
 
@@ -203,7 +79,7 @@ function base(id?: string) {
   return `${getBackendBaseURL()}/api/agent-instances${id ? `/${id}` : ""}`;
 }
 
-export function instanceBaseURL(id: string) {
+export function instanceBaseURL(id?: string) {
   return base(id);
 }
 
@@ -250,139 +126,21 @@ export function operationID() {
   return crypto.randomUUID().replaceAll("-", "");
 }
 
-/** "personal" lists the reader's own synths, "company" those shared with them. */
-export async function listInstances(
-  custody?: Custody,
-  offset = 0,
-  signal?: AbortSignal,
-) {
-  const query = new URLSearchParams({ limit: "100", offset: String(offset) });
-  if (custody) query.set("filter", custody === "personal" ? "mine" : "shared");
-  const list = await request<InstanceList>(`${base()}?${query}`, { signal });
-  return Array.isArray(list.instances)
-    ? { ...list, instances: list.instances.map(readInstance) }
-    : list;
-}
-
 export function removeUnfinished(id: string, signal?: AbortSignal) {
   return request<void>(base(id), { method: "DELETE", signal });
-}
-
-export async function getInstance(id: string, signal?: AbortSignal) {
-  return readInstance(
-    await request<AgentInstanceDetail>(base(id), { signal }),
-  );
-}
-
-/**
- * The synth's Home as the generic file routes describe a Space, for the Files
- * tab. Those routes answer a Home as unknown: what a person may do there
- * follows from their access to the synth.
- */
-export async function getInstanceHome(
-  id: string,
-  signal?: AbortSignal,
-): Promise<StorageSpace> {
-  const instance = await getInstance(id, signal).catch((error: unknown) => {
-    throw error instanceof InstanceApiError
-      ? new StorageRequestError(error.status, error.message, error.reason)
-      : error;
-  });
-  if (!instance.home_id || instance.home_generation == null)
-    throw new StorageRequestError(404, "Space is unavailable");
-  return {
-    id: instance.home_id,
-    backing_handle: instance.home_id,
-    name: instance.name,
-    custody: { kind: "company", principal: null },
-    mode: "native",
-    generation: instance.home_generation,
-    status: "active",
-    permissions: instance.permissions & 4 ? 27 : 17,
-    storage_state: "available",
-  };
 }
 
 export function listInstanceRoles(signal?: AbortSignal) {
   return request<{ roles: InstanceRole[] }>(`${base()}/roles`, { signal });
 }
 
-export function listInstanceConversations(
-  id: string,
-  offset = 0,
-  signal?: AbortSignal,
-) {
-  return request<{ conversations: InstanceConversation[] }>(
-    `${base(id)}/conversations?limit=50&offset=${offset}`,
-    { signal },
-  );
-}
-
-export async function createInstance(
-  { supervisor_id: _chosen, ...body }: CreateInstance,
-  signal?: AbortSignal,
-) {
-  return readInstance(
-    await write<AgentInstance>(base(), "POST", body, signal),
-  );
-}
-
-export interface CompanyCopyRequest {
-  creation_id: string;
-  generation: number;
-  name: string;
-  supervisor_id?: string;
-}
-
-export async function createCompanyCopy(
-  id: string,
-  { supervisor_id: _chosen, ...body }: CompanyCopyRequest,
-  signal?: AbortSignal,
-) {
-  return readInstance(
-    await write<AgentInstance>(
-      `${base(id)}/company-copy`,
-      "POST",
-      body,
-      signal,
-    ),
-  );
-}
-
-export async function renameInstance(
+export function renameInstance(
   id: string,
   generation: number,
   name: string,
   signal?: AbortSignal,
 ) {
-  return readInstance(
-    await write<AgentInstance>(
-      base(id),
-      "PATCH",
-      { generation, name },
-      signal,
-    ),
-  );
-}
-
-export function getInstanceDefinition(id: string, signal?: AbortSignal) {
-  return request<{
-    revision: string;
-    config: CreateAgentRequest & { memory_enabled?: boolean };
-    soul: string;
-  }>(`${base(id)}/definition`, { signal });
-}
-
-export async function getInstanceGrants(id: string, signal?: AbortSignal) {
-  const { grants } = await request<{
-    grants: { user_id: string; access: "owner" | "shared" }[];
-  }>(`${base(id)}/grants`, { signal });
-  return {
-    grants: grants.map(({ user_id, access }) => ({
-      user_id,
-      permissions: access === "owner" ? 7 : 3,
-    })),
-  };
+  return write<SynthView>(base(id), "PATCH", { generation, name }, signal);
 }
 
 export function getInstanceLifecycle(id: string, signal?: AbortSignal) {
@@ -392,20 +150,17 @@ export function getInstanceLifecycle(id: string, signal?: AbortSignal) {
   );
 }
 
-export async function changeInstanceLifecycle(
+export function changeInstanceLifecycle(
   id: string,
   body: LifecycleChange,
   signal?: AbortSignal,
 ) {
-  const result = await write<{
-    instance: AgentInstance;
+  return write<{
+    instance: SynthView;
     complete: boolean;
     operation_id: string;
     space_released?: boolean;
   }>(`${base(id)}/lifecycle`, "POST", body, signal);
-  return result.instance
-    ? { ...result, instance: readInstance(result.instance) }
-    : result;
 }
 
 export function createInstanceConversation(
@@ -421,15 +176,14 @@ export function createInstanceConversation(
   );
 }
 
-export async function getConversationInstance(
+export function getConversationInstance(
   threadId: string,
   signal?: AbortSignal,
 ) {
-  const { instance } = await request<{ instance: AgentInstance | null }>(
+  return request<{ instance: ConversationSynth | null }>(
     `${base()}/conversations/${encodeURIComponent(threadId)}/instance`,
     { signal },
   );
-  return { instance: instance && readInstance(instance) };
 }
 
 export function getInstanceMemory(id: string, signal?: AbortSignal) {
@@ -477,24 +231,32 @@ export function importInstanceMemory(
   );
 }
 
-export async function abandonInstanceLifecycle(
+export function abandonInstanceLifecycle(
   id: string,
   body: { generation: number; operation_id: string },
   signal?: AbortSignal,
 ) {
-  const result = await write<{
-    instance: AgentInstance;
-    complete: true;
-    abandoned: true;
-  }>(`${base(id)}/lifecycle/abandon`, "POST", body, signal);
-  return result.instance
-    ? { ...result, instance: readInstance(result.instance) }
-    : result;
+  return write<{ instance: SynthView; complete: true; abandoned: true }>(
+    `${base(id)}/lifecycle/abandon`,
+    "POST",
+    body,
+    signal,
+  );
 }
 
 export type WorkPriority = "low" | "normal" | "high" | "urgent";
 export type WorkSource = { kind: "space_file"; space_id: string; path: string };
-export type VisibleWorkSource = WorkSource | { kind: "unavailable" };
+export type VisibleWorkSource =
+  | (WorkSource & {
+      /** Chosen before the upgrade; only the owner opens it. */
+      before_upgrade?: boolean;
+    })
+  | { kind: "unavailable" };
+/** Files of a conversation that are copied to a new assignment. */
+export interface ConversationFiles {
+  thread_id: string;
+  paths: string[];
+}
 export interface WorkAssignment {
   objective: string;
   success_criteria: string;
@@ -547,6 +309,8 @@ export interface WorkRecord extends Omit<WorkAssignment, "sources"> {
       | "failed"
       | "cancelled";
     thread_id?: string;
+    /** Whether the reader may open the conversation the attempt ran in. */
+    conversation_readable?: boolean;
     run_id?: string | null;
     activation_id?: string;
     activation_request?: WorkActivation;
@@ -560,7 +324,6 @@ export interface WorkRecord extends Omit<WorkAssignment, "sources"> {
   execution_available: boolean;
   execution_reason?: ExecutionReason | null;
   availability: "explicit_activation" | "records_only" | "unavailable";
-  work_enabled: boolean;
   needs_mandate_reconciliation: boolean;
   current_contents: "not_checked";
   created_at: string;
@@ -647,7 +410,10 @@ export function getWork(instance: string, work: string, signal?: AbortSignal) {
 }
 export function delegateWork(
   instance: string,
-  body: WorkAssignment & { operation_id: string },
+  body: WorkAssignment & {
+    operation_id: string;
+    conversation_files?: ConversationFiles;
+  },
   signal?: AbortSignal,
 ) {
   return write<WorkRecord>(workBase(instance), "POST", body, signal);
@@ -678,7 +444,6 @@ export interface WorkActivation {
   operation_id: string;
   expected_revision: number;
   expected_assignment_revision: number;
-  thread_id: string;
 }
 export function activateWork(
   instance: string,

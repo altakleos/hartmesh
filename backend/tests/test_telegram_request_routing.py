@@ -121,7 +121,7 @@ async def test_recipient_read_uses_owner_http_grants_and_filters_before_cap(acti
     controls = [button for row in preview.keyboard for button in row if button.get("kind") == "route_to"]
     assert len(controls) == (6 if purpose == "information" else 1)
     assert all(button["label_values"]["label"] != button["payload"]["recipient_id"] for button in controls)
-    assert any(method == "GET" and path.endswith("/grants") and user == e.actor.subject_id for method, path, user, _ in e.observed)
+    assert any(method == "GET" and path.endswith("/sharing") and user == e.actor.subject_id for method, path, user, _ in e.observed)
     await e.human.respond(actor=e.actor, request_id=request["id"], request=Respond(operation_id=operation(), expected_request_revision=1, expected_assignment_revision=1, disposition="wrong_recipient", text="A colleague owns this"))
     refreshed = await reader.read_routing(e.link, request["id"])
     assert e.actor.subject_id not in {row["user_id"] for row in refreshed.recipients}

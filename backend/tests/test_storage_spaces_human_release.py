@@ -35,12 +35,13 @@ async def single_pool_storage(tmp_path, request, monkeypatch):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("kind", ["assistant", "employee"])
+@pytest.mark.parametrize("kind", ["synth", "assistant", "employee"])
 async def test_release_empties_data_and_control_and_returns_the_slot_only_to_its_kind(space_file_storage, kind):
     files, sf, catalog = space_file_storage
     for spec in catalog.volumes.values():
         spec.kind = kind
-    async with files.provisioning(actor=ALICE, name="Deleted files", custody=Custody.personal(ALICE), mode=MutationMode.NATIVE, kind=kind) as (_session, space):
+    # A slot not yet relabelled serves a synth like a synth slot.
+    async with files.provisioning(actor=ALICE, name="Deleted files", custody=Custody.personal(ALICE), mode=MutationMode.NATIVE, kind="synth") as (_session, space):
         pass
     slot = await deleted(sf, space, retained=True)
     volume = catalog.verified[slot]
@@ -53,16 +54,15 @@ async def test_release_empties_data_and_control_and_returns_the_slot_only_to_its
     result = await recovery.release(actor=ALICE, space_id=space.id, expected_generation=2, operation_id=key)
     assert result == {"complete": True, "slot_released": True}
     assert not any(volume.data_path.iterdir()) and not any(volume.control_path.iterdir())
-    assert slot not in files.bound_slots[kind] and slot in files.assignable_slots(kind)
-    other = "employee" if kind == "assistant" else "assistant"
-    assert slot not in files.assignable_slots(other)
+    assert slot not in files.bound_slots[kind] and slot in files.assignable_slots("synth")
+    assert slot not in files.assignable_slots("user") and slot not in files.assignable_slots("company")
     async with sf() as session:
         assert await session.get(SpaceBackingRow, space.backing_handle) is None
         intent = await session.get(SpaceFileOperationRow, (space.id, key))
         assert intent.phase == "complete" and intent.request == {"action": "release"}
         assert (await session.get(SpaceEventRow, (space.id, 2))).details["retained_backups"] is True
     assert await recovery.release(actor=ALICE, space_id=space.id, expected_generation=2, operation_id=key) == result
-    async with files.provisioning(actor=ALICE, name="Replacement", custody=Custody.personal(ALICE), mode=MutationMode.NATIVE, kind=kind) as (session, replacement):
+    async with files.provisioning(actor=ALICE, name="Replacement", custody=Custody.personal(ALICE), mode=MutationMode.NATIVE, kind="synth") as (session, replacement):
         binding = await session.get(SpaceBackingRow, replacement.backing_handle)
         assert binding.slot_id == slot and binding.filesystem_uuid == filesystem_uuid
 

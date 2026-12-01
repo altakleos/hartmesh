@@ -7,6 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.2.0+hartmesh.89] - 2026-12-01
+
+### AI assistants and AI employees
+
+- Who may see or change an AI assistant or AI employee, its conversations and its files is decided in one place. People see the same screens and get the same answers as before. A person's file access on an agent follows their level on it, also where a stored file right says something else, as it can for a person an agent was shared with before sharing set both.
+
+No setting is added, renamed or removed.
+
+### Schema changes
+
+No database schema changes since v2.2.0+hartmesh.88.
+
+## [2.2.0+hartmesh.88] - 2026-12-01
+
+### AI assistants and AI employees
+
+- The host decides the folders of every run. A workspace no longer has `/mnt/user-data/workspace`, `/mnt/user-data/uploads` or `/mnt/user-data/outputs` links. The agent's file tools and commands translate these names to the folders the links pointed to, so every file is where it was. A path written inside a file, such as a script with a fixed path, is not translated and fails with "No such file or directory"; such a script names its paths explicitly. A Python virtual environment made under one of these names holds the old path in its `activate` and `pip` scripts: have the agent recreate it. A workspace that keeps running through the upgrade keeps its links, which lead where the translation leads. The previous release creates the links again when it is put back.
+- Every run checks that the agent's files have room before it starts, also when its workspace is already running. A message or an assignment start for an agent whose files are full is refused on the web and in Telegram with a sentence that says so, and the message is kept.
+
+### Operators
+
+- `upgrade-rehearsal.yml` rehearses an in-place upgrade of the Compose bundle from an earlier release, and the way back.
+
+No setting is added, renamed or removed.
+
+### Schema changes
+
+No database schema changes since v2.2.0+hartmesh.87.
+
 ## [2.2.0+hartmesh.87] - 2026-12-01
 
 ### Chat usage

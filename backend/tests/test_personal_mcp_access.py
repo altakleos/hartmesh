@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 import pytest_asyncio
+from _storage_spaces_test_support import create_synth_tables
 from langchain_core.tools import StructuredTool, ToolException
 from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
@@ -31,6 +32,7 @@ async def accounts(tmp_path, monkeypatch):
     async with engine.begin() as connection:
         for row in (UserRow, DisabledIdentityRow, IdentityHoldRow, RoleLimitRow):
             await connection.run_sync(row.__table__.create)
+        await create_synth_tables(connection)
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     repository = SQLiteUserRepository(sessions)
     user = await repository.create_user(User(email="admin@example.com", system_role="admin"))

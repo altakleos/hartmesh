@@ -23,10 +23,10 @@ export function AttentionNav() {
           <span>{t.attention.title}</span>
           {counts && (
             <span
-              aria-label={t.attention.navCount(counts.pending, counts.routing)}
-              title={t.attention.navCount(counts.pending, counts.routing)}
+              aria-label={t.attention.navCount(counts.pending)}
+              title={t.attention.navCount(counts.pending)}
             >
-              {counts.pending + counts.routing}
+              {counts.pending}
             </span>
           )}
         </Link>

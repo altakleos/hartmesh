@@ -6,11 +6,10 @@ import stat
 
 from sqlalchemy import select
 
-from deerflow.agent_instances.service import prepared_as
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.spaces.files import SpaceBackingRow, SpaceFileOperationRow
 from deerflow.persistence.spaces.model import SpaceRow
-from deerflow.spaces.backings import PreparedVolumeCatalog
+from deerflow.spaces.backings import PreparedVolumeCatalog, canonical_kind
 from deerflow.spaces.incarnations import verify_bound
 from deerflow.utils.file_io import await_drained, run_file_io
 
@@ -20,7 +19,7 @@ logger = logging.getLogger(__name__)
 def _restricted_slots(catalog):
     slots = []
     for slot, spec in catalog.volumes.items():
-        if spec.kind not in (None, "assistant", "employee"):
+        if canonical_kind(spec.kind) not in (None, "synth"):
             continue
         try:
             metadata = (spec.mount_path / "data").lstat()
@@ -40,7 +39,7 @@ async def repair_home_directories(app):
     if not slots:
         return
     homes = (
-        select(AgentInstanceRow.id, AgentInstanceRow.generation, prepared_as("personal"), SpaceRow.id, SpaceRow.generation, SpaceBackingRow.backing_handle, SpaceBackingRow.slot_id)
+        select(AgentInstanceRow.id, AgentInstanceRow.generation, SpaceRow.id, SpaceRow.generation, SpaceBackingRow.backing_handle, SpaceBackingRow.slot_id)
         .join(SpaceRow, SpaceRow.id == AgentInstanceRow.home_id)
         .join(SpaceBackingRow, (SpaceBackingRow.space_id == SpaceRow.id) & (SpaceBackingRow.backing_handle == SpaceRow.backing_handle))
         .where(
@@ -56,15 +55,14 @@ async def repair_home_directories(app):
     async with files.registry._sf() as session:
         candidates = (await session.execute(homes)).all()
     for candidate in candidates:
-        instance_id, _, personal, home, _, handle, slot = candidate
-        kind = "assistant" if personal else "employee"
+        instance_id, _, home, _, handle, slot = candidate
         try:
             # Use the same parent and allocation locks as release and reassignment.
             async with files.registry.host_locked([home], _before_lock=files._serialize_allocation) as (session, rows):
                 if home not in rows:
                     continue
                 current = (await session.execute(homes.where(AgentInstanceRow.id == instance_id).with_for_update())).one_or_none()
-                if current != candidate or files.catalog is not catalog or catalog.volumes[slot].kind not in (None, kind):
+                if current != candidate or files.catalog is not catalog or canonical_kind(catalog.volumes[slot].kind) not in (None, "synth"):
                     continue
                 pending = await session.scalars(select(SpaceFileOperationRow.request).where(SpaceFileOperationRow.space_id == home, SpaceFileOperationRow.phase == "pending"))
                 if any(not isinstance(request, dict) or request.get("action") not in ("put", "write", "rename", "mkdir", "remove", "copy") for request in pending):

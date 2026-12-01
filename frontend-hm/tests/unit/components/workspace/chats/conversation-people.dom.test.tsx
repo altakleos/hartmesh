@@ -1,0 +1,253 @@
+import { afterEach, beforeEach, expect, test, rs } from "@rstest/core";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+
+const auth = rs.hoisted(() => ({
+  id: "ana",
+  permissions: ["threads:read", "threads:write"],
+}));
+rs.mock("@/core/auth/AuthProvider", () => ({
+  useAuth: () => ({ user: auth }),
+}));
+const names = rs.hoisted(
+  () =>
+    new Map([
+      ["ana", "You"],
+      ["ben", "Ben"],
+      ["kim", "Kim"],
+      ["lee", "Lee"],
+    ]),
+);
+rs.mock("@/components/workspace/person-name", () => ({
+  usePersonName: (id: string) => names.get(id) ?? null,
+  usePersonNames: (ids: string[]) =>
+    new Map(ids.map((id) => [id, names.get(id) ?? null])),
+}));
+rs.mock("@/core/agent-instances/synths", { spy: true });
+
+import { ConversationPeople } from "@/components/workspace/chats/conversation-people";
+import { InstanceApiError } from "@/core/agent-instances/api";
+import * as synths from "@/core/agent-instances/synths";
+import { enUS } from "@/core/i18n/locales/en-US";
+
+import { synthDetail, SYNTH_ID } from "../../../../fixtures/synth";
+import { cleanSynth, renderSynth } from "../../../helpers/render-synth";
+
+const copy = enUS.synths.people;
+const removal = enUS.synths.conversation;
+const changed = rs.fn();
+const removed = rs.fn();
+const ana = {
+  user_id: "ana",
+  added_by: null,
+  added_at: "2026-11-01T00:00:00Z",
+};
+const ben = {
+  user_id: "ben",
+  added_by: "ana",
+  added_at: "2026-11-02T10:00:00Z",
+};
+function open({
+  synth = {},
+  kind = "conversation",
+  people = [ben, ana],
+}: {
+  synth?: Partial<synths.SynthDetail>;
+  kind?: synths.ConversationKind;
+  people?: synths.Participant[];
+} = {}) {
+  rs.mocked(synths.getParticipants).mockResolvedValue({
+    participants: people,
+    kind,
+    requester_id: "ana",
+  });
+  const view = renderSynth(
+    <ConversationPeople
+      synth={synthDetail(synth)}
+      threadId="thread"
+      kind={kind}
+      requesterId="ana"
+      people={people}
+      changed={changed}
+      removed={removed}
+    />,
+  );
+  const line = screen.queryByRole("button", { name: copy.panelTitle });
+  if (line) fireEvent.click(line);
+  return view;
+}
+const dialog = () => within(screen.getAllByRole("dialog").at(-1)!);
+beforeEach(() => {
+  auth.id = "ana";
+  auth.permissions = ["threads:read", "threads:write"];
+  changed.mockReset();
+  removed.mockReset();
+  rs.mocked(synths.getSharing)
+    .mockReset()
+    .mockResolvedValue({
+      owner_id: "kim",
+      people: [{ user_id: "ana" }, { user_id: "ben" }, { user_id: "lee" }],
+    });
+  rs.mocked(synths.addParticipant).mockReset().mockResolvedValue(ben);
+  rs.mocked(synths.getParticipants).mockReset();
+  rs.mocked(synths.leaveConversation).mockReset().mockResolvedValue();
+  rs.mocked(synths.deleteConversation).mockReset().mockResolvedValue({});
+});
+afterEach(cleanSynth);
+
+test("lists who is in the conversation, the reader first, with who added them and when", () => {
+  open();
+  expect(
+    dialog()
+      .getAllByRole("listitem")
+      .map((row) => row.textContent),
+  ).toEqual([`You${copy.started}`, `Ben${copy.addedBy("You", "Nov 2, 2026")}`]);
+});
+test("adds a person with access who is not in it yet, after saying what they will read", async () => {
+  open();
+  fireEvent.click(dialog().getByRole("button", { name: copy.add }));
+  await screen.findByText(copy.addHint("Nova"));
+  const choices = within(screen.getByRole("region", { name: copy.add }));
+  expect(
+    choices.getAllByRole("button").map((button) => button.textContent),
+  ).toEqual(["Kim", "Lee"]);
+  fireEvent.click(choices.getByRole("button", { name: "Lee" }));
+  expect(dialog().getByText(copy.addTitle("Lee"))).toBeDefined();
+  expect(dialog().getByText(copy.addWarning("Lee"))).toBeDefined();
+  expect(synths.addParticipant).not.toHaveBeenCalled();
+  fireEvent.click(
+    dialog().getByRole("button", { name: copy.addSubmit("Lee") }),
+  );
+  await waitFor(() => expect(changed).toHaveBeenCalledOnce());
+  expect(rs.mocked(synths.addParticipant).mock.calls[0]!.slice(0, 3)).toEqual([
+    SYNTH_ID,
+    "thread",
+    "lee",
+  ]);
+});
+test("says when everyone with access is in it already", async () => {
+  rs.mocked(synths.getSharing).mockResolvedValue({
+    owner_id: "ana",
+    people: [{ user_id: "ben" }],
+  });
+  open();
+  fireEvent.click(dialog().getByRole("button", { name: copy.add }));
+  await screen.findByText(copy.addNone("Nova"));
+});
+test.each([
+  [
+    "its owner",
+    {},
+    () => enUS.synths.refusals["no-access"].owner("Lee", "Nova"),
+  ],
+  [
+    "anyone else",
+    { access: "shared", owner_id: "kim" },
+    () => enUS.synths.refusals["no-access"].participant("Lee", "Nova", "Kim"),
+  ],
+] as const)(
+  "a person without access is refused with what %s can do",
+  async (_, synth, sentence) => {
+    rs.mocked(synths.addParticipant).mockRejectedValue(
+      new InstanceApiError(409, "DIAGNOSTIC", "no-access"),
+    );
+    open({ synth });
+    fireEvent.click(dialog().getByRole("button", { name: copy.add }));
+    fireEvent.click(await screen.findByRole("button", { name: "Lee" }));
+    fireEvent.click(
+      dialog().getByRole("button", { name: copy.addSubmit("Lee") }),
+    );
+    await screen.findByText(sentence());
+    expect(document.body.textContent).not.toContain("DIAGNOSTIC");
+    expect(changed).not.toHaveBeenCalled();
+  },
+);
+test("offers no way to add a person to a private synth's conversation", () => {
+  open({ synth: { sharing: "private", shared_count: 0 }, people: [ana] });
+  expect(dialog().queryByRole("button", { name: copy.add })).toBeNull();
+  expect(
+    dialog().getByRole("button", { name: removal.removeFromList }),
+  ).toBeDefined();
+});
+test("a Telegram conversation belongs to one person and takes nobody else", () => {
+  open({ kind: "telegram", people: [ana] });
+  expect(dialog().getByText(copy.telegramOnly("Nova"))).toBeDefined();
+  expect(dialog().queryByRole("button", { name: copy.add })).toBeNull();
+});
+test("the conversation of an assignment has no people panel and is not removed from a list", () => {
+  open({ kind: "assignment" });
+  expect(screen.queryByRole("button")).toBeNull();
+});
+
+async function askRemoval(options: Parameters<typeof open>[0] = {}) {
+  open(options);
+  fireEvent.click(
+    dialog().getByRole("button", { name: removal.removeFromList }),
+  );
+  await waitFor(() =>
+    expect(
+      dialog().getByRole<HTMLButtonElement>("button", {
+        name: removal.removeFromList,
+      }).disabled,
+    ).toBe(false),
+  );
+}
+const confirm = () =>
+  fireEvent.click(
+    dialog().getByRole("button", { name: removal.removeFromList }),
+  );
+test("while others remain the conversation only leaves the person's lists", async () => {
+  await askRemoval();
+  expect(dialog().getByText(removal.removeTitle)).toBeDefined();
+  expect(dialog().getByText(removal.removeBody)).toBeDefined();
+  confirm();
+  await waitFor(() => expect(removed).toHaveBeenCalledOnce());
+  expect(synths.leaveConversation).toHaveBeenCalledOnce();
+  expect(synths.deleteConversation).not.toHaveBeenCalled();
+});
+test.each([
+  ["the last person", { people: [ana] }],
+  ["a Telegram conversation", { kind: "telegram", people: [ana] }],
+] as const)(
+  "%s is told that it is deleted with its files",
+  async (_, options) => {
+    await askRemoval({ ...options, people: [...options.people] });
+    expect(dialog().getByText(removal.removeBodyLast)).toBeDefined();
+    confirm();
+    await waitFor(() => expect(removed).toHaveBeenCalledOnce());
+    expect(synths.deleteConversation).toHaveBeenCalledOnce();
+    expect(synths.leaveConversation).not.toHaveBeenCalled();
+  },
+);
+test("when somebody was added meanwhile the question takes the other form", async () => {
+  await askRemoval({ people: [ana] });
+  rs.mocked(synths.deleteConversation).mockRejectedValue(
+    new InstanceApiError(409, "DIAGNOSTIC", "not-alone"),
+  );
+  rs.mocked(synths.getParticipants).mockResolvedValue({
+    participants: [ana, ben],
+    kind: "conversation",
+    requester_id: "ana",
+  });
+  confirm();
+  await dialog().findByText(removal.removeBody);
+  expect(dialog().getByText(enUS.synths.refusals["not-alone"])).toBeDefined();
+  confirm();
+  await waitFor(() => expect(removed).toHaveBeenCalledOnce());
+  expect(synths.leaveConversation).toHaveBeenCalledOnce();
+});
+test.each([
+  [409, undefined, removal.removeBusy],
+  [404, "unavailable", removal.unavailable],
+] as const)(
+  "a removal answered %s says what it means",
+  async (status, reason, text) => {
+    rs.mocked(synths.leaveConversation).mockRejectedValue(
+      new InstanceApiError(status, "DIAGNOSTIC", reason),
+    );
+    await askRemoval();
+    confirm();
+    await dialog().findByText(text);
+    expect(document.body.textContent).not.toContain("DIAGNOSTIC");
+    expect(removed).not.toHaveBeenCalled();
+  },
+);

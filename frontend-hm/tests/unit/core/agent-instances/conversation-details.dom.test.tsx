@@ -2,42 +2,41 @@ import { afterEach, beforeEach, expect, test, rs } from "@rstest/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 
-const state = rs.hoisted(() => ({ user: "reader" }));
+const state = rs.hoisted(() => ({
+  user: "reader",
+  permissions: ["agents:read"],
+}));
 rs.mock("@/core/auth/AuthProvider", () => ({
   useAuth: () => ({
-    user: { id: state.user, system_role: "user", permissions: ["agents:read"] },
+    user: {
+      id: state.user,
+      system_role: "user",
+      permissions: state.permissions,
+    },
   }),
 }));
 rs.mock("@/core/agent-instances/api", () => {
   const actual = rs.requireActual<typeof api>("@/core/agent-instances/api");
-  return { ...actual, getInstance: rs.fn(), getInstanceLifecycle: rs.fn() };
+  return { ...actual, getInstanceLifecycle: rs.fn() };
+});
+rs.mock("@/core/agent-instances/synths", () => {
+  const actual = rs.requireActual<typeof synths>(
+    "@/core/agent-instances/synths",
+  );
+  return { ...actual, getSynth: rs.fn(), getParticipants: rs.fn() };
 });
 
 import * as api from "@/core/agent-instances/api";
-import { useConversationDetails } from "@/core/agent-instances/conversation-details";
+import {
+  useConversationDetails,
+  useConversationPeople,
+} from "@/core/agent-instances/conversation-details";
+import * as synths from "@/core/agent-instances/synths";
+
+import { synthDetail } from "../../../fixtures/synth";
+
 const id = "a".repeat(32);
-const detail: api.AgentInstanceDetail = {
-  id,
-  name: "Researcher",
-  principal: { kind: "nonhuman", subject_id: "ai" },
-  custody: "personal",
-  owner_id: "reader",
-  creator_id: "reader",
-  supervisor: { kind: "human", subject_id: "reader" },
-  definition_revision: "revision",
-  generation: 1,
-  home_id: "b".repeat(32),
-  status: "active",
-  permissions: 7,
-  activity: {
-    running_runs: 0,
-    running: [],
-    last_active_at: null,
-    open_conversations: 1,
-  },
-  home: { state: "available", workspace: "absent" },
-  execution: { execution: "ready", reason: null },
-};
+const detail = synthDetail({ name: "Researcher", generation: 1 });
 const clients: QueryClient[] = [];
 function show(
   instance: string | null = id,
@@ -59,7 +58,9 @@ function show(
 }
 beforeEach(() => {
   state.user = "reader";
-  rs.mocked(api.getInstance).mockReset().mockResolvedValue(detail);
+  state.permissions = ["agents:read"];
+  rs.mocked(synths.getParticipants).mockReset();
+  rs.mocked(synths.getSynth).mockReset().mockResolvedValue(detail);
   rs.mocked(api.getInstanceLifecycle)
     .mockReset()
     .mockResolvedValue({ operations: [] });
@@ -73,17 +74,17 @@ test("opens one current detail read and refreshes on reply transitions without d
   await waitFor(() =>
     expect(view.result.current.detail?.name).toBe("Researcher"),
   );
-  expect(api.getInstance).toHaveBeenCalledTimes(1);
+  expect(synths.getSynth).toHaveBeenCalledTimes(1);
   view.rerender({ instance: id, enabled: true, refreshKey: "running" });
-  await waitFor(() => expect(api.getInstance).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(synths.getSynth).toHaveBeenCalledTimes(2));
   view.rerender({ instance: id, enabled: true, refreshKey: "idle" });
-  await waitFor(() => expect(api.getInstance).toHaveBeenCalledTimes(3));
+  await waitFor(() => expect(synths.getSynth).toHaveBeenCalledTimes(3));
 });
 test.each([null, id])(
   "no agent detail is requested without an enabled current binding: %s",
   (instance) => {
     show(instance, false);
-    expect(api.getInstance).not.toHaveBeenCalled();
+    expect(synths.getSynth).not.toHaveBeenCalled();
   },
 );
 test.each([
@@ -93,7 +94,7 @@ test.each([
 ] as const)(
   "preserves status %s as %s instead of inventing withdrawal",
   async (status, expected) => {
-    rs.mocked(api.getInstance).mockRejectedValue(
+    rs.mocked(synths.getSynth).mockRejectedValue(
       new api.InstanceApiError(status, "private"),
     );
     const view = show();
@@ -101,17 +102,59 @@ test.each([
     expect(view.result.current.detail).toBeNull();
   },
 );
-test("reads lifecycle only for suspended agents with Inspect or Manage", async () => {
-  rs.mocked(api.getInstance).mockResolvedValue({
+test("reads lifecycle only for the owner of a paused synth", async () => {
+  rs.mocked(synths.getSynth).mockResolvedValue({
     ...detail,
     status: "suspended",
-    permissions: 2,
   });
   const view = show();
   await waitFor(() =>
     expect(api.getInstanceLifecycle).toHaveBeenCalledTimes(1),
   );
   expect(view.result.current.pending).toBe(false);
+  rs.mocked(api.getInstanceLifecycle).mockClear();
+  rs.mocked(synths.getSynth).mockResolvedValue({
+    ...detail,
+    status: "suspended",
+    access: "shared",
+  });
+  const other = show();
+  await waitFor(() =>
+    expect(other.result.current.detail?.access).toBe("shared"),
+  );
+  expect(api.getInstanceLifecycle).not.toHaveBeenCalled();
+});
+test("a conversation the person is no longer in answers as left, and any other failure does not", async () => {
+  function people() {
+    const client = new QueryClient();
+    clients.push(client);
+    return renderHook(() => useConversationPeople(id, "thread", true), {
+      wrapper: ({ children }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      ),
+    });
+  }
+  state.permissions = ["agents:read", "threads:read"];
+  rs.mocked(synths.getParticipants).mockResolvedValue({
+    kind: "conversation",
+    requester_id: "reader",
+    participants: [],
+  } as never);
+  const inside = people();
+  await waitFor(() => expect(inside.result.current.kind).toBe("conversation"));
+  expect(inside.result.current.left).toBe(false);
+  rs.mocked(synths.getParticipants).mockRejectedValue(
+    new api.InstanceApiError(503, "down"),
+  );
+  const down = people();
+  await waitFor(() => expect(synths.getParticipants).toHaveBeenCalledTimes(2));
+  expect(down.result.current.left).toBe(false);
+  rs.mocked(synths.getParticipants).mockRejectedValue(
+    new api.InstanceApiError(404, "gone", "unavailable"),
+  );
+  const left = people();
+  await waitFor(() => expect(left.result.current.left).toBe(true));
+  expect(left.result.current.people).toBeUndefined();
 });
 test.each(["active", "suspended"] as const)(
   "observed lifecycle completion refreshes authoritative status, including %s",
@@ -119,10 +162,10 @@ test.each(["active", "suspended"] as const)(
     const operation: api.LifecycleOperation = {
       operation_id: "observed-operation",
       generation: 1,
-      action: "grant",
+      action: "adopt",
       complete: false,
     };
-    rs.mocked(api.getInstance)
+    rs.mocked(synths.getSynth)
       .mockResolvedValueOnce({ ...detail, status: "suspended" })
       .mockResolvedValue({ ...detail, generation: 2, status });
     rs.mocked(api.getInstanceLifecycle)
@@ -130,34 +173,34 @@ test.each(["active", "suspended"] as const)(
       .mockResolvedValue({ operations: [{ ...operation, complete: true }] });
     const view = show();
     await waitFor(() => expect(view.result.current.pending).toBe(true));
-    expect(api.getInstance).toHaveBeenCalledTimes(1);
+    expect(synths.getSynth).toHaveBeenCalledTimes(1);
     await act(async () => {
       await clients.at(-1)!.invalidateQueries({
         predicate: (query) => query.queryKey.includes("lifecycle"),
       });
     });
-    await waitFor(() => expect(api.getInstance).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(synths.getSynth).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(view.result.current.detail?.generation).toBe(2));
     expect(view.result.current.detail?.status).toBe(status);
     expect(view.result.current.pending).toBe(false);
   },
 );
 test("a late prior binding cannot supply current details", async () => {
-  let finish!: (value: api.AgentInstanceDetail) => void;
-  rs.mocked(api.getInstance).mockImplementationOnce(
+  let finish!: (value: synths.SynthDetail) => void;
+  rs.mocked(synths.getSynth).mockImplementationOnce(
     () =>
       new Promise((resolve) => {
         finish = resolve;
       }),
   );
   const view = show();
-  await waitFor(() => expect(api.getInstance).toHaveBeenCalled());
+  await waitFor(() => expect(synths.getSynth).toHaveBeenCalled());
   view.rerender({
     instance: "c".repeat(32),
     enabled: true,
     refreshKey: "idle",
   });
-  await waitFor(() => expect(api.getInstance).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(synths.getSynth).toHaveBeenCalledTimes(2));
   finish({ ...detail, name: "Old identity" });
   await new Promise((resolve) => setTimeout(resolve, 20));
   expect(view.result.current.detail?.name).toBe("Researcher");

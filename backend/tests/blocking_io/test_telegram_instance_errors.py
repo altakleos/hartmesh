@@ -17,7 +17,7 @@ async def timezone_precondition():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("name,reason,key", [("ResidentInterrupted", "storage-recovery", "refused.interrupted_recovery"), ("Refusal", "managers-only", "net.blocked_ask")])
+@pytest.mark.parametrize("name,reason,key", [("ResidentInterrupted", "storage-recovery", "refused.interrupted_recovery"), ("NotOwner", "not-owner", "net.blocked_ask")])
 async def test_instance_error_recovery_owns_its_io(publication, name, reason, key):
     await exercise_recovery(publication, name, reason, key)
 

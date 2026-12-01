@@ -7,43 +7,37 @@ export function createEnUS(product: string): Translations {
     people: {
       you: "You",
       youInline: "you",
-      aManager: "a manager",
       formerNamed: (person) => `${person} (no longer active)`,
       former: "a former colleague",
       unknown: "a colleague",
     },
     attention: {
-      navCount: (pending, routing) =>
-        routing === 0
-          ? `${pending} waiting for your reply`
-          : `${pending} waiting for your reply, ${routing} waiting for a recipient`,
+      navCount: (pending) => `${pending} waiting for your reply`,
+      waitingOwner: (name) =>
+        `${name} has no owner. Its questions wait for the next owner.`,
       title: "Attention",
       pending: "Needs your input",
-      routing: "Needs routing",
       answered: "Awaiting check",
       all: "Shared requests",
       empty: "No requests in this view.",
       unavailable:
         "Attention is unavailable with the current deployment or permissions.",
       notice: (name) =>
-        `A reply is saved and starts nothing. To let ${name ?? "the AI assistant or AI employee"} continue, open the assignment and press Resume.`,
+        `A reply is saved and starts nothing. To let ${name ?? "the synth"} continue, open the assignment and press Resume.`,
       question: "Question",
       reason: "Why it is needed",
       expected: "Expected response",
       information: "Information",
       decision: "Decision",
       review: "Outcome review",
-      recipient: "Who should answer",
-      defaultRecipient: "Leave blank to use the eligible human supervisor.",
       create: "Request human input",
       purpose: "Purpose",
       choices: "Choices (one per line, optional)",
       shared: (name) =>
-        `Everyone who can see all of ${name}'s work can read questions and replies.`,
+        `Everyone ${name} is shared with can read questions and replies.`,
       send: "Supply response",
       supplied: "Information supplied",
       cannot_provide: "Cannot provide",
-      wrong_recipient: "Wrong recipient",
       text: "Response",
       choice: "Choice",
       disposition: "Response type",
@@ -51,8 +45,6 @@ export function createEnUS(product: string): Translations {
       readNotice: "Reading does not resolve this request.",
       history: "Request history",
       responses: "Human responses",
-      route: "Route request",
-      unassign: "Clear recipient",
       withdraw: "Withdraw request",
       note: "Decision or withdrawal reason",
       decide: "Record binding decision",
@@ -61,11 +53,10 @@ export function createEnUS(product: string): Translations {
       refresh: "Refresh",
       reset: "Discard stale form and reload",
       stale:
-        "The request changed. Review its current question and routing before replying.",
+        "The request changed. Review its current question before replying.",
       retry: "Retry exact submission",
       unconfirmed:
         "It is not confirmed that this was saved. Retry the exact submission; nothing is saved twice.",
-      receipt: "Saved response receipt",
       saved: "Saved",
       closed: "Closed",
       back: "Previous",
@@ -83,20 +74,14 @@ export function createEnUS(product: string): Translations {
       outcome: "Submitted outcome statement",
       state: "Request state",
       activity: "Last activity",
-      recipientMissing: "Nobody yet. A manager needs to choose someone.",
-      readState: "Read through revision",
       sources: "Source references",
-      createUnavailable:
-        "New requests require active, reconciled Work with an enabled policy.",
       noPermission: "You do not have permission to see requests.",
       unavailableStill: (name) =>
-        `You can still read requests and reply. Replies are kept until ${name ?? "AI assistants and AI employees"} can work again.`,
+        `You can still read questions and reply. Replies are kept until ${name ?? "synths"} can work again.`,
       loadError:
         "Requests could not be loaded. Check your connection and refresh.",
       emptyPending:
-        "Nothing needs your input. When an AI assistant or AI employee needs a file, a fact or a decision from you, the request appears here.",
-      recipientDefault: (supervisor) => `${supervisor} (supervisor)`,
-      recipientNone: "Nobody yet",
+        "Nothing needs your input. When a synth needs a file, a fact or a decision from you, the question appears here.",
       savedAt: (time) => `Saved at ${time}.`,
       readCurrent: "You have read the latest version.",
       readStale: "Changed since you read it.",
@@ -126,19 +111,17 @@ export function createEnUS(product: string): Translations {
       title: (name) => `Assignment proposed by ${name}`,
       deadline: "Deadline mentioned",
       note: (name) =>
-        `This proposal was made in the Telegram chat with ${name} and is confirmed or discarded there. This message saved and started nothing. A confirmed assignment is on the Work tab.`,
-    },
-    synths: {
-      refusals: {
-        unavailable: "This synth is not available to you.",
-      },
+        `This proposal was made in the Telegram chat with ${name} and is confirmed or discarded there. This message saved and started nothing. A confirmed assignment is on the Assignments tab.`,
+      audience: (name) =>
+        `Everyone ${name} is shared with will see this assignment, its notes and its results. Files of this conversation named here are copied to the assignment.`,
+      audiencePrivate:
+        "Files of this conversation named here are copied to the assignment.",
     },
     agentWork: {
       stopPending: (name) => `Stopping ${name}. This can take up to a minute.`,
       stopNothing: (name) =>
         `There is nothing to stop: ${name} has already stopped working on this.`,
       stopFailed: "The work could not be stopped. Try again.",
-      newConversation: "Use a new conversation",
       reconcileAttempt: "Close this by hand",
       containmentReceipt: (name) =>
         `The change that closed ${name}'s workspace`,
@@ -174,16 +157,9 @@ export function createEnUS(product: string): Translations {
       resetResponse: "Reset response for current record",
       replaceUnavailable:
         "Replace the reference list, including removal of unavailable references.",
-      title: "Work",
+      title: "Assignments",
       recordsOnly: (name) =>
         `Saving an assignment starts nothing. ${name} starts when someone presses Work on this or Resume.`,
-      visibility: (supervisor) =>
-        `To see and give assignments you need “Can chat” and “Can see all work”. Ask ${supervisor}.`,
-      policyDisabled: (name) =>
-        `Assignments are switched off for ${name}. On ${name}'s Settings tab a manager can switch them on. Assignments saved earlier stay readable.`,
-      policyEnabled: "Enable tracked Work",
-      policyNotice:
-        "This changes the definition. AI assistants and AI employees that use it keep their present setting until a manager applies the updated brief. Nothing starts by itself.",
       reviewRequired: "Require human review",
       responsibility: "Responsibility",
       objective: "Objective",
@@ -192,7 +168,7 @@ export function createEnUS(product: string): Translations {
       due: "Due (local time; nothing starts by itself)",
       delegate: "Delegate Work",
       sharedNotice: (name) =>
-        `Everyone who can see all of ${name}'s work can read an assignment and its notes. Write only what you mean to share.`,
+        `Everyone ${name} is shared with can see every assignment, with its notes, questions, answers, results and files. Write only what you mean to share.`,
       empty: "No Work records yet.",
       open: "Open",
       blocked: "Blocked",
@@ -211,11 +187,13 @@ export function createEnUS(product: string): Translations {
       changes_requested: "Request changes",
       reconcile_mandate: "Confirm for the updated brief",
       accept: "Accept outcome statement",
-      reconcileNeeded: (name) =>
-        `${name}'s brief changed after this assignment was saved. A manager has to confirm that the assignment still fits before ${name} can work on it.`,
+      reconcileNeeded: (name, owner) =>
+        `${name}'s brief changed after this assignment was saved. ${owner} has to confirm that the assignment still fits before ${name} can work on it.`,
+      reconcileNeededOwnerless: (name) =>
+        `${name}'s brief changed after this assignment was saved. Its next owner has to confirm that the assignment still fits before ${name} can work on it.`,
       note: "Note or response",
       input: "Supply factual input",
-      decide: "Record manager decision",
+      decide: "Record the owner's decision",
       inputNotice: (name) =>
         `Information given here does not settle the question or approve a decision, and starts nothing. To let ${name} continue, press Resume.`,
       unchecked:
@@ -243,8 +221,6 @@ export function createEnUS(product: string): Translations {
       acceptedBy: "Accepted by human reviewer",
       reportedComplete: (name) => `${name} reported complete`,
       creator: "Delegated by",
-      human: "Human",
-      nonhuman: "AI employee",
       stop: "Stop",
       stopConfirm: (name) =>
         `Stop ${name} working on this? What ${name} has done so far stays in ${name}'s files, and the assignment stays open so you can press Resume later.`,
@@ -260,35 +236,31 @@ export function createEnUS(product: string): Translations {
         `Stopped because the service was restarted or maintained. What ${name} had done is kept in ${name}'s files. Press Resume to continue.`,
       stoppedPlain: "Stopped. Press Resume to continue.",
       uncertainWaiting: (name) =>
-        `${name}'s last step did not report back. ${name}'s workspace will be closed when ${name}'s other conversations finish; this assignment can be resumed after that.`,
+        `${name}'s last step did not report back. ${name}'s workspace will be closed when ${name}'s other work finishes; this assignment can be resumed after that.`,
       attemptFailed: (name, support) =>
         `${name} stopped working on this because of an error. Press Resume to try again; if this keeps happening, ask ${support}.`,
       endedWithoutReport: (name) =>
         `${name} stopped without reporting a result or asking a question on this assignment. What ${name} wrote last is in the conversation. If ${name} asked something there, answer in the conversation or edit the assignment first. Then press Resume.`,
       recoverActivationNote: "This does not start the work a second time.",
-      giveNeedsChat: (name, supervisor) =>
-        `To give ${name} an assignment you also need “Can chat”. Ask ${supervisor}.`,
       advanced: "Advanced",
       latest: "(latest)",
       manualFirst: (name) =>
         `Pause ${name} and resume ${name} on ${name}'s Settings tab, then return here.`,
-      unresolvedAsk: (supervisor) => `Ask ${supervisor} to look at this.`,
+      unresolvedAsk: (owner) => `Ask ${owner} to look at this.`,
+      unresolvedAskOwnerless: (name) =>
+        `Ask an administrator to assign an owner to ${name}.`,
       host: "The service",
       attempt: {
         busy: (name, action) =>
           `Too much is running at once, so ${name} could not start. Press ${action} again in a minute.`,
         runLimit: (name, action) =>
-          `${name} is already working in two conversations. Press ${action} when one of them finishes.`,
+          `${name} is already working on two things. Press ${action} when one of them finishes.`,
         restarting: (name, action) =>
-          `${name}'s workspace is restarting. Press ${action} again in a few minutes.`,
+          `${name} has to restart. Press ${action} again in a few minutes.`,
         startingElsewhere: (name, action) =>
-          `Another conversation is starting ${name}. Press ${action} again in a moment.`,
+          `${name} is starting for other work. Press ${action} again in a moment.`,
         startFailed: (name, action, support) =>
           `${name}'s workspace could not start, so no work was done. Press ${action} to try again; if this keeps happening, ask ${support}.`,
-        full: (name, support) =>
-          `${name}'s files are full, so ${name} cannot start. Delete files on ${name}'s Files tab, or ask ${support} for more room.`,
-        fullAsk: (name, supervisor, support) =>
-          `${name}'s files are full, so ${name} cannot start. Ask ${supervisor} to delete files, or ask ${support} for more room.`,
       },
       workLimit: {
         one: "Another assignment is running, and only one can run at a time here. You can start this one when the other finishes.",
@@ -342,7 +314,7 @@ export function createEnUS(product: string): Translations {
         idle: (name) =>
           `${name} did not finish this, and ${name}'s workspace closed after a period without activity.`,
         lifecycle: (name) =>
-          `A manager paused or retired ${name}, or changed ${name}'s access, supervisor or brief, while ${name} was working on this. That closed ${name}'s workspace.`,
+          `${name}'s owner paused ${name} or changed its brief while ${name} was working on this, which stopped this work.`,
         storageRecovery: (name) =>
           `${name}'s workspace closed during this assignment. Check the files before continuing.`,
         operator: (name, provider) =>
@@ -367,69 +339,60 @@ export function createEnUS(product: string): Translations {
       allowed: (host, minutes, name) =>
         `${host} is allowed for ${minutes} minutes. Ask ${name} to try again, or press Resume on an assignment that needed ${host}.`,
       kept: (host) => `${host} stays blocked.`,
-      managersOnly: (name) =>
-        `Only people who can manage ${name} can allow a site.`,
-      deniedAsk: (name, host, supervisor, support) =>
-        `${name} could not reach ${host}, which is not on the list of sites allowed here. Ask ${supervisor} to allow ${host} for a short time, or ask ${support} to have ${host} added to the list.`,
+      managersOnly: (name) => `Only ${name}'s owner can allow a site.`,
+      deniedAsk: (name, host, owner, support) =>
+        `${name} could not reach ${host}, which is not on the list of sites allowed here. Ask ${owner} to allow ${host} for a short time, or ask ${support} to have ${host} added to the list.`,
+      deniedAskOwnerless: (name, host, support) =>
+        `${name} could not reach ${host}, which is not on the list of sites allowed here. Ask an administrator to assign an owner to ${name}, or ask ${support} to have ${host} added to the list.`,
       denied: (name, host, provider) =>
         `${name} could not reach ${host}, which is not on the list of sites allowed here. To allow ${host} for a short time, ask ${name} to reach ${host} in a conversation of your own and allow the site when asked. Then ask ${name} to try again, or, for an assignment that has ended, press Resume. The permanent list is set by ${provider}.`,
     },
     agentInstances: {
       connections: {
-        peopleNeedInspect: (name) =>
-          `Managing who can work with ${name} also requires “Can see all work”. Ask another manager to give you that access.`,
-        heading: "Connections",
+        heading: "Company connections",
         intro: (name) =>
-          `Give ${name} one of your company’s MCP connections to use in conversations, assignments and work the product continues automatically. Each action can run without asking anyone first.`,
+          `Switch on a company connection to let ${name} use it in every conversation and assignment. It acts with the company's account.`,
         adminControl:
           "An administrator controls where each connection points and which account it uses. The administrator can change both at any time.",
-        exposure: (name) =>
-          `Anything ${name} can read can be sent through these connections. Even with limited chat access, ${name} can act on what it reads, including information a connection brings back from outside your company. Give only the connections the job needs.`,
         empty:
           "Your company has no MCP connections yet. An administrator can add one in Settings under Tools.",
         loadFailed: "Could not load the current connections.",
         writeFailed:
           "Could not confirm the change. Check the current connection before trying again.",
-        giveTitle: (name, connection) => `Give ${connection} to ${name}?`,
+        giveTitle: (name, connection) => `Switch on ${connection} for ${name}?`,
         giveScope: (name) =>
           `${name} can use this connection without asking anyone first in conversations, assignments and work started by an approved package. It can also use the connection to prepare the final reply for an unattended large job.`,
         giveData: (name) =>
-          `Anything ${name} can read can be sent to the service, including its conversations, attachments, files and your company’s Shared folder. It can act on someone’s request or on what it reads, including information returned by people outside your company. You choose who can chat and which connections it has. The outside service controls what it returns.`,
+          `Anything ${name} can read can be sent to the service, including its conversations, attachments, files and your company’s Shared folder. It can act on someone’s request or on what it reads, including information returned by people outside your company. You choose who it is shared with and which connections it has. The outside service controls what it returns.`,
         giveAccount:
           "The service sees the account configured for the connection, whoever asked. An administrator can change the service or account at any time.",
         brief: (name) =>
           `Use the brief to guide ${name}. The brief cannot enforce which actions the connection takes.`,
         members: (count, name) =>
-          `${count} ${count === 1 ? "person can" : "people can"} chat with ${name} and ask it to use this connection.`,
-        give: "Give connection",
+          `${count} ${count === 1 ? "person" : "people"} can talk to ${name} and ask it to use this connection.`,
+        give: "Switch on",
         changed:
-          "The connection or chat membership changed. Close this dialog and review the current details.",
-        givenBy: (person, date) => `Given by ${person}, ${date}`,
-        givenOn: (date) => `Given on ${date}`,
-        unsupported: "This connection cannot be given.",
+          "The connection or the people it is shared with changed. Close this dialog and review the current details.",
+        givenBy: (person, date) => `Switched on by ${person}, ${date}`,
+        givenOn: (date) => `Switched on, ${date}`,
+        unsupported: "This connection cannot be switched on.",
         active: (name, names) =>
-          `${name} can use: ${names}. What you write or attach here can be sent there.`,
+          `When you send a message here, ${name} can use: ${names}. What you write or attach can be sent there.`,
         disclosure: (name) =>
-          `${name} uses these connections without asking anyone first. What you write or attach, and anything in ${name}’s files, may be sent because someone asks or because of something ${name} reads. A person who manages ${name} decides which connections it has.`,
-        chatUse: (name) =>
-          `Anyone who can chat with ${name} can ask it to use its connections.`,
-        chatOnly: (person, name) =>
-          `${person} can ask ${name} to use its connections, including to send information from its files.`,
-        manage: (name) =>
-          `Change the brief, access, connections and files. Pause, retire or delete ${name}.`,
+          `${name} uses these connections without asking anyone first. Anything in ${name}'s library may be sent through them too.`,
         packageOrigin: (source, person) => `Started by ${source} for ${person}`,
         reasons: {
           "switched-off": "Switched off by an administrator.",
           "not-remote":
-            "Cannot be given because it starts a program on the server.",
+            "Cannot be switched on because it starts a program instead of reaching a service.",
           "per-person-credentials":
-            "Cannot be given because it uses each person’s own credentials.",
+            "Cannot be switched on because it uses each person's own credentials.",
           "per-request-credentials":
-            "Cannot be given because it takes credentials from each request.",
+            "Cannot be switched on because it takes credentials from each request.",
           "agent-credential":
-            "Cannot be given because your provider reserved it for one agent.",
+            "Cannot be switched on because your provider reserved it for one synth.",
           "long-running":
-            "Cannot be given because it runs long tasks in the background.",
+            "Cannot be switched on because it runs long tasks in the background.",
           ambiguous:
             "This connection shares an identity with another. An administrator needs to remove one and add it again.",
         },
@@ -438,126 +401,69 @@ export function createEnUS(product: string): Translations {
         title: (name) => `${name} is ready`,
         body: (name) =>
           `${name} keeps files and a memory from one conversation to the next.`,
-        ownFiles: (name) =>
-          `${name} works in ${name}'s own files, not in your files or your browser. To give ${name} a file, attach it here.`,
-        assistantNoMyFiles: (name) => `${name} does not see My files.`,
         sharedReadable: (name) => `${name} can read Shared.`,
         prefilled:
           "A first message is ready in the message box. Nothing is sent until you press Send.",
         firstMessage: (name) =>
           `Hello ${name}. Please give a short introduction: the role, the kind of work to ask for, and how to hand over files.`,
         tipFiles: (name) => `Attach a file to give it to ${name}.`,
-        tipWork: (name) => `Give ${name} an assignment on the Work tab.`,
-        tipAccess: "Add colleagues on the Access tab.",
-        companyNotice: (name) =>
-          `Conversations with an AI employee can be read by everyone who can see all of ${name}'s work.`,
+        tipWork: (name) => `Give ${name} an assignment on the Assignments tab.`,
       },
-      chat: {
-        subline: (kind, own, owner, supervisor) =>
-          kind === "company"
-            ? `AI employee · supervised by ${supervisor}`
-            : own
-              ? "Your AI assistant"
-              : `${owner}'s AI assistant`,
-        alsoWorking: "Also working in another conversation",
-        colleagues: (person, name) =>
-          `This is ${person}'s conversation with ${name}. ${person} can read what you send here.`,
-      },
-      fileNeedsInspect: (name, supervisor) =>
-        `To open ${name}'s files you need “Can see all work”. Ask ${supervisor}.`,
+      chat: { alsoWorking: "Also working on something else" },
       busy: (name) =>
         `Too much is running at once, so ${name} could not start. Send your message again in a minute.`,
       conversationLimit: (name) =>
-        `${name} is already working in two conversations. Send your message again when one of them finishes.`,
+        `${name} is already working on two things. Send your message again when one of them finishes.`,
       restarting: (name) =>
-        `${name}'s workspace is restarting and waits for another conversation to finish. Send your message again in a few minutes.`,
+        `${name} has to restart and waits for other work to finish. Send your message again in a few minutes.`,
       startingElsewhere: (name) =>
-        `Another conversation is starting ${name}. Send your message again in a moment.`,
-      fullStart: (name, support) =>
-        `${name}'s files are full, so ${name} cannot start. Delete files on ${name}'s Files tab, or ask ${support} for more room.`,
-      fullStartAsk: (name, supervisor, support) =>
-        `${name}'s files are full, so ${name} cannot start. Ask ${supervisor} to delete files, or ask ${support} for more room.`,
+        `${name} is starting for other work. Send your message again in a moment.`,
       interruptedByManager: (name) =>
-        `A manager changed ${name}'s settings, which restarted ${name}'s workspace and stopped this reply. Nothing saved in ${name}'s files was lost. Send your message again to continue.`,
+        `${name}'s owner changed ${name}'s settings, which restarted ${name}'s workspace and stopped this reply. Nothing saved in ${name}'s files was lost. Send your message again to continue.`,
       interruptedByRecovery: (name) =>
         `${name}'s workspace closed during this reply. Check the files before continuing.`,
       interrupted: (name) =>
         `${name}'s workspace was restarted, which stopped this reply. Send your message again.`,
       interruptedByService:
         "The service was restarted, which stopped this reply. Send your message again.",
-      bringBack: "Bring back",
-      makeEmployee: "Make an AI employee with this brief",
-      makeEmployeeNotice:
-        "This adds a separate AI employee with the same brief. Files and memory are not copied; add the files you want on the new AI employee's Files tab.",
       files: {
         recovery: {
-          reader: (name, supervisor) =>
-            `${name}'s files are waiting for a change to be settled. If this does not clear, ask ${supervisor}.`,
+          reader: (name, owner) =>
+            `${name}'s files are waiting for a change to be settled. If this does not clear, ask ${owner}.`,
+          readerOwnerless: (name) =>
+            `${name}'s files are waiting for a change to be settled. If this does not clear, ask an administrator to assign an owner to ${name}.`,
+          otherConversation:
+            "A file change in a conversation you are not in did not finish. You can accept the files as they are.",
           pending: (name) =>
             `A change to ${name}'s files is still pending. New work that needs these files may have to wait.`,
-          lifecycle: (name, support) =>
-            `A backup or a restore of ${name}'s files did not finish. Ask ${support}.`,
           save: (path) => `Unfinished: saving ${path}`,
           folder: (path) => `Unfinished: making the folder ${path}`,
-          rename: (path, destination) =>
-            `Unfinished: renaming ${path} to ${destination}`,
           remove: (path) => `Unfinished: deleting ${path}`,
           copy: (path) => `Unfinished: copying a file to ${path}`,
           accept: "Accept the files as they are",
           confirm: (name) =>
-            `${product} cannot confirm whether this change happened. Accepting closes ${name}'s workspace and keeps the files as they are. A running program stops and may leave a file unfinished. A reply already in progress may still arrive. For an assignment, check its status before continuing.`,
-          inspect: (folder, file) =>
-            `Look in ${folder} for ${file}. An upload may have a numbered filename.`,
+            `${product} cannot confirm whether this change happened. Accepting stops what ${name} is doing now and keeps the files as they are. A running program stops and may leave a file unfinished. A reply already in progress may still arrive. For an assignment, check its status before continuing.`,
           acknowledge: "I understand that the file change may be unfinished.",
-          accepted: (folder, file) =>
-            `The current files were accepted. Look in ${folder} for ${file}.`,
-          rootFolder: "the top-level folder",
-          active: "This change is still pending.",
           settled:
             "The service settled this file change. Check the files before continuing.",
-          hostUnconfirmed:
-            "The service finished checking this change but could not confirm what happened. Check the files before continuing.",
-          absent: "No result is recorded for this change.",
           unknown: "The result of this change could not be confirmed.",
-          ready: (name) => `${name} can work again.`,
-          unconfirmed: (name) =>
-            `We could not confirm whether ${name} is ready for new work.`,
         },
-        root: (name) => `${name}'s files`,
-        name: "Name",
-        size: "Size",
-        modified: "Changed",
-        uploadsHint: (name) => `Files people gave ${name}`,
-        outputsHint: (name) => `Files ${name} produced`,
-        producedBy: (name, date) => `Produced by ${name} on ${date}`,
-        add: "Add files",
         drop: (name) => `Drop files here to give them to ${name}`,
         choose: "Choose files",
         newFolder: "New folder",
         folderName: "Folder name",
         newName: "New name",
+        move: "Move",
+        moveTo: "Folder to move it to (empty for the top level)",
         deleteConfirm: (file) => `Delete ${file}? This cannot be undone.`,
-        needsInspect: (name, supervisor) =>
-          `To see ${name}'s files you need “Can see all work”. Ask ${supervisor}.`,
-        readOnlyHint: (name) =>
-          `To give ${name} a file, attach it in a conversation with ${name}.`,
-        emptyRoot: (name) =>
-          `Nothing here yet. Drop files to give them to ${name}.`,
-        emptyRootReader: "Nothing here yet.",
         uploading: (percent) => `Uploading… ${percent}%`,
         saved: (name) => `Saved in ${name}'s files`,
         savedAs: (file) => `Saved as ${file}`,
         refused: (file) => `${file} could not be saved. Try again.`,
         noAccess: (name) => `You can no longer give files to ${name}.`,
-        full: (name, support) =>
-          `${name}'s files are full. Delete files on ${name}'s Files tab, or ask ${support} for more room.`,
-        fullAsk: (name, supervisor, support) =>
-          `${name}'s files are full. Ask ${supervisor} to delete files, or ask ${support} for more room.`,
         tooLarge: (file, max) =>
           `${file} is larger than ${max}, the most one file can be.`,
         listFailed: (name) => `${name}'s files could not be loaded. Refresh.`,
-        accessNotSaved: (name) =>
-          `Your access to ${name}'s files has not been saved yet. Ask a manager to save your access on ${name}'s Access tab.`,
         listLive: (name) =>
           `${name} is working; files may change while you look.`,
         invalidName: "That name cannot be used.",
@@ -566,8 +472,6 @@ export function createEnUS(product: string): Translations {
         fileChanged:
           "This file changed after you opened it. Reload it; your text stays here.",
         folderNotEmpty: "Empty this folder before deleting it.",
-        notActive: (name) =>
-          `${name} is paused or retired, so ${name}'s files cannot be changed.`,
         notFound: "That file or folder is no longer there. Refresh the list.",
         actionFailed: "That did not work. Try again.",
         checkAgain: "Check again",
@@ -587,20 +491,9 @@ export function createEnUS(product: string): Translations {
       memoryInvalid:
         "That is not a memory export. Paste the text of a file made with Export memory.",
       create: {
-        title: (kind) =>
-          kind === "personal" ? "Add an AI assistant" : "Add an AI employee",
-        step: (n) => `Step ${n} of 2`,
-        namePlaceholder: "For example: Reporting analyst",
-        nameHelp: (kind) =>
-          kind === "personal"
-            ? "The name people see wherever this AI assistant appears."
-            : "The name people see wherever this AI employee appears.",
         nameInvalid: "Use a name of 1 to 128 characters.",
         roleHeading: (name) => `What will ${name} do?`,
-        roleHeadingUnnamed: (kind) =>
-          kind === "personal"
-            ? "What will this AI assistant do?"
-            : "What will this AI employee do?",
+        roleHeadingUnnamed: "What will this synth do?",
         roleBlank: "Blank brief",
         roleBlankDescription: "Describe the role yourself.",
         rolesNone: "No ready-made roles are set up. Describe the role below.",
@@ -609,125 +502,23 @@ export function createEnUS(product: string): Translations {
         replaceBrief: "Replace the brief you edited with this role's brief?",
         keepBrief: "Keep your brief",
         useRoleBrief: "Use the role's brief",
-        brief: (name) => `What ${name} is responsible for`,
-        briefUnnamed: (kind) =>
-          kind === "personal"
-            ? "What this AI assistant is responsible for"
-            : "What this AI employee is responsible for",
-        briefHelp: (name) =>
-          `These become ${name}'s standing instructions. You can change them later on ${name}'s Settings tab.`,
-        briefHelpUnnamed: (kind) =>
-          kind === "personal"
-            ? "These become this AI assistant's standing instructions. You can change them later on the Settings tab."
-            : "These become this AI employee's standing instructions. You can change them later on the Settings tab.",
         briefPlaceholder:
           "Describe the role in a few sentences: what to do, what to keep, and when to ask a person.",
-        briefRequired: "Write a few words about the role.",
-        briefTooLong: "The brief is too long. Keep it under 16,000 characters.",
-        useCustomAgent: "Use one of your custom agents",
-        useRole: "Describe the role instead",
-        customAgent: "Custom agent",
-        customAgentNone: "You have no custom agents.",
-        next: "Next",
-        back: "Back",
-        supervisorHeading: (name) => `Who is responsible for ${name}`,
-        supervisorHelp: (name) =>
-          `The person responsible for ${name}. Questions from ${name} go to this person first.`,
-        settingUp: (name) => `Setting up ${name}…`,
+        briefTooLong: "The brief is too long. Keep it to 65,536 characters.",
         slow: "This is taking longer than usual. Keep this window open.",
-        unconfirmed: (name) =>
-          `It is not confirmed that ${name} was added. Press Try again; a second one is not added.`,
-        failed: (name) => `${name} could not be added. Try again.`,
         briefFailed: "The brief could not be saved. Try again.",
-        companyRefused: "Only an administrator can add an AI employee.",
-        addedNoConversation: (name) =>
-          `${name} was added. A first conversation could not be opened; press New conversation to try again.`,
       },
       filesBusy: (name) =>
         `${name}'s files are being changed right now and cannot be used. Try again in a few minutes.`,
-      assistants: {
-        title: "My assistants",
-        description:
-          "An AI assistant is yours: it keeps a brief, files and a memory from one conversation to the next, and only you use it unless you add colleagues. It does not see your files in My files; you give it files.",
-        add: "Add AI assistant",
-        none: "No AI assistants yet.",
-        othersHeading: "AI assistants colleagues gave you access to",
-        ownerLine: (owner) => `${owner}'s AI assistant`,
-        allowance: (count, max, name) =>
-          max === 1
-            ? count === 0
-              ? "You can add 1 AI assistant."
-              : `${name} is your AI assistant. Each person can have 1.`
-            : `You have ${count} of the ${max} AI assistants each person can have.`,
-        limitReached: (count, max, name) =>
-          max === 1
-            ? `You already have an AI assistant, ${name}, and each person can have one. Delete ${name} on ${name}'s Settings tab to add another, or ask an administrator for an AI employee.`
-            : `You already have ${count} AI assistants, the most each person can have. Delete one on that AI assistant's Settings tab to add another, or ask an administrator for an AI employee.`,
-        limitUnfinished: (name) =>
-          `Setting up ${name} did not finish, and ${name} counts as one of your AI assistants. Finish or remove ${name} under “Not finished” first.`,
-        noneFree: (administrator, provider) =>
-          `No AI assistant can be added right now: all the AI assistants allowed here are in use. Ask ${administrator ? `${provider} to allow more` : "an administrator"}.`,
-        noPermission:
-          "You do not have permission to add an AI assistant. Ask an administrator.",
-        notOffered: "AI assistants are not offered here.",
-        listFailed:
-          "Your AI assistants could not be loaded. Check your connection and refresh.",
-      },
-      employees: {
-        title: "AI employees",
-        description:
-          "An AI employee belongs to the company: it keeps working when people leave, has a supervisor, and is always marked as AI.",
-        add: "Add AI employee",
-        none: "No AI employees yet.",
-        adminsAdd: "Administrators add AI employees.",
-        supervisorLine: (supervisor) => `supervised by ${supervisor}`,
-        allowance: (count, max) => `${count} of ${max} AI employees`,
-        limitReached: (max, provider) =>
-          `All ${max} AI employees allowed here are taken. Delete one that is no longer needed, or ask ${provider} to allow more.`,
-        notOffered: "AI employees are not offered here.",
-        listFailed:
-          "AI employees could not be loaded. Check your connection and refresh.",
-      },
-      group: {
-        active: "Active",
-        paused: "Paused",
-        retired: "Retired",
-        unfinished: "Not finished",
-      },
+      group: { unfinished: "Not finished" },
       unfinished: (name) => `Setting up ${name} did not finish.`,
       finishSetup: "Finish setting up",
       remove: "Remove",
       unfinishedElsewhere: (name) =>
-        `To finish, use the browser in which ${name} was added. Otherwise remove ${name} and add ${name} again. An unfinished AI assistant or AI employee is removed after 24 hours.`,
+        `To finish, use the browser in which ${name} was created. Otherwise remove ${name} and create it again. An unfinished synth is removed after 24 hours.`,
       unfinishedCompleted: (name) =>
         `${name} has been set up in the meantime, so nothing was removed.`,
       access: {
-        heading: (name) => `Who can work with ${name}`,
-        use: "Can chat",
-        inspect: "Can see all work",
-        manage: "Can manage",
-        useHelp: (name) =>
-          `Start conversations with ${name} and attach files. Opening ${name}'s files needs “Can see all work”. People who can chat with ${name} can ask ${name} about anything in its files.`,
-        inspectHelp: (name) =>
-          `Open ${name}'s files, and read every conversation, the Work tab and ${name}'s memory.`,
-        chatOnlyNote: (person, name) =>
-          `With “Can chat” alone, ${person} can talk with ${name} and attach files, but cannot open the files ${name} produces, give assignments or see other people's conversations. People who can chat with ${name} can ask ${name} about anything in its files.`,
-        manageHelp: (name) =>
-          `Change the brief, access and files; pause, retire or delete ${name}.`,
-        supervisorNote: (name) =>
-          `Responsible for ${name}. Questions from ${name} go to this person first.`,
-        supervisorHint: (name) =>
-          `Only a person who can manage ${name} can be the supervisor. Give “Can manage” first.`,
-        filesFollow: (name) =>
-          `People who can see all of ${name}'s work can open ${name}'s files. People who can also manage can change them.`,
-        onlyYou: "Only you have access.",
-        manageIncludes: "“Can manage” includes “Can see all work”.",
-        manageNeedsInspect: (name) =>
-          `To manage ${name} you also need “Can see all work”. Ask another manager to give it to you.`,
-        lastManager: (name) =>
-          `${name} needs at least one person who can manage. Give “Can manage” to someone else first.`,
-        ownManage:
-          "You cannot remove your own “Can manage”. Ask another manager.",
         add: "Add a colleague",
         searchHint: "Type the beginning of your colleague's email address.",
         noResults: "No colleague matches.",
@@ -738,10 +529,6 @@ export function createEnUS(product: string): Translations {
           "No one at your company has an account with that email address. Check the spelling, or ask an administrator to add the person.",
         searchFailed: "The search did not work. Try again.",
         alreadyHasAccess: (person) => `${person} already has access.`,
-        saved: "Saved.",
-        remove: "Remove access",
-        removeConfirm: (person, name) =>
-          `Remove ${person}'s access to ${name}? ${person} will no longer see ${name}'s conversations or files.`,
       },
       interrupt: {
         title: (name) => `${name} is working right now`,
@@ -749,10 +536,8 @@ export function createEnUS(product: string): Translations {
           `${change} restarts ${name}'s workspace, which would stop what ${name} is doing now: ${list}. Files already saved in ${name}'s files are kept.`,
         bodyUnknown: (change, name) =>
           `${change} restarts ${name}'s workspace, which would stop what ${name} is doing now. Files already saved in ${name}'s files are kept.`,
-        grant: "Changing who has access",
-        supervise: "Changing the supervisor",
-        adopt: "Applying the updated brief",
-        reply: (person) => `a reply to ${person}`,
+        adopt: "Saving the brief",
+        memory: "Changing the memory setting",
         work: (objective) => `the assignment “${objective}”`,
         wait: (name) => `Apply when ${name} is idle`,
         now: "Stop the work and apply now",
@@ -762,117 +547,65 @@ export function createEnUS(product: string): Translations {
       lifecycleAction: {
         suspend: "Pause",
         restore: "Resume",
-        archive: "Retire",
         delete: "Delete",
         adopt: "Brief applied",
-        supervise: "Supervisor changed",
-        grant: "Access changed",
       },
       conversations: {
         with: (person) => `with ${person}`,
-        empty: "No conversations yet.",
         untitled: "Untitled conversation",
-        yours: "Your conversation",
         running: "Working",
-        ownOnly:
-          "You see your own conversations. People who can see all work see every conversation.",
         loadFailed: "Conversations could not be loaded. Refresh to try again.",
-        noUse: (supervisor) =>
-          `You can read conversations but not start one. Ask ${supervisor} for “Can chat”.`,
       },
-      marker: {
-        ai: "AI",
-        aiAssistant: "AI assistant",
-        aiEmployee: "AI employee",
-      },
-      header: {
-        line: (kind, own, owner, supervisor) =>
-          kind === "company"
-            ? `AI employee · supervised by ${supervisor}`
-            : own
-              ? "Your AI assistant"
-              : `${owner}'s AI assistant · supervised by ${supervisor}`,
-        yourAccess: "Your access:",
-      },
+      marker: { ai: "AI" },
       state: {
         working: "Working now",
         idle: "Idle",
         lastActive: (time) => `last active ${time}`,
         neverUsed: "not used yet",
         paused: "Paused",
-        retired: "Retired",
-        deleted: "Deleted",
         unfinished: "Not finished",
         unavailable: "Cannot work right now",
         changing: "Change in progress",
       },
-      notFound: "This AI assistant or AI employee is not available to you.",
-      backToList: (kind) =>
-        kind === "personal" ? "Back to My assistants" : "Back to AI employees",
-      pausedNotice: (name) =>
-        `${name} is paused. A manager can resume ${name} on ${name}'s Settings tab.`,
-      retiredNotice: (name) =>
-        `${name} is retired. Files and past conversations stay readable.`,
-      deletedNotice: (name) => `${name} was deleted.`,
-      accessWithdrawn: (name) => `You no longer have access to ${name}.`,
+      notFound: "This synth is not available to you.",
+      backToList: "Back to Synths",
       tabs: {
         conversations: "Conversations",
         files: "Files",
-        work: "Work",
-        memory: "Memory",
-        access: "Access",
+        work: "Assignments",
         settings: "Settings",
       },
       settings: {
         renamed: "Renamed.",
-        assignments: (name) => `${name} accepts assignments on the Work tab`,
         briefNote: (name) =>
-          `Applying the brief closes ${name}'s workspace. The next conversation starts a new one. Open assignments then have to be confirmed by a manager on the Work tab before ${name} can work on them.`,
-        briefApplied: "The brief was applied.",
-        useCustomAgent: "Apply one of your custom agents instead",
-        pauseConfirm: (name) =>
-          `This stops ${name} from working. Conversations, files and memory stay. You can resume ${name} at any time.`,
+          `Saving the brief stops what ${name} is doing now; the next message starts it again. Open assignments then wait until you confirm them on the Assignments tab.`,
+        briefApplied: "The brief was saved.",
         runningNow: (name) => `${name} is working right now. That work stops.`,
-        retireConfirm: (name, kind) =>
-          kind === "personal"
-            ? `This ends the role. Past conversations and files stay readable for the people who can read them now. ${name} still counts as one of your AI assistants until ${name} is deleted.`
-            : `This ends the role. Past conversations and files stay readable for the people who can read them now. ${name} still counts as one of the AI employees allowed until ${name} is deleted.`,
-        deleteConfirm: (name, kind) =>
-          kind === "personal"
-            ? `This removes ${name}, ${name}'s memory and all of ${name}'s files, and cannot be undone. The place is free for a new AI assistant right away.`
-            : `This removes ${name}, ${name}'s memory and all of ${name}'s files, and cannot be undone. The place is free for a new AI employee right away.`,
+        deleteConfirm: (name) =>
+          `This removes ${name}, its memory, its library and all its files, and cannot be undone. Nobody can open conversations with ${name} any more. Its place is free for a new synth once its files are cleared, which takes a few minutes.`,
         deleteUnverified: (name, provider) =>
           `${name}'s files could not be checked, so they cannot be removed now; ${provider} can remove them later. ${name} will be deleted and will no longer count toward the number allowed.`,
         typeName: (name) => `Type ${name} to confirm`,
         deleting: (name) => `Deleting ${name}…`,
-        deleted: (name) => `${name} was deleted.`,
-        deletedClearing: (name, kind) =>
-          kind === "personal"
-            ? `${name} was deleted. The files are still being cleared; the place will be free for a new AI assistant in a few minutes.`
-            : `${name} was deleted. The files are still being cleared; the place will be free for a new AI employee in a few minutes.`,
         abandonConfirm: (name) =>
           `Give up this change? ${name} stays as before the change.`,
         abandonRefused:
           "The change could not be given up yet. Press Try again.",
-        employeeName: "Name of the new AI employee",
-        employeeAdded: (name) => `${name} was added.`,
         automatic: (name) =>
           `Nothing starts ${name} on a schedule. ${name} works when someone sends a message or starts an assignment.`,
       },
       administratorSupport: "an administrator",
       providerFallback: "your service provider",
       unavailable: {
-        serverNotReady:
-          "The server is not yet set up to run AI assistants and AI employees safely.",
+        serverNotReady: "The server is not yet set up to run synths safely.",
         serverCheckFailed:
-          "AI assistants and AI employees cannot start right now: a safety check on the server failed. Their files are kept.",
-        agentsPaused: (provider) =>
-          `AI assistants and AI employees are paused by ${provider}.`,
+          "Synths cannot start right now: a safety check on the server failed. Their files are kept.",
+        agentsPaused: (provider) => `Synths are paused by ${provider}.`,
         serverMoved: (name, provider) =>
           `${name} cannot work yet: the service moved to a new server, and ${provider} has to confirm the move. ${name}'s files are kept.`,
         filesUnchecked: (name) =>
           `${name}'s files did not pass the safety check, so ${name} cannot work. The files are kept. Nothing else is affected.`,
-        agentsWait: "AI assistants and AI employees cannot work until then.",
+        agentsWait: "Synths cannot work until then.",
         diskTooSmall: (provider) =>
           `Files are not available right now: the storage of this deployment is smaller than what is set for it. Chats work without files until ${provider} has fixed this.`,
         storageMissing: (provider) =>
@@ -885,53 +618,27 @@ export function createEnUS(product: string): Translations {
           `Files are not available right now: a safety check on the server failed. Every file is kept. Chats work without files until ${provider} has fixed this.`,
         next: (provider) => `Ask ${provider} to fix this.`,
         reference: (code) => `Reference for support: ${code}`,
-        askAdmin: "Ask an administrator.",
+        askAdmin: "Ask your provider.",
       },
       unconfirmed:
         "It is not confirmed that the change was saved. Press Try again; nothing is done twice.",
       abandon: "Give up this change",
       abandoned: "An earlier change was given up. Nothing was changed.",
 
-      description:
-        "Persistent personal and company agents with their own Home and memory.",
-      legacyUnavailable:
-        "Persistent instances require enabled agent management and qualified Storage Spaces.",
       name: "Name",
-      custody: "Custody",
-      personal: "Personal",
-      company: "Company",
-      supervisor: "Supervisor",
-      definition: "Definition",
       start: "New conversation",
       home: "Open files",
-      spaces: "Browse Spaces and Projects",
-      manage: "Manage instance",
       rename: "Rename",
-      suspend: "Pause",
-      archive: "Retire",
       delete: "Delete",
-      restore: "Resume",
-      adopt: "Apply updated brief",
-      supervise: "Change supervisor",
-      grant: "Update access",
-      member: "Member user ID",
-      use: "Can chat",
-      inspect: "Can see all work",
-      manageAccess: "Can manage",
-      grantsNotice:
-        "Agent permissions and Home access are separate. Edit resource grants in Spaces.",
-      retention:
-        "These actions stop the agent’s environment and retain Home data and human grants. Shared Projects are retained.",
       pending: (name) =>
         `This change is not finished: it is not yet confirmed that ${name}'s workspace is closed. ${name} cannot work until the change is finished.`,
       retry: "Try again",
       refresh: "Refresh",
       loading: "Loading…",
-      none: "No instances yet.",
       more: "Load more",
-      memory: "Instance memory",
+      memory: (name) => `What ${name} remembers`,
       memoryNotice: (name) =>
-        `What ${name} remembers from one conversation to the next. Everyone who can see all work can read it. It never includes anyone's private memory.`,
+        `What ${name} has learned from all its conversations and assignments. Only you see it. ${name} may use it in any conversation or assignment.`,
       fact: "New fact",
       addFact: "Add fact",
       removeFact: "Remove fact",
@@ -939,38 +646,450 @@ export function createEnUS(product: string): Translations {
       exportMemory: "Export memory",
       importMemory: "Import memory",
       replaceMemory: "Replace memory",
-      confirm: "Confirm action",
       confirmMemory: (name) =>
         `This changes everything ${name} remembers and cannot be undone.`,
-      companyCopy: "Create company copy",
-      companyCopyNotice:
-        "Create a separate company instance, then explicitly copy selected Home files in Spaces and export/import memory. Credentials are not copied.",
-      status: "Status",
-      active: "Active",
-      suspended: "Suspended",
-      archived: "Archived",
-      deleted: "Removed",
-      provisioning: "Provisioning",
-      instructions: "Brief",
-      businessDefinition: "Definition name",
-      useOnly:
-        "Use permits your own unprotected conversation; instance memory requires Inspect.",
       operationError: "That did not work. Refresh the page, then try again.",
-      source: "Original definition",
       memoryUnavailable: (name) =>
         `${name}'s memory cannot be shown right now.`,
     },
+    synths: {
+      privateNotice: (name) =>
+        `Only you can use ${name}. It can never be shared.`,
+      memoryNotice: (name, owner) =>
+        `${name} remembers what it learns in every conversation and assignment, and may use it with anyone it is shared with, now or later. ${owner} can see and change what it remembers.`,
+      memoryNoticeForOwner: (name) =>
+        `${name} remembers what it learns in every conversation and assignment, and may use it with anyone it is shared with, now or later. You can see and change what it remembers.`,
+      memoryNoticeOwnerless: (name) =>
+        `${name} remembers what it learns in every conversation and assignment, and may use it with anyone it is shared with, now or later. Its next owner will be able to see what it remembers.`,
+      avatar: { label: "Synth" },
+      sharing: { private: "Private", shared: "Shared" },
+      list: {
+        title: "Synths",
+        description:
+          "A synth is an AI colleague with a name, a brief, a memory and its own files. When you create one, you choose whether only you will use it or you will share it with colleagues.",
+        new: "New synth",
+        mine: "Mine",
+        shared: "Shared with me",
+        allowance: (mine, perUser) =>
+          `You own ${mine} of the ${perUser} synths each person can own.`,
+        overAllowance: (mine, perUser) =>
+          `You own ${mine} synths, more than the ${perUser} each person can own now. You keep them all, but you cannot create one or receive one by hand-over until you own fewer than ${perUser}.`,
+        limitUnfinished: (name) =>
+          `Setting up ${name} did not finish, and ${name} counts as one of your synths. Finish or remove ${name} under “Not finished” first.`,
+        mineEmpty:
+          "You own no synth yet. Create one for yourself alone, or one to share with the colleagues who should use it.",
+        sharedEmpty:
+          "No synth is shared with you yet. When a colleague shares one with you, it appears here.",
+        failed:
+          "Your synths could not be loaded. Check your connection and refresh.",
+        deleted: (name) => `${name} was deleted.`,
+        deletedClearing: (name) =>
+          `${name} was deleted. Its files are still being cleared; this takes a few minutes and needs nothing from you.`,
+        companyLink: (inUse, allowed, ownerless) =>
+          `All synths here: ${inUse} of ${allowed} in use, ${ownerless} without an owner`,
+        companyOpen: "Open",
+      },
+      card: {
+        sharedWith: (count) =>
+          count === 1 ? "Shared with 1 person" : `Shared with ${count} people`,
+        owner: (owner) => `Owner: ${owner}`,
+        noOwner: "No owner",
+        sharedBy: (person, date) => `Shared with you by ${person}, ${date}`,
+        handedBy: (person, date) => `${person} handed this to you, ${date}`,
+        assignedBy: (person, date) => `${person} made you the owner, ${date}`,
+        assignedByProvider: (date) =>
+          `Your provider made you the owner, ${date}`,
+        new: "New",
+        paused: "Paused",
+        working: "Working now",
+        select: (name) => `Select ${name}`,
+      },
+      select: {
+        count: (count) => `${count} selected`,
+        share: "Share",
+        clear: "Clear selection",
+        tooMany: "You can select at most 100 synths at once.",
+      },
+      share: {
+        titleOne: (name) => `Share ${name}`,
+        titleMany: (count) =>
+          count === 1 ? "Share 1 synth" : `Share ${count} synths`,
+        add: "Add people",
+        remove: "Remove people",
+        onSome: (count) => `on ${count} of the selected synths`,
+        tooManyPeople: "You can add or remove at most 50 people at once.",
+        gives:
+          "The people you add can talk to these synths, open their library and see their assignments. They cannot read your conversations, and you cannot read theirs. Sharing gives the synths none of their files.",
+        removes:
+          "People you remove can no longer open these synths, their conversations with them, or the files of those conversations. A reply running for them stops. If you share again later, their conversations come back.",
+        apply: "Apply",
+        done: "Done",
+        result: {
+          added: (person) => `${person}: shared`,
+          alreadyShared: (person) => `${person}: was already shared with`,
+          removed: (person) => `${person}: removed`,
+          notShared: (person) => `${person}: was not shared with`,
+        },
+      },
+      create: {
+        name: "Name",
+        namePlaceholder: "For example: Reporting analyst",
+        nameHelp: "The name people see wherever this synth appears.",
+        brief: "Brief",
+        briefHelp: (name) => {
+          const start = name.length ? name : "The synth";
+          const inside = name.length ? name : "the synth";
+          return `${start}'s standing instructions: what it is responsible for and how it works. They also guide what ${inside} remembers. A line that only says not to pass something on does not keep ${inside} from remembering it. If you want something not remembered, say so in the brief. You can change them later on ${inside}'s Settings tab.`;
+        },
+        sharing: {
+          label: "Who will use it?",
+          private: {
+            label: "Only me",
+            help: "A private synth. Only you can ever use it. It can never be shared or handed to someone else.",
+          },
+          shared: {
+            label: "Me and colleagues",
+            help: "A shared synth. You choose the colleagues who use it, now or later. It remembers what it learns from everyone and may use it with any of them. An administrator sees its name and owner and can change its owner.",
+          },
+          permanent: "You cannot change this later.",
+        },
+        briefSuggestion:
+          "Keep to yourself what a person tells you about themselves or about a colleague, unless they would clearly expect you to pass it on.",
+        briefSuggestionHelp:
+          "The first sentence is a suggestion: keep it, change it or delete it. The synth follows what its brief says about what to keep to itself. It is an instruction, not a lock.",
+        filesNote: (name) =>
+          `${name.length ? name : "The synth"} gets none of your files. You attach the ones it needs.`,
+        submit: "Create synth",
+        progress: (name) => `Creating ${name}…`,
+        lost: (name) =>
+          `It is not confirmed that ${name} was created. Press Try again; a second one is not created.`,
+        failed: (name) => `${name} could not be created. Try again.`,
+        noConversation: (name) =>
+          `${name} was created. A first conversation could not be opened; press New conversation to try again.`,
+      },
+      page: {
+        youOwn: (name) => `You own ${name}`,
+        editBrief: "Change the brief on the Settings tab.",
+        pausedNotice: (name) =>
+          `${name} is paused. Resume it on the Settings tab.`,
+        pausedNoticeOther: (name, owner) =>
+          `${name} is paused. You can read your conversations, the library and the assignments, but nobody can send messages until ${owner} resumes it.`,
+        pausedNoticeOtherOwnerless: (name) =>
+          `${name} is paused and has no owner. It stays paused until an administrator assigns an owner who resumes it.`,
+      },
+      header: {
+        handedOver: (actor, name, owner, date) =>
+          `${actor} handed ${name} to ${owner} on ${date}.`,
+        ownerSet: (actor, owner, date) =>
+          `${actor} made ${owner} the owner on ${date}.`,
+        ownerSetSelf: (owner, date) =>
+          `${owner} made themselves the owner on ${date}.`,
+        provider: "Your provider",
+      },
+      conversations: {
+        note: "You see the conversations you are in. Only the people in a conversation can read it.",
+        people: (person, others) =>
+          person === null
+            ? "You"
+            : others <= 0
+              ? `You and ${person}`
+              : `You, ${person} and ${others === 1 ? "1 other" : `${others} others`}`,
+        empty: (name) => `You have no conversations with ${name} yet.`,
+      },
+      settings: {
+        memorySwitch: (name) => `${name} remembers between conversations`,
+        memorySwitchHelp: (name) =>
+          `When this is off, ${name} neither learns nor uses what it remembered. What it remembered is kept until you clear it. Changing this stops what ${name} is doing now; the next message starts it again.`,
+        saveBrief: "Save brief",
+        briefMemoryHelp: (name) =>
+          `This brief also guides what ${name} remembers. A line that only says not to pass something on does not keep ${name} from remembering it. If you want something not remembered, say so in the brief.`,
+        briefKeepHelp: (name) =>
+          `${name} follows what this brief says about what to keep to itself. It is an instruction, not a lock.`,
+      },
+      private: {
+        note: "This is a private synth. Only you can use it. It cannot be shared or handed to someone else.",
+      },
+      pause: {
+        button: "Pause",
+        title: (name) => `Pause ${name}?`,
+        body: (name) =>
+          `Nobody can talk to ${name} or start its assignments while it is paused. Conversations, the library and the memory stay readable to the people who can read them now. You can resume ${name} at any time.`,
+        resume: "Resume",
+      },
+      people: {
+        heading: "Shared with",
+        ownerTag: "Owner",
+        readOnly: (owner, name) =>
+          `Only ${owner} can change who ${name} is shared with.`,
+        readOnlyOwnerless: (name) =>
+          `Nobody can change who ${name} is shared with until an administrator assigns an owner.`,
+        none: (name) =>
+          `${name} is not shared with anyone. Use Share at the top of this page to add colleagues.`,
+        remove: "Remove",
+        removeTitle: (person, name) => `Remove ${person} from ${name}?`,
+        panelTitle: "People in this conversation",
+        started: "Started this conversation",
+        addedBy: (person, date) => `Added by ${person}, ${date}`,
+        since: (date) => `In this conversation since ${date}`,
+        add: "Add a person",
+        addHint: (name) => `You can add only people ${name} is shared with.`,
+        addNone: (name) =>
+          `Nobody else can be added: everyone who can use ${name} is already in this conversation.`,
+        addTitle: (person) => `Add ${person} to this conversation?`,
+        addWarning: (person) =>
+          `${person} will see this whole conversation from its start, and all its files, and can write here too. Everyone in the conversation will see that you added ${person}. This cannot be undone: nobody can remove another person from a conversation.`,
+        addSubmit: (person) => `Add ${person}`,
+        telegramOnly: (name) =>
+          `A conversation held on Telegram stays between one person and ${name}.`,
+      },
+      ownerless: {
+        notice: (name, date) =>
+          `${name} has had no owner since ${date}. You can keep talking to ${name} and using its library. Nothing about ${name} can change, and its assignments' questions wait, until an administrator assigns an owner.`,
+      },
+      handOver: {
+        button: "Hand over",
+        title: (name) => `Hand over ${name}`,
+        choose: (name) => `Who will own ${name}?`,
+        gets: (person, name) =>
+          `${person} gets ${name}'s brief, memory, library, assignments, settings and the people it is shared with. ${person} does not get any conversation they are not in. It happens at once; ${person} is not asked.`,
+        getsBeforeUpgrade: (person) =>
+          `${person} also gets the folder “Before the upgrade”, and you can no longer open it.`,
+        youStay: (name, person) =>
+          `You stay on the list of people ${name} is shared with, so your conversations stay yours, until ${person} removes you.`,
+        done: (name, person) => `${name} now belongs to ${person}.`,
+      },
+      conversation: {
+        added: (adder, person) => `${adder} added ${person}`,
+        removeFromList: "Remove from my list",
+        removeTitle: "Remove this conversation from your list?",
+        removeBody:
+          "It disappears from your lists. You can come back only if someone in it adds you again.",
+        removeBodyLast:
+          "You are the only person in this conversation, so it and its files are deleted. This cannot be undone. Files saved to the library stay.",
+        removeBusy:
+          "Something is still in progress in this conversation, so nothing was changed. Try again when it has finished.",
+        privacy: (name) =>
+          `Only the people in this conversation can read it. ${name} remembers what it learns here and may use it with anyone it is shared with, now or later.`,
+        unavailable: "This conversation is not available to you any more.",
+        assignment:
+          "This is the record of an assignment, and nobody writes here. To work on the assignment, use the Assignments tab.",
+        usedCompany: (connection) => `Used ${connection}, a company connection`,
+      },
+      files: {
+        conversationTitle: "This conversation's files",
+        conversationNote: (name) =>
+          `Only the people in this conversation can open these files. ${name} itself can read all its files, and could pass on what is in them if someone asks it to.`,
+        conversationEmpty: (name) =>
+          `No files yet. Attach one, or ask ${name} to make one.`,
+        saveToLibrary: "Save to library",
+        saveTitle: (file, name) => `Save ${file} to ${name}'s library?`,
+        saveBody: (name) =>
+          `Everyone ${name} is shared with will be able to open it. The library keeps its own copy, which stays when the original is deleted.`,
+        saved: (file) => `Saved to the library as ${file}.`,
+        savedBySynth: (name, file) => `${name} saved ${file} to the library.`,
+        deleteTitle: (file) => `Delete ${file}?`,
+        deleteBody: "This cannot be undone. A copy saved to the library stays.",
+        copyToMyFiles: "Copy to My files",
+        beforeUpgrade: "Before the upgrade",
+        beforeUpgradeNote: (name) =>
+          `These are ${name}'s files from before the upgrade. Only you can open them. Save to the library what everyone ${name} is shared with should have, then delete the rest.`,
+        beforeUpgradeNotePrivate: (name) =>
+          `These are ${name}'s files from before the upgrade. Save to the library what you want to keep, then delete the rest.`,
+        beforeUpgradeDeleteBody:
+          "This deletes it for good, with everything in it if it is a folder. Old conversations that showed it can no longer open it. A copy saved to the library stays.",
+      },
+      library: {
+        switch: "Library",
+        myConversations: "My conversations",
+        note: (name) =>
+          `${name}'s library. Everyone ${name} is shared with can open these files.`,
+        ownerNote:
+          "Only you can add, rename, move or delete files here. Anyone in a conversation can save a file to the library, and can delete a file they saved.",
+        savedFromConversation: (person, date) =>
+          `Saved by ${person} from a conversation, ${date}`,
+        savedFromAssignment: (person, date) =>
+          `Saved by ${person} from an assignment, ${date}`,
+        addedBy: (person, date) => `Added by ${person}, ${date}`,
+        madeBy: (name, date) => `Made by ${name}, ${date}`,
+        savedFromBeforeUpgrade: (person, date) =>
+          `Saved by ${person} from before the upgrade, ${date}`,
+        empty:
+          "The library is empty. Files saved from conversations and assignments appear here.",
+        copyToConversation: "Copy to a conversation",
+        conversationsNote: (name) =>
+          `Files of the conversations you are in. Only the people in each conversation can open its files. ${name} itself can read all its files, and could pass on what is in them if someone asks it to.`,
+      },
+      work: {
+        privateAttempt:
+          "This attempt ran in a conversation before assignments had their own. Only the people in that conversation can open it.",
+        sourceBeforeUpgrade: (owner) =>
+          `This file is from before the upgrade. Ask ${owner} to save it to the library.`,
+        sourceBeforeUpgradeOwnerless: (name) =>
+          `This file is from before the upgrade. Only ${name}'s next owner can open it and save it to the library.`,
+      },
+      connections: {
+        companyReadOnly: (name, owner, names) =>
+          `Company connections ${name} uses, switched on by ${owner}: ${names}.`,
+        companyReadOnlyOwnerless: (name, names) =>
+          `Company connections ${name} uses: ${names}.`,
+        companyNone: (name) => `${name} uses no company connections.`,
+        callRefused: {
+          changed: (connection) =>
+            `${connection} was not used: an administrator switched it off or removed it.`,
+          notSwitchedOn: (connection, name) =>
+            `${connection} was not used: ${name}'s owner switched it off for ${name}.`,
+          token: (connection) =>
+            `${connection} was not used: its token needs to be replaced. An administrator can do that in Settings > Tools.`,
+          address: (connection) =>
+            `${connection} was not used: its address is not allowed here.`,
+          notConnection: (connection) =>
+            `${connection} was not used: the service did not answer as a connection for AI tools.`,
+          other: (connection, name) =>
+            `${connection} did not give a result ${name} could use. Check the service before trying again.`,
+        },
+      },
+      memory: {
+        profileTitle: "Old profile",
+        profileNote: (name) =>
+          `${name} kept this profile before it became a synth and no longer uses it in any conversation.`,
+        profileRemove: "Remove old profile",
+        profileRemoveBody: (name) =>
+          `This removes the old profile for good. What ${name} remembers otherwise stays.`,
+        off: (name) =>
+          `${name}'s memory is switched off. What it remembered is kept until you clear it.`,
+      },
+      company: {
+        title: "Synth owners",
+        total: (inUse, allowed) =>
+          `${inUse} of the ${allowed} synths allowed here are in use.`,
+        over: (inUse, allowed) =>
+          `The company has ${inUse} synths and ${allowed} are allowed. No synth can be created until there are fewer than ${allowed}.`,
+        providerOnly:
+          "Only your provider can turn a person's account off or release their seat. Tell them when someone leaves.",
+        perPerson: "Synths per person",
+        person: "Person",
+        owned: "Synths they own",
+        perPersonNote:
+          "These counts include private synths, which only their owners can see. You see shared synths by name below.",
+        accountOff: "(account turned off)",
+        accountOffNote:
+          "Private synths of a person whose account is off come back with that person, or are deleted when your provider releases their seat. Your provider can also delete them, which frees their places without releasing the seat.",
+        ownerless: "Synths without an owner",
+        ownerlessNote:
+          "These synths' owners have left. They keep working for the people they are shared with, but nothing about them can change until they have an owner. A synth shared with nobody can be used by nobody until then.",
+        sharedWithNobody: "Shared with nobody",
+        previous: (person) => `Previous owner: ${person}`,
+        since: (date) => `No owner since ${date}`,
+        reasonOff: "Account turned off",
+        reasonLeft: "Seat released",
+        none: "Every synth has an owner.",
+        assign: "Assign owner",
+        assignTitle: (count) =>
+          count === 1
+            ? "Assign an owner to 1 synth"
+            : `Assign an owner to ${count} synths`,
+        assignGets:
+          "The person you choose becomes the owner at once, without being asked. They get each synth's brief, memory, library, assignments, settings, the people it is shared with and any files it kept from before the upgrade, but no conversation they are not in.",
+        assignPreviousKeeps:
+          "A previous owner whose account is turned off keeps access as a person the synth is shared with.",
+        sharedTitle: "Shared synths",
+        sharedNone: "There is no shared synth with an owner.",
+        changeOwner: "Change owner",
+        changeTitle: (count) =>
+          count === 1
+            ? "Change the owner of 1 synth"
+            : `Change the owner of ${count} synths`,
+        changeBody: (person) =>
+          `${person} becomes the owner of the selected synths and can read their memory and library. The current owners keep access as people they are shared with. Everyone they are shared with sees who made the change.`,
+        assigned: (name, person) => `${name}: ${person} is now its owner.`,
+      },
+      refusals: {
+        unavailable: "This synth is not available to you.",
+        "not-owner": (name, owner) =>
+          `Only ${name}'s owner can do this. Ask ${owner}.`,
+        ownerless: (name) =>
+          `${name} has no owner, so this cannot be done. Ask an administrator to assign an owner to ${name}.`,
+        "not-administrator": "Only administrators can do this.",
+        "person-unavailable": (person) =>
+          `${person} does not have an active account here, so nothing was changed for them.`,
+        "no-access": {
+          owner: (person, name) =>
+            `${person} cannot be added: ${name} is not shared with them. Share ${name} with ${person} first.`,
+          participant: (person, name, owner) =>
+            `${person} cannot be added: ${name} is not shared with them. Ask ${owner} to share ${name} with ${person} first.`,
+          participantOwnerless: (person, name) =>
+            `${person} cannot be added: ${name} is not shared with them, and nobody can share ${name} until an administrator assigns an owner.`,
+        },
+        "is-owner": (person, name) =>
+          `${person} owns ${name}, so they always have access.`,
+        "synth-private":
+          "A private synth cannot be shared or handed to another person.",
+        "lifecycle-pending": {
+          owner: (name) =>
+            `A change to ${name} is not finished. Finish it or give it up on the Settings tab first.`,
+          administrator: (name) =>
+            `A change to ${name} is not finished, so its owner was not changed. Try again once the change is finished.`,
+        },
+        "synth-limit": {
+          owner: (allowed) =>
+            `The company has as many synths as are allowed (${allowed}). Delete one of yours that is no longer needed, or ask the owner of another synth to delete it.`,
+          notOwner: (allowed) =>
+            `The company has as many synths as are allowed (${allowed}). One must be deleted by its owner before a new one can be created.`,
+          administrator: (provider) =>
+            `You can also make yourself the owner of a shared synth or a synth without an owner on the Synth owners page and delete it, or ask ${provider} to allow more.`,
+        },
+        "synth-owner-limit": {
+          self: (mine, perUser) =>
+            `You own ${mine === 1 ? "1 synth" : `${mine} synths`}, and each person can own at most ${perUser}. To create one, first delete synths, or hand over shared ones, until you own fewer than ${perUser}.`,
+          person: (person, perUser) =>
+            `${person} already owns as many synths as one person can own here (${perUser}), so they cannot receive another.`,
+        },
+        "synth-none-free":
+          "No synth can be created right now: the storage for a new synth is not ready. If a synth was deleted a moment ago, try again in a few minutes. Otherwise ask your provider.",
+        "synth-paused": (name, owner) =>
+          `${name} is paused. Nobody can send messages or change files until ${owner} resumes it.`,
+        "synth-pausedOwnerless": (name) =>
+          `${name} is paused and has no owner. Nobody can send messages or change files until an administrator assigns an owner who resumes it.`,
+        "agent-not-active": (name, owner) =>
+          `${name} is paused, so its assignments cannot start or change until ${owner} resumes it.`,
+        "agent-not-activeOwnerless": (name) =>
+          `${name} is paused and has no owner, so its assignments cannot start or change until an administrator assigns an owner who resumes it.`,
+        "not-your-message":
+          "Only the person who sent that message can change or repeat it.",
+        "not-participant": "You are not in this conversation.",
+        "already-participant": (person) =>
+          `${person} is already in this conversation.`,
+        "telegram-conversation":
+          "Nobody can be added to a conversation held on Telegram.",
+        "assignment-conversation":
+          "This conversation belongs to an assignment. Nobody can be added to it or write in it.",
+        "not-alone":
+          "Someone else is in this conversation now, so it was not deleted. Press Remove from my list again to take it off your list only.",
+        "not-in-folder": (file) =>
+          `${file} is not in this conversation's files or in the library, so it cannot be shown or saved here.`,
+        "files-full": {
+          owner: (name) =>
+            `${name}'s files are full, so nothing new can start. To make room, delete files on ${name}'s Files tab, or delete a conversation only you are in.`,
+          participant: (name, owner) =>
+            `${name}'s files are full, so nothing new can start. Delete files of a conversation you are in or a conversation only you are in, or ask ${owner} to remove files from the library.`,
+          participantOwnerless: (name) =>
+            `${name}'s files are full, so nothing new can start. Delete files of a conversation you are in or a conversation only you are in.`,
+        },
+        "source-not-shared": (name, file) =>
+          `Only files in ${name}'s library, in its assignments or in Shared can be given to an assignment. Save ${file} to the library first, then choose it from there.`,
+        "same-owner": (person, name) =>
+          `${person} already owns ${name}, so nothing was changed.`,
+        "not-yours":
+          "You can delete only the library files you saved yourself.",
+        "not-between-agents":
+          "A file cannot be copied directly from one synth's conversation to another synth's. Save it to My files first.",
+        "not-available":
+          "Connections for synths are switched off for this installation.",
+      },
+    },
     storageSpaces: {
-      agentFilesOf: (name) =>
-        `These are ${name}'s files. Change who can use them on ${name}'s Access tab. Pause, retire or delete ${name} on ${name}'s Settings tab.`,
-      agentFilesRecoveryNote: (name) =>
-        `A backup, a restore or a repair of the files closes ${name}'s workspace. A reply or an assignment in progress stops, and ${name} cannot work until the backup, restore or repair has finished.`,
-      agentFilesUnknown:
-        "These files belong to an AI assistant or AI employee. Change who can use them on that AI assistant or AI employee's Access tab, and pause, retire or delete that AI assistant or AI employee on the Settings tab.",
-      agentFilesRecoveryUnknown:
-        "A backup, a restore or a repair closes the AI assistant or AI employee's workspace. Any reply or assignment in progress stops. Work cannot continue until the backup, restore or repair has finished.",
-      membersHint:
-        "The files of an AI assistant or an AI employee are on the Files tab of that AI assistant or AI employee.",
+      membersHint: "A synth's files are on the Files tab of that synth's page.",
+      openSynths: "Open Synths",
       createOff: "New Spaces cannot be created here.",
       confirmAction: "Confirm action",
       recovery: "Backups and recovery",
@@ -1273,9 +1392,9 @@ export function createEnUS(product: string): Translations {
         menu: "From a conversation",
         device: "Upload from device",
         sources: "Choose a conversation",
-        browseAgents: "Browse agent conversations",
-        backToAgents: "Back to agents",
-        noAgents: "No agents with “Can see all work” on this page.",
+        browseAgents: "Browse your conversations with synths",
+        backToAgents: "Back to synths",
+        noAgents: "You have no conversations with synths on this page.",
         noSources: "No other conversations on this page.",
         noFiles: "No files were presented on this page.",
         unavailable: "This file is no longer available.",
@@ -1293,19 +1412,19 @@ export function createEnUS(product: string): Translations {
         tooLarge: "The file exceeds the attachment limit.",
         from: (title) => `From ${title}`,
         giveTitle: (name) => `Give this file to ${name}?`,
-        disclosure: (file, name) =>
-          `${file} will be copied into ${name}’s files. ${name} can use it in any conversation. Anyone who can chat with ${name} can ask for it, and anyone who can see all of ${name}’s work can open it. If a manager gives ${name} a company connection, it can send this file to that service without asking you first. Managers can see that you gave the file. The record does not identify your source conversation. Your own copy stays where it is.`,
-        needsInspect: (name) =>
-          `This conversation or its files are unavailable. Opening ${name}’s files requires “Can see all work”.`,
+        disclosure: (file, people) =>
+          `${file} will be copied into this conversation. Everyone in it can open the copy: ${people}. Your own copy stays where it is.`,
+        disclosureAlone: (file) =>
+          `${file} will be copied into this conversation. Your own copy stays where it is.`,
         changed: (time) => `Changed ${time}`,
       },
       agentFile: {
         attach: (name) => `Attach a file for ${name}`,
         hint: (name) =>
-          `Files you attach are saved in ${name}'s files. Everyone who can see all of ${name}'s work can open them.`,
+          `Only the people in this conversation can open the files you attach here. ${name} itself can read all its files, and could pass on what is in them if someone asks it to.`,
         sendWaits: "Wait until the files are saved.",
         uploading: (percent) => `Uploading… ${percent}%`,
-        saved: (name) => `Saved in ${name}'s files`,
+        saved: "Saved in this conversation",
         savedAs: (file) => `Saved as ${file}`,
         refused: (file) => `${file} could not be saved. Try again.`,
         noAccess: (name) => `You can no longer give files to ${name}.`,
@@ -1441,20 +1560,18 @@ export function createEnUS(product: string): Translations {
 
     // Sidebar
     sidebar: {
-      myAssistants: "My assistants",
-      aiEmployees: "AI employees",
-      assistantsOff: "AI assistants are not offered here.",
-      aiEmployeesOff: "AI employees are not offered here.",
-      agentsUnavailable:
-        "AI assistants and AI employees are not available right now.",
+      synths: "Synths",
+      synthsMark: (count) => `${count} new`,
+      synthsMarkOwnerless: (count, ownerless) =>
+        `${count} new, ${ownerless} without an owner`,
+      synthsOff: "Synths are not offered here.",
+      synthsUnavailable: "Synths are not available right now.",
       newChat: "New chat",
       chats: "Chats",
       channels: "Channels",
       recentChats: "Recent chats",
       demoChats: "Demo chats",
-      agents: "Agents",
       scheduledTasks: "Scheduled tasks",
-      agentsDisabledTooltip: "Feature not enabled",
       files: "Files",
     },
 
@@ -1617,7 +1734,7 @@ export function createEnUS(product: string): Translations {
           "Work was interrupted. You can ask for a new reply using the saved results.",
         cancelled: "The job was stopped.",
         stopped_by_requester: "Stopped by you.",
-        stopped_by_manager: "Stopped by a manager.",
+        stopped_by_manager: "Stopped by the synth's owner.",
         source_ended: "The original request stopped.",
         start_timeout: "The job could not start within the allowed time.",
         time_limit: "The job reached its time limit.",
@@ -1831,7 +1948,7 @@ export function createEnUS(product: string): Translations {
 
     // Agents
     agents: {
-      title: "Agents",
+      title: "Custom agents",
       description:
         "Create and manage custom agents with specialized prompts and capabilities.",
       newAgent: "New Agent",
@@ -2238,7 +2355,12 @@ export function createEnUS(product: string): Translations {
         subagents: "Subagents",
         skills: "Skills",
         notification: "Notification",
+        customAgents: "Custom agents",
         about: "About",
+      },
+      customAgents: {
+        body: "A custom agent is a saved set of instructions, a model and tools for your own chats. It has no files or memory of its own, and only you use it. It is an advanced feature; most people need only synths.",
+        open: "Open custom agents",
       },
       memory: {
         title: "Memory",
@@ -2335,11 +2457,16 @@ export function createEnUS(product: string): Translations {
       },
       tools: {
         connection: {
-          givenCount: (n) => `Given to ${n} AI ${n === 1 ? "agent" : "agents"}`,
+          givenCount: (n) =>
+            `Switched on for ${n} ${n === 1 ? "synth" : "synths"}`,
           changedFor: (n) =>
-            `Your change applies to ${n} AI ${n === 1 ? "agent" : "agents"} from the next action.`,
+            n === 1
+              ? "Your change applies to 1 synth from its next action."
+              : `Your change applies to ${n} synths from their next action.`,
           removeGiven: (name, n) =>
-            `Remove “${name}”? Its tools will stop being available in chats, and ${n} AI ${n === 1 ? "agent" : "agents"} will lose this connection. If you add a connection with the same name later, their managers must give it again.`,
+            n === 1
+              ? `Remove “${name}”? Its tools will stop being available in chats, and 1 synth will lose this connection. If you add a connection with the same name later, its owner must switch it on again.`
+              : `Remove “${name}”? Its tools will stop being available in chats, and ${n} synths will lose this connection. If you add a connection with the same name later, their owners must switch it on again.`,
           discardJson: "Discard form changes and open JSON",
           changed:
             "This connection changed while you were editing. Open it again to see its current settings.",
@@ -2385,7 +2512,7 @@ export function createEnUS(product: string): Translations {
         description:
           "Personal chats, custom agents and schedules use their configured connections.",
         agentGrantScope:
-          "Personal AI assistants and AI employees use the company connections granted on their Access tab. A grant covers conversations, assignments, work started by approved packages and the final reply for an unattended large job. The agent can call the service without asking for permission each time.",
+          "A synth's owner switches company connections on for that synth on its Settings tab. A connection switched on works in every conversation and assignment of that synth.",
         adminRequired: "Admin privileges are required to manage MCP tools.",
         empty: "No MCP tools configured.",
         addServer: "Add server",
@@ -2906,12 +3033,12 @@ export function createEnUS(product: string): Translations {
         count: ({ name, connected, people }) =>
           connected === 0
             ? `Nobody has connected a Telegram bot to ${name} yet.`
-            : `${connected} of ${people} people who can chat with ${name} ${connected === 1 ? "has" : "have"} connected a Telegram bot.`,
+            : `${connected} of ${people} people who can use ${name} ${connected === 1 ? "has" : "have"} connected a Telegram bot.`,
         label: ({ name }) => `May people chat with ${name} on Telegram?`,
         allowed: {
           title: "Yes",
           help: ({ name }) =>
-            `Everyone who can chat with ${name} may connect a Telegram bot. What ${name} sends there can be forwarded and saved like any Telegram message.`,
+            `Everyone who can use ${name} may connect a Telegram bot. What ${name} sends there can be forwarded and saved like any Telegram message.`,
         },
         protected: {
           title: "Yes, without forwarding or saving",
@@ -2946,14 +3073,14 @@ export function createEnUS(product: string): Translations {
       chatName: `${product}`,
       list: {
         title: "Your Telegram bots",
-        intro: `${product}, AI assistants, AI employees and custom agents can each have a separate bot in your Telegram. A bot answers only you.`,
+        intro: `${product}, each synth and each custom agent can have a separate bot in your Telegram. A bot answers only you.`,
         count: ({ used, limit }) =>
           `${used} of ${limit} ${limit === 1 ? "bot" : "bots"}`,
       },
       kind: {
-        assistant: ({ owner }) =>
-          owner ? `${owner}'s AI assistant` : "AI assistant",
-        employee: "AI employee",
+        synth: "Your synth",
+        synthOwned: ({ owner }) => `Synth, owned by ${owner}`,
+        synthOwnerless: "Synth, no owner",
         custom_agent: "Custom agent",
       },
       row: {
@@ -3018,7 +3145,7 @@ export function createEnUS(product: string): Translations {
       },
       setup: {
         protected: ({ name }) =>
-          `A manager has set Telegram for ${name} so that what ${name} sends cannot be forwarded or saved, and messages ${name} sends first show their details only after a tap.`,
+          `${name}'s owner has switched off forwarding and saving for ${name} on Telegram. Messages ${name} sends first show their details only after a tap.`,
         title: ({ name }) => `Connect ${name} to Telegram`,
         intro: ({ name }) =>
           `${name} gets a bot in your Telegram: a chat that answers only you. You create the bot with BotFather, Telegram's own tool. This takes a few minutes.`,
@@ -3029,8 +3156,8 @@ export function createEnUS(product: string): Translations {
         onPhoneQr:
           "Scan with your phone's camera and sign in; this set-up opens there.",
         before: {
-          company: ({ name }) =>
-            `People at your company who can see all of ${name}'s work can read this conversation in ${product}, as they can read one started there. Files you send are kept in ${name}'s files, which everyone who can see all of ${name}'s work can open.`,
+          synth: ({ name }) =>
+            `Only you and ${name} can read this conversation, here and in ${product} on the web. Nobody can be added to it. Files ${name} saves to its library can be opened by everyone ${name} is shared with.`,
           title: "Before you connect",
           body: `Telegram carries these chats. Everything you and ${product} send there, including files and voice notes, passes through Telegram's servers and stays in your Telegram account until you delete it. Bot chats are not end-to-end encrypted, so Telegram can read them, and ${product} cannot delete them for you. A notification can show the start of a message on a locked phone; Telegram and your phone can hide previews. Anyone who can open your Telegram can write to your bots as you. Use a screen lock. If you lose your phone, end its session from another device (Telegram, Settings, Devices) and disconnect your bots here.`,
           voice: ({ transcriber }) =>
@@ -3092,7 +3219,7 @@ export function createEnUS(product: string): Translations {
           locale: ({ language, timezone }) =>
             `Bot messages are in ${language}; times are in ${timezone}.`,
           quiet: ({ start, end }) =>
-            `Your AI assistants and AI employees may write first when something needs you: without sound from ${start} to ${end}, except in a chat where you wrote or pressed a button in the last 30 minutes.`,
+            `Your synths may write first when something needs you: without sound from ${start} to ${end}, except in a chat where you wrote or pressed a button in the last 30 minutes.`,
           change: "Change",
           profileLater: `The name and picture could not be set yet. ${product} will try again.`,
           next: ({ nextName }) => `Next: ${nextName}`,
@@ -3127,13 +3254,11 @@ export function createEnUS(product: string): Translations {
       },
       state: {
         notAllowed: ({ name }) =>
-          `Telegram is turned off for ${name} by the people who manage ${name}. The bot is kept and works again when Telegram is turned on.`,
+          `Telegram is turned off for ${name} by ${name}'s owner. The bot is kept and works again when Telegram is turned on.`,
         notAllowedConnect: ({ name }) =>
-          `Telegram is turned off for ${name} by the people who manage ${name}.`,
+          `Telegram is turned off for ${name} by ${name}'s owner.`,
         noAccess: ({ name }) =>
           `You no longer have access to ${name}, so this bot no longer answers.`,
-        retired: ({ name }) =>
-          `${name} is retired, so this bot no longer answers.`,
         paused: ({ name }) =>
           `Connected. ${name} is paused and answers again when resumed.`,
         cannotWork: ({ name }) => `Connected. ${name} cannot work right now.`,
@@ -3293,8 +3418,7 @@ export function createEnUS(product: string): Translations {
         intro:
           "These apply to all your Telegram bots. An answer to your own message always arrives.",
         notify: {
-          label:
-            "What your AI assistants and AI employees may write to you about first",
+          label: "What your synths may write to you about first",
           all: "Questions, results and problems",
           questions: "Only questions that need you",
           none: "Nothing",
@@ -3310,7 +3434,7 @@ export function createEnUS(product: string): Translations {
         summary: {
           label: "Morning summary",
           body: ({ time }) =>
-            `At ${time}, each AI assistant and AI employee with something to report sends one message without sound: what was finished and what waits for you. Nothing is sent on a day with nothing to say.`,
+            `At ${time}, each synth with something to report sends one message without sound: what was finished and what waits for you. Nothing is sent on a day with nothing to say.`,
           at: "At",
         },
         mute: "To silence one of them, mute that chat in Telegram.",
@@ -3335,11 +3459,10 @@ export function createEnUS(product: string): Translations {
           `Voice notes are not switched on here. They can be switched on by ${provider} when one of the AI models set up here comes directly from OpenAI or Google.`,
       },
       webPage: {
-        work: "Work",
+        work: "Assignments",
         memory: "Open Memory",
         conversations: "Open conversations",
-        addAssistant: "Add AI assistant",
-        addEmployee: "Add AI employee",
+        addSynth: "New synth",
         telegram: "Open Telegram settings",
         scheduled: "Open scheduled tasks",
         account: "Open Account",

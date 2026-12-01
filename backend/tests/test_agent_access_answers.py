@@ -66,7 +66,7 @@ ROUTES = {
     "conversations": ("GET", AGENT + "/conversations", {}),
     "definition": ("GET", AGENT + "/definition", {}),
     "connections": ("GET", AGENT + "/connections", {}),
-    "grants": ("GET", AGENT + "/grants", {}),
+    "people": ("GET", AGENT + "/sharing", {}),
     "lifecycle": ("GET", AGENT + "/lifecycle", {}),
     "memory": ("GET", AGENT + "/memory", {}),
     "memory-export": ("GET", AGENT + "/memory/export", {}),
@@ -84,16 +84,19 @@ ROUTES = {
     "home-operation": ("GET", AGENT + f"/home/operations/{OPERATION}", {}),
     "chat": ("POST", AGENT + "/conversations", {"json": {"creation_id": CREATION}}),
     "remove-unfinished": ("DELETE", AGENT, {}),
-    "copy": ("POST", AGENT + "/company-copy", {"json": {"creation_id": OPERATION, "generation": STALE, "name": "Copy"}}),
     "give-connection": ("PUT", AGENT + "/connections/notices", {}),
     "remove-connection": ("DELETE", AGENT + "/connections/notices", {}),
     "rename": ("PATCH", AGENT, {"json": {"generation": STALE, "name": "Renamed"}}),
     "pause": ("POST", AGENT + "/lifecycle", {"json": {"operation_id": OPERATION, "generation": STALE, "action": "suspend"}}),
     "delete": ("POST", AGENT + "/lifecycle", {"json": {"operation_id": OPERATION, "generation": STALE, "action": "delete"}}),
     "restore": ("POST", AGENT + "/lifecycle", {"json": {"operation_id": OPERATION, "generation": STALE, "action": "restore"}}),
-    "grant": ("POST", AGENT + "/lifecycle", {"json": {"operation_id": OPERATION, "generation": STALE, "action": "grant", "member_id": "carol", "permissions": 1}}),
+    "share": ("PUT", AGENT + "/sharing/carol", {}),
+    "unshare": ("DELETE", AGENT + "/sharing/carol", {}),
+    "adopt-brief": ("POST", AGENT + "/lifecycle", {"json": {"operation_id": OPERATION, "generation": STALE, "action": "adopt", "brief": "Help.", "settings": {}}}),
+    "hand-over": ("POST", AGENT + "/owner", {"json": {"operation_id": OPERATION, "owner_id": "carol"}}),
     "abandon": ("POST", AGENT + "/lifecycle/abandon", {"json": {"operation_id": OPERATION, "generation": STALE}}),
     "clear-memory": ("DELETE", AGENT + "/memory", {}),
+    "clear-memory-profile": ("DELETE", AGENT + "/memory/profile", {}),
     "import-memory": ("POST", AGENT + "/memory/import", {"json": {"document": {}}}),
     "add-fact": ("POST", AGENT + "/memory/facts", {"json": {"content": "Fact"}}),
     "change-fact": ("PATCH", AGENT + "/memory/facts/missing", {"json": {"content": "Fact"}}),
@@ -150,13 +153,16 @@ ROUTES = {
 
 ANSWERS = {
     "gone": (404, {"detail": "This synth is not available.", "reason": "unavailable"}),
-    "session": (401, {"detail": {"code": "token_invalid", "message": "Token error: malformed"}}),
-    "no-file": (404, {"detail": "Resource or file is unavailable"}),
     "not-owner": (403, {"detail": "Only alice, who owns Analyst, can do this.", "reason": "not-owner", "owner_id": "alice"}),
     "ownerless": (409, {"detail": "Analyst has no owner right now, so this cannot be changed. An administrator can assign an owner.", "reason": "ownerless"}),
+    "pending": (409, {"detail": "Something else is being done to Analyst right now. Try again when it has finished.", "reason": "lifecycle-pending", "operation_id": PENDING}),
+    "no-person": (409, {"detail": "carol cannot be chosen, because their account is turned off or no longer exists.", "reason": "person-unavailable", "user_id": "carol"}),
+    "session": (401, {"detail": {"code": "token_invalid", "message": "Token error: malformed"}}),
+    "no-file": (404, {"detail": "Resource or file is unavailable"}),
+    "no-write": (403, {"detail": "You do not have permission to change these files."}),
     "not-found": (404, {"detail": "That file or folder is no longer there.", "reason": "not-found"}),
-    "set-up": (409, {"detail": "Only an AI assistant or AI employee whose setting up did not finish can be removed this way.", "reason": "not-removable"}),
-    "no-conns": (409, {"detail": "Company connections are unavailable.", "reason": "not-available"}),
+    "set-up": (409, {"detail": "Only a synth whose setting up did not finish can be removed this way.", "reason": "not-removable"}),
+    "no-conns": (409, {"detail": "Connections for synths are switched off for this installation.", "reason": "not-available"}),
     "stale": (409, {"detail": "Stale generation or incomplete agent provisioning"}),
     "changed": (409, {"detail": "Agent lifecycle changed; resolve its current intent"}),
     "no-intent": (409, {"detail": "Pending lifecycle intent is unavailable"}),
@@ -323,45 +329,64 @@ async def test_each_agent_route_gives_its_recorded_answer(surface, target):
     assert found == {name: _expected(name, target, thread) for name in ROUTES}
 
 
+async def _whole(surface, target, names=tuple(ROUTES)):
+    """Everything a browser receives for this target: status, body and headers."""
+    identifier, thread = await _target(surface, target)
+    found = {}
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=surface.app, raise_app_exceptions=False), base_url="http://test", cookies={"access_token": "fixture"}) as client:
+        for name in names:
+            method, path, options = ROUTES[name]
+            answer = await client.request(method, path.replace("{instance_id}", identifier).replace("{thread_id}", thread).replace(WORK, surface.work), **_options(options, identifier))
+            found[name] = answer.status_code, answer.content, sorted(answer.headers.items())
+    return found
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("target", GONE)
 async def test_an_unknown_synth_a_deleted_one_and_one_the_caller_may_not_see_answer_byte_for_byte_alike(surface, target):
     """Also while nothing can run there: whether it has a space is told only to a person with access."""
-    identifier, thread = await _target(surface, target)
 
     async def probe(instance_id=None):
-        # A deleted synth has no space any more that could fail to be verified.
-        if instance_id in (None, surface.removed.id):
+        if instance_id is None:
             return SimpleNamespace(execution="ready", reason=None)
-        return SimpleNamespace(execution="unavailable", reason="space-not-assigned" if instance_id == "f" * 32 else "space-unverified")
+        return SimpleNamespace(execution="unavailable", reason="space-unverified")
 
     surface.agents.execution_probe = probe
+    unknown = await _whole(surface, "unknown")
     expected = json.dumps({"detail": "This synth is not available.", "reason": "unavailable"}, separators=(",", ":")).encode()
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=surface.app, raise_app_exceptions=False), base_url="http://test", cookies={"access_token": "fixture"}) as client:
-        for name, (method, path, options) in ROUTES.items():
-            answer = await client.request(method, path.replace("{instance_id}", identifier).replace("{thread_id}", thread).replace(WORK, surface.work), **_options(options, identifier))
-            if name == "attention":
-                assert (answer.status_code, answer.json()["requests"]) == (200, [])
-            else:
-                assert (name, answer.status_code, answer.content) == (name, 404, expected)
-                assert set(answer.headers) == {"content-length", "content-type"} or answer.headers["cache-control"] in {"no-store", "private, no-store"}
+    assert {name: answer[:2] for name, answer in unknown.items() if name != "attention"} == {name: (404, expected) for name in ROUTES if name != "attention"}
+    assert json.loads(unknown["attention"][1])["requests"] == []
+    assert await _whole(surface, target) == unknown
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("target", GONE)
+async def test_a_synth_that_is_gone_answers_alike_when_its_storage_is_not_verified(surface, target):
+    identifier, _thread = await _target(surface, target)
+
+    async def probe(instance_id=None):
+        unverified = instance_id == identifier and target != "unknown"
+        return SimpleNamespace(execution="unavailable" if unverified else "ready", reason="space-unverified" if unverified else None)
+
+    surface.agents.execution_probe = probe
+    names = ("pause", "delete", "restore", "adopt-brief", "abandon", "hand-over", "rename", "chat", "works")
+    assert await _whole(surface, target, names) == await _whole(surface, "unknown", names)
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("name", ["folder", "selection", "text", "content", "download"])
-@pytest.mark.parametrize("change", ["shared", "row"])
+@pytest.mark.parametrize("change", ["unshare", "row"])
 async def test_a_person_removed_between_opening_the_files_and_reading_them_reads_nothing(surface, monkeypatch, name, change):
     from app.gateway.routers import file_browser
-    from deerflow.agent_instances.lifecycle import InstanceLifecycle
+    from deerflow.agent_instances.sharing import change_person
 
     await _let(surface.sf, surface.agent, surface.chat, "shared", joined=False)
     opened = file_browser.open_area
 
     async def removed(request, instance_id, kind):
         result = await opened(request, instance_id, kind)
-        if change == "shared":
-            done = await InstanceLifecycle(surface.agents).change(actor=ALICE, instance_id=surface.agent.id, expected_generation=surface.agent.generation, operation_id=PENDING, action="grant", member=BOB, permissions=0)
-            assert done["complete"]
+        if change == "unshare":
+            assert await change_person(surface.agents, actor=ALICE, instance_id=surface.agent.id, user_id="bob", share=False) == "done"
         else:
             await set_access(surface.sf, surface.agent.id, BOB, None)
         return result
@@ -402,7 +427,16 @@ async def test_a_person_reads_and_writes_their_own_conversation_whatever_they_ho
 
 def test_every_route_that_names_an_agent_is_recorded(surface):
     recorded = {
-        (method, path.partition("?")[0].replace(WORK, "{work_id}").replace(PROPOSAL, "{proposal_id}").replace(OPERATION, "{operation_id}").replace("/notices", "/{connection_id}").replace("/facts/missing", "/facts/{fact_id}"))
+        (
+            method,
+            path.partition("?")[0]
+            .replace(WORK, "{work_id}")
+            .replace(PROPOSAL, "{proposal_id}")
+            .replace(OPERATION, "{operation_id}")
+            .replace("/notices", "/{connection_id}")
+            .replace("/facts/missing", "/facts/{fact_id}")
+            .replace("/sharing/carol", "/sharing/{user_id}"),
+        )
         for method, path, _ in ROUTES.values()
     }
     named = {(method, route.path) for route in surface.app.routes if isinstance(route, APIRoute) and "{instance_id}" in route.path for method in route.methods}

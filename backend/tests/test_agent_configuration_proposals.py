@@ -12,13 +12,9 @@ from test_resident_registry import registry as registry
 from test_resident_registry import running
 
 from app.gateway.routers import agent_instances
-from deerflow.agent_instances.contract import AgentConflict, AgentDenied, DefinitionSnapshot
+from deerflow.agent_instances.contract import AgentConflict, AgentDenied, DefinitionSnapshot, LifecyclePending, NotOwner
 from deerflow.agent_instances.proposals import ConfigurationProposals, candidate_for
 from deerflow.persistence.agent_instances.proposals import AgentProposalRow
-
-
-async def source(actor, name):
-    return definition(actor.subject_id, name=name, soul="A later edit")
 
 
 async def setup(instances, **extras):
@@ -55,24 +51,24 @@ async def test_same_issuance_is_idempotent_and_its_manager_adopts_exact_snapshot
     with pytest.raises(AgentConflict):
         await service.submit(execution, proposed_value=False, **scope)
     employee_id, proposal_id = execution.instance.id, receipt["id"]
-    detail = await service.detail(ALICE, employee_id, proposal_id, source)
+    detail = await service.detail(ALICE, employee_id, proposal_id)
     assert detail["status"] == "open" and detail["current_value"] is False and detail["effective_work_policy"]["review_required"]
     assert detail["adopt_blocked_reason"] is None
     basis = {key: detail[key] for key in ("base_generation", "base_revision", "candidate_digest")}
-    with pytest.raises(AgentDenied):
-        await service.detail(BOB, employee_id, proposal_id, source)
-    with pytest.raises(AgentDenied):
-        await service.adopt(BOB, employee_id, proposal_id, basis, source)
-    decision = await service.adopt(ALICE, employee_id, proposal_id, basis, source)
+    with pytest.raises(NotOwner):
+        await service.detail(BOB, employee_id, proposal_id)
+    with pytest.raises(NotOwner):
+        await service.adopt(BOB, employee_id, proposal_id, basis)
+    decision = await service.adopt(ALICE, employee_id, proposal_id, basis)
     assert decision["status"] == "adopted" and decision["resolved_by"] == "alice"
     assert decision["current_revision"] == detail["candidate_digest"] and decision["base_value"] is False and decision["current_value"] is True
     assert (await service.agents.definition(actor=ALICE, instance_id=employee_id)).soul == execution.definition.soul
-    assert await service.adopt(ALICE, employee_id, proposal_id, basis, source) == decision
+    assert await service.adopt(ALICE, employee_id, proposal_id, basis) == decision
 
 
 async def submitted(service, execution):
     receipt = await service.submit(execution, proposed_value=True, run_id=operation(), issuer_id=operation(), call_id=operation())
-    proj = await service.detail(ALICE, execution.instance.id, receipt["id"], source)
+    proj = await service.detail(ALICE, execution.instance.id, receipt["id"])
     return proj["id"], {key: proj[key] for key in ("base_generation", "base_revision", "candidate_digest")}
 
 
@@ -82,13 +78,13 @@ async def test_two_accepts_racing_decline_have_one_terminal_decision(instances):
     employee = execution.instance
     proposal_id, basis = await submitted(service, execution)
     results = await asyncio.gather(
-        service.adopt(ALICE, employee.id, proposal_id, basis, source),
-        service.adopt(ALICE, employee.id, proposal_id, basis, source),
-        service.decline(ALICE, employee.id, proposal_id, source),
+        service.adopt(ALICE, employee.id, proposal_id, basis),
+        service.adopt(ALICE, employee.id, proposal_id, basis),
+        service.decline(ALICE, employee.id, proposal_id),
         return_exceptions=True,
     )
-    assert all(isinstance(item, (dict, AgentConflict)) for item in results), results
-    detail = await service.detail(ALICE, employee.id, proposal_id, source)
+    assert all(isinstance(item, (dict, AgentConflict, LifecyclePending)) for item in results), results
+    detail = await service.detail(ALICE, employee.id, proposal_id)
     assert detail["status"] in ("declined", "adopted")
     assert detail["current_value"] == (detail["status"] == "adopted")
     assert detail["current_generation"] == employee.generation + int(detail["status"] == "adopted")
@@ -100,11 +96,11 @@ async def test_outdated_remains_declinable_after_ordinary_lifecycle(instances):
     employee = execution.instance
     proposal_id, basis = await submitted(service, execution)
     await lifecycle.change(actor=ALICE, instance_id=employee.id, expected_generation=employee.generation, operation_id=operation(), action="adopt", definition=definition(soul="Updated independently"))
-    old = await service.detail(ALICE, employee.id, proposal_id, source)
+    old = await service.detail(ALICE, employee.id, proposal_id)
     assert old["stale"] and old["adopt_blocked_reason"] == "stale"
     with pytest.raises(AgentConflict):
-        await service.adopt(ALICE, employee.id, proposal_id, basis, source)
-    assert (await service.decline(ALICE, employee.id, proposal_id, source))["status"] == "declined"
+        await service.adopt(ALICE, employee.id, proposal_id, basis)
+    assert (await service.decline(ALICE, employee.id, proposal_id))["status"] == "declined"
 
 
 @pytest.mark.asyncio
@@ -118,7 +114,7 @@ async def test_unknown_containment_joins_only_committed_operation_and_the_next_o
     home = await service.agents.files.registry.get(actor=employee.principal, space_id=employee.home_id)
     writer = await attachments.attach(actor=employee.principal, incarnation=operation(), resources=[ResourceMount(home.id, home.generation, "home", writable=True)])
     provider.uncertain = True
-    pending = await service.adopt(ALICE, employee.id, proposal_id, basis, source)
+    pending = await service.adopt(ALICE, employee.id, proposal_id, basis)
     assert pending["status"] == "applying" and pending["decided_by"] == "alice" and pending["resolved_by"] is None
     provider.uncertain = False
     await set_access(service.agents._sf, employee.id, BOB, "owner")
@@ -129,13 +125,13 @@ async def test_unknown_containment_joins_only_committed_operation_and_the_next_o
         await attachments.retire(reason="lifecycle", actor=host(employee, BOB), space_id=home.id, expected_generation=home.generation, attachment_ids=[writer.id])
         result = await lifecycle.abandon(actor=BOB, instance_id=employee.id, expected_generation=pending["current_generation"], operation_id=pending["operation_id"])
         assert result["abandoned"]
-    terminal = await service.detail(BOB, employee.id, proposal_id, source)
+    terminal = await service.detail(BOB, employee.id, proposal_id)
     assert terminal["status"] == ("adopted" if resolve == "retry" else "abandoned")
     assert terminal["decided_by"] == "alice" and terminal["resolved_by"] == "bob"
 
 
 @pytest.mark.asyncio
-async def test_source_vanished_and_busy_refusals_leave_open_and_unmodified(instances, monkeypatch):
+async def test_busy_refusals_leave_open_and_unmodified(instances, monkeypatch):
     from types import SimpleNamespace
 
     from deerflow.agent_instances.contract import Refusal
@@ -144,16 +140,10 @@ async def test_source_vanished_and_busy_refusals_leave_open_and_unmodified(insta
     proposal_id, basis = await submitted(service, execution)
     employee = execution.instance
 
-    async def missing(*args):
-        raise FileNotFoundError("Source was removed")
-
-    assert (await service.detail(ALICE, employee.id, proposal_id, missing))["adopt_blocked_reason"] == "definition-unavailable"
-    with pytest.raises(FileNotFoundError):
-        await service.adopt(ALICE, employee.id, proposal_id, basis, missing)
     monkeypatch.setattr(service.agents, "residents", SimpleNamespace(in_flight=lambda _: ["existing-run"], entry=lambda _: SimpleNamespace(lock=asyncio.Lock())))
     with pytest.raises(Refusal, match="working"):
-        await service.adopt(ALICE, employee.id, proposal_id, basis, source)
-    refreshed = await service.detail(ALICE, employee.id, proposal_id, source)
+        await service.adopt(ALICE, employee.id, proposal_id, basis)
+    refreshed = await service.detail(ALICE, employee.id, proposal_id)
     assert refreshed["status"] == "open" and refreshed["operation_id"] is None
     assert refreshed["current_revision"] == execution.definition.revision
 
@@ -173,13 +163,13 @@ async def test_revocation_after_withdrawal_requires_a_new_authorized_resolver(in
 
     monkeypatch.setattr(attachments, "retire", revoke_after_retire)
     with pytest.raises(AgentDenied):
-        await service.adopt(ALICE, employee.id, proposal_id, basis, source)
-    denied_replay = await service.detail(BOB, employee.id, proposal_id, source)
+        await service.adopt(ALICE, employee.id, proposal_id, basis)
+    denied_replay = await service.detail(BOB, employee.id, proposal_id)
     assert denied_replay["status"] == "applying"
     async with service.agents._sf() as session:
         intent = await session.get(AgentLifecycleRow, (employee.id, denied_replay["operation_id"]))
         assert intent.phase == "pending" and intent.resolved_by is None
-    assert (await service.adopt(BOB, employee.id, proposal_id, basis, source))["resolved_by"] == "bob"
+    assert (await service.adopt(BOB, employee.id, proposal_id, basis))["resolved_by"] == "bob"
 
 
 @pytest.mark.asyncio
@@ -197,11 +187,11 @@ async def test_tool_receipt_rechecks_current_binding_and_owner_reads_omit_source
         await service.submit(execution, **scope)
     for held in (None, "shared"):
         await set_access(service.agents._sf, execution.instance.id, BOB, held)
-        with pytest.raises(AgentDenied):
-            await service.detail(BOB, execution.instance.id, receipt["id"], source)
+        with pytest.raises(AgentDenied if held is None else NotOwner):
+            await service.detail(BOB, execution.instance.id, receipt["id"])
     async with service.agents._sf() as session, session.begin():
         await session.delete(await session.get(ThreadMetaRow, execution.thread_id))
-    projection = await service.list(ALICE, execution.instance.id, source)
+    projection = await service.list(ALICE, execution.instance.id)
     assert [entry["id"] for entry in projection["proposals"]] == [receipt["id"]]
     assert {"run_id", "thread_id", "requester_id", "thread_incarnation", "issuer_id", "call_id"}.isdisjoint(projection["proposals"][0])
 
@@ -226,11 +216,6 @@ async def test_http_permission_scope_and_exact_request_body(instances, monkeypat
         return request.state.user
 
     monkeypatch.setattr(deps, "resolve_session_cookie", current)
-
-    async def load(request, actor, name):
-        return await source(actor, name)
-
-    monkeypatch.setattr(agent_instances, "_load_definition", load)
 
     async def request(method, path, *, permissions=("agents:read", "agents:write"), credential="session", body=None):
         app = request_app(service.agents, permissions=permissions, source=credential)
@@ -271,14 +256,14 @@ async def test_enable_disable_and_retained_work_under_original_revision(instance
     with pytest.raises(AgentConflict):
         await delegate()
     proposal_id, basis = await submitted(service, execution)
-    await service.adopt(ALICE, employee.id, proposal_id, basis, source)
+    await service.adopt(ALICE, employee.id, proposal_id, basis)
     async with sf() as session:
         assert await session.scalar(select(func.count()).select_from(AgentWorkRow)) == 0
     created = await delegate()
     fresh = replace(await execution.authority.execution(actor=BOB, thread_id=execution.thread_id), proposal_submission=True, proposal_account=execution.proposal_account)
     off = await service.submit(fresh, run_id=operation(), issuer_id=operation(), call_id=operation(), proposed_value=False)
-    detail = await service.detail(ALICE, employee.id, off["id"], source)
-    await service.adopt(ALICE, employee.id, off["id"], {key: detail[key] for key in basis}, source)
+    detail = await service.detail(ALICE, employee.id, off["id"])
+    await service.adopt(ALICE, employee.id, off["id"], {key: detail[key] for key in basis})
     with pytest.raises(AgentConflict):
         await delegate()
     async with sf() as session:
@@ -298,8 +283,8 @@ async def test_review_rechecks_grants_after_the_deployment_readiness_probe(insta
         return SimpleNamespace(execution="ready")
 
     monkeypatch.setattr(service.agents, "execution_probe", probe)
-    with pytest.raises(AgentDenied):
-        await service.detail(ALICE, execution.instance.id, proposal_id, source)
+    with pytest.raises(NotOwner):
+        await service.detail(ALICE, execution.instance.id, proposal_id)
 
 
 @pytest.mark.asyncio
@@ -313,14 +298,14 @@ async def test_paginated_review_and_fresh_adoption_require_a_live_home_and_no_ri
     employee = execution.instance
     async with service.agents._sf() as session, session.begin():
         (await session.get(SpaceRow, employee.home_id)).status = "deleted"
-    page = await service.list(ALICE, employee.id, source, limit=1)
+    page = await service.list(ALICE, employee.id, limit=1)
     assert [p["id"] for p in page["proposals"]] == [first]
     assert page["proposals"][0]["adopt_blocked_reason"] == "home-admin-required"
-    following = await service.list(ALICE, employee.id, source, cursor=page["next_cursor"], limit=1)
+    following = await service.list(ALICE, employee.id, cursor=page["next_cursor"], limit=1)
     assert [p["id"] for p in following["proposals"]] == [second] and following["next_cursor"] is None
     with pytest.raises((AgentDenied, SpaceNotFound, PermissionError)):
-        await service.adopt(ALICE, employee.id, first, basis, source)
-    assert (await service.decline(ALICE, employee.id, first, source))["status"] == "declined"
+        await service.adopt(ALICE, employee.id, first, basis)
+    assert (await service.decline(ALICE, employee.id, first))["status"] == "declined"
 
 
 @pytest.mark.asyncio
@@ -350,24 +335,24 @@ async def test_run_registration_owns_home_until_idle_only_withdrawal_can_check(i
             running(records, "real-registration", execution.instance)
         registered.set()
 
-    async def capture_source(actor, name):
-        # Without the exclusion this callback runs after the idle sample and
-        # before the generation write, allowing the admitted run to register.
+    async def decide(session):
+        # Without the exclusion this runs after the idle sample and before the
+        # generation write, allowing the admitted run to register.
         competing.set()
         await registered.wait()
-        return await source(actor, name)
 
+    service.lifecycle.proposal_admission = decide
     async with asyncio.timeout(15):
         task = asyncio.create_task(register_run())
         try:
             await registering.wait()
             with pytest.raises(Refusal) as refused:
-                await service.adopt(ALICE, execution.instance.id, proposal_id, basis, capture_source)
+                await service.adopt(ALICE, execution.instance.id, proposal_id, basis)
             assert refused.value.extra["run_ids"] == ["real-registration"]
         finally:
             competing.set()
             await task
-    detail = await service.detail(ALICE, execution.instance.id, proposal_id, source)
+    detail = await service.detail(ALICE, execution.instance.id, proposal_id)
     assert detail["status"] == "open" and detail["current_generation"] == basis["base_generation"]
 
 
@@ -401,14 +386,10 @@ async def test_cookie_decision_and_issued_form_recheck_real_accounts(instances, 
     monkeypatch.setattr(deps, "get_user_repo", lambda: accounts)
     monkeypatch.setattr(agents.directory, "human", human_lookup(accounts))
     monkeypatch.setattr(agents.files.registry._resolver, "_human", agents.directory.human)
-    monkeypatch.setattr("deerflow.config.agents_api_config.get_agents_api_config", lambda: SimpleNamespace(enabled=True))
+    monkeypatch.setattr("deerflow.config.agents_api_config.get_agents_api_config", lambda: SimpleNamespace(enabled=True, synths=10, synths_per_user=10))
     monkeypatch.setattr(agent_instances, "get_agents_api_config", lambda: SimpleNamespace(enabled=True))
     monkeypatch.setattr(proposal_tools, "installed_forms", lambda loaded: [object()])
 
-    async def load(request, actor, name):
-        return await source(actor, name)
-
-    monkeypatch.setattr(agent_instances, "_load_definition", load)
     employee = await create(agents, actor=owner, snapshot=definition(owner.subject_id), custody="company", shared_with=requester)
     chat = await authority.create(actor=requester, instance_id=employee.id)
     execution = replace(await authority.execution(actor=requester, thread_id=chat["thread_id"]), proposal_submission=True, proposal_account=proposal_account_admission(employee_user))

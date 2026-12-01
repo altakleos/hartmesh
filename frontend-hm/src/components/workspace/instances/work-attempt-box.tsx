@@ -11,22 +11,17 @@ import {
   DialogDescription,
   DialogTitle,
 } from "@/components/ui/dialog";
-import {
-  usePersonName,
-  useSupervisorName,
-} from "@/components/workspace/person-name";
+import { usePersonName } from "@/components/workspace/person-name";
+import { synthURL } from "@/core/agent-instances/addresses";
 import {
   workHistory,
-  type AgentInstance,
-  type AgentInstanceDetail,
   type WorkRecord,
   type WorkStopCommand,
 } from "@/core/agent-instances/api";
-import {
-  canManageInstance,
-  hasCeiling,
-} from "@/core/agent-instances/presentation";
+import { hasCeiling } from "@/core/agent-instances/presentation";
+import { filesFull, type RefusalReader } from "@/core/agent-instances/refusals";
 import { stopWorkAttempt } from "@/core/agent-instances/stop-work";
+import { isOwner, type SynthDetail } from "@/core/agent-instances/synths";
 import {
   workAttemptLabel,
   workStopCause,
@@ -40,11 +35,11 @@ import { pathOfThread } from "@/core/threads/utils";
 import { useWorkspaceStartingLong } from "@/core/turn-progress/starting-long";
 
 import { ProviderSupportLink } from "./execution-notice";
+import { WorkSources } from "./work-sources";
 
-export type WorkInstance = AgentInstance &
-  Partial<Pick<AgentInstanceDetail, "activity" | "home" | "execution">>;
 export interface WorkAttemptBoxProps {
-  instance: WorkInstance;
+  instance: SynthDetail;
+  reader: RefusalReader;
   record: WorkRecord;
   manager: boolean;
   collaborate: boolean;
@@ -64,7 +59,7 @@ export function WorkAttemptBox(props: WorkAttemptBoxProps) {
         user?.system_role,
         user?.permissions,
         props.instance.id,
-        props.instance.permissions,
+        props.instance.access,
         props.record.id,
         props.record.attempt?.id,
         props.canStop,
@@ -81,7 +76,7 @@ export function WorkContainedNotice({
   instance,
 }: {
   reason: string;
-  instance: Pick<AgentInstance, "name">;
+  instance: Pick<SynthDetail, "name">;
 }) {
   const { t } = useI18n();
   const { user } = useAuth();
@@ -151,6 +146,7 @@ export function WorkContainedNotice({
 
 function AttemptBox({
   instance,
+  reader,
   record,
   manager,
   collaborate,
@@ -165,7 +161,6 @@ function AttemptBox({
   const { t } = useI18n();
   const copy = t.agentWork;
   const branding = useBranding();
-  const supervisor = useSupervisorName(instance.supervisor.subject_id);
   const support =
     user?.system_role === "admin"
       ? (branding.providerName ?? t.agentInstances.providerFallback)
@@ -267,10 +262,8 @@ function AttemptBox({
   const stopAllowed =
     canStop &&
     hasCeiling(user?.permissions, "runs:cancel") &&
-    ((manager && canManageInstance(instance.permissions)) ||
-      (collaborate &&
-        (instance.permissions & 3) === 3 &&
-        attempt.requester_id === user?.id));
+    ((manager && isOwner(instance)) ||
+      (collaborate && attempt.requester_id === user?.id));
   const filesFirst =
     attempt.contained &&
     ["outcome-uncertain", "storage-recovery", "host-replaced"].includes(
@@ -278,7 +271,7 @@ function AttemptBox({
     );
   const files =
     label === "contained" ? (
-      <Link href={`/workspace/instances?instance=${instance.id}&tab=files`}>
+      <Link href={synthURL(instance.id, { tab: "files" })}>
         {t.agentInstances.home}
       </Link>
     ) : null;
@@ -324,21 +317,7 @@ function AttemptBox({
         );
         break;
       case "files-full":
-        ending = (
-          <>
-            <p>
-              {manager
-                ? copy.attempt.full(name, support)
-                : copy.attempt.fullAsk(name, supervisor, support)}
-            </p>
-            {user?.system_role === "admin" && (
-              <ProviderSupportLink
-                provider={branding.providerName}
-                supportURL={branding.supportURL}
-              />
-            )}
-          </>
-        );
+        ending = filesFull(t, reader);
         break;
       case "storage-busy":
         ending = t.agentInstances.filesBusy(name);
@@ -381,7 +360,7 @@ function AttemptBox({
       {label === "stopping" && <p>{copy.stopPending(name)}</p>}
       {label === "uncertain" && (
         <p>
-          {instance.activity?.running_runs
+          {instance.working
             ? copy.uncertainWaiting(name)
             : copy.uncertain(name)}
         </p>
@@ -395,11 +374,13 @@ function AttemptBox({
       {filesFirst && files}
       {activation}
       {!filesFirst && files}
-      {attempt.thread_id && (
+      {attempt.conversation_readable && attempt.thread_id ? (
         <Link href={pathOfThread({ thread_id: attempt.thread_id })}>
           {copy.openConversation}
         </Link>
-      )}
+      ) : attempt.conversation_readable === false ? (
+        <p>{t.synths.work.privateAttempt}</p>
+      ) : null}
       {attempt.candidate && !record.outcome && (
         <div>
           <p>
@@ -408,19 +389,11 @@ function AttemptBox({
               : copy.candidate}
           </p>
           <p>{attempt.candidate.statement}</p>
-          <ul>
-            {attempt.candidate.sources.map((source, index) => (
-              <li key={index}>
-                {source.kind === "space_file" ? (
-                  <Link href={`/workspace/spaces?space=${source.space_id}`}>
-                    {source.path}
-                  </Link>
-                ) : (
-                  copy.unavailableSource
-                )}
-              </li>
-            ))}
-          </ul>
+          <WorkSources
+            sources={attempt.candidate.sources}
+            instance={instance}
+            reader={reader}
+          />
         </div>
       )}
       {stopAllowed && ["starting", "running"].includes(attempt.status) && (

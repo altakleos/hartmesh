@@ -17,6 +17,14 @@ cached templates. This is the live summary/fact extraction path; do not wire
 extensions only to the legacy `FACT_EXTRACTION_PROMPT` alias. Settings belong
 to the constructed backend and require backend recreation to change.
 
+`DeerMem.with_storage(storage, synth=True, brief=...)` is a synth's memory, which
+many people use (the host binds it; `agent_instances/AGENTS.md`). Its updater labels
+each human turn `Person {"name": ...}:` from the message's `sender_id` and
+`sender_name` (or `Person (name not recorded):`), and adds to the system message, after
+`prompt_append`, the fixed texts in `core/prompt.py` on names and on the brief followed by
+the escaped brief (none for an empty brief). It writes no summary, and `get_context`
+gives a run none. Ordinary chats keep `User:` and their instructions.
+
 This directory owns memory capture, storage, retrieval, prompt injection, and model-driven memory tools.
 
 DeerMem retains short context-dependent replies for extraction. This may increase batch size and LLM use; do not restore regex-based acknowledgement filtering.

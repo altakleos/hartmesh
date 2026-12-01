@@ -270,7 +270,9 @@ export function BrowserView({
           >
             {parts.at(-1) ?? title}
           </h1>
-          <p className="text-muted-foreground text-sm">{audience}</p>
+          {audience && (
+            <p className="text-muted-foreground text-sm">{audience}</p>
+          )}
           {tools}
           <div className={styles.toolbar}>
             <Input
@@ -350,13 +352,6 @@ export function BrowserView({
               const id = "open:" + row.path;
               const parentId = "parent:" + row.path;
               const extension = /\.([a-z0-9]{1,5})$/i.exec(row.name)?.[1];
-              const visibleName =
-                area === "agent" &&
-                !folder &&
-                row.kind === "directory" &&
-                (row.name === "uploads" || row.name === "outputs")
-                  ? copy[row.name]
-                  : row.name;
               const contents = (
                 <>
                   {folderRow ? (
@@ -366,7 +361,7 @@ export function BrowserView({
                       {extension?.toUpperCase() ?? <File className="size-4" />}
                     </span>
                   )}
-                  <span>{visibleName}</span>
+                  <span>{row.name}</span>
                 </>
               );
               return (
@@ -395,9 +390,7 @@ export function BrowserView({
                         {contents}
                       </button>
                     )}
-                    {area === "agent" && !folder && folderRow && (
-                      <small>{describe?.(row)}</small>
-                    )}
+                    {area === "agent" && <small>{describe?.(row)}</small>}
                     {rowStatus?.(row)}
                     {disabled && (
                       <small>{t.storageSpaces.unsupportedEntry}</small>
@@ -481,10 +474,12 @@ export function BrowserView({
                   <dt>{copy.path}</dt>
                   <dd>{detail.path}</dd>
                 </div>
-                <div>
-                  <dt>{copy.audience}</dt>
-                  <dd>{audience}</dd>
-                </div>
+                {audience && (
+                  <div>
+                    <dt>{copy.audience}</dt>
+                    <dd>{audience}</dd>
+                  </div>
+                )}
                 {detail.kind === "file" && (
                   <div>
                     <dt>{t.files.size}</dt>

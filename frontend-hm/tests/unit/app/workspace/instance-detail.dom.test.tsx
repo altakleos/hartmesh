@@ -1,20 +1,13 @@
 import { afterEach, beforeEach, expect, test, rs } from "@rstest/core";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { screen, waitFor } from "@testing-library/react";
 
 const state = rs.hoisted(() => ({
-  query: "instance=" + "a".repeat(32),
-  systemRole: "user",
-  agentPermissions: 7,
-  routePermissions: [
-    "agents:read",
-    "agents:write",
-    "threads:write",
-    "memory:read",
-  ],
+  query: "",
+  permissions: ["agents:read", "agents:write", "threads:write", "memory:read"],
   enabled: true,
   replace: rs.fn(),
   work: rs.fn(),
+  files: rs.fn(),
 }));
 rs.mock("next/navigation", () => ({
   usePathname: () => "/workspace/instances",
@@ -24,13 +17,13 @@ rs.mock("next/navigation", () => ({
 rs.mock("@/core/auth/AuthProvider", () => ({
   useAuth: () => ({
     user: {
-      id: "reader",
-      system_role: state.systemRole,
-      permissions: state.routePermissions,
+      id: "owner-1",
+      system_role: "user",
+      permissions: state.permissions,
     },
   }),
 }));
-rs.mock("@/core/features", () => ({
+const features = rs.hoisted(() => ({
   useFeatures: () => ({ data: undefined, isPending: false, isError: false }),
   useAgentInstances: () => ({
     known: true,
@@ -41,29 +34,32 @@ rs.mock("@/core/features", () => ({
   }),
   useStorage: () => null,
   useBranding: () => ({}),
+  useTelegram: () => ({ known: false }),
   useDocumentTitle: () => undefined,
 }));
+rs.mock("@/core/features", () => features);
+rs.mock("@/core/features/hooks", () => features);
 rs.mock("@/components/workspace/person-name", () => ({
   usePersonName: () => "Colleague",
-  useSupervisorName: () => "a manager",
+  usePersonNames: () => new Map(),
 }));
 rs.mock("@/components/workspace/workspace-container", () => ({
-  WorkspaceContainer: ({ children }: { children: React.ReactNode }) => (
-    <div>{children}</div>
-  ),
-  WorkspaceBody: ({ children }: { children: React.ReactNode }) => (
-    <div>{children}</div>
-  ),
+  WorkspaceContainer: ({ children }: { children: React.ReactNode }) => children,
+  WorkspaceBody: ({ children }: { children: React.ReactNode }) => children,
   WorkspaceHeader: ({
     breadcrumbSection,
+    children,
   }: {
     breadcrumbSection?: { label: string; href: string };
-  }) =>
-    breadcrumbSection ? (
-      <nav>
+    children?: React.ReactNode;
+  }) => (
+    <nav>
+      {breadcrumbSection && (
         <a href={breadcrumbSection.href}>{breadcrumbSection.label}</a>
-      </nav>
-    ) : null,
+      )}
+      {children}
+    </nav>
+  ),
 }));
 rs.mock("@/components/workspace/instances/work-panel", () => ({
   WorkPanel: (props: unknown) => {
@@ -72,66 +68,39 @@ rs.mock("@/components/workspace/instances/work-panel", () => ({
   },
 }));
 rs.mock("@/components/workspace/instances/conversations-tab", () => ({
-  ConversationsTab: () => <p>Conversation history shown</p>,
+  ConversationsTab: () => <p>Conversations shown</p>,
 }));
-rs.mock("@/components/workspace/instances/memory-tab", () => ({
-  MemoryTab: () => <p>Memory shown</p>,
+rs.mock("@/components/workspace/instances/files-tab", () => ({
+  FilesTab: (props: unknown) => {
+    state.files(props);
+    return <p>Files shown</p>;
+  },
 }));
-rs.mock("@/core/agent-instances/api", { spy: true });
-rs.mock("@/core/agents/api", () => ({
-  listAgents: rs.fn().mockResolvedValue([]),
+rs.mock("@/components/workspace/instances/settings-tab", () => ({
+  SettingsTab: () => <p>Settings shown</p>,
 }));
+rs.mock("@/core/agent-instances/api", () => ({
+  ...rs.requireActual<typeof api>("@/core/agent-instances/api"),
+  getInstanceLifecycle: rs.fn(),
+}));
+rs.mock("@/core/agent-instances/synths", () => ({
+  ...rs.requireActual<typeof synths>("@/core/agent-instances/synths"),
+  getSynth: rs.fn(),
+  getSynthDefinition: rs.fn(),
+}));
+
 import InstancesPage from "@/app/workspace/instances/page";
 import * as api from "@/core/agent-instances/api";
-import { FileActionLifetimeProvider } from "@/core/file-areas/file-action-lifetime";
-import { I18nProvider } from "@/core/i18n/context";
-const clients: QueryClient[] = [];
-const id = "a".repeat(32);
-function instance(): api.AgentInstanceDetail {
-  return {
-    id,
-    name: "Researcher",
-    custody: "personal",
-    owner_id: "reader",
-    creator_id: "reader",
-    principal: { kind: "nonhuman", subject_id: "agent" },
-    supervisor: { kind: "human", subject_id: "reader" },
-    definition_revision: "d".repeat(64),
-    home_id: "b".repeat(32),
-    status: "active",
-    permissions: state.agentPermissions,
-    generation: 1,
-    activity: {
-      running_runs: 0,
-      running: [],
-      last_active_at: null,
-      open_conversations: 0,
-    },
-    home: { state: "available", workspace: "absent" },
-    execution: { execution: "ready", reason: null },
-  };
-}
-function show() {
-  const client = new QueryClient();
-  clients.push(client);
-  return {
-    ...render(
-      <QueryClientProvider client={client}>
-        <I18nProvider initialLocale="en-US">
-          <FileActionLifetimeProvider>
-            <InstancesPage />
-          </FileActionLifetimeProvider>
-        </I18nProvider>
-      </QueryClientProvider>,
-    ),
-    client,
-  };
-}
+import * as synths from "@/core/agent-instances/synths";
+import { enUS } from "@/core/i18n/locales/en-US";
+
+import { synthDetail, SYNTH_ID } from "../../../fixtures/synth";
+import { cleanSynth, renderSynth } from "../../helpers/render-synth";
+
+const show = () => renderSynth(<InstancesPage />);
 beforeEach(() => {
-  state.query = `instance=${id}`;
-  state.systemRole = "user";
-  state.agentPermissions = 7;
-  state.routePermissions = [
+  state.query = `instance=${SYNTH_ID}`;
+  state.permissions = [
     "agents:read",
     "agents:write",
     "threads:write",
@@ -140,72 +109,86 @@ beforeEach(() => {
   state.enabled = true;
   state.replace.mockReset();
   state.work.mockReset();
-  rs.mocked(api.getInstance)
+  state.files.mockReset();
+  rs.mocked(synths.getSynth)
     .mockReset()
-    .mockImplementation(async () => instance());
-  rs.mocked(api.getInstanceDefinition)
-    .mockReset()
-    .mockResolvedValue({
-      revision: "d".repeat(64),
-      config: { name: "source" },
-      soul: "Instructions",
-    });
+    .mockResolvedValue(synthDetail({ name: "Researcher" }));
+  rs.mocked(synths.getSynthDefinition).mockReset().mockResolvedValue({
+    revision: "revision",
+    brief: "Read the reports.",
+    settings: {},
+  });
   rs.mocked(api.getInstanceLifecycle)
     .mockReset()
     .mockResolvedValue({ operations: [] });
-  rs.mocked(api.getInstanceGrants)
-    .mockReset()
-    .mockResolvedValue({ grants: [] });
-  rs.mocked(api.listInstances).mockClear();
 });
-afterEach(() => {
-  cleanup();
-  clients.splice(0).forEach((client) => client.clear());
+afterEach(cleanSynth);
+
+test("an address without a synth leads to the list", async () => {
+  state.query = "";
+  show();
+  await waitFor(() =>
+    expect(state.replace).toHaveBeenCalledWith("/workspace/synths"),
+  );
+  expect(synths.getSynth).not.toHaveBeenCalled();
 });
-test.each(["user", "admin"])(
-  "redirects the old no-id list by %s role without fetching inventory",
-  async (role) => {
-    state.query = "";
-    state.systemRole = role;
-    show();
-    await waitFor(() =>
-      expect(state.replace).toHaveBeenCalledWith(
-        role === "admin" ? "/workspace/employees" : "/workspace/assistants",
-      ),
+test("opens on Conversations with four tabs for everyone with access", async () => {
+  for (const access of ["owner", "shared"] as const) {
+    rs.mocked(synths.getSynth).mockResolvedValue(
+      synthDetail({ name: "Researcher", access }),
     );
-    expect(api.listInstances).not.toHaveBeenCalled();
-  },
-);
-test("opens conversation history by default and exposes six permitted tabs", async () => {
+    const view = show();
+    await screen.findByText("Conversations shown");
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual([
+      "Conversations",
+      "Files",
+      "Assignments",
+      "Settings",
+    ]);
+    view.unmount();
+  }
+});
+test("the breadcrumb leads to the list and names the synth", async () => {
   show();
-  await screen.findByText("Conversation history shown");
-  expect(screen.getAllByRole("tab")).toHaveLength(6);
+  await screen.findByText("Conversations shown");
   expect(
-    screen
-      .getByRole("tab", { name: "Conversations" })
-      .getAttribute("aria-selected"),
-  ).toBe("true");
+    screen.getByRole("link", { name: "Synths" }).getAttribute("href"),
+  ).toBe("/workspace/synths");
 });
-test("an inaccessible tab falls back to Conversations", async () => {
-  state.query += "&tab=memory";
-  state.agentPermissions = 1;
-  show();
-  await screen.findByText("Conversation history shown");
-  expect(screen.queryByRole("tab", { name: "Memory" })).toBeNull();
-  expect(api.getInstanceDefinition).not.toHaveBeenCalled();
+test("the former Memory and Access tabs open Settings", async () => {
+  for (const tab of ["memory", "access"]) {
+    state.query = `instance=${SYNTH_ID}&tab=${tab}`;
+    const view = show();
+    await screen.findByText("Settings shown");
+    view.unmount();
+  }
 });
-test("a Work deep link overrides the tab and carries its assignment", async () => {
-  state.query += "&tab=memory&work=" + "c".repeat(32);
+test("an address of one assignment opens it whatever the tab says", async () => {
+  state.query += `&tab=memory&work=${"c".repeat(32)}`;
   show();
   await screen.findByText("Assignments shown");
   expect(state.work.mock.calls[0]![0]).toMatchObject({
     initialWork: "c".repeat(32),
   });
-  expect(screen.queryByText("Memory shown")).toBeNull();
 });
-test("reads pending lifecycle for Inspect even without the route write ceiling", async () => {
-  state.agentPermissions = 2;
-  state.routePermissions = ["agents:read", "threads:write"];
+test("the Files tab receives the place and folder of the address", async () => {
+  state.query += "&tab=files&place=conversations&folder=a%2Fb";
+  show();
+  await screen.findByText("Files shown");
+  expect(state.files.mock.calls[0]![0]).toMatchObject({
+    place: "conversations",
+    folder: "a/b",
+  });
+});
+test("a synth just created whose conversation did not open says so", async () => {
+  for (const marker of ["added", "employeeAdded"]) {
+    state.query = `instance=${SYNTH_ID}&${marker}=1`;
+    const view = show();
+    await screen.findByText(enUS.synths.create.noConversation("Researcher"));
+    view.unmount();
+  }
+});
+test("only the owner reads the changes in progress", async () => {
   rs.mocked(api.getInstanceLifecycle).mockResolvedValue({
     operations: [
       {
@@ -216,68 +199,54 @@ test("reads pending lifecycle for Inspect even without the route write ceiling",
       },
     ],
   });
-  show();
-  await screen.findByText("Change in progress");
-  expect(api.getInstanceLifecycle).toHaveBeenCalled();
-});
-test("a deleted agent shows the named notice and return link without tabs", async () => {
-  rs.mocked(api.getInstance).mockResolvedValue({
-    ...instance(),
-    status: "deleted",
-  });
-  show();
-  await screen.findByText("Researcher was deleted.");
-  expect(
-    screen.getByRole("link", { name: "Back to My assistants" }),
-  ).toBeDefined();
-  expect(screen.queryByRole("tab")).toBeNull();
-  expect(api.getInstanceDefinition).not.toHaveBeenCalled();
-});
-test("a failed detail read does not expose diagnostics or inventory", async () => {
-  rs.mocked(api.getInstance).mockRejectedValue(new Error("private detail"));
-  show();
-  await screen.findByText(
-    "This AI assistant or AI employee is not available to you.",
-  );
-  expect(screen.queryByText("private detail")).toBeNull();
-  expect(api.listInstances).not.toHaveBeenCalled();
-});
-
-test("a later failed read retains only the known employee return-list kind", async () => {
-  rs.mocked(api.getInstance).mockResolvedValue({
-    ...instance(),
-    custody: "company",
-    owner_id: null,
-    permissions: 3,
-  });
   const view = show();
-  await screen.findByText("Conversation history shown");
-  rs.mocked(api.getInstance).mockRejectedValue(new Error("private"));
-  await view.client.invalidateQueries({ queryKey: ["agent-instances"] });
-  await screen.findByText(
-    "This AI assistant or AI employee is not available to you.",
+  await screen.findByText("Change in progress");
+  view.unmount();
+  rs.mocked(api.getInstanceLifecycle).mockClear();
+  rs.mocked(synths.getSynth).mockResolvedValue(
+    synthDetail({ name: "Researcher", access: "shared", owner_id: "kim" }),
   );
-  expect(
-    screen.getByRole("link", { name: "Back to AI employees" }),
-  ).toBeDefined();
+  show();
+  await screen.findByText("Conversations shown");
+  expect(api.getInstanceLifecycle).not.toHaveBeenCalled();
+});
+test.each([
+  ["a deleted synth", () => synthDetail({ status: "deleted" })],
+  ["an unknown one", () => new api.InstanceApiError(404, "x", "unavailable")],
+  ["a failed read", () => new Error("private detail")],
+] as const)(
+  "shows the same page for %s, with no tab and no name",
+  async (_, result) => {
+    const value = result();
+    if (value instanceof Error)
+      rs.mocked(synths.getSynth).mockRejectedValue(value);
+    else rs.mocked(synths.getSynth).mockResolvedValue(value);
+    show();
+    await screen.findByText(enUS.agentInstances.notFound);
+    expect(
+      screen
+        .getByRole("link", { name: enUS.agentInstances.backToList })
+        .getAttribute("href"),
+    ).toBe("/workspace/synths");
+    expect(screen.queryByRole("tab")).toBeNull();
+    expect(screen.queryByText("private detail")).toBeNull();
+    expect(screen.queryByText("Nova")).toBeNull();
+    expect(synths.getSynthDefinition).not.toHaveBeenCalled();
+  },
+);
+test("losing access while the page is open shows the same page", async () => {
+  const view = show();
+  await screen.findByText("Conversations shown");
+  rs.mocked(synths.getSynth).mockRejectedValue(
+    new api.InstanceApiError(404, "x", "unavailable"),
+  );
+  await view.client.invalidateQueries({ queryKey: ["agent-instances"] });
+  await screen.findByText(enUS.agentInstances.notFound);
   expect(screen.queryByText("Researcher")).toBeNull();
 });
-
-for (const [permissions, label, href] of [
-  [7, "My assistants", "/workspace/assistants"],
-  [3, "AI employees", "/workspace/employees"],
-] as const) {
-  test(`the detail breadcrumb for access ${permissions} leads to the list that holds it, without another read`, async () => {
-    rs.mocked(api.getInstance).mockResolvedValue({
-      ...instance(),
-      custody: "company",
-      permissions,
-    });
-    show();
-    await screen.findByText("Conversation history shown");
-    expect(screen.getByRole("link", { name: label }).getAttribute("href")).toBe(
-      href,
-    );
-    expect(api.getInstance).toHaveBeenCalledTimes(1);
-  });
-}
+test("says where synths are not available", () => {
+  state.enabled = false;
+  show();
+  expect(screen.getByText(enUS.sidebar.synthsUnavailable)).toBeDefined();
+  expect(synths.getSynth).not.toHaveBeenCalled();
+});

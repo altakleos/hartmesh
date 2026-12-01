@@ -81,7 +81,7 @@ class CapacityProjection:
             query.add_columns(work, instance, grant.c.access, person.email)
             .outerjoin(work, work.id == shown.work_id if shown else false())
             .outerjoin(instance, instance.id == work.instance_id)
-            .outerjoin(grant, and_(grant.c.instance_id == instance.id, grant.c.user_id == self.link.owner_user_id))
+            .outerjoin(grant, and_(grant.c.instance_id == instance.id, grant.c.user_id == self.link.owner_user_id, instance.status != "deleted"))
             .outerjoin(person, person.id == shown.requester_id if shown and shown.requester_id else false())
         )
 

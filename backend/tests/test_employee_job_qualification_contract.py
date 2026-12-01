@@ -101,7 +101,7 @@ def test_dedicated_mounted_job_shares_candidate_verification_and_preserves_bundl
         ("source", "current", "/opt/hartmesh-rollback-66", False),
         ("signed", "current", "/opt/hartmesh", False),
         ("signed", "release", "/opt/hartmesh", True),
-        ("signed", "release", "/opt/hartmesh-rollback-66", True),
+        ("signed", "release", "/opt/hartmesh-rollback-66", False),
     ],
 )
 def test_tls_fixture_executes_only_the_admitted_backend(tmp_path, monkeypatch, mode, reference, bundle, valid):

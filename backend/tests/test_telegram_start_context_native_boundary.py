@@ -15,7 +15,6 @@ from test_telegram_work_start import startable as startable
 
 from app.telegram_bots.authority import internal_request
 from app.telegram_bots.work_start_conversations import context_child_id
-from deerflow.agent_instances.contract import DefinitionSnapshot
 from deerflow.agent_instances.work_contract import DelegateWork
 from deerflow.agent_instances.work_execution_contract import ActivateWork
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow
@@ -66,8 +65,9 @@ async def test_late_other_instance_operation_is_refused_at_actual_child_native_e
         actor=e.actor,
         creation_id=uuid4().hex,
         name="Other documentation assistant",
-        custody="personal",
-        definition=DefinitionSnapshot.capture(owner_id=e.actor.subject_id, config={"name": "analyst", "work_policy": {"enabled": True}}, soul="Review another guide."),
+        sharing="private",
+        brief="Review another guide.",
+        settings={"work_policy": {"enabled": True}},
     )
     other_work = await e.human.work.delegate(actor=e.actor, instance_id=other.id, request=DelegateWork(operation_id=uuid4().hex, objective="Review another guide", success_criteria="Report its verified gaps"))
     conversation = await e.http_app.state.agent_conversations.create(actor=e.actor, instance_id=other.id, creation_id=uuid4().hex)

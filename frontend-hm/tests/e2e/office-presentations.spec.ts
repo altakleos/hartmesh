@@ -123,11 +123,9 @@ test("an ordinary chat previews the workbook and downloads its original bytes", 
   expect(readFileSync(await file.path())).toEqual(source);
 });
 
-test("an AI employee's workbook keeps the ordinary file link", async ({
-  page,
-}) => {
+test("a synth's workbook keeps the ordinary file link", async ({ page }) => {
   await setupAgents(page, {
-    instance: agent({ custody: "company" }),
+    instance: agent(),
     messages,
   });
   await installPackage(page);

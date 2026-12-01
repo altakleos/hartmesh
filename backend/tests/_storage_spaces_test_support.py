@@ -139,6 +139,28 @@ async def make_storage_fixture(tmp_path, request):
                 await admin.dispose()
 
 
+async def create_synth_tables(connection):
+    """The tables an account command changes the synths of a person in."""
+    from deerflow.persistence.agent_instances import model
+    from deerflow.persistence.agent_instances.work import AgentWorkRow
+    from deerflow.persistence.thread_meta.model import ThreadMetaRow
+
+    rows = (
+        SpaceRow,
+        ThreadMetaRow,
+        AgentWorkRow,
+        model.AgentDefinitionRevisionRow,
+        model.AgentInstanceRow,
+        model.AgentInstanceGrantRow,
+        model.AgentLifecycleRow,
+        model.AgentConversationRow,
+        model.AgentConversationParticipantRow,
+        model.AgentMemoryRow,
+        model.SynthLibraryEntryRow,
+    )
+    await connection.run_sync(Base.metadata.create_all, tables=[row.__table__ for row in rows])
+
+
 async def home(service, name="Home", actor=ALICE):
     return await service.create(actor=actor, name=name, custody=Custody.personal(actor), mode=MutationMode.NATIVE)
 

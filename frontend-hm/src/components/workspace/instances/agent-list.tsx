@@ -1,9 +1,14 @@
 "use client";
 
-import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useInfiniteQuery,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import Link from "next/link";
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { usePersonName } from "@/components/workspace/person-name";
 import {
@@ -11,7 +16,19 @@ import {
   WorkspaceContainer,
   WorkspaceHeader,
 } from "@/components/workspace/workspace-container";
-import * as api from "@/core/agent-instances/api";
+import { synthURL } from "@/core/agent-instances/addresses";
+import { dateText } from "@/core/agent-instances/dates";
+import { SYNTH_NOTICES } from "@/core/agent-instances/notices";
+import { hasCeiling } from "@/core/agent-instances/presentation";
+import { creationRefusal } from "@/core/agent-instances/refusals";
+import {
+  getCompanySynths,
+  listSynths,
+  markNoticesSeen,
+  MAX_SHARED_SYNTHS,
+  SYNTH_PAGE,
+  type SynthView,
+} from "@/core/agent-instances/synths";
 import {
   clearCreation,
   matchesCreation,
@@ -27,113 +44,215 @@ import {
 import { useI18n } from "@/core/i18n/hooks";
 
 import { AgentAvatar } from "./agent-avatar";
-import { CreateAssistant, CreateEmployee } from "./create-agent";
+import { CreateSynthDialog } from "./create-agent";
 import { DeletedAgentNotice } from "./deleted-agent-notice";
 import { ExecutionNotice, ProviderSupportLink } from "./execution-notice";
+import { ShareDialog } from "./share-dialog";
 import { UnfinishedCard } from "./unfinished-card";
 
-export function AgentList({ kind }: { kind: api.Custody }) {
+export function SynthList() {
   const { user } = useAuth();
   return (
-    <ScopedAgentList
-      key={`${user?.id}:${user?.system_role}:${user?.permissions?.join(",")}:${kind}`}
-      kind={kind}
+    <ScopedSynthList
+      key={`${user?.id}:${user?.system_role}:${user?.permissions?.join(",")}`}
     />
   );
 }
 
-function ScopedAgentList({ kind }: { kind: api.Custody }) {
+function useOwnList(filter: "mine" | "shared", enabled: boolean) {
   const { user } = useAuth();
-  const { t } = useI18n();
-  const copy = t.agentInstances;
-  const personal = kind === "personal";
-  const strings = personal ? copy.assistants : copy.employees;
-  const feature = useAgentInstances();
-  const branding = useBranding();
-  const storage = useStorage();
-  const client = useQueryClient();
-  const administrator = user?.system_role === "admin";
-  const canRead =
-    !!user &&
-    (user.permissions == null ||
-      user.permissions.some((p) =>
-        ["*", "agents:*", "agents:read"].includes(p),
-      ));
-  const canWrite =
-    !!user &&
-    (user.permissions == null ||
-      user.permissions.some((p) =>
-        ["*", "agents:*", "agents:write"].includes(p),
-      ));
-  const enabled = feature.known && feature.enabled && canRead;
-  const [creating, setCreating] = useState(false);
-  const hintId = useId();
-  useDocumentTitle(strings.title, t.pages.appName);
-  const list = useInfiniteQuery({
+  return useInfiniteQuery({
     queryKey: [
       "agent-instances",
       user?.id,
       user?.system_role,
       user?.permissions,
-      kind,
+      filter,
     ],
     enabled,
     initialPageParam: 0,
-    queryFn: ({ pageParam, signal }) =>
-      api.listInstances(kind, pageParam, signal),
+    queryFn: ({ pageParam, signal }) => listSynths(filter, pageParam, signal),
     getNextPageParam: (page, _pages, offset) =>
-      page.instances.length === 100 ? offset + 100 : undefined,
+      page.instances.length === SYNTH_PAGE ? offset + SYNTH_PAGE : undefined,
     retry: false,
+    refetchOnWindowFocus: false,
   });
-  const pages = enabled && !list.isError ? list.data?.pages : undefined;
-  const entries =
-    pages
-      ?.flatMap((page) => page.instances)
-      .filter(
-        (entry) =>
-          entry.status !== "deleted" && entry.status !== "provisioning",
-      ) ?? [];
-  const unfinished = useMemo(() => pages?.[0]?.unfinished ?? [], [pages]);
-  const own = entries.filter(
-    (entry) =>
-      personal && api.isFullInstance(entry) && entry.owner_id === user?.id,
+}
+
+/** Active synths come first and paused ones after them, each in name order. */
+function inOrder(entries: SynthView[], locale: string) {
+  return entries
+    .filter(
+      (entry) => entry.status === "active" || entry.status === "suspended",
+    )
+    .sort(
+      (a, b) =>
+        Number(a.status === "suspended") - Number(b.status === "suspended") ||
+        a.name.localeCompare(b.name, locale) ||
+        a.id.localeCompare(b.id),
+    );
+}
+
+type CreateState =
+  | "loading"
+  | "off"
+  | "not-offered"
+  | "held"
+  | "over-mine"
+  | "unfinished"
+  | "mine"
+  | "company-over"
+  | "company-full"
+  | "no-storage"
+  | "ready";
+
+function ScopedSynthList() {
+  const { user } = useAuth();
+  const { t, locale } = useI18n();
+  const copy = t.synths.list;
+  const feature = useAgentInstances();
+  const branding = useBranding();
+  const storage = useStorage();
+  const client = useQueryClient();
+  const canRead = !!user && hasCeiling(user.permissions, "agents:read");
+  const canWrite = !!user && hasCeiling(user.permissions, "agents:write");
+  const enabled = feature.known && feature.enabled && canRead;
+  const administrator = feature.administrator === true;
+  const [creating, setCreating] = useState(false);
+  const [selected, setSelected] = useState<string[]>([]);
+  const [tooMany, setTooMany] = useState(false);
+  const [sharing, setSharing] = useState<SynthView[] | null>(null);
+  const [noStorage, setNoStorage] = useState(false);
+  const hintId = useId();
+  useDocumentTitle(copy.title, t.pages.appName);
+
+  const mineList = useOwnList("mine", enabled);
+  const sharedList = useOwnList("shared", enabled);
+  const minePages =
+    enabled && !mineList.isError ? mineList.data?.pages : undefined;
+  const sharedPages =
+    enabled && !sharedList.isError ? sharedList.data?.pages : undefined;
+  const mine = inOrder(
+    minePages?.flatMap((page) => page.instances) ?? [],
+    locale,
   );
-  const others = personal
-    ? entries.filter((entry) => !own.includes(entry))
-    : [];
-  const ownName = own[0]?.name ?? "";
-  const unfinishedName = unfinished[0]?.name;
-  const assistants = pages?.[0]?.ai_assistants;
-  const perUser = assistants?.per_user ?? feature.assistants.perUser;
-  const mine = assistants?.mine ?? feature.assistants.mine;
-  const provider = branding.providerName ?? copy.providerFallback;
-  const held = feature.execution === "unavailable";
-  let row: number;
-  if (feature.isLoading) row = 0;
-  else if (!feature.known || !feature.enabled) row = 1;
+  const shared = inOrder(
+    sharedPages?.flatMap((page) => page.instances) ?? [],
+    locale,
+  );
+  const unfinished = useMemo(
+    () => minePages?.[0]?.unfinished ?? [],
+    [minePages],
+  );
+  const counts = minePages?.[0]?.synths;
+  const allowed = counts?.allowed ?? feature.synths.allowed;
+  const inUse = counts?.in_use ?? feature.synths.inUse;
+  const perUser = counts?.per_user ?? feature.synths.perUser;
+  const owned = counts?.mine ?? feature.synths.mine;
+
+  const company = useQuery({
+    queryKey: [
+      "agent-instances",
+      user?.id,
+      user?.system_role,
+      user?.permissions,
+      "company",
+      0,
+    ],
+    queryFn: ({ signal }) => getCompanySynths(0, signal),
+    enabled: enabled && administrator,
+    retry: false,
+    staleTime: 0,
+  });
+  const companyCounts =
+    administrator && !company.isError ? company.data?.counts : undefined;
+
+  // What the first loaded lists said is marked seen once. The lists are not
+  // read again for it, so "New" stays on the cards of this visit.
+  const mineLoaded = minePages?.[0]?.loaded_at;
+  const sharedLoaded = sharedPages?.[0]?.loaded_at;
+  const marked = useRef(false);
+  useEffect(() => {
+    if (marked.current || !mineLoaded || !sharedLoaded) return;
+    marked.current = true;
+    const earliest =
+      Date.parse(mineLoaded) <= Date.parse(sharedLoaded)
+        ? mineLoaded
+        : sharedLoaded;
+    void markNoticesSeen(earliest)
+      .catch(() => undefined)
+      .then(() => client.invalidateQueries({ queryKey: [SYNTH_NOTICES] }));
+  }, [mineLoaded, sharedLoaded, client]);
+  const shownAsNew = useRef(new Set<string>());
+  useEffect(() => {
+    for (const entry of [...mine, ...shared])
+      if (entry.is_new) shownAsNew.current.add(entry.id);
+  });
+
+  useEffect(() => {
+    if (!noStorage) return;
+    const timer = setTimeout(() => setNoStorage(false), 60_000);
+    return () => clearTimeout(timer);
+  }, [noStorage]);
+
+  useEffect(() => {
+    if (creating || !minePages || mineList.isFetching || !user) return;
+    const remembered = readCreation(user.id);
+    if (
+      remembered &&
+      !unfinished.some((entry) => matchesCreation(remembered, entry))
+    )
+      clearCreation(user.id);
+  }, [creating, minePages, mineList.isFetching, user, unfinished]);
+
+  let state: CreateState;
+  if (feature.isLoading) state = "loading";
+  else if (!feature.known || !feature.enabled) state = "off";
   else if (
-    (held && feature.reason === "agents-none") ||
-    (personal
-      ? feature.assistants.perUser === 0
-      : feature.employees.allowed === 0)
+    feature.reason === "agents-none" ||
+    (feature.execution === "ready" && allowed === 0)
   )
-    row = 2;
-  else if (held) row = 3;
-  else if (personal ? !canWrite : !administrator) row = 4;
-  else if (!personal && !canWrite) row = 5;
-  else if (personal && mine >= perUser) row = 5;
-  else if (
-    personal
-      ? feature.assistants.allowed - feature.assistants.inUse <= 0
-      : feature.employees.inUse >= feature.employees.allowed
-  )
-    row = 6;
-  else row = 7;
-  const noButton = personal ? row === 4 : row === 4 || row === 5;
+    state = "not-offered";
+  else if (feature.execution === "unavailable") state = "held";
+  else if (owned > perUser) state = "over-mine";
+  else if (owned === perUser) state = unfinished.length ? "unfinished" : "mine";
+  else if (inUse > allowed) state = "company-over";
+  else if (inUse === allowed) state = "company-full";
+  else if (noStorage) state = "no-storage";
+  else state = "ready";
+
+  const provider = branding.providerName ?? t.agentInstances.providerFallback;
+  const sentences: string[] | null =
+    state === "off"
+      ? [t.sidebar.synthsUnavailable]
+      : state === "not-offered"
+        ? [t.sidebar.synthsOff]
+        : state === "over-mine"
+          ? [copy.overAllowance(owned, perUser)]
+          : state === "unfinished"
+            ? [copy.limitUnfinished(unfinished[0]!.name)]
+            : state === "mine"
+              ? creationRefusal(
+                  t,
+                  "synth-owner-limit",
+                  { mine: owned, per_user: perUser },
+                  provider,
+                )
+              : state === "company-over" || state === "company-full"
+                ? creationRefusal(
+                    t,
+                    "synth-limit",
+                    { allowed, in_use: inUse, mine: owned, administrator },
+                    provider,
+                  )
+                : state === "no-storage"
+                  ? creationRefusal(t, "synth-none-free", {}, provider)
+                  : state === "ready" && minePages
+                    ? [copy.allowance(owned, perUser)]
+                    : null;
   const notice = (
     <ExecutionNotice
       area="agent"
-      kind={kind}
       reason={feature.reason}
       administrator={administrator}
       provider={branding.providerName}
@@ -141,194 +260,189 @@ function ScopedAgentList({ kind }: { kind: api.Custody }) {
       storageReason={storage?.reason}
     />
   );
-  const sentence =
-    row === 1
-      ? t.sidebar.agentsUnavailable
-      : row === 2
-        ? strings.notOffered
-        : row === 4
-          ? personal
-            ? copy.assistants.noPermission
-            : copy.employees.adminsAdd
-          : row === 5 && personal
-            ? unfinishedName && !ownName
-              ? copy.assistants.limitUnfinished(unfinishedName)
-              : copy.assistants.limitReached(mine, perUser, ownName)
-            : row === 6
-              ? personal
-                ? copy.assistants.noneFree(administrator, provider)
-                : copy.employees.limitReached(
-                    feature.employees.allowed,
-                    provider,
-                  )
-              : null;
-
-  useEffect(() => {
-    if (creating || !pages || list.isFetching || !user) return;
-    const remembered = readCreation(user.id);
-    if (
-      remembered &&
-      (remembered.copy_of === null ? remembered.body.custody : "company") ===
-        kind &&
-      !unfinished.some((entry) => matchesCreation(remembered, entry))
-    )
-      clearCreation(user.id);
-  }, [creating, pages, list.isFetching, user, unfinished, kind]);
 
   function refresh() {
     void client.invalidateQueries({ queryKey: ["features"] });
     void client.invalidateQueries({ queryKey: ["agent-instances"] });
   }
-  function groups(rows: api.AgentListEntry[]) {
-    return (["active", "suspended", "archived"] as const).map((status) => {
-      const group = rows.filter((entry) => entry.status === status);
-      if (!group.length) return null;
-      return (
-        <section key={status} className="space-y-3">
-          <h2 className="text-lg font-semibold">
-            {status === "active"
-              ? copy.group.active
-              : status === "suspended"
-                ? copy.group.paused
-                : copy.group.retired}
-          </h2>
-          <div className="grid gap-3 sm:grid-cols-2">
-            {group.map((entry) => (
-              <AgentCard
-                key={entry.id}
-                kind={kind}
-                entry={entry}
-                owner={
-                  api.isFullInstance(entry) &&
-                  personal &&
-                  entry.owner_id !== user?.id
-                }
-              />
-            ))}
-          </div>
-        </section>
-      );
-    });
+  function toggle(entry: SynthView, value: boolean) {
+    setTooMany(value && selected.length >= MAX_SHARED_SYNTHS);
+    if (!value) setSelected(selected.filter((id) => id !== entry.id));
+    else if (selected.length < MAX_SHARED_SYNTHS)
+      setSelected([...selected, entry.id]);
   }
+  const chosen = selected
+    .map((id) => mine.find((entry) => entry.id === id))
+    .filter((entry) => entry !== undefined);
+
+  const companyLine = companyCounts && (
+    <p className="flex flex-wrap items-center gap-3 rounded-lg border p-3 text-sm">
+      <span>
+        {copy.companyLink(
+          companyCounts.in_use,
+          companyCounts.allowed,
+          companyCounts.ownerless,
+        )}
+      </span>
+      <Link className="underline" href="/workspace/synths/company">
+        {copy.companyOpen}
+      </Link>
+    </p>
+  );
+
   return (
     <WorkspaceContainer>
       <WorkspaceHeader />
       <WorkspaceBody>
         <div className="mx-auto h-full w-full max-w-5xl space-y-5 overflow-y-auto p-6">
-          <h1 className="text-2xl font-semibold">{strings.title}</h1>
-          <p className="text-muted-foreground">{strings.description}</p>
-          <DeletedAgentNotice kind={kind} />
-          <div className="space-y-2">
-            {!noButton && (
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h1 className="text-2xl font-semibold">{copy.title}</h1>
+            {canWrite && (
               <Button
                 type="button"
-                disabled={
-                  row !== 7 || list.isPending || list.isError || !canRead
+                disabled={state !== "ready" || !minePages}
+                aria-describedby={
+                  sentences || state === "held" ? hintId : undefined
                 }
-                aria-describedby={sentence || row === 3 ? hintId : undefined}
                 onClick={() => setCreating(true)}
               >
-                {strings.add}
+                {copy.new}
               </Button>
             )}
-            {sentence && <p id={hintId}>{sentence}</p>}
-            {row === 3 && <div id={hintId}>{notice}</div>}
-            {row === 6 && administrator && (
-              <ProviderSupportLink
-                provider={branding.providerName}
-                supportURL={branding.supportURL}
-              />
-            )}
           </div>
+          <p className="text-muted-foreground">{copy.description}</p>
+          <div id={hintId} className="space-y-2">
+            {state === "held"
+              ? notice
+              : sentences?.map((sentence) => <p key={sentence}>{sentence}</p>)}
+            {administrator &&
+              (state === "company-full" || state === "no-storage") && (
+                <ProviderSupportLink
+                  provider={branding.providerName}
+                  supportURL={branding.supportURL}
+                />
+              )}
+          </div>
+          <DeletedAgentNotice />
+          {(companyCounts?.ownerless ?? 0) > 0 && companyLine}
           {enabled && (
             <>
-              {personal && (row === 5 || row === 7) && pages && (
-                <p>
-                  {copy.assistants.allowance(
-                    mine,
-                    perUser,
-                    ownName.length ? ownName : (unfinishedName ?? ""),
-                  )}
-                </p>
-              )}
-              {!personal && administrator && (
-                <p>
-                  {copy.employees.allowance(
-                    feature.employees.inUse,
-                    feature.employees.allowed,
-                  )}
-                </p>
-              )}
-              {list.isPending ? (
-                <p role="status">{copy.loading}</p>
-              ) : list.isError ? (
-                <div role="alert">
-                  <p>{strings.listFailed}</p>
-                  <Button type="button" variant="outline" onClick={refresh}>
-                    {copy.refresh}
-                  </Button>
-                </div>
-              ) : (
-                <>
-                  {!entries.length && !unfinished.length && (
-                    <p>{strings.none}</p>
-                  )}
-                  {groups(personal ? own : entries)}
-                  {!!unfinished.length && (
-                    <section className="space-y-3">
-                      <h2 className="text-lg font-semibold">
-                        {copy.group.unfinished}
-                      </h2>
-                      {unfinished.map((entry) => (
-                        <UnfinishedCard
-                          key={entry.id}
-                          entry={entry}
-                          executable={feature.execution === "ready"}
-                          notice={notice}
-                          refresh={refresh}
-                          providerName={branding.providerName}
-                          supportURL={branding.supportURL}
-                        />
-                      ))}
-                    </section>
-                  )}
-                  {!!others.length && (
-                    <section className="space-y-4">
-                      <h2 className="text-xl font-semibold">
-                        {copy.assistants.othersHeading}
-                      </h2>
-                      {groups(others)}
-                    </section>
-                  )}
-                  {list.hasNextPage && (
+              <section className="space-y-3" aria-label={copy.mine}>
+                <h2 className="text-lg font-semibold">{copy.mine}</h2>
+                {chosen.length > 0 && (
+                  <div className="bg-muted flex flex-wrap items-center gap-3 rounded-lg p-3">
+                    <span>{t.synths.select.count(chosen.length)}</span>
                     <Button
                       type="button"
-                      variant="outline"
-                      disabled={list.isFetchingNextPage}
-                      onClick={() => void list.fetchNextPage()}
+                      size="sm"
+                      onClick={() => setSharing(chosen)}
                     >
-                      {copy.more}
+                      {t.synths.select.share}
                     </Button>
-                  )}
-                </>
-              )}
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        setSelected([]);
+                        setTooMany(false);
+                      }}
+                    >
+                      {t.synths.select.clear}
+                    </Button>
+                    {tooMany && <p role="alert">{t.synths.select.tooMany}</p>}
+                  </div>
+                )}
+                {mineList.isPending ? (
+                  <p role="status">{t.agentInstances.loading}</p>
+                ) : mineList.isError ? (
+                  <ListFailed retry={refresh} />
+                ) : (
+                  <>
+                    {!mine.length && !unfinished.length && (
+                      <p>{copy.mineEmpty}</p>
+                    )}
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      {mine.map((entry) => (
+                        <SynthCard
+                          key={entry.id}
+                          entry={entry}
+                          isNew={
+                            entry.is_new || shownAsNew.current.has(entry.id)
+                          }
+                          selected={selected.includes(entry.id)}
+                          onSelect={
+                            entry.sharing === "shared" && canWrite
+                              ? (value) => toggle(entry, value)
+                              : undefined
+                          }
+                        />
+                      ))}
+                    </div>
+                    {unfinished.length > 0 && (
+                      <section className="space-y-3">
+                        <h3 className="font-semibold">
+                          {t.agentInstances.group.unfinished}
+                        </h3>
+                        {unfinished.map((entry) => (
+                          <UnfinishedCard
+                            key={entry.id}
+                            entry={entry}
+                            executable={feature.execution === "ready"}
+                            notice={notice}
+                            refresh={refresh}
+                            providerName={branding.providerName}
+                            supportURL={branding.supportURL}
+                          />
+                        ))}
+                      </section>
+                    )}
+                    <MoreButton list={mineList} />
+                  </>
+                )}
+              </section>
+              <section className="space-y-3" aria-label={copy.shared}>
+                <h2 className="text-lg font-semibold">{copy.shared}</h2>
+                {sharedList.isPending ? (
+                  <p role="status">{t.agentInstances.loading}</p>
+                ) : sharedList.isError ? (
+                  <ListFailed retry={refresh} />
+                ) : (
+                  <>
+                    {!shared.length && <p>{copy.sharedEmpty}</p>}
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      {shared.map((entry) => (
+                        <SynthCard
+                          key={entry.id}
+                          entry={entry}
+                          isNew={
+                            entry.is_new || shownAsNew.current.has(entry.id)
+                          }
+                        />
+                      ))}
+                    </div>
+                    <MoreButton list={sharedList} />
+                  </>
+                )}
+              </section>
             </>
           )}
-          {personal ? (
-            <CreateAssistant
-              open={creating}
-              onOpenChange={setCreating}
-              providerName={branding.providerName}
-              supportURL={branding.supportURL}
-              ownName={ownName}
-              unfinishedName={unfinishedName}
-            />
-          ) : (
-            <CreateEmployee
-              open={creating}
-              onOpenChange={setCreating}
-              providerName={branding.providerName}
-              supportURL={branding.supportURL}
+          {companyCounts?.ownerless === 0 && companyLine}
+          <CreateSynthDialog
+            open={creating}
+            onOpenChange={setCreating}
+            onNoStorage={() => setNoStorage(true)}
+            providerName={branding.providerName}
+            supportURL={branding.supportURL}
+          />
+          {sharing && (
+            <ShareDialog
+              synths={sharing}
+              onClose={() => setSharing(null)}
+              changed={() => {
+                setSelected([]);
+                refresh();
+              }}
             />
           )}
         </div>
@@ -337,82 +451,129 @@ function ScopedAgentList({ kind }: { kind: api.Custody }) {
   );
 }
 
-function AgentCard({
-  entry,
-  kind,
-  owner,
-}: {
-  entry: api.AgentListEntry;
-  kind: api.Custody;
-  owner: boolean;
-}) {
-  return api.isFullInstance(entry) ? (
-    <FullAgentCard entry={entry} owner={owner} />
-  ) : (
-    <SummaryAgentCard entry={entry} kind={kind} />
+function ListFailed({ retry }: { retry: () => void }) {
+  const { t } = useI18n();
+  return (
+    <div role="alert">
+      <p>{t.synths.list.failed}</p>
+      <Button type="button" variant="outline" onClick={retry}>
+        {t.agentInstances.refresh}
+      </Button>
+    </div>
   );
 }
-function FullAgentCard({
-  entry,
-  owner,
+
+function MoreButton({
+  list,
 }: {
-  entry: api.AgentInstance;
-  owner: boolean;
+  list: Pick<
+    ReturnType<typeof useOwnList>,
+    "hasNextPage" | "isFetchingNextPage" | "fetchNextPage"
+  >;
 }) {
   const { t } = useI18n();
-  const person = usePersonName(
-    entry.custody === "company"
-      ? entry.supervisor.subject_id
-      : owner
-        ? (entry.owner_id ?? "")
-        : "",
-    true,
-  );
+  return list.hasNextPage ? (
+    <Button
+      type="button"
+      variant="outline"
+      disabled={list.isFetchingNextPage}
+      onClick={() => void list.fetchNextPage()}
+    >
+      {t.agentInstances.more}
+    </Button>
+  ) : null;
+}
+
+/** How the reader came to have it, from the fields stored when it happened. */
+function useOrigin(entry: SynthView): string | null {
+  const { user } = useAuth();
+  const { t, locale } = useI18n();
+  const copy = t.synths.card;
+  const owner = entry.access === "owner";
+  const how = entry.owner_set_how;
+  const given =
+    owner && (how === "hand-over" || how === "assigned" || how === "changed");
+  const by = owner ? (given ? entry.owner_set_by : null) : entry.shared_by;
+  const person = usePersonName(by ?? "", true) ?? "…";
+  if (by === user?.id && by) return null;
+  if (owner) {
+    if (!given) return null;
+    const date = dateText(entry.owner_since, locale);
+    return by === null
+      ? copy.assignedByProvider(date)
+      : how === "hand-over"
+        ? copy.handedBy(person, date)
+        : copy.assignedBy(person, date);
+  }
+  return by === null
+    ? null
+    : copy.sharedBy(person, dateText(entry.shared_at, locale));
+}
+
+function SynthCard({
+  entry,
+  isNew,
+  selected = false,
+  onSelect,
+}: {
+  entry: SynthView;
+  isNew: boolean;
+  selected?: boolean;
+  onSelect?: (selected: boolean) => void;
+}) {
+  const { t } = useI18n();
+  const copy = t.synths;
+  const mine = entry.access === "owner";
+  const owner = usePersonName(mine ? "" : (entry.owner_id ?? ""), true);
+  const origin = useOrigin(entry);
+  const people = mine
+    ? entry.sharing === "private"
+      ? null
+      : entry.shared_count === 0
+        ? copy.company.sharedWithNobody
+        : copy.card.sharedWith(entry.shared_count)
+    : entry.owner_id === null
+      ? copy.card.noOwner
+      : copy.card.owner(owner ?? "…");
   return (
     <article className="flex items-start gap-3 rounded-lg border p-4">
+      {onSelect && (
+        <input
+          type="checkbox"
+          className="mt-3"
+          aria-label={copy.card.select(entry.name)}
+          checked={selected}
+          onChange={(event) => onSelect(event.target.checked)}
+        />
+      )}
       <AgentAvatar instance={entry} />
-      <div>
-        <Link
-          href={`/workspace/instances?instance=${entry.id}`}
-          className="font-medium underline"
-        >
-          {entry.name}
-        </Link>
-        {entry.custody === "company" ? (
-          <p className="text-muted-foreground text-sm">
-            {t.agentInstances.employees.supervisorLine(person ?? "…")}
-          </p>
-        ) : (
-          owner && (
-            <p className="text-muted-foreground text-sm">
-              {t.agentInstances.assistants.ownerLine(person ?? "…")}
-            </p>
-          )
-        )}
-      </div>
-    </article>
-  );
-}
-function SummaryAgentCard({
-  entry,
-  kind,
-}: {
-  entry: api.AgentInstanceSummary;
-  kind: api.Custody;
-}) {
-  const { t } = useI18n();
-  return (
-    <article className="flex items-start gap-3 rounded-lg border p-4">
-      <AgentAvatar instance={{ ...entry, custody: kind }} />
-      <div>
-        <h3 className="font-medium">{entry.name}</h3>
-        <p className="text-muted-foreground text-sm">
-          {t.agentInstances.employees.supervisorLine(
-            entry.supervisor_name?.trim().length
-              ? entry.supervisor_name.trim()
-              : t.people.aManager,
+      <div className="min-w-0 space-y-1">
+        <div className="flex flex-wrap items-center gap-2">
+          <Link
+            href={synthURL(entry.id)}
+            className="font-medium break-words underline"
+          >
+            {entry.name}
+          </Link>
+          {mine && (
+            <Badge variant="outline">
+              {entry.sharing === "private"
+                ? copy.sharing.private
+                : copy.sharing.shared}
+            </Badge>
           )}
-        </p>
+        </div>
+        {people && <p className="text-muted-foreground text-sm">{people}</p>}
+        {origin && <p className="text-muted-foreground text-sm">{origin}</p>}
+        <div className="flex flex-wrap gap-2">
+          {isNew && <Badge>{copy.card.new}</Badge>}
+          {entry.status === "suspended" && (
+            <Badge variant="secondary">{copy.card.paused}</Badge>
+          )}
+          {entry.working && (
+            <Badge variant="secondary">{copy.card.working}</Badge>
+          )}
+        </div>
       </div>
     </article>
   );

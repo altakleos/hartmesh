@@ -23,6 +23,22 @@ from deerflow.spaces.filesystem import ConfinedFilesystem, FilesystemUnavailable
 
 RESERVE_BYTES = 1 << 30
 RESERVE_INODES = 1024
+# Storage preparation writes only these kinds. Every agent slot is one kind.
+SLOT_KINDS = ("user", "synth", "company")
+# An inventory written before the synth kind carries these. Storage preparation
+# relabels them, but the Gateway can start first, so a slot that still has one
+# serves as a synth slot until then.
+LEGACY_SLOT_KINDS = ("assistant", "employee")
+
+
+def canonical_kind(kind: str | None) -> str | None:
+    """The kind a slot serves: an agent slot not yet relabelled serves as a synth slot."""
+    return "synth" if kind in LEGACY_SLOT_KINDS else kind
+
+
+def slot_serves(recorded: str | None, wanted: str | None) -> bool:
+    """Whether a slot with this recorded kind may be used for the wanted kind; a slot with no kind serves any."""
+    return recorded is None or canonical_kind(recorded) == canonical_kind(wanted)
 
 
 class BackingUnavailable(FilesystemUnavailable):
@@ -65,7 +81,7 @@ class FixedVolumeSpec:
             raise ValueError("Provider filesystem UUID must be canonical")
         _positive(self.max_bytes, "Volume bytes")
         _positive(self.max_inodes, "Volume inodes")
-        if self.kind is not None and self.kind not in ("user", "assistant", "employee", "company"):
+        if self.kind is not None and self.kind not in (*SLOT_KINDS, *LEGACY_SLOT_KINDS):
             raise ValueError("Invalid provider volume kind")
 
 
@@ -237,7 +253,7 @@ class PreparedVolumeCatalog:
                 required.add("kind")
             if not isinstance(entry, dict) or not required <= set(entry) or set(entry) - required - {"host_image_path"}:
                 raise ValueError("Invalid provider volume entry")
-            if value["schema_version"] == 2 and entry["kind"] not in ("user", "assistant", "employee", "company"):
+            if value["schema_version"] == 2 and entry["kind"] not in (*SLOT_KINDS, *LEGACY_SLOT_KINDS):
                 raise ValueError("Invalid provider volume kind")
             entry = dict(entry)
             for key in ("mount_path", "image_path", "host_image_path"):
