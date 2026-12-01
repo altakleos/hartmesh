@@ -97,6 +97,35 @@ async def test_retained_instance_reads_require_current_use_without_execution_rea
         await attempt.admission.authorize("source_read")
 
 
+async def test_paused_publication_admits_file_receipt_reads_without_admitting_runs(publication):
+    from datetime import UTC, datetime
+
+    from app.channels.execution import ChannelExecutionProtocolError
+    from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow, AgentInstanceRow
+
+    e = publication
+    async with e.db.sessions.begin() as writer:
+        (await writer.get(AgentInstanceRow, e.link.agent_ref)).status = "suspended"
+    scope = {"thread_id": e.thread_id, "endpoint_id": e.http_client.endpoint_id}
+    attempt = await e.host.capture(e.link, **scope, retained_file=True)
+    await attempt.admission.authorize("source_read")
+    async with e.db.sessions.begin() as writer:
+        assert (await attempt.read_guard.check(writer)).id == e.link.id
+
+    ordinary = await e.host.capture(e.link, **scope)
+    with pytest.raises(ChannelExecutionProtocolError):
+        await ordinary.admission.authorize("source_read")
+    creating = await e.host.capture(e.link, **scope, retained_file=True)
+    with pytest.raises(ChannelExecutionProtocolError):
+        await creating.admission.authorize("run_create")
+
+    async with e.db.sessions.begin() as writer:
+        participant = await writer.get(AgentConversationParticipantRow, (e.thread_id, e.link.owner_user_id))
+        participant.left_at = datetime.now(UTC)
+    with pytest.raises(ChannelExecutionProtocolError):
+        await attempt.admission.authorize("source_read")
+
+
 @pytest.mark.parametrize("change", ["use", "off", "discard", "binding"])
 async def test_instance_writer_rechecks_access_policy_and_binding(publication, change):
     from app.channels.execution import ChannelExecutionProtocolError

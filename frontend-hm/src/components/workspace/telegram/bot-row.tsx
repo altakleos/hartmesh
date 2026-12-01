@@ -93,7 +93,7 @@ export function TelegramBotRow({
 
   const run = async (key: TelegramKey) => {
     if (key === "action.connect") {
-      openTelegramSetup(target);
+      if (target) openTelegramSetup(target);
       return;
     }
     if (!bot) {
@@ -148,10 +148,10 @@ export function TelegramBotRow({
     <li
       className="flex flex-wrap items-start gap-3 rounded-lg border p-3 [overflow-wrap:anywhere]"
       data-telegram-row={view.row}
-      data-telegram-target={telegramTargetOf(target)}
+      data-telegram-target={target ? telegramTargetOf(target) : undefined}
       tabIndex={-1}
     >
-      <BotPicture target={target} />
+      {target ? <BotPicture target={target} /> : null}
       <div className="min-w-32 flex-1 space-y-1">
         <div className="font-medium break-words">{name}</div>
         {Array.from(name).length > NAME_MAX ? (
@@ -159,7 +159,7 @@ export function TelegramBotRow({
             {strings.profile.nameCut({ shortened: displayNameOf(name) })}
           </p>
         ) : null}
-        {target.kind === "custom_agent" ? (
+        {target?.kind === "custom_agent" ? (
           <p className="text-muted-foreground text-xs">
             {strings.kind.custom_agent}
           </p>

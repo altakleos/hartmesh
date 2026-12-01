@@ -567,7 +567,7 @@ function NextTarget({ rows }: { rows: TargetRow[] }) {
   const { user } = useAuth();
   const { data } = useTelegramBots();
   const { t } = useI18n();
-  if (!row) return null;
+  if (!row?.target) return null;
   if (row.target.kind === "agent" && detail.isPending) return null;
   if (
     row.target.kind === "agent" &&
@@ -702,7 +702,7 @@ function DoneScreen({
       )}
       <div className="flex flex-wrap gap-2">
         <NextTarget
-          key={next[0] ? telegramTargetOf(next[0].target) : "none"}
+          key={next[0]?.target ? telegramTargetOf(next[0].target) : "none"}
           rows={next}
         />
         <Button type="button" onClick={closeTelegramSetup}>

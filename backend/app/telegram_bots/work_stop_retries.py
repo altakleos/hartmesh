@@ -15,10 +15,10 @@ from deerflow.spaces.contract import PrincipalRef
 STOP_REPEATS = 3
 
 
-async def capture_stop_scope(writer, *, work_id, attempt_id):
+async def capture_stop_scope(writer, *, work_id, attempt_id, statuses=("starting", "running")):
     """Capture a host cancellation target for an already qualified Work record."""
     attempt = AgentWorkAttemptRow
-    target = (await writer.execute(select(attempt.thread_id, attempt.run_id).where(attempt.id == attempt_id, attempt.work_id == work_id, attempt.status.in_(("starting", "running"))))).one_or_none()
+    target = (await writer.execute(select(attempt.thread_id, attempt.run_id).where(attempt.id == attempt_id, attempt.work_id == work_id, attempt.status.in_(statuses)))).one_or_none()
     if target is None:
         return None
     return {"attempt_id": attempt_id, "thread_id": target.thread_id, "run_id": target.run_id, "state": "awaiting_command", "attempts": 0, "not_before": None}

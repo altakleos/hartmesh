@@ -132,6 +132,10 @@ async def eligibility(host, link, item):
         require_source(link, item, rejected)
     except DeliveryClaimRetired:
         return DeliveryEligibility.skip("superseded")
+    if rejected.agent_kind == "instance":
+        state, _identity = await host.instance_lifecycle(BotLink.from_row(rejected))
+        if state not in {None, "agent.paused"}:
+            return DeliveryEligibility.skip("superseded")
     if await host.instance_policy(link) == "protected":
         return DeliveryEligibility.skip("superseded")
     return None

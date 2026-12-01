@@ -22,11 +22,21 @@ from deerflow.agents.memory import manager as manager_module
 from deerflow.agents.memory.backends.deermem.deer_mem import DeerMem
 from deerflow.agents.memory.backends.deermem.deermem.core.prompt import SYNTH_BRIEF_INSTRUCTION, SYNTH_NAMES_INSTRUCTION
 from deerflow.agents.memory.manager import memory_execution_scope
+from deerflow.config import app_config, memory_config
 from deerflow.config.app_config import AppConfig
 from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow, AgentConversationRow, AgentDefinitionRevisionRow, AgentInstanceRow, AgentMemoryRow
 
 PERMISSIONS = ["agents:read", "agents:write", "memory:read", "memory:write"]
 FACT = {"content": "Ana prefers short reports", "category": "preference", "confidence": 0.9, "scope": "user", "durability": "durable", "authority": "descriptive"}
+
+
+@pytest.fixture(autouse=True)
+def memory_enabled_for_synth_tests(monkeypatch):
+    """Pin the memory backend independently of preceding shard cases."""
+    config = AppConfig.model_validate({"sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}})
+    monkeypatch.setattr(app_config, "_app_config", config)
+    monkeypatch.setattr(app_config, "_app_config_is_custom", True)
+    monkeypatch.setattr(memory_config, "_memory_config", config.memory)
 
 
 def stamped(text, sender, name):

@@ -139,8 +139,14 @@ async def send(e):
     return await e.channel._services.outbox.get(e.link, e.output_id)
 
 
-async def test_claimed_sender_exports_as_human_and_acks_without_rereading(delivery):
+@pytest.mark.parametrize("paused", [False, True])
+async def test_claimed_sender_exports_as_human_and_acks_without_rereading(delivery, paused):
+    from deerflow.persistence.agent_instances.model import AgentInstanceRow
+
     e = delivery
+    if paused:
+        async with e.db.sessions.begin() as writer:
+            (await writer.get(AgentInstanceRow, e.link.agent_ref)).status = "suspended"
     e.sdk.enqueue("sendDocument", result=message(700))
     item = await send(e)
     assert e.output_state == "sent", (e.failures, item.parts, e.export_calls, e.charges, e.sdk.calls)
@@ -175,17 +181,21 @@ async def test_unknown_albums_finish_with_one_atomic_reservation_per_group(deliv
     e.legacy.assert_not_awaited()
 
 
-@pytest.mark.parametrize("change", ["access", "protected", "disabled", "claim"])
+@pytest.mark.parametrize("change", ["access", "participant", "protected", "disabled", "claim"])
 async def test_final_sdk_authority_snapshot_refuses_late_changes(delivery, change):
     from datetime import UTC, datetime
 
     from sqlalchemy import event, insert
 
     from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
+    from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow, AgentInstanceRow
     from deerflow.persistence.telegram_bots.model import TelegramInstancePolicyRow
     from deerflow.persistence.user.access import DisabledIdentityRow
 
     e = delivery
+    if change == "participant":
+        async with e.db.sessions.begin() as writer:
+            (await writer.get(AgentInstanceRow, e.link.agent_ref)).status = "suspended"
     limiter, changed = e.channel.bot.rate_limiter, []
 
     def withdraw(connection, cursor, statement, parameters, context, many):
@@ -194,6 +204,8 @@ async def test_final_sdk_authority_snapshot_refuses_late_changes(delivery, chang
         changed.append(True)
         if change == "access":
             connection.execute(e.db.access_lost())
+        elif change == "participant":
+            connection.execute(update(AgentConversationParticipantRow).where(AgentConversationParticipantRow.thread_id == e.thread_id, AgentConversationParticipantRow.user_id == e.link.owner_user_id).values(left_at=datetime.now(UTC)))
         elif change == "disabled":
             connection.execute(insert(DisabledIdentityRow).values(issuer=LOCAL_ACCOUNT_ISSUER, subject=e.link.owner_user_id, disabled_at=datetime.now(UTC)))
         else:

@@ -7353,7 +7353,8 @@ async def test_instance_child_receives_host_capability_and_discloses_inherited_f
         assert get_sandbox_provider().sandbox is provider.sandbox
         prompt = str(state["messages"][0].content)
         assert "mounted files and filesystem authority" in prompt
-        assert "persist across conversations" in prompt
+        assert "files here persist" in prompt
+        assert bound.thread_paths["workspace_path"] in prompt
         assert "../outputs" not in prompt and "../uploads" not in prompt
         assert "list_uploaded_files" not in prompt
         yield {"messages": [classes["AIMessage"](content="Done", id="child-answer")]}

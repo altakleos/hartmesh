@@ -60,7 +60,7 @@ async def test_inactive_instance_keeps_polling_and_answers_fixed_status(lifecycl
         await writer.execute(update(AgentInstanceRow).where(AgentInstanceRow.id == e.link.agent_ref).values(status=status))
     await e.supervisor.reconcile()
     assert e.supervisor.poll_task(e.link.id) is poll
-    assert (await e.db.links.get(e.link.id)).health == "agent_unavailable"
+    assert (await e.db.links.get(e.link.id)).health == "ok"
     sent_message(e.runtime.normal)
     assert await e.channel.handle_update(message(e, 2100, content=content))
     await asyncio.gather(*tuple(e.channel._ingress_tasks))

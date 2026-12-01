@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 
 from app.channels.execution import ChannelExecutionProtocolError
 from app.telegram_bots import authority as live_authority
+from deerflow.agent_instances.conversations import READABLE
 from deerflow.utils.file_io import await_drained
 
 if TYPE_CHECKING:
@@ -43,6 +44,10 @@ class _Admission:
     live_owner: object | None = None
     retired: bool = False
     instance_refusal: object | None = None
+    retained_file: bool = False
+
+    def reads_retained_file(self, operation):
+        return self.retained_file and operation in {"source_read", "thread_read"}
 
     def current(self, operation: ChannelOperation) -> bool:
         if type(operation) is not str or operation not in _PERMISSIONS or self.retired:
@@ -120,7 +125,7 @@ class _Admission:
                 not _same(current, self.link)
                 or current.state != "connected"
                 or current.health != "ok"
-                or status != "active"
+                or status not in (READABLE if self.reads_retained_file(operation) else ("active",))
                 or not agent_access.meets(permissions)
                 or value not in POLICIES
                 or value == "off"
@@ -146,7 +151,7 @@ class _Admission:
                 raise ChannelExecutionProtocolError()
             target = await await_drained(self.host._authority.target(actual))
             self._check(operation)
-            if target != "ok":
+            if target != "ok" and not (target == "instance_paused" and self.reads_retained_file(operation)):
                 raise ChannelExecutionProtocolError()
             if actual.agent_kind == "instance":
                 from deerflow.agent_instances.contract import Refusal
@@ -220,7 +225,7 @@ class PublicationAttemptAuthority:
     def close_reads(self) -> None:
         self._creation_closed = self._reads_closed = True
 
-    async def capture(self, link: BotLink, *, thread_id: str, endpoint_id: str) -> PublicationAttempt:
+    async def capture(self, link: BotLink, *, thread_id: str, endpoint_id: str, retained_file: bool = False) -> PublicationAttempt:
         from app.telegram_bots.links import BotLink
 
         try:
@@ -247,7 +252,7 @@ class PublicationAttemptAuthority:
                 conversations = getattr(getattr(self._authority.app, "state", None), "agent_conversations", None)
                 if type(conversations) is not AgentConversations or conversations._sf.kw.get("bind") is not self._links.session_factory.kw.get("bind"):
                     raise ChannelExecutionProtocolError()
-            admission = _Admission(self, captured, channel, self._client, endpoint_id, thread_id, conversations)
+            admission = _Admission(self, captured, channel, self._client, endpoint_id, thread_id, conversations, retained_file=retained_file)
             admission._check("thread_read")
             owner = await await_drained(self._authority.prepare_live_owner(captured.owner_user_id))
             admission.live_owner = owner

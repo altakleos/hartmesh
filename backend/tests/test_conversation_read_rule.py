@@ -305,7 +305,34 @@ async def test_no_list_search_count_or_number_shows_it_to_a_person_outside_it(in
         assert [stats[name] for name in ("total_runs", "active_runs", "failed_runs", "total_threads", "total_tokens")] == [0, 0, 0, 0, 0]
         usage = (await client.get("/api/console/usage")).json()
         assert (usage["total_tokens"], usage["total_runs"], usage["by_model"]) == (0, 0, {})
-        assert (await client.get("/api/thread-activity", params={"cursor": "0:"})).json()["threads"] == []
+        for params in ({}, {"cursor": "0:", "limit": 1}):
+            assert (await client.get("/api/thread-activity", params=params)).json() == {"cursor": "0:", "threads": [], "truncated": False, "read_version": 0}
+
+
+@pytest.mark.asyncio
+async def test_unreadable_runs_do_not_consume_a_page_of_thread_activity(instances, monkeypatch):
+    from app.gateway.routers import thread_activity
+    from deerflow.persistence.thread_reads import ThreadReadMarkerRow, ThreadReadRepository, ThreadReadVersionRow
+
+    case = await people_case(instances, monkeypatch)
+    async with case.sf.kw["bind"].begin() as connection:
+        await connection.run_sync(Base.metadata.create_all, tables=[ThreadReadMarkerRow.__table__, ThreadReadVersionRow.__table__])
+    case.app.state.thread_read_repo = ThreadReadRepository(case.sf)
+    case.app.include_router(thread_activity.router)
+    chat, _run = await told(case, monkeypatch)
+    await outside(case, chat, "left")
+    ordinary = await case.threads.create(operation(), user_id="bob")
+    origin = {DEERFLOW_ORIGIN_KEY: make_origin("schedule")}
+    store = case.app.state.run_store
+    await store.put("ordinary-run", thread_id=ordinary["thread_id"], user_id="bob", status="success", metadata=origin)
+    await store.put("hidden-latest", thread_id=chat, user_id="bob", status="success", metadata=origin)
+
+    async with case.client(BOB) as client:
+        seed = (await client.get("/api/thread-activity")).json()
+        page = (await client.get("/api/thread-activity", params={"cursor": "0:", "limit": 1})).json()
+    assert seed["cursor"] == page["cursor"] and seed["cursor"].endswith(":ordinary-run")
+    assert page["threads"] == [{"thread_id": ordinary["thread_id"], "origin_kind": "schedule", "status": "success"}]
+    assert page["truncated"] is False
 
 
 @pytest.mark.asyncio

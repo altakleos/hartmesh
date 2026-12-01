@@ -420,6 +420,7 @@ class TelegramSupervisor:
             self.publications.human_input_planner = self.human_inputs.plan_terminal
             self.model_source = ModelSource(
                 read_output=self.publications.read_output,
+                read_file_output=self.publications.read_retained_file_output,
                 assignment_proposal_source=self.assignment_proposal_source,
                 human_input_source=self.human_inputs.source,
                 outbox=self.outbox,
@@ -856,6 +857,11 @@ class TelegramSupervisor:
                 if link is None:
                     return
                 self._observe(link, reason="policy" if target == "policy_off" else "agent")
+            elif target == "instance_paused" and link.health == "agent_unavailable":
+                link = await self.links.set_health(link.id, "agent_unavailable", holds=False, expected_token_revision=link.token_revision)
+                if link is None:
+                    return
+                self._observe(link, reason="recovered")
             if pending_discard(link) is not None and target not in {None, "held", "policy_off"}:
                 await self.links.end_pending(link.id, skip_reason="policy-off", consume_callbacks=False)
                 link = await self.links.set_health(link.id, "policy_off", holds=False, expected_token_revision=link.token_revision)
@@ -1171,7 +1177,7 @@ class TelegramSupervisor:
         key, _identity = await self.authority.instance_lifecycle(link)
         if key not in {"access.agent_off", "agent.paused"}:
             return
-        saved = await self.links.set_health(link.id, "agent_unavailable", holds=True, captured_link=link, expected_token_revision=link.token_revision)
+        saved = await self.links.set_health(link.id, "agent_unavailable", holds=key == "access.agent_off", captured_link=link, expected_token_revision=link.token_revision)
         if saved is not None and self.channel(link.id) is channel:
             channel.link = saved
             await self._notice(channel, key, file_input=file_input)

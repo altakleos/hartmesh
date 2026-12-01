@@ -1563,7 +1563,8 @@ GET /api/thread-activity?cursor=1834:run-42&limit=200
 - `read_version` is the caller's read clock; it changes when a thread is
   marked read on any device.
 - A malformed cursor returns `422` with `detail.code` `invalid_cursor`.
-- Every query is scoped to the caller; another user's cursor reveals nothing.
+- The caller must be able to open a conversation for its runs to contribute to
+  either the page or the cursor.
 
 **Unread state.** A thread is unread for a user while one of that user's
 server-originated runs in it changed after the user last read it. The user's

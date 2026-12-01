@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Protocol
 
 from deerflow.utils.file_io import await_drained
@@ -208,8 +208,6 @@ class TelegramAuthority:
             raise AuthorityUnavailable
         # Access settles first: a person without it is told the generic text, whatever became of the synth.
         if held is None:
-            from dataclasses import replace
-
             return "access.agent_off", replace(identity, name=WITHHELD_NAME)
         if identity.status == "deleted":
             return "agent.deleted", identity
@@ -218,7 +216,7 @@ class TelegramAuthority:
         except (AgentDenied, CeilingRefused):
             if getattr(self.app.state, "agent_instances", None) is not agents:
                 raise AuthorityUnavailable
-            return "access.agent_off", identity
+            return "access.agent_off", replace(identity, name=WITHHELD_NAME)
         if getattr(self.app.state, "agent_instances", None) is not agents:
             raise AuthorityUnavailable
         return {"suspended": "agent.paused"}.get(view.status), view
@@ -241,6 +239,7 @@ class TelegramAuthority:
         require_inspect: bool = False,
         require_manage: bool = False,
         require_access: bool = False,
+        read_paused: bool = False,
         expected_lifecycle: str | None = None,
         projection=None,
         before_snapshot=None,
@@ -257,6 +256,7 @@ class TelegramAuthority:
         from app.telegram_bots.policy import POLICIES, pending_discard
         from deerflow.agent_instances import agent_access
         from deerflow.agent_instances.contract import AgentDenied
+        from deerflow.agent_instances.conversations import READABLE
         from deerflow.persistence.agent_instances.model import AgentInstanceRow
         from deerflow.persistence.telegram_bots.model import TelegramBotLinkRow, TelegramInstancePolicyRow
         from deerflow.persistence.user.access import RoleLimitRow
@@ -306,7 +306,8 @@ class TelegramAuthority:
                 value = "allowed" if value is None else value
                 if value not in POLICIES:
                     raise AuthorityUnavailable
-                if require_use and (not agent_access.meets(permissions) or status != "active" or pending_discard(current) is not None):
+                allowed_statuses = READABLE if read_paused else ("active",)
+                if require_use and (not agent_access.meets(permissions) or status not in allowed_statuses or pending_discard(current) is not None):
                     raise AgentDenied("The current Telegram send is unavailable")
                 if expected_lifecycle is not None:
                     # The same order as `instance_lifecycle`: access, then deletion, then the account's ceiling.
@@ -414,6 +415,8 @@ class TelegramAuthority:
 
             if pending_discard(link) is not None:
                 return "policy_restoring"
+            if view.status == "suspended":
+                return "instance_paused"
             return "ok" if view.status == "active" else "agent_unavailable"
         return "unsupported"
 
@@ -457,7 +460,7 @@ class TelegramAuthority:
             if policy == "off":
                 return DeliveryEligibility.skip("policy-off")
 
-            async def allowed():
+            async def allowed(*, read_paused=False):
                 role_visible = any(value.get("source_ref", {}).get("key") in {"hello.synth", "help.agent"} and value.get("source_ref", {}).get("values", {}).get("role") for value in selected)
                 files_replies = [value for value in selected if value.get("source_ref", {}).get("key") in {"refused.files_full", "refused.interrupted_recovery", "file.files_full", "file.too_large_in"}]
                 files_link = any(value.get("url_button", {}).get("page") == "web.files" for value in files_replies)
@@ -472,7 +475,11 @@ class TelegramAuthority:
                     from app.telegram_bots.network import is_network_card
 
                     manager_text = manager_text or is_network_card(item, part)
-                value = await self.instance_send_policy(current, require_use=target == "ok", require_inspect=bool(role_visible) or files_link, require_manage=manager_text) if current.agent_kind == "instance" else "allowed"
+                value = (
+                    await self.instance_send_policy(current, require_use=target == "ok" or read_paused, require_inspect=bool(role_visible) or files_link, require_manage=manager_text, read_paused=read_paused)
+                    if current.agent_kind == "instance"
+                    else "allowed"
+                )
                 if value == "off":
                     return DeliveryEligibility.skip("policy-off")
                 if value == "restoring":
@@ -501,6 +508,8 @@ class TelegramAuthority:
                     return DeliveryEligibility.wait()
                 await require(link.owner_user_id, "threads:read", "runs:read")
                 target = await self._supported_target(current)
+                if target == "instance_paused" and proof.kind in {"file_outputs", "human_input_files"} and any(value.get("kind") in {"document", "photo", "album"} for value in selected):
+                    return await allowed(read_paused=True)
                 if target != "ok":
                     return DeliveryEligibility.wait()
                 return await allowed()
@@ -515,7 +524,7 @@ class TelegramAuthority:
                     return DeliveryEligibility.wait()
             target = await self._supported_target(current)
             # The producer validates the reserved status allowlist and shape.
-            if target == "agent_unavailable" and item.payload.get("delivery_kind") == "status_notice":
+            if target in {"agent_unavailable", "instance_paused"} and item.payload.get("delivery_kind") == "status_notice":
                 return await allowed()
             if target != "ok":
                 return DeliveryEligibility.wait()

@@ -112,7 +112,9 @@ function instanceRow(
 ): RowView | null {
   if (
     bot.agent_kind !== "instance" ||
-    (input.instance === undefined && bot.health !== "agent_unavailable")
+    (input.instance === undefined &&
+      bot.agent_ref !== null &&
+      bot.health !== "agent_unavailable")
   )
     return null;
   const instance = input.instance?.id === bot.agent_ref ? input.instance : null;
@@ -273,7 +275,7 @@ export function stopsSetup(row: number): boolean {
 }
 
 export interface TargetRow {
-  target: AgentTarget;
+  target: AgentTarget | null;
   name: string;
   bot: Bot | null;
   instance?: SynthView;
@@ -296,7 +298,10 @@ export function targetRowsOf({
   instances?: SynthView[];
 }): TargetRow[] {
   const remaining = new Map(
-    bots.map((bot) => [`${bot.agent_kind}.${bot.agent_ref}`, bot]),
+    bots.map((bot) => [
+      bot.agent_ref === null ? bot.id : `${bot.agent_kind}.${bot.agent_ref}`,
+      bot,
+    ]),
   );
   const claim = (kind: string, reference: string) => {
     const key = `${kind}.${reference}`;
@@ -342,6 +347,9 @@ export function targetRowsOf({
     );
   const byId = new Map(instances.map((instance) => [instance.id, instance]));
   const gone = Array.from(remaining.values(), (bot): TargetRow => {
+    if (bot.agent_ref === null) {
+      return { target: null, name: `@${bot.bot_username}`, bot };
+    }
     const instance =
       bot.agent_kind === "instance" ? byId.get(bot.agent_ref) : undefined;
     const name =

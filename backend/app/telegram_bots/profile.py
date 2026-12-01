@@ -93,6 +93,14 @@ class ProfileSync:
         await channel.read_bot_flags()
         settings = await services.settings.get(link.owner_user_id)
         values = await services.prepare_ingress_values(link)
+
+        async def check_target():
+            if link.agent_kind == "instance":
+                state, target = await services.authority.instance_lifecycle(link)
+                if state not in {None, "agent.paused"} or target.name != values["name"]:
+                    raise _Retired()
+            check()
+
         locale, product, kind = settings.locale, values["product"], _TEXTS[link.agent_kind]
         description_values = {"product": product, "name": values["name"]}
         lead = link.agent_kind == "lead_agent"
@@ -100,12 +108,14 @@ class ProfileSync:
         bot = channel.bot
         check()
         if "descriptions" in parts:
+            await check_target()
             await bot.set_my_short_description(short_description=render_plain(f"profile.short.{kind}", locale, **description_values))
-            check()
+            await check_target()
             await bot.set_my_description(description=render_plain(f"profile.description.{kind}", locale, **description_values))
             check()
         if "commands" in parts:
             commands = [BotCommand(word, render_plain("menu.stop_work" if word == "stop" and link.agent_kind == "instance" else f"menu.{word}", locale, **description_values)) for word in _MENUS[link.agent_kind]]
+            await check_target()
             await bot.set_my_commands(commands, scope=BotCommandScopeAllPrivateChats())
             check()
             await bot.set_chat_menu_button(menu_button=MenuButtonCommands())
@@ -113,13 +123,15 @@ class ProfileSync:
         if "picture" in parts:
             initials, color = ("", CHAT_COLOR) if lead else (initials_of(values["name"]), color_of(link.agent_ref))
             picture = await await_drained(asyncio.to_thread(render_avatar, initials, color, link.agent_kind))
-            check()
+            await check_target()
             await bot.set_my_profile_photo(photo=InputProfilePhotoStatic(picture))
             check()
         if "name" in parts:
             # Last: Telegram rations this call, and its long wait must not strand the rest.
+            await check_target()
             await bot.set_my_name(name=name)
             check()
+        await check_target()
         target = {"name": values["name"]} if link.agent_kind == "instance" else None
         saved = await await_drained(services.links.finish_profile(link.id, token_revision=link.token_revision, version=PROFILE_VERSION, bot_name=name, locale=locale, at=datetime.now(UTC), target=target))
         if saved is None:

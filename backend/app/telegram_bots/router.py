@@ -231,6 +231,7 @@ async def _bot(request: Request, link) -> dict:
 
     links = _links(request)
     instance = await _instance_view(request, link)
+    hidden_instance = link.agent_kind == "instance" and instance is None
     now = datetime.now(UTC)
     open_rows = TelegramOutboxRow.state.in_(("pending", "sending"))
     counts = select(func.count().filter(open_rows), func.count().filter(open_rows, TelegramOutboxRow.degraded_at.is_not(None)), func.count().filter(TelegramOutboxRow.state == "failed"))
@@ -240,10 +241,10 @@ async def _bot(request: Request, link) -> dict:
         "id": link.id,
         "bot_id": link.bot_id,
         "agent_kind": link.agent_kind,
-        "agent_ref": link.agent_ref,
+        "agent_ref": None if hidden_instance else link.agent_ref,
         "agent_name": instance.name if instance is not None else None if link.agent_kind == "instance" else await _agent_name(request, link),
         "bot_username": link.bot_username,
-        "bot_name": link.bot_name,
+        "bot_name": None if hidden_instance else link.bot_name,
         "url": f"https://t.me/{link.bot_username}",
         "origin": link.origin,
         "managed_by": link.manager_link_id,

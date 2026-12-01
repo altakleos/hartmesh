@@ -34,7 +34,6 @@ from app.telegram_bots.sql_readers import reader_session
 from app.telegram_bots.sql_writers import writer_session
 from app.telegram_bots.token_pattern import TOKEN_BODY
 from deerflow.agent_instances import agent_access
-from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.channel_connections.model import ChannelConnectionRow, ChannelConversationRow, ChannelCredentialRow, ChannelOAuthStateRow
 from deerflow.persistence.channel_connections.sql import ChannelConnectionRepository
 from deerflow.persistence.telegram_bots.model import (
@@ -2052,7 +2051,8 @@ class BotLinkRepository:
                 }
                 # A synth's name is for the people who have access to it, also when it has since been deleted.
                 ref = entry["agent_ref"]
-                if entry["agent_kind"] == "instance" and type(ref) is str and await session.get(AgentInstanceRow, ref) is not None and await agent_access.access(session, ref, owner_user_id, deleted=True) is None:
+                if entry["agent_kind"] == "instance" and (type(ref) is not str or await agent_access.access(session, ref, owner_user_id, deleted=True) is None):
+                    entry["agent_ref"] = None
                     entry["agent_name"] = None
                 removed.append(entry)
             return removed

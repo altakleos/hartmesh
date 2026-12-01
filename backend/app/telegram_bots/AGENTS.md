@@ -12,7 +12,8 @@ legacy-channel closure; an absent environment key means on. See
 `deploy/compose/README.md`.
 
 Keep startup out of config loading. Use socket-free fakes and test credentials.
-Recheck access and connection names before sending greetings or privacy replies.
+Recheck access and connection names for replies, profile writes and notices.
+Hide inaccessible synth IDs. Paused synths allow retained-file reads.
 Use `authority.internal_request` only after live owner ceilings and bot-scope checks.
 
 `work_text_inputs.py` routes plain text for shown Work prompts and,

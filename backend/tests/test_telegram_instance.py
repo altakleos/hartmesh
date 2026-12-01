@@ -149,7 +149,7 @@ async def test_inactive_instance_keeps_link_and_refuses_preparation(db, monkeypa
     try:
         async with db.sessions.begin() as writer:
             await writer.execute(update(AgentInstanceRow).where(AgentInstanceRow.id == e.link.agent_ref).values(status=status))
-        assert await e.live.authority.target(e.link) == "agent_unavailable"
+        assert await e.live.authority.target(e.link) == ("instance_paused" if status == "suspended" else "agent_unavailable")
         with pytest.raises(AgentDenied):
             await e.threads.ensure_thread(e.link, inbound(e), origin=await origin(e))
         assert not e.admissions

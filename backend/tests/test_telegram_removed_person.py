@@ -24,14 +24,15 @@ SECRET = "Secret new name"
 GENERIC = render("access.agent_off", "en")
 
 
-async def lose_access(e):
+async def lose_access(e, *, reconcile=True):
     """The synth goes to someone else, and the person is left with nothing."""
     owner = str(uuid4())
     async with e.db.sessions.begin() as writer:
         writer.add(UserRow(id=owner, email="new-owner@example.com", system_role="user"))
         await e.db.hold(writer, e.link.agent_ref, e.link.owner_user_id, None, next_owner=owner)
-    await e.supervisor.reconcile()
-    assert (await e.db.links.get(e.link.id)).health == "agent_unavailable"
+    if reconcile:
+        await e.supervisor.reconcile()
+        assert (await e.db.links.get(e.link.id)).health == "agent_unavailable"
     return owner
 
 
@@ -103,12 +104,13 @@ async def test_a_new_name_is_not_pushed_to_the_bot_of_a_removed_person(lifecycle
     assert (await e.db.links.get(e.link.id)).bot_name != SECRET
 
 
-@pytest.mark.parametrize("removed", [False, True])
+@pytest.mark.parametrize("removed", [None, "before-planning", "after-planning"])
 async def test_the_stop_of_a_removed_persons_bot_is_not_reported_by_name_through_another_bot(lifecycle, removed):
     """The notice that names the stopped bot goes through the person's other bot, so it must not name a synth they lost."""
     from _telegram_repository_test_support import code_of, welcome
     from sqlalchemy import select
 
+    from app.telegram_bots.producer import _item
     from app.telegram_bots.rejected_notices import RejectedNotices
     from deerflow.persistence.telegram_bots.model import TelegramBotLinkRow, TelegramOutboxRow
 
@@ -125,7 +127,7 @@ async def test_the_stop_of_a_removed_persons_bot_is_not_reported_by_name_through
         start_identity={"update_id": 2301, "message_id": 2301, "chat_id": e.link.chat_id},
         hello_parts=welcome("hello.chat"),
     )
-    if removed:
+    if removed == "before-planning":
         await lose_access(e)
         await rename(e)
     async with e.db.sessions.begin() as writer:
@@ -133,10 +135,40 @@ async def test_the_stop_of_a_removed_persons_bot_is_not_reported_by_name_through
     planned = await RejectedNotices(e.supervisor).plan(await e.db.links.get(e.link.id))
     async with e.db.sessions() as reader:
         everything = " ".join(str(row.payload) + str(row.parts) for row in await reader.scalars(select(TelegramOutboxRow).where(TelegramOutboxRow.dedupe_key.like("rejected:%"))))
-    if removed:
+    if removed == "before-planning":
         assert SECRET not in everything and "Fixture employee" not in everything
     else:
         assert planned is not None and "Fixture employee" in everything
+    if removed == "after-planning":
+        await lose_access(e, reconcile=False)
+        async with e.db.sessions() as reader:
+            item = _item(await reader.get(TelegramOutboxRow, planned))
+        decision = await e.live.authority.delivery(await e.db.links.get(chat.id), item)
+        assert decision.decision == "skip"
+
+
+async def test_profile_stops_sending_target_details_when_access_is_removed_during_upload(lifecycle, monkeypatch):
+    from app.telegram_bots.profile import _Retired
+
+    e = lifecycle
+    e.runtime.normal.enqueue_get_me(bot_id=e.link.bot_id)
+    e.runtime.normal.enqueue("setMyShortDescription", result=True)
+    channel = e.channel
+    send_short = channel.bot.set_my_short_description
+    revoked = []
+
+    async def send_and_revoke(_bot, **options):
+        result = await send_short(**options)
+        revoked.append(await lose_access(e, reconcile=False))
+        return result
+
+    monkeypatch.setattr(type(channel.bot), "set_my_short_description", send_and_revoke)
+    monkeypatch.setattr(e.supervisor, "send_allowed", lambda: True)
+    previous = len(e.runtime.normal.calls)
+    with pytest.raises(_Retired):
+        await e.supervisor.profile_sync._push(await e.db.links.get(e.link.id), frozenset({"name", "descriptions", "picture"}))
+    assert len(revoked) == 1
+    assert not any(call.endpoint in {"setMyDescription", "setMyName", "setMyProfilePhoto"} for call in e.runtime.normal.calls[previous:])
 
 
 async def test_a_removed_person_is_not_given_the_name_of_the_synth_by_the_host(lifecycle):
@@ -201,4 +233,4 @@ async def test_the_web_list_of_removed_bots_leaves_out_the_name_of_a_synth_the_p
     assert [row["agent_name"] for row in await e.db.links.removed_for_owner(e.link.owner_user_id)] == [SECRET]
     await lose_access(e)
     rows = await e.db.links.removed_for_owner(e.link.owner_user_id)
-    assert [(row["agent_ref"], row["agent_name"]) for row in rows] == [(e.link.agent_ref, None)]
+    assert [(row["agent_ref"], row["agent_name"]) for row in rows] == [(None, None)]
