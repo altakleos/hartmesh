@@ -25,11 +25,12 @@ SPACE_MIN_FREE_INODES = 256
 HOST_WRITE_MARGIN_BYTES = 1 << 20
 HOST_WRITE_MIN_INODES = 2
 KINDS = ("company", "user", "assistant", "employee")
+SYNTH_FOLDERS = ("library", "conversations", "assignments", "uploads", "outputs", ".agent-skill-packages")
 LAYOUT = {
     "user": (("files", "projects", "conversations"), ("my-files", "project-staging", "project-conversion")),
     "company": (("shared", "projects"), ("shared",)),
-    "assistant": (("uploads", "outputs", ".agent-skill-packages"), ()),
-    "employee": (("uploads", "outputs", ".agent-skill-packages"), ()),
+    "assistant": (SYNTH_FOLDERS, ()),
+    "employee": (SYNTH_FOLDERS, ()),
 }
 
 

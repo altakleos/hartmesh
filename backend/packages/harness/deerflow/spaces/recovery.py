@@ -15,6 +15,7 @@ from deerflow.spaces.contract import MutationMode, Permission, SpaceConflict, Sp
 from deerflow.spaces.file_import import visible_source
 from deerflow.spaces.filesystem import FileConflict
 from deerflow.spaces.service import SpaceOperationPending, _reservation
+from deerflow.spaces.trees import stage_name
 from deerflow.utils.file_io import await_drained, run_file_io
 
 
@@ -223,7 +224,7 @@ class SpaceRecovery:
     def _operation_view(op):
         # SQLite returns stored UTC datetimes without their timezone.
         created = op.created_at if op.created_at.tzinfo else op.created_at.replace(tzinfo=UTC)
-        result = None if op.phase == "pending" and isinstance(op.request, dict) and op.request.get("action") == "mkdir" else op.result
+        result = None if op.phase == "pending" and stage_name(op.request, op.operation_id) is not None else op.result
         request = op.request
         if isinstance(request, dict) and request.get("action") == "put" and ("source" in request or "import_binding" in request):
             request = {key: value for key, value in request.items() if key not in {"source", "import_binding"}}

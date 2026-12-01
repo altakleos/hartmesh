@@ -1,0 +1,190 @@
+"""A synth's files for people: one conversation's, one assignment's, and what each person may take back.
+
+Every route names one place, meets its rule and is confined to it. Accepting an
+interrupted change works by the same rules, whoever began the change.
+"""
+
+import io
+import logging
+import stat
+from pathlib import PurePosixPath
+
+from fastapi import APIRouter, HTTPException, Query, Request, Response
+from pydantic import Field
+
+from app.gateway.authz import require_permission
+from app.gateway.conversation_file_import import SynthFileSource
+from app.gateway.refusals import SynthUnavailable
+from app.gateway.routers._file_http import acting_user_id
+from app.gateway.routers.agent_home import AgentHomeRoute, _conversation, _conversation_admission, _filename, _may_change, _named, _receipt_id
+from app.gateway.routers.files import UserFileInfo
+from app.gateway.routers.spaces import StrictRequest, _actor
+from app.gateway.storage_features import current_feature_service, storage_feature
+from app.gateway.synth_files import AreaFileResponse, authority_of, list_area, open_area, pinned_file, read_area, stat_area
+from deerflow.agent_instances import areas, file_recovery, library
+from deerflow.agent_instances.agent_files import AgentFileRefusal
+from deerflow.files import UserFileError, keep_file
+from deerflow.files.store import DescriptorSource
+from deerflow.utils.file_io import await_drained, run_file_io
+from deerflow.utils.thread_id import ThreadId
+
+logger = logging.getLogger(__name__)
+router = APIRouter(prefix="/api/agent-instances", tags=["agent-instances"], route_class=AgentHomeRoute)
+
+OPERATION = r"^[0-9a-f]{32}$"
+
+
+class FileName(StrictRequest):
+    operation_id: str = Field(pattern=OPERATION)
+    path: str = Field(min_length=1, max_length=4096)
+
+
+async def _listing(response, area, path, limit):
+    response.headers["cache-control"] = "private, no-store"
+    files, truncated = await list_area(area, path, limit)
+    return {"files": files, "truncated": truncated}
+
+
+async def _receipt(area, operation_id):
+    return await _receipt_id(area.instance, area.person, operation_id, conversation=area if area.kind == areas.CONVERSATION else None)
+
+
+@router.get("/{instance_id}/conversations/{thread_id}/files")
+@require_permission("threads", "read")
+@require_permission("agents", "read")
+async def conversation_files(instance_id: str, thread_id: ThreadId, request: Request, response: Response, path: str = "", limit: int = Query(200, ge=1, le=500)):
+    return await _listing(response, await open_area(request, instance_id, areas.CONVERSATION, thread_id), path, limit)
+
+
+@router.get("/{instance_id}/conversations/{thread_id}/files/content")
+@require_permission("threads", "read")
+@require_permission("agents", "read")
+async def conversation_file_content(instance_id: str, thread_id: ThreadId, path: str, request: Request, download: bool = False):
+    return AreaFileResponse(await open_area(request, instance_id, areas.CONVERSATION, thread_id), path, download)
+
+
+@router.post("/{instance_id}/conversations/{thread_id}/files/remove")
+@require_permission("threads", "write")
+@require_permission("agents", "read")
+async def remove_conversation_file(instance_id: str, thread_id: ThreadId, body: FileName, request: Request):
+    area = await _may_change(request, instance_id, areas.CONVERSATION, thread_id)
+    receipt = await _receipt(area, body.operation_id)
+    result = await area.agents.agent_files.apply(instance=area.instance, requester=area.person, operation_id=receipt, action="remove", path=_named(area, body.path), admission=area.admission(change=True))
+    return {"complete": True, "path": area.relative(result.path)}
+
+
+@router.post("/{instance_id}/conversations/{thread_id}/files/from-library", status_code=201)
+@require_permission("threads", "write")
+@require_permission("agents", "read")
+async def copy_from_library(instance_id: str, thread_id: ThreadId, body: FileName, request: Request):
+    execution = await _conversation(request, instance_id, thread_id)
+    source = await open_area(request, instance_id, areas.LIBRARY)
+    name = _filename(PurePosixPath(body.path).name)
+    payload, _ = await read_area(source, body.path)
+    receipt = await _receipt_id(execution.instance, execution.requester, body.operation_id, conversation=execution)
+    result = await source.agents.agent_files.apply(
+        instance=execution.instance,
+        requester=execution.requester,
+        operation_id=receipt,
+        action="put",
+        path=f"{areas.root_of(areas.CONVERSATION, thread_id)}/uploads/{name}",
+        content=io.BytesIO(payload),
+        size=len(payload),
+        admission=_conversation_admission(execution, receipt),
+    )
+    return {"filename": PurePosixPath(result.path).name, "size": result.size, "sha256": result.sha256, "virtual_path": f"{areas.HOME_ROOT}/{result.path}"}
+
+
+@router.get("/{instance_id}/work/{work_id}/files")
+@require_permission("agents", "read")
+async def assignment_files(instance_id: str, work_id: str, request: Request, response: Response, path: str = "", limit: int = Query(200, ge=1, le=500)):
+    return await _listing(response, await open_area(request, instance_id, areas.ASSIGNMENT, work_id), path, limit)
+
+
+@router.get("/{instance_id}/work/{work_id}/files/content")
+@require_permission("agents", "read")
+async def assignment_file_content(instance_id: str, work_id: str, path: str, request: Request, download: bool = False):
+    return AreaFileResponse(await open_area(request, instance_id, areas.ASSIGNMENT, work_id), path, download)
+
+
+@router.post("/{instance_id}/library/remove-mine")
+@require_permission("agents", "write")
+@require_permission("agents", "read")
+async def remove_mine(instance_id: str, body: FileName, request: Request):
+    """A person takes back a library file they saved, whoever owns the synth, and if nobody does."""
+    area = (await open_area(request, instance_id, areas.LIBRARY)).member()
+    target, receipt = _named(area, body.path), await _receipt(area, body.operation_id)
+    async with area.agents._sf() as session, session.begin():
+        await area.admit(session, change=True)
+    if not await area.agents.agent_files.recorded(area.instance, receipt):
+        metadata = await stat_area(area, body.path)
+        # A folder can hold files that others saved.
+        if not stat.S_ISREG(metadata.st_mode):
+            raise areas.not_yours(body.path)
+
+    async def mine(session):
+        record = await library.own(session, area.instance.id, body.path)
+        if record is None or record.saved_by != area.person.subject_id:
+            raise areas.not_yours(body.path)
+
+    result = await area.agents.agent_files.apply(instance=area.instance, requester=area.person, operation_id=receipt, action="remove", path=target, admission=area.admission(change=True), guard=mine)
+    return {"complete": True, "path": area.relative(result.path)}
+
+
+class CopyToMyFiles(StrictRequest):
+    source: SynthFileSource
+    folder: str | None = Field(default=None, max_length=1024)
+
+
+@router.post("/{instance_id}/files/copy-to-my-files", response_model=UserFileInfo, status_code=201)
+@require_permission("threads", "write")
+@require_permission("threads", "read")
+@require_permission("agents", "read")
+async def copy_to_my_files(instance_id: str, body: CopyToMyFiles, request: Request) -> UserFileInfo:
+    """Copy a file of a synth into the caller's own files. The synth sees nothing of them."""
+    if body.source.instance_id != instance_id:
+        raise SynthUnavailable()
+    kind, key = body.source.place()
+    area = await open_area(request, instance_id, kind, key)
+    # The caller's rule is met, and the file held, before their own storage is touched.
+    async with pinned_file(area, body.source.path) as source:
+        kept = await _keep(request=request, source=source, folder=body.folder)
+    logger.info("Kept a file of synth %s as %s", instance_id, kept.path)
+    return kept
+
+
+@storage_feature("hm.my-files", write=True)
+async def _keep(request: Request, source: DescriptorSource, folder: str | None) -> UserFileInfo:
+    try:
+        service = current_feature_service(request, "hm.my-files")
+        if service:
+            return UserFileInfo.of(await service.execute("keep", source=source, name=source.name, folder=folder))
+        return UserFileInfo.of(await await_drained(run_file_io(lambda: keep_file(acting_user_id(request), source, name=source.name, folder=folder))))
+    except UserFileError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+
+
+class AcceptFiles(StrictRequest):
+    operation_id: str = Field(pattern=OPERATION)
+    generation: int = Field(ge=1)
+    acknowledge_uncertain_outcome: bool
+
+
+@router.get("/{instance_id}/files/recovery")
+@require_permission("agents", "read")
+async def pending_changes(instance_id: str, request: Request, response: Response):
+    response.headers["cache-control"] = "private, no-store"
+    authority = await authority_of(request)
+    return {"operations": await file_recovery.pending(authority, actor=await _actor(request), instance_id=instance_id)}
+
+
+@router.post("/{instance_id}/files/recovery")
+@require_permission("agents", "write")
+@require_permission("agents", "read")
+async def accept_change(instance_id: str, body: AcceptFiles, request: Request):
+    if body.acknowledge_uncertain_outcome is not True:
+        raise HTTPException(400, "Accepting the files as they are must be acknowledged")
+    authority = await authority_of(request)
+    if not await file_recovery.accept(authority, actor=await _actor(request), instance_id=instance_id, operation_id=body.operation_id, generation=body.generation):
+        raise AgentFileRefusal("not-found")
+    return {"complete": True, "resolution": "owner-accepted-current-state"}

@@ -380,12 +380,31 @@ class ConfinedFilesystem:
         finally:
             os.close(parent)
 
+    def move_node(self, source_fd: int, name: str, destination_fd: int, new_name: str, *, into_descendant: bool = False) -> None:
+        """Rename without replacing. A folder its owner may not write moves too: its new parent is written into it."""
+        try:
+            return self._rename_no_replace(source_fd, name, destination_fd, new_name, into_descendant=into_descendant)
+        except PermissionError:
+            node = os.open(name, os.O_PATH | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=source_fd)
+            try:
+                metadata = os.fstat(node)
+                if not stat.S_ISDIR(metadata.st_mode) or metadata.st_uid != os.geteuid() or metadata.st_mode & 0o200:
+                    raise
+                mode = stat.S_IMODE(metadata.st_mode)
+                os.chmod(f"/proc/self/fd/{node}", mode | 0o200)
+                try:
+                    self._rename_no_replace(source_fd, name, destination_fd, new_name, into_descendant=into_descendant)
+                finally:
+                    os.chmod(f"/proc/self/fd/{node}", mode)
+            finally:
+                os.close(node)
+
     def rename(self, source: str, destination: str) -> None:
         source_fd, name = self._parent(source)
         destination_fd = None
         try:
             destination_fd, new_name = self._parent(destination)
-            self._rename_no_replace(source_fd, name, destination_fd, new_name, into_descendant=destination.startswith(source + "/"))
+            self.move_node(source_fd, name, destination_fd, new_name, into_descendant=destination.startswith(source + "/"))
             self.published_action = "rename"
             os.fsync(source_fd)
             os.fsync(destination_fd)

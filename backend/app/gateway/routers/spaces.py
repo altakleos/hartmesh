@@ -217,11 +217,6 @@ async def resource_lifecycle(space_id: str, body: LifecycleRequest, request: Req
         return await SpaceRecovery(service).release(actor=actor, space_id=space_id, expected_generation=body.generation, operation_id=body.operation_id)
     await _chat_lifecycle_guard(service, actor, space_id, body.generation)
     recovery = SpaceRecovery(service)
-    if body.action in {"archive", "delete"}:
-        agents = getattr(request.app.state, "agent_instances", None)
-        owner = await agents.space_owner(space_id) if agents is not None else None
-        if owner is not None and owner.status != "deleted":
-            raise Refusal("These files belong to an AI assistant or AI employee; change its status through agent management.", reason="owned-space")
     arguments = {"actor": actor, "space_id": space_id, "expected_generation": body.generation, "operation_id": body.operation_id}
     if body.action == "restore":
         arguments["backup_id"] = body.backup_id
@@ -249,11 +244,7 @@ async def set_grant(space_id: str, body: GrantRequest, request: Request):
     service, actor = _service(request), await _actor(request)
     await service.registry.get(actor=actor, space_id=space_id, permission=Permission.ADMIN, expected_generation=body.generation)
     if service.user_spaces is False:
-        raise Refusal("This storage belongs to a person, an AI assistant, an AI employee or the company; who may use it, and whether it is kept, is decided in the product", reason="owned-space")
-    agents = getattr(request.app.state, "agent_instances", None)
-    owner = await agents.space_owner(space_id) if agents is not None else None
-    if owner is not None and owner.status != "deleted":
-        raise Refusal("These files belong to an AI assistant or AI employee; change access through agent management.", reason="owned-space")
+        raise Refusal("This storage belongs to a person or the company; who may use it, and whether it is kept, is decided in the product", reason="owned-space")
     space = await service.registry.set_grant(
         actor=actor,
         space_id=space_id,

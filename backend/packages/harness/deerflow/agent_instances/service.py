@@ -58,7 +58,10 @@ class AgentInstances:
         self.directory = directory
         self._sf = directory.session_factory
         if files is not None:
+            from deerflow.agent_instances import library
+
             files.home_lookup = self._bound_home_ids
+            files.operation_confirmed = library.confirmed
         self.execution_probe = None
         self.allowance_of = None
         self.residents = None

@@ -26,6 +26,14 @@ def visible_source(source):
     return None
 
 
+def same_numbered_request(stored, request):
+    """Whether a stored request is this one, whose free name was chosen when it was first recorded."""
+    if not isinstance(stored, dict) or not isinstance(request.get("requested_path"), str):
+        return False
+    chosen = stored.get("path")
+    return chosen in numbered_paths(request["requested_path"]) and stored == {**request, "path": chosen}
+
+
 @dataclass(frozen=True)
 class FileImport:
     binding: str
@@ -39,7 +47,4 @@ class FileImport:
 
     @staticmethod
     def same_request(stored, request):
-        if not isinstance(stored, dict) or not isinstance(request.get("requested_path"), str):
-            return False
-        chosen = stored.get("path")
-        return chosen in numbered_paths(request["requested_path"]) and stored == {**request, "path": chosen}
+        return same_numbered_request(stored, request)
