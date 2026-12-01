@@ -228,11 +228,15 @@ def open_conversation(person, instance):
     return person.request("POST", f"/api/agent-instances/{instance['id']}/conversations", json={"creation_id": uuid.uuid4().hex}, expected=201).json()["thread_id"]
 
 
+# The lowest level that may read what an agent presented: write to it and see its work.
+MEMBER_LEVEL = 3
+
+
 def share(admin, member, instance):
     url = f"/api/agent-instances/{instance['id']}"
-    change = {"action": "grant", "operation_id": uuid.uuid4().hex, "generation": admin.request("GET", url).json()["generation"], "member_id": member.user["id"], "permissions": 1}
+    change = {"action": "grant", "operation_id": uuid.uuid4().hex, "generation": admin.request("GET", url).json()["generation"], "member_id": member.user["id"], "permissions": MEMBER_LEVEL}
     eventually(lambda: admin.request("POST", url + "/lifecycle", json=change, expected=(200, 202)).json()["complete"], timeout=120, interval=2)
-    assert member.request("GET", url).json()["permissions"] == 1
+    assert member.request("GET", url).json()["permissions"] == MEMBER_LEVEL
 
 
 def give_file(admin, instance, thread, content):
@@ -450,7 +454,7 @@ def test_phase_3_existing_data_works_on_the_candidate(rehearsal):
     # Before any new run: a new run rewrites the files these checks look at.
     problems = observation_problems(r.saved["phase_1"], observe(r), exact=False)
     assert not problems, problems
-    assert r.member.request("GET", f"/api/agent-instances/{r.agents['assistant']['id']}").json()["permissions"] == 1
+    assert r.member.request("GET", f"/api/agent-instances/{r.agents['assistant']['id']}").json()["permissions"] == MEMBER_LEVEL
     assert_nothing_pending(r.candidate)
     status = r.candidate.ai("status")
     assert status["storage"] == "ready" and status["execution"] == "ready" and status["attempts_unresolved"] == 0 and status["file_operations_pending"] == 0, status
