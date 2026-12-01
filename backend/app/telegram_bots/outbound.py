@@ -15,7 +15,7 @@ from app.telegram_bots.files import OutputBatch, classify_output_part, classify_
 from app.telegram_bots.outbound_upload import _forget_exception
 from app.telegram_bots.producer import DeliveryClaimRetired, DeliveryEligibility, DeliveryRetry, PermanentDeliveryError, SourceUnavailable
 from app.telegram_bots.settings import silent_now
-from deerflow.agent_instances.contract import AgentDenied
+from deerflow.agent_instances.contract import AgentDenied, Refusal
 from deerflow.spaces.contract import SpaceConflict, SpaceDenied
 from deerflow.spaces.filesystem import FileTooLarge
 from deerflow.utils.file_io import await_drained
@@ -51,8 +51,8 @@ async def retry_export(read, *, current, retry_seconds, retry_max_seconds, clock
         await current()
         try:
             return await read()
-        except SpaceConflict:
-            if clock() + retry_seconds > deadline:
+        except (SpaceConflict, Refusal) as busy:
+            if isinstance(busy, Refusal) and busy.reason != "storage-busy" or clock() + retry_seconds > deadline:
                 raise
             await sleep(retry_seconds)
             if clock() > deadline:

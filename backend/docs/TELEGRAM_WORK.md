@@ -6,6 +6,12 @@ A person has access to an agent or has none: where this guide says Use or Inspec
 read access, and where it says Manage, read the owner. There is no Inspect loss
 apart from losing access, which answers `access.agent_off`, and no retired agent.
 
+A question waits for whoever owns the synth when it is read (`questions.py`); where
+this guide says recipient, read the owner. Nothing passes a question on. A `route`
+action or an unsent notice of an earlier release that did is closed by
+`work_passed_on.py`, a `request_route` event is read past, and an old `hi_wrong` or
+`route_to` button answers `stale.not_waiting`.
+
 `work_start_review_replies.py` opens the current recipient's complete result card
 when a genuine Start is conclusively refused because Work awaits review. This
 manual reply ignores proactive notification preferences. It uses the canonical
@@ -159,8 +165,8 @@ criteria and corrections retain their genuine input; no Work is created before
 explicit Save or Start. Assignment retention keeps the original result and group
 while its draft family remains held. There are no review or activation controls
 on the result notice. Titles use the
-existing bounded first-line rule. An unnamed reviewer uses the existing localized
-colleague label; it does not suppress an otherwise valid unrouted-review result.
+existing bounded first-line rule. A synth without an owner uses the existing localized
+colleague label; it does not suppress an otherwise valid waiting-review result.
 `result_notice_delivery.py` preserves the intent's delivery identity and qualifies
 its own closed basis before sharing the result-media ledger and upload leaf.
 The final SDK snapshot also binds the exact sending claim, preferences, quiet
@@ -186,18 +192,17 @@ The runtime installs these recovery owners.
 
 `work_event_intents.py` projects current recipient/grant/preferences into empty,
 content-free delivery intents in `WorkEventReader`'s pair writer. Ordinary
-events omit their human actor; status, existing-question edits, routing to self
+events omit their human actor; status, existing-question edits
 and the answerer's reminder have their explicit exceptions. Same-operation
 HumanInput receipts identify responses; supplied management comments create no
 answer notification. `work_event_facts.py` resolves exact recorded attempts or
 the activation preceding the event, never the latest attempt. Request identity
 uses canonical receipts or Work blocker/outcome basis, not wall-clock ordering.
-Question edits retain their specific request/assignment revision, with a route's
-old edit revision separate from its new question revision. Delivery still has
+Question edits retain their specific request/assignment revision. Delivery still has
 to prove a current exact acknowledged anchor before editing anything.
 
 Review creation shares the Work settlement event in the current domain service.
-That event can create both a manager routing question and a requester result;
+That event can create both the owner's review and a requester result;
 class-specific event dedupe preserves both. Progress and edits retain their
 dedicated keys. Questions record a bounded decision hold, reminders their exact
 response and one-hour due time. No intent starts work or sends content. Empty
@@ -214,11 +219,11 @@ are followed by a joined source/account/grant check in the borrowed writer.
 `work_event_source.py` hashes canonical Work event, HumanInput receipt and saved
 intent metadata. The final SDK snapshot rechecks those facts alongside the
 current request, recipient and delivery claim. A stale unsolicited question
-cannot refresh into a question from a later routing revision. Acknowledged Show
+cannot refresh into a question of a later revision. Acknowledged Show
 owns its separate explicit current-source proof. New controls stay pending
 until the whole presentation is acknowledged. Edits, status and summaries have their own source owners.
 
-`work_review_event_delivery.py` connects review-ready settlement and routing
+`work_review_event_delivery.py` connects review-ready settlement
 intents to the result media owner, preserving the original outbox identity.
 Its final writer snapshot combines the canonical event/receipt with the raw
 outcome, exact outcome attempt/thread, current request and recipient authority.
@@ -226,19 +231,6 @@ The event attempt must match the outcome attempt. Files precede the complete
 review card; protected delivery uses the existing Show/keyboard cleanup flow.
 The SDK rechecks the original event before any file read or card send. This
 materializer is also and does not enable notification workers.
-
-`work_routing_event_delivery.py` borrows that materialization pipeline for manager
-questions, including an unrouted review created by settlement. An exact unsupplied
-response may justify routing even while its original recipient remains eligible.
-The routing basis retains that response ID and complete explanation through
-refresh, Show and repair; another response cannot substitute for it. The final
-snapshot combines the canonical event proof with the entire current candidate
-roster and manager grant. `work_routing_response.py` also joins the actual response,
-its HumanInput receipt and Work event, comparing the full displayed explanation
-with canonical command data. That proof remains required during explicit Show
-and V6 recovery, after every provider await. The same bounded hold applies while the causal attempt
-is unresolved. Existing explicit wrong-person follow-ups keep their own receipt
-and source family.
 
 `notifications.py` owns class preferences and optional-news budgets. The sender's
 `proactive` switch remains false until notification entry points are complete.
@@ -278,11 +270,10 @@ types; only SQL dates and booleans are normalized into read-only source facts.
 Account and role joins occur once outside member subqueries. Missing members
 fail qualification; compiling a dialect is not evidence of runtime execution.
 
-`work_digest_members.py` derives navigation from current question, routing,
+`work_digest_members.py` derives navigation from current question,
 review, result and colleague-news owners. Saved sources must be untouched,
 unsent presentations; a pending-preview validator never invents a dispatch.
-Final projections retain source events, exact claims, referenced Spaces, routing
-rosters, result identities and optional route permissions. Colleague-news titles
+Final projections retain source events, exact claims, referenced Spaces, result identities and optional route permissions. Colleague-news titles
 use the compact news read, without fetching or joining an actionable assignment
 preview. Digest titles do not read file bytes or grant action authority. Delivery and item controllers still
 own whole-batch claims, acknowledgements and complete preview admission.
@@ -342,42 +333,6 @@ A changed principal, configuration or source authority retires the read; read-on
 owners retain inspectable content without actionable requests. No chat list or
 summary scheduler is installed by this collector.
 
-`work_routing.py` reads owner-authenticated grants and active accounts before
-capping six recipient buttons. Information needs Use+Inspect; decisions/reviews
-need Manage+Inspect. The latest wrong recipient is excluded, but their follow-up ends when the request
-or assignment revision changes; names, never IDs,
-label choices. `Acts.route` serializes body capture and exact receipt recovery;
-HumanInput's borrowed admission fences binding/account/policy at commit. Routing
-grants no access and ignores the action pause. `work_routing_delivery.py` freezes initial recipient selection in a closed V5
-request basis. Its dedicated source requires current manager authority and a
-final joined snapshot of every candidate's grants and account state, including
-the current recipient before wrong-person exclusion. No password hashes enter
-that compact projection. Full ACK alone arms the final button group. Protected
-notifications show only a teaser; ordinary question recovery cannot turn routing
-into an answer prompt. Routing-specific recovery uses V6 and the same full-roster final snapshot for
-refresh, acknowledged Show and failed-anchor repair. Generic recovery accepts
-only ordinary V1/V2 questions; it cannot reinterpret interaction drafts.
-Recovery preserves historical ACKs, holds unresolved operations and arms fresh
-controls only after full delivery. Multipart Show clears its teaser first. Failed
-routing anchors require guarded source-aware repair, which starts a new current
-presentation, retaining a consumed Show as reply ownership. Explicit Show and
-its later refreshes bypass proactive preferences; the final source read proves
-the original Show receipt. Retain that exact consumed proof while its parent
-exists, and require it under lock before recovery mutates controls. Complete ACK
-validation precedes control activation,
-and repair cannot consume another presentation’s controls.
-
-`work_routing_admission.py` reserves acknowledged recipient choices in the same
-writer as their immutable Work Act. The command retains the displayed request
-revision and recipient, capturing the current general request CAS only once.
-Replays use the saved body, including after the canonical routing event changes
-the request. A reserved group without its journal cannot recreate an action.
-The borrowed final snapshot checks manager/source and selected-account/grant
-facts; candidate disablement is a recipient refusal, not an owner-account state.
-Routing ignores the action pause and grants no access. The receipt worker owns
-execution; this primitive installs no chat handler. Actual effects use the
-separate final authority fence below; journal admission alone grants no effect.
-
 `work_interactions.py` renders complete unsubmitted confirmation/prompt views.
 Its closed JSON state retains normalized text and the displayed `seen` basis;
 all comments precede separate final-part controls. A stale changes draft requires
@@ -413,10 +368,10 @@ journal attempt before a fresh effect and again before commit. `work_authority.p
 prepares the journal attempt's route provider off-writer. Domain admission uses
 `work_effect_authority.py`: after the service's instance/Work/request locks, it
 retains link then Act locks through commit. Owner/role/connection/grant/policy,
-exact original Act and selected routing-account/grant facts share the final SQL
-snapshot after provider awaits. No nested account checkout is allowed. Current
-manager access gates management effects; only decide/accept honor the action
-pause. Recipient refusal never disables the actor's account. Canonical receipt
+and the exact original Act share the final SQL
+snapshot after provider awaits. No nested account checkout is allowed. Only the
+owner answers, decides and accepts; only decide/accept honor the action
+pause. Canonical receipt
 recovery happens before this fresh-effect gate and never repeats the command. Review commands
 use the complete displayed basis and captured Work CAS. The bounded worker only
 retries admitted service calls with no conclusive refusal, never settings, files,
@@ -424,9 +379,12 @@ network or transcription. Explicit activation has its own source and receipt own
 
 `work_start_actions.py` journals explicit activation requests without installing
 chat controls or capacity offers. A fresh intent checks the displayed
-assignment revision before creating its own idempotent Work conversation. An
-authorized earlier attempt conversation can be reused; the ordinary bot chat
-conversation is never selected. Every retry uses the saved `ActivateWork` body
+assignment revision and names no conversation: the host runs every attempt in the
+assignment's own, which its first activation starts. Start therefore needs no
+permission to create a conversation, and a chat conversation is never selected. A
+Start saved by an earlier release names one; `work_start_conversations.py` closes it
+as `conversation-changed` without sending it, or leaves it uncertain while an attempt
+it was admitted to is unresolved. Every retry uses the saved `ActivateWork` body
 through the shared Gateway helper, preserving host capacity, retained promises,
 storage admission and run ownership.
 
@@ -450,7 +408,7 @@ counter, so known busy replies do not exhaust the unknown-response budget.
 Cancel commits its fence without
 waiting for the in-flight call, preserves unknown admission, and allows a late
 known receipt to settle it. Source-owned outcomes, capacity offers, stale
-conversation/execution child recovery and chat controls remain separate pieces.
+execution recovery and chat controls remain separate pieces.
 Existing request-owned outcome recovery excludes execution primitives. Retention
 preserves activation journals pending their complete delivery/continuation owner;
 unknown or still-runless admissions cannot fall through legacy closed-act deletion.
@@ -645,8 +603,7 @@ journal. These existence probes use opaque text identities on both SQL dialects.
 issuing commands or installing controls. Unknown actions never become a failed
 save. A known attempt-closing refusal keeps the original confirmation; a retained
 uncertain operation offers only its original retry. Plain replies to decisions or
-reviews are comments. The text renderer uses the plain wrong-recipient acknowledgement;
-the outcome planner can replace it with current manager routing choices. New
+reviews are comments. New
 outcomes offer eligible native controls beneath their current complete preview;
 older saved contexts preserve their original web navigation. The central `errors.text_key_for` reads typed refusal codes
 and classes, never exception sentences; `key_for_reader` owns manager wording.
@@ -698,7 +655,7 @@ An independently scoped witness retains its actual original ACK and primary
 through combined public-control/journal loss. Such holds never renew consent or
 authorize a retry; native entry still needs its actual source and control.
 
-Completed routing and decisions use a V2 edit proof tied to the original
+Completed decisions use a V2 edit proof tied to the original
 command's acknowledged selection, message and protection. A decision resolves
 its confirmation prompt with the canonical event statement and timestamp in the
 reader's timezone. Its event also updates the exact earlier request identified
@@ -710,31 +667,7 @@ when an earlier queued result already consumed its controls. Missing/incompatibl
 anchors hold with `work-outcome-refresh-required`; the next receipt observation
 replans current content as a new message, retaining old ACKs and the original
 input/action. It never repeats the command. Assignment topics and relocation
-belong to the later topic feature.
-`work_routing_followups.py` gives a completed wrong-person response one direct
-routing reply through a closed V3 outcome basis. It uses the canonical response,
-current manager/source/privacy and full recipient roster; others retain the plain
-acknowledgement. Explicit replies bypass proactive preferences. Full ACK both
-settles the input and enables recipient choices. Routing admission rechecks that
-shown reply, original completed response and both domain events in its final
-writer, alongside current manager and selected-account authority. The new choice
-owns a separate immutable routing operation; its success edits the exact shown
-selection. A damaged ACK cannot supply captured choices. Already acknowledged
-outcomes remain deduplicated.
-
-`work_followup_refresh.py` refreshes an acknowledged recipient list only through
-its actual old choice. The V4 outcome carries that consumed refresh proof, while
-keeping the original completed response and input immutable. Known recipient
-refusals may refresh; unresolved routes retain their original operation and controls.
-Fresh choices inherit the old lifetime and activate only after full ACK. Both the
-writer and SDK reprove the consumed choice and original input after other awaits.
-Source drift holds the refresh with `work-outcome-refresh-required`; explicit
-replay can repair that saved intent into a new source-qualified delivery, preserving
-old parts and never repeating the command. The input stays completed throughout.
-Retention pins that exact input while current, unexpired recipient choices or
-pending refreshes need it; pending delivery also retains the consumed proof and
-its old parent. Ordinary age collection resumes when those dependencies end.
-The full controller still owns fresh-request recovery, dispatching explicit action
+belong to the later topic feature. The full controller still owns fresh-request recovery, dispatching explicit action
 retries and refreshes, and installation of the receipt observer.
 
 `work_outcome_recovery.py` observes Work journals without issuing commands.
@@ -1683,59 +1616,19 @@ when the authorized tool set contains the proposal tool.
 
 Known execution-generation refusal permits one durable fresh-execution read for
 the same operation and body. The final owner wait rechecks lifetime and deadline.
-Known conversation/Space refusal permits one deterministic `activate_context`
-child, after receipt reconciliation and global absence of the original native
-operation. Its body changes only operation and thread IDs; original Work CAS and
-consent remain fixed. A typed refusal alone cannot prove absence of an earlier
-runless promise, which stays with its original operation.
+A conversation or Space refusal ends the Start; a later Start is a new operation.
 
-The original Start persists a closed conversation plan before off-writer resource
-creation. Planning, staged and ended phases distinguish preparation recovery from
-a missing admitted journal. First staging checks global child operation absence;
-a staged missing child never reconstructs intent. Reciprocal signatures bind the
-original scope, body, source and authorization timestamp. The child retains the
-earliest original Start/composite consent deadline for fresh admission and
-automatic recovery, with the original retry pacing. The final
-prepared SQL projection qualifies the actual root, absence facts and original
-callback/news/composite source, ignoring only its own qualified child reservation.
-There is no synthetic child button or new consent grant.
+An earlier release gave a refused Start a second conversation through one
+`activate_context` child. Nothing creates one now: such a saved family is read,
+shown, retained by its reciprocal signatures and closed together with its root.
+Cancel fences root and child in one borrowed binding writer. Retention discovers the
+closed child kind and deterministic native operation evidence independently of
+optional relation JSON; it grants no effect authority.
+`test_telegram_saved_starts.py` covers closing one and starting again.
 
-An acknowledged Retry freezes the actual effective child's complete journal
-snapshot. Its claim writer rechecks that snapshot after receipt/provider waits,
-so a stale counter or continuation can observe receipts but cannot authorize
-another attempt. Explicit Retry reaches uncertain children and refused children
-with their exact unresolved native promise. Beyond the original deadline, only
-an exact runless promise admitted before that deadline can finish; the final
-transaction requalifies its original actor, body, thread, source and authority.
-There is no new child or fresh admission after expiry. Unknown unadmitted intents
-lose Retry and remain available for read-only observation through their Work link.
-
-Cancel fences root and child in one borrowed binding writer. Conclusive
-no-admission cancellation ends the family; unknown/runless promises remain held.
-Only the actual child's activation event seeds canonical status. The root records
-an effective receipt wrapper. Recovery checks current authority and immutable
-event/body/attempt identity, preserving the child's saved receipt through later
-progress, settlement and successor attempts. Terminal or damaged families leave
-automatic root selection without abandoning their read-only receipt ownership.
-
-Retention discovers the closed child kind and deterministic native operation
-evidence independently of optional relation JSON. It pins only original scoped
-ancestry and never grants effect authority. Closed cancellation can expire its
-old controls; missing/corrupt journals stay held. The kind uses the existing
-journal column and introduces no schema change.
-
-`test_telegram_start_context_{recovery,ownership,delivery,lifecycle}.py` covers
-actual SQL/native admission and recorded SDK ancestry on both databases. Its
-offline launcher and explicit scripted capacity adapter are disclosed test
-boundaries; these cases do not establish worker or container provenance.
-The native-entry regression creates another instance through the actual
-instance/Space services and admits its conflicting operation after child staging.
-Final SQL qualifies global child events and attempts as one exact original
-promise, refusing foreign or ambiguous evidence before admission.
-
-`work_details.py` reads canonical Work, question and conversation facts, then
-joins current assignment, adopted definition, recipient/account, grants,
-lifecycle, conversation metadata and personal custodian facts after provider
+`work_details.py` reads canonical Work and question facts, then
+joins current assignment, adopted definition, owner/account, grants and
+lifecycle facts after provider
 waits. `prepare_detail` borrows its caller's writer. `work_view_reads.py` joins
 all displayed rows in one final read; it retains the opaque list snapshot's
 membership, order and expiry without a separate store checkout per row.
@@ -2083,7 +1976,7 @@ drains its extraction work on shutdown.
 
 `test_telegram_work_worker.py` follows the default supervisor's actual instance
 chat through a worker-produced proposal, full SDK acknowledgement, explicit
-Save and Start, a separate Work conversation, `read_work_context`, `report_work`
+Save and Start, the assignment's conversation, `read_work_context`, `report_work`
 and a source-qualified review delivery. It uses the real provider SDK and Gateway
 worker with recorded network transports, one SQL engine, directory-backed
 prepared storage, an explicit ready host/health route, memory checkpoints and
@@ -2173,10 +2066,8 @@ ambiguous families remain held. Shutdown drains admitted maintenance and private
 extraction work before retiring their storage and HTTP clients.
 
 Definitive command refusals commit a fixed reply and route completion instead of
-holding the polling suffix. Use-only readers get the appropriate Inspect message;
-disabled Work refuses drafting without an inference and offers Settings only to
-managers when a public address is configured. Fixed wording reads current
-Use-visible instance/supervisor identity, without qualifying private Work content.
+holding the polling suffix. Every synth takes assignments. Fixed wording reads current
+instance/owner identity, without qualifying private Work content.
 Unexpected failures and already-owned private requests retain their existing
 recovery custody. Discard/Back observers receive their caller's original guard,
 and execution-notice creation checks it again after flushing and before commit.
@@ -2184,9 +2075,8 @@ Receipt settlement remains separate from fresh presentation admission.
 
 `work_callback_denials.py` owns fixed permission replies for actual unadmitted
 Start, Save and Save + Start gestures. Inspect loss uses only current Use-visible
-identity and supervisor metadata. Capability loss reuses the actual Save and
-Start permission predicates; conditional conversation reuse joins the current
-`WorkDetailProjection`. Manage absence alone does not deny these actions.
+identity and owner metadata. Capability loss reuses the actual Save and
+Start permission predicates. Manage absence alone does not deny these actions.
 Creation and SDK checks bind the complete actual group, full original ACK,
 signature, age, unadmitted draft lineage, current denial and global operation
 absence. Provider/SQL uncertainty holds the reply. The original control remains
@@ -2258,8 +2148,7 @@ uses the real draft, delegate, exact full original Save consent and canonical
 assignment notice. Initial `read_family` and final joined `DelegateFamily`
 checks veto surviving no-due children or siblings, even with damaged forward
 metadata. Global native events, launch promises and any deterministic activation
-child also veto this exception. Current Inspect loss uses `assign.no_access`;
-current write-capability loss uses the ordinary fixed permission wording.
+child also veto this exception. Current write-capability loss uses the ordinary fixed permission wording.
 For an empty-target composite whose primary is conclusively refused, only the
 existing bookkeeping transition from `awaiting_primary` to `refused` is
 equivalent in this proof's signature. All other continuation, source, counter,
@@ -2298,15 +2187,12 @@ source/privacy/claim SDK checks. Only the fresh acknowledged Start gesture
 transfers the original wait and admits a new activation.
 
 
-### Policy-disabled save replies
+### Refused save replies
 
-A conclusively refused `work-off` delegation with no canonical save event may
-render its private card while the adopted Work policy is disabled. Only this
-read-only presentation bypasses `DraftProjection`'s enabled-policy predicate;
-draft identity, lineage, original consent, current Use/Inspect, account, role,
-binding and final SQL source fences remain required. Effect admission retains
-the enabled-policy check. Unknown or committed saves retain their existing
-receipt/recovery priority.
+A conclusively refused delegation with no canonical save event renders its private
+card with the original Retry. A `work-off` refusal saved by an earlier release is
+such a one: it shows `assign.not_saved` and its Retry saves the same operation.
+Unknown or committed saves retain their existing receipt/recovery priority.
 
 The final joined definition decides current wording: after Work is re-enabled,
 the card says the assignment was not saved rather than claiming Work remains
@@ -2365,10 +2251,7 @@ that proof before changing the parent's phase. Unknown reads and actual children
 retain recovery. A typed current denial ends only an absent continuation; restored
 rights do not launch it automatically or renew its original consent.
 
-Current Start route requirements include conditional conversation creation.
 Minimal lifecycle/permission replies avoid current private Work projections.
-Work-off advice offers Settings only for current Manage and route access; exact
-URL/intent/part identity and loaded navigation configuration are checked again.
 Readiness advice reuses actual read-only execution checks. The generic
 `instance_send_policy(before_snapshot=...)` preparation runs after authority
 preflight and outside SQL; its joined ownership/claim/role projection stays last.

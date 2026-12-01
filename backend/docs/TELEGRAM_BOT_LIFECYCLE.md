@@ -5,7 +5,7 @@ preparation, polling, the supervisor, binding, tokens and health, a bot's profil
 [`app/telegram_bots/AGENTS.md`](../app/telegram_bots/AGENTS.md).
 
 Where this guide says Use or Inspect, read access to the agent; where it says Manage,
-read its owner. A policy belongs to every agent, whatever its custody was.
+read its owner. A policy belongs to every agent.
 
 ## Recovery
 
@@ -148,27 +148,27 @@ joined link, binding, owner, Use/Inspect provenance and policy/discard snapshot.
 The HTTP binding projection must agree; metadata is never an instance identity.
 The channel scope carries the instance ID separately from custom-agent names and
 adds the owner's stored time zone to human-message context. Browser setup checks
-current Use, employee policy and execution readiness before token inspection;
+current access, the policy and execution readiness before token inspection;
 the atomic writer locks instance/grants before owner links and checks policy.
 Final human/service authority is reread after all capacity reads. Same-bot token
 repair needs current Use but remains available during policy/execution holds or
 archival; swapping to a different bot uses new-setup admission.
 Setup keeps suspended instances connectable without reserving a workspace.
 
-`policy.py` stores employee Telegram settings in the existing policy table. Its
+`policy.py` stores every synth's Telegram setting in the existing policy table. Its
 reads and upserts drain admitted SQL through cancellation. Browser policy routes
-require a session, route ceilings and current Manage plus Inspect; personal
-assistants have no policy. The upsert borrows its writer for a fresh human and
+require a session and route ceilings. Everyone with access reads the value, its owner
+also the counts; only the owner changes it (`not-owner`, or `ownerless` when the
+synth has none, which keeps the stored value). The upsert borrows its writer for a fresh human and
 locked instance/grant admission on the authority's exact engine; no second
-session or provider call belongs in that writer. Counts intersect Use grants with connected links.
-List restrictions and privacy indicators include only Use-visible instances,
-including those without bots. A view without Manage always has other readers;
-for managers, inspect the current grants instead of inferring from custody.
+session or provider call belongs in that writer. Counts intersect the people with
+access with connected links. List restrictions include only instances the caller has
+access to, including those without bots.
 
 Delivery checks current instance policy at claim, each part and raw transport.
 Off skips pending delivery; protected strengthens saved parts before sending.
 Instance raw-send fences preflight the live host authority, then read link,
-instance, Use grant, custody, policy and discard intent in one final SQL snapshot;
+instance, access, policy and discard intent in one final SQL snapshot;
 no separate grant/policy refresh can publish an earlier protection decision.
 Lifecycle notices retain exact destination/revision and optional expected policy
 through SDK limiter waits. Live instance previews additionally need current Use;
@@ -265,7 +265,7 @@ uses a durable one-hour claim; `agent.deleted` claims once before the last dispo
 send, then removal records the captured public target/username in `agent_removed`.
 The browser lists only its owner's unseen events; reads do not mark them seen.
 
-`notices.profile_target` records the full public name and custody after a successful
+`notices.profile_target` records the full public name after a successful
 profile push. Reconciliation compares this, rather than Telegram's truncated name,
 marks changed links owed, and schedules an owner profile pass. Existing pending
 pushes keep their retry bounds. A rename during a push is observed on the next
@@ -276,13 +276,14 @@ navigation. `roles.py` reads the actual adopted definition through Inspect and
 matches its generated suffix to the current public role catalog; the definition's
 private description and soul never become Telegram text. Role-bearing saved
 greetings/help retain Inspect checks at delivery, including inside the SDK limiter.
-Privacy disclosure follows other Inspect readers (conservatively true for a
-non-manager), always including a colleague's assistant. `page_permissions` supplies
+The first and the privacy message say who reads the conversation and, on a shared
+synth, what it remembers, in the form of the reader; both facts are read at delivery,
+and neither follows how many people it is shared with. `page_permissions` supplies
 fresh grants and route ceilings to the shared URL builder; web routes still own
 actual authorization. Instance slash words never fall through to custom skills.
-Public profiles use only host name/custody metadata, with no role or owner label.
-Profile version 4 gives instance bots work/assign/new/stop/settings/help. Status
-remains a typed alias. Ordinary bots keep assistants/employees/new/stop/settings/help;
+Public profiles use only the host name, with no role or owner label.
+Profile version 5: instance bots keep work/assign/new/stop/settings/help. Status
+remains a typed alias. Ordinary bots have synths/new/stop/settings/help;
 custom bots keep new/stop/help. Existing links receive owed menus at their next start.
 
 `profile.py` owns a bot's public name, descriptions, menu and picture. `ProfileSync`
@@ -360,7 +361,7 @@ facts remain bound to the original instance, publication and run and never becom
 live capabilities. Recovery Files links require current Inspect at the final SDK
 boundary; full-files deletion wording additionally requires Manage. Public
 provider names come only from the validated public product identity, read off the
-event loop. A manager-only network refusal has no hostname in the host frame, so
+event loop. An owner-only network refusal has no hostname in the host frame, so
 the fixed reply uses its form without a hostname.
 
 Repeated startup guidance retains the `start.ws_failed` source key. Under the

@@ -7,7 +7,7 @@ A Telegram message to the ordinary chat or a custom agent runs through the exist
 channel manager and sender. `ChatTurns` (`app/telegram_bots/turns.py`) owns it from
 the accepted input to its last delivery, with the queue, Stop and Try again. Files,
 voice notes, questions and slash skills join this path; the module guide covers
-them. AI assistants, AI employees and Work are not on it. Schema stays
+them. Synths and Work are not on it. Schema stays
 `0044_telegram_assistant_ids`, configuration stays 55.
 
 ## Submission and observation

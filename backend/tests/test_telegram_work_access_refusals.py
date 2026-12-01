@@ -136,7 +136,7 @@ async def test_actual_start_press_explains_a_lost_capability(capture_environment
                         conversation = await conversations.create(actor=actor, instance_id=e.instance.id, creation_id=uuid4().hex)
                         execution = await conversations.execution(actor=actor, thread_id=conversation["thread_id"])
                         await WorkExecution(human.work).reserve(
-                            execution=execution, work_id=work["id"], request=ActivateWork(operation_id=control.id, expected_revision=work["revision"], expected_assignment_revision=work["assignment_revision"], thread_id=execution.thread_id)
+                            execution=execution, work_id=work["id"], request=ActivateWork(operation_id=control.id, expected_revision=work["revision"], expected_assignment_revision=work["assignment_revision"])
                         )
                     if change == "age":
                         e.clock.advance(timedelta(days=e.host.config.callbacks.max_age_days).total_seconds())

@@ -166,7 +166,7 @@ async def test_current_execution_retry_preserves_actual_native(capture_environme
             conversation = await e.app.state.agent_conversations.create(actor=requester, instance_id=e.instance.id, creation_id=uuid4().hex)
             execution = await e.app.state.agent_conversations.execution(actor=requester, thread_id=conversation["thread_id"])
             native_scope = await WorkExecution(service).reserve(
-                execution=execution, work_id=work["id"], request=ActivateWork(operation_id=uuid4().hex, expected_revision=work["revision"], expected_assignment_revision=work["assignment_revision"], thread_id=execution.thread_id)
+                execution=execution, work_id=work["id"], request=ActivateWork(operation_id=uuid4().hex, expected_revision=work["revision"], expected_assignment_revision=work["assignment_revision"])
             )
         # The list captures a fixed horizon; include the newly persisted Work.
         created = datetime.fromisoformat(work["created_at"])

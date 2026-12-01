@@ -107,7 +107,7 @@ async def test_saved_delegate_keeps_late_owners(capture_environment, monkeypatch
                         await WorkExecution(human.work).reserve(
                             execution=execution,
                             work_id=work["id"],
-                            request=ActivateWork(operation_id=activation_child_id(control.id), expected_revision=work["revision"], expected_assignment_revision=work["assignment_revision"], thread_id=execution.thread_id),
+                            request=ActivateWork(operation_id=activation_child_id(control.id), expected_revision=work["revision"], expected_assignment_revision=work["assignment_revision"]),
                         )
                     async with e.e.sf.begin() as writer:
                         (await writer.get(AgentInstanceRow, e.instance.id)).status = "suspended"

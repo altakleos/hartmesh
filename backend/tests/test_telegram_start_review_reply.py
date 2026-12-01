@@ -51,7 +51,7 @@ async def foreign_promise(e, operation_id):
     chat = await conversations.create(actor=e.actor, instance_id=e.instance.id, creation_id=uuid4().hex)
     execution = await conversations.execution(actor=e.actor, thread_id=chat["thread_id"])
     return await WorkExecution(e.human.work).reserve(
-        execution=execution, work_id=foreign["id"], request=ActivateWork(operation_id=operation_id, expected_revision=foreign["revision"], expected_assignment_revision=foreign["assignment_revision"], thread_id=execution.thread_id)
+        execution=execution, work_id=foreign["id"], request=ActivateWork(operation_id=operation_id, expected_revision=foreign["revision"], expected_assignment_revision=foreign["assignment_revision"])
     )
 
 
