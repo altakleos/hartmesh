@@ -307,9 +307,10 @@ class TelegramAuthority:
         return await await_drained(read())
 
     async def admit_instance(self, link: BotLink):
-        """The Gateway order: current Use, execution readiness, resident admission."""
+        """The Gateway order: current Use, execution readiness, resident admission, free room."""
         from app.gateway.storage_spaces import require_execution
         from deerflow.agent_instances.contract import AgentDenied
+        from deerflow.agent_instances.resident_preparation import require_free_room
 
         view = await self.instance_view(link)
         if view.status != "active":
@@ -318,6 +319,7 @@ class TelegramAuthority:
         residents = getattr(self.app.state.agent_instances, "residents", None)
         if residents is not None:
             await residents.admit(view, work=False)
+            await require_free_room(self.app.state.agent_instances.files, view)
         return view
 
     async def prepare_live_owner(self, owner_user_id: str) -> LiveOwnerCheck:

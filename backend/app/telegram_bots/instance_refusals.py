@@ -6,7 +6,8 @@ from app.telegram_bots.errors import STORAGE_REFERENCE_WORDS
 from deerflow.agent_instances.contract import Refusal
 from deerflow.utils.file_io import await_drained
 
-SEND_REFUSALS = frozenset({"execution-unavailable", "restarting", "run-limit", "storage-busy"})
+_SEND_KEYS = {"restarting": "refused.restarting", "run-limit": "busy.two_conversations", "storage-busy": "refused.files_busy", "files-full": "refused.files_full", "start-failed": "start.ws_failed"}
+SEND_REFUSALS = frozenset({"execution-unavailable", *_SEND_KEYS})
 
 
 @dataclass(frozen=True)
@@ -23,7 +24,7 @@ async def describe_send_refusal(authority, link, error: Refusal) -> SendFailure:
     # during the original readiness call. Counts never govern an existing bot.
     await await_drained(authority.instance_view(link))
     if error.reason != "execution-unavailable":
-        return SendFailure({"restarting": "refused.restarting", "run-limit": "busy.two_conversations", "storage-busy": "refused.files_busy"}[error.reason], error.reason == "run-limit")
+        return SendFailure(_SEND_KEYS[error.reason], error.reason == "run-limit")
     reason = error.extra.get("execution_reason")
     key = {"agents-none": "unavailable.off", "operator-hold": "unavailable.paused", "host-replaced": "unavailable.moved", "space-unverified": "unavailable.files_unchecked"}.get(reason, "unavailable.fix")
     if reason == "storage-unavailable":
@@ -35,7 +36,7 @@ async def describe_send_refusal(authority, link, error: Refusal) -> SendFailure:
 
 
 _CREATION_ISSUER = object()
-_CREATION_KEYS = frozenset({"busy.thread", "busy.two_conversations", "refused.restarting", "refused.files_busy", "unavailable.off", "unavailable.paused", "unavailable.moved", "unavailable.files_unchecked", "unavailable.fix"})
+_CREATION_KEYS = frozenset({"busy.thread", *_SEND_KEYS.values(), "unavailable.off", "unavailable.paused", "unavailable.moved", "unavailable.files_unchecked", "unavailable.fix"})
 _REFERENCE_KEYS = frozenset({"unavailable.moved", "unavailable.files_unchecked", "unavailable.fix"})
 
 
@@ -111,7 +112,7 @@ async def recheck_creation_refusal(host, link, record, original):
             residents = conversations.instances.residents
             if residents is not None:
                 await residents.admit(execution.instance, work=False)
-                await require_free_room(execution)
+                await require_free_room(conversations.instances.files, execution.instance)
         except Refusal as error:
             if error.status != 409:
                 raise

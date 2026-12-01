@@ -121,7 +121,7 @@ async def resident_run_admission(execution, run_manager, *, idempotency_key):
                 if state is not None and state.execution != "ready":
                     raise ExecutionUnavailable(state.reason)
                 await residents.admit(execution.instance, work=False)
-                await require_free_room(execution)
+                await require_free_room(execution.authority.instances.files, execution.instance)
                 await residents.take_slot(execution.instance, wait=True)
             elif residents.reservation_for(execution.instance, execution.work.attempt_id) is None:
                 raise ResidentStartingElsewhere(execution.instance.name)

@@ -85,7 +85,8 @@ async def test_a_recorded_retry_keeps_its_run_whatever_room_is_left(registry):
 async def test_a_quota_that_cannot_be_read_answers_as_the_creation_check_does(registry, error, refusal):
     residents, _records = _warm(registry)
     with pytest.raises(refusal):
-        await require_free_room(_reply(residents, AsyncMock(side_effect=error)))
+        execution = _reply(residents, AsyncMock(side_effect=error))
+        await require_free_room(execution.authority.instances.files, execution.instance)
 
 
 @pytest.mark.asyncio

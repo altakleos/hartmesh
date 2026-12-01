@@ -27,11 +27,10 @@ async def _validate(execution):
         raise ResidentStartFailed(execution.instance.name) from exc
 
 
-async def require_free_room(execution):
+async def require_free_room(files, instance):
     """Refuse a run whose Home is too full to work in, warm workspace or not."""
-    instance = execution.instance
     try:
-        quota = await execution.authority.instances.files.quota(actor=instance.principal, space_id=instance.home_id)
+        quota = await files.quota(actor=instance.principal, space_id=instance.home_id)
     except (AgentDenied, Refusal):
         raise
     except SpaceOperationPending as exc:
@@ -232,7 +231,7 @@ async def _attachment(execution, environment, residents, mounts, run_id):
             await residents.take_slot(instance, wait=True)
             # Capacity waiting releases the event loop; authority may change.
             await _validate(execution)
-            await require_free_room(execution)
+            await require_free_room(execution.authority.instances.files, instance)
             invoked = True
             with phase_span(TurnPhase.SANDBOX_CREATE):
                 attached = await await_drained(mounts.attach(actor=instance.principal, incarnation=claim.incarnation, resources=resources))
