@@ -7,7 +7,7 @@ import pytest
 import pytest_asyncio
 from _telegram_repository_test_support import db as db
 from test_telegram_instance_setup import setup_api as setup_api
-from test_telegram_instance_setup import test_current_use_connects_company_own_and_colleague_assistants as connect_current
+from test_telegram_instance_setup import test_current_access_connects_own_shared_and_ownerless_synths as connect_current
 from test_telegram_instance_setup import test_execution_refusal_precedes_token_and_carries_the_reason as refused_execution
 from test_telegram_instance_setup import test_target_is_rechecked_in_the_final_capacity_writer as writer_recheck
 from test_telegram_policy import policy_api as policy_api
@@ -23,7 +23,7 @@ async def seeded_timezone():
 @pytest.mark.asyncio
 async def test_instance_setup_keeps_the_loop_clear(setup_api):
     ZoneInfo.clear_cache()
-    await connect_current(setup_api, "company", None, "active")
+    await connect_current(setup_api, "shared", "shared", None, "active")
 
 
 @pytest.mark.asyncio

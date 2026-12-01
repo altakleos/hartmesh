@@ -12,7 +12,7 @@ from test_telegram_supervisor import _supervisor_logging as _supervisor_logging
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("kind", ["decision", "voice"])
-@pytest.mark.parametrize("change", ["capability", "inspect", "paused"])
+@pytest.mark.parametrize("change", ["capability", "access", "paused"])
 async def test_current_request_start_refusal(capture_environment, monkeypatch, tmp_path, kind, change):
     await request_primary(capture_environment, monkeypatch, tmp_path, kind, change)
 

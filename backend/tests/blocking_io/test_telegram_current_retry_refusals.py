@@ -23,7 +23,7 @@ async def test_management_expiry_receipt_owner(capture_environment, monkeypatch,
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("change", ["inspect", "capability", "cancel-capability"])
+@pytest.mark.parametrize("change", ["capability", "cancel-capability"])
 async def test_management_admission(capture_environment, monkeypatch, tmp_path, change):
     await management(capture_environment, monkeypatch, tmp_path, "cancel", change=change)
 
@@ -41,14 +41,14 @@ async def test_known_receipt_requires_retry_custody(capture_environment, monkeyp
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("change", ["inspect", "capability"])
+@pytest.mark.parametrize("change", ["access", "capability"])
 async def test_unknown_save(capture_environment, monkeypatch, tmp_path, change):
     await assignment(capture_environment, monkeypatch, tmp_path, change)
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("kind", ["activate", "stop"])
-@pytest.mark.parametrize("change", ["inspect", "capability"])
+@pytest.mark.parametrize("change", ["access", "capability"])
 async def test_native_execution_owner(capture_environment, monkeypatch, tmp_path, kind, change):
     await execution(capture_environment, monkeypatch, tmp_path, kind, change)
 

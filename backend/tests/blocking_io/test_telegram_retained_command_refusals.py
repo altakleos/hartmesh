@@ -21,7 +21,7 @@ from test_telegram_supervisor import _supervisor_logging as _supervisor_logging
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("kind", ["edit", "cancel"])
-@pytest.mark.parametrize("loss", ["manage", "inspect", "paused", "capability"])
+@pytest.mark.parametrize("loss", ["manage", "access", "paused", "capability"])
 @pytest.mark.parametrize("admitted", [True, False])
 async def test_retained_management_refusal(capture_environment, monkeypatch, tmp_path, kind, loss, admitted):
     await management(capture_environment, monkeypatch, tmp_path, kind, loss, admitted)
