@@ -186,7 +186,7 @@ async def test_notice_waits_for_real_instance_file_export_and_caption_ack(networ
     projection = e.seed["projection"]
     doc = projection["inventory"]["document"]
     witness = {"kind": "root_snapshot", "root_epoch": doc["root_epoch"], "message_id": projection["output"]["output_evidence"]["assistant_message_id"]}
-    doc["items"].append({"kind": "file", "path": "/mnt/user-data/outputs/result.txt", "surfaces": ["presentation_reference"], "witnesses": [witness]})
+    doc["items"].append({"kind": "file", "path": e.result, "surfaces": ["presentation_reference"], "witnesses": [witness]})
     projection["inventory"]["evidence"] = build_event_inventory_evidence(projection["output"]["output_evidence"], status="success", inventory_event_seq=projection["output"]["output_evidence"]["event_seq"] + 1, document=doc).model_dump(
         mode="json"
     )
@@ -202,7 +202,7 @@ async def test_notice_waits_for_real_instance_file_export_and_caption_ack(networ
     assert [call.endpoint for call in messages] == ["sendDocument", "sendMessage"]
     assert messages[0].parameters["caption"] == "The answer is ready."
     assert "one.example" in messages[1].parameters["text"]
-    assert e.native_reads == ["outputs/result.txt"]
+    assert e.native_reads == [e.stored]
     assert e.services.file_bytes_budget.used == 0
 
 

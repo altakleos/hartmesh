@@ -15,7 +15,7 @@ from _run_output_capture_test_support import capture_environment as capture_envi
 from _run_output_capture_test_support import output_store as output_store
 from langchain_core.messages import AIMessage, HumanMessage
 from test_agent_instances import instances as instances
-from test_instance_output_presentation import prepared
+from test_instance_output_presentation import prepared, real
 from test_output_inventory_profile import assemble_offline
 
 from deerflow.agent_instances.conversations import AGENT_EXECUTION_CONTEXT_KEY
@@ -147,7 +147,7 @@ async def test_instance_worker_seals_current_home_inventory(instances, capture_e
         assert doc.output_view.kind == "managed_outputs"
     elif case == "produced_file":
         assert doc.coverage == "complete"
-        assert any(getattr(item, "path", None) == "/mnt/user-data/outputs/current.txt" for item in doc.items)
+        assert any(getattr(item, "path", None) == real(execution, "outputs/current.txt") for item in doc.items)
     elif case == "proposal":
         from app.telegram_bots.assignment_proposal_source import validate_proposal_basis
         from app.telegram_bots.inbox import publication_identity
@@ -194,7 +194,7 @@ async def test_instance_worker_seals_current_home_inventory(instances, capture_e
         assert enriched["artifact"]["sandbox_network_denied"] == {"host": "example.org", "port": 443}
         matching = [item for item in doc.items if getattr(item, "value_sha256", None) == presentation_fragment_digest(enriched["artifact"])]
         assert len(matching) == 1 and matching[0].witness.message_id == enriched["id"]
-        assert any(getattr(item, "path", None) == "/mnt/user-data/outputs/result.txt" for item in doc.items)
+        assert any(getattr(item, "path", None) == real(execution, "outputs/result.txt") for item in doc.items)
         if case == "network_question":
             assert row["kwargs"]["output_evidence"]["reason"] == "human_input_required"
             request = tool_rows[-1]["content"]["artifact"]["human_input"]

@@ -288,7 +288,7 @@ def test_apply_network_response_refuses_before_the_provider_is_asked():
     state = {"sandbox": {"sandbox_id": "existing"}, "messages": [response]}
     set_sandbox_provider(provider)
     try:
-        with pytest.raises(Refusal, match="Only the person who owns Analyst"):
+        with pytest.raises(Refusal, match="Only the owner, who owns Analyst, can do this"):
             SandboxMiddleware()._apply_network_policy_response(state, Runtime(context=agent_context(manage=False)))
     finally:
         reset_sandbox_provider()

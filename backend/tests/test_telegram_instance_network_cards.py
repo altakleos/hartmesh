@@ -246,7 +246,7 @@ async def test_mixed_file_remains_deliverable_after_manage_is_withdrawn(network,
 
     e = network
     assert exports is e
-    e.seed = mixed_basis(e.record, paths=("/mnt/user-data/outputs/result.txt",), payload=network_request())
+    e.seed = mixed_basis(e.record, paths=(e.result,), payload=network_request())
     e.services.file_bytes_budget = FileBytesBudget(50_000_000)
     e.services.model_source = ModelSource(read_output=e.coordinator.read_output, human_input_source=e.services.human_inputs.source, outbox=e.services.outbox, http_owner=e.http_client)
     item = await offer(e)
@@ -254,7 +254,7 @@ async def test_mixed_file_remains_deliverable_after_manage_is_withdrawn(network,
     await hold(e, "shared")
     e.request.enqueue("sendDocument", result=sent(e, identity=701))
     await drain(e)
-    assert e.native_reads == ["outputs/result.txt"]
+    assert e.native_reads == [e.stored]
     assert [call.endpoint for call in e.request.calls if call.endpoint.startswith("send")] == ["sendDocument"]
     fresh = await e.services.outbox.get(e.link, item.id)
     assert fresh.parts[0]["state"] == "sent" and fresh.parts[0]["message_ids"] == [701]
