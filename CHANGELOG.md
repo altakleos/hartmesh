@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.2.0+hartmesh.89] - 2026-12-01
+
+### AI assistants and AI employees
+
+- Who may see or change an AI assistant or AI employee, its conversations and its files is decided in one place. People see the same screens and get the same answers as before. A person's file access on an agent follows their level on it, also where a stored file right says something else, as it can for a person an agent was shared with before sharing set both.
+
+No setting is added, renamed or removed.
+
+### Schema changes
+
+No database schema changes since v2.2.0+hartmesh.88.
+
 ## [2.2.0+hartmesh.88] - 2026-12-01
 
 ### AI assistants and AI employees
