@@ -135,7 +135,9 @@ def measure(bundle, user, page, agent, evidence, record):
     start = time.monotonic()
     window = record["measurement_window"] = {"budget_seconds": 300}
     previous = "My files"
-    locations = (("shared", "Company shared", LIBRARY), ("agent", TITLE, "Uploads"), ("personal", "My files", LIBRARY))
+    # A synth is listed under its name with its two places; its library opens on
+    # the folder the seed made there.
+    locations = (("shared", "Company shared", LIBRARY), ("agent", TITLE, "uploads"), ("personal", "My files", LIBRARY))
     try:
         for _ in range(20):
             for key, title, first_folder in locations:
@@ -143,7 +145,11 @@ def measure(bundle, user, page, agent, evidence, record):
                 if key == "agent" or not source.get_by_role("link", name=title, exact=True).is_visible():
                     source.get_by_role("button", name="Locations", exact=True).click(timeout=10000)
                     source = page.get_by_role("dialog", name="Locations")
-                link = source.get_by_role("link", name=title, exact=True)
+                if key == "agent":
+                    source.locator("summary").filter(has_text=TITLE).click(timeout=10000)
+                    link = source.get_by_role("link", name=TITLE + " · Library", exact=True)
+                else:
+                    link = source.get_by_role("link", name=title, exact=True)
                 expect(link).to_be_visible(timeout=10000)
 
                 def visit():
@@ -186,7 +192,7 @@ def measure(bundle, user, page, agent, evidence, record):
             eventually(lambda: waiting.is_file() or run.done(), timeout=120, interval=0.25)
             assert waiting.is_file() and not run.done(), "normal chat did not reach its final model call"
             overlap = time.monotonic()
-            for key, path, params, count in (folders[0], folders[2], controls[0], controls[3]):
+            for key, path, params, count in (folders[0], folders[2], controls[0], controls[2]):
                 held["concurrent"][key] = {}
                 observe(held["concurrent"], key, lambda: http_sample(user, path, params, count))
                 assert not run.done() and time.monotonic() - overlap < 60

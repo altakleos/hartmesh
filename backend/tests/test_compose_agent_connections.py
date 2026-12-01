@@ -86,27 +86,22 @@ def notice_services(compose):
         compose.invoke([*command, "rm", "--stop", "--force", *SERVICES])
 
 
-def create_employees(session):
-    name = "notice-reader"
-    session.request(
-        "POST", "/api/agents", json={"name": name, "model": "acceptance-model", "skills": [], "mcp_plugins": [], "allowed_subagents": ["general-purpose"], "work_policy": {"enabled": True}, "soul": "Read requested notices."}, expected=201
-    )
-    employees = []
-    for index in (1, 2):
-        settings = {"model": "acceptance-model", "skills": [], "allowed_subagents": ["general-purpose"], "work_policy": {"enabled": True}}
-        body = {"creation_id": uuid.uuid4().hex, "name": f"Notice reader {index}", "sharing": "shared", "brief": "Read requested notices.", "settings": settings}
-        instance = session.request("POST", "/api/agent-instances", json=body, expected=201).json()
-        employees.append(new_conversation(session, {"instance": instance, "definition": name}))
-    return employees
+def create_synth(session):
+    """One shared synth the administrator owns, with a conversation: the bundle lets a person own one."""
+    settings = {"model": "acceptance-model", "skills": [], "allowed_subagents": ["general-purpose"], "work_policy": {"enabled": True}}
+    body = {"creation_id": uuid.uuid4().hex, "name": "Notice reader", "sharing": "shared", "brief": "Read requested notices.", "settings": settings}
+    instance = session.request("POST", "/api/agent-instances", json=body, expected=201).json()
+    return new_conversation(session, {"instance": instance})
 
 
 def access_page(page, compose, agent, enabled):
     from playwright.sync_api import expect
 
-    reply = page.goto(f"{compose.url}/workspace/instances?instance={agent['instance']['id']}&tab=access", wait_until="domcontentloaded")
+    # The owner switches company connections on in the synth's settings.
+    reply = page.goto(f"{compose.url}/workspace/instances?instance={agent['instance']['id']}&tab=settings&section=connections", wait_until="domcontentloaded")
     assert reply.ok
     expect(page.get_by_text(agent["instance"]["name"], exact=True).first).to_be_visible(timeout=30000)
-    heading = page.get_by_role("heading", name="Connections", exact=True)
+    heading = page.get_by_role("heading", name="Company connections", exact=True)
     if enabled:
         expect(heading).to_be_visible(timeout=30000)
     else:
@@ -277,7 +272,7 @@ def test_company_connection_calls_switch(compose, session):
         await_execution_ready(session)
         assert features(session)["connections"]
         with notice_services(compose) as counts, signed_in_browser(compose, session) as page:
-            primary, _unaffected = create_employees(session)
+            primary = create_synth(session)
             access_page(page, compose, primary, True)
             refused = session.request("POST", REGISTRY + "/servers", json={"mcp_servers": {"excluded": server("notices-unlisted")}}, expected=400)
             assert refused.json() == {"detail": "MCP server 'excluded': MCP connections on this deployment must use a public HTTP(S) address."}
