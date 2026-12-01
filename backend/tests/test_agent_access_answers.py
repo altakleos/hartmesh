@@ -444,7 +444,9 @@ async def test_nobody_undoes_the_unfinished_change_that_takes_their_own_rights(s
         async with surface.sf() as session:
             row = await session.get(AgentLifecycleRow, (surface.agent.id, SHARED))
             rights = await session.get(SpaceGrantRow, (surface.agent.home_id, "human", "bob"))
-            assert (row.phase, row.resolved_by, rights.permissions if rights else 0) == ("pending", None, FILE_RIGHTS[after])
+            assert (row.phase, row.resolved_by) == ("pending", None)
+            # A person whose rights rose may take that half back, and no more.
+            assert (rights.permissions if rights else 0) == (FILE_RIGHTS[before] if (target, call) == ("manage-only-to-all", "abandon") else FILE_RIGHTS[after])
 
 
 @pytest.mark.asyncio
