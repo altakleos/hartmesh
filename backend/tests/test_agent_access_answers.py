@@ -32,7 +32,7 @@ from deerflow.persistence.spaces.model import SpaceRow
 from deerflow.spaces.attachments import SpaceAttachments
 
 PERMISSIONS = ["agents:read", "agents:write", "threads:read", "threads:write", "threads:delete", "runs:read", "runs:create", "runs:cancel", "memory:read", "memory:write"]
-STALE, WORK, PROPOSAL, OPERATION, CREATION = 999, "w" * 32, "e" * 32, "0" * 32, "1" * 32
+STALE, WORK, OPERATION, CREATION = 999, "w" * 32, "0" * 32, "1" * 32
 
 # Every caller is the same person: what they hold, and whether they are in the conversation.
 CALLERS = {"none": (None, False), "shared": ("shared", False), "shared-in": ("shared", True), "owner": ("owner", False), "owner-in": ("owner", True)}
@@ -56,7 +56,6 @@ AGENT = "/api/agent-instances/{instance_id}"
 CONVERSATION = AGENT + "/conversations/{thread_id}/files"
 BROWSER = "/api/file-browser/v1/agents/{instance_id}"
 UPLOAD = {"files": {"file": ("note.txt", b"note")}, "params": {"operation_id": CREATION}}
-BASIS = {"base_generation": STALE, "base_revision": "a" * 64, "candidate_digest": "b" * 64}
 
 # The generation, revision or operation of a write is stale, so that a caller
 # who may do it is told of a conflict and nothing changes for the next route.
@@ -70,8 +69,6 @@ ROUTES = {
     "lifecycle": ("GET", AGENT + "/lifecycle", {}),
     "memory": ("GET", AGENT + "/memory", {}),
     "memory-export": ("GET", AGENT + "/memory/export", {}),
-    "proposals": ("GET", AGENT + "/proposals", {}),
-    "proposal": ("GET", AGENT + f"/proposals/{PROPOSAL}", {}),
     "works": ("GET", AGENT + "/work", {}),
     "work": ("GET", AGENT + f"/work/{WORK}", {}),
     "work-history": ("GET", AGENT + f"/work/{WORK}/history", {}),
@@ -98,8 +95,6 @@ ROUTES = {
     "add-fact": ("POST", AGENT + "/memory/facts", {"json": {"content": "Fact"}}),
     "change-fact": ("PATCH", AGENT + "/memory/facts/missing", {"json": {"content": "Fact"}}),
     "delete-fact": ("DELETE", AGENT + "/memory/facts/missing", {}),
-    "decline": ("POST", AGENT + f"/proposals/{PROPOSAL}/decline", {"json": {}}),
-    "adopt": ("POST", AGENT + f"/proposals/{PROPOSAL}/adopt", {"json": BASIS}),
     "delegate": ("POST", AGENT + "/work", {"json": {"operation_id": CREATION, "objective": "Review", "success_criteria": "Reviewed"}}),
     "command": ("POST", AGENT + f"/work/{WORK}/commands", {"json": {"operation_id": OPERATION, "expected_revision": STALE, "expected_assignment_revision": STALE, "action": "cancel"}}),
     "input": (
@@ -137,7 +132,6 @@ ROUTES = {
 
 ANSWERS = {
     "gone": (404, {"detail": "This synth is not available.", "reason": "unavailable"}),
-    "session": (401, {"detail": {"code": "token_invalid", "message": "Token error: malformed"}}),
     "no-file": (404, {"detail": "Resource or file is unavailable"}),
     "no-write": (403, {"detail": "You do not have permission to change these files."}),
     "set-up": (409, {"detail": "Only an AI assistant or AI employee whose setting up did not finish can be removed this way.", "reason": "not-removable"}),
@@ -177,10 +171,9 @@ def _application(agents, authority, threads, monkeypatch):
 
 async def _tables(sf):
     from deerflow.persistence.agent_instances.human_input import HumanInputEventRow, HumanInputReadRow, HumanInputRequestRow, HumanInputResponseRow
-    from deerflow.persistence.agent_instances.proposals import AgentProposalRow
     from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow, AgentWorkRow
 
-    models = (AgentWorkRow, AgentWorkAttemptRow, AgentWorkEventRow, HumanInputRequestRow, HumanInputResponseRow, HumanInputEventRow, HumanInputReadRow, AgentProposalRow)
+    models = (AgentWorkRow, AgentWorkAttemptRow, AgentWorkEventRow, HumanInputRequestRow, HumanInputResponseRow, HumanInputEventRow, HumanInputReadRow)
     async with sf.kw["bind"].begin() as connection:
         await connection.run_sync(lambda sync: Base.metadata.create_all(sync, tables=[model.__table__ for model in models]))
 
@@ -189,7 +182,6 @@ async def _tables(sf):
 async def surface(instances, tmp_path, monkeypatch):
     """One agent, one deleted agent and one conversation; only the caller's rows vary."""
     from app.gateway.routers import agent_instances as routes
-    from deerflow.agent_instances import proposal_tools
 
     # A conversation's file receipt is named with the deployment's signing key.
     monkeypatch.setattr("app.gateway.auth.config._auth_config", AuthConfig(jwt_secret="s" * 48))
@@ -200,7 +192,6 @@ async def surface(instances, tmp_path, monkeypatch):
     SpaceAttachments(agents.files, ContainedProvider())
     monkeypatch.setattr(agents.files, "quota", AsyncMock(return_value={"available_bytes": 128 << 20, "available_inodes": 100}))
     monkeypatch.setattr(routes, "_get_host_memory_manager", lambda: backend(tmp_path))
-    monkeypatch.setattr(proposal_tools, "installed_forms", lambda _extensions: True)
     monkeypatch.setattr("deerflow.config.app_config.agent_connections_enabled", lambda: False)
     snapshot = DefinitionSnapshot.capture(owner_id="alice", config={"name": "analyst", "work_policy": {"enabled": True}}, soul="Help.")
     agent = await create(agents, custody="company", snapshot=snapshot)
@@ -371,10 +362,7 @@ async def test_a_person_reads_and_writes_their_own_conversation_whatever_they_ho
 
 
 def test_every_route_that_names_an_agent_is_recorded(surface):
-    recorded = {
-        (method, path.partition("?")[0].replace(WORK, "{work_id}").replace(PROPOSAL, "{proposal_id}").replace(OPERATION, "{operation_id}").replace("/notices", "/{connection_id}").replace("/facts/missing", "/facts/{fact_id}"))
-        for method, path, _ in ROUTES.values()
-    }
+    recorded = {(method, path.partition("?")[0].replace(WORK, "{work_id}").replace(OPERATION, "{operation_id}").replace("/notices", "/{connection_id}").replace("/facts/missing", "/facts/{fact_id}")) for method, path, _ in ROUTES.values()}
     named = {(method, route.path) for route in surface.app.routes if isinstance(route, APIRoute) and "{instance_id}" in route.path for method in route.methods}
     assert named <= recorded
 
