@@ -32,7 +32,7 @@ def test_snapshot_qualification_uses_its_own_dispatch_and_authenticates_the_inst
 def test_snapshot_only_profile_collects_the_real_mounted_case():
     cases = (
         "tests/test_compose_snapshot_publications.py::test_the_same_share_survives_interruption_of_an_output_transcript_and_manifest",
-        "tests/test_compose_employee_sharing.py::test_manager_shares_a_colleagues_words_and_home_output",
+        "tests/test_compose_employee_sharing.py::test_nobody_publishes_a_synths_conversation_and_a_colleague_reads_it_once_added",
     )
     environment = {**os.environ, "GITHUB_ACTIONS": "true", "HARTMESH_REQUIRE_BUNDLE_INSTANCES": "1", "HARTMESH_VERIFY_SHARED_SNAPSHOTS": "1"}
     args = [sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", *(case.split("::")[0] for case in cases)]

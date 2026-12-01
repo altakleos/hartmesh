@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+import pytest_asyncio
 from _conversation_people_test_support import CAROL, people_case
 from _storage_spaces_test_support import ALICE, BOB, operation
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
@@ -33,7 +34,7 @@ def one(instances):
     return instances
 
 
-@pytest.fixture
+@pytest_asyncio.fixture
 async def case(one, monkeypatch):
     from app.gateway import services
 

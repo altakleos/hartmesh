@@ -121,5 +121,6 @@ async def people_case(instances, monkeypatch, *, shared_with=(BOB, CAROL), shari
     monkeypatch.setattr(deps, "get_current_user_from_request", signed_in)
     monkeypatch.setattr("app.gateway.routers.spaces.get_current_user_from_request", signed_in)
     monkeypatch.setattr("app.gateway.auth.people.lookup_people", directory)
+    app.state.feedback_repo = SimpleNamespace(list_by_thread_grouped=AsyncMock(return_value={}), list_by_run_ids=AsyncMock(return_value={}), list_by_run=AsyncMock(return_value=[]), delete_by_thread=AsyncMock())
     agents.execution_probe = AsyncMock(return_value=SimpleNamespace(execution="ready", reason=None))
     return People(agents, authority, threads, sf, app, agent, turned_off)

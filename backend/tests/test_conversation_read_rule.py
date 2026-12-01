@@ -64,7 +64,9 @@ async def told(case, monkeypatch, *, kind="conversation"):
     monkeypatch.setattr("app.gateway.routers.console.get_session_factory", lambda: case.sf)
     chat = await case.conversation(BOB, kind=kind)
     metadata = {DEERFLOW_ORIGIN_KEY: make_origin("schedule"), "agent_instance_id": case.agent.id}
-    await case.app.state.run_store.put("finished", thread_id=chat, user_id="bob", status="success", metadata=metadata, total_tokens=7, model_name="m")
+    await case.app.state.run_store.put("finished", thread_id=chat, user_id="bob", status="success", metadata=metadata, model_name="m")
+    async with case.sf() as session, session.begin():
+        (await session.get(RunRow, "finished")).total_tokens = 7
     await case.app.state.run_event_store.put(thread_id=chat, run_id="finished", category="message", event_type="llm.ai.response", content={"type": "ai", "id": "answer", "content": "Anna earns 90"})
     return chat, "finished"
 
@@ -88,7 +90,7 @@ ELSEWHERE = {
 
 
 def _path(template, values):
-    return re.sub(r"\{([a-z_]+)(:[a-z]+)?\}", lambda match: values.get(match.group(1), "mnt/user-data/outputs/note.txt" if match.group(2) else "x" * 32), template)
+    return re.sub(r"\{([a-z_]+)(:[a-z]+)?\}", lambda match: values.get(match.group(1), "mnt/user-data/outputs/note.txt" if match.group(2) else "a" * 32), template)
 
 
 @pytest.fixture(scope="module")
@@ -147,7 +149,7 @@ async def test_every_route_of_a_thread_answers_a_person_outside_it_as_an_unknown
             elif template.startswith("/api/runs/") and outsider == "deleted":
                 continue  # Its runs are deleted with it, so there is nothing to name.
             answer = await client.request(method, url, **options)
-            assert (answer.status_code, answer.content) == (404, UNAVAILABLE), (method, template, answer.status_code, answer.text[:200])
+            assert (answer.status_code, answer.content) == (404, b"" if method == "HEAD" else UNAVAILABLE), (method, template, answer.status_code, answer.text[:200])
             asked += 1
     assert asked > 80
 

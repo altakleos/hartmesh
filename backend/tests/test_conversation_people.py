@@ -1,6 +1,7 @@
 """Adding a colleague to a synth's conversation, leaving it, and what ends it."""
 
 import asyncio
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 
 import pytest
@@ -11,6 +12,7 @@ from test_agent_conversations import join
 from test_agent_instances import instances as instances
 from test_agent_instances import owned_by, set_access
 
+from app.gateway import conversation_people as gateway
 from app.gateway.conversation_people import delete_abandoned_conversations
 from deerflow.agent_instances import conversation_people
 from deerflow.agent_instances.contract import AgentDenied
@@ -276,16 +278,29 @@ async def test_the_last_persons_leave_and_a_delete_sent_together_delete_it_once(
 
     case = await people_case(instances, monkeypatch)
     chat = await case.conversation(BOB)
-    entered, go, removals = asyncio.Event(), asyncio.Event(), []
-    remove = routes.delete_thread_remains
+    manager = case.app.state.run_manager
+    asked, reserved, go, removals = [], asyncio.Event(), asyncio.Event(), []
+    remove, reserve, lock = routes.delete_thread_remains, manager.reserve_thread_operation, routes.goal_thread_lock
 
-    async def held(request, thread_id, **options):
+    async def removed(request, thread_id, **options):
         removals.append(thread_id)
-        entered.set()
-        await go.wait()
         return await remove(request, thread_id, **options)
 
-    monkeypatch.setattr(routes, "delete_thread_remains", held)
+    @asynccontextmanager
+    async def held(*args, **options):
+        async with reserve(*args, **options) as record:
+            reserved.set()
+            await go.wait()
+            yield record
+
+    def locked(thread_id):
+        asked.append(thread_id)
+        return lock(thread_id)
+
+    monkeypatch.setattr(routes, "delete_thread_remains", removed)
+    monkeypatch.setattr(manager, "reserve_thread_operation", held)
+    for module in (routes, gateway):
+        monkeypatch.setattr(module, "goal_thread_lock", locked)
 
     async def delete():
         async with case.client(BOB) as client:
@@ -295,8 +310,11 @@ async def test_the_last_persons_leave_and_a_delete_sent_together_delete_it_once(
     if first == "delete":
         calls.reverse()
     earlier = asyncio.create_task(calls[0]())
-    await asyncio.wait_for(entered.wait(), 60)
+    await asyncio.wait_for(reserved.wait(), 60)
     later = asyncio.create_task(calls[1]())
+    async with asyncio.timeout(60):
+        while len(asked) < 2:
+            await asyncio.sleep(0.02)
     await asyncio.sleep(0.2)
     assert not later.done()
     go.set()

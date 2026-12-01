@@ -325,7 +325,8 @@ async def test_registered_instance_outputs_recheck_access_and_the_conversation(i
         safe = await client.get(endpoint + "page.html")
         assert safe.status_code == 200 and safe.headers["content-disposition"].startswith("attachment")
         # A person in the conversation downloads what it presented without any
-        # right on the Home, and loses both with their access to the synth.        exported = await client.get(endpoint + "result.txt", params={"download": "true"})
+        # right on the Home, and loses both with their access to the synth.
+        exported = await client.get(endpoint + "result.txt", params={"download": "true"})
         assert exported.status_code == 200 and exported.content == b"result"
         assert (await client.get(endpoint + "result.txt")).content == b"result"
         async with agents._sf() as session, session.begin():
