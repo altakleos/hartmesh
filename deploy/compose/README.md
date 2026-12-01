@@ -89,10 +89,9 @@ get explicit `environment:` entries and never see a provider key.
 | --- | --- |
 | `HARTMESH_USERS` | User slot count, 1–100; absent 10. (§ "Storage and agents"). |
 | `HARTMESH_USER_STORAGE_GIB` | User capacity, 1–1024 GiB; absent 1. (§ "Storage and agents"). |
-| `HARTMESH_AI_ASSISTANTS_PER_USER` | AI assistant slots per user, 0–10; absent 1. (§ "Storage and agents"). |
-| `HARTMESH_AI_ASSISTANT_STORAGE_GIB` | Assistant capacity, 1–1024 GiB; absent 1. (§ "Storage and agents"). |
-| `HARTMESH_AI_EMPLOYEES` | AI employee slots, 0–100; absent 10. (§ "Storage and agents"). |
-| `HARTMESH_AI_EMPLOYEE_STORAGE_GIB` | AI employee capacity, 1–1024 GiB; absent 1. (§ "Storage and agents"). |
+| `HARTMESH_SYNTHS` | Synths the company may have, and synth slots, 0–100; absent 10; 0 turns synths off. (§ "Storage and agents"). |
+| `HARTMESH_SYNTHS_PER_USER` | Synths one person may own, 0–100; absent 5. (§ "Storage and agents"). |
+| `HARTMESH_SYNTH_STORAGE_GIB` | Synth capacity, 1–1024 GiB; absent 1. (§ "Storage and agents"). |
 | `HARTMESH_COMPANY_STORAGE_GIB` | Company capacity, 1–1024 GiB; absent 1. (§ "Storage and agents"). |
 | `HARTMESH_TELEGRAM` | Whether this deployment has Telegram bots: `on` or `off`. Absent, `on`. `off` renders `telegram_bots.enabled: false`: no bot is polled, nothing is sent to any chat, the web app shows Telegram as switched off, and every bot link, token and setting is kept, so `on` brings every bot back without a new set-up. Any other value refuses to render: ``render_config: refusing to render: HARTMESH_TELEGRAM must be `on` or `off` ``. Write `off` before the first start of a copy that will run beside its original (§ "A copy of a deployment"). (§ "Telegram bots"). |
 | `HARTMESH_TELEGRAM_VOICE` | Which service turns a voice note into text: `auto`, `openai`, `gemini` or `off`. Absent, `auto`. A service is used only when the model list of this deployment already holds one of that provider's models at the provider's own address; `auto` takes OpenAI, else Gemini, else none. With none, a bot answers a voice note with one sentence that says voice notes are not switched on. Change it to `off` when recordings must never leave the deployment, or to one provider when both are listed and one is preferred. Any other value refuses to render: `render_config: refusing to render: HARTMESH_TELEGRAM_VOICE must be one of auto, openai, gemini, off`. (§ "Telegram bots"). |
@@ -105,7 +104,7 @@ get explicit `environment:` entries and never see a provider key.
 | `HARTMESH_PROVIDER_KEYS_SECRET_PREVIOUS` | Only while rotating that key: the old value, so keys wrapped under it are read and rewrapped under the new one at the next start (§ "Provider keys in the product"). |
 | `HARTMESH_PRIVATE_ENDPOINTS` | Private endpoints that an MCP connection or a custom model made in the product may use although they are not public: exact `host:port` pairs separated by commas, for example `mcp.internal.example:8443,10.0.4.7:9000`. No wildcard, and the port is always written. Absent -- which is what every existing tenant `.env` is -- none. An entry that is not a `host:port` pair is ignored and logged; it allows nothing and never stops a start. Read at Gateway start (§ "MCP connections"). |
 | `HARTMESH_BATCHES` | `off` (default) or `on`. Enables personal background batches and large jobs in agent conversations. [Limits and pre-disable procedure](#large-jobs-in-conversations). |
-| `HARTMESH_AGENT_CONNECTIONS` | Bundles with this switch accept `on` (default) or `off`. It controls company connection calls by AI assistants and employees. [Operation and rollback](#agent-connection-grants). |
+| `HARTMESH_AGENT_CONNECTIONS` | Bundles with this switch accept `on` (default) or `off`. It controls company connection calls by synths. [Operation and rollback](#agent-connection-grants). |
 | `SANDBOX_READY_TIMEOUT` | The cold-start readiness budget, `sandbox.ready_timeout` in the rendered `config.yaml`: whole seconds from 60 to 600. Absent -- which is what every existing tenant `.env` is -- the template's 120 applies. Anything else (zero, a negative or fractional number, text, a value outside the range) refuses to render and the Gateway does not start, so no value can turn the deadline off (§ "Sandbox readiness budget"). |
 | `SANDBOX_CAPACITY_WAIT_TIMEOUT` | How long an acquisition waits for one of the two sandbox slots when both are in active use and nothing is parked to evict, `sandbox.capacity_wait_timeout` in the rendered `config.yaml`: whole seconds from 0 to 60, where 0 refuses at once. Absent, the template's 5 applies. Anything else refuses to render, so no value makes the wait unbounded (§ "Memory budget"). |
 | `HARTMESH_SIGN_ON_ADMINS` | Sign-on only. Comma-separated email addresses that become the provider's `admin_emails`: an address on it is created as `admin` at its first sign-in, every other address as `user`. Absent, the deployment has **no administrator** (§ "Sign-in"). |
@@ -925,7 +924,7 @@ Two directories cross the container boundary:
   path: operator-owned deployment material that is not release content: the
   optional model file `HARTMESH_MODELS_FILE` names (§ "Operator-managed
   models") and the tenant bundle at `operator/tenant/` (§ "Tenant bundle").
-  Its `agents-hold` file stops AI assistant and AI employee execution (§ "Storage and agents").
+  Its `agents-hold` file stops synth execution (§ "Storage and agents").
   It sits beside `home/` rather than inside it
   on purpose -- `home/` is `DEER_FLOW_HOME`, whose `threads/` and `skills/`
   subtrees are what sandboxes bind-mount -- so nothing a chat user or an agent
@@ -2396,23 +2395,24 @@ attempt can occupy both sandbox slots; scheduler concurrency does not count Work
 
 ## Storage and agents
 
-An absent key means its default. With all seven keys absent, Compose prepares
-31 slots of 1 GiB: ten user slots, ten AI assistant slots and ten AI employee
-slots, plus one company slot. This reserves 31 GiB plus the disk headroom below.
-Each person may add one AI assistant; administrators may add up to ten company
-AI employees. Preparing slots does not create those agents. There is no key that turns storage off.
-To offer no agents, set `HARTMESH_AI_ASSISTANTS_PER_USER=0` and
-`HARTMESH_AI_EMPLOYEES=0`; personal and company files remain enabled.
-Complete the shared-mount and disk preflight before the first start or upgrade.
+An absent key means its default. With all six storage keys absent, Compose
+prepares 21 slots of 1 GiB: ten user slots, ten synth slots and one company
+slot. This reserves 21 GiB plus the disk headroom below. The company may have
+up to ten synths, and each person may own up to five. Preparing slots creates
+no synth. There is no key that turns storage off. To offer no synths, set
+`HARTMESH_SYNTHS=0`; personal and company files remain enabled. Complete the
+shared-mount and disk preflight before the first start or upgrade.
 
 A **Space** is a fixed-capacity ext4 filesystem inside a fully allocated image
 on the data disk. A **slot** is a prepared filesystem, assigned or free, with
-kind `user`, `assistant`, `employee` or `company`. The **pool** holds the slots
-at `/srv/hartmesh/spaces`. An AI assistant is a person's own agent; an AI
-employee is the company's agent. Counts and capacities below plan their storage;
-the counts permit creation and qualified execution at the defaults or the
-operator's configured limits. The product screens distinguish both kinds
-and support Files, Work, Memory, Access and Settings.
+kind `user`, `synth` or `company`. The **pool** holds the slots at
+`/srv/hartmesh/spaces`. A **synth** is a persistent AI agent with a name, a
+brief, one memory and a Space of its own. Anybody at the customer can create
+one and becomes its owner. When creating it, the person chooses between a
+private synth, which only they can ever use, and a shared synth, which they
+share with colleagues; the choice cannot be changed later. Its Space holds its
+library, which everyone it is shared with can read, and one working folder for
+each conversation, which only the people in that conversation can open.
 
 **Qualification and operator hold.** With managed storage enabled, the Gateway
 keeps execution closed until it has reconciled durable run ownership, retained
@@ -2427,7 +2427,7 @@ live foreign leases; other unknown resources and unconfirmed cleanup remain char
 The existing maintenance task retries qualification every 60 seconds, and sooner
 while a workspace it left pending is keeping execution closed: after 5 seconds,
 then 10, 20 and 40.
-Creating `/srv/hartmesh/operator/agents-hold` refuses new agent execution and
+Creating `/srv/hartmesh/operator/agents-hold` refuses new synth execution and
 causes maintenance to contain locally owned workspaces. A foreign Gateway's
 live lease remains protected. Remove the file to lift the hold; qualification
 must still succeed before execution resumes. The directory can be overridden
@@ -2488,7 +2488,7 @@ Missing storage prerequisites leave storage unavailable; they do not replace
 the configured backing with an ordinary directory.
 
 The one-shot checks the complete missing plan, prepares slots
-one at a time in company/user/assistant/employee order, mounts existing slots,
+one at a time in company/user/synth order, mounts existing slots,
 and updates its fstab block. The Gateway verifies the inventory and backing,
 then probes whether Docker sees the same bytes. It creates the company Space
 and assigns one User Space per eligible account. Startup and each 60-second
@@ -2512,7 +2512,7 @@ with no personal or Shared bind and no legacy-folder fallback. An unavailable
 company Space omits Shared while personal files remain usable. First-party file
 routes return a structured refusal when their own role is unavailable.
 
-**When an agent cannot reach a site.** A workspace reaches the sites of the standing list, `sandbox.network.allow_domains` of this profile's `config.yaml`, and no other (§ "`SANDBOX_EGRESS=allowlist` (the default)"). That list is the provider's, and nobody at the customer changes it. A person is asked about a blocked site in one case only: in a conversation of that person's own with the agent, when that person can manage it. The card "A site is blocked" then offers "Allow for 5 minutes" and "Keep blocked", and an allowance holds for every conversation and assignment of that agent for those minutes. Nobody is asked while an agent works on an assignment, nor in a conversation of a person who cannot manage it: the connection stays blocked, the work goes on, and the conversation shows one line that names the site. A reader who can manage the agent reads "{name} tried to reach {host}, which is not on the list of sites allowed here. Allow {host} for {minutes} minutes for all of {name}'s conversations and assignments, or keep {host} blocked. The permanent list is set by {provider}." Every other reader reads a line that says "which is not on the list of sites allowed here" and whom to ask. A request to add a site therefore reaches the provider, and widening the standing list remains the operator's decision, as for every sandbox. Web search and web fetch are not governed by the list: they run from the Gateway, as they do for an ordinary chat.
+**When a synth cannot reach a site.** A workspace reaches the sites of the standing list, `sandbox.network.allow_domains` of this profile's `config.yaml`, and no other (§ "`SANDBOX_EGRESS=allowlist` (the default)"). That list is the provider's, and nobody at the customer changes it. A person is asked about a blocked site in one case only: in a conversation of the synth's owner's own. The card "A site is blocked" then offers "Allow for 5 minutes" and "Keep blocked", and an allowance holds for every conversation and assignment of that synth for those minutes. Nobody is asked while a synth works on an assignment, nor in a conversation of anybody but its owner: the connection stays blocked, the work goes on, and the conversation shows one line that names the site. The owner reads "{name} tried to reach {host}, which is not on the list of sites allowed here. Allow {host} for {minutes} minutes for all of {name}'s conversations and assignments, or keep {host} blocked. The permanent list is set by {provider}." Every other reader reads a line that says "which is not on the list of sites allowed here" and whom to ask. A request to add a site therefore reaches the provider, and widening the standing list remains the operator's decision, as for every sandbox. Web search and web fetch are not governed by the list: they run from the Gateway, as they do for an ordinary chat.
 
 ### Fixed-image trim policy
 
@@ -2559,67 +2559,19 @@ both clear without a restart once the images pass.
 
 ### The keys
 
-All seven keys are validated, including when both agent counts are zero. Values are decimal whole
-numbers with surrounding blanks trimmed; empty means absent. A change takes
-`hm up -d --wait`. The template contains neither `storage_spaces` nor
-`agents_api`; the renderer writes both sections.
+All six keys are validated. Values are decimal whole numbers with surrounding
+blanks trimmed; empty means absent. A change takes `hm up -d --wait`. The
+template contains neither `storage_spaces` nor `agents_api`; the renderer
+writes both sections, with `agents_api.synths` and `agents_api.synths_per_user`.
 
-| Key | Range | When absent | What it plans |
+| Key | Range | When absent | Meaning |
 | --- | --- | --- | --- |
 | `HARTMESH_USERS` | 1–100 | 10 | User slots; choose at least the number of accounts, including disabled accounts. |
 | `HARTMESH_USER_STORAGE_GIB` | 1–1024 | 1 | Whole GiB per user slot. |
-| `HARTMESH_AI_ASSISTANTS_PER_USER` | 0–10 | 1 | AI assistant slots per planned user. |
-| `HARTMESH_AI_ASSISTANT_STORAGE_GIB` | 1–1024 | 1 | Whole GiB per assistant slot. |
-| `HARTMESH_AI_EMPLOYEES` | 0–100 | 10 | Company AI employee slots; `on` and `off` are invalid. |
-| `HARTMESH_AI_EMPLOYEE_STORAGE_GIB` | 1–1024 | 1 | Whole GiB per AI employee slot. |
+| `HARTMESH_SYNTHS` | 0–100 | 10 | Synths the company may have, and the synth slots prepared. 0 turns synths off. |
+| `HARTMESH_SYNTHS_PER_USER` | 0–100 | 5 | Synths one person may own, administrators included. |
+| `HARTMESH_SYNTH_STORAGE_GIB` | 1–1024 | 1 | Whole GiB of each new synth slot. |
 | `HARTMESH_COMPANY_STORAGE_GIB` | 1–1024 | 1 | Whole GiB for the company slot. |
-
-The required allocation and fit checks are:
-
-```text
-required_bytes = users × U + users × assistants_per_user × A + employees × E + C
-spaces         = users × (1 + assistants_per_user) + employees + 1  (at most 256)
-fits           = free_bytes − missing_bytes ≥ max(4 GiB, 0.10 × disk_bytes)
-                 and free_inodes − 4 × missing_count ≥ 1,024
-max_inodes     = max_bytes // 8192  per Space
-```
-
-`U`, `A`, `E` and `C` are the capacities converted from GiB to bytes.
-Missing bytes/counts include only slots still to prepare. The defaults below
-reserve 31 GiB; writing them explicitly has the same effect as leaving them absent:
-
-```dotenv
-HARTMESH_USERS=10
-HARTMESH_USER_STORAGE_GIB=1
-HARTMESH_AI_ASSISTANTS_PER_USER=1
-HARTMESH_AI_ASSISTANT_STORAGE_GIB=1
-HARTMESH_AI_EMPLOYEES=10
-HARTMESH_AI_EMPLOYEE_STORAGE_GIB=1
-HARTMESH_COMPANY_STORAGE_GIB=1
-```
-
-This prepares
-ten user, ten assistant, ten employee and one company slot. On a 50 GiB data
-disk it also requires 5 GiB left free. About 48 GiB initially free would leave
-about 12 GiB beyond that reserve. This is arithmetic, not a measured workload.
-Setting only `HARTMESH_USERS=10` has the same 31-slot plan. Both agent counts
-set to zero plan eleven 1 GiB slots, with personal and company files still enabled.
-
-People's files, Shared and Projects live in Spaces and ordinary chats mount
-them. Missing or unverified assignments remain visible without preventing text
-chat. Creation respects each kind's allowance and each person's assistant limit,
-including administrators. Unfinished, paused and archived agents count; exact
-creation retries preserve their identity and files. AI assistant and AI employee
-files use slots of their matching kind. Files and conversation uploads write
-directly while the workspace runs or is closed, deletion reclaims the matching
-kind's slot after verified cleanup, and separate lists and creation flows
-distinguish the two kinds. Qualified nonzero counts permit execution; holds and
-unavailable storage refuse new replies, activations and lifecycle changes.
-Work projections report readiness, containment and capacity, with details limited by Inspect.
-A successful qualification writes `storage: ready (…)` and `agents: ready (…)`
-when a count is nonzero, or `agents: none (…)` when both are zero.
-The bytes and inodes per conversation are unmeasured;
-the allocation example is not a workload-sizing recommendation.
 
 Each refusal follows `render_config: refusing to render: `:
 
@@ -2627,14 +2579,64 @@ Each refusal follows `render_config: refusing to render: `:
 | --- |
 | `HARTMESH_USERS must be a whole number from 1 to 100 (or absent)` |
 | `HARTMESH_USER_STORAGE_GIB must be a whole number of GiB from 1 to 1024 (or absent)` |
-| `HARTMESH_AI_ASSISTANTS_PER_USER must be a whole number from 0 to 10 (or absent)` |
-| `HARTMESH_AI_ASSISTANT_STORAGE_GIB must be a whole number of GiB from 1 to 1024 (or absent)` |
-| `HARTMESH_AI_EMPLOYEES must be a whole number from 0 to 100 (or absent); on and off are not values of this key` |
-| `HARTMESH_AI_EMPLOYEE_STORAGE_GIB must be a whole number of GiB from 1 to 1024 (or absent)` |
+| `HARTMESH_SYNTHS must be a whole number from 0 to 100 (or absent); on and off are not values of this key` |
+| `HARTMESH_SYNTHS_PER_USER must be a whole number from 0 to 100 (or absent)` |
+| `HARTMESH_SYNTH_STORAGE_GIB must be a whole number of GiB from 1 to 1024 (or absent)` |
 | `HARTMESH_COMPANY_STORAGE_GIB must be a whole number of GiB from 1 to 1024 (or absent)` |
-| `the keys call for <n> Spaces (<u> users, <u> x <a> AI assistants, <e> AI employees, the company); at most 256 can be prepared on one VM` |
-| ``template `agents_api` must be absent; HARTMESH_AI_ASSISTANTS_PER_USER and HARTMESH_AI_EMPLOYEES select it`` |
+| ``template `agents_api` must be absent; HARTMESH_SYNTHS and HARTMESH_SYNTHS_PER_USER select it`` |
 | ``template `storage_spaces` must be absent; HARTMESH_USERS and the capacity keys select it`` |
+
+In the allocation check, `required_bytes = users × U + synths × S + C` and
+`spaces = users + synths + 1`; the fit rule is unchanged:
+
+```text
+required_bytes = users × U + synths × S + C
+spaces         = users + synths + 1
+fits           = free_bytes − missing_bytes ≥ max(4 GiB, 0.10 × disk_bytes)
+                 and free_inodes − 4 × missing_count ≥ 1,024
+max_inodes     = max_bytes // 8192  per Space
+```
+
+`U`, `S` and `C` are the capacities in bytes. The defaults reserve 21 GiB, and
+on a 50 GiB data disk they need at least 26 GiB free.
+`HARTMESH_AI_ASSISTANTS_PER_USER`, `HARTMESH_AI_EMPLOYEES`,
+`HARTMESH_AI_ASSISTANT_STORAGE_GIB` and `HARTMESH_AI_EMPLOYEE_STORAGE_GIB` are
+no longer read. The renderer names any that remain in `.env`; remove them:
+
+```text
+render_config: warning: HARTMESH_AI_ASSISTANTS_PER_USER, HARTMESH_AI_EMPLOYEES are no longer read and are ignored; synths follow HARTMESH_SYNTHS (10), HARTMESH_SYNTHS_PER_USER (5) and HARTMESH_SYNTH_STORAGE_GIB (1); remove the old keys from /srv/hartmesh/.env
+```
+
+Missing bytes/counts include only slots still to prepare. Writing the defaults
+explicitly has the same effect as leaving them absent:
+
+```dotenv
+HARTMESH_USERS=10
+HARTMESH_USER_STORAGE_GIB=1
+HARTMESH_SYNTHS=10
+HARTMESH_SYNTHS_PER_USER=5
+HARTMESH_SYNTH_STORAGE_GIB=1
+HARTMESH_COMPANY_STORAGE_GIB=1
+```
+
+This prepares ten user, ten synth and one company slot. On a 50 GiB data disk
+it also requires 5 GiB left free. This is arithmetic, not a measured workload.
+Setting only `HARTMESH_USERS=10` has the same 21-slot plan. `HARTMESH_SYNTHS=0`
+plans eleven 1 GiB slots, with personal and company files still enabled.
+
+People's files, Shared and Projects live in Spaces and ordinary chats mount
+them. Missing or unverified assignments remain visible without preventing text
+chat. Creation respects the company's allowance and each person's limit,
+including administrators' (§ "Changing the counts and capacities"). Unfinished
+and paused synths count; exact creation retries preserve their identity and
+files. Each synth's files use a synth slot. Files and conversation uploads
+write directly while the workspace runs or is closed, and deletion reclaims the
+slot after verified cleanup. A qualified nonzero `HARTMESH_SYNTHS` permits
+execution; holds and unavailable storage refuse new replies, activations and
+lifecycle changes. A successful qualification writes `storage: ready (…)` and
+`agents: ready (…)`, or `agents: none (HARTMESH_SYNTHS=0)` when the key is
+zero. The bytes and inodes per conversation are unmeasured; the allocation
+example is not a workload-sizing recommendation.
 
 ### The pool
 
@@ -2670,8 +2672,12 @@ Gateway before starting a replacement against the same pool. This is runtime
 exclusion, not evidence that every storage container has been removed.
 
 Assignment creates kind-specific folders at 0700: user `files/`, `projects/`,
-`conversations/`; company `shared/`, `projects/`; agent `uploads/`, `outputs/`,
-`.agent-skill-packages/`. Feature plugins only look up assigned roles and folders.
+`conversations/`; company `shared/`, `projects/`; synth `library/`,
+`conversations/`, `assignments/`, `uploads/`, `outputs/` and the hidden
+`.agent-skill-packages/`. A
+synth that existed before the upgrade to synths also has `before-upgrade/`
+while it holds something (§ "Upgrading to synths"). Feature plugins only look
+up assigned roles and folders.
 The Gateway assigns the company and eligible accounts, retaining failed assignments
 for maintenance repair.
 
@@ -2691,7 +2697,12 @@ limit includes initial formatting and mount-cache charges as well as Python;
 the Docker qualification gate requires its peak to stay below 75% of this limit.
 It binds only the pool and enters the host mount namespace with `nsenter -m -t 1`.
 It reads the data-directory and planning environment, never app configuration
-or the database. It knows slots and kinds, not accounts or agents.
+or the database. It knows slots and kinds, not accounts or synths. Every run
+first relabels each slot an earlier release prepared with the kind `assistant`
+or `employee` as `synth`, keeping its identity, size and files, in one atomic
+replacement of the inventory, and stderr says so:
+`storage-init: relabelled 20 spaces as synth (10 assistant, 10 employee)`.
+Until it has, the Gateway serves such a slot as a synth slot.
 
 The service enters through `python -m app.storage_init`. Its standard-library-only
 parent supervises the existing `app.gateway.storage_init prepare` child, without
@@ -2740,7 +2751,16 @@ missing slots and does not cure a Gateway helper failure.
 | `storage: company grant written for <account id>` | That member's READ/EXPORT grant was committed. |
 | `storage: file operations settled <n>` | Interrupted file intents given a terminal outcome. An unconfirmed direct write requires inspection of the target. |
 | `storage: user space reclaimed (<slot>)` | Verified cleanup freed a released account's binding. |
-| `agents: none (…)` | Both rendered agent counts are zero. |
+| `storage: HARTMESH_SYNTHS=10 is below the 14 synths in use; no synth can be added until the key is raised or 5 are deleted` | More synths than the key allows. Every synth is kept; creation is refused with `synth-limit` until fewer than the key are in use (the number to delete is the number in use, less the key, plus one). |
+| `storage: 6 free synth spaces beyond the larger of HARTMESH_SYNTHS=10 and the 14 synths in use are kept; remove one with forget <slot> when it is free` | Surplus synth slots (§ "Changing the counts and capacities"). |
+| `agents: upgrade to synths applied (0059_synths): 18 synths, 10 private and 8 shared; …` | Written once, at the start that applied the upgrade to synths, with its counts (§ "Upgrading to synths"). |
+| `agents: files of synth <id> moved into its before-upgrade folder (<n> entries)` | That synth's earlier files are now in the folder only its owner opens. A synth with nothing to move writes no line. |
+| `agents: file move of synth <id> waits (…)` | Why that synth's earlier files have not moved yet; written once per start and again when the reason changes (§ "Upgrading to synths", step 5). |
+| `agents: file move of synth <id> could not be carried on (<error class>)` | One pass of the move failed unexpectedly; the next pass, within a minute, tries again. |
+| `agents: account <id> owns 7 synths, above HARTMESH_SYNTHS_PER_USER=5; they keep them all and can create one or receive one by hand-over only once they own fewer than 5` | One line per person over the per-person key, at every start. |
+| `agents: 3 synths have no owner; an administrator assigns their owners in the product, or the provider runs ai assign-owner when no administrator can sign in` | At every start while any synth has no owner. |
+| `agents: synth <id> deleted by the operator; space <slot> released` | The Gateway reclaimed the storage of a synth `ai delete` deleted. |
+| `agents: none (…)` | `HARTMESH_SYNTHS` is zero. |
 | `agents: ready (<n> attachments fenced at start; <n> work attempts settled)` | Resident restoration and containment completed. |
 | `agents: unavailable (…)` | Qualification remains closed; maintenance retries. |
 | `agents: attachment <id> of <id> contained (<reason>)` | Exact workspace containment confirmed. |
@@ -2750,20 +2770,21 @@ missing slots and does not cure a Gateway helper failure.
 | `agents: held (…)` / `agents: hold lifted` | Operator hold found / removed. |
 
 The renderer reports the planned counts/capacities, including defaults for absent
-keys, followed by `agents=on` when either agent count is nonzero,
-or `agents=none` otherwise. It reads no disk. `/health` reports
+keys, as `spaces: users 10 x 1 GiB, synths 10 x 1 GiB, 5 per person, company 1 GiB; agents=on;`,
+with `agents=none` when `HARTMESH_SYNTHS=0`, and warns once about any of the
+four old agent keys still in `.env` (§ "The keys"). It reads no disk. `/health` reports
 state words only; `/api/features` adds authenticated readiness and counts,
 without paths or byte capacities. See [Storage Spaces](../../docs/STORAGE_SPACES.md).
 
 ### Fresh install
 
 Complete the shared-mount, Linux/tool and disk preflight. With all keys absent,
-`si status` computes the 31 GiB plan and required headroom before preparation.
+`si status` computes the 21 GiB plan and required headroom before preparation.
 Start with `hm up -d --wait` and read
-`hm logs --no-log-prefix storage-init gateway`. Expect 31 prepared/mounted slots,
-31 fstab entries, `storage: ready (…)` and `agents: ready (…)`, with
+`hm logs --no-log-prefix storage-init gateway`. Expect 21 prepared/mounted slots,
+21 fstab entries, `storage: ready (…)` and `agents: ready (…)`, with
 `"storage": "ready"` and `"agents": "ready"` in `/health` after qualification.
-The renderer reports ten users, one AI assistant per user and ten AI employees.
+The renderer reports ten users, ten synths and five per person.
 The first administrator takes the first account seat and assigned User Space.
 The first allocation can take minutes; read the actual preparation outcome and
 readiness. Insufficient disk, missing prerequisites or incomplete preparation
@@ -2827,13 +2848,69 @@ Gateway readiness instead of promising a fixed outage.
 
 ### Paths under `/mnt/user-data`
 
-From release 88 the workspace of an AI assistant or AI employee has no `/mnt/user-data/workspace`, `/mnt/user-data/uploads` or `/mnt/user-data/outputs` links. The agent's file tools and commands translate these names to the folders the links pointed to, so every file is where it was. A path written inside a file, such as a script with a fixed path, is not translated and fails with "No such file or directory"; such a script names its paths explicitly. A Python virtual environment made under one of these names by an earlier release holds the old path in its `activate` and `pip` scripts: have the agent recreate it. A workspace that keeps running through the upgrade keeps its links, which lead where the translation leads. The previous release creates the links again when it is put back.
+From release 88 the workspace of a synth has no `/mnt/user-data/workspace`, `/mnt/user-data/uploads` or `/mnt/user-data/outputs` links. The synth's file tools and commands translate these names to the folders the links pointed to, so every file is where it was. A path written inside a file, such as a script with a fixed path, is not translated and fails with "No such file or directory"; such a script names its paths explicitly. A Python virtual environment made under one of these names by an earlier release holds the old path in its `activate` and `pip` scripts: have the synth recreate it. A workspace that keeps running through the upgrade keeps its links, which lead where the translation leads. The previous release creates the links again when it is put back.
+
+### Upgrading to synths
+
+This release replaces AI assistants and AI employees with the synth. A synth is either a private synth, which only its owner can ever use, or a shared synth, which its owner shares with colleagues. Every AI employee becomes a shared synth owned by its supervisor, also one that only its supervisor could reach. Every AI assistant becomes a private synth owned by its owner, or a shared synth when a colleague has access to it, so that the colleague keeps it. If the owner's account is turned off, a shared synth has no owner and a private synth stays that person's. If the owner's seat was released, the synth becomes a shared synth without an owner. Everyone who could talk to an agent keeps access to it. Nothing is deleted, and no brief is changed.
+
+Before the window, check with the customer's administrator who supervises each AI employee; `ai list` shows it. That person becomes the owner, whatever access they have today, and as owner opens all the agent's earlier files and reads what it remembers. Where another person should own it, a person who can manage the agent changes the supervisor in the product, or the operator does with `ai supervise`, before the upgrade.
+
+Before the window, tell the customer's administrator what people will notice:
+
+- Each AI employee becomes a shared synth. Each AI assistant becomes a private synth, or a shared synth when a colleague has access to it. A private synth can never be shared afterwards, and a shared synth can never be made private. A person who wants colleagues to use what a private synth does creates a new shared synth.
+- A shared synth remembers what it learns in every conversation and may use it with everyone it is shared with. Its owner writes in its brief what it must keep to itself. The upgrade writes nothing there: an owner who wants a shared synth to keep things to itself writes that in its brief.
+- Each agent's existing files move into a folder that only its owner opens, shown to the owner as "Before the upgrade". The owner saves to the library what everyone the synth is shared with should have. People who had "Can see all work" and are not the owner cannot open those files until the owner saves them to the library.
+- Files an agent showed in an old conversation open for the people in that conversation, until the owner deletes them. A person who could only chat with the agent opens them for the first time.
+- Everyone a synth is shared with can read its brief and see who else it is shared with.
+- A conversation can be read only by the people in it. Nobody reads colleagues' conversations any more.
+- A person who can chat with an agent is in every conversation they started or wrote in, also one they cannot read today because their access was lowered since. They read it again, with what was written in it since.
+- Only the owner changes or deletes a synth.
+- A shared synth whose owner has left appears in the administrator's list of synths without an owner, also when nobody else has access to it. A private synth follows its owner: it waits while the owner's account is off, and is deleted when the seat is released.
+
+Ask the customer's administrator to pass this on to everyone before the window, while it can still be changed:
+
+> Before the upgrade, each person decides for each AI assistant: add a colleague if it should be shared afterwards, remove everyone else if it should stay private. After the upgrade this cannot be changed, and an administrator can see and take over a shared one.
+
+While the old Gateway still runs, keep your own record and read the counts: `ai list > /srv/hartmesh/home/agents-before-synths.json`, then `ai status`. That file names every agent and its owner, including those that become private synths, which an administrator must not see. It is the provider's record: keep it with the snapshot and do not hand it to the customer's administrator. What you tell the customer is the text above, with counts only. Every agent that is not deleted becomes a synth and counts toward `HARTMESH_SYNTHS`. Write `HARTMESH_SYNTHS`, `HARTMESH_SYNTHS_PER_USER` and `HARTMESH_SYNTH_STORAGE_GIB` in `.env` now, from what the customer's contract allows. An installation above the new limits keeps every synth and cannot add one until it is below them. An installation that set both old agent counts to zero gets synths unless you write `HARTMESH_SYNTHS=0`.
+
+The installation must already run the release before this one, which every customer receives first. Do not upgrade to this release from an earlier one.
+
+1. Snapshot the data disk at the platform, before `hm up`. It is the only way back: the first start relabels the storage before it changes the database.
+2. Stop the stack with `hm down`, and remove the old Gateway's exact holders with the existing upgrade procedure (§ "Upgrading a guest that already runs sandboxes").
+3. Replace `/opt/hartmesh` with the new bundle. With the stack down, `si status` must report that the plan fits.
+4. Run `hm up -d --wait`.
+5. Read `hm logs --no-log-prefix storage-init gateway`. Expect `storage-init: relabelled … spaces as synth`, the line `agents: upgrade to synths applied (0059_synths)` with its counts of private and shared synths, one `agents: files of synth … moved into its before-upgrade folder` line for each synth that had files, `storage: ready (…)` and `agents: ready (…)`. `ai status` must show `upgrade_moves_pending` 0. A move that waits says why, and the Gateway retries it every minute. A move that waits because its space is full does not finish on its own: grow the synth slots with an offline `si resize --kind synth <GiB>` (§ "Changing the counts and capacities") and restart the Gateway, which then moves that synth's files. A move that waits because a file change is pending, left unfinished before the upgrade, does not finish on its own either: the synth's owner accepts the change on the synth's Files tab, or, for a synth without an owner or when the owner cannot, you inspect it and settle it with `ai pending` and `ai settle --space <id> --operation <id>` (§ "`settle`"); when `ai settle` answers that it cannot be settled, as it does for an interrupted copy, inspect the files and run it again with `--discard`. The Gateway then moves the files within a minute. A move that waits because an operation that is not a file change is pending, such as a backup or a restore, is settled only by you: nobody in the product sees or accepts it. Inspect it and settle it with the same two commands; when `ai settle` answers that it cannot be settled, inspect the files and run it again with `--discard`. The Gateway then moves the files within a minute.
+6. Read any over-limit lines. Surplus synth slots are kept; § "Changing the counts and capacities" says how to remove free ones.
+7. Remove the old keys from `.env`.
+
+The first start writes these lines, beside those of § "Reading the start-up lines":
+
+```text
+storage-init: relabelled 20 spaces as synth (10 assistant, 10 employee)
+agents: upgrade to synths applied (0059_synths): 18 synths, 10 private and 8 shared; 15 with an owner, 3 without; 1 synth without an owner is shared with nobody (give it an owner with ai assign-owner, or remove it with ai delete); 22 people kept access; 214 conversations given participants, 6 of them Telegram; pending changes: 2 completed, 1 abandoned, 1 kept
+agents: files of synth 4f1c2d7e9a0b4c6d8e1f3a5b7c9d0e2f moved into its before-upgrade folder (6 entries)
+agents: file move of synth 4f1c2d7e9a0b4c6d8e1f3a5b7c9d0e2f waits (its workspace is still open)
+agents: file move of synth 4f1c2d7e9a0b4c6d8e1f3a5b7c9d0e2f waits (its space is unverified)
+agents: file move of synth 4f1c2d7e9a0b4c6d8e1f3a5b7c9d0e2f waits (its space is full; grow it with si resize --kind synth <GiB>)
+agents: file move of synth 4f1c2d7e9a0b4c6d8e1f3a5b7c9d0e2f waits (a file change is pending; its owner accepts it on the synth's Files tab, or run ai settle)
+agents: file move of synth 4f1c2d7e9a0b4c6d8e1f3a5b7c9d0e2f waits (an operation that is not a file change is pending; only ai settle settles it)
+```
+
+The migration's line appears at the start that applied it only, and not after a start whose migration failed. It counts the synths that are not deleted. "Shared with nobody" counts the synths without an owner that nobody has access to, and the line names the two commands only when there is at least one. "People kept access" counts the people each synth is shared with. "Pending changes" counts the pending changes of the old release that the migration completed, gave up, and left for the synth's owner. While another database session holds a table the migration needs, such as an operator command started just before the Gateway, it writes `0059_synths: waiting for other database sessions to finish` once and tries again; an interrupted migration changed nothing, and the next start runs it again.
+
+After the upgrade `ai list` shows each synth's `sharing` (`private` or `shared`) and its owner, or, for a synth without an owner, `owner_id` null with `previous_owner_id` and `ownerless_reason`. A synth still being set up at the upgrade does not finish; the Gateway removes it 24 hours after it was created. A file move waits while the synth's workspace is open; the Gateway closes an idle workspace itself for it. Nobody opens that synth's files until its move is complete, and its runs are refused as busy meanwhile.
+
+A synth's workspace has no `/mnt/user-data/workspace`, `/mnt/user-data/uploads` or `/mnt/user-data/outputs` links, as since the release named in § "Paths under `/mnt/user-data`". From this release the synth's file tools and commands translate these names to the folder of the conversation or assignment it is working on, and no longer to the top of the synth's files. A path written inside a file, such as a script with a fixed path, is not translated and fails with "No such file or directory"; such a script names its paths explicitly.
+
+The configuration format moves up by one version, which the bundle's template carries and the Gateway renders by itself.
 
 ### Rolling back
 
 Before reusing current data on release 60 or 61, check for interrupted operations
 on Homes that still have retained workspaces. An older Gateway can hold up
-unrelated employees when it encounters that combination during start-up.
+unrelated synths when it encounters that combination during start-up. These
+steps apply between releases that both carry `0059_synths`.
 
 1. Take and verify a restorable pre-upgrade snapshot of the data disk and retain
    the matching bundle and environment. Enter a maintenance window. Pause public
@@ -2883,9 +2960,11 @@ unrelated employees when it encounters that combination during start-up.
    a repair, repeat shutdown and the complete offline check afterward.
 4. Keep writers and automatic restarts disabled after the check exits. Start
    the selected older bundle with the same environment and data, read its
-   readiness, then complete an unrelated employee turn before reopening access.
+   readiness, then complete a turn of an unrelated synth before reopening access.
    If the required exclusion, inventory or old-build check cannot be established,
    use the verified pre-upgrade snapshot and matching bundle to roll back.
+
+Returning to a release before synths requires restoring the data-disk snapshot taken before the upgrade to synths. Replacing the bundle cannot undo it: an earlier Gateway refuses to start on the database head `0059_synths`, and earlier bundles do not know the relabelled slots or the moved files. `ai check-rollback` says so in its note. Everything done since the upgrade is lost. The restore follows the steps given for release 45.
 
 Returning to release 45 requires restoring the data-disk snapshot taken before
 the upgrade. Replacing only the bundle cannot roll back revision 0041.
@@ -2895,7 +2974,7 @@ unmounted while restored; use a stopped guest if required by the platform.
 Restore the disk, restore the release-45 bundle at `/opt/hartmesh`, then start
 that bundle with its original environment and read readiness/logs.
 
-Agents can be stopped or their workspace containers removed without changing
+Synths can be stopped or their workspace containers removed without changing
 storage. Files remain in their Space. Before a bundle swap, inspect and remove
 owned holders with the upgrade commands, including `hartmesh-space-` workspaces.
 
@@ -2922,7 +3001,7 @@ until the container was removed.
 On startup the host contains workspaces associated with orphaned runs and settles
 their attempts as failed. Work can then be explicitly resumed. Nothing restarts
 an assignment automatically. An idle workspace expires after 1800 seconds in
-this profile. Restart when people and AI agents are not working.
+this profile. Restart when people and synths are not working.
 
 ### Commands
 
@@ -2941,7 +3020,7 @@ exits zero while retaining the actual return code in its document.
 | `si mount-all` | Mount existing listed slots only; report `mounted`, `already`, `failed`. Partial mount failures exit 2. |
 | `si fstab-sync` | Rewrite only the marked inventory-derived fstab block; malformed/multiple blocks are refused. |
 | `si verify [<slot> ...] [--repair]` | Verify all or selected slots. Without repair, report only; repair restores supported ownership/mount/allocation facts, not lost bytes. |
-| `si resize <slot> <GiB>` or `si resize --kind <kind> <GiB>` | Offline growth only. Check complete added allocation and all holders before growth; preserve identity and files, update inventory, remount. Never shrink. |
+| `si resize <slot> <GiB>` or `si resize --kind <kind> <GiB>` | `<kind>` is `user`, `synth` or `company`. Offline growth only. Check complete added allocation and all holders before growth; preserve identity and files, update inventory, remount. Never shrink. |
 | `si forget <slot> [--discard]` | Permanently remove a listed slot or unlisted image. Always refuse holders; nonempty slots require `--discard`. No knowledge of SQL bindings. |
 | `si quiesce` | Unmount listed/unlisted pool images only when no container holds them; confirm loop devices detached. Do not restore while any holder/busy entry remains. |
 | `si status` | Read pool/plan/mount/fstab/disk facts, including absent inventory, without changing them. |
@@ -2960,27 +3039,37 @@ backend working directory; it does not synchronize or install packages.
 | Account command | Effect |
 | --- | --- |
 | `accounts list` | Account identities, disablement and release facts. |
-| `accounts disable --email ADDRESS` | Turn off access while retaining the seat and files. |
-| `accounts release-seat --email ADDRESS` | Release an existing disabled account; preserve account/history rows and mark its User Space deleted. |
+| `accounts disable --email ADDRESS` | Turn off access while retaining the seat and files. The person's shared synths lose their owner at once; their private synths wait for them (§ "Seats, and the account of a person who has left"). |
+| `accounts enable --email ADDRESS` | Turn access on again; the person owns again each shared synth still without an owner because their account was off. |
+| `accounts release-seat --email ADDRESS` | Release an existing disabled account; preserve account/history rows and mark its User Space deleted. Delete the person's private synths, and leave their shared synths without an owner for good. |
 | `accounts release-seat --id ACCOUNT_UUID` | Retry unfinished cleanup after email release using the stable ID. |
 
 Each invocation emits the account tool's own JSON document. `release-seat`
 refuses an enabled account with `error: not_disabled` and exit 1. Exit 2 with
 `cleanup_pending: true` means release committed while cleanup is unconfirmed;
-retry the same account ID. Its `assistants` counts the personal AI assistants
-matched by this release operation, including interrupted creations.
+retry the same account ID. The documents count what each command did to synths:
 
-| Agent command | Effect |
+| Command | Field | Meaning |
+| --- | --- | --- |
+| `disable` | `synths.ownerless` | The person's shared synths that now have no owner. A repeat prints the same number. |
+| `disable` | `synths.operations_abandoned` | Pending changes this run gave up: every one of each synth it left without an owner, and every other one the person began. |
+| `enable` | `synths.owner_again` | Synths the person owns again. |
+| `release-seat` | `synths.deleted` | The person's private synths, and their shared synths still being set up, deleted with their files and memory. |
+| `release-seat` | `synths.ownerless_final` | Shared synths that stay without an owner for good. |
+| `release-seat` | `synths.sharing_removed` | The synths of others the person no longer has access to. |
+| `release-seat` | `conversations.to_delete` | Conversations in which the person was the last one remaining, which the Gateway deletes with their files within a minute. A repeat counts those not yet deleted. |
+
+| Synth command | Effect |
 | --- | --- |
-| `ai list [--all]` | Current identities, custody, files, workspaces and unresolved work; `--all` includes deleted/released agents. |
-| `ai status` | Pool plan, execution, hold and actual Gateway-lifetime counts. |
+| `ai list [--all]` | Every synth with its sharing, owner, files, workspace and unresolved work; `--all` includes deleted and released synths. |
+| `ai status` | Pool plan, execution, hold, synth counts and actual Gateway-lifetime counts. |
 | `ai pending [--after CURSOR]` | List up to 200 pending operations of every kind and their durable workspace associations. Follow `next_after` to the end. |
-| `check-rollback` (offline invocation above) | Check all pending operations and retained workspaces before starting an older Gateway. |
+| `check-rollback` (offline invocation above) | Check all pending operations and retained workspaces before starting an older Gateway that carries `0059_synths`. |
 | `ai close-workspace <id> [--end-running-work] [--wait-seconds 120]` | Close exact workspaces and wait for captured run/attempt outcomes. |
 | `ai verify` | Verify catalogue slots and report their kind, use and unclaimed/surplus state. |
 | `ai export <id> [--end-running-work] [--wait-seconds 120]` | Quiesced tar export under `home/agent-exports`; operator retains/deletes it. |
-| `ai supervise <id> --email ADDRESS` | Recover supervision of a company AI employee with no eligible human manager. |
-| `ai delete <id> [--end-running-work] [--wait-seconds 120]` | Tombstone an eligible orphan; the running Gateway reclaims its storage. |
+| `ai assign-owner <id> --email ADDRESS` | Give an owner to a synth that has none, when no administrator at the customer can sign in. |
+| `ai delete <id> [--end-running-work] [--wait-seconds 120]` | Delete a synth that has no owner, when no administrator at the customer can sign in; or delete a private synth of a person whose account is turned off, to free its place without releasing the seat. The running Gateway reclaims its storage. |
 | `ai adopt-host --from OLD_ID --acknowledge-old-host-gone` | Acknowledge replacement only after the old host is gone. |
 | `ai settle --space ID --operation ID [--discard]` | Inspect/reconcile one interrupted file operation or deliberately record failure. |
 
@@ -3000,7 +3089,7 @@ Every document has these fields.
 A document whose `returncode` is 0 or 2 carries every field of its verb's table; a field that does not apply is null, 0 or empty, as its type allows. An exit-1 document carries `command`, `returncode` 1, `error` and `note`, preserving applicable reason/diagnostic fields. A pre-effect refusal uses `refused; nothing was changed`. Known late refusals (`CommandFailed`) and unexpected failures use `failed; run the verb again`: effects may already be committed or unconfirmed. Inspect current state and retained evidence before retrying. For example, this pre-effect refusal changed nothing:
 
 ```json
-{"command": "close-workspace", "error": "no AI assistant or AI employee has id 4f1c2d7e9a0b4c6d8e1f3a5b7c9d0e2f", "note": "refused; nothing was changed", "returncode": 1}
+{"command": "close-workspace", "error": "no synth has id 4f1c2d7e9a0b4c6d8e1f3a5b7c9d0e2f", "note": "refused; nothing was changed", "returncode": 1}
 ```
 
 Exit status 0 means the command completed or was already done. Exit status 1
@@ -3017,9 +3106,9 @@ same intent and re-read its recorded/current state rather than assuming rollback
 A remote runner’s exit code may differ from the command’s; inspect `returncode`.
 
 
-Ids of agents, Spaces, slots, attachments, assignments, attempts and file operations are 32 hexadecimal characters. Ids of people and of runs are UUIDs. A Docker host is named by the engine's ID, the value `docker info --format '{{.ID}}'` prints. A kind is one of `user`, `assistant`, `employee`, `company`.
+Ids of synths, Spaces, slots, attachments, assignments, attempts and file operations are 32 hexadecimal characters. Ids of people and of runs are UUIDs. A Docker host is named by the engine's ID, the value `docker info --format '{{.ID}}'` prints. A kind is one of `user`, `synth`, `company`; `ai verify` shows a slot an earlier release prepared, not yet relabelled, with its recorded kind `assistant` or `employee`.
 
-`close-workspace`, `export`, `supervise` and `delete` act on a workspace that may be in use. Each refuses while a reply or an assignment of that agent is in flight. A run counts as in flight while the run store holds it unfinished under a lease that has not expired. `--end-running-work` lifts the refusal, and it cancels nothing. The verb closes the workspace first, with the reason `operator`, and the Gateway ends each run of that workspace at the run's next model call: a reply ends with the error `ResidentInterrupted` and the reason `operator`, and an assignment's attempt is settled as failed with the same reason. `--wait-seconds <n>` bounds how long the verb waits for those runs to end and for those attempts to be settled; the default is 120. A run that is waiting for a long answer of the model, or for a tool that does not use the workspace, ends only after that, and is listed as unconfirmed until then. A run whose model was already writing its last answer makes no further model call: it ends with that answer, and its conversation shows no notice. The two flags have the names the account commands use (§ "Sign-in"); only the bound on the wait means the same.
+`close-workspace`, `export` and `delete` act on a workspace that may be in use. Each refuses while a reply or an assignment of that synth is in flight. A run counts as in flight while the run store holds it unfinished under a lease that has not expired. `--end-running-work` lifts the refusal, and it cancels nothing. The verb closes the workspace first, with the reason `operator`, and the Gateway ends each run of that workspace at the run's next model call: a reply ends with the error `ResidentInterrupted` and the reason `operator`, and an assignment's attempt is settled as failed with the same reason. `--wait-seconds <n>` bounds how long the verb waits for those runs to end and for those attempts to be settled; the default is 120. A run that is waiting for a long answer of the model, or for a tool that does not use the workspace, ends only after that, and is listed as unconfirmed until then. A run whose model was already writing its last answer makes no further model call: it ends with that answer, and its conversation shows no notice. The two flags have the names the account commands use (§ "Sign-in"); only the bound on the wait means the same.
 
 What people read after `--end-running-work`: in a conversation whose reply was cut, "{name}'s workspace was restarted, which stopped this reply. Send your message again."; on an assignment that was running, "Interrupted", "{name}'s workspace was closed for maintenance by {provider} while {name} was working on this.", "What {name} had done is kept in {name}'s files; nothing was submitted for review." and the button Resume. Without the flag nothing is in flight and nobody notices: the next message starts a workspace.
 
@@ -3040,34 +3129,36 @@ ai list
 ai list --all
 ```
 
-It reads every AI assistant and AI employee from the database, each one's Space, the record of its workspace, the state of that container at the Docker daemon, and its runs in flight. It changes nothing. Without `--all` it leaves out the deleted agents whose Space holds no slot any more, and counts them in `deleted_released`.
+It reads every synth from the database, each one's Space, the record of its workspace, the state of that container at the Docker daemon, and its runs in flight. It changes nothing. Without `--all` it leaves out the deleted synths whose Space holds no slot any more, and counts them in `deleted_released`.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `count` | integer | Number of entries in `instances`. |
-| `deleted_released` | integer | Deleted agents whose Space holds no slot any more. They are listed only with `--all`. |
-| `instances` | array of objects | One per agent, in the order of `created_at`: every one that is not deleted, every deleted one whose Space still holds a slot and, with `--all`, every other deleted one. |
-| `instances[].id` | string | The agent's id. |
+| `deleted_released` | integer | Deleted synths whose Space holds no slot any more. They are listed only with `--all`. |
+| `instances` | array of objects | One per synth, in the order of `created_at`: every one that is not deleted, every deleted one whose Space still holds a slot and, with `--all`, every other deleted one. |
+| `instances[].id` | string | The synth's id. |
 | `instances[].name` | string | Its name. |
-| `instances[].custody` | string | `personal` for an AI assistant, `company` for an AI employee. |
-| `instances[].kind` | string | `assistant` or `employee`: the kind of its Space, which follows `custody`. |
-| `instances[].status` | string | `provisioning` (its setting up did not finish; its creator sees it under "Not finished"), `active`, `suspended` (shown to people as Paused), `archived` (Retired) or `deleted`. |
+| `instances[].sharing` | string | `private` or `shared`, as chosen when it was created; it never changes. |
+| `instances[].status` | string | `provisioning` (its setting up did not finish; its creator sees it under "Not finished"), `active`, `suspended` (shown to people as Paused) or `deleted`. |
 | `instances[].created_at` | string | ISO 8601. The Gateway removes a `provisioning` row 24 hours after this time. |
-| `instances[].owner_id` | string or null | The owner's account id for an AI assistant; null for an AI employee. |
-| `instances[].owner_live` | boolean or null | For an AI assistant, whether its owner's account can sign in: false when that account is turned off, released or gone, which is when the AI assistant no longer works and `delete` is admitted. Null for an AI employee. |
-| `instances[].supervisor` | object | `id` (string), `email` (string or null), `live` (boolean: false when that account is turned off, released or gone). |
-| `instances[].space` | object | The nine fields that follow. Every agent has a Space from its creation; a `provisioning` row whose creation stopped before the assignment has `space` null. |
-| `instances[].space.space_id` | string | The agent's Space. |
-| `instances[].space.space_status` | string | `active`, `archived` or `deleted`. The Space of a deleted agent is `deleted` too. |
+| `instances[].owner_id` | string or null | The owner's account id; null for a synth without an owner. |
+| `instances[].previous_owner_id` | string or null | For a synth without an owner, who owned it when it lost its owner; null otherwise. |
+| `instances[].ownerless_reason` | string or null | `account-off` (that person's account is turned off; they own it again when it is turned on) or `seat-released` (for good); null for a synth with an owner. |
+| `instances[].ownerless_since` | string or null | When it lost its owner, ISO 8601; null for a synth with an owner. |
+| `instances[].shared_with` | integer | The people the synth is shared with, its owner not counted: always 0 for a private synth, and 0 for a shared synth nobody was added to or everybody was removed from. |
+| `instances[].upgrade_moved` | boolean | True once the synth's earlier files have moved into its before-upgrade folder (§ "Upgrading to synths"), and always for a synth created after the upgrade. |
+| `instances[].space` | object | The nine fields that follow. Every synth has a Space from its creation; a `provisioning` row whose creation stopped before the assignment has `space` null. |
+| `instances[].space.space_id` | string | The synth's Space. |
+| `instances[].space.space_status` | string | `active` or `deleted`. The Space of a deleted synth is `deleted` too. |
 | `instances[].space.space_generation` | integer | The Space's generation. |
 | `instances[].space.slot_id` | string or null | The slot bound to the Space; null once the slot has been freed. |
 | `instances[].space.max_bytes` | integer or null | The capacity the Space is bound to; null without a slot. |
 | `instances[].space.used_bytes` | integer or null | Bytes in use; null without a slot or when the Space does not verify. |
 | `instances[].space.verified` | boolean or null | Whether the Space verifies; null without a slot. |
 | `instances[].space.reason` | string or null | The verification text when `verified` is false. |
-| `instances[].space.release` | string or null | Null for an agent that is not deleted. For a deleted one: `pending`, the Space is deleted and still holds its slot, and the Gateway frees it by itself; `done`, the Space holds no slot. |
+| `instances[].space.release` | string or null | Null for a synth that is not deleted. For a deleted one: `pending`, the Space is deleted and still holds its slot, and the Gateway frees it by itself; `done`, the Space holds no slot. |
 | `instances[].workspace` | object or null | Null when no workspace record is open. Otherwise `attachment_id` (string), `phase` (`pending`, `active` or `fence_pending`), `container_id` (string or null), `container` (`running`, `exited`, `absent` or `unknown`), `host_id` (string: the Docker host that started it). `unknown` preserves a foreign host's unobservable container state or a preparation that returned no container ID; neither proves absence. Such records remain visible. |
-| `instances[].execution` | string or null | `ready` or `unavailable`, for this agent; null for a `provisioning` or `deleted` one. |
+| `instances[].execution` | string or null | `ready` or `unavailable`, for this synth; null for a `provisioning` or `deleted` one. |
 | `instances[].execution_reason` | string or null | `host-replaced`, `space-unverified`, `operator-hold` or `storage-unavailable` when `execution` is `unavailable`. |
 | `instances[].runs_in_flight` | integer | Replies and assignments in flight. |
 | `instances[].attempts_unresolved` | integer | Assignment attempts that are neither finished nor settled. |
@@ -3076,7 +3167,7 @@ It reads every AI assistant and AI employee from the database, each one's Space,
 Example:
 
 ```json
-{"command": "list", "count": 2, "deleted_released": 0, "instances": [{"attempts_unresolved": 0, "created_at": "2026-10-20T08:31:07+00:00", "custody": "company", "execution": "ready", "execution_reason": null, "id": "4f1c2d7e9a0b4c6d8e1f3a5b7c9d0e2f", "kind": "employee", "last_run_at": "2026-11-03T09:14:02+00:00", "name": "Finance analyst", "owner_id": null, "owner_live": null, "runs_in_flight": 1, "space": {"max_bytes": 1073741824, "reason": null, "release": null, "slot_id": "5b6c7d8e9f0a4b1c8d2e3f4a5b6c7d8e", "space_generation": 4, "space_id": "8e21f4a6c0d94b7e8a5f3c1d2e6b9a70", "space_status": "active", "used_bytes": 429496729, "verified": true}, "status": "active", "supervisor": {"email": "pat@example.com", "id": "1f9b6a2c-4d3e-4f5a-8b7c-9d0e1f2a3b4c", "live": true}, "workspace": {"attachment_id": "a1b2c3d4e5f60718293a4b5c6d7e8f90", "container": "running", "container_id": "9b0e6c1d2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c", "host_id": "7b9c1e6f-4d2a-4c5e-9f0a-1b2c3d4e5f60", "phase": "active"}}, {"attempts_unresolved": 0, "created_at": "2026-10-22T10:05:44+00:00", "custody": "personal", "execution": null, "execution_reason": null, "id": "9a8b7c6d5e4f4a3b8c2d1e0f9a8b7c6d", "kind": "assistant", "last_run_at": "2026-11-01T15:40:12+00:00", "name": "Researcher", "owner_id": "6a7c8d9e-0f1a-4b2c-8d3e-4f5a6b7c8d9e", "owner_live": true, "runs_in_flight": 0, "space": {"max_bytes": 1073741824, "reason": null, "release": "pending", "slot_id": "7d8e9f0a1b2c4d3e8f4a5b6c7d8e9f0a", "space_generation": 3, "space_id": "2c9d4e5f6a7b4c8d9e0f1a2b3c4d5e6f", "space_status": "deleted", "used_bytes": 1048576, "verified": true}, "status": "deleted", "supervisor": {"email": "lee@example.com", "id": "6a7c8d9e-0f1a-4b2c-8d3e-4f5a6b7c8d9e", "live": true}, "workspace": null}], "note": "2 agents listed: 1 AI employee active, 1 AI assistant deleted whose slot is being freed; 1 workspace running; 1 run in flight; 0 deleted left out", "returncode": 0}
+{"command": "list", "count": 2, "deleted_released": 0, "instances": [{"attempts_unresolved": 0, "created_at": "2026-10-20T08:31:07+00:00", "execution": "ready", "execution_reason": null, "id": "4f1c2d7e9a0b4c6d8e1f3a5b7c9d0e2f", "last_run_at": "2026-11-03T09:14:02+00:00", "name": "Finance analyst", "owner_id": null, "ownerless_reason": "account-off", "ownerless_since": "2026-11-02T17:20:45+00:00", "previous_owner_id": "1f9b6a2c-4d3e-4f5a-8b7c-9d0e1f2a3b4c", "runs_in_flight": 1, "shared_with": 3, "sharing": "shared", "space": {"max_bytes": 1073741824, "reason": null, "release": null, "slot_id": "5b6c7d8e9f0a4b1c8d2e3f4a5b6c7d8e", "space_generation": 4, "space_id": "8e21f4a6c0d94b7e8a5f3c1d2e6b9a70", "space_status": "active", "used_bytes": 429496729, "verified": true}, "status": "active", "upgrade_moved": true, "workspace": {"attachment_id": "a1b2c3d4e5f60718293a4b5c6d7e8f90", "container": "running", "container_id": "9b0e6c1d2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c", "host_id": "7b9c1e6f-4d2a-4c5e-9f0a-1b2c3d4e5f60", "phase": "active"}}, {"attempts_unresolved": 0, "created_at": "2026-10-22T10:05:44+00:00", "execution": null, "execution_reason": null, "id": "9a8b7c6d5e4f4a3b8c2d1e0f9a8b7c6d", "last_run_at": "2026-11-01T15:40:12+00:00", "name": "Researcher", "owner_id": "6a7c8d9e-0f1a-4b2c-8d3e-4f5a6b7c8d9e", "ownerless_reason": null, "ownerless_since": null, "previous_owner_id": null, "runs_in_flight": 0, "shared_with": 0, "sharing": "private", "space": {"max_bytes": 1073741824, "reason": null, "release": "pending", "slot_id": "7d8e9f0a1b2c4d3e8f4a5b6c7d8e9f0a", "space_generation": 3, "space_id": "2c9d4e5f6a7b4c8d9e0f1a2b3c4d5e6f", "space_status": "deleted", "used_bytes": 1048576, "verified": true}, "status": "deleted", "upgrade_moved": true, "workspace": null}], "note": "2 synths listed; 0 deleted and released", "returncode": 0}
 ```
 
 Refusal, exit 1, beside the common ones: `the Docker daemon did not answer: <text>`.
@@ -3098,7 +3189,7 @@ cannot certify that a new run will be admitted or reproduce live `/health` or
 Status exits 0 when it can provide this snapshot, including unavailable storage;
 the document reports the state.
 
-For each kind it reports the one allowance the Gateway, `/api/features` and the creation refusals all read: `prepared` is the number of slots of the kind in the inventory; `allowed_key` is what the keys call for, `HARTMESH_USERS` for `user`, `HARTMESH_USERS × HARTMESH_AI_ASSISTANTS_PER_USER` for `assistant`, `HARTMESH_AI_EMPLOYEES` for `employee`, 1 for `company`; `in_use` is, for `user`, the seated accounts, and for an agent kind the agents of that kind that are not deleted; `allowed` is the smaller of `prepared` and the larger of `allowed_key` and `in_use`; `free` is `allowed` less `in_use`. So a key lowered below use leaves `allowed` at `in_use`, a key lowered above use leaves surplus slots prepared, and a plan not finished leaves `allowed` at `prepared`. Screens show `allowed`; nothing shows `prepared`.
+For each kind it reports the one allowance the Gateway, `/api/features` and the creation refusals all read: `prepared` is the number of slots of the kind in the inventory; `allowed_key` is what the keys call for, `HARTMESH_USERS` for `user`, `HARTMESH_SYNTHS` for `synth`, 1 for `company`; `in_use` is, for `user`, the seated accounts, and for `synth` the synths that are not deleted; `allowed` is the smaller of `prepared` and the larger of `allowed_key` and `in_use`; `free` is `allowed` less `in_use`. So a key lowered below use leaves `allowed` at `in_use`, a key lowered above use leaves surplus slots prepared, and a plan not finished leaves `allowed` at `prepared`. Screens show `allowed`; nothing shows `prepared`.
 
 A Docker daemon that does not answer from inside the container is not a refusal of this verb: it is the state `unavailable` with the code `admission-failed`, and the fields that need the daemon are null.
 
@@ -3109,15 +3200,15 @@ A Docker daemon that does not answer from inside the container is not a refusal 
 | `execution` | string | `ready`, `none`, `held` or `unavailable`, derived from storage/plan/hold; not proof of the live Gateway admission gate. |
 | `reason` | string or null | With `unavailable`: `storage-unavailable`, and the storage reason is in `storage_reason`; with `none`: `agents-none`; with `held`: `operator-hold`. |
 | `reason_text` | string or null | The text that follows the code in the start-up line. |
-| `spaces` | object | One object per kind, `user`, `assistant`, `employee`, `company`, each with the seven fields that follow. |
-| `spaces.<kind>.allowed` | integer | The allowance of the kind, as above. For `assistant` it is the deployment's total; the per-person count is `per_user`. |
+| `spaces` | object | One object per kind, `user`, `synth`, `company`, each with the seven fields that follow. A slot not yet relabelled from `assistant` or `employee` counts as `synth`. |
+| `spaces.<kind>.allowed` | integer | The allowance of the kind, as above. For `synth` it is the company's total; what one person may own is `per_user`. |
 | `spaces.<kind>.allowed_key` | integer | What the keys call for. |
 | `spaces.<kind>.prepared` | integer | Slots of the kind in the inventory. |
-| `spaces.<kind>.in_use` | integer | Seated accounts, or agents of the kind that are not deleted, or 1 for the company once its Space exists. |
+| `spaces.<kind>.in_use` | integer | Seated accounts, or synths that are not deleted, or 1 for the company once its Space exists. |
 | `spaces.<kind>.free` | integer | `allowed` less `in_use`. |
 | `spaces.<kind>.unverified` | integer | Slots of the kind that fail verification. |
 | `spaces.<kind>.capacity_bytes` | integer | The capacity the key sets for new Spaces of the kind. |
-| `per_user` | integer | `HARTMESH_AI_ASSISTANTS_PER_USER`. |
+| `per_user` | integer | `HARTMESH_SYNTHS_PER_USER`. |
 | `unclaimed` | object | Kind to count: slots bound to no Space that hold files or fail verification. Each is a slot to repair or to reclaim (§ "Full Spaces, the data disk, and unverified Spaces"). None of them is counted in `free`. |
 | `surplus` | object | Kind to count: slots beyond `allowed_key` that are bound to nothing. |
 | `reserved_bytes` | integer | The sum of the sizes of every slot in the inventory. |
@@ -3126,10 +3217,12 @@ A Docker daemon that does not answer from inside the container is not a refusal 
 | `data_disk` | object | `size_bytes`, `free_bytes` and `free_inodes` (integers). |
 | `shortfall` | object or null | When the plan is not complete: `missing` (kind to count), `missing_bytes`, `fits` (boolean). Null when every Space the keys call for exists. |
 | `hold` | object or null | When the hold file exists: `since` (string, ISO 8601, the file's modification time) and `reason` (string or null, its first line). Null otherwise. |
-| `instances` | object | The number of agents in each status, by kind: `assistant` and `employee`, each with `provisioning`, `active`, `suspended`, `archived`, `deleted` (integers). |
+| `instances` | object | Synth counts (integers): `provisioning`, `active`, `suspended` and `deleted`, by status; `ownerless`, the active or paused synths without an owner; `private` and `shared`, the synths that are not deleted, by their sharing. |
+| `owners_over_limit` | integer | People who own more synths than `HARTMESH_SYNTHS_PER_USER`; the Gateway names each at start. |
+| `upgrade_moves_pending` | integer | Synths that are not deleted whose earlier files have not yet moved into their before-upgrade folder (§ "Upgrading to synths"). |
 | `releases` | object | `pending` (integer: deleted Spaces of every kind whose slot the Gateway is still to free). |
 | `sandbox_slots` | object | `limit` (integer: `sandbox.replicas`), `workspaces_running` and `chat_sandboxes_running` (integers, or null when the daemon did not answer: running containers named `hartmesh-space-…` and `deer-flow-sandbox-…`). |
-| `runs_in_flight` | integer | Replies and assignments of agents in flight. |
+| `runs_in_flight` | integer | Replies and assignments of synths in flight. |
 | `attachments_active` | integer | Workspace records that are not closed. |
 | `attempts_unresolved` | integer | Assignment attempts neither finished nor settled. |
 | `file_operations_pending` | integer | File operations and publications on Spaces of every kind with no recorded outcome. |
@@ -3143,7 +3236,7 @@ A Docker daemon that does not answer from inside the container is not a refusal 
 Example:
 
 ```json
-{"attachments_active": 1, "attempts_unresolved": 0, "command": "status", "data_disk": {"free_bytes": 13314398617, "free_inodes": 3041203, "size_bytes": 52721533747}, "execution": "ready", "file_operations_pending": 0, "foreign_hosts": [], "headroom_bytes": 5272153374, "hold": null, "host_id": "7b9c1e6f-4d2a-4c5e-9f0a-1b2c3d4e5f60", "instances": {"assistant": {"active": 4, "archived": 0, "deleted": 1, "provisioning": 0, "suspended": 0}, "employee": {"active": 3, "archived": 0, "deleted": 2, "provisioning": 0, "suspended": 0}}, "note": "storage ready: users 7 of 10 seats, AI assistants 4 of 10, AI employees 3 of 10, company 1 of 1; 31 spaces prepared, 31 verified; agents ready; 1 workspace running of 2 sandbox slots; 1 run in flight", "pending_operations": [], "pending_operations_truncated": false, "per_user": 1, "reason": null, "reason_text": null, "releases": {"pending": 1}, "required_bytes": 33285996544, "reserved_bytes": 33285996544, "returncode": 0, "runs_in_flight": 1, "runtime": "runsc", "sandbox_slots": {"chat_sandboxes_running": 0, "limit": 2, "workspaces_running": 1}, "shortfall": null, "since_gateway_start": {"at": "2026-11-03T08:00:11+00:00", "attachments_fenced": {"container-absent": 1, "idle": 1, "run-orphaned": 1}, "file_operations_settled": 0, "work_attempts_settled": 1}, "spaces": {"assistant": {"allowed": 10, "allowed_key": 10, "capacity_bytes": 1073741824, "free": 6, "in_use": 4, "prepared": 10, "unverified": 0}, "company": {"allowed": 1, "allowed_key": 1, "capacity_bytes": 1073741824, "free": 0, "in_use": 1, "prepared": 1, "unverified": 0}, "employee": {"allowed": 10, "allowed_key": 10, "capacity_bytes": 1073741824, "free": 7, "in_use": 3, "prepared": 10, "unverified": 0}, "user": {"allowed": 10, "allowed_key": 10, "capacity_bytes": 1073741824, "free": 3, "in_use": 7, "prepared": 10, "unverified": 0}}, "storage": "ready", "storage_reason": null, "surplus": {"assistant": 0, "company": 0, "employee": 0, "user": 0}, "unclaimed": {"assistant": 0, "company": 0, "employee": 0, "user": 0}}
+{"attachments_active": 1, "attempts_unresolved": 0, "command": "status", "data_disk": {"free_bytes": 13314398617, "free_inodes": 3041203, "size_bytes": 52721533747}, "execution": "ready", "file_operations_pending": 0, "foreign_hosts": [], "headroom_bytes": 5272153374, "hold": null, "host_id": "7b9c1e6f-4d2a-4c5e-9f0a-1b2c3d4e5f60", "instances": {"active": 7, "deleted": 3, "ownerless": 1, "private": 4, "provisioning": 0, "shared": 3, "suspended": 0}, "note": "storage ready; synths ready; 1 runs in flight", "owners_over_limit": 0, "pending_operations": [], "pending_operations_truncated": false, "per_user": 5, "reason": null, "reason_text": null, "releases": {"pending": 1}, "required_bytes": 22548578304, "reserved_bytes": 22548578304, "returncode": 0, "runs_in_flight": 1, "runtime": "runsc", "sandbox_slots": {"chat_sandboxes_running": 0, "limit": 2, "workspaces_running": 1}, "shortfall": null, "since_gateway_start": {"at": "2026-11-03T08:00:11+00:00", "attachments_fenced": {"container-absent": 1, "idle": 1, "run-orphaned": 1}, "file_operations_settled": 0, "work_attempts_settled": 1}, "spaces": {"company": {"allowed": 1, "allowed_key": 1, "capacity_bytes": 1073741824, "free": 0, "in_use": 1, "prepared": 1, "unverified": 0}, "synth": {"allowed": 10, "allowed_key": 10, "capacity_bytes": 1073741824, "free": 3, "in_use": 7, "prepared": 10, "unverified": 0}, "user": {"allowed": 10, "allowed_key": 10, "capacity_bytes": 1073741824, "free": 3, "in_use": 7, "prepared": 10, "unverified": 0}}, "storage": "ready", "storage_reason": null, "surplus": {"company": 0, "synth": 0, "user": 0}, "unclaimed": {"company": 0, "synth": 0, "user": 0}, "upgrade_moves_pending": 0}
 ```
 
 Refusals, exit 1: the common ones only.
@@ -3155,17 +3248,17 @@ ai close-workspace 4f1c2d7e9a0b4c6d8e1f3a5b7c9d0e2f
 ai close-workspace 4f1c2d7e9a0b4c6d8e1f3a5b7c9d0e2f --end-running-work --wait-seconds 60
 ```
 
-It removes one agent's workspace container. It starts nothing: the next message or assignment starts a new workspace, in about half a minute. Use it before `resize` of that agent's slot, when a workspace misbehaves, or when the agent's Space must be still. In order:
+It removes one synth's workspace container. It starts nothing: the next message or assignment starts a new workspace, in about half a minute. Use it before `resize` of that synth's slot, when a workspace misbehaves, or when the synth's Space must be still. In order:
 
-1. It finds the agent, whatever its status.
+1. It finds the synth, whatever its status.
 2. It reads the workspace records of its Space that are not closed. With none, it stops: verdict `already_closed`, exit 0.
-3. It reads the runs of that agent that are in flight. With one or more and no `--end-running-work`, it refuses.
+3. It reads the runs of that synth that are in flight. With one or more and no `--end-running-work`, it refuses.
 4. For each record, it removes the workspace container, its relay and its two networks, requires the Docker daemon to confirm that the container is gone, and marks the record closed with the reason `operator`, this Docker host as the one that closed it, and the time. It cancels no run and starts no container.
-5. It waits, for at most `--wait-seconds`, until every run found in step 3 has ended and every assignment attempt of that agent that was unfinished is settled. It settles nothing itself. The Gateway does both: it ends each run of the closed workspace at the run's next model call and then settles its attempt as failed with the reason `operator`; an unfinished attempt that has no run in flight is settled at the Gateway's next pass, within 60 seconds. A run that is waiting for a long answer of the model, or for a tool that does not use the workspace, ends only after that; when the wait runs out first, it is listed in `runs_unconfirmed`.
+5. It waits, for at most `--wait-seconds`, until every run found in step 3 has ended and every assignment attempt of that synth that was unfinished is settled. It settles nothing itself. The Gateway does both: it ends each run of the closed workspace at the run's next model call and then settles its attempt as failed with the reason `operator`; an unfinished attempt that has no run in flight is settled at the Gateway's next pass, within 60 seconds. A run that is waiting for a long answer of the model, or for a tool that does not use the workspace, ends only after that; when the wait runs out first, it is listed in `runs_unconfirmed`.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `instance_id` | string | The agent. |
+| `instance_id` | string | The synth. |
 | `verdict` | string | `closed`; `already_closed`; or `unconfirmed`, when the daemon did not confirm a removal. |
 | `attachments` | array of objects | Each record this command closed: `attachment_id` (string), `container_id` (string or null), `fence_reason` (string: `operator`, or `host-replaced` for a record of a Docker host that `adopt-host` has recorded as replaced), `fenced_at` (string, ISO 8601). |
 | `attachments_unconfirmed` | array of strings | Ids of the records whose container the daemon did not confirm gone. They stay open. |
@@ -3184,7 +3277,7 @@ Example, with `--end-running-work` while an assignment was running:
 
 Refusals, exit 1, beside the common ones:
 
-- `no AI assistant or AI employee has id 4f1c2d7e9a0b4c6d8e1f3a5b7c9d0e2f`
+- `no synth has id 4f1c2d7e9a0b4c6d8e1f3a5b7c9d0e2f`
 - `4f1c2d7e9a0b4c6d8e1f3a5b7c9d0e2f has 1 run in flight; wait for it to end or pass --end-running-work`
 - `attachment a1b2c3d4e5f60718293a4b5c6d7e8f90 was started by Docker host 0d6c2b1e-8f3a-4c7d-9e5b-2a1f0c3d4e6f, not this one; see adopt-host`
 - `the Docker daemon did not answer: <text>`
@@ -3208,12 +3301,12 @@ It does what the Gateway does at its start, in a process of its own, as the Gate
 | `plan` | object | Kind to `{allowed_key, prepared, in_use}`, as `status` computes them. |
 | `spaces` | array of objects | One per slot of the inventory, and one per slot that a Space is bound to and the inventory no longer lists. The twelve fields that follow. |
 | `spaces[].slot_id` | string | The slot. |
-| `spaces[].kind` | string | Its kind from the inventory; null for a slot the inventory no longer lists. |
+| `spaces[].kind` | string | Its kind from the inventory; null for a slot the inventory no longer lists. A slot an earlier release prepared and storage preparation has not yet relabelled shows `assistant` or `employee`, and is counted as `synth` in `plan`. |
 | `spaces[].listed` | boolean | Whether the inventory lists it. |
 | `spaces[].state` | string | `verified` or `unverified`. |
 | `spaces[].reason` | string or null | The verification text when `state` is `unverified` (§ "Full Spaces, the data disk, and unverified Spaces"). |
-| `spaces[].use` | string | `user`, `assistant`, `employee` or `company`: bound to a Space of that kind that is not deleted; `releasing`: bound to a deleted Space, which the Gateway frees by itself; `surplus`: bound to nothing, verified and empty, beyond what the key of its kind calls for; `unclaimed`: bound to nothing and holding files or unverified; a free slot within the key is `free`. |
-| `spaces[].holder_id` | string or null | The account id, the agent's id or `company`, for a bound slot. |
+| `spaces[].use` | string | `user`, `synth` or `company`: bound to a Space of that kind that is not deleted; `releasing`: bound to a deleted Space, which the Gateway frees by itself; `surplus`: bound to nothing, verified and empty, beyond what the key of its kind calls for; `unclaimed`: bound to nothing and holding files or unverified; a free slot within the key is `free`. |
+| `spaces[].holder_id` | string or null | The account id, the synth's id or `company`, for a bound slot. |
 | `spaces[].space_id` | string or null | The Space the slot is bound to. |
 | `spaces[].space_status` | string or null | That Space's status: `active`, `archived` or `deleted`. |
 | `spaces[].used_bytes` | integer or null | Bytes in use; null when the slot does not verify. |
@@ -3226,7 +3319,7 @@ It does what the Gateway does at its start, in a process of its own, as the Gate
 Example:
 
 ```json
-{"command": "verify", "plan": {"assistant": {"allowed_key": 10, "in_use": 4, "prepared": 10}, "company": {"allowed_key": 1, "in_use": 1, "prepared": 1}, "employee": {"allowed_key": 10, "in_use": 3, "prepared": 10}, "user": {"allowed_key": 10, "in_use": 7, "prepared": 10}}, "note": "30 of 31 spaces verified; 1 unclaimed; 0 surplus; the Docker daemon reads the pool", "pool": {"path": "/srv/hartmesh/spaces", "probe": "ok", "probe_error": null}, "returncode": 2, "spaces": [{"empty": false, "holder_id": "1f9b6a2c-4d3e-4f5a-8b7c-9d0e1f2a3b4c", "kind": "user", "listed": true, "max_bytes": 1073741824, "reason": null, "slot_id": "3f2a9c0d5b7e4f1a8c6d2e0b9a7f5c31", "space_id": "0b1c2d3e4f5a4b6c8d7e9f0a1b2c3d4e", "space_status": "active", "state": "verified", "use": "user", "used_bytes": 214748364}, {"empty": null, "holder_id": null, "kind": "employee", "listed": true, "max_bytes": 1073741824, "reason": "Backing must be an independent provider-mounted ext4 filesystem with nodev/nosuid", "slot_id": "6e7f8a9b0c1d4e2f8a3b4c5d6e7f8a9b", "space_id": null, "space_status": null, "state": "unverified", "use": "unclaimed", "used_bytes": null}], "surplus": 0, "total": 31, "unclaimed": 1, "verified": 30}
+{"command": "verify", "plan": {"company": {"allowed_key": 1, "in_use": 1, "prepared": 1}, "synth": {"allowed_key": 10, "in_use": 7, "prepared": 10}, "user": {"allowed_key": 10, "in_use": 7, "prepared": 10}}, "note": "20 of 21 Spaces verified; 1 unclaimed; 0 surplus", "pool": {"path": "/srv/hartmesh/spaces", "probe": "ok", "probe_error": null}, "returncode": 2, "spaces": [{"empty": false, "holder_id": "1f9b6a2c-4d3e-4f5a-8b7c-9d0e1f2a3b4c", "kind": "user", "listed": true, "max_bytes": 1073741824, "reason": null, "slot_id": "3f2a9c0d5b7e4f1a8c6d2e0b9a7f5c31", "space_id": "0b1c2d3e4f5a4b6c8d7e9f0a1b2c3d4e", "space_status": "active", "state": "verified", "use": "user", "used_bytes": 214748364}, {"empty": null, "holder_id": null, "kind": "synth", "listed": true, "max_bytes": 1073741824, "reason": "Backing must be an independent provider-mounted ext4 filesystem with nodev/nosuid", "slot_id": "6e7f8a9b0c1d4e2f8a3b4c5d6e7f8a9b", "space_id": null, "space_status": null, "state": "unverified", "use": "unclaimed", "used_bytes": null}], "surplus": 0, "total": 21, "unclaimed": 1, "verified": 20}
 ```
 
 The example lists two of the 31 entries. Exit 0 when every slot verified and the proof passed. Exit 2 when a slot is `unverified` or `probe` is `failed`.
@@ -3243,9 +3336,9 @@ ai export 4f1c2d7e9a0b4c6d8e1f3a5b7c9d0e2f
 ai export 4f1c2d7e9a0b4c6d8e1f3a5b7c9d0e2f --end-running-work
 ```
 
-It writes one agent's Space to a tar file on the data disk. It acts on agents alone; a person's files are the person's "Download all my data", and Shared is in the snapshot. In order:
+It writes one synth's Space to a tar file on the data disk. It acts on synths alone; a person's files are the person's "Download all my data", and Shared is in the snapshot. In order:
 
-1. It finds the agent and its Space, requires a status other than `deleted`, and verifies the Space.
+1. It finds the synth and its Space, requires a status other than `deleted`, and verifies the Space.
 2. It refuses unless the data disk keeps 1 GiB free after an archive as large as the Space's used bytes, which is the rule of the account export (§ "Download all my data").
 3. It closes the workspace exactly as `close-workspace` does in its steps 2 to 5, with the same refusal while a run is in flight and the same two flags.
 4. Holding the Space's row lock, so that no workspace starts meanwhile, it archives everything under `data/` into `/srv/hartmesh/home/agent-exports/<id>-<UTC time>.tar`, mode `0600`, owner 1000, without following a link out of the Space, and computes the SHA-256. New workspace admission and Gateway file publication serialize behind this Space lock. An upload may be received/spooled meanwhile, but its publication waits until the export’s lock is released; it is not promised inclusion in that archive.
@@ -3254,7 +3347,7 @@ The directory is deliberately not `home/exports/`, which the Gateway empties at 
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `instance_id` | string | The agent. |
+| `instance_id` | string | The synth. |
 | `verdict` | string | `exported`. |
 | `space` | object | `space_id`, `slot_id` and `kind` (strings). |
 | `path` | string | The archive. |
@@ -3274,12 +3367,12 @@ The directory is deliberately not `home/exports/`, which the Gateway empties at 
 Example:
 
 ```json
-{"attachments": [{"attachment_id": "a1b2c3d4e5f60718293a4b5c6d7e8f90", "container_id": "9b0e6c1d2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c", "fence_reason": "operator", "fenced_at": "2026-11-03T09:25:01+00:00"}], "attachments_unconfirmed": [], "attempts_settled": [], "attempts_unconfirmed": [], "bytes": 432643891, "command": "export", "files": 1820, "instance_id": "4f1c2d7e9a0b4c6d8e1f3a5b7c9d0e2f", "note": "files of 4f1c2d7e9a0b4c6d8e1f3a5b7c9d0e2f exported: 1820 entries, 412.6 MiB; nothing deletes this file", "path": "/srv/hartmesh/home/agent-exports/4f1c2d7e9a0b4c6d8e1f3a5b7c9d0e2f-20261103T092502Z.tar", "returncode": 0, "runs_ended": 0, "runs_found": 0, "runs_unconfirmed": [], "sha256": "9d1f0a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7", "space": {"kind": "employee", "slot_id": "5b6c7d8e9f0a4b1c8d2e3f4a5b6c7d8e", "space_id": "8e21f4a6c0d94b7e8a5f3c1d2e6b9a70"}, "verdict": "exported", "waited_seconds": 0.0, "workspace_closed": true}
+{"attachments": [{"attachment_id": "a1b2c3d4e5f60718293a4b5c6d7e8f90", "container_id": "9b0e6c1d2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c", "fence_reason": "operator", "fenced_at": "2026-11-03T09:25:01+00:00"}], "attachments_unconfirmed": [], "attempts_settled": [], "attempts_unconfirmed": [], "bytes": 432643891, "command": "export", "files": 1820, "instance_id": "4f1c2d7e9a0b4c6d8e1f3a5b7c9d0e2f", "note": "files of 4f1c2d7e9a0b4c6d8e1f3a5b7c9d0e2f exported: 1820 entries, 412.6 MiB; nothing deletes this file", "path": "/srv/hartmesh/home/agent-exports/4f1c2d7e9a0b4c6d8e1f3a5b7c9d0e2f-20261103T092502Z.tar", "returncode": 0, "runs_ended": 0, "runs_found": 0, "runs_unconfirmed": [], "sha256": "9d1f0a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7", "space": {"kind": "synth", "slot_id": "5b6c7d8e9f0a4b1c8d2e3f4a5b6c7d8e", "space_id": "8e21f4a6c0d94b7e8a5f3c1d2e6b9a70"}, "verdict": "exported", "waited_seconds": 0.0, "workspace_closed": true}
 ```
 
 Refusals, exit 1, beside the common ones; a refusal after step 3 leaves the workspace closed and no file:
 
-- `no AI assistant or AI employee has id 4f1c2d7e9a0b4c6d8e1f3a5b7c9d0e2f`
+- `no synth has id 4f1c2d7e9a0b4c6d8e1f3a5b7c9d0e2f`
 - `4f1c2d7e9a0b4c6d8e1f3a5b7c9d0e2f has no files yet (status provisioning)`
 - `4f1c2d7e9a0b4c6d8e1f3a5b7c9d0e2f is deleted; its files were deleted with it`
 - `space 8e21f4a6c0d94b7e8a5f3c1d2e6b9a70 (slot 5b6c7d8e9f0a4b1c8d2e3f4a5b6c7d8e) is unverified: <text>; see storage-init verify`
@@ -3298,68 +3391,58 @@ effects. The operational-failure note preserves the original error and fields.
 A successfully published archive is retained even if later Gateway settlement
 remains unconfirmed; use its recorded path/hash and current command state.
 
-##### `supervise`
+##### `assign-owner`
 
 ```bash
-ai supervise 4f1c2d7e9a0b4c6d8e1f3a5b7c9d0e2f --issuer https://login.example.com --subject sub-lee
-ai supervise 4f1c2d7e9a0b4c6d8e1f3a5b7c9d0e2f --email lee@example.com
+ai assign-owner 4f1c2d7e9a0b4c6d8e1f3a5b7c9d0e2f --email lee@example.com
+ai assign-owner 4f1c2d7e9a0b4c6d8e1f3a5b7c9d0e2f --issuer https://login.example.com --subject sub-lee
 ```
 
-It is for one situation: an AI employee that nobody at the customer can manage any more, because its supervisor and every other manager have left and their accounts are turned off or released. While one manager can still sign in, the supervisor is changed in the product, not here. An AI assistant has no supervisor to replace: it stops with its owner's account, and `release-seat` or `delete` removes it. The person is named as the account commands name one: by the identity provider's issuer and subject, or by `--email`, which must resolve to exactly one account. It also takes `--end-running-work` and `--wait-seconds`. In order:
+It is for one situation: a synth whose owner has left, at a customer where no administrator can sign in. An administrator who can sign in assigns owners in the product, one synth or several at once, and that is the usual way. The person named becomes the owner at once, even when that takes them above `HARTMESH_SYNTHS_PER_USER`, and can change, share or delete the synth in the product. The previous owner keeps access as a person the synth is shared with, unless their seat was released. The command gives nobody a right on the synth's files and restarts nothing.
 
-1. It finds the agent and requires company custody and the status `active`, `suspended` or `archived`.
-2. It resolves the person and requires an account that can sign in.
-3. If that person is already the supervisor and holds Manage, it stops: verdict `unchanged`, exit 0.
-4. If a workspace record of the Space is open, it closes the workspace exactly as `close-workspace` does in its steps 3 to 5, with the reason `operator`, the same refusal while a run is in flight and the same two flags. The grant of the next step can be written only while no workspace is open.
-5. By the host's authority it gives that person what the supervisor named at creation receives, in two writes that a repeat of the command completes if it is interrupted between them. First it gives Use, Inspect and Manage on the AI employee. Then, under the Space's row lock, it gives read, write, export and administer on the Space: the Space's generation advances by one, and its event row is a `grant` whose actor is that person and whose details carry `operator_host_id`, this VM's Docker engine ID. The order is fixed: a person may read an agent's files only with "Can see all work" on that agent, and the grant on the Space is refused without it. This is the only authority an operator command creates, and the only grant on any Space that is not written by the Gateway itself.
-6. As that person, it performs the product's own change of supervisor, the lifecycle action `supervise`, which records the change with that person as its actor and leaves the AI employee in the status it had. A workspace that someone started between steps 4 and 6 is closed by that action, with the reason `lifecycle`.
+The person is named as the account commands name one: by the identity provider's issuer and subject, or by `--email`, which must resolve to exactly one account. It takes no `--end-running-work` or `--wait-seconds`: it closes no workspace and waits for nothing. By the host's authority it performs the product's owner assignment on one synth whose status is `active` or `suspended`, in one transaction that first holds the person's key, then the synth's row:
 
-If step 6 cannot complete because an earlier lifecycle operation of that AI employee is still pending, the command stops with verdict `manager_added` and exit 2: the person now holds Manage, signs in, resolves the pending operation on the AI employee's Settings tab and changes the supervisor there.
+1. If the synth's owner is already the person named, it answers `unchanged`, exit 0, and changes nothing, so a repeat is safe.
+2. It requires that the synth has no owner. A synth owned by someone else is refused with `not-ownerless`.
+3. It requires that the person's account is turned on.
+4. It makes the person the owner, recorded as assigned by nobody and not yet seen by the new owner.
+5. It removes the person from the people the synth is shared with, if they were among them, and adds the previous owner to them, unless the previous owner's seat is released.
+6. It records the change in the synth's history as `assign-owner`, with this VM's Docker engine ID as `operator_host_id`.
 
-Implementation clarification: recovery records an immutable Space event binding the exact operator host, target, original instance/Space/backing/grants and selected lifecycle operation. It reserves generation room before granting authority, including a possible terminal handoff event. Every phase repeats current account eligibility under the owning transaction. An exact completed authority pair can permit a later independent recovery only after full current orphan eligibility, with no exemption for the earlier target; existing pending lifecycle operations remain intact. A terminal handoff event supports retries of `manager_added` without granting authority again. A known refusal after committed closure or grants uses the operational-failure envelope (`failed; run the verb again`), preserving evidence and avoiding a claim that nothing changed.
+It does not check `HARTMESH_SYNTHS_PER_USER`. The person may own more synths than the key allows afterwards; they keep them all, and can create one or receive one by hand-over only once they own fewer. It does not check whether an administrator can sign in.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `instance_id` | string | The AI employee. |
-| `verdict` | string | `changed`, `unchanged` or `manager_added`. |
-| `previous` | object | The supervisor before: `id` (string), `email` (string or null), `live` (boolean). |
-| `supervisor` | object | The person named: `id`, `email` (strings), `issuer` and `subject` (strings or null for a local account). |
-| `grants` | object | `instance` (integer: normally 7, Use 1, Inspect 2, Manage 4) and `space` (integer: normally 27, read 1, write 2, administer 8, export 16). With `unchanged`, report the actual current bits without adding permissions. |
-| `generation` | integer | The AI employee's generation afterwards. |
-| `lifecycle_operation_id` | string or null | The id of the recorded change; null with `unchanged` and `manager_added`. |
-| `workspace_closed` | boolean | Whether a workspace record was open and this command closed it. |
-| `attachments` | array of objects | The records this command closed, as for `close-workspace`. |
-| `attachments_unconfirmed` | array of strings | Always empty in a document of this verb: a removal the daemon did not confirm is a refusal here. |
-| `runs_found` | integer | Runs in flight when the command started. |
-| `runs_ended` | integer | Of those, the runs that had ended when the command returned. |
-| `runs_unconfirmed` | array of strings | Ids of the runs that had not ended when the wait ran out. |
-| `attempts_settled` | array of objects | As for `close-workspace`. |
-| `attempts_unconfirmed` | array of strings | As for `close-workspace`. |
-| `waited_seconds` | number | How long the wait of step 4 lasted. |
+| `instance_id` | string | The synth. |
+| `verdict` | string | `assigned` or `unchanged`. |
+| `previous_owner` | object or null | `id`, `email` (string or null), `reason` (`account-off` or `seat-released`), `kept_access` (boolean: they are now a person the synth is shared with); null with `unchanged`. |
+| `owner` | object | `id`, `email`, and `issuer` and `subject` (null for a local account). |
+| `owned`, `per_user` | integers | Synths the person owns afterwards, and `HARTMESH_SYNTHS_PER_USER`. `owned` may be above `per_user`. |
+| `lifecycle_operation_id` | string or null | The recorded change; null with `unchanged`. |
+
+When `owned` is above `per_user`, the note adds `lee@example.com now owns 6 synths, above HARTMESH_SYNTHS_PER_USER=5; they keep them all and can create one or receive one by hand-over only once they own fewer than 5`.
 
 Example:
 
 ```json
-{"attachments": [], "attachments_unconfirmed": [], "attempts_settled": [], "attempts_unconfirmed": [], "command": "supervise", "generation": 6, "grants": {"instance": 7, "space": 27}, "instance_id": "4f1c2d7e9a0b4c6d8e1f3a5b7c9d0e2f", "lifecycle_operation_id": "c7d8e9f0a1b24c3d8e5f6a7b8c9d0e1f", "note": "supervisor of 4f1c2d7e9a0b4c6d8e1f3a5b7c9d0e2f changed; the new supervisor holds Use, Inspect and Manage and can administer the files", "previous": {"email": "pat@example.com", "id": "1f9b6a2c-4d3e-4f5a-8b7c-9d0e1f2a3b4c", "live": false}, "returncode": 0, "runs_ended": 0, "runs_found": 0, "runs_unconfirmed": [], "supervisor": {"email": "lee@example.com", "id": "6a7c8d9e-0f1a-4b2c-8d3e-4f5a6b7c8d9e", "issuer": "https://login.example.com", "subject": "sub-lee"}, "verdict": "changed", "waited_seconds": 0.0, "workspace_closed": false}
+{"command": "assign-owner", "instance_id": "4f1c2d7e9a0b4c6d8e1f3a5b7c9d0e2f", "lifecycle_operation_id": "c7d8e9f0a1b24c3d8e5f6a7b8c9d0e1f", "note": "lee@example.com owns synth 4f1c2d7e9a0b4c6d8e1f3a5b7c9d0e2f now; the previous owner keeps access", "owned": 2, "owner": {"email": "lee@example.com", "id": "6a7c8d9e-0f1a-4b2c-8d3e-4f5a6b7c8d9e", "issuer": "https://login.example.com", "subject": "sub-lee"}, "per_user": 5, "previous_owner": {"email": "pat@example.com", "id": "1f9b6a2c-4d3e-4f5a-8b7c-9d0e1f2a3b4c", "kept_access": true, "reason": "account-off"}, "returncode": 0, "verdict": "assigned"}
 ```
 
 Refusals, exit 1, beside the common ones:
 
-- `no AI assistant or AI employee has id 4f1c2d7e9a0b4c6d8e1f3a5b7c9d0e2f`
-- `4f1c2d7e9a0b4c6d8e1f3a5b7c9d0e2f is an AI assistant: it stops with its owner's account and cannot be handed to another person; its owner can make an AI employee with the same brief, and release-seat or delete removes it once the owner's account is turned off`
-- `4f1c2d7e9a0b4c6d8e1f3a5b7c9d0e2f is deleted; supervise acts on an AI employee that is active, paused or retired`
+- `no synth has id 4f1c2d7e9a0b4c6d8e1f3a5b7c9d0e2f`
+- `4f1c2d7e9a0b4c6d8e1f3a5b7c9d0e2f has an owner: its owner hands it to another person in the product, or an administrator changes its owner there`, with `reason` `not-ownerless`
+- `4f1c2d7e9a0b4c6d8e1f3a5b7c9d0e2f is deleted`
 - `4f1c2d7e9a0b4c6d8e1f3a5b7c9d0e2f is not set up yet (status provisioning)`
+- `the account of subject 'sub-lee' is turned off; an owner must be able to sign in`, with `reason` `person-unavailable`
 - `no account exists for subject 'sub-lee' at issuer 'https://login.example.com'`
 - `2 accounts have subject 'sub-lee' at this issuer; address one of them by --email`
 - `no account, or more than one, holds the address 'lee@example.com'`
-- `the account of subject 'sub-lee' is turned off; a supervisor must be able to sign in`
-- `4f1c2d7e9a0b4c6d8e1f3a5b7c9d0e2f has 1 run in flight; wait for it to end or pass --end-running-work`
-- `attachment a1b2c3d4e5f60718293a4b5c6d7e8f90 was started by Docker host 0d6c2b1e-8f3a-4c7d-9e5b-2a1f0c3d4e6f, not this one; see adopt-host`
-- `the Docker daemon did not confirm that container 9b0e6c1d2f3a is gone; nothing was granted; run the command again`
-- `the Docker daemon did not answer: <text>`
 - `give --issuer and --subject, or --email`
+- `--email cannot be combined with --issuer or --subject`
+- `the Docker daemon did not answer: <text>`
 
-Exit 2: verdict `manager_added`, with the note `the person holds Manage on 4f1c2d7e9a0b4c6d8e1f3a5b7c9d0e2f; a lifecycle operation is pending, so the supervisor is unchanged; the person resolves it in the product`; or a run in `runs_unconfirmed` or an attempt in `attempts_unconfirmed`, with the supervisor changed.
+`ai supervise` is no longer a command. It answers exit 1 with the `error` `supervise is no longer a command; a synth with no owner gets one with assign-owner`.
 
 ##### `delete`
 
@@ -3368,32 +3451,32 @@ ai delete 9a8b7c6d5e4f4a3b8c2d1e0f9a8b7c6d
 ai delete 9a8b7c6d5e4f4a3b8c2d1e0f9a8b7c6d --end-running-work --wait-seconds 60
 ```
 
-It is for an agent that nobody at the customer can delete. For an AI assistant that is one whose owner's account is turned off or released: the AI assistant stops working with the account, cannot be handed to another person, and holds its slot until it is deleted; `release-seat` deletes it with the seat, and this verb deletes it alone when the seat is to be kept. For an AI employee it is one whose supervisor and every manager have left; `supervise` is the usual answer, which gives it a manager who decides, and `delete` is for an AI employee the customer's administrator asks to have removed outright while nobody can sign in to do it. The verb does what Delete does in the product, by the host's authority, and for no agent that someone at the customer can still delete. Nothing brings a deleted agent back, so run `export` first when the customer wants the files. It also takes `--end-running-work` and `--wait-seconds`. In order:
+It is for two situations. The first is a synth that has no owner, at a customer where no administrator can sign in to assign one. The second is a private synth whose owner's account is turned off: deleting it frees its place in the company's limit without releasing the person's seat. A synth whose owner can sign in is refused: only that owner deletes it, in the product. Nothing brings a deleted synth back, so run `export` first when the customer wants its files. It also takes `--end-running-work` and `--wait-seconds`. In order:
 
-1. It finds the agent.
-2. For an AI assistant it requires that the owner's account cannot sign in, because it is turned off, released or gone; otherwise it refuses with the reason `owner-active`. For an AI employee it requires that the supervisor and every holder of Manage cannot sign in; otherwise it refuses with the reason `managers-active`.
-3. It refuses an agent whose setting up did not finish. For one that is already deleted it goes on with step 6.
+1. It finds the synth.
+2. It requires that the synth has no owner, or that it is a private synth whose owner's account is turned off; otherwise it refuses with the reason `owner-active`. That is a private synth whose owner can sign in, and every shared synth that has an owner, since a shared synth whose owner's account is turned off has no owner. An account that is on but cannot sign in yet counts as on. It does not check whether an administrator can sign in.
+3. It refuses a synth whose setting up did not finish. For one that is already deleted it goes on with step 6.
 4. It closes the workspace exactly as `close-workspace` does in its steps 2 to 5, with the reason `operator`, the same refusal while a run is in flight and the same two flags. When the wait runs out while a run has not ended or an attempt is not settled, it stops there: verdict `workspace_closed`, exit 2, and nothing is deleted. Running it again continues from there.
-5. By the host's authority, in one transaction, it marks the agent and its Space deleted. The deletion is recorded as an act of the host on the owner's or the supervisor's behalf, not as an act of a person. From this moment the agent is in nobody's list and counts toward no number.
-6. It does not free the slot itself. The running Gateway does, at the next pass of its 60-second task, exactly as it completes a deletion that a person started: it empties the slot and removes its tie to the Space, and the slot is then free for the next agent of its kind. The verb waits for that, for at most `--wait-seconds` again, and reports what it finds. When the Gateway has freed the slot it writes `agents: assistant 9a8b… deleted by the operator; space 7d8e… released`, or `employee` for one.
+5. By the host's authority, in one transaction, it marks the synth and its Space deleted. For a synth with an owner it first holds the owner's key, then checks again under the synth's row lock that the owner is the same and that the owner's account is still turned off, so turning the account on cannot slip in between the check and the deletion: it either finds the synth deleted, or the command refuses with `owner-active`. The deletion is recorded as an act of the host on behalf of the owner, or of the previous owner for a synth without an owner, not as an act of a person. From this moment the synth is in nobody's list and counts toward no number.
+6. It does not free the slot itself. The running Gateway does, at the next pass of its 60-second task, exactly as it completes a deletion that a person started: it empties the slot and removes its tie to the Space, and the slot is then free for the next synth. The verb waits for that, for at most `--wait-seconds` again, and reports what it finds. When the Gateway has freed the slot it writes `agents: synth 9a8b… deleted by the operator; space 7d8e… released`.
 
 The Gateway frees the slot, and not the verb, because the Gateway keeps its own list of the slots in use: a slot freed behind it would stay taken until its next restart. For the same reason the release waits while storage is `unavailable` for the deployment (§ "Reading the start-up lines").
 
-A run in flight is treated as by every verb that closes a workspace. Without `--end-running-work` the verb refuses while a reply or an assignment of that agent is in flight, and nothing is changed. With it, the verb closes the workspace with the reason `operator`, the Gateway ends each run at the run's next model call and settles its attempt as failed with that reason, and the deletion goes ahead only once every such run has ended and every such attempt is settled. An AI assistant starts no run while its owner's account is turned off, so only work that was in flight at that moment is concerned.
+A run in flight is treated as by every verb that closes a workspace. Without `--end-running-work` the verb refuses while a reply or an assignment of that synth is in flight, and nothing is changed. With it, the verb closes the workspace with the reason `operator`, the Gateway ends each run at the run's next model call and settles its attempt as failed with that reason, and the deletion goes ahead only once every such run has ended and every such attempt is settled. A private synth starts no run while its owner's account is turned off, so only work that was in flight at that moment is concerned.
 
-Afterwards `list` shows the agent only with `--all`. While its slot is not free yet, `list` still shows it without the flag, with `"release": "pending"`.
+Afterwards `list` shows the synth only with `--all`. While its slot is not free yet, `list` still shows it without the flag, with `"release": "pending"`.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `instance_id` | string | The agent. |
-| `kind` | string | `assistant` or `employee`. |
+| `instance_id` | string | The synth. |
 | `verdict` | string | `deleted`; `already_deleted`, when it was deleted before this run; or `workspace_closed`, when the work had not ended within the wait and nothing was deleted. |
-| `owner` | object or null | For an AI assistant, the owner, whose account cannot sign in: `id` (string), `email` (string or null). Null for an AI employee. |
+| `owner` | object or null | For a private synth whose owner's account is turned off, that owner: `id` (string), `email` (string or null). Null for a synth without an owner. |
+| `previous_owner` | object or null | For a synth without an owner, who owned it: `id` (string), `email` (string or null), `reason` (`account-off` or `seat-released`). Null otherwise. |
 | `space` | object | The four fields that follow. |
-| `space.space_id` | string | The agent's Space. |
+| `space.space_id` | string | The synth's Space. |
 | `space.slot_id` | string or null | The slot the Space held when the command started; null when it held none any more. |
 | `space.release` | string or null | As in `list`: `done`, the Space holds no slot any more; `pending`, the Gateway had not freed the slot when the wait ran out. Null with `workspace_closed`. |
-| `space.use` | string or null | What `verify` says of that slot when the command returns: `free`, emptied and free for its kind; `assistant` or `employee`, nothing was deleted, or another agent has taken the slot already; `releasing`, not freed yet; `unclaimed`, released without being emptied. Null without a slot. |
+| `space.use` | string or null | What `verify` says of that slot when the command returns: `free` (or `surplus`), emptied and free for the next synth; `synth`, nothing was deleted, or another synth has taken the slot already; `releasing`, not freed yet; `unclaimed`, released without being emptied. Null without a slot. |
 | `workspace_closed` | boolean | Whether a workspace record was open and this command closed it. |
 | `attachments` | array of objects | The records this command closed, as for `close-workspace`. |
 | `attachments_unconfirmed` | array of strings | Always empty in a document of this verb: a removal the daemon did not confirm is a refusal here. |
@@ -3407,16 +3490,15 @@ Afterwards `list` shows the agent only with `--all`. While its slot is not free 
 Example:
 
 ```json
-{"attachments": [], "attachments_unconfirmed": [], "attempts_settled": [], "attempts_unconfirmed": [], "command": "delete", "instance_id": "9a8b7c6d5e4f4a3b8c2d1e0f9a8b7c6d", "kind": "assistant", "note": "AI assistant 9a8b7c6d5e4f4a3b8c2d1e0f9a8b7c6d deleted; slot 7d8e9f0a1b2c4d3e8f4a5b6c7d8e9f0a emptied and free for the next AI assistant", "owner": {"email": "sam@example.com", "id": "3d4e5f6a-7b8c-4d9e-8f0a-1b2c3d4e5f6a"}, "returncode": 0, "runs_ended": 0, "runs_found": 0, "runs_unconfirmed": [], "space": {"release": "done", "slot_id": "7d8e9f0a1b2c4d3e8f4a5b6c7d8e9f0a", "space_id": "2c9d4e5f6a7b4c8d9e0f1a2b3c4d5e6f", "use": "free"}, "verdict": "deleted", "waited_seconds": 41.0, "workspace_closed": false}
+{"attachments": [], "attachments_unconfirmed": [], "attempts_settled": [], "attempts_unconfirmed": [], "command": "delete", "instance_id": "9a8b7c6d5e4f4a3b8c2d1e0f9a8b7c6d", "note": "synth 9a8b7c6d5e4f4a3b8c2d1e0f9a8b7c6d deleted; slot 7d8e9f0a1b2c4d3e8f4a5b6c7d8e9f0a emptied and free for the next synth", "owner": {"email": "sam@example.com", "id": "3d4e5f6a-7b8c-4d9e-8f0a-1b2c3d4e5f6a"}, "previous_owner": null, "returncode": 0, "runs_ended": 0, "runs_found": 0, "runs_unconfirmed": [], "space": {"release": "done", "slot_id": "7d8e9f0a1b2c4d3e8f4a5b6c7d8e9f0a", "space_id": "2c9d4e5f6a7b4c8d9e0f1a2b3c4d5e6f", "use": "free"}, "verdict": "deleted", "waited_seconds": 41.0, "workspace_closed": false}
 ```
 
 Exit 0: verdict `deleted` or `already_deleted`, with `space.release` `done` and a `space.use` other than `unclaimed`.
 
-Refusals, exit 1, beside the common ones. A late failure can leave a workspace closed or deletion committed; `failed; run the verb again` preserves that uncertainty. Inspect the current agent and release state before retrying:
+Refusals, exit 1, beside the common ones. A late failure can leave a workspace closed or deletion committed; `failed; run the verb again` preserves that uncertainty. Inspect the current synth and release state before retrying:
 
-- `no AI assistant or AI employee has id 9a8b7c6d5e4f4a3b8c2d1e0f9a8b7c6d`
-- `9a8b7c6d5e4f4a3b8c2d1e0f9a8b7c6d is an AI assistant and its owner's account is active: the owner deletes it in the product`; the document also carries `reason` with the value `owner-active`
-- `4f1c2d7e9a0b4c6d8e1f3a5b7c9d0e2f is an AI employee with a manager who can sign in: a manager deletes it in the product`; the document also carries `reason` with the value `managers-active`
+- `no synth has id 9a8b7c6d5e4f4a3b8c2d1e0f9a8b7c6d`
+- `9a8b7c6d5e4f4a3b8c2d1e0f9a8b7c6d has an owner who can sign in: its owner deletes it in the product`; the document also carries `reason` with the value `owner-active`
 - `9a8b7c6d5e4f4a3b8c2d1e0f9a8b7c6d is not set up yet (status provisioning); the Gateway removes it 24 hours after it was created`
 - `9a8b7c6d5e4f4a3b8c2d1e0f9a8b7c6d has 1 run in flight; wait for it to end or pass --end-running-work`
 - `attachment a1b2c3d4e5f60718293a4b5c6d7e8f90 was started by Docker host 0d6c2b1e-8f3a-4c7d-9e5b-2a1f0c3d4e6f, not this one; see adopt-host`
@@ -3424,17 +3506,17 @@ Refusals, exit 1, beside the common ones. A late failure can leave a workspace c
 - `the Docker daemon did not answer: <text>`
 - `9a8b7c6d5e4f4a3b8c2d1e0f9a8b7c6d was not deleted: <text>`: the deletion itself was refused, and `<text>` says why, for example an attachment that is not fenced, or a generation that is exhausted.
 
-A refusal of the second or the third kind carries `reason` beside the four fields of every refusal:
+A refusal of the second kind carries `reason` beside the four fields of every refusal:
 
 ```json
-{"command": "delete", "error": "9a8b7c6d5e4f4a3b8c2d1e0f9a8b7c6d is an AI assistant and its owner's account is active: the owner deletes it in the product", "note": "refused; nothing was changed", "reason": "owner-active", "returncode": 1}
+{"command": "delete", "error": "9a8b7c6d5e4f4a3b8c2d1e0f9a8b7c6d has an owner who can sign in: its owner deletes it in the product", "note": "refused; nothing was changed", "reason": "owner-active", "returncode": 1}
 ```
 
 Exit 2, with what was done in the document:
 
 - verdict `workspace_closed`, with the note `workspace of 9a8b7c6d5e4f4a3b8c2d1e0f9a8b7c6d closed; 1 run had not ended after 120 s; nothing was deleted; run the command again`.
-- `space.release` `pending`, with a note that ends `the Gateway had not freed slot 7d8e9f0a1b2c4d3e8f4a5b6c7d8e9f0a after 120 s; agent_instances list shows when it has`. The agent is deleted. The Gateway frees the slot at a later pass or at its next start; while it cannot, its journal says why (§ "Full Spaces, the data disk, and unverified Spaces", "Deleted agents and their slots").
-- `space.use` `unclaimed`, with a note that ends `slot 7d8e9f0a1b2c4d3e8f4a5b6c7d8e9f0a could not be verified and was released without being emptied; reclaim it with: storage-init forget 7d8e9f0a1b2c4d3e8f4a5b6c7d8e9f0a --discard`. The agent is deleted, and the Gateway has written its line for such a slot. Reclaim the slot as § "Full Spaces, the data disk, and unverified Spaces" says. A repeat of the command finds no slot tied to the Space and answers `already_deleted` with exit 0; `ai verify` goes on showing the slot until it is reclaimed.
+- `space.release` `pending`, with a note that ends `the Gateway had not freed slot 7d8e9f0a1b2c4d3e8f4a5b6c7d8e9f0a after 120 s; ai list shows when it has`. The synth is deleted. The Gateway frees the slot at a later pass or at its next start; while it cannot, its journal says why (§ "Full Spaces, the data disk, and unverified Spaces").
+- `space.use` `unclaimed`, with a note that ends `slot 7d8e9f0a1b2c4d3e8f4a5b6c7d8e9f0a could not be verified and was released without being emptied; reclaim it with: storage-init forget 7d8e9f0a1b2c4d3e8f4a5b6c7d8e9f0a --discard`. The synth is deleted, and the Gateway has written its line for such a slot. Reclaim the slot as § "Full Spaces, the data disk, and unverified Spaces" says. A repeat of the command finds no slot tied to the Space and answers `already_deleted` with exit 0; `ai verify` goes on showing the slot until it is reclaimed.
 
 ##### `adopt-host`
 
@@ -3442,7 +3524,7 @@ Exit 2, with what was done in the document:
 ai adopt-host --from 0d6c2b1e-8f3a-4c7d-9e5b-2a1f0c3d4e6f --acknowledge-old-host-gone
 ```
 
-It records the operator's statement that the Docker host named by `--from` no longer exists and that this VM has taken its place. It is used once after a restore onto a VM whose Docker engine has another identity, when the Gateway's line asks for it (§ "Backup and restore"). The value of `--from` is the id that line prints, which `ai status` repeats under `foreign_hosts`. It concerns agents alone: a chat sandbox is recorded by no attachment. In order:
+It records the operator's statement that the Docker host named by `--from` no longer exists and that this VM has taken its place. It is used once after a restore onto a VM whose Docker engine has another identity, when the Gateway's line asks for it (§ "Backup and restore"). The value of `--from` is the id that line prints, which `ai status` repeats under `foreign_hosts`. It concerns synths alone: a chat sandbox is recorded by no attachment. In order:
 
 1. It reads this VM's Docker engine ID.
 2. It counts the workspace records that are not closed and name the old host.
@@ -3533,18 +3615,31 @@ Exit 2: verdict `unsettled`, with the note `publication 6e2d7f8a9b0c4d1e8f2a3b4c
 
 ### Changing the counts and capacities
 
-Raising a count prepares missing slots on the next `up` if the complete addition
-fits. Lowering a count removes nothing. A larger capacity applies to new slots;
-existing slots require offline `resize` and a Gateway restart. A smaller capacity
-affects future preparation only. An interrupted growth is continued with the
-same command; a smaller target cannot truncate an already extended image.
+Raising `HARTMESH_SYNTHS` or `HARTMESH_USERS` prepares the missing slots at the
+next `up`, if the whole addition fits the disk. Lowering a count removes
+nothing. A company over `HARTMESH_SYNTHS` keeps every synth, and can add none
+until it is below the key. A person who owns more than
+`HARTMESH_SYNTHS_PER_USER` keeps every synth, and can create none or receive
+none by hand-over until they own fewer. An administrator's assignment, and
+`ai assign-owner`, are not limited by the key, so they can take a person above
+it. With `HARTMESH_SYNTHS_PER_USER=0` nobody can create a synth or receive one
+by hand-over. With `HARTMESH_SYNTHS=0` synths are off: existing ones keep their
+files and do not run.
 
-Deleting an AI assistant or AI employee marks its Space deleted with it, and the
-Gateway removes files and backups before returning the slot to the same kind.
-A deleted agent cannot be restored. If `space_released` is false, cleanup remains
-unconfirmed; the product checks the release for up to three minutes without
-claiming that elapsed time proves completion. Lowering an agent count removes
-no existing agent. An unverified slot remains unavailable until operator repair.
+A larger `HARTMESH_SYNTH_STORAGE_GIB` applies to new slots. Existing slots grow
+with an offline `si resize --kind synth <GiB>` and a Gateway restart. A smaller
+capacity affects future preparation only. An interrupted growth is continued
+with the same command; a smaller target cannot truncate an already extended
+image.
+
+Free slots beyond what the key calls for are surplus, and `ai verify` shows
+them with `use` `surplus`. To return one to the data disk, stop the Gateway,
+run `si forget <slot>`, and start again. Deleting a synth marks its Space
+deleted, and the Gateway removes the files before the slot serves the next
+synth. A deleted synth cannot be restored. If `space_released` is false,
+cleanup remains unconfirmed; the product checks the release for up to three
+minutes without claiming that elapsed time proves completion. An unverified
+slot remains unavailable until operator repair.
 
 ### Seats, and the account of a person who has left
 
@@ -3567,12 +3662,28 @@ accounts release-seat --id ACCOUNT_UUID
 accounts release-seat --id ACCOUNT_UUID
 ```
 
+Turning an account off takes the person's shared synths from them at once, also
+one they shared with nobody. Each records who owned it, has no owner, and keeps
+working for the people it is shared with; one shared with nobody waits on the
+administrator's list until an owner is assigned. The person's private synths
+wait for them: nobody can use them while the account is off, and they are the
+person's again when it is turned on. If the account is turned on again before an
+administrator assigns another owner to a shared synth, the person owns it again.
+Once an administrator has assigned another owner, the person stays on the list
+of people the synth is shared with, and keeps their conversations with it. No
+conversation is deleted when an account is turned off.
+
 The release transaction records `released_at`, releases the address and marks
-the exact User Space and all personal AI assistants with their bound Spaces
-deleted. An unfinished AI assistant without a Space is removed with its grants;
-the receipt counts currently matched assistants and a retry excludes that removed
-intent. Company AI employees stay intact. Sessions and running-work cleanup follow commit;
-a released account cannot be enabled again. Its account/history rows and Shared
+the exact User Space deleted. It deletes the person's private synths with their
+files and memory, and a shared synth of theirs that is still being set up, and
+its document counts them under `synths.deleted`. The person's other shared
+synths are not deleted: they stay without an owner for good, until an
+administrator assigns one. The person's place on colleagues' synths is removed.
+Every conversation in which the person was the last one remaining is deleted
+with its files within a minute, once the Gateway runs, and the document counts
+these under `conversations.to_delete`; a conversation in which someone else
+remains stays with them. Sessions and running-work cleanup follow commit; a
+released account cannot be enabled again. Its account/history rows and Shared
 publications remain. Maintenance attempts to remove positively owned chat
 sandboxes before emptying the Space and freeing its binding for another account.
 Unverified or uncontained storage stays reserved. The bundle gate proves reclamation
@@ -3581,18 +3692,16 @@ and verifies every original container/network ID and name is absent before reuse
 Partial paired cleanup survives restart through the private journal. A free seat does not guarantee an
 immediately reusable User slot.
 
-An AI assistant whose owner cannot sign in keeps its slot until the seat is
-released or `ai delete <id>` removes that assistant alone. Export its files with
-`ai export` before permanent removal when they are needed. AI assistants cannot
-be handed to a new owner. An AI employee with no live supervisor or manager can
-be recovered with `ai supervise`, or deliberately removed with `ai delete`.
-Both commands recheck current human eligibility and require explicit authorization
-to close running work.
+To free the place of a departed person's private synth without releasing the
+seat, run `ai delete <id>` while the account is turned off. Export its files
+with `ai export` first when they are needed. `ai assign-owner`, and `ai delete`
+of a synth without an owner, are for a customer where no administrator can sign
+in.
 
 ### Stopping agents in an emergency
 
-Place the hold file to refuse new AI assistant and AI employee execution without
-restarting the stack. Maintenance closes locally owned workspaces at its next
+Place the hold file to refuse new synth execution without restarting the
+stack. Maintenance closes locally owned workspaces at its next
 60-second pass. Ordinary chats and people's files remain available.
 
 ```bash
@@ -3625,7 +3734,7 @@ An unavailable User Space instead permits text chat without files. Company
 capacity/refusal affects Shared without closing personal file access.
 
 
-An agent whose Space is full refuses a new reply or assignment with `files-full`;
+A synth whose Space is full refuses a new reply or assignment with `files-full`;
 commands already running can receive `No space left on device`. Its files and
 history remain. Free files through authorized Space controls while its workspace
 is contained, or grow its identified slot after removing holders. An unverified
@@ -3669,14 +3778,12 @@ a live disk. Generic per-Space lifecycle/recovery refuses managed User and compa
 roles with `mounts-unrecorded`; chat binds have no attachment records to establish
 quiescence. Restore their data disk instead.
 
-One agent's Space also supports qualified per-Space backup, restore and recovery
-through the authenticated Spaces API. Current Space ADMIN and generation are
-required; those operations contain recorded attachments with `storage-recovery`
-before physical effects. They preserve existing files when containment is uncertain.
-`ai export <id>` produces a quiesced external archive; product Files controls
-support direct transfers. Export verifies the Space and disk headroom before
-closing its workspace. `--end-running-work` explicitly permits interruption.
-User and company roles use the whole data-disk snapshot instead.
+A synth's Space is not backed up or restored on its own: nobody holds its
+administration, and the Spaces API refuses it. `ai export <id>` writes a
+quiesced archive of one synth's files, and the platform snapshot of the data
+disk is the backup of record. Export verifies the Space and disk headroom
+before closing its workspace. `--end-running-work` explicitly permits
+interruption. User and company roles use the whole data-disk snapshot too.
 
 The Gateway attempts interrupted ordinary file and feature-workflow settlement
 at startup and in minute-based maintenance. It confirms private receipts and
@@ -3688,9 +3795,9 @@ files: it records host/operator failure and replays no write. An ambiguous publi
 
 ### Roles and the provider's name
 
-Two things in the tenant bundle (§ "Tenant bundle") shape what a person sees when adding an AI assistant or an AI employee. Both are optional, and both are read live: an edit reaches the next page load, with no restart.
+Two things in the tenant bundle (§ "Tenant bundle") shape what a person sees when adding a synth. Both are optional, and both are read live: an edit reaches the next page load, with no restart.
 
-**Roles.** When a person adds an AI assistant or an administrator adds an AI employee, the product offers a short list of roles and, always, a blank brief. A role is a starting point: a name, a description, the standing instructions the agent begins with, the skills it may use and whether it accepts assignments. The release ships three roles that name no industry, in `ui.roles` of the template: a reporting analyst, a researcher and a newsletter writer. The operator replaces the list for one tenant with `/srv/hartmesh/operator/tenant/roles.json`:
+**Roles.** When a person adds a synth, the product offers a short list of roles and, always, a blank brief. A role is a starting point: a name, a description, the standing instructions the synth begins with and the skills it may use. The release ships three roles that name no industry, in `ui.roles` of the template: a reporting analyst, a researcher and a newsletter writer. The operator replaces the list for one tenant with `/srv/hartmesh/operator/tenant/roles.json`:
 
 ```json
 [
@@ -3717,7 +3824,7 @@ Two things in the tenant bundle (§ "Tenant bundle") shape what a person sees wh
 
 The example is the first of the release's three roles, written as this file: installed as it stands, it offers that one role and the blank brief. Start from it and change the texts.
 
-The file is a JSON list of at most 8 roles. `id` is 1 to 40 characters of `a` to `z`, `0` to `9` and `-`, and distinct. `name` is one plain line of at most 60 characters. `description` is one plain line of at most 200. `soul` is plain text of at most 16,000 characters. `skills` is optional: at most 16 names from the public skill library (§ "Public skills"); a name the library does not carry is dropped and named in the journal. `work_policy` is optional and has the fields shown; `default_priority` is `low`, `normal`, `high` or `urgent`, and `max_derived_per_activation` is 1 to 20. An unknown key refuses the file.
+The file is a JSON list of at most 8 roles. `id` is 1 to 40 characters of `a` to `z`, `0` to `9` and `-`, and distinct. `name` is one plain line of at most 60 characters. `description` is one plain line of at most 200. `soul` is plain text of at most 16,000 characters. `skills` is optional: at most 16 names from the public skill library (§ "Public skills"); a name the library does not carry is dropped and named in the journal. `work_policy` is optional and has the fields shown; `default_priority` is `low`, `normal`, `high` or `urgent`, and `max_derived_per_activation` is 1 to 20. `work_policy.enabled` is accepted and ignored, because every synth takes assignments. An unknown key refuses the file.
 
 The file follows the rule of `starters.json`. A missing file leaves the release's three roles. A malformed one leaves them too and is named in the journal as `tenant bundle: roles.json: <rule>`, never with the value. `[]` is a deliberate choice: only the blank brief is offered. Install it as the other bundle files are installed, readable by uid 1000:
 
@@ -3725,9 +3832,9 @@ The file follows the rule of `starters.json`. A missing file leaves the release'
 install -o 1000 -g 1000 -m 0640 roles.json /srv/hartmesh/operator/tenant/roles.json
 ```
 
-A role is used once, when the agent is added: the instructions become that agent's own and are edited in its Settings afterwards. Changing or removing a role changes no existing agent.
+A role is used once, when the synth is added: the instructions become that synth's brief and are edited by its owner afterwards. Changing or removing a role changes no existing synth.
 
-**The provider's name.** Several sentences tell a person to ask the provider: when storage is unavailable, when files are full, when no seat is free, when the number of AI employees allowed is reached, when a workspace does not start. They take the name and the link from `provider.json` in the tenant bundle, the same file that already names the provider in About (§ "Tenant bundle"):
+**The provider's name.** Several sentences tell a person to ask the provider: when storage is unavailable, when files are full, when no seat is free, when the number of synths allowed is reached, when a workspace does not start. They take the name and the link from `provider.json` in the tenant bundle, the same file that already names the provider in About (§ "Tenant bundle"):
 
 ```json
 {"display_name": "Example Hosting", "support_url": "https://support.example.com/help"}
@@ -3752,11 +3859,11 @@ The evidence tiers establish different facts. Each is recorded separately:
   filesystems and actual containers, using the resident builder and byte-coherence
   probes. CI requires at least 30 cases, checks for specific scenarios by name,
   and rejects every skip.
-- `bundle-instances` runs the shipped profile through nginx with all seven keys,
+- `bundle-instances` runs the shipped profile through nginx with all six storage keys,
   a scripted model and 27 named acceptance cases. It checks accounts/seats,
   ordinary chats, files/publication, full-storage refusals, resident persistence,
   Work/restart containment, live/closed file transfers and 40 MiB integrity,
-  Stop, count refusals, same-kind reuse, denied egress, supervisor questions and
+  Stop, count refusals, slot reuse, denied egress, questions to the owner and
   operator/killed-workspace settlement. Its `hartmesh-ci` runtime is a runc alias:
   this proves runtime selection, not gVisor behavior or model judgment.
 - A per-release `tenant_class` receipt is a person’s qualification on the actual
@@ -3935,7 +4042,7 @@ It reads the rendered configuration, the row of `telegram_deployment`, the Docke
 | `people` | integer | People who own at least one link. |
 | `by_state` | object | Counts for `waiting_connect`, `connected`, `held` and `blocked`. |
 | `by_health` | object | Counts for `ok`, `token_rejected`, `conflict`, `unreachable`, `secret_unreadable`, `agent_unavailable`, `stopped` and `policy_off`. |
-| `by_kind` | object | Counts of bot links for ordinary chats (`lead_agent`), custom agents (`custom_agent`) and personal assistants or AI employees (`instance`). The three counts sum to the number of links in the selected scope. |
+| `by_kind` | object | Counts of bot links for ordinary chats (`lead_agent`), custom agents (`custom_agent`) and synths (`instance`). The three counts sum to the number of links in the selected scope. |
 | `acts_paused` | integer | Links under the pause. |
 | `limited` | integer | Links Telegram is limiting. |
 | `tokens` | object | `current`: tokens that open under the secret; `previous`: tokens that open only under `HARTMESH_PROVIDER_KEYS_SECRET_PREVIOUS`; `unreadable`: tokens that open under neither. All three are null when `secret` is not `set`. |
@@ -4439,7 +4546,7 @@ Telegram is a service of its own, and some of what it does no setting of this pr
 
 ## MCP connections
 
-Personal chats, custom agents and schedules use the MCP connections configured for them. When company connections are enabled, a manager grants a connection to a specific personal AI assistant or AI employee on that agent’s **Access** tab. That agent can use the grant in conversations, assignments, work started by a package the operator has approved, and the final reply for an unattended large job. Each of those uses can call the service without asking for permission first. Anyone who can chat with the agent can ask it to send information it can read, including conversations, attachments, its files and the company’s Shared folder. The agent can also act on information returned by an outside service. Give only the connections the work needs and use a service account with limited rights. The service sees that account regardless of who asked. Helpers have no connection of their own. An administrator’s changes apply from the next action. Telegram shows the agent’s answers. Open the conversation on the web for connection activity.
+Personal chats, custom agents and schedules use the MCP connections configured for them. When company connections are enabled, a synth's owner switches a company connection on for that synth on that synth's **Settings** tab. That synth can use the grant in conversations, assignments, work started by a package the operator has approved, and the final reply for an unattended large job. Each of those uses can call the service without asking for permission first. Anyone who has access to the synth can ask it to send information it can read, including conversations, attachments, its files and the company’s Shared folder. The synth can also act on information returned by an outside service. Give only the connections the work needs and use a service account with limited rights. The service sees that account regardless of who asked. Helpers have no connection of their own. The owner's changes apply from the next action. Telegram shows the synth's answers. Open the conversation on the web for connection activity.
 
 In this profile the people who administer a deployment are tenants, not its
 operator. `compose.yaml` says so to the Gateway with
@@ -4522,11 +4629,11 @@ every stored connection; the two lines are ignored by an older Gateway.
 
 ### Large jobs in conversations
 
-Set `HARTMESH_BATCHES=on` in the tenant environment and recreate the Gateway to enable personal batches and large jobs in conversations with AI assistants and AI employees. An absent setting means `off`. Other values fail configuration rendering. The renderer owns `subagent_batches.enabled`. The shared template sets limits for agent jobs separately from the existing personal worker.
+Set `HARTMESH_BATCHES=on` in the tenant environment and recreate the Gateway to enable personal batches and large jobs in conversations with synths. An absent setting means `off`. Other values fail configuration rendering. The renderer owns `subagent_batches.enabled`. The shared template sets limits for agent jobs separately from the existing personal worker.
 
-In Ultra mode a large job starts after the requesting reply ends. The conversation stays busy until the job ends. One job occupies a workspace execution slot. It has up to 50 checks, 15 minutes of work, and one hour to start. If the checks reach their deadline, Batches shows how many missed it and marks the affected checks. The final reply uses the available results. The requester can stop the job from Batches or with Stop in the conversation. A manager can stop a running turn through the conversation's Stop control, and the requester sees that a manager stopped it. Personal background batches retain their existing limits and tools. Both kinds can consume additional model tokens. Telegram, assignments and schedules do not start agent jobs.
+In Ultra mode a large job starts after the requesting reply ends. The conversation stays busy until the job ends. One job occupies a workspace execution slot. It has up to 50 checks, 15 minutes of work, and one hour to start. If the checks reach their deadline, Batches shows how many missed it and marks the affected checks. The final reply uses the available results. The requester can stop the job from Batches or with Stop in the conversation. The synth's owner can stop a running turn through the conversation's Stop control, and the requester sees that the owner stopped it. Personal background batches retain their existing limits and tools. Both kinds can consume additional model tokens. Telegram, assignments and schedules do not start agent jobs.
 
-The checks use the agent's Home and permitted web tools. People with Can chat can ask about files in that Home. The final reply can use the connections the manager granted the agent, including sending information to an external service while the requester is away. Check results, including text from the web, reach that reply. Setting `HARTMESH_AGENT_CONNECTIONS=off` removes those connection tools.
+The checks use the synth's Home and permitted web tools. People in the conversation can ask about files in that Home. The final reply can use the company connections the owner switched on for the synth, including sending information to an external service while the requester is away. Check results, including text from the web, reach that reply. Setting `HARTMESH_AGENT_CONNECTIONS=off` removes those connection tools.
 
 Before switching off or downgrading, pause new submissions and list outstanding jobs. Run these commands in the bundle directory with the current Gateway still running:
 
@@ -4544,7 +4651,7 @@ Restore the previous bundle and images together. On the next startup with large 
 
 In bundles that include `HARTMESH_AGENT_CONNECTIONS`, the published default is `on`.
 Set it to `off` in the deployment `.env` and [apply the re-render](#applying-a-env-re-render) to stop company
-connection calls by AI assistants and employees. Their grants stay in
+connection calls by synths. Their grants stay in
 `extensions_config.json`. Set it back to `on` to resume eligible grants. Personal
 chats continue to use their configured connections with either setting.
 

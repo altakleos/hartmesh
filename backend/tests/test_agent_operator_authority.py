@@ -263,8 +263,8 @@ async def test_cancelled_host_delete_drains_the_atomic_commit(instances, monkeyp
     original = files.registry.host_locked
 
     @asynccontextmanager
-    async def delayed(scope):
-        async with original(scope) as locked:
+    async def delayed(scope, **options):
+        async with original(scope, **options) as locked:
             yield locked
             entered.set()
             await release.wait()

@@ -98,6 +98,13 @@ async def owned_count(session, user_id) -> int:
     return await session.scalar(select(func.count()).select_from(AgentInstanceRow).where(AgentInstanceRow.owner_id == user_id, AgentInstanceRow.status != "deleted"))
 
 
+async def owners_above(session, limit: int) -> list[tuple[str, int]]:
+    """Each person who owns more synths than ``limit``, counted as ``owned_count`` counts, by id."""
+    owned = func.count().label("owned")
+    query = select(AgentInstanceRow.owner_id, owned).where(AgentInstanceRow.owner_id.is_not(None), AgentInstanceRow.status != "deleted").group_by(AgentInstanceRow.owner_id).having(owned > limit).order_by(AgentInstanceRow.owner_id)
+    return [(user_id, count) for user_id, count in (await session.execute(query)).all()]
+
+
 async def _locked(session, *where):
     """The synths' rows as they are now, locked by id."""
     return list((await session.scalars(select(AgentInstanceRow).where(*where).order_by(AgentInstanceRow.id).with_for_update().execution_options(populate_existing=True))).all())
@@ -155,10 +162,16 @@ async def keep_access(session, row, user_id, *, by, now) -> None:
         held.shared_by, held.shared_at, held.seen_at = by, now, now
 
 
-async def record_change(session, row, *, operation_id, actor_id, action, owner_id, previous_owner_id) -> None:
-    """One completed operation for the history; nothing about the synth but its owner changed."""
+async def record_change(session, row, *, operation_id, actor_id, action, owner_id, previous_owner_id, operator_host_id=None) -> None:
+    """One completed operation for the history; nothing about the synth but its owner changed.
+
+    ``operator_host_id`` names the Docker engine of the VM whose operator made the change.
+    """
     if await session.get(AgentLifecycleRow, (row.id, operation_id)) is not None:
         raise AgentConflict("Lifecycle identity belongs to another request")
+    request = {"action": action, "owner_id": owner_id, "previous_owner_id": previous_owner_id}
+    if operator_host_id is not None:
+        request["operator_host_id"] = operator_host_id
     session.add(
         AgentLifecycleRow(
             instance_id=row.id,
@@ -169,7 +182,7 @@ async def record_change(session, row, *, operation_id, actor_id, action, owner_i
             # Read without its lock, which comes before the synth's.
             home_generation=await session.scalar(select(SpaceRow.generation).where(SpaceRow.id == row.home_id)),
             home_id=row.home_id,
-            request={"action": action, "owner_id": owner_id, "previous_owner_id": previous_owner_id},
+            request=request,
             attachment_ids=[],
             phase="complete",
             prior_status=row.status,

@@ -84,7 +84,7 @@ async def instance_environment(db, monkeypatch):
     from app.gateway import storage_spaces
 
     monkeypatch.setattr(storage_spaces, "require_execution", execution)
-    agents.residents = SimpleNamespace(admit=admit)
+    agents.residents = SimpleNamespace(admit=admit, in_flight=lambda _instance_id: ())
     return e
 
 

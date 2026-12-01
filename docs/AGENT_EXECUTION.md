@@ -498,12 +498,14 @@ through `report_work`/`request_input` instead of a conversational card.
 Run `python -m app.gateway.agent_instances` through the privilege-dropping `ai`
 function in the [Compose runbook](../deploy/compose/README.md#commands). Its
 verbs include `list`, `status`, `close-workspace`, `verify`, `export`,
-`delete`, `adopt-host` and `settle`. Each invocation emits one JSON document;
+`assign-owner`, `delete`, `adopt-host` and `settle`. Each invocation emits one JSON document;
 exit 0 means complete, 1 refusal/failure, and 2 incomplete or unconfirmed effects.
 
-`supervise` is refused: an agent has no supervisor. `delete` removes only an agent
-without an owner, or a private one whose owner's account is turned off or released.
-The command rechecks this before committing
+`supervise` is refused: a synth has no supervisor; `assign-owner` gives one
+without an owner an owner, checking no limit and waiting for nothing. `delete`
+removes only a synth without an owner, or a private one whose owner's account is
+turned off. It holds that owner's key before the Home's row and rechecks this
+before committing
 both tombstones. It does not free the slot: the running Gateway’s host release
 removes files/backups and returns it to the matching kind. `settle` reconciles
 one interrupted file operation/publication; `--discard` records a host decision

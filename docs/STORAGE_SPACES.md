@@ -15,6 +15,7 @@ python -m app.gateway.agent_instances pending [--after <cursor>]
 python -m app.gateway.agent_instances verify
 python -m app.gateway.agent_instances close-workspace <instance-id>
 python -m app.gateway.agent_instances export <instance-id>
+python -m app.gateway.agent_instances assign-owner <instance-id> --email <address>
 python -m app.gateway.agent_instances delete <instance-id>
 python -m app.gateway.agent_instances adopt-host --from <old-engine-id> --acknowledge-old-host-gone
 python -m app.gateway.agent_instances settle --space <space-id> --operation <operation-id>
@@ -54,10 +55,15 @@ them and rejects special nodes or source replacements. Completed archives remain
 available even when the wait for Gateway settlement expires. Nothing removes
 these archives automatically; the operator owns their retention.
 
-`supervise` is refused: an AI agent has an owner, or none, and no supervisor.
+`supervise` is refused with a sentence that names `assign-owner`. `assign-owner`
+gives a synth without an owner the person named, by the host's authority, in one
+transaction; it checks no limit, closes no workspace and records this VM's Docker
+engine ID with the change.
 
-`delete` applies only to an AI agent without an owner, or to a private one whose
-owner's account is turned off or released. It records deletion and waits for the
+`delete` applies only to a synth without an owner, or to a private one whose
+owner's account is turned off. For one with an owner it holds the owner's key
+before the Home's row and checks again under the synth's row lock that the owner
+is unchanged and still turned off. It records deletion and waits for the
 running Gateway's guarded reclamation; it does not empty or free a slot itself.
 An unconfirmed release stays allocated. The Gateway writes the operator-deletion
 audit line only after actual verified reclamation.

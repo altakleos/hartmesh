@@ -55,7 +55,7 @@ RECORDED = {
     "attach": "gone gone gone gone gone gone 201 gone 201 paused paused-a 201 gone gone paused paused-a",
     "attach-scoped": "gone gone gone gone gone gone 201 gone 201 paused paused-a 201 gone gone paused paused-a",
     "attach-operation": "gone gone gone gone gone gone 200 gone 200 200 200 200 gone gone 200 200",
-    "attach-copy": "gone gone gone gone gone gone no-source gone no-source paused paused-a no-source gone gone paused paused-a",
+    "attach-copy": "gone gone gone gone gone gone gone gone gone paused paused-a gone gone gone paused paused-a",
     "attached-files": "gone gone gone gone gone gone 200 gone 200 200 200 200 gone gone 200 200",
     "attached-file": "gone gone gone gone gone gone not-found gone not-found not-found not-found not-found gone gone not-found not-found",
     "attached-remove": "gone gone gone gone gone gone not-found gone not-found paused paused-a not-found gone gone paused paused-a",
