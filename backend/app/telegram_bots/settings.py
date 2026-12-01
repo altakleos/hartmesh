@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.telegram_bots.config import TelegramBotsConfig
 from app.telegram_bots.sql_readers import reader_session
 from deerflow.persistence.telegram_bots.model import TelegramPersonSettingsRow
-from deerflow.utils.file_io import await_drained
+from deerflow.utils.file_io import await_drained, run_file_io
 
 if TYPE_CHECKING:
     from app.telegram_bots.links import BotLink
@@ -39,6 +39,14 @@ class PersonSettings:
     voice_agreed_for: str | None
     voice_agreed_at: datetime | None
     updated_at: datetime
+
+
+def _load_zone(name) -> None:
+    """Load a named zone into the zone cache; a name that is no zone is refused later, by validation."""
+    try:
+        ZoneInfo(name)
+    except (TypeError, ValueError, ZoneInfoNotFoundError):
+        pass
 
 
 def _aware(moment: datetime) -> datetime:
@@ -129,6 +137,8 @@ class SettingsRepository:
             return _snapshot(row)
         if not isinstance(owner_user_id, str) or not 1 <= len(owner_user_id) <= 64:
             raise ValueError("invalid-owner")
+        # A zone is read from disk the first time it is named; read it off the event loop.
+        await await_drained(run_file_io(_load_zone, timezone))
         preferences = _Preferences(
             timezone=timezone,
             locale=locale,

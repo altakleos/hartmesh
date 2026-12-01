@@ -4,7 +4,9 @@ import pytest
 import pytest_asyncio
 from _storage_spaces_test_support import operation
 from _telegram_repository_test_support import db as db
+from _telegram_work_test_support import work_environment
 from sqlalchemy import func, select
+from test_telegram_threads import close
 
 from app.telegram_bots.acts import Acts
 from app.telegram_bots.producer import Outbox
@@ -15,9 +17,6 @@ from deerflow.persistence.telegram_bots.model import TelegramActRow
 
 @pytest_asyncio.fixture
 async def actions(db, monkeypatch):
-    from _telegram_work_test_support import work_environment
-    from test_telegram_threads import close
-
     e = await work_environment(db, monkeypatch)
     e.acts = Acts(db.sessions, settings=db.settings, callbacks=None, outbox=Outbox(db.sessions), work=e.human.work, authority=e.live.authority, links=db.links)
     try:
