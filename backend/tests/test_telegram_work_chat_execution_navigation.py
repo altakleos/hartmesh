@@ -46,7 +46,6 @@ async def test_execution_full_preview_opens_current_request_using_its_real_carri
             question="Check the current guide",
             reason="A human check is required",
             expected_response="Answer or review",
-            recipient_id=e.link.owner_user_id,
         ),
     )
     owner = await runtime(e, preserve=True)

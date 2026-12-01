@@ -74,7 +74,7 @@ _REFUSALS = {
     "not-connected": (409, "This bot is not connected to a Telegram account."),
     "too-many-codes": (429, "Five of your bots are waiting for Start."),
     "no-conflict": (409, "This bot has nothing to acknowledge."),
-    "not-owner": (403, "Only {owner}, who owns {name}, can do this."),
+    "not-owner": (403, "Only {who} can do this."),
     "ownerless": (409, "{name} has no owner right now, so this cannot be changed. An administrator can assign an owner."),
     "policy-off": (409, "The owner turned Telegram off for this synth."),
     "execution-unavailable": (409, "Synths cannot run on this deployment right now."),
@@ -558,7 +558,8 @@ async def _policy_owner(request: Request, owner: str, instance_id: str, *, write
     if view.owner_id is None:
         raise Refusal("ownerless", words={"name": view.name})
     person = await await_drained(get_local_provider().get_user(view.owner_id)) if writer is None else None
-    raise Refusal("not-owner", words={"name": view.name, "owner": person.email if person is not None else "the owner"}, owner_id=view.owner_id)
+    who = f"{person.email}, who owns {view.name}," if person is not None else f"the person who owns {view.name}"
+    raise Refusal("not-owner", words={"who": who}, owner_id=view.owner_id)
 
 
 async def _policy_response(policy, instance_id):

@@ -70,7 +70,6 @@ async def test_installed_runtime_baselines_history_then_delivers_new_question(wo
                 question="Which new reference?",
                 reason="A reference is required",
                 expected_response="A link",
-                recipient_id=e.actor.subject_id,
             ),
         )
     # Global refusal gates effects, while the metadata reader still advances.
@@ -257,9 +256,7 @@ async def test_closed_before_materialization_does_not_remain_pending_forever(wor
             actor=asker,
             instance_id=e.link.agent_ref,
             work_id=work["id"],
-            request=CreateRequest(
-                operation_id=uuid4().hex, expected_work_revision=1, expected_assignment_revision=1, purpose="information", question="Which reference?", reason="Need source", expected_response="A link", recipient_id=e.actor.subject_id
-            ),
+            request=CreateRequest(operation_id=uuid4().hex, expected_work_revision=1, expected_assignment_revision=1, purpose="information", question="Which reference?", reason="Need source", expected_response="A link"),
         )
     await owner.events.tick()
     async with e.db.sessions() as reader:

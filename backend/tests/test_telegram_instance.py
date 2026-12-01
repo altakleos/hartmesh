@@ -11,6 +11,7 @@ from test_telegram_bot_adapter import build, start
 from test_telegram_threads import close, inbound, origin
 from test_telegram_threads_http import http_environment
 
+from app.gateway.auth.models import User
 from deerflow.agent_instances.contract import AgentDenied
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.spaces.model import SpaceRow
@@ -99,6 +100,30 @@ async def test_instance_link_creates_conversation_as_requester_and_reuses_bindin
         assert await e.threads.ensure_thread(e.link, inbound(e), origin=row) == identity
         assert await db.connections.get_thread_id(e.link.connection_id, str(e.link.chat_id), None) == identity
         assert e.observed and all(method == "GET" for method, *_ in e.observed)
+    finally:
+        await close(e)
+
+
+@pytest.mark.parametrize("held", ["owner", "shared"])
+async def test_a_telegram_conversation_has_its_person_as_its_only_participant_and_no_other_reader(db, monkeypatch, held):
+    from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow, AgentConversationRow, AgentInstanceGrantRow
+
+    e = await instance_environment(db, monkeypatch)
+    try:
+        peer = await e.live.users.create_user(User(email="another-person@example.com"))
+        async with db.sessions.begin() as writer:
+            await db.hold(writer, e.link.agent_ref, e.link.owner_user_id, held)
+            writer.add(AgentInstanceGrantRow(instance_id=e.link.agent_ref, user_id=str(peer.id)))
+        identity = await e.threads.ensure_thread(e.link, inbound(e), origin=await origin(e))
+        async with db.sessions() as reader:
+            assert (await reader.get(AgentConversationRow, identity)).kind == "telegram"
+            people = list(await reader.scalars(select(AgentConversationParticipantRow).where(AgentConversationParticipantRow.thread_id == identity)))
+            assert [(row.user_id, row.left_at) for row in people] == [(e.link.owner_user_id, None)]
+            if held == "owner":
+                assert await reader.get(AgentInstanceGrantRow, (e.link.agent_ref, e.link.owner_user_id)) is None
+        authority = e.http_app.state.agent_conversations
+        assert await authority.allowed(actor=PrincipalRef("human", e.link.owner_user_id), thread_id=identity)
+        assert not await authority.allowed(actor=PrincipalRef("human", str(peer.id)), thread_id=identity)
     finally:
         await close(e)
 

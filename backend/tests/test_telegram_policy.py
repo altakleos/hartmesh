@@ -1,5 +1,6 @@
 """Employee Telegram settings over the real instance grants and SQL repositories."""
 
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
@@ -21,7 +22,13 @@ pytestmark = pytest.mark.asyncio
 
 
 @pytest_asyncio.fixture
-async def policy_api(api):
+async def policy_api(api, monkeypatch):
+    from app.telegram_bots import authority
+
+    async def get_user(identity):
+        return SimpleNamespace(email="colleague@example.com") if identity == "colleague" else None
+
+    monkeypatch.setattr(authority, "get_local_provider", lambda: SimpleNamespace(get_user=get_user))
     tables = [SpaceRow.__table__, AgentDefinitionRevisionRow.__table__, AgentInstanceRow.__table__, AgentInstanceGrantRow.__table__]
     async with api.db.engine.begin() as connection:
         await connection.run_sync(lambda sync: Base.metadata.create_all(sync, tables=tables))
@@ -86,23 +93,47 @@ async def test_default_and_durable_policy_counts_use_grants_and_connected_links(
         assert row.updated_by == api.state.owner
 
 
-@pytest.mark.parametrize("held,status,reason", [("shared", 403, "manage-required"), (None, 404, "unavailable")])
-async def test_only_the_owner_reads_or_sets_a_synths_policy(policy_api, held, status, reason):
+@pytest.mark.parametrize("sharing", ["private", "shared"])
+async def test_every_synth_has_the_setting_and_its_owner_reads_it_whole(policy_api, sharing):
     api = policy_api
     async with api.db.sessions.begin() as session:
-        await api.db.hold(session, api.instance_id, api.state.owner, held)
-    for response in [await api.client.get(api.path), await api.client.put(api.path, json={"policy": "off"})]:
-        assert (response.status_code, response.json()["reason"]) == (status, reason)
-    async with api.db.sessions() as session:
-        assert await session.scalar(select(TelegramInstancePolicyRow)) is None
-
-
-async def test_a_private_synth_has_a_policy_like_any_other(policy_api):
-    api = policy_api
-    async with api.db.sessions.begin() as session:
-        await session.execute(update(AgentInstanceRow).values(sharing="private"))
+        await session.execute(update(AgentInstanceRow).values(sharing=sharing))
+    assert (await api.client.get(api.path)).json() == {"policy": "allowed", "people": 1, "connected": 0}
     response = await api.client.put(api.path, json={"policy": "off"})
     assert response.status_code == 200 and response.json() == {"policy": "off", "people": 1, "connected": 0}
+
+
+@pytest.mark.parametrize("owner", ["colleague", "unknown-person", None])
+async def test_a_person_it_is_shared_with_reads_the_setting_alone_and_cannot_change_it(policy_api, owner):
+    api = policy_api
+    assert (await api.client.put(api.path, json={"policy": "protected"})).status_code == 200
+    async with api.db.sessions.begin() as session:
+        await api.db.hold(session, api.instance_id, api.state.owner, "shared", **({"next_owner": owner} if owner else {}))
+    response = await api.client.get(api.path)
+    assert response.status_code == 200 and response.json() == {"policy": "protected"}
+    response = await api.client.put(api.path, json={"policy": "off"})
+    expected = {
+        "colleague": (403, {"detail": "Only colleague@example.com, who owns Fixture employee, can do this.", "reason": "not-owner", "owner_id": "colleague"}),
+        "unknown-person": (403, {"detail": "Only the person who owns Fixture employee can do this.", "reason": "not-owner", "owner_id": "unknown-person"}),
+        None: (409, {"detail": "Fixture employee has no owner right now, so this cannot be changed. An administrator can assign an owner.", "reason": "ownerless"}),
+    }
+    assert (response.status_code, response.json()) == expected[owner]
+    # A synth without an owner keeps what its last owner set.
+    assert (await api.client.get(api.path)).json() == {"policy": "protected"}
+    async with api.db.sessions() as session:
+        assert (await session.get(TelegramInstancePolicyRow, api.instance_id)).policy == "protected"
+
+
+async def test_a_person_without_access_reads_no_setting_and_is_told_nothing_of_the_synth(policy_api):
+    api = policy_api
+    async with api.db.sessions.begin() as session:
+        await api.db.hold(session, api.instance_id, api.state.owner, None)
+    unknown = api.path.replace(api.instance_id, uuid4().hex)
+    for path in (api.path, unknown):
+        for response in [await api.client.get(path), await api.client.put(path, json={"policy": "off"})]:
+            assert (response.status_code, response.json()) == (404, {"detail": "This synth is not available.", "reason": "unavailable"})
+    async with api.db.sessions() as session:
+        assert await session.scalar(select(TelegramInstancePolicyRow)) is None
 
 
 async def test_session_and_route_ceilings_are_checked_before_policy(policy_api):
@@ -172,7 +203,7 @@ async def test_policy_writer_rechecks_authority_after_preliminary_view(policy_ap
 
     monkeypatch.setattr(InstancePolicy, "set", changed)
     response = await api.client.put(api.path, json={"policy": "allowed"})
-    assert response.status_code == (403 if change == "shared" else 404)
+    assert (response.status_code, response.json()["reason"]) == ((409, "ownerless") if change == "shared" else (404, "unavailable"))
     async with api.db.sessions() as session:
         assert (await session.get(TelegramInstancePolicyRow, api.instance_id)).policy == "protected"
 
@@ -201,7 +232,7 @@ async def test_policy_writer_refuses_authority_from_another_database(policy_api,
     try:
         api.app.state.agent_instances.directory.session_factory = async_sessionmaker(foreign)
         response = await api.client.put(api.path, json={"policy": "off"})
-        assert response.status_code == 403 and response.json()["reason"] == "manage-required"
+        assert response.status_code == 404 and response.json()["reason"] == "unavailable"
         async with api.db.sessions() as session:
             assert await session.get(TelegramInstancePolicyRow, api.instance_id) is None
     finally:

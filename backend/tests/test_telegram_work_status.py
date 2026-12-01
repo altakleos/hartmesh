@@ -247,7 +247,6 @@ async def test_status_human_question_uses_its_creation_receipt_and_prior_attempt
             question="Which guide?",
             reason="Need context",
             expected_response="A source",
-            recipient_id=e.actor.subject_id,
         ),
     )
     await worker.tick()

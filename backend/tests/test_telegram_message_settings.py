@@ -72,7 +72,7 @@ def test_shared_preference_notices_name_the_work_chat_and_keep_the_web_option(ki
     view = present(settings, link=SimpleNamespace(id="a" * 32, agent_kind=kind), product="Product", notice=notice)
     note = view["values"]["body"].splitlines()[-1]
     assert "/work" in note and "Product" in note
-    assert ("AI assistant's or AI employee's chat" if locale == "en-US" else "AI 助理或 AI 员工聊天中的") in note
+    assert ("in the relevant synth's chat" if locale == "en-US" else "相应 Synth 的聊天中的") in note
 
 
 @pytest.mark.parametrize(

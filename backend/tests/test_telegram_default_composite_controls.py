@@ -35,7 +35,6 @@ async def decision_confirmation(e):
             reason="A current guide is required",
             expected_response="An explicit choice",
             choices=["Use the current guide"],
-            recipient_id=e.link.owner_user_id,
         ),
     )
     await e.host.work_callbacks.outcomes.plans.plan(e.link, request_id=request["id"], dedupe_key="actual-decision:" + request["id"])
@@ -73,7 +72,6 @@ async def voice_confirmation(e, monkeypatch):
             question="Which account should be used?",
             reason="An account must be selected",
             expected_response="The account name",
-            recipient_id=e.link.owner_user_id,
         ),
     )
     identity = await e.host.work_callbacks.outcomes.plans.plan(e.link, request_id=request["id"], dedupe_key="actual-question:" + request["id"])

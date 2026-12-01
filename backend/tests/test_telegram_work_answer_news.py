@@ -21,7 +21,7 @@ async def answered(e):
 
     peer, worker = await setup(e)
     work, execution, scope, run = await activate(e)
-    e.answer_execution = execution
+    e.answer_execution, e.answerer = execution, peer
     current = (await scope.context(execution))["work"]
     blocked = await scope.report(
         execution, ReportWork(operation_id=uuid4().hex, expected_revision=current["revision"], action="request_input", statement="Which guide?", purpose="information", reason="Need a source", expected_response="A reference")

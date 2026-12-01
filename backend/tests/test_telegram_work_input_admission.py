@@ -82,7 +82,7 @@ async def test_review_change_after_admission_cannot_apply_note_to_new_basis(work
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("purpose", ["answer", "cannot_provide", "wrong_recipient"])
+@pytest.mark.parametrize("purpose", ["answer", "cannot_provide"])
 async def test_captured_answer_or_reason_is_applied_once_while_actions_paused(work_delivery, purpose):
     from datetime import UTC, datetime
 
@@ -101,7 +101,7 @@ async def test_captured_answer_or_reason_is_applied_once_while_actions_paused(wo
         e.identity = await open_view(e, await selected(e, "hi_cant_open"))
         await clear_old(e)
         await dispatch(e, 802)
-    kind = {"answer": "hi_answer", "cannot_provide": "hi_cannot", "wrong_recipient": "hi_wrong"}[purpose]
+    kind = {"answer": "hi_answer", "cannot_provide": "hi_cannot"}[purpose]
     e.identity = await open_view(e, await selected(e, kind))
     await clear_old(e)
     await dispatch(e, 803)

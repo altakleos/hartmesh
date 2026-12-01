@@ -169,14 +169,19 @@ async def test_custom_agent_menu_is_new_stop_help(db, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_chat_menu_is_assistants_employees_new_stop_settings_help(db, monkeypatch):
+@pytest.mark.parametrize("version", [0, 3, 4])
+async def test_chat_menu_is_synths_new_stop_settings_help_and_replaces_every_earlier_one(db, monkeypatch, version):
     e = await environment(db, monkeypatch, lead=True)
     script(e)
     try:
-        assert await e.sync.push(e.link)
+        async with db.sessions.begin() as session:
+            await session.execute(update(TelegramBotLinkRow).values(profile_pending=False, profile_version=version))
+        await e.sync.push_owed()
         menu = sent(e, "setMyCommands")["commands"]
-        assert [command["command"] for command in menu] == ["assistants", "employees", "new", "stop", "settings", "help"]
-        assert menu[4]["description"] == "Messages, quiet hours, summary, language"
+        assert [command["command"] for command in menu] == ["synths", "new", "stop", "settings", "help"]
+        assert menu[0]["description"] == "Your synths and those shared with you"
+        assert menu[3]["description"] == "Messages, quiet hours, summary, language"
+        assert PROFILE_VERSION == 5 and (await db.links.get(e.link.id)).profile_version == 5
     finally:
         await e.channel.stop()
 

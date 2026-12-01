@@ -23,20 +23,7 @@ from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow
 from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramCallbackRow, TelegramOutboxRow
 
-SAVE_CHANGES = ["capability", "paused", "use", "read-ceiling", "work-off", "work-off-observer", "work-off-no-base", "readiness-paused", "readiness-admin", "readiness-unknown"]
-
-
-async def set_work_policy(e, writer, enabled):
-    from deerflow.agent_instances.contract import DefinitionSnapshot
-    from deerflow.persistence.agent_instances.model import AgentDefinitionRevisionRow
-
-    instance = await writer.get(AgentInstanceRow, e.instance.id)
-    old = await writer.get(AgentDefinitionRevisionRow, instance.definition_revision)
-    updated = DefinitionSnapshot.capture(owner_id=old.owner_id, config={**old.config, "work_policy": {**old.config["work_policy"], "enabled": enabled}}, soul=old.soul)
-    if await writer.get(AgentDefinitionRevisionRow, updated.revision) is None:
-        writer.add(AgentDefinitionRevisionRow(revision=updated.revision, owner_id=updated.owner_id, config=updated.config, soul=updated.soul))
-        await writer.flush()
-    instance.definition_revision = updated.revision
+SAVE_CHANGES = ["capability", "paused", "use", "read-ceiling", "readiness-paused", "readiness-admin", "readiness-unknown"]
 
 
 async def damage_primary_ack(writer, fixed_id):
@@ -54,7 +41,7 @@ async def damage_primary_ack(writer, fixed_id):
 @pytest.mark.parametrize("change", SAVE_CHANGES)
 async def test_committed_save_explains_unadmitted_start(capture_environment, monkeypatch, tmp_path, change, *, race=None):
     def configure(document):
-        document["telegram_bots"]["public_base_url"] = None if change == "work-off-no-base" else "https://chat.example.test"
+        document["telegram_bots"]["public_base_url"] = "https://chat.example.test"
 
     await asyncio.to_thread(render_compose_config, tmp_path, monkeypatch, keys={"OPENAI_API_KEY": "sk-synthetic"}, tweak=configure)
     async with installed_worker(capture_environment, monkeypatch, tmp_path) as e:
@@ -98,20 +85,12 @@ async def test_committed_save_explains_unadmitted_start(capture_environment, mon
                 value = await settings(owner)
                 if race != "readiness-authority" and finalising.get() is not None and not raced:
                     raced.append(finalising.get())
-                    if race == "base":
-                        peek_loaded_app_config().model_extra["telegram_bots"]["public_base_url"] = "https://changed.example.test"
-                    elif race == "readiness":
+                    if race == "readiness":
                         readiness["state"] = "ready"
-                    elif race == "primary-ack":
+                    else:
+                        assert race == "primary-ack"
                         async with e.e.sf.begin() as writer:
                             await damage_primary_ack(writer, finalising.get())
-                    else:
-                        async with e.e.sf.begin() as writer:
-                            if race == "work-enabled":
-                                await set_work_policy(e, writer, True)
-                            else:
-                                assert race == "manage"
-                                await e.hold(writer, e.instance.id, e.link.owner_user_id, "shared")
                 return value
 
             async def final_policy(*args, **kwargs):
@@ -156,10 +135,6 @@ async def test_committed_save_explains_unadmitted_start(capture_environment, mon
                         (await writer.get(AgentInstanceRow, e.instance.id)).status = "suspended"
                     elif change == "use":
                         await e.hold(writer, e.instance.id, e.link.owner_user_id, None)
-                    elif change.startswith("work-off"):
-                        await set_work_policy(e, writer, False)
-                        if change == "work-off-observer":
-                            await e.hold(writer, e.instance.id, e.link.owner_user_id, "shared")
                 if change in {"capability", "read-ceiling"} or change.startswith("readiness-"):
                     from deerflow.config.authorization_config import AuthorizationConfig
 
@@ -202,16 +177,15 @@ async def test_committed_save_explains_unadmitted_start(capture_environment, mon
             await e.host.sender.tick()
             await e.host.sender.drain()
         supervisor = await e.owner_account()
-        key = "agent.paused" if change == "paused" else "access.agent_off" if change in {"use", "read-ceiling"} else "assign.no_work" if change.startswith("work-off") else "denied.start"
+        key = "agent.paused" if change == "paused" else "access.agent_off" if change in {"use", "read-ceiling"} else "denied.other"
         if change.startswith("readiness-"):
             key = "unavailable.files_unchecked" if change == "readiness-admin" else "unavailable.paused"
         expected = render(
             key,
             "en-US",
             name=e.instance.name,
-            supervisor=str(supervisor.email),
+            owner=str(supervisor.email),
             product=e.host.product_name,
-            custody="company",
             reader_is_administrator=change == "readiness-admin",
             code="files-unchecked" if change == "readiness-admin" else None,
         )
@@ -225,23 +199,13 @@ async def test_committed_save_explains_unadmitted_start(capture_environment, mon
             assert not act.operation_ids and await reader.get(TelegramActRow, child_id) is None
             assert await reader.scalar(select(AgentWorkAttemptRow.id).where(AgentWorkAttemptRow.activation_id == child_id)) is None
             assert await reader.scalar(select(AgentWorkEventRow.id).where(AgentWorkEventRow.operation_id == child_id)) is None
-            if change.startswith("work-off") and race is None:
-                plans = list(await reader.scalars(select(TelegramOutboxRow).where(TelegramOutboxRow.payload["work_saved_refusal"]["act_id"].as_string() == control.id)))
-                assert len(plans) == 1 and plans[0].state == "sent" and plans[0].parts[0]["message_ids"]
-                url = "https://chat.example.test/workspace/instances?instance=" + e.instance.id + "&tab=settings" if change == "work-off" else None
-                assert plans[0].parts[0].get("url_button") == ({"page": "web.agentSettings", "url": url} if url else None)
-                assert plans[0].payload["work_saved_refusal"].get("settings_url") == url
             if change == "readiness-unknown":
                 assert await reader.scalar(select(TelegramOutboxRow.id).where(TelegramOutboxRow.payload["work_saved_refusal"]["act_id"].as_string() == control.id)) is None
             if race is not None:
                 assert len(raced) == 1
                 old = await reader.get(TelegramOutboxRow, raced[0])
                 assert old.state != "sent" and all(not part["message_ids"] for part in old.parts), "current changes must veto the old fixed reply before SDK ACK"
-                old_url = (old.parts[0].get("url_button") or {}).get("url")
-                if old_url:
-                    assert all(old_url not in str(call.parameters.get("reply_markup")) for call in e.normal.calls[before:] if call.endpoint in {"sendMessage", "editMessageText"})
-                else:
-                    assert expected not in sent
+                assert expected not in sent
         if change != "readiness-unknown" and race is None:
             assert any(expected == text or expected + "\n" in text for text in sent), sent
         if change in {"capability", "use"}:
