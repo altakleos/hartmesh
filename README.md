@@ -81,11 +81,15 @@ API supports inspection, generation-checked rename and instance conversations.
 Those conversations use the adopted definition and one qualified Docker Home
 across chats, for its owner and the people it is shared with. They inherit no requester
 files, private skills, memory or credentials. When the operator enables company
-connections, the owner can give an assistant or employee a selected
-company HTTP or SSE connection. Everyone with access sees its name and host.
+connections, the owner of a synth can switch a selected company HTTP or SSE
+connection on for it. Everyone with access sees its name and host. No tool from a
+person's own connections reaches a synth, whoever is talking to it.
 Employees can still propose and report work in Telegram with no company connections.
 DeerMem facts and summaries use a
 separate instance scope, with current audience checks and stale-write fencing.
+A synth has one memory, used for everyone it answers; only its owner reads or
+changes it. The step that writes it is told the synth's brief and the name of
+the person each message came from.
 The direct Home file APIs accept uploads up to 64 MiB before or during a run,
 reuse identical files and preserve different files under numbered names. Authorized
 humans can edit a loaded revision, create folders, rename and remove files without
@@ -105,7 +109,7 @@ answer. A confirmation shows the copied filename, and the copy stays in the
 receiving chat's uploads. Giving a file
 to an AI assistant or employee asks for confirmation. The copy stays in the
 agent's files, and anyone who can chat with the agent can ask about it.
-If the owner gives the agent a company connection, it can send the copy to that
+If the owner switches a company connection on for the agent, it can send the copy to that
 service without asking you first.
 Everyone with access opens the agent's files. The owner can
 update the brief and sharing, pause or delete the AI assistant or AI employee.

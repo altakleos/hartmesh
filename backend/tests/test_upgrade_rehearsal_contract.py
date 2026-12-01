@@ -77,6 +77,7 @@ def run_input_check(**overrides):
         "REHEARSAL_BACKEND_IMAGE": BACKEND,
         "REHEARSAL_FRONTEND_IMAGE": FRONTEND,
         "REHEARSAL_WAY_BACK": "snapshot",
+        "REHEARSAL_CANDIDATE_COMMIT": "",
         **overrides,
     }
     return subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script("Check the inputs")], env=environment, capture_output=True, text=True)
@@ -85,13 +86,13 @@ def run_input_check(**overrides):
 # The workflow ------------------------------------------------------------------------------------------------------
 
 
-def test_workflow_runs_on_dispatch_only_and_asks_for_the_four_inputs():
+def test_workflow_runs_on_dispatch_only_and_asks_for_its_inputs():
     document = load(WORKFLOW)
     triggers = document[True]  # YAML reads the key `on` as true
     assert list(triggers) == ["workflow_dispatch"]
     inputs = triggers["workflow_dispatch"]["inputs"]
-    assert list(inputs) == ["from_release", "backend_image", "frontend_image", "way_back"]
-    assert all(entry["required"] is True for entry in inputs.values())
+    assert list(inputs) == ["from_release", "backend_image", "frontend_image", "way_back", "candidate_commit"]
+    assert [name for name, entry in inputs.items() if entry["required"] is not True] == ["candidate_commit"] and inputs["candidate_commit"]["default"] == ""
     assert inputs["way_back"]["type"] == "choice" and tuple(inputs["way_back"]["options"]) == WAY_BACK_CHOICES
     assert inputs["way_back"]["default"] in WAY_BACK_CHOICES
     assert all(inputs[name]["type"] == "string" for name in ("from_release", "backend_image", "frontend_image"))
@@ -118,6 +119,7 @@ def test_inputs_reach_scripts_only_through_the_job_environment():
         {},
         {"REHEARSAL_WAY_BACK": "bundle"},
         {"REHEARSAL_FROM_RELEASE": "v10.20.30+hartmesh.1"},
+        {"REHEARSAL_CANDIDATE_COMMIT": "c" * 40},
     ],
 )
 def test_input_check_accepts_a_release_tag_two_digests_and_either_way_back(overrides):
@@ -144,6 +146,10 @@ def test_input_check_accepts_a_release_tag_two_digests_and_either_way_back(overr
         {"REHEARSAL_WAY_BACK": "both"},
         {"REHEARSAL_WAY_BACK": "bundle; id"},
         {"REHEARSAL_WAY_BACK": ""},
+        {"REHEARSAL_CANDIDATE_COMMIT": "main"},
+        {"REHEARSAL_CANDIDATE_COMMIT": "c" * 39},
+        {"REHEARSAL_CANDIDATE_COMMIT": "c" * 40 + "\n"},
+        {"REHEARSAL_CANDIDATE_COMMIT": "--upload-pack=id"},
     ],
 )
 def test_input_check_refuses_anything_that_is_not_one_of_the_expected_shapes(overrides):
@@ -193,11 +199,18 @@ def test_every_setup_uv_step_pins_the_version_the_other_workflows_pin():
 def test_data_directory_model_file_and_env_are_those_of_the_standing_bundle_job():
     ours = script("Write the data directory, the model file and the .env contract")
     theirs = script("9 Write the data directory, the model file and the .env contract", STANDING, "bundle-instances")
-    assert heredoc(ours, "ENV") == heredoc(theirs, "ENV")
     assert heredoc(ours, "YAML") == heredoc(theirs, "YAML")
     assert "install -d -o 1000 -g 1000 -m 0750 /srv/hartmesh/postgres /srv/hartmesh/redis /srv/hartmesh/home /srv/hartmesh/uploads /srv/hartmesh/artifacts" in ours
     settings = dict(line.split("=", 1) for line in heredoc(ours, "ENV").splitlines())
-    assert int(settings["HARTMESH_USERS"]) * (1 + int(settings["HARTMESH_AI_ASSISTANTS_PER_USER"])) + int(settings["HARTMESH_AI_EMPLOYEES"]) + 1 == SPACE_COUNT
+    standing = dict(line.split("=", 1) for line in heredoc(theirs, "ENV").splitlines())
+    # The rehearsal's one .env also feeds the older release, which reads the four older agent keys; the candidate ignores them.
+    older = {key: settings[key] for key in settings if key.startswith("HARTMESH_AI_")}
+    assert set(older) == {"HARTMESH_AI_ASSISTANTS_PER_USER", "HARTMESH_AI_ASSISTANT_STORAGE_GIB", "HARTMESH_AI_EMPLOYEES", "HARTMESH_AI_EMPLOYEE_STORAGE_GIB"}
+    assert settings == {**standing, **older}
+    # Both releases prepare the same pool from it, so the upgrade relabels slots and prepares none.
+    users = int(settings["HARTMESH_USERS"])
+    assert users * (1 + int(older["HARTMESH_AI_ASSISTANTS_PER_USER"])) + int(older["HARTMESH_AI_EMPLOYEES"]) + 1 == SPACE_COUNT
+    assert users + int(settings["HARTMESH_SYNTHS"]) + 1 == SPACE_COUNT
 
 
 def test_older_release_is_installed_unmodified_from_its_tag_and_its_images_are_verified():
@@ -210,10 +223,11 @@ def test_older_release_is_installed_unmodified_from_its_tag_and_its_images_are_v
     assert load(WORKFLOW)["jobs"]["rehearsal"]["steps"][[step.get("name") for step in steps()].index("Install the older release's bundle and verify its published images")]["env"] == {"GH_TOKEN": "${{ github.token }}"}
 
 
-def test_candidate_bundle_takes_the_requested_pair_after_each_image_is_verified_against_this_checkout():
+def test_candidate_bundle_takes_the_requested_pair_after_each_image_is_verified_against_its_commit():
     text = script("Install the candidate bundle with the requested images")
-    assert text.index("verify-candidate") < text.index("cp -R deploy/compose/.") < text.index("sed -i -E")
-    assert '--revision "$GITHUB_SHA"' in text and '--version "$version"' in text
+    assert text.index("verify-candidate") < text.index('git archive "$candidate:deploy/compose"') < text.index("sed -i -E")
+    assert 'candidate="${REHEARSAL_CANDIDATE_COMMIT:-$GITHUB_SHA}"' in text
+    assert '--revision "$candidate"' in text and '--version "$version"' in text
     assert 'test "$revision" = "$common"' in text
     assert 'test "$(grep -c -F "$image" "$REHEARSAL_CANDIDATE_DIR/compose.yaml")" = "$expected"' in text
 

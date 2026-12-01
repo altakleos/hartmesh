@@ -139,7 +139,7 @@ async def startup(instances, monkeypatch, tmp_path):
 
     agents, files, sf, catalog = instances
     async with sf.kw["bind"].begin() as connection:
-        await connection.run_sync(UserRow.__table__.create)
+        await connection.run_sync(UserRow.__table__.create, checkfirst=True)
         await connection.run_sync(StorageFeatureLinkRow.__table__.create)
     async with sf() as session, session.begin():
         session.add_all([UserRow(id="alice", email="alice@example.invalid", system_role="admin"), UserRow(id="bob", email="bob@example.invalid")])

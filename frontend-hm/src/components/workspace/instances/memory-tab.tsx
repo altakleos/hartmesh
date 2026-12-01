@@ -12,28 +12,105 @@ import {
   DialogDescription,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import * as api from "@/core/agent-instances/api";
+import { readRefusal } from "@/core/agent-instances/errors";
+import { hasCeiling } from "@/core/agent-instances/presentation";
+import { synthRefusal } from "@/core/agent-instances/refusals";
 import {
-  hasCeiling,
-  INSPECT,
-  MANAGE,
-} from "@/core/agent-instances/presentation";
+  isOwner,
+  removeMemoryProfile,
+  type SynthView,
+} from "@/core/agent-instances/synths";
 import { awaitAbortable } from "@/core/api/abort";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useI18n } from "@/core/i18n/hooks";
 import { useSpaceActionSignal } from "@/core/spaces/lifetime";
 
-type Props = { instance: api.AgentInstance; lifecyclePending?: boolean };
-export function MemoryTab(props: Props) {
+import { useDefinition } from "./brief-settings";
+import { useLifecycleActions } from "./lifecycle-actions";
+import { useRefusalReader } from "./refusal-reader";
+
+type Props = {
+  instance: SynthView;
+  lifecyclePending?: boolean;
+  switchDisabled?: boolean;
+};
+
+/** What the synth remembers. Only its owner is ever shown it. */
+export function MemorySection(props: Props) {
   const { user } = useAuth();
+  if (!isOwner(props.instance)) return null;
   return (
-    <MemoryContent
-      key={`${user?.id}:${user?.permissions?.join(",")}:${props.instance.id}:${props.instance.generation}:${props.instance.permissions}`}
-      {...props}
-    />
+    <>
+      <MemorySwitch
+        instance={props.instance}
+        disabled={props.switchDisabled === true}
+      />
+      <MemoryContent
+        key={`${user?.id}:${user?.permissions?.join(",")}:${props.instance.id}:${props.instance.generation}`}
+        {...props}
+      />
+    </>
   );
 }
+
+function MemorySwitch({
+  instance,
+  disabled,
+}: {
+  instance: SynthView;
+  disabled: boolean;
+}) {
+  const actions = useLifecycleActions();
+  const { t } = useI18n();
+  const copy = t.synths.settings;
+  const definition = useDefinition();
+  const id = useId();
+  const brief = definition.isError ? undefined : definition.data?.brief;
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center justify-between gap-3">
+        <label htmlFor={id}>{copy.memorySwitch(instance.name)}</label>
+        <Switch
+          id={id}
+          checked={instance.memory_enabled}
+          disabled={
+            disabled ||
+            brief === undefined ||
+            instance.status !== "active" ||
+            !actions.canManage
+          }
+          onCheckedChange={(enabled) => {
+            if (brief === undefined) return;
+            void actions.change(
+              {
+                action: "adopt",
+                brief,
+                settings: { memory_enabled: enabled },
+                only_if_idle: true,
+              },
+              "memory",
+            );
+          }}
+        />
+      </div>
+      <p className="text-muted-foreground text-sm">
+        {copy.memorySwitchHelp(instance.name)}
+      </p>
+      {!instance.memory_enabled && (
+        <p role="status">{t.synths.memory.off(instance.name)}</p>
+      )}
+    </div>
+  );
+}
+
+type Confirmation =
+  | { action: "clear" }
+  | { action: "replace"; document: unknown }
+  | { action: "profile" };
+
 function MemoryContent({ instance, lifecyclePending = false }: Props) {
   const { user } = useAuth();
   const { t } = useI18n();
@@ -41,14 +118,9 @@ function MemoryContent({ instance, lifecyclePending = false }: Props) {
   const client = useQueryClient();
   const id = useId();
   const captureSignal = useSpaceActionSignal();
-  const canRead =
-    !!user &&
-    (instance.permissions & INSPECT) !== 0 &&
-    hasCeiling(user.permissions, "memory:read") &&
-    instance.status !== "deleted";
+  const canRead = !!user && hasCeiling(user.permissions, "memory:read");
   const writable =
     canRead &&
-    (instance.permissions & MANAGE) !== 0 &&
     hasCeiling(user?.permissions, "memory:write") &&
     instance.status === "active" &&
     !lifecyclePending;
@@ -70,12 +142,14 @@ function MemoryContent({ instance, lifecyclePending = false }: Props) {
   });
   const [fact, setFact] = useState("");
   const [text, setText] = useState("");
-  const [confirmation, setConfirmation] = useState<
-    { action: "clear" } | { action: "replace"; document: unknown }
-  >();
+  const [confirmation, setConfirmation] = useState<Confirmation>();
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
   const [error, setError] = useState<string>();
+  const reader = useRefusalReader(instance);
+  // A synth whose owner changed, or that lost its owner, refuses in words of its own.
+  const refusal = (failure: unknown) =>
+    synthRefusal(t, readRefusal(failure)?.reason, reader);
   async function run(work: (signal: AbortSignal) => Promise<unknown>) {
     if (!writable || busyRef.current) return;
     busyRef.current = true;
@@ -88,8 +162,8 @@ function MemoryContent({ instance, lifecyclePending = false }: Props) {
       setConfirmation(undefined);
       setFact("");
       await client.invalidateQueries({ queryKey: key });
-    } catch {
-      if (!signal.aborted) setError(copy.operationError);
+    } catch (failure) {
+      if (!signal.aborted) setError(refusal(failure) ?? copy.operationError);
     } finally {
       if (!signal.aborted) {
         busyRef.current = false;
@@ -110,17 +184,41 @@ function MemoryContent({ instance, lifecyclePending = false }: Props) {
       setError(copy.memoryInvalid);
     }
   }
+  function confirmed(choice: Confirmation, signal: AbortSignal) {
+    return choice.action === "clear"
+      ? api.clearInstanceMemory(instance.id, signal)
+      : choice.action === "profile"
+        ? removeMemoryProfile(instance.id, signal)
+        : api.importInstanceMemory(instance.id, choice.document, signal);
+  }
   if (!canRead) return null;
   const data = !memory.isError ? memory.data : undefined;
   const markdown = t.settings.memory.markdown;
+  const profile = data
+    ? [
+        [markdown.work, data.user.workContext.summary],
+        [markdown.personal, data.user.personalContext.summary],
+        [markdown.topOfMind, data.user.topOfMind.summary],
+        [markdown.recentMonths, data.history.recentMonths.summary],
+        [markdown.earlierContext, data.history.earlierContext.summary],
+        [markdown.longTermBackground, data.history.longTermBackground.summary],
+      ].filter(([, summary]) => summary)
+    : [];
+  const confirmLabel =
+    confirmation?.action === "clear"
+      ? copy.clearMemory
+      : confirmation?.action === "profile"
+        ? t.synths.memory.profileRemove
+        : copy.replaceMemory;
   return (
-    <section className="space-y-4">
-      <h2 className="text-lg font-semibold">{copy.memory}</h2>
+    <div className="space-y-4">
       <p>{copy.memoryNotice(instance.name)}</p>
       {memory.isPending && <p role="status">{copy.loading}</p>}
       {memory.isError && (
         <div role="alert">
-          <p>{copy.memoryUnavailable(instance.name)}</p>
+          <p>
+            {refusal(memory.error) ?? copy.memoryUnavailable(instance.name)}
+          </p>
           <Button
             type="button"
             variant="outline"
@@ -132,26 +230,6 @@ function MemoryContent({ instance, lifecyclePending = false }: Props) {
       )}
       {data && (
         <>
-          <dl className="grid gap-3 sm:grid-cols-2">
-            {[
-              [markdown.work, data.user.workContext.summary],
-              [markdown.personal, data.user.personalContext.summary],
-              [markdown.topOfMind, data.user.topOfMind.summary],
-              [markdown.recentMonths, data.history.recentMonths.summary],
-              [markdown.earlierContext, data.history.earlierContext.summary],
-              [
-                markdown.longTermBackground,
-                data.history.longTermBackground.summary,
-              ],
-            ]
-              .filter(([, summary]) => summary)
-              .map(([label, summary]) => (
-                <div key={label}>
-                  <dt className="font-medium">{label}</dt>
-                  <dd className="whitespace-pre-wrap">{summary}</dd>
-                </div>
-              ))}
-          </dl>
           <ul className="space-y-2">
             {data.facts.map((value) => (
               <li
@@ -176,6 +254,36 @@ function MemoryContent({ instance, lifecyclePending = false }: Props) {
               </li>
             ))}
           </ul>
+          {profile.length > 0 && (
+            <section
+              className="space-y-3"
+              aria-label={t.synths.memory.profileTitle}
+            >
+              <h4 className="font-medium">{t.synths.memory.profileTitle}</h4>
+              <p>{t.synths.memory.profileNote(instance.name)}</p>
+              <dl className="grid gap-3 sm:grid-cols-2">
+                {profile.map(([label, summary]) => (
+                  <div key={label}>
+                    <dt className="font-medium">{label}</dt>
+                    <dd className="whitespace-pre-wrap">{summary}</dd>
+                  </div>
+                ))}
+              </dl>
+              {writable && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => {
+                    setError(undefined);
+                    setConfirmation({ action: "profile" });
+                  }}
+                >
+                  {t.synths.memory.profileRemove}
+                </Button>
+              )}
+            </section>
+          )}
           <Button
             type="button"
             variant="outline"
@@ -255,13 +363,11 @@ function MemoryContent({ instance, lifecyclePending = false }: Props) {
         }}
       >
         <DialogContent showCloseButton={!busy}>
-          <DialogTitle>
-            {confirmation?.action === "clear"
-              ? copy.clearMemory
-              : copy.replaceMemory}
-          </DialogTitle>
+          <DialogTitle>{confirmLabel}</DialogTitle>
           <DialogDescription>
-            {copy.confirmMemory(instance.name)}
+            {confirmation?.action === "profile"
+              ? t.synths.memory.profileRemoveBody(instance.name)
+              : copy.confirmMemory(instance.name)}
           </DialogDescription>
           {error && <p role="alert">{error}</p>}
           <DialogFooter>
@@ -278,24 +384,14 @@ function MemoryContent({ instance, lifecyclePending = false }: Props) {
               disabled={busy}
               onClick={() => {
                 if (confirmation)
-                  void run((signal) =>
-                    confirmation.action === "clear"
-                      ? api.clearInstanceMemory(instance.id, signal)
-                      : api.importInstanceMemory(
-                          instance.id,
-                          confirmation.document,
-                          signal,
-                        ),
-                  );
+                  void run((signal) => confirmed(confirmation, signal));
               }}
             >
-              {confirmation?.action === "clear"
-                ? copy.clearMemory
-                : copy.replaceMemory}
+              {confirmLabel}
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </section>
+    </div>
   );
 }

@@ -22,8 +22,7 @@ const ready = {
     enabled: true,
     execution: "ready",
     reason: null,
-    ai_assistants: { per_user: 2, allowed: 6, in_use: 4, mine: 1 },
-    ai_employees: { allowed: 10, in_use: 5 },
+    synths: { per_user: 2, allowed: 6, in_use: 4, mine: 1 },
   },
 };
 
@@ -104,7 +103,7 @@ describe("current-account agent discovery", () => {
     await act(async () => {
       finish(Response.json(ready));
     });
-    await waitFor(() => expect(state().agents.assistants.mine).toBe(1));
+    await waitFor(() => expect(state().agents.synths.mine).toBe(1));
     expect(state().storage.state).toBe("ready");
     expect(fetch).toHaveBeenCalledTimes(1);
   });
@@ -124,8 +123,7 @@ describe("current-account agent discovery", () => {
       enabled: false,
       execution: "unavailable",
       isLoading: false,
-      assistants: { perUser: 0, allowed: 0, inUse: 0, mine: 0 },
-      employees: { allowed: 0, inUse: 0 },
+      synths: { perUser: 0, allowed: 0, inUse: 0, mine: 0 },
     });
     expect(state().storage.known).toBe(false);
     expect(fetch).toHaveBeenCalledTimes(4);
@@ -136,7 +134,7 @@ describe("current-account agent discovery", () => {
       });
     });
     await waitFor(() => expect(state().agents.known).toBe(true));
-    expect(state().agents.assistants.mine).toBe(1);
+    expect(state().agents.synths.mine).toBe(1);
   });
 
   it.each([
@@ -147,14 +145,14 @@ describe("current-account agent discovery", () => {
     async (next) => {
       rs.mocked(fetch).mockResolvedValue(Response.json(ready));
       const { tree, view } = start();
-      await waitFor(() => expect(state().agents.assistants.mine).toBe(1));
+      await waitFor(() => expect(state().agents.synths.mine).toBe(1));
       rs.mocked(fetch).mockImplementation(
         () => new Promise<Response>(() => undefined),
       );
       auth.user = next;
       view.rerender(tree());
       expect(state().agents.known).toBe(false);
-      expect(state().agents.assistants.mine).toBe(0);
+      expect(state().agents.synths.mine).toBe(0);
       expect(state().agents.isLoading).toBe(true);
     },
   );
@@ -188,7 +186,7 @@ describe("current-account agent discovery", () => {
       alice(Response.json(ready));
     });
     expect(state().agents.enabled).toBe(false);
-    expect(state().agents.assistants.mine).toBe(0);
+    expect(state().agents.synths.mine).toBe(0);
     expect(fetch).toHaveBeenCalledTimes(2);
   });
 });

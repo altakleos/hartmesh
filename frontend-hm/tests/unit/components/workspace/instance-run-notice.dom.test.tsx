@@ -16,46 +16,27 @@ rs.mock("@/core/features", () => ({
   useStorage: () => ({ reason: null }),
 }));
 rs.mock("@/components/workspace/person-name", () => ({
-  useSupervisorName: () => "Casey",
+  usePersonName: () => "Casey",
 }));
 
 import { InstanceRunNotice } from "@/components/workspace/chats/instance-run-notice";
-import type { AgentInstanceDetail } from "@/core/agent-instances/api";
 import type { Refusal } from "@/core/agent-instances/errors";
+import type { SynthDetail } from "@/core/agent-instances/synths";
 import { I18nProvider } from "@/core/i18n/context";
 import { setLocaleInCookie } from "@/core/i18n/cookies";
+import { enUS } from "@/core/i18n/locales/en-US";
+
+import { synthDetail } from "../../../fixtures/synth";
 
 const binding = {
   id: "a".repeat(32),
   name: "Researcher",
   requester_id: "reader",
-  custody: "personal" as const,
   status: "active" as const,
 };
-function detail(permissions: number): AgentInstanceDetail {
-  return {
-    ...binding,
-    permissions,
-    principal: { kind: "nonhuman", subject_id: "ai" },
-    owner_id: "reader",
-    creator_id: "reader",
-    supervisor: { kind: "human", subject_id: "supervisor" },
-    definition_revision: "revision",
-    generation: 1,
-    home_id: "b".repeat(32),
-    activity: {
-      running_runs: 0,
-      running: [],
-      last_active_at: null,
-      open_conversations: 1,
-    },
-    home: { state: "available", workspace: "absent" },
-    execution: { execution: "ready", reason: null },
-  };
-}
 function show(
   refusal: Partial<Refusal>,
-  permissions = 7,
+  detail: Partial<SynthDetail> = {},
   locale: "en-US" | "zh-CN" = "en-US",
 ) {
   setLocaleInCookie(locale);
@@ -63,7 +44,7 @@ function show(
     <I18nProvider initialLocale={locale}>
       <InstanceRunNotice
         binding={binding}
-        detail={detail(permissions)}
+        detail={synthDetail({ name: "Researcher", ...detail })}
         refusal={{ detail: "PRIVATE DIAGNOSTIC", extra: {}, ...refusal }}
       />
     </I18nProvider>,
@@ -77,7 +58,7 @@ afterEach(cleanup);
 test.each([
   [
     { name: "ResidentRunLimit" },
-    "Researcher is already working in two conversations. Send your message again when one of them finishes.",
+    "Researcher is already working on two things. Send your message again when one of them finishes.",
   ],
   [
     { name: "ResidentFilesBusy" },
@@ -85,7 +66,7 @@ test.each([
   ],
   [
     { name: "ResidentInterrupted", reason: "lifecycle" },
-    "A manager changed Researcher's settings, which restarted Researcher's workspace and stopped this reply. Nothing saved in Researcher's files was lost. Send your message again to continue.",
+    "Researcher's owner changed Researcher's settings, which restarted Researcher's workspace and stopped this reply. Nothing saved in Researcher's files was lost. Send your message again to continue.",
   ],
   [
     { name: "BackingUnavailable" },
@@ -96,17 +77,21 @@ test.each([
   expect(screen.getByRole("alert").textContent).toBe(sentence);
   expect(screen.queryByText(/PRIVATE/)).toBeNull();
 });
-test("full-file notice distinguishes a manager from a colleague and never offers a non-admin support link", () => {
-  const view = show({ reason: "files-full" }, 3);
-  expect(screen.getByRole("alert").textContent).toContain(
-    "Ask Casey to delete files",
-  );
-  expect(screen.queryByRole("link")).toBeNull();
-  view.unmount();
-  show({ reason: "files-full" }, 6);
-  expect(screen.getByRole("alert").textContent).toContain(
-    "Delete files on Researcher's Files tab",
-  );
+test("full files name only what each reader can do, and never a support link", () => {
+  const copy = enUS.synths.refusals["files-full"];
+  for (const [detail, sentence] of [
+    [{}, copy.owner("Researcher")],
+    [{ access: "shared" }, copy.participant("Researcher", "Casey")],
+    [
+      { access: "shared", owner_id: null },
+      copy.participantOwnerless("Researcher"),
+    ],
+  ] as const) {
+    const view = show({ reason: "files-full" }, detail);
+    expect(screen.getByRole("alert").textContent).toBe(sentence);
+    expect(screen.queryByRole("link")).toBeNull();
+    view.unmount();
+  }
 });
 test("an administrator receives only the validated configured support link", () => {
   state.role = "admin";
@@ -119,7 +104,7 @@ test("an administrator receives only the validated configured support link", () 
   show({ name: "ResidentStartFailed" });
   expect(screen.queryByRole("link")).toBeNull();
 });
-test("execution refusals use the execution notice, and manager-only refusals remain on the network card", () => {
+test("execution refusals use the execution notice, and owner-only refusals remain on the network card", () => {
   const view = show({
     reason: "execution-unavailable",
     executionReason: "operator-hold",
@@ -127,7 +112,7 @@ test("execution refusals use the execution notice, and manager-only refusals rem
   expect(screen.getByRole("alert").textContent).toContain("paused");
   expect(screen.queryByText(/PRIVATE/)).toBeNull();
   view.unmount();
-  show({ reason: "managers-only" });
+  show({ reason: "not-owner" }, { access: "shared" });
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
@@ -142,7 +127,7 @@ test.each([
   (locale, message) => {
     show(
       { name: "ResidentInterrupted", reason: "storage-recovery" },
-      7,
+      {},
       locale,
     );
     expect(screen.getByRole("alert").textContent).toBe(message);

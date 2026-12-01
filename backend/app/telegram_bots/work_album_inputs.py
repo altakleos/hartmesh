@@ -187,7 +187,8 @@ def capture_context(members, root, data, operation):
     for member in members:
         text, files = chat_input_parts(member)
         name = max((files[0]["filename"], "telegram-" + str(member.message_id) + "." + "x" * 16), key=len)
-        pieces.append((text + "\n\n" if text.strip() else "") + "uploads/" + name + f" ({MAX_NAME_SUFFIX})")
+        # The conversation of a chat has an id the host made: 32 characters.
+        pieces.append((text + "\n\n" if text.strip() else "") + f"/mnt/spaces/home/conversations/{'x' * 32}/uploads/" + name + f" ({MAX_NAME_SUFFIX})")
     _TEXT.validate_python("\n\n".join(pieces))
     return {
         "version": 1,

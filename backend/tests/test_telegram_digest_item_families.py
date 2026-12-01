@@ -106,7 +106,7 @@ async def test_digest_review_preview_delivers_exact_files_before_review_controls
         assert await e.sender.tick() == 1
         await e.sender.drain()
     assert not e.dispatch_errors
-    assert e.native_reads == ["outputs/result.txt"]
+    assert e.native_reads == ["library/result.txt"]
     async with e.db.sessions() as reader:
         row = await reader.get(TelegramOutboxRow, identity)
         original = await reader.get(TelegramOutboxRow, member)
@@ -202,7 +202,7 @@ async def test_digest_result_preview_delivers_exact_result_files(work_exports, p
         assert await e.sender.tick() == 1
         await e.sender.drain()
     assert not e.dispatch_errors
-    assert e.native_reads == ["outputs/result.txt"]
+    assert e.native_reads == ["library/result.txt"]
     async with e.db.sessions() as reader:
         row = await reader.get(TelegramOutboxRow, identity)
         assert row.state == "sent" and row.class_ == "reply"
@@ -332,7 +332,7 @@ async def test_result_preview_retry_preserves_acknowledged_media(work_exports):
         assert await e.sender.tick() == 1
         await e.sender.drain()
     assert await open_item(e, items, callback) == identity
-    assert e.native_reads == ["outputs/result.txt"]
+    assert e.native_reads == ["library/result.txt"]
     message(e.channel.bot.request, identity=6802)
     e.delivery_clock.advance(60)
     assert await e.sender.tick() == 1

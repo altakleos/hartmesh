@@ -1,6 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
 
+import { enUS } from "../../src/core/i18n/locales/en-US";
+
 import { agent, detail, setupAgents } from "./utils/compose-agents";
+
 async function confirm(page: Page, action: string) {
   await page.getByRole("button", { name: action, exact: true }).click();
   const dialog = page.getByRole("dialog");
@@ -8,15 +11,12 @@ async function confirm(page: Page, action: string) {
   await dialog.getByRole("button", { name: action, exact: true }).click();
 }
 
-test("Pause, Resume and Delete show their texts for both kinds", async ({
+test("Pause, Resume and Delete show their texts for a private and a shared synth", async ({
   page,
 }) => {
   const state = await setupAgents(page);
-  for (const custody of ["personal", "company"] as const) {
-    state.instance = agent({
-      custody,
-      owner_id: custody === "personal" ? "default" : null,
-    });
+  for (const sharing of ["private", "shared"] as const) {
+    state.instance = agent({ sharing });
     state.visible = true;
     await detail(page, "settings");
     await confirm(page, "Pause");
@@ -27,6 +27,10 @@ test("Pause, Resume and Delete show their texts for both kinds", async ({
     await expect(
       page.getByRole("button", { name: "Pause", exact: true }),
     ).toBeEnabled();
+    for (const name of ["Retire", "Bring back"])
+      await expect(page.getByRole("button", { name, exact: true })).toHaveCount(
+        0,
+      );
     await confirm(page, "Delete");
     await expect(
       page.getByText("Researcher was deleted.", { exact: true }),
@@ -34,49 +38,16 @@ test("Pause, Resume and Delete show their texts for both kinds", async ({
   }
 });
 
-test("the list of the kind moves the agent between its groups", async ({
-  page,
-}) => {
+test("a synth can be created again after Delete", async ({ page }) => {
   const state = await setupAgents(page);
-  for (const custody of ["personal", "company"] as const) {
-    state.instance = agent({
-      custody,
-      owner_id: custody === "personal" ? "default" : null,
-    });
-    const list =
-      custody === "personal" ? "/workspace/assistants" : "/workspace/employees";
-    for (const [action, group] of [
-      ["Pause", "Paused"],
-      ["Resume", "Active"],
-    ]) {
-      await detail(page, "settings");
-      if (action === "Resume")
-        await page.getByRole("button", { name: action, exact: true }).click();
-      else await confirm(page, action!);
-      await page.goto(list);
-      const section = page.locator("section").filter({
-        has: page.getByRole("heading", { name: group, exact: true }),
-      });
-      await expect(
-        section.getByRole("link", { name: /Researcher/ }),
-      ).toBeVisible();
-    }
-  }
-});
-
-test("Add is offered after Delete", async ({ page }) => {
-  const state = await setupAgents(page);
-  state.feature.agent_instances!.ai_assistants!.per_user = 1;
-  await page.goto("/workspace/assistants");
-  await expect(
-    page.getByRole("button", { name: "Add AI assistant", exact: true }),
-  ).toBeDisabled();
+  state.feature.agent_instances!.synths!.per_user = 1;
+  const creation = page.getByRole("button", {
+    name: enUS.synths.list.new,
+    exact: true,
+  });
+  await page.goto("/workspace/synths");
+  await expect(creation).toBeDisabled();
   await detail(page, "settings");
   await confirm(page, "Delete");
-  await expect(
-    page.getByText("You can add 1 AI assistant.", { exact: true }),
-  ).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: "Add AI assistant", exact: true }),
-  ).toBeEnabled();
+  await expect(creation).toBeEnabled();
 });

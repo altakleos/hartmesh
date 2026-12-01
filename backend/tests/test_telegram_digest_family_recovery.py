@@ -88,7 +88,7 @@ async def test_preview_refresh_preserves_already_acknowledged_media(work_exports
     e.delivery_clock.advance(2)
     assert await e.sender.tick() == 1
     await e.sender.drain()
-    assert e.native_reads == ["outputs/result.txt"]
+    assert e.native_reads == ["library/result.txt"]
     if upgrade:
         from test_telegram_digest_item_families import protect
 
@@ -116,7 +116,7 @@ async def test_preview_refresh_preserves_already_acknowledged_media(work_exports
     if upgrade:
         cards = [call for call in e.channel.bot.request.calls if call.endpoint == "sendMessage"]
         assert cards[-1].parameters["protect_content"] is True
-    assert e.native_reads == ["outputs/result.txt"]
+    assert e.native_reads == ["library/result.txt"]
 
 
 @pytest.mark.asyncio

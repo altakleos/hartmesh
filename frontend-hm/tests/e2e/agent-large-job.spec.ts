@@ -12,9 +12,8 @@ test("a startup cancellation opens retained checks above the composer and stays 
         thread_id: thread,
         title: "Check reports",
         agent_instance: {
-          id: "employee-a",
+          id: "synth-a",
           name: "River",
-          custody: "company",
           status: "active",
           requester_id: "default",
         },

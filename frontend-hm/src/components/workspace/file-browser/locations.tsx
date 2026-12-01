@@ -11,8 +11,9 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import * as api from "@/core/agent-instances/api";
-import { hasCeiling, INSPECT } from "@/core/agent-instances/presentation";
+import { synthURL } from "@/core/agent-instances/addresses";
+import { hasCeiling } from "@/core/agent-instances/presentation";
+import { listSynths, SYNTH_PAGE } from "@/core/agent-instances/synths";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useAgentInstances } from "@/core/features";
 import { browserHref, type BrowserArea } from "@/core/file-areas/browser";
@@ -20,12 +21,11 @@ import { useI18n } from "@/core/i18n/hooks";
 
 import { useBrowserCopy } from "./copy";
 
-function AgentLocations({
-  kind,
+/** Every synth the person has access to, each with its two places. */
+function SynthLocations({
   filter,
   current,
 }: {
-  kind: api.Custody;
   filter: string;
   current?: string;
 }) {
@@ -44,31 +44,24 @@ function AgentLocations({
       user?.id,
       user?.system_role,
       user?.permissions,
-      kind,
+      "locations",
     ],
     enabled: allowed,
     initialPageParam: 0,
-    queryFn: ({ pageParam, signal }) =>
-      api.listInstances(kind, pageParam, signal),
+    queryFn: ({ pageParam, signal }) => listSynths(null, pageParam, signal),
     getNextPageParam: (page, _pages, offset) =>
-      page.instances.length === 100 ? offset + 100 : undefined,
+      page.instances.length === SYNTH_PAGE ? offset + SYNTH_PAGE : undefined,
     retry: false,
   });
   if (!allowed) return null;
-  const group =
-    kind === "personal"
-      ? t.agentInstances.assistants.title
-      : t.agentInstances.employees.title;
+  const group = t.synths.list.title;
   const entries = list.isError
     ? []
     : (list.data?.pages
         .flatMap((p) => p.instances)
-        .filter(api.isFullInstance)
         .filter(
           (a) =>
-            !!a.home_id &&
-            !!(a.permissions & INSPECT) &&
-            !["deleted", "provisioning"].includes(a.status),
+            !!a.home_id && (a.status === "active" || a.status === "suspended"),
         ) ?? []);
   const counts = new Map<string, number>();
   for (const entry of entries)
@@ -81,19 +74,32 @@ function AgentLocations({
       {entries
         .filter((a) => normalize(a.name).includes(normalize(filter)))
         .map((a) => (
-          <Link
-            className="block min-h-11 py-2 break-words underline"
-            key={a.id}
-            aria-current={current === a.id ? "location" : undefined}
-            href={browserHref("agent", "", {
-              instance: a.id,
-            })}
-          >
-            {a.name}
-            {(counts.get(a.name) ?? 0) > 1 && (
-              <small className="ml-2">{a.id}</small>
-            )}
-          </Link>
+          <details key={a.id} open={current === a.id}>
+            <summary
+              className="min-h-11 py-2 break-words"
+              aria-current={current === a.id ? "location" : undefined}
+            >
+              {a.name}
+              {(counts.get(a.name) ?? 0) > 1 && (
+                <small className="ml-2">{a.id}</small>
+              )}
+            </summary>
+            {(
+              [
+                ["library", t.synths.library.switch],
+                ["conversations", t.synths.library.myConversations],
+              ] as const
+            ).map(([place, label]) => (
+              <Link
+                className="block min-h-11 py-2 pl-4 underline"
+                key={place}
+                aria-label={`${a.name} · ${label}`}
+                href={synthURL(a.id, { tab: "files", place })}
+              >
+                {label}
+              </Link>
+            ))}
+          </details>
         ))}
       {list.hasNextPage && (
         <Button
@@ -162,15 +168,7 @@ export function BrowserLocations({
           value={filter}
           onChange={(e) => setFilter(e.target.value)}
         />
-        {open &&
-          (["personal", "company"] as const).map((kind) => (
-            <AgentLocations
-              key={kind}
-              kind={kind}
-              current={instance}
-              filter={filter}
-            />
-          ))}
+        {open && <SynthLocations current={instance} filter={filter} />}
       </DialogContent>
     </Dialog>
   );

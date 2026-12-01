@@ -40,6 +40,7 @@ from app.gateway.checkpoint_lineage import (
     resolve_stamp_candidate_versions,
 )
 from app.gateway.deps import get_checkpointer, get_config, get_current_user_from_request, get_run_event_store, get_run_manager, get_run_store
+from app.gateway.hidden_context import hide_context
 from app.gateway.history_seed import reserve_history_seed, write_history_seed
 from app.gateway.internal_auth import get_trusted_internal_owner_user_id
 from app.gateway.services import (
@@ -1711,7 +1712,7 @@ async def get_thread(thread_id: ThreadId, request: Request, require_thread_bindi
         created_at=coerce_iso(record.get("created_at", "")),
         updated_at=coerce_iso(record.get("updated_at", "")),
         metadata=record.get("metadata", {}),
-        values=serialize_channel_values_for_api(snapshot.values),
+        values=hide_context(request, thread_id, serialize_channel_values_for_api(snapshot.values)),
         agent_instance=bindings.get(thread_id),
     )
 
@@ -2004,7 +2005,7 @@ async def get_thread_state(thread_id: ThreadId, request: Request) -> ThreadState
     tasks_raw = snapshot.tasks or ()
     tasks = [{"id": getattr(task, "id", ""), "name": getattr(task, "name", "")} for task in tasks_raw]
 
-    values = serialize_channel_values_for_api(snapshot.values)
+    values = hide_context(request, thread_id, serialize_channel_values_for_api(snapshot.values))
     messages = values.get("messages")
     if isinstance(messages, list) and messages:
         # Same reason as the history endpoint: a client reading the checkpoint
@@ -2014,7 +2015,8 @@ async def get_thread_state(thread_id: ThreadId, request: Request) -> ThreadState
     return ThreadStateResponse(
         values=values,
         next=list(snapshot.next or ()),
-        metadata=metadata,
+        # The writes of a step hold the messages it added, the memory among them.
+        metadata=hide_context(request, thread_id, metadata),
         checkpoint={"id": checkpoint_id, "ts": coerce_iso(created_at)},
         checkpoint_id=checkpoint_id,
         parent_checkpoint_id=parent_checkpoint_id,
@@ -2136,9 +2138,9 @@ async def update_thread_state(thread_id: ThreadId, body: ThreadStateUpdateReques
     tasks = [{"id": getattr(task, "id", ""), "name": getattr(task, "name", "")} for task in tasks_raw]
 
     return ThreadStateResponse(
-        values=serialize_channel_values_for_api(snapshot.values),
+        values=hide_context(request, thread_id, serialize_channel_values_for_api(snapshot.values)),
         next=list(snapshot.next or ()),
-        metadata=metadata,
+        metadata=hide_context(request, thread_id, metadata),
         checkpoint={"id": checkpoint_id, "ts": coerce_iso(created_at)},
         checkpoint_id=checkpoint_id,
         parent_checkpoint_id=parent_checkpoint_id,
@@ -2308,7 +2310,7 @@ async def get_thread_history(
 
                 messages = materialized_values.get("messages")
                 if messages:
-                    serialized_msgs = serialize_channel_values_for_api({"messages": messages}).get("messages", [])
+                    serialized_msgs = hide_context(request, thread_id, serialize_channel_values_for_api({"messages": messages})).get("messages", [])
                     try:
                         from app.gateway.routers.thread_runs import stamp_turn_duration_on_last_ai
 

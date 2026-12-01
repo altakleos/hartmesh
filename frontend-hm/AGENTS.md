@@ -20,14 +20,14 @@ is provider-only. EN/ZH notices use configured provider links.
 
 ## Project Overview
 
-`/workspace/assistants` and `/workspace/employees` list agents by type.
-`/workspace/instances` owns detail tabs. Apply current grants/provider ceilings,
-account/role caches and retired-action fences. Retry exact intents; 202 is pending.
-Viewer-scoped `/api/search` is cancellable; demos filter locally. Agent files use Spaces and audited writes.
-Conversation attachments stay local to chat. The account workspace owns Home uploads and rechecks grants, incarnation and receipts across routes. Pickers send destination references. Browse inspectable agents on demand. Confirm Home copies, omit source titles, reconcile by ID; verify receipt, Home and execution.
-Binding discovery hides ordinary artifacts and preserves selection. Confirmed bindings retire the panel. Verify breadcrumb custody. Inspect opens produced files. Browser, sidecar and scheduling are personal. Use instance memory APIs. Agent batch controls come from the Gateway. Startup notices stay outside history.
-Company targets start empty; transfer data explicitly through admitted APIs.
-Employee Settings and Work follow the [source guidance](src/AGENTS.md#employee-settings-and-work).
+`/workspace/synths` lists synths under Mine and Shared with me; `/workspace/synths/company`
+is the administrator's page. `/workspace/instances` owns a synth's four tabs; the former
+addresses redirect. Apply current access and provider ceilings, account/role caches and
+retired-action fences. Retry exact intents; 202 is pending.
+Viewer-scoped `/api/search` is cancellable; demos filter locally. Synth files use their own routes per place (library, conversation, assignment, before the upgrade) and audited writes.
+Conversation attachments stay local to chat. The account workspace owns library uploads and rechecks access, incarnation and receipts across routes. Pickers send destination references and read synths on demand. Confirm copies into a synth's conversation with the names of everyone in it; reconcile by ID and verify receipt, Home and execution.
+Binding discovery hides ordinary artifacts and preserves selection. Confirmed bindings retire the panel. Browser, sidecar and scheduling are personal. Use instance memory APIs. Batch controls come from the Gateway. Startup notices stay outside history.
+Synths follow the [source guidance](src/AGENTS.md#synths).
 
 `/workspace/spaces` uses account-scoped queries and host grants. Send captured
 generation/SHA for edits and attachment IDs for retirement; preserve conflict
@@ -433,7 +433,7 @@ restored paths. Scope history to account memory. Never retry refused versioned o
 by path. [Files and snapshots](../docs/STORAGE_SPACES.md#workspace-files).
 
 Fold marked members after authorized discovery and collection reads. Link by snapshot and
-member publication IDs. Agent sharing needs `agent_publish`, Manage + Inspect and consent to
-the previewed company audience. Undo sends the exact receipt and created IDs. Attribute copied
+member publication IDs. A conversation with a synth is never published; one published
+before still opens and continues. Undo sends the exact receipt and created IDs. Attribute copied
 turns by verified thread seed IDs. Bind continued upload paths to account, thread and confirmed
 answerer. Retry the same transport request. A new answerer needs a new click.

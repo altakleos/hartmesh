@@ -19,29 +19,23 @@ rs.mock("@/core/features/hooks", () => ({
 rs.mock("@/core/config", () => ({ getBackendBaseURL: () => "" }));
 
 import { TelegramBotRow } from "@/components/workspace/telegram/bot-row";
-import type { AgentInstance } from "@/core/agent-instances/api";
+import type { SynthView } from "@/core/agent-instances/synths";
 import { CLOSED_TELEGRAM } from "@/core/features/api";
 import { createEnUS } from "@/core/i18n/locales/en-US";
 import { pictureOf } from "@/core/telegram-bots/picture";
 import { rowOf } from "@/core/telegram-bots/rows";
 
-import { bot, clearClients, json, listOf, renderWithClient } from "./support";
+import {
+  bot,
+  clearClients,
+  instance as instanceOf,
+  json,
+  listOf,
+  renderWithClient,
+} from "./support";
 
-const entry: AgentInstance = {
-  id: "agent-a",
-  name: "Mira Rose",
-  custody: "personal",
-  owner_id: "alice",
-  creator_id: "alice",
-  principal: { kind: "nonhuman", subject_id: "agent-a" },
-  supervisor: { kind: "human", subject_id: "alice" },
-  definition_revision: "revision",
-  home_id: "home",
-  status: "active",
-  generation: 1,
-  permissions: 7,
-};
-function show(instance: AgentInstance, unavailable = false) {
+const entry: SynthView = instanceOf({ id: "agent-a", name: "Mira Rose" });
+function show(instance: SynthView, unavailable = false) {
   const link = bot({ agent_kind: "instance", agent_ref: instance.id });
   const view = rowOf({
     name: instance.name,
@@ -102,9 +96,9 @@ afterEach(() => {
   clearClients();
   rs.unstubAllGlobals();
 });
-it("shows an own assistant and the shared Telegram avatar", () => {
+it("shows an own synth and its Telegram avatar", () => {
   show(entry);
-  expect(screen.getByText("AI assistant")).toBeDefined();
+  expect(screen.getByText("Your synth")).toBeDefined();
   const picture = pictureOf(entry.name, entry.id);
   const swatch = document.createElement("span");
   swatch.style.backgroundColor = picture.color;
@@ -120,8 +114,8 @@ it("shows an own assistant and the shared Telegram avatar", () => {
   ).toBe(false);
 });
 it("resolves a colleague's name through the existing person directory", async () => {
-  show({ ...entry, owner_id: "bob" });
-  await screen.findByText("Bob's AI assistant");
+  show({ ...entry, owner_id: "bob", access: "shared" });
+  await screen.findByText("Synth, owned by Bob");
   expect(
     rs
       .mocked(fetch)
@@ -129,11 +123,11 @@ it("resolves a colleague's name through the existing person directory", async ()
   ).toBe(true);
 });
 it.each([false, true])(
-  "shows employee execution help for administrator=%s",
+  "shows execution help on a synth without an owner for administrator=%s",
   (admin) => {
     state.admin = admin;
-    show({ ...entry, custody: "company", owner_id: null }, true);
-    expect(screen.getByText("AI employee")).toBeDefined();
+    show({ ...entry, access: "shared", owner_id: null }, true);
+    expect(screen.getByText("Synth, no owner")).toBeDefined();
     expect(
       screen.getByText("Connected. Mira Rose cannot work right now."),
     ).toBeDefined();
@@ -141,6 +135,6 @@ it.each([false, true])(
       expect(
         screen.getByRole("link", { name: /Acme/ }).getAttribute("href"),
       ).toBe("https://help.example.test/");
-    else expect(screen.getByText("Ask an administrator.")).toBeDefined();
+    else expect(screen.getByText("Ask your provider.")).toBeDefined();
   },
 );

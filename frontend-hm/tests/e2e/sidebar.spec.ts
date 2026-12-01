@@ -3,7 +3,7 @@ import { expect, test } from "@playwright/test";
 import { mockLangGraphAPI } from "./utils/mock-api";
 
 test.describe("Sidebar navigation", () => {
-  test("sidebar contains Chats and Agents nav links", async ({ page }) => {
+  test("sidebar contains Chats and Synths nav links", async ({ page }) => {
     mockLangGraphAPI(page);
 
     await page.goto("/workspace/chats/new");
@@ -13,24 +13,40 @@ test.describe("Sidebar navigation", () => {
     await expect(sidebar.locator("a[href='/workspace/chats']")).toBeVisible({
       timeout: 15_000,
     });
-    await expect(sidebar.locator("a[href='/workspace/agents']")).toBeVisible();
+    await expect(sidebar.locator("a[href='/workspace/synths']")).toBeVisible();
+    for (const old of ["assistants", "employees", "agents"])
+      await expect(sidebar.locator(`a[href='/workspace/${old}']`)).toHaveCount(
+        0,
+      );
   });
 
-  test("Agents link navigates to agents page", async ({ page }) => {
-    mockLangGraphAPI(page);
+  test("Synths link navigates to the synths page", async ({ page }) => {
+    mockLangGraphAPI(page, { features: { agentInstancesEnabled: true } });
+    await page.route("**/api/agent-instances?*", (route) =>
+      route.fulfill({
+        json: {
+          instances: [],
+          synths: { allowed: 8, in_use: 0, per_user: 3, mine: 0 },
+          unfinished: [],
+          loaded_at: "2026-01-01T12:00:00Z",
+        },
+      }),
+    );
 
     await page.goto("/workspace/chats/new");
 
     const sidebar = page.locator("[data-sidebar='sidebar']");
-    const agentsLink = sidebar.locator("a[href='/workspace/agents']");
-    await expect(agentsLink).toBeVisible({ timeout: 15_000 });
-    await agentsLink.click();
+    const link = sidebar.locator("a[href='/workspace/synths']");
+    await expect(link).toBeVisible({ timeout: 15_000 });
+    await link.click();
 
-    await page.waitForURL("**/workspace/agents");
-    await expect(page).toHaveURL(/\/workspace\/agents/);
+    await page.waitForURL("**/workspace/synths");
+    await expect(
+      page.getByRole("heading", { name: "Synths", exact: true }),
+    ).toBeVisible();
   });
 
-  test("Agents button is disabled with a hover tooltip when agent_instances is off", async ({
+  test("Synths button is disabled with a hover tooltip when agent_instances is off", async ({
     page,
   }) => {
     mockLangGraphAPI(page);
@@ -52,33 +68,34 @@ test.describe("Sidebar navigation", () => {
     await page.goto("/workspace/chats/new");
 
     const sidebar = page.locator("[data-sidebar='sidebar']");
-    // Chats remains a real link; Agents is no longer a navigable link.
+    // Chats remains a real link; Synths is no longer a navigable link.
     await expect(sidebar.locator("a[href='/workspace/chats']")).toBeVisible({
       timeout: 15_000,
     });
-    await expect(sidebar.locator("a[href='/workspace/agents']")).toHaveCount(0);
+    await expect(sidebar.locator("a[href='/workspace/synths']")).toHaveCount(0);
 
-    // The disabled Agents button is rendered and announces its disabled state.
-    const agentsButton = sidebar.getByRole("button", { name: "Agents" });
-    await expect(agentsButton).toHaveAttribute("aria-disabled", "true");
+    // The disabled Synths button is rendered and announces its disabled state.
+    const button = sidebar.getByRole("button", { name: "Synths" });
+    await expect(button).toHaveAttribute("aria-disabled", "true");
+    // Its reason arrives with the features, which replace the first rendering.
+    await expect(button).toHaveAttribute("aria-describedby", /.+/);
 
     // The button itself has pointer-events suppressed; force the hover so the
     // event reaches the wrapping tooltip-trigger span that surfaces the tooltip.
-    await agentsButton.hover({ force: true });
-    await expect(page.getByText("Feature not enabled").first()).toBeVisible({
+    await button.hover({ force: true });
+    const reason = "Synths are not available right now.";
+    await expect(page.getByText(reason).first()).toBeVisible({
       timeout: 5_000,
     });
 
     // Keyboard/screen-reader users get the reason too: the disabled entry
     // stays in the tab order (focusable) and is wired to a visually-hidden
     // description rather than relying on the hover-only tooltip.
-    const describedById = await agentsButton.getAttribute("aria-describedby");
+    const describedById = await button.getAttribute("aria-describedby");
     expect(describedById).toBeTruthy();
-    await expect(page.locator(`#${describedById}`)).toHaveText(
-      "Feature not enabled",
-    );
-    await agentsButton.focus();
-    await expect(agentsButton).toBeFocused();
+    await expect(page.locator(`#${describedById}`)).toHaveText(reason);
+    await button.focus();
+    await expect(button).toBeFocused();
   });
 
   test("mobile welcome layout stays within viewport and opens sidebar", async ({
@@ -138,7 +155,7 @@ test.describe("Sidebar navigation", () => {
       mobileSidebar.locator("a[href='/workspace/chats']"),
     ).toBeVisible();
     await expect(
-      mobileSidebar.locator("a[href='/workspace/agents']"),
+      mobileSidebar.locator("a[href='/workspace/synths']"),
     ).toBeVisible();
   });
 });

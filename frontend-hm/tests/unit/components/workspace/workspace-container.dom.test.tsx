@@ -46,37 +46,25 @@ describe("workspace page header", () => {
   });
 });
 
-for (const [path, label] of [
-  ["assistants", "My assistants"],
-  ["employees", "AI employees"],
-]) {
-  it(`localizes the ${path} list breadcrumb`, () => {
-    state.path = `/workspace/${path}`;
-    renderHeader();
+for (const [locale, label] of [
+  ["en-US", "Synths"],
+  ["zh-CN", "Synth"],
+] as const) {
+  it(`localizes the list breadcrumb in ${locale}`, () => {
+    state.path = "/workspace/synths";
+    renderHeader({}, locale);
     expect(screen.getByRole("link", { name: label }).getAttribute("href")).toBe(
-      `/workspace/${path}`,
+      "/workspace/synths",
     );
   });
 }
-it("an instance detail returns to its verified list instead of the internal route", () => {
+it("a synth's page returns to the list instead of the internal route", () => {
   state.path = "/workspace/instances";
   renderHeader({
-    breadcrumbSection: { label: "AI employees", href: "/workspace/employees" },
+    breadcrumbSection: { label: "Synths", href: "/workspace/synths" },
   });
   expect(
-    screen.getByRole("link", { name: "AI employees" }).getAttribute("href"),
-  ).toBe("/workspace/employees");
+    screen.getByRole("link", { name: "Synths" }).getAttribute("href"),
+  ).toBe("/workspace/synths");
   expect(screen.queryByText("Agent instances")).toBeNull();
 });
-for (const [path, label] of [
-  ["assistants", "我的助理"],
-  ["employees", "AI 员工"],
-]) {
-  it(`localizes the ${path} breadcrumb in Chinese`, () => {
-    state.path = `/workspace/${path}`;
-    renderHeader({}, "zh-CN");
-    expect(screen.getByRole("link", { name: label }).getAttribute("href")).toBe(
-      `/workspace/${path}`,
-    );
-  });
-}

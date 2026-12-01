@@ -13,8 +13,10 @@ from test_shared_router import repo as repo_fixture
 from test_storage_feature_routes import THREAD
 from test_storage_feature_routes import feature_app as feature_app_fixture
 
+from app.gateway.refusals import refusal_handler
 from app.gateway.routers import file_browser
 from app.gateway.routers.features import AgentInstancesFeature, FileBrowserFeature, StorageSpacesFeature
+from deerflow.agent_instances.contract import Refusal
 
 instances = instances_fixture
 paths = paths_fixture
@@ -96,13 +98,14 @@ async def test_agent_browse_and_open_admit_visible_entries_at_access(instances, 
     agent = await create(service)
     app = request_app(service)
     app.include_router(file_browser.router)
-    home = next(volume.data_path for volume in catalog.verified.values() if (volume.data_path / "uploads").is_dir())
+    app.add_exception_handler(Refusal, refusal_handler)
+    home = next(volume.data_path / "library" for volume in catalog.verified.values() if (volume.data_path / "library").is_dir())
+    (home / "outputs").mkdir()
     folder = home / "outputs" / "notes"
     folder.mkdir()
     (folder / "item.txt").write_bytes(b"report")
     # Native filenames may not be representable in a JSON response.
     (folder / os.fsdecode(b"legacy-\xff")).write_bytes(b"legacy")
-    (folder / ".agent-skill-packages").mkdir()
     (folder / "reference").symlink_to("item.txt")
     path = PREFIX + "/agents/" + agent.id
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
@@ -114,7 +117,8 @@ async def test_agent_browse_and_open_admit_visible_entries_at_access(instances, 
         assert bounded.json()["truncated"] is False and len(bounded.json()["files"]) == 2
         assert rows["reference"]["kind"] == "symlink" and not rows["reference"]["accessible"]
         assert (await client.get(path + "/content", params={"path": rows["reference"]["path"]})).status_code in (400, 404)
-        assert (await client.get(path + "/folder", params={"path": "outputs/notes/.agent-skill-packages"})).status_code == 404
+        # The folder beside the library that holds the synth's own tools is not reached from it.
+        assert (await client.get(path + "/folder", params={"path": "../.agent-skill-packages"})).status_code == 400
         text = await client.get(path + "/text", params={"path": "outputs/notes/item.txt"})
         assert text.status_code == 200, text.text
         assert text.json() == {"text": "report", "sha256": sha256(b"report").hexdigest(), "concurrency": "exclusive-host-window"}
@@ -127,7 +131,7 @@ async def test_agent_browse_and_open_admit_visible_entries_at_access(instances, 
         assert selected.status_code == 200 and selected.json()["size"] == 6
         # A native application may save over a name while the HTTP response is
         # being sent. The range still belongs to the already admitted inode.
-        prepare = file_browser.AgentBrowserFileResponse._prepare_owned
+        prepare = file_browser.AreaFileResponse._prepare_owned
 
         async def replace_after_open(response):
             await prepare(response)
@@ -135,7 +139,7 @@ async def test_agent_browse_and_open_admit_visible_entries_at_access(instances, 
             temporary.write_bytes(b"latest")
             os.replace(temporary, folder / "item.txt")
 
-        monkeypatch.setattr(file_browser.AgentBrowserFileResponse, "_prepare_owned", replace_after_open)
+        monkeypatch.setattr(file_browser.AreaFileResponse, "_prepare_owned", replace_after_open)
         response = await client.get(path + "/content", params={"path": "outputs/notes/item.txt"}, headers={"Range": "bytes=0-2"})
         assert response.status_code == 206 and response.content == b"rep"
         updated = await client.get(path + "/selection", params={"path": "outputs/notes/item.txt"})
@@ -164,21 +168,22 @@ async def test_agent_open_rechecks_access_after_route_resolution(instances, monk
     agent = await create(service)
     app = request_app(service)
     app.include_router(file_browser.router)
-    home = next(volume.data_path for volume in catalog.verified.values() if (volume.data_path / "uploads").is_dir())
+    home = next(volume.data_path / "library" for volume in catalog.verified.values() if (volume.data_path / "library").is_dir())
+    (home / "outputs").mkdir()
     (home / "outputs" / "team.txt").write_bytes(b"team copy")
-    original = file_browser.AgentBrowserFileResponse._prepare_owned
+    original = file_browser.AreaFileResponse._prepare_owned
 
     async def admission_changed(response):
         async with session_factory.begin() as session:
             (await session.get(AgentInstanceRow, agent.id)).owner_id = "bob"
         await original(response)
 
-    monkeypatch.setattr(file_browser.AgentBrowserFileResponse, "_prepare_owned", admission_changed)
+    monkeypatch.setattr(file_browser.AreaFileResponse, "_prepare_owned", admission_changed)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
         path = PREFIX + "/agents/" + agent.id
         assert (await client.get(path + "/selection", params={"path": "outputs/team.txt"})).status_code == 200
         refused = await client.get(path + "/content", params={"path": "outputs/team.txt"})
-        assert refused.status_code == 403 and b"team copy" not in refused.content
+        assert refused.status_code == 404 and b"team copy" not in refused.content
         assert (await client.get(path + "/folder", params={"path": "outputs"})).status_code == 404
         assert (await client.get(path + "/text", params={"path": "outputs/team.txt"})).status_code == 404
 
@@ -303,6 +308,22 @@ def test_ordinary_inaccessible_group_preserves_readable_siblings(tmp_path, monke
         assert [file.name for file in page.files] == ["visible.txt"] and not page.folders and not page.truncated
         with pytest.raises(PermissionError):
             folders.read_folder(None, "blocked", 500)
+
+
+@pytest.mark.asyncio
+async def test_the_shared_folder_names_the_space_it_lies_in(feature_app):
+    """An assignment names a file of Shared by its Space, which no list of Spaces marks."""
+    from sqlalchemy import select
+
+    from deerflow.persistence.spaces.files import SpaceBackingRow
+
+    client, app, files, catalog, *_ = feature_app
+    app.include_router(file_browser.router)
+    slot = next(key for key, vol in catalog.verified.items() if (vol.data_path / "shared").is_dir())
+    async with files.registry._sf() as session:
+        held = await session.scalar(select(SpaceBackingRow.space_id).where(SpaceBackingRow.slot_id == slot))
+    answer = await client.get(PREFIX + "/shared/folder")
+    assert answer.status_code == 200 and answer.json()["space_id"] == held
 
 
 @pytest.mark.asyncio

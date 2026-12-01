@@ -29,8 +29,16 @@ The Gateway's `agent_sharing.stop_work_of` cancels a removed person's work after
 write as the registry-owned installation binding. Re-read grants and eligibility
 from the current file. Keep catalog selections independent; edits and disable
 preserve a grant, and a recreated installation needs a new grant. The embedded
-client omits the private binding. The owner sees the registry and grants; anyone
-else with access sees only active connection names and hosts.
+client omits the private binding. Only the synth's owner switches a connection
+on or off: `owner_gate.py` answers a person with access who is not the owner
+`not-owner`, any person with access to an ownerless synth `ownerless`, and a
+person without access `unavailable`, under the synth's row lock. The owner sees
+the registry and the switches; everyone else with access sees only the names and
+hosts of the connections switched on. A switch outlives its writer and a change of
+owner. A synth uses company connections only: a run is assembled with
+`include_mcp=False`, so no tool from a person's own store (`user_tools.py`) reaches it,
+whoever sends, owns or shares it (`tests/test_synth_connections.py` pins every
+assembly site).
 
 A synth can submit an installed configuration proposal during a
 direct web lead turn. The host binds the requester, run and issuing model call
@@ -265,6 +273,27 @@ with the shared confined scanner and no text cache. Revalidate execution after
 scanning; drain cancellation before releasing the Home admission. Missing or
 unavailable roots cannot prove an empty inventory. This evidence grants no export.
 
+A person reaches a synth's files only through a place of `areas.py`: the library,
+one conversation's folder, one assignment's folder, or the owner's `before-upgrade`.
+Each route checks that place's rule inside the storage transaction that reads or
+writes, acts as `agent_access.area`, follows no link and is confined to the place;
+`SpaceRegistry` answers a Home to every person as an unknown Space. Library records
+are written by `library.confirmed` in the transaction that confirms the file change.
+
+`upgrade_move.py` moves every top-level entry of a Home that an earlier release
+filled (all but `.agent-skill-packages`) into `before-upgrade/`, recorded first in
+`control/synth-upgrade-move.json` (`spaces/upgrade_record.py`), then by receipted,
+no-replace host renames with a fresh operation each, so a rerun after any stop
+ends the same. It runs only while no attachment of the Home is unfenced and nothing
+else is pending; a record that cannot be read waits and is never taken for absent.
+Until the record says complete, `require_moved` refuses runs and every person's
+file route with `storage-busy`, except the two recovery routes; a change pending
+from before is the owner's alone (place `before-upgrade`). New slots are bound with
+a complete record. `earlier_files.py` resolves what was stored before: old presented
+`outputs` paths only for a path a `run.delivery` event of that thread records, and
+stored Work sources through `landed`, except `library/` and `assignments/`. Stored
+paths are never rewritten.
+
 `agent_files.py` owns direct host Home mutations through existing `SpaceFiles`:
 resident actor, human provenance, bounded bytes and immutable operation receipts.
 Read file outcomes only for the current Home generation and original requester.
@@ -280,7 +309,20 @@ including late activation and primed caches. Capture bounded public bytes and re
 their native revision separately from live host activation. Home copies are mutable
 data, not authority or immutable execution evidence. Instance DeerMem facts and
 all summaries use SQL through the portable storage port, under current
-access. Never substitute user IDs or disk indexes.
+access to the synth. Never substitute user IDs or disk indexes. A synth has one
+memory, used in every run whoever sends it, and read or changed only by its owner
+(`owner_gate.py`; the memory routes answer `not-owner`, and `ownerless` on a synth
+without an owner). `InstanceMemory.manager` binds a run's manager as a synth's
+(`with_storage(storage, synth=True, brief=...)`): the run is given no summary of anyone
+(`get_context`), the step that writes the memory labels each turn with its sender,
+writes no summary and is told the brief of the revision the run was admitted with;
+the owner's routes bind no brief. A fact's source reaches the owner only as
+`conversation`, `assignment` or `manual`, never a thread id. The stamp
+(`sender_id`, `sender_name`) is the only source of who sent a message; `middleware.py`
+gives it to the model as data in the call's own copy, which keeps the person's text as
+its original so that neither the checkpoint nor the journal holds the line
+(`tests/test_synth_sender_names.py`). `hidden_context.py` leaves the memory and the
+reminders out of every read of a synth's thread, streams included.
 Resource→thread→instance locks admit snapshots/commits; release before extraction.
 Capture epoch when queued and retain it across retries. Clear/import retire old
 epochs atomically; lifecycle generations and conversation tombstones reject stale

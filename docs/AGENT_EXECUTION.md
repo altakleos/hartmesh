@@ -207,12 +207,16 @@ The requester supplies attribution and current provider ceilings, rather than
 My Files, private memory, private skills or personal credentials. Instance
 definitions may reference currently enabled public skills. Private/legacy
 skill packages and personal MCP credentials stay outside the instance. With
-`agent_connections.enabled` on, the owner can give or remove an eligible company
-HTTP/SSE connection through `PUT` or `DELETE` on
-`/api/agent-instances/{id}/connections/{selector}`. Obtain the opaque selector
-from the same instance’s `GET /connections` response. Anyone else with
-access sees effective names and hosts. Switching a connection off preserves
-its grant; deleting and recreating the connection requires a fresh grant. Composer
+`agent_connections.enabled` on, the owner of a synth can switch an eligible company
+HTTP/SSE connection on or off for it through `PUT` or `DELETE` on
+`/api/agent-instances/{id}/connections/{selector}`; anyone else with access gets
+`not-owner`, and a synth without an owner `ownerless`. Obtain the opaque selector
+from the same instance’s `GET /connections` response. Anyone else with access sees
+the names and hosts of the connections switched on. Switching a connection
+off preserves its grant; deleting and recreating the connection requires a fresh
+grant. A switch stays on when the owner changes. A synth is never given a tool from
+a person's own connections: its runs and its helpers are assembled without them,
+whoever sends the message. Composer
 uploads use the direct agent file routes below.
 Public package bytes are captured with bounded readers, copied and verified in
 a content-addressed Space cache; they count against Space quotas. Run evidence
@@ -346,10 +350,17 @@ of those backends is unchanged.
 
 `GET /api/agent-instances/{id}/memory` and `/memory/export` return the admitted
 document. `/memory/facts` supports POST and PATCH/DELETE by fact ID. DELETE
-`/memory` clears facts and summaries. POST `/memory/import` accepts an explicit
-`document` replacement. Read needs `agents:read` and `memory:read`; mutation needs
-`agents:write`, `memory:read` and `memory:write` in addition to mandatory grants.
-Imports normalize/cap facts and replace only this instance's summaries.
+`/memory` clears facts and summaries. DELETE `/memory/profile` empties the
+summaries an earlier assistant kept and keeps the facts. POST `/memory/import`
+accepts an explicit `document` replacement. Only the owner calls these routes:
+a person with access who is not the owner gets `not-owner`, a synth without an
+owner answers `ownerless`, and anyone else gets `unavailable`. Read needs
+`agents:read` and `memory:read`; mutation needs `agents:write`, `memory:read`
+and `memory:write` in addition. A fact's `source` in an answer or an export is
+`conversation`, `assignment` or `manual`, never a thread id. Imports normalize
+and cap facts and bring no summaries and no thread ids. Every run of the synth
+uses the one memory, whoever sends, without any summary; the step that writes it
+is given the synth's brief and labels each turn with its sender's name.
 
 Clear/import advance a SQL epoch in the same commit. Queued jobs retain their
 original epoch across reload/CAS retries; generation, current grants, Space and

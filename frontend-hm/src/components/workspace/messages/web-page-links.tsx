@@ -14,12 +14,12 @@ import {
 } from "@/core/telegram-bots/web-pages";
 
 /**
- * What can reach this list. The server refuses the other four outside an AI
- * assistant's or AI employee's conversation, and those have no such tool yet.
+ * What can reach this list. The server refuses the other three outside a
+ * synth's conversation, and those have no such tool yet.
  */
 type OfferedWebPageKey = Exclude<
   WebPageKey,
-  "access" | "agentSettings" | "files" | "work"
+  "agentSettings" | "files" | "work"
 >;
 
 /** The pages a turn offered, once the turn has ended, so a link never moves. */
@@ -37,8 +37,7 @@ export function WebPageLinks({
   const label: Record<OfferedWebPageKey, string> = {
     memory: labels.memory,
     conversations: labels.conversations,
-    addAssistant: labels.addAssistant,
-    addEmployee: labels.addEmployee,
+    addSynth: labels.addSynth,
     telegram: labels.telegram,
     timezone: labels.telegram,
     scheduled: labels.scheduled,
@@ -48,10 +47,9 @@ export function WebPageLinks({
 
   const links = keys.filter(offered).flatMap((key) => {
     const hidden =
-      (key === "addEmployee" && user?.system_role !== "admin") ||
-      (key === "memory" &&
-        target.kind === "agent" &&
-        !hasCeiling(user?.permissions, "memory:read"));
+      key === "memory" &&
+      target.kind === "agent" &&
+      !hasCeiling(user?.permissions, "memory:read");
     const href = hidden ? null : webPageHref(key, target, pathname);
     return href ? [{ key, href, text: label[key] }] : [];
   });

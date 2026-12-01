@@ -10,6 +10,8 @@ export type WorkspaceList<T> = {
   truncated: boolean;
   directories?: BrowserRow[];
   folderMissing?: boolean;
+  /** The Space that holds Shared, where there is one. */
+  spaceId?: string | null;
 };
 
 export class FolderRouteMissing extends FileAreaRequestError {}
@@ -56,6 +58,7 @@ export async function readWorkspaceFolder<T>(
   const data = (await response.json()) as {
     files: ((T & { kind: "file" }) | (BrowserRow & { kind: "directory" }))[];
     truncated: boolean;
+    space_id?: unknown;
   };
   const files: T[] = [];
   const directories: BrowserRow[] = [];
@@ -68,5 +71,8 @@ export async function readWorkspaceFolder<T>(
     directories,
     count: data.files.length,
     truncated: data.truncated,
+    ...(typeof data.space_id === "string" && data.space_id
+      ? { spaceId: data.space_id }
+      : {}),
   };
 }

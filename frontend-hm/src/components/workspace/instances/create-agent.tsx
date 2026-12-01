@@ -11,107 +11,89 @@ import {
   DialogFooter,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { PeoplePicker } from "@/components/workspace/people-picker";
 import * as api from "@/core/agent-instances/api";
+import { hasCeiling } from "@/core/agent-instances/presentation";
+import {
+  createSynth,
+  type CreateSynth,
+  type SynthView,
+} from "@/core/agent-instances/synths";
 import {
   clearCreation,
   rememberCreation,
-  type RememberedCreation,
 } from "@/core/agent-instances/unfinished";
-import { createAgent, deleteAgent } from "@/core/agents/api";
 import { awaitAbortable } from "@/core/api/abort";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useAgentInstances } from "@/core/features";
 import { useI18n } from "@/core/i18n/hooks";
-import type { Person } from "@/core/people/api";
 import { useSpaceActionSignal } from "@/core/spaces/lifetime";
 
-import { BriefStep, type BriefDraft } from "./brief-step";
+import {
+  BriefStep,
+  EMPTY_DRAFT,
+  MAX_BRIEF,
+  type BriefDraft,
+} from "./brief-step";
 import {
   CreationFailureNotice,
+  isFinalRefusal,
   type CreationFailure,
 } from "./creation-failure";
 
 interface CreateProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  onNoStorage?: () => void;
   providerName?: string | null;
   supportURL?: string | null;
-  ownName?: string;
-  unfinishedName?: string;
 }
 
-export function CreateAssistant(props: CreateProps) {
-  return <CreateAgent kind="personal" {...props} />;
-}
-export function CreateEmployee(props: CreateProps) {
-  return <CreateAgent kind="company" {...props} />;
-}
-
-function CreateAgent(props: CreateProps & { kind: api.Custody }) {
+export function CreateSynthDialog(props: CreateProps) {
   const { user } = useAuth();
   // Closing or changing authority retires every draft and in-flight callback.
   return props.open ? (
     <CreationDialog
-      key={`${user?.id}:${user?.system_role}:${user?.permissions?.join(",")}:${props.kind}`}
+      key={`${user?.id}:${user?.system_role}:${user?.permissions?.join(",")}`}
       {...props}
     />
   ) : null;
 }
 
 function CreationDialog({
-  kind,
   onOpenChange,
+  onNoStorage,
   providerName,
   supportURL,
-  ownName = "",
-  unfinishedName,
-}: CreateProps & { kind: api.Custody }) {
+}: CreateProps) {
   const { user } = useAuth();
   const { t } = useI18n();
+  const copy = t.synths.create;
   const feature = useAgentInstances();
   const captureSignal = useSpaceActionSignal();
   const queryClient = useQueryClient();
   const router = useRouter();
-  const copy = t.agentInstances;
-  const administrator = user?.system_role === "admin";
-  const [draft, setDraft] = useState<BriefDraft>({
-    name: "",
-    brief: "",
-    role: null,
-    useCustom: false,
-    customDefinition: null,
-  });
-  const [step, setStep] = useState(1);
-  const [supervisor, setSupervisor] = useState<Person | null>(
-    user ? { id: user.id, email: user.email, name: null, active: true } : null,
-  );
+  const [draft, setDraft] = useState<BriefDraft>(EMPTY_DRAFT);
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
   const [slow, setSlow] = useState(false);
   const [failure, setFailure] = useState<CreationFailure>();
-  const pending = useRef<RememberedCreation | null>(null);
-  const definition = useRef<string | null>(null);
+  // The same request is sent again until its outcome is known.
+  const pending = useRef<CreateSynth | null>(null);
   const conversationID = useRef<string | null>(null);
-  const name = pending.current?.body.name ?? draft.name.trim();
-  const canWrite =
-    user?.permissions == null ||
-    user.permissions.some((permission) =>
-      ["*", "agents:*", "agents:write"].includes(permission),
-    );
+  const typed = draft.name.trim();
+  const name = pending.current?.name ?? typed;
   const canCreate =
     !!user &&
-    canWrite &&
-    (kind === "personal" || administrator) &&
+    hasCeiling(user.permissions, "agents:write") &&
     feature.known &&
     feature.enabled &&
     feature.execution === "ready";
+  const length = Array.from(typed).length;
   const valid =
-    Array.from(draft.name.trim()).length > 0 &&
-    Array.from(draft.name.trim()).length <= 128 &&
-    (draft.useCustom
-      ? !!draft.customDefinition
-      : !!draft.brief.trim() && Array.from(draft.brief).length <= 16_000);
+    length > 0 &&
+    length <= 128 &&
+    draft.sharing !== null &&
+    Array.from(draft.brief).length <= MAX_BRIEF;
 
   useEffect(() => {
     if (!busy) {
@@ -126,114 +108,43 @@ function CreationDialog({
     void queryClient.invalidateQueries({ queryKey: ["features"] });
     void queryClient.invalidateQueries({ queryKey: ["agent-instances"] });
   }
-  async function discard(signal: AbortSignal) {
-    signal.throwIfAborted();
-    if (user) clearCreation(user.id);
-    pending.current = null;
-    const owned = definition.current;
-    definition.current = null;
-    if (owned) {
-      const deadline = AbortSignal.any([signal, AbortSignal.timeout(20_000)]);
-      // Definition cleanup is best effort, and never crosses an account boundary.
-      await awaitAbortable(deleteAgent(owned, deadline), deadline).catch(
-        () => undefined,
-      );
-    }
-  }
-  async function cancel() {
-    if (busyRef.current) return;
-    busyRef.current = true;
-    setBusy(true);
-    const signal = captureSignal();
-    try {
-      await discard(signal);
-      if (!signal.aborted) onOpenChange(false);
-    } finally {
-      if (!signal.aborted) {
-        busyRef.current = false;
-        setBusy(false);
-      }
-    }
-  }
   async function submit() {
-    if (
-      busyRef.current ||
-      !canCreate ||
-      (!pending.current && !valid) ||
-      (kind === "company" && !supervisor)
-    )
+    if (busyRef.current || !canCreate || !user || (!pending.current && !valid))
       return;
     busyRef.current = true;
     setBusy(true);
     setFailure(undefined);
     const signal = captureSignal();
-    let phase: "brief" | "instance" | "conversation" = "brief";
-    let created: api.AgentInstance | undefined;
+    let created: SynthView | undefined;
     try {
       if (!pending.current) {
-        let source = draft.customDefinition;
-        if (!draft.useCustom) {
-          const sourceName =
-            `${draft.role?.id ?? "agent"}-${api.operationID().slice(0, 8)}`.toLowerCase();
-          const deadline = AbortSignal.any([
-            signal,
-            AbortSignal.timeout(20_000),
-          ]);
-          const written = await awaitAbortable(
-            createAgent(
-              {
-                name: sourceName,
-                description:
-                  draft.role?.description ??
-                  Array.from(draft.brief.split(/\r?\n/u)[0] ?? "")
-                    .slice(0, 200)
-                    .join(""),
-                soul: draft.brief,
-                ...(draft.role ? { skills: draft.role.skills } : {}),
-                work_policy: draft.role?.work_policy ?? {
-                  enabled: true,
-                  default_priority: "normal",
-                  review_required: true,
-                  allow_derived: false,
-                  max_derived_per_activation: 3,
-                  responsibilities: [],
-                },
-              },
-              deadline,
-            ),
-            deadline,
-          );
-          signal.throwIfAborted();
-          source = written.name;
-          definition.current = written.name;
-        }
-        if (!source || !user) return;
         pending.current = {
-          body: {
-            creation_id: api.operationID(),
-            name: draft.name.trim(),
-            definition_name: source,
-            custody: kind,
-            ...(kind === "company" ? { supervisor_id: supervisor!.id } : {}),
-          },
-          definition_name: definition.current,
-          copy_of: null,
+          creation_id: api.operationID(),
+          name: typed,
+          sharing: draft.sharing!,
+          brief: draft.brief,
+          ...(draft.role
+            ? {
+                settings: {
+                  description: draft.role.description,
+                  skills: draft.role.skills,
+                  ...(draft.role.work_policy
+                    ? { work_policy: draft.role.work_policy }
+                    : {}),
+                },
+              }
+            : {}),
         };
         rememberCreation(user.id, pending.current);
       }
-      phase = "instance";
-      const captured = pending.current;
-      if (captured.copy_of !== null) return;
       created = await awaitAbortable(
-        api.createInstance(captured.body, signal),
+        createSynth(pending.current, signal),
         signal,
       );
       signal.throwIfAborted();
       clearCreation(user.id);
       pending.current = null;
-      definition.current = null;
       refresh();
-      phase = "conversation";
       conversationID.current ??= api.operationID();
       const chat = await awaitAbortable(
         api.createInstanceConversation(
@@ -250,16 +161,15 @@ function CreationDialog({
       onOpenChange(false);
     } catch (error) {
       if (signal.aborted) return;
-      if (phase === "conversation" && created) {
+      if (created) {
         router.push(`/workspace/instances?instance=${created.id}&added=1`);
         onOpenChange(false);
-      } else if (phase === "brief") setFailure({ type: "brief" });
-      else if (error instanceof api.InstanceApiError) {
-        await discard(signal);
-        if (!signal.aborted) {
-          setFailure({ type: "refused", error });
-          refresh();
-        }
+      } else if (error instanceof api.InstanceApiError) {
+        clearCreation(user.id);
+        pending.current = null;
+        setFailure({ type: "refused", error });
+        if (error.reason === "synth-none-free") onNoStorage?.();
+        refresh();
       } else setFailure({ type: "unconfirmed" });
     } finally {
       if (!signal.aborted) {
@@ -269,20 +179,11 @@ function CreationDialog({
     }
   }
 
-  const error = failure?.error;
-  const countRefusal =
-    error?.reason === "ai-assistant-limit" ||
-    error?.reason === "ai-assistant-none-free" ||
-    error?.reason === "ai-employee-limit";
-  const forbidden = kind === "company" && error?.status === 403;
-  const executionRefusal = error?.reason === "execution-unavailable";
-  const frozen = busy || failure?.type === "unconfirmed";
-
   return (
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open) void cancel();
+        if (!open && !busyRef.current) onOpenChange(false);
       }}
     >
       <DialogContent
@@ -290,41 +191,23 @@ function CreationDialog({
         aria-describedby={undefined}
         showCloseButton={!busy}
       >
-        <DialogTitle>{copy.create.title(kind)}</DialogTitle>
-        {kind === "company" && <p>{copy.create.step(step)}</p>}
-        {step === 1 ? (
-          <BriefStep
-            kind={kind}
-            value={draft}
-            onChange={setDraft}
-            disabled={frozen}
-          />
-        ) : (
-          <section className="space-y-3">
-            <h3>{copy.create.supervisorHeading(draft.name.trim())}</h3>
-            <p>{copy.create.supervisorHelp(draft.name.trim())}</p>
-            <PeoplePicker
-              label={copy.supervisor}
-              value={supervisor}
-              onChange={setSupervisor}
-              includeSelf
-              disabled={frozen}
-            />
-          </section>
-        )}
+        <DialogTitle>{t.synths.list.new}</DialogTitle>
+        <BriefStep
+          value={draft}
+          onChange={setDraft}
+          disabled={busy || failure?.type === "unconfirmed"}
+        />
+        <p className="text-muted-foreground text-sm">{copy.filesNote(typed)}</p>
         {busy && (
           <div role="status">
-            <p>{copy.create.settingUp(name)}</p>
-            {slow && <p>{copy.create.slow}</p>}
+            <p>{copy.progress(name)}</p>
+            {slow && <p>{t.agentInstances.create.slow}</p>}
           </div>
         )}
         {failure && (
           <CreationFailureNotice
             failure={failure}
-            kind={kind}
             name={name}
-            ownName={ownName}
-            unfinishedName={unfinishedName}
             providerName={providerName}
             supportURL={supportURL}
           />
@@ -334,52 +217,17 @@ function CreationDialog({
             type="button"
             variant="outline"
             disabled={busy}
-            onClick={() => void cancel()}
+            onClick={() => onOpenChange(false)}
           >
             {t.common.cancel}
           </Button>
-          {step === 2 && !failure && (
+          {!(failure?.type === "refused" && isFinalRefusal(failure.error)) && (
             <Button
               type="button"
-              variant="outline"
-              disabled={busy}
-              onClick={() => setStep(1)}
-            >
-              {copy.create.back}
-            </Button>
-          )}
-          {failure ? (
-            !countRefusal &&
-            !forbidden &&
-            !executionRefusal && (
-              <Button
-                type="button"
-                disabled={busy || !canCreate}
-                onClick={() => void submit()}
-              >
-                {copy.retry}
-              </Button>
-            )
-          ) : kind === "company" && step === 1 ? (
-            <Button
-              type="button"
-              disabled={!valid || !canCreate}
-              onClick={() => setStep(2)}
-            >
-              {copy.create.next}
-            </Button>
-          ) : (
-            <Button
-              type="button"
-              disabled={
-                busy ||
-                !valid ||
-                !canCreate ||
-                (kind === "company" && !supervisor)
-              }
+              disabled={busy || !canCreate || (!pending.current && !valid)}
               onClick={() => void submit()}
             >
-              {kind === "personal" ? copy.assistants.add : copy.employees.add}
+              {failure ? t.agentInstances.retry : copy.submit}
             </Button>
           )}
         </DialogFooter>

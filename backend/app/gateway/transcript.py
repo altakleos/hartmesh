@@ -28,6 +28,7 @@ from urllib.parse import quote
 from app.gateway.deps import get_run_event_store, get_run_manager
 from app.gateway.services import build_checkpoint_state_accessor
 from app.gateway.thread_feed import feed_messages
+from deerflow.agent_instances.hidden_context import without_hidden_context
 from deerflow.runtime import serialize_channel_values_for_api
 from deerflow.utils.messages import strip_injected_user_message_id_suffix
 from deerflow.utils.time import coerce_iso
@@ -165,6 +166,10 @@ async def read_conversation(scope: Any, thread_id: str, record: dict[str, Any] |
     accessor, config = build_checkpoint_state_accessor(scope, thread_id=thread_id, assistant_id=(record or {}).get("assistant_id"), **({"agent_inspection": inspection} if inspection is not None else {}))
     snapshot = await accessor.aget(config)
     values = serialize_channel_values_for_api(snapshot.values or {}) if ((snapshot.config or {}).get("configurable") or {}).get("checkpoint_id") else {}
+    if inspection is not None:
+        # A synth's thread: its memory and reminders are the model's, and an export is read by whoever the thread's people give it to.
+        values = without_hidden_context(values)
+        feed = without_hidden_context(feed)
     checkpoint = values.get("messages") if isinstance(values.get("messages"), list) else []
     messages = weave(feed, [message for message in checkpoint if isinstance(message, dict)])
     if not messages:

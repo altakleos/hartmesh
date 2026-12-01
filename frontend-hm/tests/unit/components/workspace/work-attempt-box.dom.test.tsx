@@ -21,7 +21,6 @@ rs.mock("@/core/features", () => ({
   }),
 }));
 rs.mock("@/components/workspace/person-name", () => ({
-  useSupervisorName: () => "Casey",
   usePersonName: () => "Jordan",
 }));
 rs.mock("@/core/agent-instances/api", () => ({
@@ -41,6 +40,7 @@ import { readWorkRun } from "@/core/agent-instances/work-run";
 import { FileActionLifetimeProvider } from "@/core/file-areas/file-action-lifetime";
 import { I18nProvider } from "@/core/i18n/context";
 import { setLocaleInCookie } from "@/core/i18n/cookies";
+import { enUS } from "@/core/i18n/locales/en-US";
 
 import { workInstance, workRecord } from "../../../fixtures/agent-work";
 
@@ -49,6 +49,7 @@ const clients: QueryClient[] = [];
 function options(): WorkAttemptBoxProps {
   return {
     instance: workInstance(),
+    reader: { name: "Researcher", isOwner: true, owner: "You" },
     record: workRecord(),
     manager: true,
     collaborate: true,
@@ -214,16 +215,33 @@ test("unknown stop outcomes offer only a manual exact retry", async () => {
   await waitFor(() => expect(api.commandWork).toHaveBeenCalledTimes(2));
   expect(rs.mocked(api.commandWork).mock.calls[1]![2]).toEqual(body);
 });
-test.each([4, 5])(
-  "the Stop control still requires Inspect when a caller passes manager with mask %s",
-  (permissions) => {
-    const props = options();
-    props.instance.permissions = permissions;
-    props.record.attempt!.requester_id = "colleague";
-    show(props);
-    expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
-  },
-);
+test("the owner stops what another person started", () => {
+  const props = options();
+  props.record.attempt!.requester_id = "colleague";
+  show(props);
+  expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
+});
+test("a person it is shared with has no Stop for another's attempt, whatever the caller passes", () => {
+  const props = options();
+  props.instance = workInstance({ access: "shared", owner_id: "casey" });
+  props.record.attempt!.requester_id = "colleague";
+  show(props);
+  expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+});
+test("the conversation of an attempt is a link only for who may read it", () => {
+  const props = options();
+  const view = show(props);
+  const link = () =>
+    screen.queryByRole("link", { name: "Open the assignment's conversation" });
+  expect(link()?.getAttribute("href")).toBe("/workspace/chats/work-chat");
+  props.record = {
+    ...props.record,
+    attempt: { ...props.record.attempt!, conversation_readable: false },
+  };
+  view.rerender(view.ui(props));
+  expect(link()).toBeNull();
+  expect(screen.getByText(enUS.synths.work.privateAttempt)).toBeTruthy();
+});
 test("the startup delay comes from the assignment update and retires when work begins", () => {
   rs.useFakeTimers();
   rs.setSystemTime(new Date("2026-10-16T08:00:00Z"));

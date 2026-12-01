@@ -39,6 +39,7 @@ async def delivery(exports, monkeypatch, request):
         e.contents = {f"image-{index}.png": png_header(2, 2) for index in range(count)}
         for name, content in e.contents.items():
             await e.files.write(actor=view.principal, space_id=home.id, expected_generation=home.generation, operation_id=uuid4().hex, path="outputs/" + name, content=content, create=True)
+        await e.present(*e.contents)
     # Publication admission remains real; only resident startup is a fixture.
     # Once the record exists, exports must never consult either dependency.
     execution, residents = storage_spaces.require_execution, e.file_service.residents

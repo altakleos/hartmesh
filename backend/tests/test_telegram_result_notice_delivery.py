@@ -56,7 +56,7 @@ async def test_result_notice_delivers_files_before_complete_card_without_review_
     if e.result["status"] == "submitted" and not hasattr(e, "reviewer"):
         assert "Waiting for Colleague to review." in calls[-1].parameters["text"]
     assert not calls[-1].parameters.get("reply_markup")
-    assert e.native_reads == ["outputs/result.txt"]
+    assert e.native_reads == ["library/result.txt"]
     async with e.db.sessions() as reader:
         row = await reader.get(TelegramOutboxRow, identity)
         assert row.state == "sent" and [part["message_ids"] for part in row.parts] == [[971], [972]]

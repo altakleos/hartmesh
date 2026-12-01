@@ -74,6 +74,7 @@ from app.gateway.routers import (
     subagent_batches,
     subagents,
     suggestions,
+    synth_files,
     thread_activity,
     thread_export,
     thread_runs,
@@ -1680,6 +1681,7 @@ This gateway provides runtime endpoints for agent runs plus custom endpoints for
     app.include_router(agents.router)
     app.include_router(agent_instances.router)
     app.include_router(agent_home.router)
+    app.include_router(synth_files.router)
     app.include_router(agent_work.router)
     app.include_router(human_input.router)
     # Projects API is mounted at /api/projects

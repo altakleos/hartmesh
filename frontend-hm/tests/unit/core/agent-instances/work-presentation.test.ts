@@ -105,7 +105,6 @@ test("activation notices use their specified precedence instead of hiding the co
   const state = {
     pending: true,
     status: "suspended",
-    policy: false,
     execution: false,
     busy: true,
     reconcile: true,
@@ -114,11 +113,7 @@ test("activation notices use their specified precedence instead of hiding the co
   expect(workActivationBlock(state)).toBe("pending");
   state.pending = false;
   expect(workActivationBlock(state)).toBe("paused");
-  state.status = "archived";
-  expect(workActivationBlock(state)).toBe("retired");
   state.status = "active";
-  expect(workActivationBlock(state)).toBe("policy");
-  state.policy = true;
   expect(workActivationBlock(state)).toBe("execution");
   state.execution = true;
   state.busy = false;

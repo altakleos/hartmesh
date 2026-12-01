@@ -12,11 +12,6 @@ const state = rs.hoisted(() => ({
   enabled: false,
   visible: true,
   userSpaces: true,
-  agentEnabled: false,
-  recoveryAvailable: false,
-  agentHomes: [] as AgentInstance[],
-  agentDetail: rs.fn(),
-  agentRefetch: rs.fn(),
   readOnly: false,
   exportable: true,
   spaceError: null as Error | null,
@@ -38,18 +33,7 @@ rs.mock("@/core/features", () => ({
   useStorageSpacesEnabled: () => ({ enabled: state.enabled, isLoading: false }),
   useStorage: () => ({ userSpaces: state.userSpaces }),
   useSpacesPageVisible: () => state.visible,
-  useAgentInstances: () => ({ known: true, enabled: state.agentEnabled }),
   useDocumentTitle: () => undefined,
-}));
-rs.mock("@/core/agent-instances/hooks", () => ({
-  useAgentHomes: () => ({
-    data: state.agentHomes,
-    isPending: false,
-    refetch: state.agentRefetch,
-  }),
-}));
-rs.mock("@/core/agent-instances/api", () => ({
-  getInstance: state.agentDetail,
 }));
 rs.mock("@/core/auth/AuthProvider", () => ({
   useAuth: () => ({ user: { id: "alice" } }),
@@ -73,9 +57,7 @@ rs.mock("@/core/spaces/hooks", () => ({
     refetch: rs.fn(),
   }),
   useSpaceRecovery: () => ({
-    data: state.recoveryAvailable
-      ? { backups: [], attachments: [], operations: [], can_fence: true }
-      : undefined,
+    data: undefined,
     refetch: rs.fn(),
   }),
   useSpaceFiles: () => ({
@@ -95,15 +77,9 @@ rs.mock("@/components/workspace/workspace-container", () => ({
 }));
 
 import SpacesPage from "@/app/workspace/spaces/page";
-import type { AgentInstance } from "@/core/agent-instances/api";
 import { FileActionLifetimeProvider } from "@/core/file-areas/file-action-lifetime";
 import { I18nProvider } from "@/core/i18n/context";
-import {
-  changeSpaceLifecycle,
-  createSpace,
-  readSpaceText,
-  writeSpaceFile,
-} from "@/core/spaces/api";
+import { createSpace, readSpaceText, writeSpaceFile } from "@/core/spaces/api";
 
 function show() {
   return render(
@@ -119,13 +95,6 @@ beforeEach(() => {
   state.enabled = false;
   state.visible = true;
   state.userSpaces = true;
-  state.agentEnabled = false;
-  state.recoveryAvailable = false;
-  state.agentHomes = [];
-  state.agentDetail
-    .mockReset()
-    .mockResolvedValue({ activity: { running_runs: 0 } });
-  state.agentRefetch.mockReset().mockResolvedValue({ data: [] });
   state.readOnly = false;
   state.exportable = true;
   state.spaceError = null;
@@ -142,65 +111,12 @@ beforeEach(() => {
     },
   ];
   rs.mocked(createSpace).mockReset();
-  rs.mocked(changeSpaceLifecycle).mockReset();
   rs.mocked(writeSpaceFile).mockReset();
   rs.mocked(readSpaceText).mockResolvedValue({
     text: "<script>safe as text</script>",
     sha256: "b".repeat(64),
     concurrency: "exclusive-host-window",
   });
-});
-
-it("rejects cached ownership returned alongside a failed discovery refresh", async () => {
-  state.enabled = true;
-  state.agentEnabled = true;
-  state.recoveryAvailable = true;
-  const old = {
-    id: "d".repeat(32),
-    name: "Stale named owner",
-    home_id: "a".repeat(32),
-    status: "active",
-    permissions: 7,
-  };
-  state.agentRefetch.mockResolvedValue({
-    data: [old],
-    error: new Error("refresh failed"),
-  });
-  rs.mocked(changeSpaceLifecycle).mockRejectedValue(
-    Object.assign(new Error("private diagnostic"), {
-      status: 409,
-      reason: "owned-space",
-    }),
-  );
-  show();
-  fireEvent.click(screen.getByRole("button", { name: "Backups and recovery" }));
-  fireEvent.click(screen.getByRole("button", { name: "Archive space" }));
-  await waitFor(() => expect(state.agentRefetch).toHaveBeenCalledTimes(1));
-  expect(screen.queryByRole("link", { name: "Access" })).toBeNull();
-  expect(screen.queryByText(/Stale named owner/)).toBeNull();
-  expect(screen.queryByRole("button", { name: "Archive space" })).toBeNull();
-  expect(screen.getByRole("button", { name: "Refresh" })).toBeDefined();
-});
-
-it("identifies the granted agent by home_id before showing recovery controls", async () => {
-  state.enabled = true;
-  state.agentEnabled = true;
-  state.agentHomes = [
-    {
-      id: "d".repeat(32),
-      name: "Researcher",
-      home_id: "a".repeat(32),
-      status: "active",
-      permissions: 7,
-    } as AgentInstance,
-  ];
-  show();
-  fireEvent.click(screen.getByRole("button", { name: "Backups and recovery" }));
-  expect(screen.queryByRole("button", { name: "Archive space" })).toBeNull();
-  expect(
-    screen.getByRole("link", { name: "Access" }).getAttribute("href"),
-  ).toBe(`/workspace/instances?instance=${"d".repeat(32)}&tab=access`);
-  await waitFor(() => expect(state.agentDetail).toHaveBeenCalledTimes(1));
 });
 
 it("does not offer New space when the deployment disables user spaces", () => {
@@ -264,22 +180,19 @@ it("retires a pending creation when storage controls cease to be available", asy
   expect(state.navigate).not.toHaveBeenCalled();
 });
 
-it("shows the Spaces guidance and kind links without storage controls in the business profile", () => {
+it("shows the Spaces guidance and the link to synths without storage controls in the business profile", () => {
   state.enabled = true;
   state.visible = false;
   show();
   expect(screen.getByRole("heading", { name: "Spaces" })).toBeDefined();
   expect(
     screen.getByText(
-      "The files of an AI assistant or an AI employee are on the Files tab of that AI assistant or AI employee.",
+      "A synth's files are on the Files tab of that synth's page.",
     ),
   ).toBeDefined();
   expect(
-    screen.getByRole("link", { name: "My assistants" }).getAttribute("href"),
-  ).toBe("/workspace/assistants");
-  expect(
-    screen.getByRole("link", { name: "AI employees" }).getAttribute("href"),
-  ).toBe("/workspace/employees");
+    screen.getByRole("link", { name: "Open Synths" }).getAttribute("href"),
+  ).toBe("/workspace/synths");
   expect(screen.queryByRole("button", { name: "New space" })).toBeNull();
   expect(screen.queryByLabelText("Spaces")).toBeNull();
 });

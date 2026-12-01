@@ -224,7 +224,12 @@ async def test_album_acknowledgement_names_every_file_and_settles_every_member(w
     from deerflow.persistence.telegram_bots.model import TelegramOutboxRow
 
     e = work_delivery
-    kwargs = {"caption": ("First caption " + "a" * 970)[:970], "second_caption": ("Second caption " + "b" * 970)[:970], "extra_members": (("part-three.pdf", "c" * 970), ("part-four.pdf", "d" * 970))} if multipart else {}
+    if multipart:
+        from app.telegram_bots.split import split_html
+
+        # An answer with the places of its files in it fits one message; a shorter message takes two.
+        monkeypatch.setitem(split_html.__kwdefaults__, "limit", 3000)
+    kwargs = {"caption": ("First caption " + "a" * 860)[:860], "second_caption": ("Second caption " + "b" * 860)[:860], "extra_members": (("part-three.pdf", "c" * 860), ("part-four.pdf", "d" * 860))} if multipart else {}
     identities = [900, 901, 902, 903] if multipart else [900, 901]
     async with collected_album(e, monkeypatch, tmp_path, **kwargs) as (_request, root, _reads):
         assert await e.channel._services.work_text_inputs.files.albums.submit(e.channel, root)

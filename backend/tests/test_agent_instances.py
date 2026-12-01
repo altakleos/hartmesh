@@ -13,7 +13,7 @@ from deerflow.agent_instances import agent_access
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied, DefinitionSnapshot, NotOwner, Ownerless, Refusal
 from deerflow.agent_instances.directory import InstanceDirectory
 from deerflow.agent_instances.service import AgentInstances
-from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow, AgentConversationRow, AgentDefinitionRevisionRow, AgentInstanceGrantRow, AgentInstanceRow, AgentLifecycleRow
+from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow, AgentConversationRow, AgentDefinitionRevisionRow, AgentInstanceGrantRow, AgentInstanceRow, AgentLifecycleRow, SynthLibraryEntryRow
 from deerflow.persistence.agent_instances.work import AgentWorkRow
 from deerflow.persistence.base import Base
 from deerflow.persistence.spaces.model import SpaceRow
@@ -29,7 +29,7 @@ async def make_instances(tmp_path, request, monkeypatch):
     monkeypatch.setattr(agents_api_config, "_agents_api_config", agents_api_config.get_agents_api_config().model_copy(update={"synths_per_user": 10}))
     async for files, sf, catalog in make_storage_fixture(tmp_path, request):
         async with sf.kw["bind"].begin() as connection:
-            models = (AgentDefinitionRevisionRow, AgentInstanceRow, AgentInstanceGrantRow, AgentLifecycleRow, AgentWorkRow, AgentConversationRow, AgentConversationParticipantRow)
+            models = (AgentDefinitionRevisionRow, AgentInstanceRow, AgentInstanceGrantRow, AgentLifecycleRow, AgentWorkRow, AgentConversationRow, AgentConversationParticipantRow, SynthLibraryEntryRow)
             await connection.run_sync(Base.metadata.create_all, tables=[row.__table__ for row in models])
         human = files.registry._resolver._human
         directory = InstanceDirectory(sf, human=human)
@@ -168,7 +168,7 @@ async def test_a_synth_is_returned_with_its_sharing_the_callers_access_and_how_i
 
     service, _files, sf, _catalog = instances
     agent = await create(service, shared_with=BOB)
-    fields = {"id", "principal", "name", "owner_id", "creator_id", "definition_revision", "home_id", "status", "generation", "sharing", "ownerless_since", "owner_since", "owner_set_by", "owner_set_how", "access"}
+    fields = {"id", "principal", "name", "owner_id", "creator_id", "definition_revision", "home_id", "status", "generation", "sharing", "ownerless_since", "owner_since", "owner_set_by", "owner_set_how", "access", "before_upgrade"}
     fields |= {"shared_count", "shared_by", "shared_at", "is_new"}
     for person, access in ((ALICE, "owner"), (BOB, "shared")):
         app = app_for(service, None, None, monkeypatch, actor=person)
@@ -599,8 +599,10 @@ def request_app(service, *, actor=ALICE, permissions=("agents:read", "agents:wri
     from app.gateway.authz import AuthContext
     from app.gateway.refusals import refusal_handler
     from app.gateway.routers.agent_instances import router
+    from deerflow.agent_instances.contract import Refusal
 
     app = FastAPI()
+    app.add_exception_handler(Refusal, refusal_handler)
     app.state.agent_instances = service
     app.state.storage_spaces = service.files
 
@@ -904,7 +906,8 @@ async def test_company_connection_routes_follow_live_grants_and_provider_switch(
         [row] = (await manager.get(path)).json()["connections"]
         give = path + "/" + row["id"]
         assert (await member.get(path)).json() == {"connections": []}
-        assert (await member.put(give)).json()["reason"] == "not-owner"
+        refused = await member.put(give)
+        assert (refused.status_code, refused.json()["reason"], refused.json()["owner_id"]) == (403, "not-owner", ALICE.subject_id)
         async with http(ALICE, source="pat") as token:
             assert (await token.put(give)).status_code == 403
         async with http(ALICE, permissions=("agents:read",)) as limited:

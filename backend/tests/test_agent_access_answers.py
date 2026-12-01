@@ -96,6 +96,7 @@ ROUTES = {
     "hand-over": ("POST", AGENT + "/owner", {"json": {"operation_id": OPERATION, "owner_id": "carol"}}),
     "abandon": ("POST", AGENT + "/lifecycle/abandon", {"json": {"operation_id": OPERATION, "generation": STALE}}),
     "clear-memory": ("DELETE", AGENT + "/memory", {}),
+    "clear-memory-profile": ("DELETE", AGENT + "/memory/profile", {}),
     "import-memory": ("POST", AGENT + "/memory/import", {"json": {"document": {}}}),
     "add-fact": ("POST", AGENT + "/memory/facts", {"json": {"content": "Fact"}}),
     "change-fact": ("PATCH", AGENT + "/memory/facts/missing", {"json": {"content": "Fact"}}),
@@ -123,6 +124,19 @@ ROUTES = {
     "attach-scoped": ("POST", CONVERSATION + "/operations", UPLOAD),
     "attach-operation": ("GET", CONVERSATION + f"/operations/{OPERATION}?filename=note.txt", {}),
     "attach-copy": ("POST", CONVERSATION + f"/from-conversation?operation_id={OPERATION}", {"json": {"source_thread_id": "other", "source_run_id": "run", "path": "/mnt/user-data/outputs/a.txt"}}),
+    "attached-files": ("GET", CONVERSATION, {}),
+    "attached-file": ("GET", CONVERSATION + "/content?path=uploads/missing.txt", {}),
+    "attached-remove": ("POST", CONVERSATION + "/remove", {"json": {"operation_id": OPERATION, "path": "uploads/missing.txt"}}),
+    "attached-from-library": ("POST", CONVERSATION + "/from-library", {"json": {"operation_id": CREATION, "path": "missing.txt"}}),
+    "work-files": ("GET", AGENT + f"/work/{WORK}/files", {}),
+    "work-file": ("GET", AGENT + f"/work/{WORK}/files/content?path=missing.txt", {}),
+    "earlier-files": ("GET", AGENT + "/before-upgrade/files", {}),
+    "earlier-file": ("GET", AGENT + "/before-upgrade/files/content?path=missing.txt", {}),
+    "earlier-remove": ("POST", AGENT + "/before-upgrade/files/remove", {"json": {"operation_id": "5" * 32, "path": "missing.txt"}}),
+    "take-back": ("POST", AGENT + "/library/remove-mine", {"json": {"operation_id": "4" * 32, "path": "missing.txt"}}),
+    "keep": ("POST", AGENT + "/files/copy-to-my-files", {"json": {"source": {"kind": "synth_library", "instance_id": "{instance_id}", "path": "missing.txt"}}}),
+    "recovery": ("GET", AGENT + "/files/recovery", {}),
+    "accept": ("POST", AGENT + "/files/recovery", {"json": {"operation_id": CREATION, "generation": 1, "acknowledge_uncertain_outcome": True}}),
     # Routes of a conversation bound to the agent; the caller never started it.
     "conversation-agent": ("GET", "/api/agent-instances/conversations/{thread_id}/instance", {}),
     "thread": ("GET", "/api/threads/{thread_id}", {}),
@@ -132,8 +146,8 @@ ROUTES = {
     "thread-run": ("POST", "/api/threads/{thread_id}/runs", {"json": {"input": {"messages": []}}}),
     "thread-runs": ("GET", "/api/threads/{thread_id}/runs", {}),
     "thread-uploads": ("GET", "/api/threads/{thread_id}/uploads/list", {}),
-    "artifact": ("GET", "/api/threads/{thread_id}/artifacts/mnt/user-data/outputs/note.txt", {}),
-    "artifact-download": ("GET", "/api/threads/{thread_id}/artifacts/mnt/user-data/outputs/note.txt?download=true", {}),
+    "artifact": ("GET", "/api/threads/{thread_id}/artifacts/mnt/spaces/home/library/note.txt", {}),
+    "artifact-download": ("GET", "/api/threads/{thread_id}/artifacts/mnt/spaces/home/library/note.txt?download=true", {}),
     "thread-delete": ("DELETE", "/api/threads/{thread_id}", {}),
 }
 
@@ -146,8 +160,9 @@ ANSWERS = {
     "session": (401, {"detail": {"code": "token_invalid", "message": "Token error: malformed"}}),
     "no-file": (404, {"detail": "Resource or file is unavailable"}),
     "no-write": (403, {"detail": "You do not have permission to change these files."}),
+    "not-found": (404, {"detail": "That file or folder is no longer there.", "reason": "not-found"}),
     "set-up": (409, {"detail": "Only a synth whose setting up did not finish can be removed this way.", "reason": "not-removable"}),
-    "no-conns": (409, {"detail": "Company connections are unavailable.", "reason": "not-available"}),
+    "no-conns": (409, {"detail": "Connections for synths are switched off for this installation.", "reason": "not-available"}),
     "stale": (409, {"detail": "Stale generation or incomplete agent provisioning"}),
     "changed": (409, {"detail": "Agent lifecycle changed; resolve its current intent"}),
     "no-intent": (409, {"detail": "Pending lifecycle intent is unavailable"}),
@@ -164,7 +179,8 @@ ANSWERS = {
     "streaming": (503, {"detail": "Stream bridge not available"}),
     "off": (401, {"detail": "A current host identity is required"}),
     "ask-inactive": (409, {"detail": "New requests require an active reconciled Work policy"}),
-    "paused": (409, {"detail": "Analyst is paused or retired, so Analyst's files cannot be changed.", "reason": "agent-not-active"}),
+    "paused": (409, {"detail": "Analyst is paused, so nobody can send messages, start work or change its files until bob resumes it.", "reason": "synth-paused"}),
+    "paused-a": (409, {"detail": "Analyst is paused, so nobody can send messages, start work or change its files until alice resumes it.", "reason": "synth-paused"}),
     "not-granted": (403, {"detail": "Space operation is not granted"}),
     "home-only": (501, {"detail": "Use the agent's Home Space for instance resources"}),
 }
@@ -172,11 +188,11 @@ ANSWERS = {
 
 def _application(agents, authority, threads, monkeypatch):
     from app.gateway.refusals import refusal_handler
-    from app.gateway.routers import agent_home, agent_work, file_browser, human_input, uploads
+    from app.gateway.routers import agent_home, agent_work, file_browser, human_input, synth_files, uploads
 
     app = app_for(agents, authority, threads, monkeypatch, actor=BOB, permissions=PERMISSIONS)
     app.add_exception_handler(Refusal, refusal_handler)
-    for module in (agent_home, agent_work, human_input, file_browser, uploads):
+    for module in (agent_home, agent_work, human_input, file_browser, synth_files, uploads):
         app.include_router(module.router)
     return app
 
@@ -212,7 +228,7 @@ async def surface(instances, tmp_path, monkeypatch):
     agent = await create(agents, custody="company", snapshot=snapshot)
     removed = await create(agents, custody="company", snapshot=definition())
     home = await agents.files.registry.get(actor=agent.principal, space_id=agent.home_id)
-    for path in ("note.txt", "outputs/note.txt"):
+    for path in ("library/note.txt",):
         await agents.files.write(actor=agent.principal, space_id=home.id, expected_generation=home.generation, operation_id=operation(), path=path, content=b"note", create=True)
     chat = await authority.create(actor=ALICE, instance_id=agent.id, creation_id=operation())
     removed_chat = await authority.create(actor=ALICE, instance_id=removed.id, creation_id=operation())
@@ -288,8 +304,13 @@ async def answers(surface, target):
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=surface.app, raise_app_exceptions=False), base_url="http://test", cookies={"access_token": "fixture"}) as client:
         for name, (method, path, options) in ROUTES.items():
             url = path.replace("{instance_id}", identifier).replace("{thread_id}", thread).replace(WORK, surface.work)
-            found[name] = _recorded(await client.request(method, url, **options))
+            found[name] = _recorded(await client.request(method, url, **_options(options, identifier)))
     return found
+
+
+def _options(options, identifier):
+    """A body that names the synth of the path names this one."""
+    return {key: json.loads(json.dumps(value).replace("{instance_id}", identifier)) if key == "json" else value for key, value in options.items()}
 
 
 def _expected(name, target, thread):
@@ -315,7 +336,7 @@ async def _whole(surface, target, names=tuple(ROUTES)):
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=surface.app, raise_app_exceptions=False), base_url="http://test", cookies={"access_token": "fixture"}) as client:
         for name in names:
             method, path, options = ROUTES[name]
-            answer = await client.request(method, path.replace("{instance_id}", identifier).replace("{thread_id}", thread).replace(WORK, surface.work), **options)
+            answer = await client.request(method, path.replace("{instance_id}", identifier).replace("{thread_id}", thread).replace(WORK, surface.work), **_options(options, identifier))
             found[name] = answer.status_code, answer.content, sorted(answer.headers.items())
     return found
 
@@ -323,6 +344,14 @@ async def _whole(surface, target, names=tuple(ROUTES)):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("target", GONE)
 async def test_an_unknown_synth_a_deleted_one_and_one_the_caller_may_not_see_answer_byte_for_byte_alike(surface, target):
+    """Also while nothing can run there: whether it has a space is told only to a person with access."""
+
+    async def probe(instance_id=None):
+        if instance_id is None:
+            return SimpleNamespace(execution="ready", reason=None)
+        return SimpleNamespace(execution="unavailable", reason="space-unverified")
+
+    surface.agents.execution_probe = probe
     unknown = await _whole(surface, "unknown")
     expected = json.dumps({"detail": "This synth is not available.", "reason": "unavailable"}, separators=(",", ":")).encode()
     assert {name: answer[:2] for name, answer in unknown.items() if name != "attention"} == {name: (404, expected) for name in ROUTES if name != "attention"}
@@ -352,21 +381,21 @@ async def test_a_person_removed_between_opening_the_files_and_reading_them_reads
     from deerflow.agent_instances.sharing import change_person
 
     await _let(surface.sf, surface.agent, surface.chat, "shared", joined=False)
-    opened = file_browser._agent_home
+    opened = file_browser.open_area
 
-    async def removed(request, instance_id):
-        result = await opened(request, instance_id)
+    async def removed(request, instance_id, kind):
+        result = await opened(request, instance_id, kind)
         if change == "unshare":
             assert await change_person(surface.agents, actor=ALICE, instance_id=surface.agent.id, user_id="bob", share=False) == "done"
         else:
             await set_access(surface.sf, surface.agent.id, BOB, None)
         return result
 
-    monkeypatch.setattr(file_browser, "_agent_home", removed)
+    monkeypatch.setattr(file_browser, "open_area", removed)
     method, path, options = ROUTES[name]
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=surface.app, raise_app_exceptions=False), base_url="http://test", cookies={"access_token": "fixture"}) as client:
         found = await client.request(method, path.replace("{instance_id}", surface.agent.id), **options)
-    assert _recorded(found) == (403, {"detail": "The agent's files require access to the agent"})
+    assert _recorded(found) == ANSWERS["gone"]
 
 
 @pytest.mark.asyncio

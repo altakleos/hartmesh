@@ -548,6 +548,11 @@ class DbRunEventStore(RunEventStore):
             result = await session.execute(stmt)
             return [self._row_to_dict(r) for r in result.scalars()]
 
+    async def list_thread_events(self, thread_id, event_type):
+        async with self._sf() as session:
+            result = await session.execute(select(RunEventRow).where(RunEventRow.thread_id == thread_id, RunEventRow.event_type == event_type).order_by(RunEventRow.seq.asc()))
+            return [self._row_to_dict(r) for r in result.scalars()]
+
     async def list_messages_by_run(
         self,
         thread_id,

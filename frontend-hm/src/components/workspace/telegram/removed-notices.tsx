@@ -65,7 +65,7 @@ function Notices({ events }: { events: RemovedBot[] }) {
           role="status"
         >
           {t.telegramBots.notice.agentDeleted({
-            name: event.agent_name ?? t.telegramBots.kind.assistant({}),
+            name: event.agent_name ?? t.telegramBots.kind.synth,
           })}
         </p>
       ))}

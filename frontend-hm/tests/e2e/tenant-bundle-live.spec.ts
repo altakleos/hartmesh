@@ -156,7 +156,7 @@ test("one tolerant bundle supplies private company content while page titles and
   });
   await expect(
     share.getByText(
-      `Everyone at ${company} and their assistants can read this copy and its files.`,
+      `Everyone at ${company} can read this copy and its files.`,
       { exact: true },
     ),
   ).toBeVisible();

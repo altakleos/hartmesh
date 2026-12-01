@@ -109,7 +109,6 @@ test("a positive agent binding clears the ordinary panel without mounting file c
       agent: {
         id: "a".repeat(32),
         name: "Researcher",
-        custody: "personal",
         status: "active",
         requester_id: "reader",
       },

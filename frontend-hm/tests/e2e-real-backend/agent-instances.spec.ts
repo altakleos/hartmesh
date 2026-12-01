@@ -44,9 +44,15 @@ test("bound chat uses canonical identity and audited attachments while hiding br
     page.getByRole("link", { name: "Researcher", exact: true }).first(),
   ).toHaveAttribute("href", `/workspace/instances?instance=${AGENT_ID}`);
   await expect(
-    page.getByText("Your AI assistant", { exact: true }),
+    page.getByRole("button", {
+      name: "People in this conversation",
+      exact: true,
+    }),
   ).toBeVisible();
   await expect(page.getByTestId("add-attachments-button")).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Share conversation with everyone" }),
+  ).toHaveCount(0);
   await expect(page.getByTestId("browser-trigger")).toHaveCount(0);
   await expect(page.getByTestId("sidecar-header-trigger")).toHaveCount(0);
 });
@@ -78,7 +84,6 @@ for (const outcome of ["bound", "failed", "unbound"] as const) {
                       ? {
                           id: AGENT_ID,
                           name: "Researcher",
-                          custody: "personal",
                           status: "active",
                           requester_id: "default",
                         }
@@ -97,7 +102,7 @@ for (const outcome of ["bound", "failed", "unbound"] as const) {
       await expect(page.getByTestId("browser-trigger")).toBeVisible();
     else if (outcome === "bound")
       await expect(
-        page.getByText("Your AI assistant", { exact: true }),
+        page.getByRole("link", { name: "Researcher", exact: true }).first(),
       ).toBeVisible();
     else await expect(page.getByRole("textbox").first()).toBeDisabled();
     if (outcome !== "failed")

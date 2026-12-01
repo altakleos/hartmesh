@@ -246,7 +246,8 @@ async def test_album_send_new_preserves_all_actual_inputs_in_one_publication(wor
                 sent, body = await publish(e, turns, started[-1], monkeypatch, tmp_path)
                 assert sent.files == []
                 files = body["input"]["messages"][0]["additional_kwargs"]["files"]
-                assert len(files) == 2 and {file["path"] for file in files} == {"/mnt/user-data/uploads/statement.pdf", "/mnt/user-data/uploads/part-two.pdf"}
+                folder = f"/mnt/spaces/home/conversations/{files[0]['path'].split('/')[5]}/uploads/"
+                assert len(files) == 2 and {file["path"] for file in files} == {folder + "statement.pdf", folder + "part-two.pdf"}
                 async with e.db.sessions() as reader:
                     selected = await reader.get(TelegramCallbackRow, callback.id)
                     owner = selected.payload["publication_owner"]

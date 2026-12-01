@@ -38,7 +38,6 @@ function record(): api.WorkRecord {
     },
     execution_available: true,
     availability: "explicit_activation",
-    work_enabled: true,
     needs_mandate_reconciliation: false,
     current_contents: "not_checked",
     created_at: "2026-10-16T07:00:00Z",

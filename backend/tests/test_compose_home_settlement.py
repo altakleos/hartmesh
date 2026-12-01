@@ -34,11 +34,11 @@ from test_compose_instance_acceptance import session as session
 pytestmark = pytest.mark.live
 
 
-def interrupt_write(compose, session, space, generation, container):
-    """Refuse only this writer's final SQL update, after the real file step."""
+def interrupt_write(compose, session, instance, space, container):
+    """Refuse only this writer's final SQL update, after the real file step: the owner saves a file to the library."""
     operation = uuid.uuid4().hex
     trigger = "acceptance_write_" + operation
-    path = "outputs/" + operation + ".txt"
+    path = "library/" + operation + ".txt"
     predicate = f"space_id={sql(space)} AND operation_id={sql(operation)}"
     compose.psql(
         f"CREATE FUNCTION {trigger}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'synthetic final commit refusal'; END $$; "
@@ -48,18 +48,13 @@ def interrupt_write(compose, session, space, generation, container):
     try:
         response = session.request(
             "PUT",
-            f"/api/spaces/{space}/content",
-            params={
-                "operation_id": operation,
-                "generation": generation,
-                "path": path,
-                "create": True,
-            },
+            f"/api/agent-instances/{instance}/home/content",
+            params={"operation_id": operation, "path": path.removeprefix("library/")},
             content=MARKER,
             expected=409,
         )
         cutoff = time.monotonic()
-        assert response.json()["detail"]["code"] == "storage-busy"
+        assert response.json()["reason"] == "storage-busy"
         assert compose.psql("SELECT phase FROM storage_space_file_operations WHERE " + predicate) == "pending"
         assert compose.invoke(["docker", "exec", container, "cat", "/mnt/spaces/home/" + path]).stdout.encode() == MARKER
     finally:
@@ -67,7 +62,7 @@ def interrupt_write(compose, session, space, generation, container):
     return operation, predicate, cutoff
 
 
-def interrupt_during_chat(compose, session, context, identity, space, generation):
+def interrupt_during_chat(compose, session, context, identity, space):
     thread = new_conversation(session, context)["thread_id"]
     token = uuid.uuid4().hex
     directory = Path(required("EVIDENCE"))
@@ -81,7 +76,7 @@ def interrupt_during_chat(compose, session, context, identity, space, generation
             eventually(waiting.is_file, timeout=45, interval=0.1)
             run_id = compose.psql("SELECT run_id FROM runs WHERE " + active)
             assert run_id and workspace(compose, context)[0] == identity
-            operation, predicate, cutoff = interrupt_write(compose, session, space, generation, identity["container_id"])
+            operation, predicate, cutoff = interrupt_write(compose, session, context["instance"]["id"], space, identity["container_id"])
             # Keep the same chat live across two normal maintenance intervals.
             time.sleep(125)
             assert compose.psql("SELECT run_id FROM runs WHERE " + active) == run_id
@@ -118,12 +113,11 @@ def test_idle_workspace_releases_interrupted_write(compose, session, workload):
         held, active = held_attempt(compose, session, context)
         assert active == identity
     space = agent["home_id"]
-    generation = int(compose.psql("SELECT generation FROM storage_spaces WHERE id=" + sql(space)))
     chat = None
     if workload == "chat":
-        operation, predicate, cutoff, eligible, chat = interrupt_during_chat(compose, session, context, identity, space, generation)
+        operation, predicate, cutoff, eligible, chat = interrupt_during_chat(compose, session, context, identity, space)
     else:
-        operation, predicate, cutoff = interrupt_write(compose, session, space, generation, identity["container_id"])
+        operation, predicate, cutoff = interrupt_write(compose, session, agent["id"], space, identity["container_id"])
         eligible = cutoff
     if workload == "restart":
         compose.run("kill", "-s", "KILL", "gateway")

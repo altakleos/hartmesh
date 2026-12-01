@@ -1,47 +1,42 @@
 import { afterEach, expect, it, rs } from "@rstest/core";
 
-import { listInstances } from "@/core/agent-instances/api";
+import { listSynths } from "@/core/agent-instances/synths";
 import {
   readTelegramInstances,
   InstanceReadPool,
 } from "@/core/telegram-bots/instance-reads";
-rs.mock("@/core/agent-instances/api", () => ({
-  listInstances: rs.fn(),
-  isFullInstance: (value: object) => "permissions" in value,
+rs.mock("@/core/agent-instances/synths", () => ({
+  listSynths: rs.fn(),
+  SYNTH_PAGE: 100,
 }));
 afterEach(() => {
   rs.clearAllMocks();
 });
-it("reads every page and preserves full entries for current Use filtering", async () => {
-  const page = Array.from({ length: 100 }, (_, i) => ({
-    id: String(i),
-    permissions: i === 0 ? 0 : 1,
-  }));
-  rs.mocked(listInstances)
+it("reads every page of every synth the person has access to", async () => {
+  const page = Array.from({ length: 100 }, (_, i) => ({ id: String(i) }));
+  rs.mocked(listSynths)
     .mockResolvedValueOnce({ instances: page } as never)
-    .mockResolvedValueOnce({
-      instances: [{ id: "last", permissions: 1 }, { id: "inventory" }],
-    } as never);
-  const result = await readTelegramInstances(
-    "company",
-    new AbortController().signal,
-  );
+    .mockResolvedValueOnce({ instances: [{ id: "last" }] } as never);
+  const result = await readTelegramInstances(new AbortController().signal);
   expect(result).toHaveLength(101);
   expect(result.at(-1)?.id).toBe("last");
-  expect(rs.mocked(listInstances).mock.calls.map((call) => call[1])).toEqual([
-    0, 100,
+  expect(
+    rs.mocked(listSynths).mock.calls.map((call) => call.slice(0, 2)),
+  ).toEqual([
+    [null, 0],
+    [null, 100],
   ]);
 });
 it("retirement after a page prevents the next page and publishing partial data", async () => {
   const owner = new AbortController();
-  rs.mocked(listInstances).mockImplementationOnce(async () => {
+  rs.mocked(listSynths).mockImplementationOnce(async () => {
     owner.abort();
-    return { instances: Array(100).fill({ id: "a", permissions: 1 }) } as never;
+    return { instances: Array(100).fill({ id: "a" }) } as never;
   });
-  await expect(
-    readTelegramInstances("personal", owner.signal),
-  ).rejects.toMatchObject({ name: "AbortError" });
-  expect(listInstances).toHaveBeenCalledTimes(1);
+  await expect(readTelegramInstances(owner.signal)).rejects.toMatchObject({
+    name: "AbortError",
+  });
+  expect(listSynths).toHaveBeenCalledTimes(1);
 });
 it("bounds reads and removes retired queued requests before admission", async () => {
   const pool = new InstanceReadPool(2);
