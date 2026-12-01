@@ -520,7 +520,8 @@ and the existing deployment/Compose suites.
 `qualify_storage_init_memory.py` runs only on a disposable GitHub-hosted Linux
 Docker runner. It uses the production service, immutable backend digests and
 real ext4/loop preparation for 31 spaces. One `.env` feeds both images (synth keys
-and the four older agent keys); each is checked against its own counts. Preserve the empty-pool check, five
+and the four older agent keys); each is checked against its own counts, and the
+baseline leg starts from the pool's synth kinds rewritten to the older ones. Preserve the empty-pool check, five
 fresh containers, five restarts, external cgroup counters, actual child verdict,
 mount/inventory verification and the 75% memory gate. The old-image negative
 control must fail for memory margin, not an unrelated refusal. No developer-host

@@ -212,8 +212,11 @@ def test_failed_margin_retains_all_readings_and_never_passes_run(monkeypatch, tm
     monkeypatch.setattr(qualification, "command", lambda *args: "fixture-source")
     monkeypatch.setattr(qualification, "profile_service", lambda *args, **kwargs: {"fixture": True})
     monkeypatch.setattr(qualification, "verify_mounts", lambda *args: None)
+    events = []
+    monkeypatch.setattr(qualification, "use_older_kinds", lambda data: events.append(("older-kinds", data)))
 
     def measured(compose_file, directory, name, **kwargs):
+        events.append(("sample", name))
         sample = prepared_sample()
         sample["name"] = name
         if name == "candidate-empty-pool":
@@ -234,6 +237,65 @@ def test_failed_margin_retains_all_readings_and_never_passes_run(monkeypatch, tm
     assert result["margin_failures"] == ["candidate-empty-pool"]
     assert len(result["samples"]) == 16
     assert {row["name"] for row in result["samples"]} >= {"candidate-fresh-5", "candidate-restart-5", "baseline-fresh-5"}
+    # The baseline leg starts from the older kinds, once, after every candidate sample, so no restart reads a rewritten pool.
+    names = [value for kind, value in events if kind == "sample"]
+    assert [kind for kind, _ in events].count("older-kinds") == 1
+    turn = [kind for kind, _ in events].index("older-kinds")
+    assert all(name.startswith("candidate-") for name in names[:turn]) and len(names[:turn]) == 11
+    assert all(name.startswith("baseline-") for name in names[turn:])
+
+
+def synth_inventory(synths=20):
+    import json
+
+    slots = [{"slot_id": f"{index:032x}", "kind": "user", "max_bytes": 1 << 30} for index in range(10)]
+    slots += [{"slot_id": f"{100 + index:032x}", "kind": "synth", "max_bytes": 1 << 30} for index in range(synths)]
+    slots.append({"slot_id": f"{900:032x}", "kind": "company", "max_bytes": 1 << 30})
+    return json.dumps({"schema_version": 2, "volumes": slots}, sort_keys=True)
+
+
+def test_the_baseline_reads_the_inventory_with_only_the_older_kinds_and_nothing_else_changed():
+    import json
+
+    document = json.loads(qualification.older_inventory_text(synth_inventory()))
+    original = json.loads(synth_inventory())
+    kinds = [entry["kind"] for entry in document["volumes"]]
+    assert "synth" not in kinds and set(kinds) == {"user", "assistant", "employee", "company"}
+    assert {kind: kinds.count(kind) for kind in set(kinds)} == qualification.BASELINE_COUNTS
+    # Only the kind moves: identities, sizes and order are those the candidate prepared.
+    assert [{**entry, "kind": None} for entry in document["volumes"]] == [{**entry, "kind": None} for entry in original["volumes"]]
+    assert document["schema_version"] == 2
+
+
+@pytest.mark.parametrize("synths", [0, 19, 21])
+def test_an_inventory_without_the_candidates_twenty_synth_slots_is_not_passed_to_the_baseline(synths):
+    with pytest.raises(ValueError, match="synth slots"):
+        qualification.older_inventory_text(synth_inventory(synths))
+
+
+def test_the_pool_is_rewritten_in_place_and_read_back(monkeypatch, tmp_path):
+    written = []
+    state = {"text": synth_inventory()}
+
+    def read(*args):
+        assert args[:2] == ("sudo", "cat") and args[2] == str(tmp_path / "spaces/inventory.v2.json")
+        return state["text"].strip()
+
+    def tee(argv, *, input, **kwargs):
+        # In place through the host's root, so the file keeps its owner and mode.
+        assert argv == ["sudo", "tee", str(tmp_path / "spaces/inventory.v2.json")] and kwargs["check"] is True
+        written.append(input)
+        state["text"] = input
+
+    monkeypatch.setattr(qualification, "command", read)
+    monkeypatch.setattr(qualification.subprocess, "run", tee)
+    qualification.use_older_kinds(tmp_path)
+    assert len(written) == 1 and '"synth"' not in written[0] and written[0].endswith("\n")
+    # A write that did not land is a failed qualification, not a baseline that refuses its pool.
+    state["text"] = synth_inventory()
+    monkeypatch.setattr(qualification.subprocess, "run", lambda *a, **k: None)
+    with pytest.raises(ValueError, match="was not rewritten"):
+        qualification.use_older_kinds(tmp_path)
 
 
 @pytest.mark.parametrize("code", [errno.ENOENT, errno.ENODEV])

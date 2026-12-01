@@ -368,6 +368,43 @@ def fixture_env(data):
     ]
 
 
+def older_inventory_text(text):
+    """The pool's inventory as the baseline image reads it.
+
+    The image under test prepared synth slots, a kind the baseline refuses, so the
+    first ten read as assistant slots and the rest as employee slots, the kinds its
+    own preparation would have written. Sizes, identities and files are untouched.
+    """
+    document = json.loads(text)
+    synths = [entry for entry in document["volumes"] if entry["kind"] == "synth"]
+    kinds = ["assistant"] * BASELINE_COUNTS["assistant"] + [
+        "employee"
+    ] * BASELINE_COUNTS["employee"]
+    if len(synths) != len(kinds):
+        raise ValueError(
+            f"inventory has {len(synths)} synth slots, not the {len(kinds)} the baseline expects"
+        )
+    for entry, kind in zip(synths, kinds):
+        entry["kind"] = kind
+    return json.dumps(document, sort_keys=True) + "\n"
+
+
+def use_older_kinds(data):
+    """Record the candidate's synth slots as the older kinds before the baseline leg starts."""
+    path = data / "spaces/inventory.v2.json"
+    rewritten = older_inventory_text(command("sudo", "cat", str(path)))
+    # In place, so the file keeps its owner and mode; no storage-init is running.
+    subprocess.run(
+        ["sudo", "tee", str(path)],
+        input=rewritten,
+        text=True,
+        stdout=subprocess.DEVNULL,
+        check=True,
+    )
+    if command("sudo", "cat", str(path)) != rewritten.strip():
+        raise ValueError("the inventory was not rewritten for the baseline image")
+
+
 def verify_mounts(data):
     inventory = json.loads(
         command("sudo", "cat", str(data / "spaces/inventory.v2.json"))
@@ -467,6 +504,9 @@ def main(argv=None):
             ("candidate", ROOT / "deploy/compose/compose.yaml", args.image),
             ("baseline", old_profile, args.baseline_image),
         ):
+            if label == "baseline":
+                # After every candidate sample, so its restarts still read the pool it prepared.
+                use_older_kinds(data)
             project = profile_service(
                 profile,
                 image,
