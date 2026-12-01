@@ -12,7 +12,7 @@ from test_telegram_router import added
 from test_telegram_router import api as api
 
 from app.gateway.storage_spaces import ExecutionState
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentInstanceRow
+from deerflow.persistence.agent_instances.model import AgentInstanceRow
 
 pytestmark = pytest.mark.asyncio
 
@@ -29,12 +29,13 @@ async def post(e, **changes):
     return await e.client.post("/api/telegram-bots", json=added(agent_kind="instance", agent_ref=e.instance_id, **changes))
 
 
-@pytest.mark.parametrize("custody,owner,status", [("company", None, "active"), ("personal", "owner-a", "active"), ("personal", "colleague", "active"), ("company", None, "suspended")])
-async def test_current_use_connects_company_own_and_colleague_assistants(setup_api, custody, owner, status):
+@pytest.mark.parametrize("sharing,held,owner,status", [("private", "owner", "owner-a", "active"), ("shared", "shared", None, "active"), ("shared", "shared", "colleague", "active"), ("shared", "owner", "owner-a", "suspended")])
+async def test_current_access_connects_own_shared_and_ownerless_synths(setup_api, sharing, held, owner, status):
     e = setup_api
     async with e.db.sessions.begin() as writer:
-        await writer.execute(update(AgentInstanceRow).values(custody=custody, owner_id=owner, status=status))
-        await writer.execute(update(AgentInstanceGrantRow).values(permissions=1))
+        await e.db.hold_every(writer, "owner-a", held)
+        gone = {} if owner is None else {"previous_owner_id": None, "ownerless_since": None, "ownerless_reason": None}
+        await writer.execute(update(AgentInstanceRow).values(sharing=sharing, owner_id=owner, status=status, **gone))
     response = await post(e)
     assert response.status_code == 201, response.text
     assert response.json()["bot"]["agent_ref"] == e.instance_id
@@ -44,18 +45,18 @@ async def test_current_use_connects_company_own_and_colleague_assistants(setup_a
     assert all(call.args == (e.instance_id,) for call in e.probe.await_args_list)
 
 
-@pytest.mark.parametrize("cause", ["missing", "use", "deleted", "provisioning", "archived"])
+@pytest.mark.parametrize("cause", ["missing", "use", "deleted", "provisioning"])
 async def test_absent_or_unavailable_target_precedes_token_validation(setup_api, cause):
     e = setup_api
     async with e.db.sessions.begin() as writer:
         if cause == "use":
-            await writer.execute(update(AgentInstanceGrantRow).values(permissions=6))
+            await writer.execute(e.db.access_lost())
         elif cause != "missing":
             await writer.execute(update(AgentInstanceRow).values(status=cause))
     if cause == "missing":
         e.instance_id = "missing"
     response = await post(e, token="not a token")
-    assert response.status_code == 404 and response.json()["reason"] == "agent-not-found"
+    assert response.status_code == 404 and response.json()["reason"] == "unavailable"
     e.supervisor.inspect_token.assert_not_awaited()
     e.probe.assert_not_awaited()
     assert not await e.db.links.list_all()
@@ -89,7 +90,7 @@ async def test_token_roundtrip_cannot_publish_a_retired_target(setup_api, change
     async def changed(token):
         if change == "use":
             async with e.db.sessions.begin() as writer:
-                await writer.execute(update(AgentInstanceGrantRow).values(permissions=6))
+                await writer.execute(e.db.access_lost())
         elif change == "policy":
             await e.client.put(e.path, json={"policy": "off"})
         elif change == "execution":
@@ -116,7 +117,7 @@ async def test_target_is_rechecked_in_the_final_capacity_writer(setup_api, monke
     async def changed(*args, **kwargs):
         if change == "use":
             async with e.db.sessions.begin() as writer:
-                await writer.execute(update(AgentInstanceGrantRow).values(permissions=6))
+                await writer.execute(e.db.access_lost())
         else:
             await e.client.put(e.path, json={"policy": "off"})
         async with original(*args, **kwargs) as writer:
@@ -129,7 +130,7 @@ async def test_target_is_rechecked_in_the_final_capacity_writer(setup_api, monke
     e.supervisor.add.assert_not_awaited()
 
 
-@pytest.mark.parametrize("change", ["execution", "policy", "archived"])
+@pytest.mark.parametrize("change", ["execution", "policy", "suspended"])
 async def test_same_bot_token_repair_is_available_while_execution_is_held(setup_api, change):
     from test_telegram_router import SECOND
 
@@ -142,7 +143,7 @@ async def test_same_bot_token_repair_is_available_while_execution_is_held(setup_
         await e.client.put(e.path, json={"policy": "off"})
     else:
         async with e.db.sessions.begin() as writer:
-            await writer.execute(update(AgentInstanceRow).values(status="archived"))
+            await writer.execute(update(AgentInstanceRow).values(status="suspended"))
     response = await e.client.post(f"/api/telegram-bots/{link.id}/token", json={"token": SECOND, "operation_id": "a" * 32})
     assert response.status_code == 200, response.text
     assert (await e.db.links.get(link.id)).token_revision == link.token_revision + 1
@@ -160,7 +161,7 @@ async def test_instance_token_roundtrip_cannot_bypass_current_authority(setup_ap
     async def changed(token):
         if change == "use":
             async with e.db.sessions.begin() as writer:
-                await writer.execute(update(AgentInstanceGrantRow).values(permissions=6))
+                await writer.execute(e.db.access_lost())
         elif change == "service":
             e.app.state.agent_instances = None
         elif change == "ceiling":
@@ -275,7 +276,7 @@ async def test_committed_instance_repair_receipt_settles_after_use_is_withdrawn(
     assert (await e.client.post(f"/api/telegram-bots/{link_id}/token", json=body)).status_code == 200
     revision = (await e.db.links.get(link_id)).token_revision
     async with e.db.sessions.begin() as writer:
-        await writer.execute(update(AgentInstanceGrantRow).values(permissions=6))
+        await writer.execute(e.db.access_lost())
     e.supervisor.inspect_token.reset_mock()
     replay = await e.client.post(f"/api/telegram-bots/{link_id}/token", json=body)
     assert replay.status_code == 200 and replay.json()["replacement_status"] == "committed"

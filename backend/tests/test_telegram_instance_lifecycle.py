@@ -13,7 +13,7 @@ from test_telegram_supervisor import _supervisor_logging as _supervisor_logging
 from test_telegram_supervisor import build
 from test_telegram_threads import close
 
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentInstanceRow
+from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.agent_instances.work import AgentWorkRow
 from deerflow.persistence.telegram_bots.model import TelegramBotLinkEventRow
 
@@ -50,7 +50,7 @@ async def lifecycle(db, monkeypatch):
 
 
 @pytest.mark.parametrize("content", ["Can you answer?", "/settings", "/help"])
-@pytest.mark.parametrize("status,key", [("suspended", "agent.paused"), ("archived", "agent.retired")])
+@pytest.mark.parametrize("status,key", [("suspended", "agent.paused")])
 async def test_inactive_instance_keeps_polling_and_answers_fixed_status(lifecycle, status, key, content):
     from app.telegram_bots.render import render
 
@@ -147,7 +147,7 @@ async def test_lost_use_keeps_polling_and_replies_at_most_once_an_hour(lifecycle
     e = lifecycle
     poll = e.supervisor.poll_task(e.link.id)
     async with e.db.sessions.begin() as writer:
-        await writer.execute(update(AgentInstanceGrantRow).where(AgentInstanceGrantRow.instance_id == e.link.agent_ref).values(permissions=2))
+        await writer.execute(e.db.access_lost())
     await e.supervisor.reconcile()
     assert e.supervisor.poll_task(e.link.id) is poll
     sent_message(e.runtime.normal)
@@ -187,7 +187,7 @@ async def test_reconcile_marks_renamed_profile_owed_and_schedules_owner_push(lif
     assert any(call.args[0].id == e.link.id for call in attempt.await_args_list)
 
 
-async def test_deleted_personal_instance_removes_owner_and_colleague_links(lifecycle):
+async def test_deleted_synth_removes_owner_and_colleague_links(lifecycle):
     from datetime import UTC, datetime
     from uuid import uuid4
 
@@ -200,8 +200,7 @@ async def test_deleted_personal_instance_removes_owner_and_colleague_links(lifec
     colleague = str(uuid4())
     async with e.db.sessions.begin() as writer:
         writer.add(UserRow(id=colleague, email="colleague@example.com", system_role="user"))
-        writer.add(AgentInstanceGrantRow(instance_id=e.link.agent_ref, user_id=colleague, permissions=1))
-        await writer.execute(update(AgentInstanceRow).where(AgentInstanceRow.id == e.link.agent_ref).values(custody="personal", owner_id=e.link.owner_user_id))
+        await e.db.hold(writer, e.link.agent_ref, colleague, "shared")
     await e.db.settings.ensure(colleague, timezone="UTC", locale="en-US")
     other = await e.db.links.add(owner_user_id=colleague, agent_kind="instance", agent_ref=e.link.agent_ref, bot_id=9_000_000_004, bot_username="colleague_fixture_bot", encrypted_token="wrapped-fixture", actor_id=colleague)
     other = await e.db.links.bind(
@@ -239,19 +238,19 @@ async def test_deleted_personal_instance_removes_owner_and_colleague_links(lifec
 
 
 @pytest.mark.parametrize("at_refresh", [False, True])
-@pytest.mark.parametrize("key", ["access.agent_off", "agent.paused", "agent.retired"])
+@pytest.mark.parametrize("key", ["access.agent_off", "agent.paused"])
 async def test_lifecycle_notice_is_retired_when_state_recovers_in_sdk_limiter(lifecycle, monkeypatch, key, at_refresh):
     e = lifecycle
     async with e.db.sessions.begin() as writer:
         if key == "access.agent_off":
-            await writer.execute(update(AgentInstanceGrantRow).values(permissions=2))
+            await writer.execute(e.db.access_lost())
         else:
-            await writer.execute(update(AgentInstanceRow).values(status="suspended" if key == "agent.paused" else "archived"))
+            await writer.execute(update(AgentInstanceRow).values(status="suspended"))
     limiter = e.channel.bot.rate_limiter
 
     async def recovered(delay):
         async with e.db.sessions.begin() as writer:
-            await writer.execute(update(AgentInstanceGrantRow).values(permissions=7))
+            await e.db.hold_every(writer, e.link.owner_user_id, "owner")
             await writer.execute(update(AgentInstanceRow).values(status="active"))
         limiter._short_hold_until = 0
 
@@ -336,7 +335,7 @@ async def test_lifecycle_grant_read_drains_repeated_cancellation(lifecycle):
     completed = []
 
     def pause(connection, cursor, statement, parameters, context, many):
-        if "FROM agent_instances JOIN agent_instance_grants" in statement:
+        if "FROM agent_instance_grants JOIN agent_instances" in statement:
             entered.set()
             await_only(release.wait())
             completed.append(True)

@@ -197,7 +197,7 @@ def test_employee_submission_requires_an_authorized_human_decision(compose, sess
     url = f"{INSTANCES}/{instance['id']}"
     grant = {"action": "grant", "generation": instance["generation"], "operation_id": identity(), "member_id": member.user["id"], "permissions": 1}
     eventually(lambda: session.request("POST", url + "/lifecycle", json=grant, expected=(200, 202)).json()["complete"], timeout=120, interval=1)
-    assert member.request("GET", url).json()["permissions"] == 1
+    assert member.request("GET", url).json()["access"] == "shared"
     initial = invariants(compose, session, member, instance, sibling)
     assert initial["notifications"] == [True, False]
     assert initial["home"] and initial["source"]["agent"]["name"] == "proposal-review"

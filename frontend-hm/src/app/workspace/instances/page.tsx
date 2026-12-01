@@ -174,8 +174,10 @@ function InstanceDetail({
   const knownKind = useRef<api.Custody | undefined>(undefined);
   useEffect(() => {
     if (current) {
-      knownKind.current = current.custody;
-      onKindChange(current.custody);
+      // The reader's own synths are on one list page, the others on the other.
+      const list = current.permissions & MANAGE ? "personal" : "company";
+      knownKind.current = list;
+      onKindChange(list);
     }
   }, [current, onKindChange]);
   useDocumentTitle(current?.name ?? t.sidebar.agents, t.pages.appName);

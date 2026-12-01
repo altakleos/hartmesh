@@ -49,7 +49,6 @@ import {
 } from "@/core/file-areas/browser-protocol";
 import { useI18n } from "@/core/i18n/hooks";
 import {
-  getSpace,
   listSpaceFiles,
   StorageRequestError,
   type SpaceFile,
@@ -192,7 +191,10 @@ function FileBrowser({
     queryKey: [...key, "space"],
     queryFn: ({ signal }) => {
       const deadline = AbortSignal.any([signal, AbortSignal.timeout(20_000)]);
-      return awaitAbortable(getSpace(home, deadline), deadline);
+      return awaitAbortable(
+        api.getInstanceHome(instance.id, deadline),
+        deadline,
+      );
     },
     retry: false,
     staleTime: 0,

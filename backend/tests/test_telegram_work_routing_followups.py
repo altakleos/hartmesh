@@ -29,7 +29,7 @@ async def wrong_person(e, monkeypatch, *, input_message_id=900, input_update_id=
     person = await e.live.users.create_user(User(email="another@example.com"))
     e.recipient_id = str(person.id)
     async with e.db.sessions.begin() as writer:
-        writer.add(AgentInstanceGrantRow(instance_id=e.instance.id, user_id=e.recipient_id, permissions=3))
+        writer.add(AgentInstanceGrantRow(instance_id=e.instance.id, user_id=e.recipient_id))
     install(e)
     await dispatch(e, 801)
     e.identity = await open_view(e, await selected(e, "hi_cant_open"))
@@ -148,7 +148,6 @@ async def test_followup_final_writer_reproves_origin_and_candidate(work_delivery
     from app.telegram_bots.producer import ProductSourceRetired
     from deerflow.agent_instances.contract import AgentDenied
     from deerflow.persistence.agent_instances.human_input import HumanInputEventRow
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
     from deerflow.persistence.agent_instances.work import AgentWorkEventRow
     from deerflow.persistence.telegram_bots.model import TelegramActRow
 
@@ -170,7 +169,7 @@ async def test_followup_final_writer_reproves_origin_and_candidate(work_delivery
         elif change == "continuation":
             (await writer.get(TelegramActRow, act.id)).continuation = None
         else:
-            (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.recipient_id))).permissions = 1
+            await e.db.hold(writer, e.instance.id, e.recipient_id, None)
         await writer.flush()
         return result
 
@@ -187,16 +186,15 @@ async def test_followup_final_writer_reproves_origin_and_candidate(work_delivery
 @pytest.mark.parametrize("change", ["manager", "empty", "protected"])
 async def test_followup_uses_current_manager_roster_and_protection(work_delivery, monkeypatch, change):
     from app.telegram_bots.work_outcome_delivery import WorkOutcomePlans, WorkOutcomeSources
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
     from deerflow.persistence.telegram_bots.model import TelegramInstancePolicyRow, TelegramPersonSettingsRow
 
     e = work_delivery
     acts, act, _mark, routing = await wrong_person(e, monkeypatch)
     async with e.db.sessions.begin() as writer:
         if change == "manager":
-            (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.actor.subject_id))).permissions = 3
+            await e.db.hold(writer, e.instance.id, e.actor.subject_id, "shared")
         elif change == "empty":
-            (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.recipient_id))).permissions = 1
+            await e.db.hold(writer, e.instance.id, e.recipient_id, None)
         else:
             writer.add(TelegramInstancePolicyRow(instance_id=e.instance.id, policy="protected", updated_by=e.actor.subject_id, updated_at=e.sender.outbox.clock()))
             (await writer.get(TelegramPersonSettingsRow, e.link.owner_user_id)).notify = "none"
@@ -251,7 +249,6 @@ async def test_followup_route_replays_and_edits_only_its_selection(work_delivery
 @pytest.mark.asyncio
 async def test_followup_final_sdk_fence_rejects_candidate_withdrawn_after_read(work_delivery, monkeypatch):
     from app.telegram_bots.producer import ProductSourceRetired
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 
     e = work_delivery
     plans, _admission, _act, _mark, _parent, _control = await followup(e, monkeypatch, acknowledged=False)
@@ -264,7 +261,7 @@ async def test_followup_final_sdk_fence_rejects_candidate_withdrawn_after_read(w
         if not reached:
             reached.append(True)
             async with e.db.sessions.begin() as writer:
-                (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.recipient_id))).permissions = 1
+                await e.db.hold(writer, e.instance.id, e.recipient_id, None)
         return result
 
     monkeypatch.setattr(plans.routing.reader, "read_routing", withdraw)

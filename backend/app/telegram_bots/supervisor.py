@@ -1500,7 +1500,7 @@ class TelegramSupervisor:
                 if key == "access.agent_off":
                     from app.telegram_bots.authority import get_local_provider
 
-                    person = await await_drained(get_local_provider().get_user(identity.supervisor.subject_id))
+                    person = await await_drained(get_local_provider().get_user(identity.owner_id)) if identity.owner_id is not None else None
                     values["supervisor"] = person.email if person is not None else None
                 elif key == "agent.paused":
                     from app.telegram_bots.presentation import page_permissions

@@ -10,15 +10,14 @@ from test_telegram_work_action_refusals import test_actual_start_press_tells_cur
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "status,permissions,key,entry",
+    "status,held,key,entry",
     [
-        ("suspended", 7, "agent.paused", "work_start"),
-        ("archived", 7, "agent.retired", "work_start"),
-        ("suspended", 2, "access.agent_off", "work_start"),
-        ("owned", 7, None, "work_start"),
-        ("suspended", 7, "agent.paused", "assign_save"),
-        ("suspended", 7, "agent.paused", "assign_start"),
+        ("suspended", "owner", "agent.paused", "work_start"),
+        ("suspended", None, "access.agent_off", "work_start"),
+        ("owned", "owner", None, "work_start"),
+        ("suspended", "owner", "agent.paused", "assign_save"),
+        ("suspended", "owner", "agent.paused", "assign_start"),
     ],
 )
-async def test_lifecycle_press(capture_environment, monkeypatch, tmp_path, status, permissions, key, entry):
-    await lifecycle_press(capture_environment, monkeypatch, tmp_path, status, permissions, key, entry)
+async def test_lifecycle_press(capture_environment, monkeypatch, tmp_path, status, held, key, entry):
+    await lifecycle_press(capture_environment, monkeypatch, tmp_path, status, held, key, entry)

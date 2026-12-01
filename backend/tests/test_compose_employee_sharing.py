@@ -47,13 +47,13 @@ def grant_chat(manager, instance, person, *, snapshot_url=None):
     change = {"action": "grant", "operation_id": uuid.uuid4().hex, "generation": current["generation"], "member_id": person.user["id"], "permissions": 1}
     eventually(lambda: manager.request("POST", url + "/lifecycle", json=change, expected=(200, 202)).json()["complete"], timeout=120, interval=2)
     granted = person.request("GET", url).json()
-    assert granted["permissions"] == 1
+    assert granted["access"] == "shared"
     # Changing the active resident's grants contains it before the next run.
     # The lifecycle receipt confirms the grant; execution readiness is separate.
     offer = person.request("GET", snapshot_url).json()["answerer"] if snapshot_url else None
     started = time.monotonic()
     await_execution_ready(person, timeout=90)
-    return {"permissions": granted["permissions"], "execution_at_grant": granted["execution"], "offer_at_grant": offer, "ready_seconds": round(time.monotonic() - started, 3), "readiness_budget_seconds": 90}
+    return {"access": granted["access"], "execution_at_grant": granted["execution"], "offer_at_grant": offer, "ready_seconds": round(time.monotonic() - started, 3), "readiness_budget_seconds": 90}
 
 
 def agent_draft(manager, thread):
@@ -146,11 +146,10 @@ def test_manager_shares_a_colleagues_words_and_home_output(compose, session, mem
     instance = session.request("POST", INSTANCES, json={"creation_id": uuid.uuid4().hex, "name": "Report assistant", "definition_name": definition["name"], "custody": "company"}, expected=201).json()
     url = f"{INSTANCES}/{instance['id']}"
     grant_chat(session, instance, member)
-    home = "/api/spaces/" + instance["home_id"]
-    space = session.request("GET", home).json()
-    session.request("PUT", home + "/content", params={"path": "uploads/input.txt", "generation": space["generation"], "operation_id": uuid.uuid4().hex, "create": True}, content=MARKER)
+    home = "/api/file-browser/v1/agents/" + instance["id"]
+    session.request("PUT", url + "/home/content", params={"path": "uploads/input.txt", "operation_id": uuid.uuid4().hex}, content=MARKER)
     sibling = b"Pre-existing Home file. Keep its original bytes."
-    session.request("PUT", home + "/content", params={"path": "uploads/acceptance.txt", "generation": space["generation"], "operation_id": uuid.uuid4().hex, "create": True}, content=sibling)
+    session.request("PUT", url + "/home/content", params={"path": "uploads/acceptance.txt", "operation_id": uuid.uuid4().hex}, content=sibling)
     source = member.request("POST", url + "/conversations", json={"creation_id": uuid.uuid4().hex}, expected=201).json()["thread_id"]
     nonce = uuid.uuid4().hex
     assert member.run(source, message="acceptance:file:shared-" + nonce)["status"] == "success"
@@ -189,7 +188,7 @@ def test_manager_shares_a_colleagues_words_and_home_output(compose, session, mem
     thread = created["thread_id"]
     assert thread != source and created["answerer"] == detail["answerer"]
     assert compose.psql("SELECT requester_id FROM agent_conversations WHERE thread_id=" + sql(thread) + " AND instance_id=" + sql(instance["id"])) == colleague.user["id"]
-    assert compose.psql("SELECT count(*) FROM agent_protected_contexts WHERE thread_id=" + sql(thread)) == "0"
+    assert compose.psql("SELECT user_id FROM agent_conversation_participants WHERE thread_id=" + sql(thread)) == colleague.user["id"]
     state_url = "/api/langgraph/threads/{}/state"
     colleague.request("GET", state_url.format(thread))
     colleague.request("GET", state_url.format(source), expected=(403, 404))
@@ -201,12 +200,12 @@ def test_manager_shares_a_colleagues_words_and_home_output(compose, session, mem
     (copied,) = created["files"]
     assert copied["status"] == "copied" and copied["attachment"]["sha256"] == file["sha256"]
     saved = copied["attachment"]["virtual_path"].removeprefix("/mnt/user-data/")
-    assert saved.startswith("uploads/") and session.request("GET", home + "/content", params={"path": saved}).content == ARTIFACT
+    assert saved.startswith("uploads/") and session.request("GET", home + "/content", params={"path": saved, "download": "true"}).content == ARTIFACT
     assert colleague.request("POST", entry + "/continue", json=request).json() == created
     attachment = copied["attachment"]
     assert attachment["source"] == {"kind": "shared_publication", "publication_id": file["publication_id"], "sha256": file["sha256"]}
     assert saved == "uploads/acceptance (2).txt"
-    assert session.request("GET", home + "/content", params={"path": "uploads/acceptance.txt"}).content == sibling
+    assert session.request("GET", home + "/content", params={"path": "uploads/acceptance.txt", "download": "true"}).content == sibling
     if not signed:
         chips = [attachment_chip(attachment)]
         first = colleague.run(thread, message="acceptance:continued-report:" + nonce, files=chips)

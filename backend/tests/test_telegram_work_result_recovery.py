@@ -143,8 +143,7 @@ async def test_show_refuses_corrupt_teaser_without_consuming_control(work_export
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("work_exports", ["review"], indirect=True)
-@pytest.mark.parametrize("change", ["revision", "read", "read_tamper", "language"])
+@pytest.mark.parametrize("work_exports,change", [("review", "revision"), ("external_review", "read"), ("external_review", "read_tamper"), ("review", "language")], indirect=["work_exports"])
 async def test_refresh_after_file_ack_sends_current_card_without_uploading_again(work_exports, change):
     from deerflow.persistence.agent_instances.work import AgentWorkRow
     from deerflow.persistence.spaces.model import SpaceGrantRow
@@ -162,7 +161,7 @@ async def test_refresh_after_file_ack_sends_current_card_without_uploading_again
         if change == "revision":
             (await writer.get(AgentWorkRow, e.result["id"])).revision += 1
         elif change in {"read", "read_tamper"}:
-            (await writer.get(SpaceGrantRow, (e.home.id, "human", e.actor.subject_id))).permissions = int(Permission.EXPORT)
+            (await writer.get(SpaceGrantRow, (e.source_space.id, "human", e.actor.subject_id))).permissions = int(Permission.EXPORT)
         else:
             (await writer.get(TelegramPersonSettingsRow, e.link.owner_user_id)).locale = "zh-CN"
     e.delivery_clock.advance(2)
@@ -199,7 +198,7 @@ async def test_refresh_after_file_ack_sends_current_card_without_uploading_again
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("work_exports", ["review_album"], indirect=True)
-@pytest.mark.parametrize("change", ["read", "pending_read", "bytes"])
+@pytest.mark.parametrize("change", ["pending_read", "bytes"])
 async def test_partial_album_refresh_survives_restart_and_keeps_unsent_hash(work_exports, change):
     import hashlib
     from uuid import uuid4
@@ -223,9 +222,8 @@ async def test_partial_album_refresh_survives_restart_and_keeps_unsent_hash(work
         e.delivery_clock.advance(2)
     async with e.db.sessions.begin() as writer:
         (await writer.get(AgentWorkRow, e.result["id"])).revision += 1
-        if change in {"read", "pending_read"}:
-            space_id = e.home.id if change == "read" else e.source_space.id
-            (await writer.get(SpaceGrantRow, (space_id, "human", e.actor.subject_id))).permissions = int(Permission.EXPORT)
+        if change == "pending_read":
+            (await writer.get(SpaceGrantRow, (e.source_space.id, "human", e.actor.subject_id))).permissions = int(Permission.EXPORT)
     if change == "bytes":
         await e.files.write(
             actor=e.actor,

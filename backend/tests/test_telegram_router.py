@@ -298,9 +298,9 @@ async def test_a_custom_agent_must_be_the_callers_and_ai_employees_are_not_offer
         raise FileNotFoundError(name)
 
     monkeypatch.setattr(agents_config, "load_agent_config", missing)
-    for kind in ("custom_agent", "instance"):
+    for kind, reason in (("custom_agent", "agent-not-found"), ("instance", "unavailable")):
         response = await api.client.post("/api/telegram-bots", json=added(agent_kind=kind, agent_ref="other"))
-        assert response.status_code == 404 and response.json()["reason"] == "agent-not-found"
+        assert response.status_code == 404 and response.json()["reason"] == reason
 
 
 @pytest.mark.asyncio

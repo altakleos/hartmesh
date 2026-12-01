@@ -14,14 +14,13 @@ from test_telegram_work_source_delivery import work_delivery as work_delivery
 from test_work_attention_pages import work_pages as work_pages
 
 from app.telegram_bots.work_review_event_delivery import WorkReviewEventDelivery
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramCallbackRow, TelegramOutboxRow
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("work_exports", ["review_suggestion_event"], indirect=True)
-@pytest.mark.parametrize("permissions", [7, 3, 1])
-async def test_actual_review_result_suggestion_drafts_from_its_final_sdk_control(work_exports, monkeypatch, permissions):
+@pytest.mark.parametrize("held", ["owner", "shared", None])
+async def test_actual_review_result_suggestion_drafts_from_its_final_sdk_control(work_exports, monkeypatch, held):
     e, calls = work_exports, []
     owner = await runtime(e)
 
@@ -52,15 +51,15 @@ async def test_actual_review_result_suggestion_drafts_from_its_final_sdk_control
             control = await reader.get(TelegramCallbackRow, selected.id)
             assert control.message_id == 981
         async with e.db.sessions.begin() as writer:
-            (await writer.get(AgentInstanceGrantRow, (e.link.agent_ref, e.link.owner_user_id))).permissions = permissions
+            await e.db.hold(writer, e.link.agent_ref, e.link.owner_user_id, held)
         e.channel.bot.request.enqueue("answerCallbackQuery", result=True)
         assert await e.channel.handle_update(press(e, 982, selected.id, message_id=981))
         await e.channel._drain_ingress()
-        assert len(calls) == int(permissions != 1)
+        assert len(calls) == int(held is not None)
         async with e.db.sessions() as reader:
             roots = list(await reader.scalars(select(TelegramActRow)))
-            assert len(roots) == int(permissions != 1)
-            if permissions == 1:
+            assert len(roots) == int(held is not None)
+            if held is None:
                 return
             assert roots[0].body["source"] == "suggestion" and not roots[0].operation_ids
             assert roots[0].body["origin"]["anchor_outbox_id"] == identity

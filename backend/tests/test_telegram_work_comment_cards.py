@@ -2,6 +2,7 @@
 
 import pytest
 from _telegram_repository_test_support import db as db
+from _telegram_work_test_support import other_space
 from sqlalchemy import select
 from test_telegram_work_card_routing import test_actual_quoted_card_text_saves_one_answer_or_comment as saved_comment
 from test_telegram_work_source_delivery import work_delivery as work_delivery
@@ -124,7 +125,6 @@ async def test_comment_card_final_source_check_rejects_late_changes(work_deliver
     import app.telegram_bots.work_outcome_delivery as module
     from deerflow.agent_instances.human_input_contract import Respond
     from deerflow.persistence.agent_instances.human_input import HumanInputEventRow
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 
     e = work_delivery
     _plans, _inputs, act_id = await pending_comment(e)
@@ -140,7 +140,7 @@ async def test_comment_card_final_source_check_rejects_late_changes(work_deliver
                     event = await writer.scalar(select(HumanInputEventRow).where(HumanInputEventRow.operation_id == act_id))
                     event.receipt = {**event.receipt, "response_id": "not-the-saved-response"}
                 elif damage == "grant":
-                    (await writer.get(AgentInstanceGrantRow, (e.link.agent_ref, e.link.owner_user_id))).permissions = 3
+                    await e.db.hold(writer, e.link.agent_ref, e.link.owner_user_id, "shared")
             if damage == "comment":
                 await e.human.respond(
                     actor=e.actor,
@@ -210,9 +210,9 @@ async def test_comment_card_rechecks_referenced_space_before_sdk(work_delivery, 
     plans, _inputs, act_id = await pending_comment(e)
     e.human.agents.files.registry = SimpleNamespace(_view=SpaceRegistry._view)
     async with e.db.sessions.begin() as writer:
-        writer.add(SpaceGrantRow(space_id=e.instance.home_id, principal_kind="human", subject_id=e.link.owner_user_id, permissions=1))
         act = await writer.get(TelegramActRow, act_id)
         request_id, body = act.request_id, act.body
+    space_id = await other_space(e, e.link.owner_user_id)
     await e.human.respond(
         actor=e.actor,
         request_id=request_id,
@@ -221,7 +221,7 @@ async def test_comment_card_rechecks_referenced_space_before_sdk(work_delivery, 
             expected_request_revision=body["expected_request_revision"],
             expected_assignment_revision=body["expected_assignment_revision"],
             text="Referenced comment",
-            sources=[WorkSource(space_id=e.instance.home_id, path="private-guide.txt")],
+            sources=[WorkSource(space_id=space_id, path="private-guide.txt")],
         ),
     )
     e.identity = e.outcome_identity = await plans.plan(e.link, act_id, guard=await guard_for(e))
@@ -230,7 +230,7 @@ async def test_comment_card_rechecks_referenced_space_before_sdk(work_delivery, 
 
     async def withdraw(*args, **kwargs):
         async with e.db.sessions.begin() as writer:
-            await writer.delete(await writer.get(SpaceGrantRow, (e.instance.home_id, "human", e.link.owner_user_id)))
+            await writer.delete(await writer.get(SpaceGrantRow, (space_id, "human", e.link.owner_user_id)))
         reached.append(True)
         return await original(*args, **kwargs)
 

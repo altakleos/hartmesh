@@ -20,7 +20,6 @@ async def test_explicit_repair_preserves_uploaded_file_and_replaces_only_card(wo
 
     from app.telegram_bots.producer import ProductSourceRetired
     from deerflow.agent_instances.contract import AgentDenied
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
     from deerflow.persistence.agent_instances.work import AgentWorkRow
 
     e = work_exports
@@ -56,7 +55,7 @@ async def test_explicit_repair_preserves_uploaded_file_and_replaces_only_card(wo
                 field = "claim_id" if refusal == "claim" else refusal
                 setattr(await writer.get(TelegramOutboxRow, identity), field, e.delivery_clock.now() if refusal == "claimed_at" else "unreconciled-claim")
             else:
-                (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.actor.subject_id))).permissions = 1
+                await e.db.hold(writer, e.instance.id, e.actor.subject_id, None)
     elif refusal == "outcome":
         original = recovery._source
 

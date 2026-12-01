@@ -22,7 +22,7 @@ async def queued(e):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("work_exports", ["done_event"], indirect=True)
+@pytest.mark.parametrize("work_exports", ["external_done_event"], indirect=True)
 async def test_done_source_retains_exact_event_attempt_and_recipient_redaction(work_exports):
     from deerflow.persistence.spaces.model import SpaceGrantRow
 
@@ -34,7 +34,7 @@ async def test_done_source_retains_exact_event_attempt_and_recipient_redaction(w
     assert source.key == "result.done" and source.person is None
     assert source.name == e.instance.name
     async with e.db.sessions.begin() as writer:
-        await writer.delete(await writer.get(SpaceGrantRow, (e.home.id, "human", e.actor.subject_id)))
+        await writer.delete(await writer.get(SpaceGrantRow, (e.source_space.id, "human", e.actor.subject_id)))
     redacted = await reader.read(e.link, item)
     assert redacted.work["outcome"]["sources"] == [{"kind": "unavailable", "current_contents": "not_checked"}]
     assert redacted.identity == source.identity

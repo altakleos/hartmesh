@@ -137,7 +137,6 @@ async def test_refreshed_start_keeps_each_real_carrier_proof(work_delivery, monk
 
 @pytest.mark.asyncio
 async def test_management_origin_allows_current_read_after_manage_is_revoked(work_delivery, monkeypatch):
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 
     e = work_delivery
     owner = await runtime(e, preserve=True)
@@ -148,8 +147,7 @@ async def test_management_origin_allows_current_read_after_manage_is_revoked(wor
         current = await e.human.work.get(actor=e.actor, instance_id=e.link.agent_ref, work_id=old.target_id)
         current = await e.human.work.command(actor=e.actor, instance_id=e.link.agent_ref, work_id=old.target_id, request=command(current, "edit", objective="Current assignment for a read-only person"))
         async with e.db.sessions.begin() as writer:
-            grant = await writer.get(AgentInstanceGrantRow, (e.link.agent_ref, e.link.owner_user_id))
-            grant.permissions = 3
+            await e.db.hold(writer, e.link.agent_ref, e.link.owner_user_id, "shared")
         e.channel.bot.request.enqueue("answerCallbackQuery", result=True)
         assert await e.channel.handle_update(press(e, 3598, old.id, message_id=old.message_id))
         await e.channel._drain_ingress()

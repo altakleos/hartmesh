@@ -294,6 +294,7 @@ function StepTwo({
           "policy-off",
           "execution-unavailable",
           "agent-not-found",
+          "unavailable",
           "ceiling",
         ].includes(reason ?? "")
       ) {

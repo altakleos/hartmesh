@@ -64,12 +64,11 @@ async def test_routing_show_replaces_only_its_own_protected_preview(work_deliver
 
 @pytest.mark.asyncio
 async def test_pending_routing_refreshes_removed_recipient_before_any_send(work_delivery, monkeypatch):
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 
     e = work_delivery
     await setup(e, monkeypatch)
     async with e.db.sessions.begin() as writer:
-        (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.recipient_id))).permissions = 1
+        await e.db.hold(writer, e.instance.id, e.recipient_id, None)
     e.clock.advance(10)
     assert await e.sender.tick() == 1
     await e.sender.drain()
@@ -171,7 +170,6 @@ async def test_routing_refresh_qualifies_current_display(work_delivery, monkeypa
 @pytest.mark.asyncio
 async def test_routing_reveal_rolls_back_when_final_guard_changes_roster(work_delivery, monkeypatch):
     from app.telegram_bots.producer import ProductSourceRetired
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 
     e = work_delivery
     await setup(e, monkeypatch, protected=True)
@@ -189,7 +187,7 @@ async def test_routing_reveal_rolls_back_when_final_guard_changes_roster(work_de
             result = await base.check(writer)
             calls.append(True)
             if len(calls) == 3:
-                (await writer.get(AgentInstanceGrantRow, (e.link.agent_ref, e.recipient_id))).permissions = 1
+                await e.db.hold(writer, e.link.agent_ref, e.recipient_id, None)
                 await writer.flush()
             return result
 

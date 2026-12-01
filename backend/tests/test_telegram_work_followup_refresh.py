@@ -19,7 +19,7 @@ async def test_withdrawn_recipient_refreshes_without_repeating_wrong_response(wo
     e = work_delivery
     plans, _admission, act, _mark, original, control = await followup(e, monkeypatch)
     async with e.db.sessions.begin() as writer:
-        (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.recipient_id))).permissions = 1
+        await e.db.hold(writer, e.instance.id, e.recipient_id, None)
     from app.telegram_bots.work_followup_refresh import WorkRoutingFollowupRecovery
 
     recovery = WorkRoutingFollowupRecovery(plans)
@@ -85,7 +85,7 @@ async def test_refresh_final_writer_rolls_back_changed_evidence(work_delivery, m
     e = work_delivery
     plans, _admission, _act, mark, parent, control = await followup(e, monkeypatch)
     async with e.db.sessions.begin() as writer:
-        (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.recipient_id))).permissions = 1
+        await e.db.hold(writer, e.instance.id, e.recipient_id, None)
     base = await guard_for(e)
     reached = []
 
@@ -106,7 +106,7 @@ async def test_refresh_final_writer_rolls_back_changed_evidence(work_delivery, m
                 elif change == "input":
                     await writer.delete(await writer.get(TelegramInboundMarkRow, (mark.link_id, mark.message_id, mark.chat_id)))
                 else:
-                    (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.recipient_id))).permissions = 3
+                    await e.db.hold(writer, e.instance.id, e.recipient_id, "shared")
                 await writer.flush()
             return result
 
@@ -131,7 +131,7 @@ async def test_refresh_preserves_unresolved_route_and_recovers_known_recipient_r
     plans, admission, _act, _mark, parent, control = await followup(e, monkeypatch)
     staged = await route_followup(e, admission, control)
     async with e.db.sessions.begin() as writer:
-        (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.recipient_id))).permissions = 1
+        await e.db.hold(writer, e.instance.id, e.recipient_id, None)
     if settled:
         result = await admission.acts.check(staged.id)
         assert (result.state, result.reason) == ("refused", "recipient-ineligible")
@@ -158,8 +158,8 @@ async def test_refreshed_choice_keeps_lifetime_and_admits_a_separate_route(work_
     plans, admission, act, _mark, parent, control = await followup(e, monkeypatch)
     other = await e.live.users.create_user(User(email="new-recipient@example.com"))
     async with e.db.sessions.begin() as writer:
-        (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.recipient_id))).permissions = 1
-        writer.add(AgentInstanceGrantRow(instance_id=e.instance.id, user_id=str(other.id), permissions=3))
+        await e.db.hold(writer, e.instance.id, e.recipient_id, None)
+        writer.add(AgentInstanceGrantRow(instance_id=e.instance.id, user_id=str(other.id)))
     recovery = WorkRoutingFollowupRecovery(plans)
     kwargs = dict(chat_id=e.link.chat_id, message_id=804, message_thread_id=None)
     identity = await recovery.refresh(e.link, control.id, **kwargs, guard=await guard_for(e))
@@ -190,7 +190,7 @@ async def test_refresh_retains_consumed_source_and_completed_input_through_colle
     e = work_delivery
     plans, _admission, _act, mark, parent, control = await followup(e, monkeypatch)
     async with e.db.sessions.begin() as writer:
-        (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.recipient_id))).permissions = 1
+        await e.db.hold(writer, e.instance.id, e.recipient_id, None)
     identity = await WorkRoutingFollowupRecovery(plans).refresh(e.link, control.id, chat_id=e.link.chat_id, message_id=804, message_thread_id=None, guard=await guard_for(e))
     key = (mark.link_id, mark.message_id, mark.chat_id)
     e.clock.advance(32 * 24 * 60 * 60)
@@ -225,7 +225,7 @@ async def test_queued_refresh_source_drift_repairs_the_same_explicit_intent(work
     monkeypatch.setattr(callbacks, "uuid4", lambda: UUID(hex="a" * 24 + str(next(sequence))))
     plans, _admission, act, _mark, _parent, control = await followup(e, monkeypatch)
     async with e.db.sessions.begin() as writer:
-        (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.recipient_id))).permissions = 1
+        await e.db.hold(writer, e.instance.id, e.recipient_id, None)
     recovery = WorkRoutingFollowupRecovery(plans)
     kwargs = dict(chat_id=e.link.chat_id, message_id=804, message_thread_id=None)
     failed = await recovery.refresh(e.link, control.id, **kwargs, guard=await guard_for(e))
@@ -233,7 +233,7 @@ async def test_queued_refresh_source_drift_repairs_the_same_explicit_intent(work
     await clear_outcome_cleanup(e)
     other = await e.live.users.create_user(User(email="late-recipient@example.com"))
     async with e.db.sessions.begin() as writer:
-        writer.add(AgentInstanceGrantRow(instance_id=e.instance.id, user_id=str(other.id), permissions=3))
+        writer.add(AgentInstanceGrantRow(instance_id=e.instance.id, user_id=str(other.id)))
     e.clock.advance(10)
     assert await e.sender.tick() == 1
     await e.sender.drain()
@@ -293,11 +293,11 @@ async def test_restored_recipient_after_known_refusal_gets_fresh_unreserved_choi
     plans, admission, _act, _mark, parent, control = await followup(e, monkeypatch)
     original = await route_followup(e, admission, control)
     async with e.db.sessions.begin() as writer:
-        (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.recipient_id))).permissions = 1
+        await e.db.hold(writer, e.instance.id, e.recipient_id, None)
     refused = await admission.acts.check(original.id)
     assert (refused.state, refused.reason) == ("refused", "recipient-ineligible")
     async with e.db.sessions.begin() as writer:
-        (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.recipient_id))).permissions = 3
+        await e.db.hold(writer, e.instance.id, e.recipient_id, "shared")
     identity = await WorkRoutingFollowupRecovery(plans).refresh(e.link, control.id, chat_id=e.link.chat_id, message_id=804, message_thread_id=None, guard=await guard_for(e))
     assert identity != parent.id
     e.outcome_identity = identity

@@ -346,24 +346,23 @@ async def test_multiple_work_targets_require_a_real_acknowledged_choice(work_del
 
 
 @pytest.mark.asyncio
-async def test_use_only_stop_does_not_disclose_or_cancel_work(work_delivery):
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
+async def test_a_stop_without_access_does_not_disclose_or_cancel_work(work_delivery):
+    from unittest.mock import AsyncMock
 
     e = work_delivery
     owner = await installed_work_runtime(e)
     owner.host.turns = ChatTurns(owner.host)
+    owner.host.notice_instance_unavailable = AsyncMock()
     e.acts = owner.host.acts
     _attempt, _run, manager = await seeded_attempt(e)
     async with e.db.sessions.begin() as writer:
-        (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.link.owner_user_id))).permissions = 1
+        await e.db.hold(writer, e.instance.id, e.link.owner_user_id, None)
     try:
         assert await e.channel.handle_update(make_update(6321, account=e.link.chat_id, text="/stop"))
         await e.channel._drain_ingress()
         async with e.db.sessions() as reader:
             assert not list(await reader.scalars(select(TelegramActRow).where(TelegramActRow.kind == "stop")))
-            mark = await reader.get(TelegramInboundMarkRow, (e.link.id, 6321, e.link.chat_id))
-            reply = await reader.get(TelegramOutboxRow, mark.delivery_ids[0])
-            assert [part["source_ref"]["key"] for part in reply.parts] == ["stop.nothing"]
+        owner.host.notice_instance_unavailable.assert_awaited_once()
         manager.cancel.assert_not_awaited()
     finally:
         await owner.host.turns.stop()

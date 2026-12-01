@@ -47,10 +47,10 @@ async def policy_api(api):
                 id=api.instance_id,
                 principal_id="agent:" + api.instance_id,
                 name="Fixture employee",
-                custody="company",
-                owner_id=None,
+                owner_id=api.state.owner,
                 creator_id=api.state.owner,
-                supervisor_id=api.state.owner,
+                sharing="shared",
+                owner_set_how="created",
                 definition_revision="b" * 64,
                 home_id=home,
                 status="active",
@@ -59,8 +59,6 @@ async def policy_api(api):
                 creation_request={},
             )
         )
-        await session.flush()
-        session.add(AgentInstanceGrantRow(instance_id=api.instance_id, user_id=api.state.owner, permissions=7))
     return api
 
 
@@ -68,7 +66,7 @@ async def test_default_and_durable_policy_counts_use_grants_and_connected_links(
     api = policy_api
     assert (await api.client.get(api.path)).json() == {"policy": "allowed", "people": 1, "connected": 0}
     async with api.db.sessions.begin() as session:
-        session.add_all([AgentInstanceGrantRow(instance_id=api.instance_id, user_id="colleague", permissions=1), AgentInstanceGrantRow(instance_id=api.instance_id, user_id="reader", permissions=2)])
+        session.add(AgentInstanceGrantRow(instance_id=api.instance_id, user_id="colleague"))
     link = await api.db.links.add(owner_user_id=api.state.owner, agent_kind="instance", agent_ref=api.instance_id, bot_id=9_000_000_001, bot_username="policy_fixture_bot", encrypted_token="wrapped-fixture", actor_id=api.state.owner)
     await api.db.links.bind(
         link,
@@ -86,28 +84,25 @@ async def test_default_and_durable_policy_counts_use_grants_and_connected_links(
     async with api.db.sessions() as session:
         row = await session.get(TelegramInstancePolicyRow, api.instance_id)
         assert row.updated_by == api.state.owner
-    async with api.db.sessions.begin() as session:
-        await session.execute(update(AgentInstanceGrantRow).where(AgentInstanceGrantRow.user_id == api.state.owner).values(permissions=6))
-    assert (await api.client.get(api.path)).json() == {"policy": "protected", "people": 1, "connected": 0}
 
 
-@pytest.mark.parametrize("permissions", [1, 2, 3, 4, 5])
-async def test_both_manage_and_inspect_are_required(policy_api, permissions):
+@pytest.mark.parametrize("held,status,reason", [("shared", 403, "manage-required"), (None, 404, "unavailable")])
+async def test_only_the_owner_reads_or_sets_a_synths_policy(policy_api, held, status, reason):
     api = policy_api
     async with api.db.sessions.begin() as session:
-        await session.execute(update(AgentInstanceGrantRow).values(permissions=permissions))
+        await api.db.hold(session, api.instance_id, api.state.owner, held)
     for response in [await api.client.get(api.path), await api.client.put(api.path, json={"policy": "off"})]:
-        assert response.status_code == 403 and response.json()["reason"] == "manage-required"
+        assert (response.status_code, response.json()["reason"]) == (status, reason)
     async with api.db.sessions() as session:
         assert await session.scalar(select(TelegramInstancePolicyRow)) is None
 
 
-async def test_personal_instance_has_no_policy_even_for_its_owner(policy_api):
+async def test_a_private_synth_has_a_policy_like_any_other(policy_api):
     api = policy_api
     async with api.db.sessions.begin() as session:
-        await session.execute(update(AgentInstanceRow).values(custody="personal", owner_id=api.state.owner))
-    for response in [await api.client.get(api.path), await api.client.put(api.path, json={"policy": "off"})]:
-        assert response.status_code == 409 and response.json()["reason"] == "agent-personal"
+        await session.execute(update(AgentInstanceRow).values(sharing="private"))
+    response = await api.client.put(api.path, json={"policy": "off"})
+    assert response.status_code == 200 and response.json() == {"policy": "off", "people": 1, "connected": 0}
 
 
 async def test_session_and_route_ceilings_are_checked_before_policy(policy_api):
@@ -138,30 +133,28 @@ async def test_list_policy_and_privacy_include_visible_instances_without_bots(po
     assert body["policies"] == [{"instance_id": api.instance_id, "policy": "protected"}]
     assert body["read_by_others"] == []
     async with api.db.sessions.begin() as session:
-        session.add(AgentInstanceGrantRow(instance_id=api.instance_id, user_id="colleague", permissions=2))
-    assert (await api.client.get("/api/telegram-bots")).json()["read_by_others"] == [api.instance_id]
+        session.add(AgentInstanceGrantRow(instance_id=api.instance_id, user_id="colleague"))
+    # Nobody reads a conversation they are not in, whoever the synth is shared with.
+    assert (await api.client.get("/api/telegram-bots")).json()["read_by_others"] == []
     async with api.db.sessions.begin() as session:
-        await session.execute(update(AgentInstanceGrantRow).where(AgentInstanceGrantRow.user_id == api.state.owner).values(permissions=1))
-    assert (await api.client.get("/api/telegram-bots")).json()["read_by_others"] == [api.instance_id]
-    async with api.db.sessions.begin() as session:
-        await session.execute(update(AgentInstanceGrantRow).where(AgentInstanceGrantRow.user_id == api.state.owner).values(permissions=6))
+        await api.db.hold(session, api.instance_id, api.state.owner, None)
     body = (await api.client.get("/api/telegram-bots")).json()
     assert body["policies"] == body["read_by_others"] == []
 
 
-async def test_instance_bot_label_and_policy_require_current_use(policy_api):
+async def test_instance_bot_label_and_policy_require_current_access(policy_api):
     api = policy_api
     await api.db.links.add(owner_user_id=api.state.owner, agent_kind="instance", agent_ref=api.instance_id, bot_id=9_000_000_001, bot_username="policy_fixture_bot", encrypted_token="wrapped-fixture", actor_id=api.state.owner)
     await api.client.put(api.path, json={"policy": "off"})
     bot = (await api.client.get("/api/telegram-bots")).json()["bots"][0]
     assert bot["agent_name"] == "Fixture employee" and bot["policy"] == "off"
     async with api.db.sessions.begin() as session:
-        await session.execute(update(AgentInstanceGrantRow).values(permissions=6))
+        await api.db.hold(session, api.instance_id, api.state.owner, None)
     bot = (await api.client.get("/api/telegram-bots")).json()["bots"][0]
     assert bot["agent_name"] is bot["policy"] is None
 
 
-@pytest.mark.parametrize("change", ["grant", "deleted", "personal"])
+@pytest.mark.parametrize("change", ["shared", "none", "deleted"])
 async def test_policy_writer_rechecks_authority_after_preliminary_view(policy_api, monkeypatch, change):
     from app.telegram_bots.policy import InstancePolicy
 
@@ -171,15 +164,15 @@ async def test_policy_writer_rechecks_authority_after_preliminary_view(policy_ap
 
     async def changed(self, instance_id, policy, **kwargs):
         async with api.db.sessions.begin() as session:
-            if change == "grant":
-                await session.execute(update(AgentInstanceGrantRow).values(permissions=1))
+            if change == "deleted":
+                await session.execute(update(AgentInstanceRow).values(status="deleted"))
             else:
-                await session.execute(update(AgentInstanceRow).values(**({"status": "deleted"} if change == "deleted" else {"custody": "personal", "owner_id": api.state.owner})))
+                await api.db.hold(session, api.instance_id, api.state.owner, "shared" if change == "shared" else None)
         return await original(self, instance_id, policy, **kwargs)
 
     monkeypatch.setattr(InstancePolicy, "set", changed)
     response = await api.client.put(api.path, json={"policy": "allowed"})
-    assert response.status_code == (409 if change == "personal" else 403)
+    assert response.status_code == (403 if change == "shared" else 404)
     async with api.db.sessions() as session:
         assert (await session.get(TelegramInstancePolicyRow, api.instance_id)).policy == "protected"
 
@@ -194,7 +187,7 @@ async def test_policy_write_requires_current_human_in_its_borrowed_session(polic
 
     api.app.state.agent_instances.directory.human.in_session = disabled
     response = await api.client.put(api.path, json={"policy": "off"})
-    assert response.status_code == 403 and response.json()["reason"] == "manage-required"
+    assert response.status_code == 404 and response.json()["reason"] == "unavailable"
     assert calls == [api.db.engine.sync_engine]
     async with api.db.sessions() as session:
         assert await session.get(TelegramInstancePolicyRow, api.instance_id) is None
@@ -215,7 +208,7 @@ async def test_policy_writer_refuses_authority_from_another_database(policy_api,
         await foreign.dispose()
 
 
-async def test_current_human_is_checked_after_the_writer_acquires_grant_locks(policy_api):
+async def test_current_human_is_checked_after_the_writer_acquires_the_synths_lock(policy_api):
     from sqlalchemy import event
 
     api = policy_api
@@ -223,7 +216,7 @@ async def test_current_human_is_checked_after_the_writer_acquires_grant_locks(po
 
     def acquired(connection, cursor, statement, parameters, context, executemany):
         nonlocal disabled
-        if "FROM agent_instance_grants " in statement and "JOIN" not in statement:
+        if statement.startswith("BEGIN IMMEDIATE") or ("FROM agent_instances" in statement and "FOR UPDATE" in statement):
             disabled = True
 
     async def human(reference, session):
@@ -235,7 +228,7 @@ async def test_current_human_is_checked_after_the_writer_acquires_grant_locks(po
         response = await api.client.put(api.path, json={"policy": "off"})
     finally:
         event.remove(api.db.engine.sync_engine, "after_cursor_execute", acquired)
-    assert disabled and response.status_code == 403
+    assert disabled and response.status_code == 404
     async with api.db.sessions() as session:
         assert await session.get(TelegramInstancePolicyRow, api.instance_id) is None
 

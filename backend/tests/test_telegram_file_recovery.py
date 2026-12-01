@@ -179,7 +179,6 @@ async def test_changed_authority_holds_file_recovery_without_other_reply(file_ad
 
     from sqlalchemy import update
 
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
     from deerflow.persistence.spaces.model import SpaceRow
     from deerflow.persistence.telegram_bots.model import TelegramInstancePolicyRow
 
@@ -191,7 +190,7 @@ async def test_changed_authority_holds_file_recovery_without_other_reply(file_ad
         if change == "home":
             await writer.execute(update(SpaceRow).where(SpaceRow.id == e.home.id).values(generation=SpaceRow.generation + 1))
         elif change == "use":
-            await writer.execute(update(AgentInstanceGrantRow).values(permissions=2))
+            await writer.execute(e.db.access_lost())
         else:
             writer.add(TelegramInstancePolicyRow(instance_id=e.link.agent_ref, policy="off", updated_by=e.link.owner_user_id, updated_at=datetime.now(UTC)))
     await turns.recover_startup()
@@ -203,11 +202,9 @@ async def test_changed_authority_holds_file_recovery_without_other_reply(file_ad
 
 
 async def test_delivery_receipt_and_reply_roll_back_together_on_final_use_change(file_admission, monkeypatch):
-    from sqlalchemy import update
 
     from app.telegram_bots.file_puts import _FileReceiptGuard
     from deerflow.agent_instances.contract import AgentDenied
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 
     e = file_admission
     turns, origin, file, request, reads, started = await input_environment(e, monkeypatch, size=20_000_001)
@@ -217,7 +214,7 @@ async def test_delivery_receipt_and_reply_roll_back_together_on_final_use_change
     async def revoke_after_insert(guard, writer):
         if await writer.scalar(select(TelegramOutboxRow.id).where(TelegramOutboxRow.dedupe_key.like("notice:file-put:%"))) and not changed:
             changed.append(True)
-            await writer.execute(update(AgentInstanceGrantRow).values(permissions=2))
+            await writer.execute(e.db.access_lost())
         return await original(guard, writer)
 
     monkeypatch.setattr(_FileReceiptGuard, "check", revoke_after_insert)

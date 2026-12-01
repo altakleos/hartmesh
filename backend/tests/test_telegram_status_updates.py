@@ -341,7 +341,6 @@ async def test_status_late_locale_change_waits_for_refresh_instead_of_retiring(w
 @pytest.mark.asyncio
 @pytest.mark.parametrize("damage", ["grant", "event", "claim"])
 async def test_status_update_final_authority_refuses_changed_source(work_delivery, monkeypatch, damage):
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 
     e = work_delivery
     _root, _work, execution, scope, _run, worker, clock, updates = await shown(e)
@@ -357,7 +356,7 @@ async def test_status_update_final_authority_refuses_changed_source(work_deliver
             async with e.db.sessions.begin() as writer:
                 row = await writer.get(TelegramOutboxRow, change)
                 if damage == "grant":
-                    (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.actor.subject_id))).permissions = 1
+                    await e.db.hold(writer, e.instance.id, e.actor.subject_id, None)
                 elif damage == "event":
                     (await writer.get(AgentWorkEventRow, row.event_id)).actor_id = "different-person"
                 else:

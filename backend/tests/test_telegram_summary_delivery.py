@@ -96,7 +96,6 @@ async def test_summary_final_provider_fence_prevents_stale_sdk_dispatch(work_del
 
     from app.gateway import authz
     from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
     from deerflow.persistence.agent_instances.work import AgentWorkRow
 
     e = work_delivery
@@ -123,7 +122,7 @@ async def test_summary_final_provider_fence_prevents_stale_sdk_dispatch(work_del
                         request = await writer.get(HumanInputRequestRow, e.request["id"])
                         request.state, request.closed_reason = "closed", "withdrawn"
                     elif change == "grant":
-                        (await writer.get(AgentInstanceGrantRow, (e.link.agent_ref, e.link.owner_user_id))).permissions = 1
+                        await e.db.hold(writer, e.link.agent_ref, e.link.owner_user_id, None)
                     elif change == "settings":
                         (await writer.get(TelegramPersonSettingsRow, e.link.owner_user_id)).summary_enabled = False
                     elif change == "claim":

@@ -8,8 +8,8 @@ from test_telegram_bot_handlers import sent
 from test_telegram_callback_commands import drain
 from test_telegram_instance_file_admission import file_admission as file_admission
 from test_telegram_instance_file_exports import exports as exports
+from test_telegram_instance_network_cards import hold
 from test_telegram_instance_network_cards import network as network
-from test_telegram_instance_network_cards import permissions
 from test_telegram_instance_publication import publication as publication
 from test_telegram_publication_observation import output_projection
 
@@ -58,6 +58,7 @@ def denial_basis(record, *, hosts=("one.example",), text="The answer is ready.")
 
 async def test_turn_delivers_three_distinct_blocked_sites_after_answer_and_no_act(network):
     e = network
+    await hold(e, "shared")
     e.seed = denial_basis(e.record, hosts=("one.example", "two.example", "one.example", "three.example", "four.example", "five.example"))
     result = await e.coordinator.observe(e.record, e.link, max_pages=1)
     assert result.state == "planned"
@@ -88,7 +89,6 @@ async def test_turn_delivers_three_distinct_blocked_sites_after_answer_and_no_ac
 
 async def test_manager_dropped_denial_explains_how_to_request_access_without_a_card(network):
     e = network
-    await permissions(e, 7)
     e.seed = denial_basis(e.record)
     assert (await e.coordinator.observe(e.record, e.link, max_pages=1)).state == "planned"
     for identity in (701, 702):
@@ -114,7 +114,6 @@ async def test_last_sdk_snapshot_fences_notice_scope_and_wording(network, change
     from deerflow.persistence.user.model import UserRow
 
     e = network
-    await permissions(e, 7)
     e.seed = denial_basis(e.record)
     primary = (await e.coordinator.observe(e.record, e.link, max_pages=1)).outbox_id
     e.request.enqueue("sendMessage", result=sent(e, identity=701))
@@ -131,7 +130,9 @@ async def test_last_sdk_snapshot_fences_notice_scope_and_wording(network, change
         elif change == "released":
             connection.execute(update(UserRow).where(UserRow.id == e.link.owner_user_id).values(released_at=datetime.now(UTC)))
         elif change in {"manage", "use"}:
-            connection.execute(update(AgentInstanceGrantRow).where(AgentInstanceGrantRow.instance_id == e.link.agent_ref).values(permissions=1 if change == "manage" else 2))
+            if change == "manage":
+                connection.execute(insert(AgentInstanceGrantRow).values(instance_id=e.link.agent_ref, user_id=e.link.owner_user_id))
+            connection.execute(e.db.access_lost())
         elif change == "protected":
             connection.execute(insert(TelegramInstancePolicyRow).values(instance_id=e.link.agent_ref, policy="protected", updated_by=e.link.owner_user_id, updated_at=datetime.now(UTC)))
         elif change == "lifetime":
@@ -159,11 +160,12 @@ async def test_last_sdk_snapshot_fences_notice_scope_and_wording(network, change
 
 async def test_saved_notice_renders_current_manager_wording_and_does_not_repeat_acknowledgements(network):
     e = network
+    await hold(e, "shared")
     e.seed = denial_basis(e.record)
     result = await e.coordinator.observe(e.record, e.link, max_pages=1)
     e.request.enqueue("sendMessage", result=sent(e, identity=701))
     await drain(e)
-    await permissions(e, 7)
+    await hold(e, "owner")
     e.request.enqueue("sendMessage", result=sent(e, identity=702))
     await drain(e)
     for _ in range(2):

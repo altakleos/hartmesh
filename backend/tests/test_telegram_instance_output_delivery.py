@@ -21,7 +21,6 @@ from test_telegram_output_planning import png_header
 from app.telegram_bots.files import FileBytesBudget
 from app.telegram_bots.model_source import ModelSource
 from app.telegram_bots.producer import OutboxSender
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 from deerflow.persistence.telegram_bots.model import TelegramOutboxRow
 
 pytestmark = pytest.mark.asyncio
@@ -35,9 +34,7 @@ async def delivery(exports, monkeypatch, request):
     count, capacity = getattr(request, "param", (0, 50_000_000))
     e.contents = {"result.txt": b"result"}
     if count:
-        from deerflow.agent_instances.contract import AgentPermission
-
-        view = await e.file_service.get(actor=e.actor, instance_id=e.link.agent_ref, permission=AgentPermission.USE)
+        view = await e.file_service.get(actor=e.actor, instance_id=e.link.agent_ref)
         home = await e.files.registry.get(actor=view.principal, space_id=e.home.id)
         e.contents = {f"image-{index}.png": png_header(2, 2) for index in range(count)}
         for name, content in e.contents.items():
@@ -149,7 +146,8 @@ async def test_claimed_sender_exports_as_human_and_acks_without_rereading(delive
     assert item.parts[0]["message_ids"] == [700]
     assert e.charges == [50_000_000]
     assert e.uploads == [[("result.txt", hashlib.sha256(b"result").hexdigest())]]
-    assert e.export_calls == [(e.actor, e.home.id, "outputs/result.txt", 50_000_000)]
+    assert [call[0].subject_id for call in e.export_calls] == [e.actor.subject_id]
+    assert [call[1:] for call in e.export_calls] == [(e.home.id, "outputs/result.txt", 50_000_000)]
     assert e.channel._services.file_bytes_budget.used == 0
     e.legacy.assert_not_awaited()
     await e.sender._run(e.link.id, e.output_id, e.link.binding_generation, "export-claim")
@@ -176,29 +174,25 @@ async def test_unknown_albums_finish_with_one_atomic_reservation_per_group(deliv
     e.legacy.assert_not_awaited()
 
 
-@pytest.mark.parametrize("change", ["inspect", "export", "protected", "disabled", "claim"])
+@pytest.mark.parametrize("change", ["access", "protected", "disabled", "claim"])
 async def test_final_sdk_authority_snapshot_refuses_late_changes(delivery, change):
     from datetime import UTC, datetime
 
     from sqlalchemy import event, insert
 
     from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
-    from deerflow.persistence.spaces.model import SpaceGrantRow
     from deerflow.persistence.telegram_bots.model import TelegramInstancePolicyRow
     from deerflow.persistence.user.access import DisabledIdentityRow
-    from deerflow.spaces.contract import Permission
 
     e = delivery
     limiter, changed = e.channel.bot.rate_limiter, []
 
     def withdraw(connection, cursor, statement, parameters, context, many):
-        if "FROM telegram_bot_links JOIN agent_instances" not in statement or "JOIN storage_space_grants" not in statement or changed:
+        if "FROM telegram_bot_links JOIN agent_instances" not in statement or "JOIN storage_spaces " not in statement or changed:
             return
         changed.append(True)
-        if change == "inspect":
-            connection.execute(update(AgentInstanceGrantRow).values(permissions=1))
-        elif change == "export":
-            connection.execute(update(SpaceGrantRow).where(SpaceGrantRow.principal_kind == "human").values(permissions=int(Permission.READ)))
+        if change == "access":
+            connection.execute(e.db.access_lost())
         elif change == "disabled":
             connection.execute(insert(DisabledIdentityRow).values(issuer=LOCAL_ACCOUNT_ISSUER, subject=e.link.owner_user_id, disabled_at=datetime.now(UTC)))
         else:
@@ -333,36 +327,26 @@ async def test_protected_employee_upload_sets_sdk_content_protection(delivery):
     assert not [call for call in e.sdk.calls if call.endpoint == "sendMessageDraft"]
 
 
-async def test_use_only_recipient_keeps_answer_and_gets_plain_no_access(delivery):
+async def test_a_person_the_synth_is_shared_with_receives_the_output_file(delivery):
     e = delivery
     async with e.db.sessions.begin() as writer:
-        await writer.execute(update(AgentInstanceGrantRow).values(permissions=1))
-    e.sdk.enqueue("sendMessage", result=message(701))
-    e.sdk.enqueue("sendMessage", result=message(702))
-    for _ in range(4):
-        item = await send(e)
-        if e.output_state == "sent":
-            break
+        await e.db.hold(writer, e.link.agent_ref, e.link.owner_user_id, "shared")
+    e.sdk.enqueue("sendDocument", result=message(700))
+    item = await send(e)
     assert e.output_state == "sent", (e.failures, item.parts, e.export_calls, e.charges, e.sdk.calls)
-    sent = [call for call in e.sdk.calls if call.endpoint == "sendMessage"]
-    assert len(sent) == 2 and "synthetic answer" in sent[0].parameters["text"]
-    assert "Can see all work" in sent[1].parameters["text"]
-    assert not sent[1].parameters.get("reply_markup")
-    assert not e.native_reads and not e.export_calls
+    assert e.uploads == [[("result.txt", hashlib.sha256(b"result").hexdigest())]]
     assert e.channel._services.file_bytes_budget.used == 0
     e.legacy.assert_not_awaited()
 
 
 @pytest.mark.parametrize("failure,key", [("oversize", "file.too_large_out"), ("missing", "file.out_failed")])
 async def test_file_failure_preserves_caption_and_requires_explicit_retry(delivery, failure, key):
-    from deerflow.agent_instances.contract import AgentPermission
-
     e = delivery
     if failure == "oversize":
         e.channel._services.config = e.channel._services.config.model_copy(deep=True)
         e.channel._services.config.files.max_outbound_bytes = 3
     else:
-        view = await e.file_service.get(actor=e.actor, instance_id=e.link.agent_ref, permission=AgentPermission.USE)
+        view = await e.file_service.get(actor=e.actor, instance_id=e.link.agent_ref)
         home = await e.files.registry.get(actor=view.principal, space_id=e.home.id)
         await e.files.remove(actor=view.principal, space_id=home.id, expected_generation=home.generation, operation_id=uuid4().hex, path="outputs/result.txt")
     e.sdk.enqueue("sendMessage", result=message(701))

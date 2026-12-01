@@ -16,8 +16,7 @@ from deerflow.persistence.telegram_bots.model import TelegramCallbackRow, Telegr
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("work_exports", ["done_event"], indirect=True)
-@pytest.mark.parametrize("change", ["locale", "read"])
+@pytest.mark.parametrize("work_exports,change", [("done_event", "locale"), ("external_done_event", "read")], indirect=["work_exports"])
 async def test_partial_result_refresh_keeps_real_file_ack_and_updates_card(work_exports, change):
     e = work_exports
     _plans, identity = await prepare(e)
@@ -30,7 +29,7 @@ async def test_partial_result_refresh_keeps_real_file_ack_and_updates_card(work_
         if change == "locale":
             (await writer.get(TelegramPersonSettingsRow, e.actor.subject_id)).locale = "zh-CN"
         else:
-            await writer.delete(await writer.get(SpaceGrantRow, (e.home.id, "human", e.actor.subject_id)))
+            await writer.delete(await writer.get(SpaceGrantRow, (e.source_space.id, "human", e.actor.subject_id)))
     e.delivery_clock.advance(2)
     assert await e.sender.tick() == 1
     await e.sender.drain()
@@ -102,7 +101,6 @@ async def test_explicit_repair_preserves_uploaded_file_and_replaces_only_card(wo
 
     from app.telegram_bots.producer import ProductSourceRetired
     from deerflow.agent_instances.contract import AgentDenied
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
     from deerflow.persistence.agent_instances.work import AgentWorkRow
 
     e = work_exports
@@ -138,7 +136,7 @@ async def test_explicit_repair_preserves_uploaded_file_and_replaces_only_card(wo
                 field = "claim_id" if refusal == "claim" else refusal
                 setattr(await writer.get(TelegramOutboxRow, identity), field, e.delivery_clock.now() if refusal == "claimed_at" else "unreconciled-claim")
             else:
-                (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.actor.subject_id))).permissions = 1
+                await e.db.hold(writer, e.instance.id, e.actor.subject_id, None)
     elif refusal == "outcome":
         original = recovery.reader.read
 
@@ -206,9 +204,8 @@ async def test_partial_album_refresh_survives_restart_and_keeps_unsent_hash(work
         e.delivery_clock.advance(2)
     async with e.db.sessions.begin() as writer:
         (await writer.get(AgentWorkRow, e.result["id"])).revision += 1
-        if change in {"read", "pending_read"}:
-            space_id = e.home.id if change == "read" else e.source_space.id
-            (await writer.get(SpaceGrantRow, (space_id, "human", e.actor.subject_id))).permissions = int(Permission.EXPORT)
+        if change == "pending_read":
+            (await writer.get(SpaceGrantRow, (e.source_space.id, "human", e.actor.subject_id))).permissions = int(Permission.EXPORT)
     if change == "bytes":
         await e.files.write(
             actor=e.actor,

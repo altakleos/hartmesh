@@ -45,23 +45,24 @@ async def presentation(db, monkeypatch):
         await close(e)
 
 
-async def definition(e, name, permissions=7):
+async def definition(e, name):
     snapshot = DefinitionSnapshot.capture(owner_id=e.link.owner_user_id, config={"name": name, "description": "Private definition text"}, soul="Private adopted soul")
     async with e.db.sessions.begin() as writer:
         writer.add(AgentDefinitionRevisionRow(revision=snapshot.revision, owner_id=snapshot.owner_id, config=snapshot.config, soul=snapshot.soul))
         await writer.flush()
         await writer.execute(update(AgentInstanceRow).where(AgentInstanceRow.id == e.link.agent_ref).values(definition_revision=snapshot.revision))
-        await writer.execute(update(AgentInstanceGrantRow).where(AgentInstanceGrantRow.instance_id == e.link.agent_ref).values(permissions=permissions))
 
 
-@pytest.mark.parametrize("name,permissions,found", [("analyst-1234abcd", 7, True), ("analyst-1234abcd", 1, False), ("analyst", 7, False), ("removed-1234abcd", 7, False)])
-async def test_role_requires_inspect_valid_definition_suffix_and_current_catalog(presentation, monkeypatch, name, permissions, found):
+@pytest.mark.parametrize("name,held,found", [("analyst-1234abcd", "owner", True), ("analyst-1234abcd", "shared", True), ("analyst-1234abcd", None, False), ("analyst", "owner", False), ("removed-1234abcd", "owner", False)])
+async def test_role_requires_access_valid_definition_suffix_and_current_catalog(presentation, monkeypatch, name, held, found):
     from app.telegram_bots.roles import role_of
     from deerflow.config.ui_config import RoleConfig
 
     e = presentation
     e.live.config.ui.roles = [RoleConfig(id="analyst", name="Reporting analyst", description="Explains reports", soul="Public role guidance")]
-    await definition(e, name, permissions)
+    await definition(e, name)
+    async with e.db.sessions.begin() as writer:
+        await e.db.hold(writer, e.link.agent_ref, e.link.owner_user_id, held)
     result = await role_of(e.http_app, PrincipalRef("human", e.link.owner_user_id), e.link.agent_ref)
     assert (result is not None) is found
     if found:
@@ -69,18 +70,17 @@ async def test_role_requires_inspect_valid_definition_suffix_and_current_catalog
         assert "Private" not in str(result)
 
 
-@pytest.mark.parametrize("custody,other_inspector,shared", [("personal", False, False), ("personal", True, True), ("company", False, False), ("company", True, True)])
-async def test_privacy_uses_current_readers_for_both_kinds(presentation, custody, other_inspector, shared):
+@pytest.mark.parametrize("sharing,words", [("private", "personal"), ("shared", "company")])
+async def test_a_telegram_chat_has_no_other_reader_whoever_the_synth_is_shared_with(presentation, sharing, words):
     e = presentation
-    await definition(e, "custom", 7)
+    await definition(e, "custom")
     async with e.db.sessions.begin() as writer:
-        await writer.execute(update(AgentInstanceRow).where(AgentInstanceRow.id == e.link.agent_ref).values(custody=custody, owner_id=e.link.owner_user_id if custody == "personal" else None))
-        if other_inspector:
-            writer.add(AgentInstanceGrantRow(instance_id=e.link.agent_ref, user_id="another-reader", permissions=2))
+        (await writer.get(AgentInstanceRow, e.link.agent_ref)).sharing = sharing
+        writer.add(AgentInstanceGrantRow(instance_id=e.link.agent_ref, user_id="another-reader"))
     from app.telegram_bots.presentation import instance_values
 
     values = await instance_values(e.live.authority, e.link, product="HartMesh")
-    assert values["custody"] == custody and values["read_by_others"] is shared
+    assert values["custody"] == words and values["read_by_others"] is False
     assert values["role"] is None and values["role_description"] is None
     assert values["name"] == "Fixture employee"
 
@@ -89,7 +89,7 @@ async def test_help_privacy_and_pages_use_current_instance_grants(presentation):
     from app.telegram_bots.commands import CallbackCommands
 
     e = presentation
-    await definition(e, "custom", 7)
+    await definition(e, "custom")
     e.live.config.model_extra["telegram_bots"] = {"enabled": True, "public_base_url": "https://app.example"}
     commands = CallbackCommands(e.services)
     help_ = await commands._presentation("help", e.link)
@@ -99,9 +99,10 @@ async def test_help_privacy_and_pages_use_current_instance_grants(presentation):
     pages = await commands._web_keyboard(e.link)
     assert any("tab=files" in button["url"] for row in pages for button in row)
     async with e.db.sessions.begin() as writer:
-        await writer.execute(update(AgentInstanceGrantRow).where(AgentInstanceGrantRow.instance_id == e.link.agent_ref).values(permissions=1))
+        await e.db.hold(writer, e.link.agent_ref, e.link.owner_user_id, "shared")
     pages = await commands._web_keyboard(e.link)
-    assert not any("tab=files" in button["url"] or "tab=memory" in button["url"] or "tab=access" in button["url"] for row in pages for button in row)
+    assert any("tab=files" in button["url"] for row in pages for button in row)
+    assert not any("tab=memory" in button["url"] or "tab=access" in button["url"] for row in pages for button in row)
 
 
 @pytest.mark.parametrize(("locale", "terms"), [("en-US", ("memory", "files", "assignments")), ("zh-CN", ("记忆", "文件", "任务"))])
@@ -133,9 +134,9 @@ async def test_instance_profile_names_kind_and_registers_current_menu(presentati
 
     e = presentation
     await e.db.settings.update(e.link.owner_user_id, locale=locale)
-    await definition(e, "custom", 7)
+    await definition(e, "custom")
     async with e.db.sessions.begin() as writer:
-        await writer.execute(update(AgentInstanceRow).where(AgentInstanceRow.id == e.link.agent_ref).values(custody=custody, owner_id=e.link.owner_user_id if custody == "personal" else None))
+        await writer.execute(update(AgentInstanceRow).where(AgentInstanceRow.id == e.link.agent_ref).values(sharing="private" if custody == "personal" else "shared"))
     # The actual SDK request recorder belongs to the channel created by the fixture.
     e.request = e.channel.bot.request
     script(e)
@@ -160,7 +161,7 @@ async def test_existing_profile_three_gets_work_menu_once_on_startup(presentatio
     from deerflow.persistence.telegram_bots.model import TelegramBotLinkRow
 
     e = presentation
-    await definition(e, "custom", 7)
+    await definition(e, "custom")
     await e.db.settings.update(e.link.owner_user_id, locale=locale)
     async with e.db.sessions.begin() as writer:
         row = await writer.get(TelegramBotLinkRow, e.link.id)
@@ -185,9 +186,9 @@ async def test_connect_records_instance_hello_and_silent_privacy(presentation, c
     from deerflow.persistence.telegram_bots.model import TelegramOutboxRow
 
     e = presentation
-    await definition(e, "custom", 7)
+    await definition(e, "custom")
     async with e.db.sessions.begin() as writer:
-        await writer.execute(update(AgentInstanceRow).where(AgentInstanceRow.id == e.link.agent_ref).values(custody=custody, owner_id=e.link.owner_user_id if custody == "personal" else None))
+        await writer.execute(update(AgentInstanceRow).where(AgentInstanceRow.id == e.link.agent_ref).values(sharing="private" if custody == "personal" else "shared"))
     e.services.strangers = StrangerLedger()
     e.link = await e.db.links.unbind(e.link, actor_id=e.link.owner_user_id)
     e.channel.link = e.link
@@ -233,7 +234,7 @@ async def test_saved_role_presentation_requires_inspect_at_delivery(presentation
     e = presentation
     await e.db.links.end_pending(e.link.id, skip_reason="superseded")
     e.live.config.ui.roles = [RoleConfig(id="analyst", name="Reporting analyst", description="Explains reports", soul="Public role guidance")]
-    await definition(e, "analyst-1234abcd", 7)
+    await definition(e, "analyst-1234abcd")
     e.services.commands = CallbackCommands(e.services)
     e.services.callbacks = e.callbacks
     e.services.prompts = e.prompts
@@ -245,7 +246,7 @@ async def test_saved_role_presentation_requires_inspect_at_delivery(presentation
 
     async def withdraw():
         async with e.db.sessions.begin() as writer:
-            await writer.execute(update(AgentInstanceGrantRow).where(AgentInstanceGrantRow.instance_id == e.link.agent_ref).values(permissions=1))
+            await e.db.hold(writer, e.link.agent_ref, e.link.owner_user_id, None)
 
     if in_limiter:
         import asyncio
@@ -277,7 +278,7 @@ async def test_saved_role_presentation_requires_inspect_at_delivery(presentation
     assert (await e.live.authority.delivery(e.link, item, item.parts[0])).decision != "allow"
 
 
-async def test_colleague_assistant_hello_names_owner_and_always_discloses_readers(presentation):
+async def test_a_colleagues_synth_has_the_shared_hello_without_naming_readers(presentation):
     from uuid import uuid4
 
     from app.telegram_bots.presentation import instance_values
@@ -285,22 +286,23 @@ async def test_colleague_assistant_hello_names_owner_and_always_discloses_reader
     from deerflow.persistence.user.model import UserRow
 
     e = presentation
-    await definition(e, "custom", 7)
+    await definition(e, "custom")
     owner = str(uuid4())
     async with e.db.sessions.begin() as writer:
         writer.add(UserRow(id=owner, email="colleague@example.com", system_role="user"))
-        await writer.execute(update(AgentInstanceRow).where(AgentInstanceRow.id == e.link.agent_ref).values(custody="personal", owner_id=owner))
+        await e.db.hold(writer, e.link.agent_ref, e.link.owner_user_id, "shared")
+        await writer.execute(update(AgentInstanceRow).where(AgentInstanceRow.id == e.link.agent_ref).values(owner_id=owner, previous_owner_id=None, ownerless_since=None, ownerless_reason=None))
     values = await instance_values(e.live.authority, e.link, product="HartMesh")
-    assert values["owner"] == "colleague@example.com" and values["read_by_others"] is True
-    text = render_plain("hello.assistant", "en", email="reader@example.test", **values)
-    assert "colleague@example.com's AI assistant" in text and "People who can see all" in text
+    assert values["custody"] == "company" and values["owner"] is None and values["read_by_others"] is False
+    text = render_plain("hello.employee", "en", email="reader@example.test", **values)
+    assert "People who can see all" not in text
 
 
 async def test_invalid_adopted_definition_omits_role_without_blocking_fixed_commands(presentation):
     from app.telegram_bots.commands import CallbackCommands
 
     e = presentation
-    await definition(e, "analyst-1234abcd", 7)
+    await definition(e, "analyst-1234abcd")
     async with e.db.sessions.begin() as writer:
         await writer.execute(update(AgentDefinitionRevisionRow).values(config={"name": "corrupt"}))
     commands = CallbackCommands(e.services)
@@ -334,7 +336,7 @@ async def test_rename_pushes_name_and_picture_to_every_bot_and_records_full_targ
             await writer.execute(update(AgentInstanceRow).where(AgentInstanceRow.id == e.link.agent_ref).values(name=renamed))
         identity = await e.live.authority.instance_identity(e.link)
         for transport in (e, second):
-            assert await e.db.links.owe_instance_profile(await e.db.links.get(transport.link.id), name=identity.name, custody=identity.custody)
+            assert await e.db.links.owe_instance_profile(await e.db.links.get(transport.link.id), name=identity.name, custody="company")
             script(transport)
         await sync.push_owed()
         for transport in (e, second):
@@ -357,7 +359,7 @@ async def test_privacy_does_not_send_names_revoked_while_waiting_to_deliver(pres
     from app.telegram_bots.producer import OutboxSender
 
     e = presentation
-    await definition(e, "custom", 1)
+    await definition(e, "custom")
     await e.db.links.end_pending(e.link.id, skip_reason="superseded")
     e.services.commands = CallbackCommands(e.services)
     e.services.eligibility = e.live.authority.delivery

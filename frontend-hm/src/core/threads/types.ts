@@ -55,6 +55,7 @@ export interface AgentThread extends Thread<AgentThreadState> {
   context?: AgentThreadContext;
   agent_instance?:
     | (Pick<AgentInstance, "id" | "name" | "status" | "custody"> & {
+        sharing?: "private" | "shared";
         requester_id: string;
       })
     | null;

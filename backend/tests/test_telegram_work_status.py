@@ -279,7 +279,6 @@ async def test_status_final_snapshot_refuses_provider_time_changes(work_delivery
     from app.telegram_bots.producer import ProductSourceRetired
     from app.telegram_bots.work_status import StatusProjection, WorkStatusReader
     from deerflow.agent_instances.contract import AgentDenied
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
     from deerflow.persistence.agent_instances.work import AgentWorkEventRow
     from deerflow.persistence.user.model import UserRow
 
@@ -303,7 +302,7 @@ async def test_status_final_snapshot_refuses_provider_time_changes(work_delivery
             elif damage == "account":
                 (await writer.get(UserRow, e.link.owner_user_id)).released_at = datetime.now(UTC)
             elif damage == "grant":
-                (await writer.get(AgentInstanceGrantRow, (e.link.agent_ref, e.link.owner_user_id))).permissions = 1
+                await e.db.hold(writer, e.link.agent_ref, e.link.owner_user_id, None)
             else:
                 event = await writer.scalar(select(AgentWorkEventRow).where(AgentWorkEventRow.operation_id == operation))
                 event.request = {**event.request, "statement": "Different sources."}

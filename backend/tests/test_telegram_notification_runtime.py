@@ -4,6 +4,7 @@ from uuid import uuid4
 
 import pytest
 from _telegram_repository_test_support import db as db
+from _telegram_work_test_support import previous_owner
 from sqlalchemy import select
 from test_telegram_bot_adapter import message
 from test_telegram_work_source_delivery import work_delivery as work_delivery
@@ -53,26 +54,25 @@ async def test_installed_runtime_baselines_history_then_delivers_new_question(wo
     work = await e.human.work.delegate(actor=e.actor, instance_id=e.link.agent_ref, request=DelegateWork(operation_id=uuid4().hex, objective="Prepare the next guide", success_criteria="Give verified references"))
     from app.gateway.auth.models import User
     from deerflow.agent_instances.contract import PrincipalRef
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 
     colleague = await e.live.users.create_user(User(email="notification-colleague@example.com"))
-    async with e.db.sessions.begin() as writer:
-        writer.add(AgentInstanceGrantRow(instance_id=e.link.agent_ref, user_id=str(colleague.id), permissions=7))
-    request = await e.human.create(
-        actor=PrincipalRef("human", str(colleague.id)),
-        instance_id=e.link.agent_ref,
-        work_id=work["id"],
-        request=CreateRequest(
-            operation_id=uuid4().hex,
-            expected_work_revision=1,
-            expected_assignment_revision=1,
-            purpose="information",
-            question="Which new reference?",
-            reason="A reference is required",
-            expected_response="A link",
-            recipient_id=e.actor.subject_id,
-        ),
-    )
+    asker = PrincipalRef("human", str(colleague.id))
+    async with previous_owner(e, asker):
+        request = await e.human.create(
+            actor=asker,
+            instance_id=e.link.agent_ref,
+            work_id=work["id"],
+            request=CreateRequest(
+                operation_id=uuid4().hex,
+                expected_work_revision=1,
+                expected_assignment_revision=1,
+                purpose="information",
+                question="Which new reference?",
+                reason="A reference is required",
+                expected_response="A link",
+                recipient_id=e.actor.subject_id,
+            ),
+        )
     # Global refusal gates effects, while the metadata reader still advances.
     e.active[0] = False
     await owner.events.tick()
@@ -244,7 +244,6 @@ async def test_closed_before_materialization_does_not_remain_pending_forever(wor
     from app.gateway.auth.models import User
     from deerflow.agent_instances.contract import PrincipalRef
     from deerflow.agent_instances.human_input_contract import Respond
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 
     e = work_delivery
     owner = await runtime(e)
@@ -252,16 +251,16 @@ async def test_closed_before_materialization_does_not_remain_pending_forever(wor
     await owner.baselines.initialize()
     work = await e.human.work.delegate(actor=e.actor, instance_id=e.link.agent_ref, request=DelegateWork(operation_id=uuid4().hex, objective="Obsolete notification", success_criteria="Verified"))
     colleague = await e.live.users.create_user(User(email="review-obsolete-peer@example.com"))
-    async with e.db.sessions.begin() as writer:
-        writer.add(AgentInstanceGrantRow(instance_id=e.link.agent_ref, user_id=str(colleague.id), permissions=7))
-    request = await e.human.create(
-        actor=PrincipalRef("human", str(colleague.id)),
-        instance_id=e.link.agent_ref,
-        work_id=work["id"],
-        request=CreateRequest(
-            operation_id=uuid4().hex, expected_work_revision=1, expected_assignment_revision=1, purpose="information", question="Which reference?", reason="Need source", expected_response="A link", recipient_id=e.actor.subject_id
-        ),
-    )
+    asker = PrincipalRef("human", str(colleague.id))
+    async with previous_owner(e, asker):
+        request = await e.human.create(
+            actor=asker,
+            instance_id=e.link.agent_ref,
+            work_id=work["id"],
+            request=CreateRequest(
+                operation_id=uuid4().hex, expected_work_revision=1, expected_assignment_revision=1, purpose="information", question="Which reference?", reason="Need source", expected_response="A link", recipient_id=e.actor.subject_id
+            ),
+        )
     await owner.events.tick()
     async with e.db.sessions() as reader:
         original = await reader.scalar(select(TelegramOutboxRow).where(TelegramOutboxRow.request_id == request["id"]))

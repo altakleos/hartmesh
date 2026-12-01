@@ -7,7 +7,7 @@ from sqlalchemy import func, select
 from test_telegram_work_actions import actions as actions
 
 from deerflow.persistence.agent_instances.human_input import HumanInputEventRow
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
+from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentInstanceRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow
 from deerflow.persistence.telegram_bots.model import TelegramBotLinkRow
 
@@ -29,7 +29,7 @@ async def test_route_is_receipted_once_works_during_pause_and_grants_nothing(act
     async with e.db.sessions() as reader:
         assert await reader.scalar(select(func.count()).select_from(HumanInputEventRow).where(HumanInputEventRow.action == "route")) == 1
         assert await reader.scalar(select(func.count()).select_from(AgentWorkAttemptRow)) == 0
-        assert (await reader.get(AgentInstanceGrantRow, (e.instance.id, e.actor.subject_id))).permissions == 7
+        assert (await reader.get(AgentInstanceRow, e.instance.id)).owner_id == e.actor.subject_id
     with pytest.raises(ValueError, match="act-source-conflict"):
         await e.acts.route(link, **{**options, "recipient_id": "someone-else"})
 
@@ -108,16 +108,18 @@ async def test_recipient_read_uses_owner_http_grants_and_filters_before_cap(acti
         user = await e.live.users.create_user(User(email=f"person{number}@example.com"))
         people.append(str(user.id))
         async with e.db.sessions.begin() as writer:
-            writer.add(AgentInstanceGrantRow(instance_id=e.instance.id, user_id=str(user.id), permissions=(1 if purpose == "information" else 3) if number == 1 else 3 if purpose == "information" else 6))
+            if number != 1:
+                writer.add(AgentInstanceGrantRow(instance_id=e.instance.id, user_id=str(user.id)))
             if number == 0:
                 writer.add(DisabledIdentityRow(issuer=LOCAL_ACCOUNT_ISSUER, subject=str(user.id), disabled_at=e.acts.outbox.clock()))
     reader = WorkRoutingReader(work=e.human.work, authority=e.live.authority, links=e.db.links, client=e.http_client)
     value = await reader.read_routing(e.link, request["id"])
     assert value.recipients[0]["user_id"] == e.actor.subject_id
-    assert [row["user_id"] for row in value.recipients[1:]] == people[2:]
+    # A decision or a review is the owner's alone.
+    assert [row["user_id"] for row in value.recipients[1:]] == (people[2:] if purpose == "information" else [])
     preview = present_routing(value, locale="en", link=e.link, public_base_url="https://product.example")
     controls = [button for row in preview.keyboard for button in row if button.get("kind") == "route_to"]
-    assert len(controls) == 6
+    assert len(controls) == (6 if purpose == "information" else 1)
     assert all(button["label_values"]["label"] != button["payload"]["recipient_id"] for button in controls)
     assert any(method == "GET" and path.endswith("/grants") and user == e.actor.subject_id for method, path, user, _ in e.observed)
     await e.human.respond(actor=e.actor, request_id=request["id"], request=Respond(operation_id=operation(), expected_request_revision=1, expected_assignment_revision=1, disposition="wrong_recipient", text="A colleague owns this"))
@@ -200,7 +202,7 @@ async def test_recipient_read_refuses_manager_withdrawal_during_http_read(action
     async def withdraw(*args, **kwargs):
         result = await original(*args, **kwargs)
         async with e.db.sessions.begin() as writer:
-            (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.actor.subject_id))).permissions = 3
+            await e.db.hold(writer, e.instance.id, e.actor.subject_id, "shared")
         return result
 
     monkeypatch.setattr(e.http_client, "get_agent_instance_grants", withdraw)
@@ -226,7 +228,7 @@ async def test_routing_read_retires_in_place_auth_mode_change(actions, monkeypat
     async with e.db.sessions.begin() as writer:
         owner = await writer.get(UserRow, e.actor.subject_id)
         owner.oauth_provider, owner.oauth_id, owner.oauth_issuer = "fixture", "owner", "https://identity.example"
-        writer.add(AgentInstanceGrantRow(instance_id=e.instance.id, user_id=str(recipient.id), permissions=3))
+        writer.add(AgentInstanceGrantRow(instance_id=e.instance.id, user_id=str(recipient.id)))
     original = type(e.live.users).get_user_by_id
     changed = []
 

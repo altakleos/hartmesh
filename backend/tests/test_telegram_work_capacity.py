@@ -35,6 +35,7 @@ async def test_work_capacity_is_read_over_http_as_the_person(startable):
                     "principal_id": "agent:" + hidden_instance,
                     "creation_id": operation(),
                     "name": "Hidden employee",
+                    "owner_id": "another-person",
                 }
             )
         )

@@ -274,14 +274,12 @@ async def test_actual_first_taps_create_a_shown_prompt_without_an_action(work_de
 async def test_actual_routing_callback_uses_receipt_or_refreshes_current_choices(work_delivery, monkeypatch, withdraw):
     from test_telegram_work_routing_followups import followup
 
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
-
     e = work_delivery
     plans, _admission, original, _mark, parent, callback = await followup(e, monkeypatch)
     install_dispatch(e, plans)
     if withdraw:
         async with e.db.sessions.begin() as writer:
-            (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.recipient_id))).permissions = 1
+            await e.db.hold(writer, e.instance.id, e.recipient_id, None)
     await press_work(e, callback, message_id=804)
     async with e.db.sessions() as reader:
         action = await reader.get(TelegramActRow, callback.id)

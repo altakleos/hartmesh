@@ -84,14 +84,13 @@ async def test_recipient_choice_revalidates_before_admission(work_delivery, monk
     from app.telegram_bots.callbacks import CallbackRefused
     from deerflow.agent_instances.contract import AgentConflict, AgentDenied
     from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 
     e = work_delivery
     controller, control = await setup(e, monkeypatch)
     async with e.db.sessions.begin() as writer:
         if change in {"candidate", "manager"}:
             identity = e.recipient_id if change == "candidate" else e.actor.subject_id
-            (await writer.get(AgentInstanceGrantRow, (e.instance.id, identity))).permissions = 1
+            await e.db.hold(writer, e.instance.id, identity, None)
         elif change == "revision":
             (await writer.get(HumanInputRequestRow, e.request["id"])).request_revision += 1
         else:
@@ -110,7 +109,6 @@ async def test_final_borrowed_writer_fence_rolls_back_reservation(work_delivery,
     from deerflow.agent_instances.contract import AgentConflict, AgentDenied
     from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
     from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
     from deerflow.persistence.user.access import DisabledIdentityRow
 
     e = work_delivery
@@ -125,7 +123,7 @@ async def test_final_borrowed_writer_fence_rolls_back_reservation(work_delivery,
         reached.append(True)
         if change in {"candidate", "manager"}:
             identity = e.recipient_id if change == "candidate" else e.actor.subject_id
-            (await writer.get(AgentInstanceGrantRow, (e.instance.id, identity))).permissions = 1
+            await e.db.hold(writer, e.instance.id, identity, None)
         elif change == "disabled":
             writer.add(DisabledIdentityRow(issuer=LOCAL_ACCOUNT_ISSUER, subject=e.recipient_id, disabled_at=e.sender.outbox.clock()))
         else:
@@ -156,7 +154,7 @@ async def test_concurrent_choices_share_one_group_reservation(work_delivery, mon
     e = work_delivery
     user = await e.live.users.create_user(User(email="second-recipient@example.com"))
     async with e.db.sessions.begin() as writer:
-        writer.add(AgentInstanceGrantRow(instance_id=e.instance.id, user_id=str(user.id), permissions=3))
+        writer.add(AgentInstanceGrantRow(instance_id=e.instance.id, user_id=str(user.id)))
     controller, first = await setup(e, monkeypatch)
     async with e.db.sessions() as reader:
         controls = list(await reader.scalars(select(TelegramCallbackRow).where(TelegramCallbackRow.group_id == first.group_id)))

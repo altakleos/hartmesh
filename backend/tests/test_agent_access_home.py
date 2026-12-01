@@ -1,55 +1,52 @@
-"""People reach an agent's Home by the host: without a Space grant, and recording what was always recorded."""
+"""People reach a synth's Home by the host: no person has a Space grant on it."""
 
 import httpx
 import pytest
 from _storage_spaces_test_support import ALICE, BOB, operation
-from sqlalchemy import delete, select
-from test_agent_access_answers import ROUTES, STATES, TARGETS, _expected, _let, answers
+from sqlalchemy import select
 from test_agent_access_answers import surface as surface
-from test_agent_instances import create, definition
+from test_agent_instances import create, definition, set_access
 from test_agent_instances import instances as instances
 from test_agent_lifecycle import lifecycle_fixture
 
 from deerflow.agent_instances.contract import AgentDenied
-from deerflow.agent_instances.work import INSPECT, MANAGE, AgentWork
+from deerflow.agent_instances.work import AgentWork
 from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentInstanceRow, AgentLifecycleRow
 from deerflow.persistence.spaces.files import SpaceFileOperationRow
 from deerflow.persistence.spaces.lifecycle import SpaceAttachmentRow
 from deerflow.persistence.spaces.model import SpaceEventRow, SpaceGrantRow, SpaceRow
 from deerflow.spaces.attachments import HUMAN_FENCE_REASONS, ResourceMount, SpaceAttachments
-from deerflow.spaces.contract import SpaceConflict
+from deerflow.spaces.contract import Permission, SpaceConflict, SpaceDenied
 
 PATH = "/api/agent-instances/"
 
 
-async def _withdraw(sf):
-    async with sf() as session, session.begin():
-        await session.execute(delete(SpaceGrantRow).where(SpaceGrantRow.principal_kind == "human"))
-
-
-async def _people_with_a_grant(sf):
+async def _grants(sf, agent):
     async with sf() as session:
-        return set(await session.scalars(select(SpaceGrantRow.subject_id).where(SpaceGrantRow.principal_kind == "human")))
+        return {(row.principal_kind, row.subject_id): row.permissions for row in await session.scalars(select(SpaceGrantRow).where(SpaceGrantRow.space_id == agent.home_id))}
+
+
+def _principal_alone(agent):
+    return {("nonhuman", agent.principal.subject_id): 19}
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("target", [*TARGETS, *STATES])
-async def test_every_route_gives_the_same_answer_with_no_space_grant_of_any_person(surface, monkeypatch, target):
-    import test_agent_access_answers
-
-    monkeypatch.setattr(test_agent_access_answers, "FILE_RIGHTS", (0,) * 8)
-    await _withdraw(surface.sf)
-    found = await answers(surface, target)
-    thread = surface.removed_chat if target.startswith("deleted") else surface.chat
-    assert found == {name: _expected(name, target, thread) for name in ROUTES}
-    assert await _people_with_a_grant(surface.sf) == set()
+@pytest.mark.parametrize("custody", ["personal", "company"])
+async def test_creating_a_synth_gives_only_its_own_principal_a_grant_on_its_home(instances, custody):
+    agents, _files, sf, _catalog = instances
+    agent = await create(agents, custody=custody)
+    assert await _grants(sf, agent) == _principal_alone(agent)
+    async with sf() as session:
+        home = await session.get(SpaceRow, agent.home_id)
+        assert (home.custody_kind, home.custodian_kind, home.custodian_id) == ("company", None, None)
+        events = [(event.action, event.actor_kind, event.actor_id, event.details) for event in await session.scalars(select(SpaceEventRow).where(SpaceEventRow.space_id == agent.home_id).order_by(SpaceEventRow.generation))]
+        assert events == [("grant", "human", "alice", {"subject_kind": "nonhuman", "subject_id": agent.principal.subject_id, "permissions": 19})]
+        assert (await session.get(AgentInstanceRow, agent.id)).status == "active"
 
 
 @pytest.mark.asyncio
-async def test_a_manager_saves_reads_and_removes_files_with_no_space_grant(surface):
-    async with surface.sf() as session, session.begin():
-        session.add(AgentInstanceGrantRow(instance_id=surface.agent.id, user_id="bob", permissions=7))
-    await _withdraw(surface.sf)
+async def test_the_owner_saves_reads_and_removes_files_with_no_space_grant(surface):
+    await set_access(surface.sf, surface.agent.id, BOB, "owner")
     home, browser = f"{PATH}{surface.agent.id}/home", f"/api/file-browser/v1/agents/{surface.agent.id}"
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=surface.app), base_url="http://test", cookies={"access_token": "fixture"}) as client:
         key = operation()
@@ -66,18 +63,16 @@ async def test_a_manager_saves_reads_and_removes_files_with_no_space_grant(surfa
         assert removed.status_code == 200, removed.text
     async with surface.sf() as session:
         rows = (await session.scalars(select(SpaceFileOperationRow).where(SpaceFileOperationRow.space_id == surface.agent.home_id, SpaceFileOperationRow.actor_kind == "nonhuman"))).all()
-        assert len(rows) == 2 and {(row.actor_id, row.request["on_behalf_of"]) for row in rows} == {(surface.agent.principal.subject_id, "bob")}
+        mine = [row for row in rows if row.request.get("on_behalf_of")]
+        assert len(mine) == 2 and {(row.actor_id, row.request["on_behalf_of"]) for row in mine} == {(surface.agent.principal.subject_id, "bob")}
+    assert await _grants(surface.sf, surface.agent) == _principal_alone(surface.agent)
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("level,status,detail", [(None, 404, "Resource or file is unavailable"), (1, 404, "Resource or file is unavailable"), (3, 403, "You do not have permission to change these files.")])
-async def test_a_space_grant_to_write_saves_nothing_for_a_person_whose_level_does_not(surface, level, status, detail):
-    await _let(surface.sf, surface.agent, level)
+@pytest.mark.parametrize("held,status,detail", [(None, 404, "This synth is not available."), ("shared", 403, "You do not have permission to change these files.")])
+async def test_a_space_grant_to_write_saves_nothing_for_a_person_who_is_not_the_owner(surface, held, status, detail):
+    await set_access(surface.sf, surface.agent.id, BOB, held)
     async with surface.sf() as session, session.begin():
-        row = await session.get(SpaceGrantRow, (surface.agent.home_id, "human", "bob"))
-        if row is not None:
-            await session.delete(row)
-            await session.flush()
         session.add(SpaceGrantRow(space_id=surface.agent.home_id, principal_kind="human", subject_id="bob", permissions=27))
     home = f"{PATH}{surface.agent.id}/home"
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=surface.app), base_url="http://test", cookies={"access_token": "fixture"}) as client:
@@ -85,17 +80,26 @@ async def test_a_space_grant_to_write_saves_nothing_for_a_person_whose_level_doe
             await client.put(home + "/content", params={"path": "stray.txt", "operation_id": operation()}, content=b"stray"),
             await client.post(home + "/files", json={"operation_id": operation(), "action": "mkdir", "path": "stray"}),
         ):
-            assert (answer.status_code, answer.json()) == (status, {"detail": detail})
+            assert (answer.status_code, answer.json()["detail"]) == (status, detail)
     with pytest.raises(FileNotFoundError):
-        await surface.agents.files.read(actor=ALICE, space_id=surface.agent.home_id, path="stray.txt", max_bytes=10)
+        await surface.agents.files.read(actor=surface.agent.principal, space_id=surface.agent.home_id, path="stray.txt", max_bytes=10)
+
+
+@pytest.mark.asyncio
+async def test_a_person_without_access_reads_nothing_through_a_space_grant_left_on_a_home(surface):
+    """What an older version stored gives nobody a way round the access that decides now."""
+    async with surface.sf() as session, session.begin():
+        session.add(SpaceGrantRow(space_id=surface.agent.home_id, principal_kind="human", subject_id="bob", permissions=27))
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=surface.app), base_url="http://test", cookies={"access_token": "fixture"}) as client:
+        for path in ("folder", "selection?path=note.txt", "text?path=note.txt", "content?path=note.txt"):
+            answer = await client.get(f"/api/file-browser/v1/agents/{surface.agent.id}/{path}")
+            assert (answer.status_code, answer.json()) == (404, {"detail": "This synth is not available.", "reason": "unavailable"})
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("action", ["suspend", "delete"])
-async def test_a_manager_pauses_and_deletes_over_http_with_no_space_grant(surface, action):
-    async with surface.sf() as session, session.begin():
-        session.add(AgentInstanceGrantRow(instance_id=surface.agent.id, user_id="bob", permissions=7))
-    await _withdraw(surface.sf)
+async def test_the_owner_pauses_and_deletes_over_http_with_no_space_grant(surface, action):
+    await set_access(surface.sf, surface.agent.id, BOB, "owner")
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=surface.app), base_url="http://test", cookies={"access_token": "fixture"}) as client:
         body = {"operation_id": operation(), "generation": surface.agent.generation, "action": action}
         answer = await client.post(f"{PATH}{surface.agent.id}/lifecycle", json=body)
@@ -110,18 +114,15 @@ async def _with_workspace(agents, attachments, agent):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("grants", ["kept", "none"])
-@pytest.mark.parametrize("action", ["suspend", "archive", "delete", "adopt", "supervise", "share", "unshare"])
-async def test_each_action_stores_the_fence_event_and_operation_it_always_stored(instances, action, grants):
+@pytest.mark.parametrize("action", ["suspend", "delete", "adopt", "share", "unshare"])
+async def test_each_action_stores_the_fence_event_and_operation_it_always_stored(instances, action):
     agents, _authority, sf, lifecycle, attachments, _provider, _memory = await lifecycle_fixture(instances)
-    agent = await create(agents, custody="company", supervisor=BOB)
-    if grants == "none":
-        await _withdraw(sf)
+    agent = await create(agents, custody="company", shared_with=BOB if action == "unshare" else None)
     writer = await _with_workspace(agents, attachments, agent)
     async with sf() as session:
         home_generation = (await session.get(SpaceRow, agent.home_id)).generation
     key = operation()
-    fields = {"adopt": {"definition": definition(soul="Revised.")}, "supervise": {"supervisor": ALICE}, "share": {"member": BOB, "permissions": 3}, "unshare": {"member": BOB, "permissions": 0}}.get(action, {})
+    fields = {"adopt": {"definition": definition(soul="Revised.")}, "share": {"member": BOB, "permissions": 3}, "unshare": {"member": BOB, "permissions": 0}}.get(action, {})
     name = "grant" if action in {"share", "unshare"} else action
     done = await lifecycle.change(actor=ALICE, instance_id=agent.id, expected_generation=agent.generation, operation_id=key, action=name, **fields)
     assert done["complete"], done
@@ -134,27 +135,17 @@ async def test_each_action_stores_the_fence_event_and_operation_it_always_stored
         events = (await session.scalars(select(SpaceEventRow).where(SpaceEventRow.space_id == agent.home_id, SpaceEventRow.generation > home_generation).order_by(SpaceEventRow.generation))).all()
         assert {(event.actor_kind, event.actor_id) for event in events} <= {("human", "alice")}
         stored = {(event.action, tuple(sorted(event.details.items()))) for event in events}
-        rights = {"share": 17, "unshare": 0}
-        if action == "delete":
-            assert stored == {("delete", (("cause", "agent-deleted"), ("retained_backups", False), ("retained_binding", True)))}
-        elif action == "share" or (action == "unshare" and grants == "kept"):
-            assert stored == {("grant" if rights[action] else "revoke", (("permissions", rights[action]), ("subject_id", "bob"), ("subject_kind", "human")))}
-        else:
-            assert stored == set()
-        if action in rights:
-            member = await session.get(SpaceGrantRow, (agent.home_id, "human", "bob"))
-            assert (member.permissions if member else 0) == rights[action]
-            held = await session.get(AgentInstanceGrantRow, (agent.id, "bob"))
-            assert (held.permissions if held else 0) == fields["permissions"]
-        principal = await session.get(SpaceGrantRow, (agent.home_id, agent.principal.kind, agent.principal.subject_id))
-        assert principal.permissions == 19
+        # Sharing writes no file half: what a person reaches is read from the row itself.
+        assert stored == ({("delete", (("cause", "agent-deleted"), ("retained_backups", False), ("retained_binding", True)))} if action == "delete" else set())
+        if name == "grant":
+            assert (await session.get(AgentInstanceGrantRow, (agent.id, "bob")) is not None) is (action == "share")
+    assert await _grants(sf, agent) == _principal_alone(agent)
 
 
 @pytest.mark.asyncio
 async def test_resume_and_abandon_need_no_space_grant_and_name_the_person(instances, monkeypatch):
     agents, _authority, sf, lifecycle, attachments, _provider, _memory = await lifecycle_fixture(instances)
     agent = await create(agents)
-    await _withdraw(sf)
     paused = await lifecycle.change(actor=ALICE, instance_id=agent.id, expected_generation=agent.generation, operation_id=operation(), action="suspend")
     key = operation()
     resumed = await lifecycle.change(actor=ALICE, instance_id=agent.id, expected_generation=paused["instance"].generation, operation_id=key, action="restore")
@@ -162,14 +153,17 @@ async def test_resume_and_abandon_need_no_space_grant_and_name_the_person(instan
     async with sf() as session:
         assert (await session.get(AgentLifecycleRow, (agent.id, key))).resolved_by == "alice"
     stuck = operation()
-    ready = lifecycle._grant_ready
+    ready, calls = lifecycle._grant_ready, []
 
     async def refuse_last(session, *args):
-        if await session.get(SpaceGrantRow, (agent.home_id, "human", "bob")) is not None:
+        calls.append(True)
+        if len(calls) > 1:
             raise SpaceConflict("held before completion")
         await ready(session, *args)
 
     monkeypatch.setattr(lifecycle, "_grant_ready", refuse_last)
+    async with sf() as session, session.begin():
+        (await session.get(AgentInstanceRow, agent.id)).sharing = "shared"
     held = await lifecycle.change(actor=ALICE, instance_id=agent.id, expected_generation=resumed["instance"].generation, operation_id=stuck, action="grant", member=BOB, permissions=3)
     assert held["complete"] is False
     monkeypatch.setattr(lifecycle, "_grant_ready", ready)
@@ -178,8 +172,18 @@ async def test_resume_and_abandon_need_no_space_grant_and_name_the_person(instan
     async with sf() as session:
         row = await session.get(AgentLifecycleRow, (agent.id, stuck))
         assert (row.phase, row.actor_id, row.resolved_by) == ("abandoned", "alice", "alice")
-        assert await session.get(SpaceGrantRow, (agent.home_id, "human", "bob")) is None
+        assert await session.get(AgentInstanceGrantRow, (agent.id, "bob")) is None
     assert attachments.uncontained == {}
+
+
+@pytest.mark.asyncio
+async def test_a_person_with_access_cannot_use_the_generic_file_grants_of_a_home(instances):
+    agents, files, sf, _catalog = instances
+    agent = await create(agents, shared_with=BOB)
+    for person in (ALICE, BOB):
+        with pytest.raises(SpaceDenied):
+            await files.registry.set_grant(actor=person, space_id=agent.home_id, expected_generation=1, subject=BOB, permissions=Permission.READ, acknowledge_existing_data=True)
+    assert await _grants(sf, agent) == _principal_alone(agent)
 
 
 @pytest.mark.asyncio
@@ -189,32 +193,15 @@ async def test_a_denied_assignment_keeps_the_reasons_that_are_stored(instances):
     work = AgentWork(agents)
     async with sf() as session:
         with pytest.raises(AgentDenied) as unseen:
-            await work._parent(session, BOB, agent.id, INSPECT)
+            await work._parent(session, BOB, agent.id)
         with pytest.raises(AgentDenied) as unknown:
-            await work._parent(session, BOB, "f" * 32, INSPECT)
-    async with sf() as session, session.begin():
-        session.add(AgentInstanceGrantRow(instance_id=agent.id, user_id="bob", permissions=1))
+            await work._parent(session, BOB, "f" * 32)
+    await set_access(sf, agent.id, BOB, "shared")
     async with sf() as session:
-        with pytest.raises(AgentDenied) as low:
-            await work._parent(session, BOB, agent.id, MANAGE)
-    assert [(caught.value.reason, str(caught.value)) for caught in (unseen, unknown, low)] == [
+        with pytest.raises(AgentDenied) as shared:
+            await work._parent(session, BOB, agent.id, owner=True)
+    assert [(caught.value.reason, str(caught.value)) for caught in (unseen, unknown, shared)] == [
         ("not-visible", "Work requires current instance visibility"),
         ("not-visible", "Work requires current instance visibility"),
-        ("grant-required", "Work requires Inspect and the relevant Use or Manage grant"),
+        ("grant-required", "This Work action is the owner's"),
     ]
-
-
-@pytest.mark.asyncio
-async def test_creating_an_agent_still_gives_its_people_the_same_space_grants(instances):
-    agents, _files, sf, _catalog = instances
-    agent = await create(agents, custody="company", supervisor=BOB)
-    async with sf() as session:
-        grants = {(row.principal_kind, row.subject_id): row.permissions for row in await session.scalars(select(SpaceGrantRow).where(SpaceGrantRow.space_id == agent.home_id))}
-        assert grants == {("human", "alice"): 27, ("human", "bob"): 27, ("nonhuman", agent.principal.subject_id): 19}
-        events = [(event.action, event.actor_kind, event.actor_id, event.details) for event in await session.scalars(select(SpaceEventRow).where(SpaceEventRow.space_id == agent.home_id).order_by(SpaceEventRow.generation))]
-        assert events == [
-            ("create", "human", "alice", {"mode": "native", "custody": "company"}),
-            ("grant", "human", "alice", {"subject_kind": "nonhuman", "subject_id": agent.principal.subject_id, "permissions": 19}),
-            ("grant", "human", "alice", {"subject_kind": "human", "subject_id": "bob", "permissions": 27}),
-        ]
-        assert (await session.get(AgentInstanceRow, agent.id)).status == "active"

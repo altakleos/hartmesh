@@ -2,12 +2,14 @@
 
 import asyncio
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 
 import pytest
 from _storage_spaces_test_support import ALICE, BOB, operation
 from sqlalchemy import func, select
-from test_agent_instances import create, pending_creation
+from test_agent_instances import create as create_shared
 from test_agent_instances import instances as instances
+from test_agent_instances import pending_creation
 
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied, Refusal
 from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentInstanceRow, AgentLifecycleRow
@@ -15,6 +17,14 @@ from deerflow.persistence.spaces.files import SpaceBackingRow, SpaceFileOperatio
 from deerflow.persistence.spaces.lifecycle import SpaceAttachmentRow, SpaceMountRow
 from deerflow.persistence.spaces.model import SpaceEventRow, SpaceRow
 from deerflow.spaces.contract import Permission, SpaceConflict, SpaceDenied
+
+
+async def create(agents, **options):
+    """A private synth, which the host deletes once its owner's account is off."""
+    agent = await create_shared(agents, **options)
+    async with agents._sf() as session, session.begin():
+        (await session.get(AgentInstanceRow, agent.id)).sharing = "private"
+    return agent
 
 
 def inactive_humans(agents, monkeypatch, inactive=(ALICE, BOB)):
@@ -27,22 +37,22 @@ def inactive_humans(agents, monkeypatch, inactive=(ALICE, BOB)):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("permissions", [0, 1, 2, 4, 7])
-async def test_host_home_grant_admits_current_inspect_in_its_own_transaction(instances, permissions):
+@pytest.mark.parametrize("shared", [False, True])
+async def test_host_home_grant_admits_current_access_in_its_own_transaction(instances, shared):
     agents, files, sf, _catalog = instances
     instance = await create(agents, custody="company")
     callback = agents.space_audience_admission(instance.home_id, BOB)
     async with sf() as session, session.begin():
-        if permissions:
-            session.add(AgentInstanceGrantRow(instance_id=instance.id, user_id="bob", permissions=permissions))
+        if shared:
+            session.add(AgentInstanceGrantRow(instance_id=instance.id, user_id="bob"))
         before = (await session.get(SpaceRow, instance.home_id)).generation
-    if permissions & 2:
+    if shared:
         await files.registry.host_grant(instance.home_id, BOB, Permission(27), host_id="operator-host", admission=callback)
     else:
-        with pytest.raises(SpaceDenied, match="A grant on the agent's files requires Inspect on the agent"):
+        with pytest.raises(SpaceDenied, match="The agent's files require access to the agent"):
             await files.registry.host_grant(instance.home_id, BOB, Permission(27), host_id="operator-host", admission=callback)
     async with sf() as session:
-        assert (await session.get(SpaceRow, instance.home_id)).generation == before + bool(permissions & 2)
+        assert (await session.get(SpaceRow, instance.home_id)).generation == before + shared
 
 
 @pytest.mark.asyncio
@@ -51,9 +61,9 @@ async def test_host_home_grant_callback_rechecks_human_sign_in(instances, monkey
     instance = await create(agents, custody="company")
     callback = agents.space_audience_admission(instance.home_id, BOB)
     async with sf() as session, session.begin():
-        session.add(AgentInstanceGrantRow(instance_id=instance.id, user_id="bob", permissions=7))
+        session.add(AgentInstanceGrantRow(instance_id=instance.id, user_id="bob"))
     inactive_humans(agents, monkeypatch, inactive=(BOB,))
-    with pytest.raises(SpaceDenied, match="requires Inspect"):
+    with pytest.raises(SpaceDenied, match="require access"):
         await files.registry.host_grant(instance.home_id, BOB, Permission(27), admission=callback)
 
 
@@ -89,28 +99,28 @@ async def test_host_delete_marks_an_agent_and_its_space_deleted_together(instanc
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("custody,active", [("personal", "owner"), ("company", "supervisor"), ("company", "manager")])
-async def test_host_delete_refuses_a_live_owner_supervisor_or_manager(instances, monkeypatch, custody, active):
+@pytest.mark.parametrize("sharing,owner", [("private", "on"), ("private", "off"), ("shared", "on"), ("shared", "off"), ("shared", "none")])
+async def test_host_delete_takes_an_ownerless_synth_or_a_private_one_whose_owner_is_off(instances, monkeypatch, sharing, owner):
+    """A shared synth with an owner is somebody's, whatever became of the account."""
     agents, _files, sf, _catalog = instances
-    instance = await create(agents, custody=custody)
+    instance = await create_shared(agents)
     async with sf() as session, session.begin():
         before = (await session.get(SpaceRow, instance.home_id)).generation
-        if active == "supervisor":
-            await session.delete(await session.get(AgentInstanceGrantRow, (instance.id, "alice")))
-        elif active == "manager":
-            session.add(AgentInstanceGrantRow(instance_id=instance.id, user_id="bob", permissions=4))
-    if active == "manager":
+        row = await session.get(AgentInstanceRow, instance.id)
+        row.sharing = sharing
+        if owner == "none":
+            row.owner_id, row.previous_owner_id, row.ownerless_since, row.ownerless_reason = None, "alice", datetime.now(UTC), "account-off"
+        else:
+            session.add(AgentInstanceGrantRow(instance_id=instance.id, user_id="bob"))
+    if owner == "off":
         inactive_humans(agents, monkeypatch, inactive=(ALICE,))
-
+    if owner == "none" or (sharing, owner) == ("private", "off"):
+        assert await agents.host_delete(instance.id, host_id="operator-host") == instance.home_id
+        return
     with pytest.raises(Refusal) as caught:
         await agents.host_delete(instance.id, host_id="operator-host")
-    assert caught.value.reason == ("owner-active" if custody == "personal" else "managers-active")
-    expected = (
-        f"{instance.id} is an AI assistant and its owner's account is active: the owner deletes it in the product"
-        if custody == "personal"
-        else f"{instance.id} is an AI employee with a manager who can sign in: a manager deletes it in the product"
-    )
-    assert str(caught.value) == expected
+    assert caught.value.reason == "owner-active"
+    assert str(caught.value) == f"{instance.id} has an owner who can sign in: its owner deletes it in the product"
     async with sf() as session:
         row, home = await session.get(AgentInstanceRow, instance.id), await session.get(SpaceRow, instance.home_id)
         assert row.status == home.status == "active"
@@ -165,6 +175,8 @@ async def test_host_delete_exhausted_generation_rolls_back_both_rows(instances, 
 async def test_host_delete_refuses_missing_and_unfinished_instances(instances, monkeypatch, with_home):
     agents, _files, sf, _catalog = instances
     pending = await pending_creation(agents, with_home=with_home)
+    async with sf() as session, session.begin():
+        (await session.get(AgentInstanceRow, pending.id)).sharing = "private"
     inactive_humans(agents, monkeypatch)
     with pytest.raises(AgentDenied, match="unavailable"):
         await agents.host_delete(operation(), host_id="operator-host")
@@ -172,7 +184,6 @@ async def test_host_delete_refuses_missing_and_unfinished_instances(instances, m
         await agents.host_delete(pending.id, host_id="operator-host")
     async with sf() as session:
         assert (await session.get(AgentInstanceRow, pending.id)).status == "provisioning"
-        assert await session.get(AgentInstanceGrantRow, (pending.id, "alice")) is not None
 
 
 @pytest.mark.asyncio
@@ -206,7 +217,7 @@ async def test_host_delete_rechecks_eligibility_after_dry_run(instances, monkeyp
     monkeypatch.setattr(agents.directory, "human", original)
     with pytest.raises(Refusal) as caught:
         await agents.host_delete(instance.id, host_id="operator-host")
-    assert caught.value.reason == "managers-active"
+    assert caught.value.reason == "owner-active"
     async with sf() as session:
         assert (await session.get(AgentInstanceRow, instance.id)).status == "active"
         assert (await session.get(SpaceRow, instance.home_id)).status == "active"

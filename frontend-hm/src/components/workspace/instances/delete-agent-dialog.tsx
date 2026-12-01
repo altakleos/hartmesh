@@ -127,9 +127,7 @@ export function DeletedAgentNavigation() {
     const query = new URLSearchParams({ deleted: agent.name });
     if (!applied.result.space_released && !applied.unverified)
       query.set("clearing", "1");
-    router.push(
-      `/workspace/${agent.custody === "personal" ? "assistants" : "employees"}?${query}`,
-    );
+    router.push(`/workspace/assistants?${query}`);
   }, [applied, router]);
   return null;
 }

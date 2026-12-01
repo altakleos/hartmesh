@@ -12,6 +12,7 @@ from deerflow.persistence.telegram_bots.model import TelegramOutboxRow
 
 async def stopped(e, cause):
     e.channel._now = lambda: e.sender.outbox.clock()
+    from _telegram_work_test_support import previous_owner
     from test_agent_work_records import command
     from test_telegram_work_event_intents import activate, setup
 
@@ -20,7 +21,8 @@ async def stopped(e, cause):
     e.stopped_execution = execution
     current = await e.human.work.get(actor=e.actor, instance_id=e.instance.id, work_id=work["id"])
     extra = {"attempt_id": scope.attempt_id} if cause == "stop" else {"objective": "Changed assignment"} if cause == "edit" else {}
-    await e.human.work.command(actor=peer, instance_id=e.instance.id, work_id=work["id"], request=command(current, cause, **extra), can_stop=True)
+    async with previous_owner(e, peer):
+        await e.human.work.command(actor=peer, instance_id=e.instance.id, work_id=work["id"], request=command(current, cause, **extra), can_stop=True)
     run.status = "interrupted"
     await scope.finish(execution, run, settled=True)
     await worker.tick()

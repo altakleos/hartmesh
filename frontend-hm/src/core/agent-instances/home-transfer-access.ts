@@ -1,8 +1,7 @@
 import { UnauthorizedError } from "@/core/api/errors";
 import { userSchema } from "@/core/auth/types";
-import { getSpace } from "@/core/spaces/api";
 
-import { getInstance } from "./api";
+import { getInstance, getInstanceHome } from "./api";
 import { hasCeiling, INSPECT } from "./presentation";
 
 export type TransferHome = {
@@ -24,7 +23,7 @@ export async function checkHomeTransferAccess(
       signal,
     }),
     getInstance(home.instanceId, signal),
-    getSpace(home.homeId, signal),
+    getInstanceHome(home.instanceId, signal),
   ]);
   if (response.status === 401 || response.status === 403)
     throw new UnauthorizedError();

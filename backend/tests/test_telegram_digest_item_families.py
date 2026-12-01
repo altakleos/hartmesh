@@ -408,12 +408,11 @@ async def test_routing_member_cannot_drop_original_response(work_delivery, monke
     from app.telegram_bots.work_digest_items import DigestItems
     from app.telegram_bots.work_routing_delivery import WorkRoutingSources
     from app.telegram_bots.work_routing_event_delivery import WorkRoutingEventDelivery
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 
     e = work_delivery
     routing, member, req, peer = await routing_event(e, monkeypatch, "cannot_provide")
     async with e.db.sessions.begin() as writer:
-        (await writer.get(AgentInstanceGrantRow, (e.instance.id, peer.subject_id))).permissions = 2
+        await e.db.hold(writer, e.instance.id, peer.subject_id, None)
     assert await WorkRoutingEventDelivery(routing).materialize(e.link, member)
     digests, _batch, callback = await one_member_digest(e, member, routing=routing.reader)
     items = DigestItems(digests=digests, requests=e.plans, routing=routing)

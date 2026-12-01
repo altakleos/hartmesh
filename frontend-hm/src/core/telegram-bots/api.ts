@@ -165,6 +165,7 @@ const REFUSAL_KEYS = new Map<string, TelegramKey>([
   ["telegram-unreachable", "refusal.unreachable"],
   ["too-many-codes", "refusal.tooManyCodes"],
   ["agent-not-found", "refusal.agentGone"],
+  ["unavailable", "refusal.agentGone"],
   ["policy-off", "state.notAllowedConnect"],
   ["ceiling", "refusal.ceiling"],
   ["timezone-required", "refusal.noTimezone"],

@@ -4,8 +4,46 @@ import { fetch } from "@/core/api/fetcher";
 import { getBackendBaseURL } from "@/core/config";
 import type { ExecutionReason } from "@/core/features/api";
 import type { UserMemory } from "@/core/memory/types";
+import { StorageRequestError, type StorageSpace } from "@/core/spaces/api";
 
 export type Custody = "personal" | "company";
+
+/** What the server says of a synth, in place of the fields the screens read. */
+interface ServerInstance {
+  sharing?: "private" | "shared";
+  access?: "owner" | "shared";
+  owner_id?: string | null;
+  creator_id?: string;
+}
+
+/**
+ * Fill in the older fields the screens still read: which of the two texts a
+ * synth has, one person answerable for it, and what the reader may do.
+ */
+export function readInstance<T>(payload: T): T {
+  const row = payload as T & ServerInstance;
+  if (!row.sharing) return payload;
+  return {
+    ...payload,
+    custody: kindOf(row),
+    ...(row.access
+      ? {
+          permissions: row.access === "owner" ? 7 : 3,
+          supervisor: {
+            kind: "human",
+            subject_id: row.owner_id ?? row.creator_id ?? "",
+          },
+        }
+      : {}),
+  };
+}
+
+export function kindOf(row: {
+  sharing?: "private" | "shared";
+  custody?: Custody;
+}): Custody {
+  return row.custody ?? (row.sharing === "private" ? "personal" : "company");
+}
 
 export interface AgentInstance {
   id: string;
@@ -212,24 +250,57 @@ export function operationID() {
   return crypto.randomUUID().replaceAll("-", "");
 }
 
-export function listInstances(
+/** "personal" lists the reader's own synths, "company" those shared with them. */
+export async function listInstances(
   custody?: Custody,
   offset = 0,
   signal?: AbortSignal,
 ) {
   const query = new URLSearchParams({ limit: "100", offset: String(offset) });
-  if (custody) query.set("custody", custody);
-  return request<InstanceList>(`${base()}?${query}`, { signal });
+  if (custody) query.set("filter", custody === "personal" ? "mine" : "shared");
+  const list = await request<InstanceList>(`${base()}?${query}`, { signal });
+  return Array.isArray(list.instances)
+    ? { ...list, instances: list.instances.map(readInstance) }
+    : list;
 }
 
 export function removeUnfinished(id: string, signal?: AbortSignal) {
   return request<void>(base(id), { method: "DELETE", signal });
 }
 
-export function getInstance(id: string, signal?: AbortSignal) {
-  return request<AgentInstanceDetail>(`${base(id)}?include_deleted=true`, {
-    signal,
+export async function getInstance(id: string, signal?: AbortSignal) {
+  return readInstance(
+    await request<AgentInstanceDetail>(base(id), { signal }),
+  );
+}
+
+/**
+ * The synth's Home as the generic file routes describe a Space, for the Files
+ * tab. Those routes answer a Home as unknown: what a person may do there
+ * follows from their access to the synth.
+ */
+export async function getInstanceHome(
+  id: string,
+  signal?: AbortSignal,
+): Promise<StorageSpace> {
+  const instance = await getInstance(id, signal).catch((error: unknown) => {
+    throw error instanceof InstanceApiError
+      ? new StorageRequestError(error.status, error.message, error.reason)
+      : error;
   });
+  if (!instance.home_id || instance.home_generation == null)
+    throw new StorageRequestError(404, "Space is unavailable");
+  return {
+    id: instance.home_id,
+    backing_handle: instance.home_id,
+    name: instance.name,
+    custody: { kind: "company", principal: null },
+    mode: "native",
+    generation: instance.home_generation,
+    status: "active",
+    permissions: instance.permissions & 4 ? 27 : 17,
+    storage_state: "available",
+  };
 }
 
 export function listInstanceRoles(signal?: AbortSignal) {
@@ -247,8 +318,13 @@ export function listInstanceConversations(
   );
 }
 
-export function createInstance(body: CreateInstance, signal?: AbortSignal) {
-  return write<AgentInstance>(base(), "POST", body, signal);
+export async function createInstance(
+  { supervisor_id: _chosen, ...body }: CreateInstance,
+  signal?: AbortSignal,
+) {
+  return readInstance(
+    await write<AgentInstance>(base(), "POST", body, signal),
+  );
 }
 
 export interface CompanyCopyRequest {
@@ -258,21 +334,35 @@ export interface CompanyCopyRequest {
   supervisor_id?: string;
 }
 
-export function createCompanyCopy(
+export async function createCompanyCopy(
   id: string,
-  body: CompanyCopyRequest,
+  { supervisor_id: _chosen, ...body }: CompanyCopyRequest,
   signal?: AbortSignal,
 ) {
-  return write<AgentInstance>(`${base(id)}/company-copy`, "POST", body, signal);
+  return readInstance(
+    await write<AgentInstance>(
+      `${base(id)}/company-copy`,
+      "POST",
+      body,
+      signal,
+    ),
+  );
 }
 
-export function renameInstance(
+export async function renameInstance(
   id: string,
   generation: number,
   name: string,
   signal?: AbortSignal,
 ) {
-  return write<AgentInstance>(base(id), "PATCH", { generation, name }, signal);
+  return readInstance(
+    await write<AgentInstance>(
+      base(id),
+      "PATCH",
+      { generation, name },
+      signal,
+    ),
+  );
 }
 
 export function getInstanceDefinition(id: string, signal?: AbortSignal) {
@@ -283,11 +373,16 @@ export function getInstanceDefinition(id: string, signal?: AbortSignal) {
   }>(`${base(id)}/definition`, { signal });
 }
 
-export function getInstanceGrants(id: string, signal?: AbortSignal) {
-  return request<{ grants: { user_id: string; permissions: number }[] }>(
-    `${base(id)}/grants`,
-    { signal },
-  );
+export async function getInstanceGrants(id: string, signal?: AbortSignal) {
+  const { grants } = await request<{
+    grants: { user_id: string; access: "owner" | "shared" }[];
+  }>(`${base(id)}/grants`, { signal });
+  return {
+    grants: grants.map(({ user_id, access }) => ({
+      user_id,
+      permissions: access === "owner" ? 7 : 3,
+    })),
+  };
 }
 
 export function getInstanceLifecycle(id: string, signal?: AbortSignal) {
@@ -297,17 +392,20 @@ export function getInstanceLifecycle(id: string, signal?: AbortSignal) {
   );
 }
 
-export function changeInstanceLifecycle(
+export async function changeInstanceLifecycle(
   id: string,
   body: LifecycleChange,
   signal?: AbortSignal,
 ) {
-  return write<{
+  const result = await write<{
     instance: AgentInstance;
     complete: boolean;
     operation_id: string;
     space_released?: boolean;
   }>(`${base(id)}/lifecycle`, "POST", body, signal);
+  return result.instance
+    ? { ...result, instance: readInstance(result.instance) }
+    : result;
 }
 
 export function createInstanceConversation(
@@ -323,14 +421,15 @@ export function createInstanceConversation(
   );
 }
 
-export function getConversationInstance(
+export async function getConversationInstance(
   threadId: string,
   signal?: AbortSignal,
 ) {
-  return request<{ instance: AgentInstance | null }>(
+  const { instance } = await request<{ instance: AgentInstance | null }>(
     `${base()}/conversations/${encodeURIComponent(threadId)}/instance`,
     { signal },
   );
+  return { instance: instance && readInstance(instance) };
 }
 
 export function getInstanceMemory(id: string, signal?: AbortSignal) {
@@ -378,17 +477,19 @@ export function importInstanceMemory(
   );
 }
 
-export function abandonInstanceLifecycle(
+export async function abandonInstanceLifecycle(
   id: string,
   body: { generation: number; operation_id: string },
   signal?: AbortSignal,
 ) {
-  return write<{ instance: AgentInstance; complete: true; abandoned: true }>(
-    `${base(id)}/lifecycle/abandon`,
-    "POST",
-    body,
-    signal,
-  );
+  const result = await write<{
+    instance: AgentInstance;
+    complete: true;
+    abandoned: true;
+  }>(`${base(id)}/lifecycle/abandon`, "POST", body, signal);
+  return result.instance
+    ? { ...result, instance: readInstance(result.instance) }
+    : result;
 }
 
 export type WorkPriority = "low" | "normal" | "high" | "urgent";

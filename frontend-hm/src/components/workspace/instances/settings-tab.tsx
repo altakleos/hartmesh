@@ -159,16 +159,6 @@ function SettingsControls() {
             {copy.restore}
           </Button>
         )}
-        {(instance.status === "active" || instance.status === "suspended") && (
-          <Button
-            type="button"
-            variant="outline"
-            disabled={unavailable || unconfirmed}
-            onClick={() => setConfirmation("archive")}
-          >
-            {copy.archive}
-          </Button>
-        )}
         {instance.status === "archived" && (
           <Button
             type="button"

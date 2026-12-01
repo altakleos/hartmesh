@@ -38,9 +38,9 @@ def network_request():
     )
 
 
-async def permissions(e, value):
+async def hold(e, held):
     async with e.db.sessions.begin() as writer:
-        await writer.execute(update(AgentInstanceGrantRow).where(AgentInstanceGrantRow.instance_id == e.link.agent_ref, AgentInstanceGrantRow.user_id == e.link.owner_user_id).values(permissions=value))
+        await e.db.hold(writer, e.link.agent_ref, e.link.owner_user_id, held)
 
 
 @pytest_asyncio.fixture
@@ -103,7 +103,7 @@ async def offer(e):
     return await e.services.outbox.get(e.link, identity)
 
 
-@pytest.mark.parametrize("custody", ["personal", "company"])
+@pytest.mark.parametrize("sharing", ["private", "shared"])
 @pytest.mark.parametrize(
     "locale,scope,labels",
     [
@@ -111,12 +111,11 @@ async def offer(e):
         ("zh-CN", "所有对话和任务", ["允许 5 分钟", "继续阻止"]),
     ],
 )
-async def test_manager_gets_only_the_actual_request_card(network, custody, locale, scope, labels):
+async def test_manager_gets_only_the_actual_request_card(network, sharing, locale, scope, labels):
     e = network
     await e.db.settings.update(e.link.owner_user_id, locale=locale)
     async with e.db.sessions.begin() as writer:
-        await writer.execute(update(AgentInstanceRow).where(AgentInstanceRow.id == e.link.agent_ref).values(custody=custody, owner_id=e.link.owner_user_id if custody == "personal" else None))
-    await permissions(e, 7)
+        await writer.execute(update(AgentInstanceRow).where(AgentInstanceRow.id == e.link.agent_ref).values(sharing=sharing))
     await offer(e)
     e.request.enqueue("sendMessage", result=sent(e, identity=701))
     await drain(e)
@@ -128,6 +127,7 @@ async def test_manager_gets_only_the_actual_request_card(network, custody, local
 
 async def test_use_without_manage_cannot_publish_a_network_card(network):
     e = network
+    await hold(e, "shared")
     with pytest.raises(CallbackRefused, match="net.blocked_ask"):
         await offer(e)
     async with e.db.sessions() as reader:
@@ -137,9 +137,8 @@ async def test_use_without_manage_cannot_publish_a_network_card(network):
 
 async def test_manager_withdrawal_holds_an_unsent_card(network):
     e = network
-    await permissions(e, 7)
     item = await offer(e)
-    await permissions(e, 1)
+    await hold(e, "shared")
     assert (await e.services.eligibility(e.link, item, item.parts[-1])).decision != "allow"
     await drain(e)
     assert not any(call.endpoint == "sendMessage" for call in e.request.calls)
@@ -147,7 +146,6 @@ async def test_manager_withdrawal_holds_an_unsent_card(network):
 
 async def test_withdrawn_manager_press_writes_no_act_and_stages_no_answer(network):
     e = network
-    await permissions(e, 7)
     await offer(e)
     e.request.enqueue("sendMessage", result=sent(e, identity=701))
     await drain(e)
@@ -155,7 +153,7 @@ async def test_withdrawn_manager_press_writes_no_act_and_stages_no_answer(networ
         raw = await reader.scalar(select(TelegramCallbackRow).where(TelegramCallbackRow.kind == "network"))
         identity = raw.id
     row = await e.services.callbacks.get(identity)
-    await permissions(e, 1)
+    await hold(e, "shared")
     with pytest.raises(CallbackRefused, match="net.blocked_ask"):
         await e.services.human_inputs.execute_callback(e.channel, row, update_id=1500)
     e.services.turns.accept_staged.assert_not_awaited()
@@ -170,13 +168,12 @@ async def test_withdrawn_manager_press_writes_no_act_and_stages_no_answer(networ
 
 async def test_manager_withdrawal_inside_sdk_limiter_prevents_raw_card(network):
     e = network
-    await permissions(e, 7)
     await offer(e)
     limiter, changed = e.channel.bot.rate_limiter, []
 
     async def waited(delay):
         limiter._short_hold_until = 0
-        await permissions(e, 1)
+        await hold(e, "shared")
         changed.append(True)
 
     limiter._sleep = waited
@@ -189,7 +186,6 @@ async def test_manager_withdrawal_inside_sdk_limiter_prevents_raw_card(network):
 
 async def test_manager_withdrawal_inside_action_writer_rolls_back_the_press(network, monkeypatch):
     e = network
-    await permissions(e, 7)
     await offer(e)
     e.request.enqueue("sendMessage", result=sent(e, identity=701))
     await drain(e)
@@ -201,7 +197,7 @@ async def test_manager_withdrawal_inside_action_writer_rolls_back_the_press(netw
     async def lock(*args, **kwargs):
         result = await actual(*args, **kwargs)
         if not changed:
-            await kwargs["session"].execute(update(AgentInstanceGrantRow).where(AgentInstanceGrantRow.instance_id == e.link.agent_ref).values(permissions=1))
+            await e.db.hold(kwargs["session"], e.link.agent_ref, e.link.owner_user_id, "shared")
             changed.append(True)
         return result
 
@@ -217,7 +213,6 @@ async def test_manager_withdrawal_inside_action_writer_rolls_back_the_press(netw
 
 async def test_current_manager_answer_keeps_existing_act_and_resume_protocol(network):
     e = network
-    await permissions(e, 7)
     await offer(e)
     e.request.enqueue("sendMessage", result=sent(e, identity=701))
     await drain(e)
@@ -237,7 +232,6 @@ async def test_current_manager_answer_keeps_existing_act_and_resume_protocol(net
 
 async def test_unwitnessed_network_request_cannot_create_a_card(network):
     e = network
-    await permissions(e, 7)
     e.seed["messages"][-1]["content"]["artifact"]["human_input"]["details"]["host"] = "forged.example"
     with pytest.raises(ValueError):
         await offer(e)
@@ -255,10 +249,9 @@ async def test_mixed_file_remains_deliverable_after_manage_is_withdrawn(network,
     e.seed = mixed_basis(e.record, paths=("/mnt/user-data/outputs/result.txt",), payload=network_request())
     e.services.file_bytes_budget = FileBytesBudget(50_000_000)
     e.services.model_source = ModelSource(read_output=e.coordinator.read_output, human_input_source=e.services.human_inputs.source, outbox=e.services.outbox, http_owner=e.http_client)
-    await permissions(e, 7)
     item = await offer(e)
     assert item.payload["reply_basis"]["version"] == 7
-    await permissions(e, 3)
+    await hold(e, "shared")
     e.request.enqueue("sendDocument", result=sent(e, identity=701))
     await drain(e)
     assert e.native_reads == ["outputs/result.txt"]
@@ -281,7 +274,6 @@ async def test_final_sdk_snapshot_cannot_send_retired_card(network, change):
     from deerflow.persistence.user.model import UserRow
 
     e = network
-    await permissions(e, 7)
     await offer(e)
     limiter, changed = e.channel.bot.rate_limiter, []
 
@@ -294,7 +286,8 @@ async def test_final_sdk_snapshot_cannot_send_retired_card(network, change):
         elif change == "released":
             connection.execute(update(UserRow).where(UserRow.id == e.link.owner_user_id).values(released_at=datetime.now(UTC)))
         elif change == "manage":
-            connection.execute(update(AgentInstanceGrantRow).where(AgentInstanceGrantRow.instance_id == e.link.agent_ref).values(permissions=1))
+            connection.execute(insert(AgentInstanceGrantRow).values(instance_id=e.link.agent_ref, user_id=e.link.owner_user_id))
+            connection.execute(e.db.access_lost())
         elif change == "protected":
             connection.execute(insert(TelegramInstancePolicyRow).values(instance_id=e.link.agent_ref, policy="protected", updated_by=e.link.owner_user_id, updated_at=datetime.now(UTC)))
         elif change == "lifetime":

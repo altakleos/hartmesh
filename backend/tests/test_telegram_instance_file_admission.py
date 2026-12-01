@@ -14,8 +14,7 @@ from _telegram_repository_test_support import db as db
 from sqlalchemy import delete, select, update
 from test_telegram_instance_publication import publication as publication
 
-from deerflow.agent_instances.contract import AgentPermission
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentInstanceRow
+from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.base import Base
 from deerflow.persistence.spaces.files import SpaceBackingRow, SpaceFileOperationRow
 from deerflow.persistence.spaces.lifecycle import SpaceAttachmentRow, SpaceBackupRow, SpaceMountRow, StorageHostReplacementRow
@@ -55,7 +54,7 @@ async def prepare_file_home(e, tmp_path, monkeypatch):
     files = SpaceFiles(registry, catalog)
     actor = PrincipalRef("human", e.link.owner_user_id)
     home = await files.create(actor=actor, name="File admission Home", custody=Custody.personal(actor), mode=MutationMode.NATIVE)
-    view = await agents.get(actor=actor, instance_id=e.link.agent_ref, permission=AgentPermission.USE)
+    view = await agents.get(actor=actor, instance_id=e.link.agent_ref)
     await registry.set_grant(actor=actor, space_id=home.id, expected_generation=home.generation, subject=view.principal, permissions=Permission.READ | Permission.WRITE | Permission.EXPORT, acknowledge_existing_data=True)
     async with e.db.sessions.begin() as writer:
         await writer.execute(update(AgentInstanceRow).where(AgentInstanceRow.id == view.id).values(home_id=home.id))
@@ -102,7 +101,7 @@ async def test_lost_use_precedes_readiness_and_home_diagnostics(file_admission, 
 
     e = file_admission
     async with e.db.sessions.begin() as writer:
-        await writer.execute(update(AgentInstanceGrantRow).values(permissions=2))
+        await writer.execute(e.db.access_lost())
 
     async def forbidden(*args, **kwargs):
         raise AssertionError("No storage fact may precede current Use")
@@ -122,7 +121,7 @@ async def test_prepared_file_access_rechecks_mutable_authority_in_write_transact
     access = await prepare_file_write(e.live.authority, e.link, current=lambda: e.active[0])
     async with e.db.sessions.begin() as writer:
         if change == "grant":
-            await writer.execute(update(AgentInstanceGrantRow).values(permissions=2))
+            await writer.execute(e.db.access_lost())
         elif change == "status":
             await writer.execute(update(AgentInstanceRow).values(status="suspended"))
         elif change == "generation":
@@ -155,7 +154,7 @@ async def test_use_withdrawn_after_receipt_preflight_cannot_write_bytes(file_adm
     async def put(**kwargs):
         entered.append(True)
         async with e.db.sessions.begin() as writer:
-            await writer.execute(update(AgentInstanceGrantRow).values(permissions=2))
+            await writer.execute(e.db.access_lost())
         return await original(**kwargs)
 
     monkeypatch.setattr(e.files, "put_unique", put)
@@ -188,7 +187,7 @@ async def test_refusal_after_file_intent_marks_only_that_write_failed(file_admis
                 if change == "space_grant":
                     await writer.execute(delete(SpaceGrantRow).where(SpaceGrantRow.space_id == e.home.id))
                 elif change == "use":
-                    await writer.execute(update(AgentInstanceGrantRow).values(permissions=2))
+                    await writer.execute(e.db.access_lost())
                 elif change == "policy":
                     writer.add(TelegramInstancePolicyRow(instance_id=e.link.agent_ref, policy="off", updated_by=e.link.owner_user_id, updated_at=datetime.now(UTC)))
                 else:

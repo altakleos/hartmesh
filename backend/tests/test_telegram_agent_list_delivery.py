@@ -73,7 +73,7 @@ async def test_lost_use_never_reaches_the_raw_sdk(delivery, when):
 
     async def withdraw(*args):
         async with e.db.sessions.begin() as writer:
-            await writer.execute(update(AgentInstanceGrantRow).values(permissions=2))
+            await e.db.hold_every(writer, e.link.owner_user_id, None)
         changed.append(True)
         e.channel.bot.rate_limiter._short_hold_until = 0
 
@@ -93,7 +93,7 @@ async def test_obsolete_list_does_not_hold_up_later_fixed_replies(delivery):
     e = delivery
     identity = await offer(e)
     async with e.db.sessions.begin() as writer:
-        await writer.execute(update(AgentInstanceGrantRow).values(permissions=2))
+        await e.db.hold_every(writer, e.link.owner_user_id, None)
     e.clock.advance(1)  # The later reply must sort after the list under this frozen clock.
     await e.services.outbox.plan_product(e.link, source_id="after-list", parts=[{"kind": "text", "source_ref": {"key": "hello.privacy", "values": {}}}])
     await drain(e)
@@ -127,9 +127,6 @@ async def test_final_sdk_fence_rechecks_the_full_list_scope(delivery, change):
     from deerflow.persistence.user.access import DisabledIdentityRow
 
     e = delivery
-    if change == "inspect":
-        async with e.db.sessions.begin() as writer:
-            await writer.execute(update(AgentInstanceGrantRow).values(permissions=3))
     identity = await offer(e)
     changed = []
     limiter = e.channel.bot.rate_limiter
@@ -138,7 +135,7 @@ async def test_final_sdk_fence_rechecks_the_full_list_scope(delivery, change):
         limiter._short_hold_until = 0
         async with e.db.sessions.begin() as writer:
             if change == "inspect":
-                await writer.execute(update(AgentInstanceGrantRow).values(permissions=1))
+                await e.db.hold_every(writer, e.link.owner_user_id, None)
             elif change == "deleted":
                 await writer.execute(update(AgentInstanceRow).values(status="deleted"))
             elif change == "open_bot":
@@ -184,7 +181,7 @@ async def many_employees(e):
             agent.update(id=identity, principal_id="agent:" + identity, home_id=fields["id"], creation_id=uuid4().hex)
             writer.add(AgentInstanceRow(**agent))
             await writer.flush()
-            writer.add(AgentInstanceGrantRow(instance_id=identity, user_id=e.link.owner_user_id, permissions=1))
+            writer.add(AgentInstanceGrantRow(instance_id=identity, user_id=e.link.owner_user_id))
 
 
 @pytest.mark.parametrize("relocate", [False, True])
@@ -213,7 +210,7 @@ async def test_multipart_list_defers_links_and_preserves_acknowledged_lines(deli
 async def test_empty_list_keeps_owner_authority_without_any_target_rows(delivery):
     e = delivery
     async with e.db.sessions.begin() as writer:
-        await writer.execute(update(AgentInstanceGrantRow).values(permissions=2))
+        await e.db.hold_every(writer, e.link.owner_user_id, None)
     assert await e.channel.handle_update(message(e, 1901, content="/employees"))
     e.request.enqueue("sendMessage", result=sent(e, identity=901))
     await drain(e)
@@ -224,13 +221,10 @@ async def test_empty_list_keeps_owner_authority_without_any_target_rows(delivery
 
 @pytest.mark.parametrize("empty", [False, True])
 async def test_assistants_dispatch_reads_the_bound_owners_personal_list(delivery, empty):
-    from deerflow.persistence.agent_instances.model import AgentInstanceRow
 
     e = delivery
     async with e.db.sessions.begin() as writer:
-        await writer.execute(update(AgentInstanceRow).values(custody="personal", owner_id=e.link.owner_user_id))
-        if empty:
-            await writer.execute(update(AgentInstanceGrantRow).values(permissions=2))
+        await e.db.hold_every(writer, e.link.owner_user_id, None if empty else "owner")
     assert await e.channel.handle_update(message(e, 1901, content="/assistants"))
     e.request.enqueue("sendMessage", result=sent(e, identity=901))
     await drain(e)

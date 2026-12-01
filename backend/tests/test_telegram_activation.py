@@ -13,7 +13,6 @@ from sqlalchemy import func, select
 from test_telegram_work_actions import actions as actions
 
 from deerflow.agent_instances.work import AgentWork
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow, AgentWorkRow
 from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramBotLinkRow, TelegramOutboxRow
 from deerflow.runtime.runs.manager import CancelOutcome
@@ -234,7 +233,7 @@ async def test_manager_loss_after_original_read_refuses_physical_stop(actions, m
         reads.append(True)
         if len(reads) == 2:
             async with e.db.sessions.begin() as writer:
-                (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.link.owner_user_id))).permissions = 3
+                await e.db.hold(writer, e.instance.id, e.link.owner_user_id, "shared")
         return value
 
     monkeypatch.setattr(e.acts.work, "attempt_for_stop", read)

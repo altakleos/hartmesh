@@ -74,7 +74,6 @@ async def test_explicit_work_list_is_full_and_protected_with_notifications_off(w
 @pytest.mark.asyncio
 @pytest.mark.parametrize("change", ["inbox", "snapshot", "inspect"])
 async def test_final_sdk_work_view_check_rejects_changed_origin_and_authority(work_delivery, monkeypatch, change):
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
     from deerflow.persistence.telegram_bots.model import TelegramCallbackRow, TelegramInboundMarkRow
 
     e = work_delivery
@@ -96,7 +95,7 @@ async def test_final_sdk_work_view_check_rejects_changed_origin_and_authority(wo
                     snapshot = await writer.get(TelegramCallbackRow, token)
                     snapshot.payload = {**snapshot.payload, "work_ids": []}
                 else:
-                    (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.link.owner_user_id))).permissions = 1
+                    await e.db.hold(writer, e.instance.id, e.link.owner_user_id, None)
         return settings
 
     monkeypatch.setattr(sources.settings, "get", retire)

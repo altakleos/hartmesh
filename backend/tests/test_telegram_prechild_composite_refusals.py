@@ -18,13 +18,12 @@ from test_telegram_supervisor import _supervisor_logging as _supervisor_logging
 
 from app.telegram_bots.assign import DraftAssignment
 from app.telegram_bots.assignment_drafts import AssignmentDrafts
-from app.telegram_bots.authority import get_local_provider
 from app.telegram_bots.render import render
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentInstanceRow
+from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow
 from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramCallbackRow, TelegramOutboxRow
 
-SAVE_CHANGES = ["capability", "inspect", "paused", "use", "read-ceiling", "work-off", "work-off-observer", "work-off-no-base", "readiness-paused", "readiness-admin", "readiness-unknown"]
+SAVE_CHANGES = ["capability", "paused", "use", "read-ceiling", "work-off", "work-off-observer", "work-off-no-base", "readiness-paused", "readiness-admin", "readiness-unknown"]
 
 
 async def set_work_policy(e, writer, enabled):
@@ -112,7 +111,7 @@ async def test_committed_save_explains_unadmitted_start(capture_environment, mon
                                 await set_work_policy(e, writer, True)
                             else:
                                 assert race == "manage"
-                                (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.link.owner_user_id))).permissions = 3
+                                await e.hold(writer, e.instance.id, e.link.owner_user_id, "shared")
                 return value
 
             async def final_policy(*args, **kwargs):
@@ -155,12 +154,12 @@ async def test_committed_save_explains_unadmitted_start(capture_environment, mon
                     captured.append((act.body, act.result, state["child_id"], act.attempts, state["authorized_at"]))
                     if change == "paused":
                         (await writer.get(AgentInstanceRow, e.instance.id)).status = "suspended"
-                    elif change in {"inspect", "use"}:
-                        (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.link.owner_user_id))).permissions = 1 if change == "inspect" else 2
+                    elif change == "use":
+                        await e.hold(writer, e.instance.id, e.link.owner_user_id, None)
                     elif change.startswith("work-off"):
                         await set_work_policy(e, writer, False)
                         if change == "work-off-observer":
-                            (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.link.owner_user_id))).permissions = 3
+                            await e.hold(writer, e.instance.id, e.link.owner_user_id, "shared")
                 if change in {"capability", "read-ceiling"} or change.startswith("readiness-"):
                     from deerflow.config.authorization_config import AuthorizationConfig
 
@@ -202,7 +201,7 @@ async def test_committed_save_explains_unadmitted_start(capture_environment, mon
             e.clock.advance(5)
             await e.host.sender.tick()
             await e.host.sender.drain()
-        supervisor = await get_local_provider().get_user(e.instance.supervisor.subject_id)
+        supervisor = await e.owner_account()
         key = "agent.paused" if change == "paused" else "access.agent_off" if change in {"use", "read-ceiling"} else "assign.no_work" if change.startswith("work-off") else "denied.start"
         if change.startswith("readiness-"):
             key = "unavailable.files_unchecked" if change == "readiness-admin" else "unavailable.paused"
@@ -212,7 +211,7 @@ async def test_committed_save_explains_unadmitted_start(capture_environment, mon
             name=e.instance.name,
             supervisor=str(supervisor.email),
             product=e.host.product_name,
-            custody=e.instance.custody,
+            custody="company",
             reader_is_administrator=change == "readiness-admin",
             code="files-unchecked" if change == "readiness-admin" else None,
         )
@@ -245,10 +244,10 @@ async def test_committed_save_explains_unadmitted_start(capture_environment, mon
                     assert expected not in sent
         if change != "readiness-unknown" and race is None:
             assert any(expected == text or expected + "\n" in text for text in sent), sent
-        if change in {"capability", "inspect"}:
+        if change in {"capability", "use"}:
             monkeypatch.setattr(peek_loaded_app_config(), "authorization", authorization)
             async with e.e.sf.begin() as writer:
-                (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.link.owner_user_id))).permissions = 7
+                await e.hold(writer, e.instance.id, e.link.owner_user_id, "owner")
             result = await resume(control.id)
             assert result.continuation["activation_continuation"]["phase"] == "refused"
             async with e.e.sf() as reader:

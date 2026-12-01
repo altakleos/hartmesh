@@ -162,11 +162,9 @@ async def test_cancelled_adapter_operation_drains_write_and_releases_budget(file
 
 @pytest.mark.parametrize("change", ["use", "lifetime"])
 async def test_limiter_rechecks_file_authority_before_any_sdk_effect(file_admission, monkeypatch, change):
-    from sqlalchemy import update
 
     from app.telegram_bots.authority import AuthorityUnavailable
     from deerflow.agent_instances.contract import AgentDenied
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 
     e = file_admission
     source, file, request, reads = await delivery(e, monkeypatch)
@@ -176,7 +174,7 @@ async def test_limiter_rechecks_file_authority_before_any_sdk_effect(file_admiss
         limiter._short_hold_until = 0
         if change == "use":
             async with e.db.sessions.begin() as writer:
-                await writer.execute(update(AgentInstanceGrantRow).values(permissions=2))
+                await writer.execute(e.db.access_lost())
         else:
             e.active[0] = False
 

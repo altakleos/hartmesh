@@ -14,16 +14,17 @@ from test_work_execution import activation, run_record
 from deerflow.agent_instances.work_contract import DelegateWork, WorkSource
 from deerflow.agent_instances.work_execution import WorkExecution
 from deerflow.agent_instances.work_execution_contract import ReportWork
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 from deerflow.persistence.agent_instances.work import AgentWorkRow
-from deerflow.persistence.spaces.model import SpaceGrantRow
-from deerflow.spaces.contract import Permission, SpaceDenied
+from deerflow.spaces.contract import SpaceDenied
 
 
 @pytest_asyncio.fixture
 async def work_exports(work_delivery, tmp_path, monkeypatch, request):
     e = await prepare_file_home(work_delivery, tmp_path, monkeypatch)
     mode = getattr(request, "param", None)
+    # A result whose file is in a Space that is no synth's Home.
+    external = mode is not None and mode.startswith("external_")
+    mode = mode.removeprefix("external_") if external else mode
     album = mode == "done_album_event"
     if album:
         mode = "done_event"
@@ -56,24 +57,8 @@ async def work_exports(work_delivery, tmp_path, monkeypatch, request):
     e.home = await e.files.registry.get(actor=e.instance.principal, space_id=e.home.id)
     await e.files.mkdir(actor=e.instance.principal, space_id=e.home.id, expected_generation=e.home.generation, operation_id=uuid4().hex, path="outputs")
     await e.files.write(actor=e.instance.principal, space_id=e.home.id, expected_generation=e.home.generation, operation_id=uuid4().hex, path="outputs/result.txt", content=b"verified result", create=True)
-    async with e.db.sessions.begin() as writer:
-        writer.add(SpaceGrantRow(space_id=e.home.id, principal_kind="human", subject_id=e.actor.subject_id, permissions=int(Permission.READ | Permission.EXPORT)))
-    if mode == "waiting":
-        from app.gateway.auth.models import User
-        from deerflow.persistence.agent_instances.model import AgentInstanceRow
-
-        e.reviewer = await e.live.users.create_user(User(email="result-reviewer@example.com"))
-        async with e.db.sessions.begin() as writer:
-            writer.add(AgentInstanceGrantRow(instance_id=e.instance.id, user_id=str(e.reviewer.id), permissions=7))
-            writer.add(SpaceGrantRow(space_id=e.home.id, principal_kind="human", subject_id=str(e.reviewer.id), permissions=int(Permission.READ)))
-            (await writer.get(AgentInstanceRow, e.instance.id)).supervisor_id = str(e.reviewer.id)
-    if mode == "unrouted":
-        from deerflow.persistence.agent_instances.model import AgentInstanceRow
-
-        async with e.db.sessions.begin() as writer:
-            (await writer.get(AgentInstanceRow, e.instance.id)).supervisor_id = "missing-reviewer"
     e.source_space = e.home
-    if album or mode in {"external", "review_album"}:
+    if external or album or mode in {"external", "review_album"}:
         from deerflow.spaces.contract import Custody, MutationMode
 
         e.source_space = await e.files.create(actor=e.actor, name="Shared evidence", custody=Custody.personal(e.actor), mode=MutationMode.NATIVE)
@@ -103,6 +88,16 @@ async def work_exports(work_delivery, tmp_path, monkeypatch, request):
     if suggestion:
         await scope.report(execution, ReportWork(operation_id=uuid4().hex, expected_revision=current["revision"], action="suggest", statement="S" * 4096 if long_suggestion else "Review the older evidence next."))
         current = (await scope.context(execution))["work"]
+    if mode in {"waiting", "unrouted"}:
+        from app.gateway.auth.models import User
+
+        # The result waits for the owner: a colleague, or nobody.
+        owner_id = None
+        if mode == "waiting":
+            e.reviewer = await e.live.users.create_user(User(email="result-reviewer@example.com"))
+            owner_id = str(e.reviewer.id)
+        async with e.db.sessions.begin() as writer:
+            await e.db.hold(writer, e.instance.id, e.actor.subject_id, "shared", next_owner=owner_id)
     await scope.report(execution, ReportWork(operation_id=uuid4().hex, expected_revision=current["revision"], action="outcome", statement="The findings are verified.", sources=sources))
     await scope.finish(execution, run, settled=True)
     e.result = await e.human.work.get(actor=e.actor, instance_id=e.instance.id, work_id=record["id"])
@@ -138,12 +133,12 @@ async def test_canonical_result_file_exports_as_recipient_without_workspace(work
     e = work_exports
     access = await prepare(e)
     assert await access.read(max_bytes=50) == b"verified result"
-    assert e.export_calls == [(e.actor, e.home.id, "outputs/result.txt", 50)]
+    assert [(call[0].subject_id, *call[1:]) for call in e.export_calls] == [(e.actor.subject_id, e.home.id, "outputs/result.txt", 50)]
     assert e.native_reads == ["outputs/result.txt"]
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("change", ["outcome", "evidence", "source", "assignment", "instance_grant", "space_grant"])
+@pytest.mark.parametrize("change", ["outcome", "evidence", "source", "assignment", "access"])
 async def test_changed_result_authority_prevents_native_read(work_exports, change):
     from app.telegram_bots.producer import ProductSourceRetired
     from deerflow.agent_instances.contract import AgentDenied
@@ -162,10 +157,8 @@ async def test_changed_result_authority_prevents_native_read(work_exports, chang
             row.assignment_revision += 1
             row.outcome_assignment_revision = row.assignment_revision
             row.outcome = {**row.outcome, "assignment_revision": row.assignment_revision}
-        elif change == "instance_grant":
-            (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.actor.subject_id))).permissions = 1
         else:
-            (await writer.get(SpaceGrantRow, (e.home.id, "human", e.actor.subject_id))).permissions = int(Permission.READ)
+            await e.db.hold(writer, e.instance.id, e.actor.subject_id, None)
     with pytest.raises((ProductSourceRetired, AgentDenied, SpaceDenied)):
         await access.read(max_bytes=50)
     assert not e.native_reads

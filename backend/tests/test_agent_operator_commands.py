@@ -10,7 +10,7 @@ import pytest
 import pytest_asyncio
 from _storage_spaces_test_support import make_storage_fixture, operation
 from sqlalchemy import select
-from test_agent_instances import definition
+from test_agent_instances import definition, host
 from test_native_create_bridge import fixture as fixture
 
 from app.gateway.auth.models import User
@@ -25,7 +25,7 @@ from deerflow.persistence.run.model import RunChangeClockRow, RunRow
 from deerflow.persistence.run.sql import RunRepository
 from deerflow.persistence.spaces.files import SpaceBackingRow, SpaceFileOperationRow
 from deerflow.persistence.spaces.lifecycle import SpaceAttachmentRow, SpaceMountRow, StorageHostReplacementRow
-from deerflow.persistence.spaces.model import SpaceEventRow, SpaceGrantRow, SpaceRow
+from deerflow.persistence.spaces.model import SpaceRow
 from deerflow.persistence.user.access import DisabledIdentityRow, RoleLimitRow
 from deerflow.persistence.user.model import UserRow
 from deerflow.spaces.contract import PrincipalRef
@@ -82,9 +82,12 @@ async def operator(tmp_path, request, monkeypatch):
         yield command
 
 
-async def create(command, *, custody="personal", name="Analyst"):
+async def create(command, *, custody="personal", name="Analyst", sharing="private"):
     owner = command.fixture.owner
-    return await command.agents.create(actor=PrincipalRef("human", str(owner.id)), creation_id=operation(), name=name, custody=custody, supervisor=PrincipalRef("human", str(owner.id)), definition=definition(str(owner.id)))
+    agent = await command.agents.create(actor=PrincipalRef("human", str(owner.id)), creation_id=operation(), name=name, custody=custody, definition=definition(str(owner.id)))
+    async with command.fixture.sf() as session, session.begin():
+        (await session.get(AgentInstanceRow, agent.id)).sharing = sharing
+    return agent
 
 
 @pytest.mark.asyncio
@@ -99,18 +102,21 @@ async def test_list_reads_current_accounts_and_inflight_runs_without_updating_bi
     document = await operator.run("list", all=False)
     assert document["returncode"] == 0 and document["count"] == 1 and document["deleted_released"] == 0
     row = document["instances"][0]
-    assert (row["id"], row["kind"], row["owner_live"], row["supervisor"]["live"], row["runs_in_flight"], row["attempts_unresolved"]) == (agent.id, "assistant", True, True, 1, 0)
+    assert (row["id"], row["sharing"], row["shared_with"], row["runs_in_flight"], row["attempts_unresolved"]) == (agent.id, "private", 0, 1, 0)
+    assert (row["previous_owner_id"], row["ownerless_reason"], row["ownerless_since"]) == (None, None, None)
+    assert not {"kind", "custody", "supervisor", "owner_live"} & row.keys()
     assert row["space"]["verified"] is True and row["workspace"] is None
     assert row["last_run_at"] is not None and row["execution"] == "ready"
     async with operator.fixture.sf() as session:
         binding = (await session.scalars(select(SpaceBackingRow))).one()
         assert (binding.max_bytes, binding.max_inodes) == before
-    await operator.repository.disable_identity("urn:hartmesh:local-account", str(operator.fixture.owner.id))
-    # Release is an independent persisted account state, read on the next call.
     async with operator.fixture.sf() as session, session.begin():
-        (await session.get(UserRow, str(operator.fixture.owner.id))).released_at = now
+        stored = await session.get(AgentInstanceRow, agent.id)
+        stored.sharing, stored.owner_id, stored.previous_owner_id, stored.ownerless_reason, stored.ownerless_since = "shared", None, str(operator.fixture.owner.id), "account-off", now
+        session.add(AgentInstanceGrantRow(instance_id=agent.id, user_id=str(operator.fixture.other.id)))
     row = (await operator.run("list", all=True))["instances"][0]
-    assert row["owner_live"] is row["supervisor"]["live"] is False
+    assert (row["sharing"], row["shared_with"], row["previous_owner_id"], row["ownerless_reason"]) == ("shared", 1, str(operator.fixture.owner.id), "account-off")
+    assert datetime.fromisoformat(row["ownerless_since"]) == now
 
 
 @pytest.mark.asyncio
@@ -171,7 +177,7 @@ async def test_status_requires_actual_gateway_lifetime_and_keeps_daemon_outage_a
 async def test_status_counts_committed_transitions_since_gateway_start_not_intent_dates(operator):
     from app.gateway.gateway_observation import publish
 
-    agent, other = await create(operator), await create(operator, custody="company")
+    agent, other = await create(operator), await create(operator, custody="company", sharing="shared")
     start = datetime.now(UTC) - timedelta(seconds=10)
     old, recent = start - timedelta(days=1), start + timedelta(seconds=1)
     lifetime = publish(operator.fixture.path, started_at=start)
@@ -249,6 +255,7 @@ async def test_status_counts_committed_transitions_since_gateway_start_not_inten
         assert document["returncode"] == 0 and document["storage"] == document["execution"] == "ready"
         assert document["since_gateway_start"] == {"at": start.isoformat(), "attachments_fenced": {"operator": 1}, "work_attempts_settled": 1, "file_operations_settled": 1}
         assert document["host_id"] == "current-daemon" and document["attachments_active"] == 0
+        assert document["instances"] == {"provisioning": 0, "active": 2, "suspended": 0, "deleted": 0, "ownerless": 0, "private": 1, "shared": 1}
     finally:
         lifetime.close()
 
@@ -435,7 +442,7 @@ async def test_close_workspace_uses_original_graph_and_never_cancels_or_finalize
     provider = ContainedProvider()
     attachments = SpaceAttachments(operator.files, provider)
     storage = (operator.files, operator.fixture.sf, operator.fixture.catalog, attachments, provider)
-    _gateway, saved, _captured, objects, calls = await prepare(storage, fixture, space_id=agent.home_id, actor=PrincipalRef("human", str(operator.fixture.owner.id)))
+    _gateway, saved, _captured, objects, calls = await prepare(storage, fixture, space_id=agent.home_id, actor=host(agent, PrincipalRef("human", str(operator.fixture.owner.id))))
     provider._operator_only = True
     evidence = NativeEvidenceReader(fixture[0].pool, daemon_id=provider.host_id)
     provider._containment_scope = OperatorResidentContainmentScopes(files=operator.files, adapter=provider, evidence=evidence)
@@ -889,208 +896,6 @@ async def test_offline_rollback_refuses_active_pool_or_home_writer_and_checks_ev
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("prior_status", ["active", "suspended", "archived"])
-async def test_supervise_uses_product_lifecycle_and_preserves_status_and_attribution(operator, prior_status):
-    agent = await create(operator, custody="company")
-    async with operator.fixture.sf() as session, session.begin():
-        (await session.get(UserRow, str(operator.fixture.owner.id))).released_at = datetime.now(UTC)
-        (await session.get(AgentInstanceRow, agent.id)).status = prior_status
-    document = await operator.run("supervise", instance_id=agent.id, email=str(operator.fixture.other.email), issuer=None, subject=None, end_running_work=False, wait_seconds=0)
-    assert document["returncode"] == 0 and document["verdict"] == "changed" and document["grants"] == {"instance": 7, "space": 27}
-    assert document["previous"]["id"] == str(operator.fixture.owner.id) and document["previous"]["live"] is False
-    assert document["supervisor"]["id"] == str(operator.fixture.other.id) and document["lifecycle_operation_id"]
-    async with operator.fixture.sf() as session:
-        row = await session.get(AgentInstanceRow, agent.id)
-        assert row.status == prior_status and row.supervisor_id == str(operator.fixture.other.id)
-        assert row.generation == document["generation"] == agent.generation + 1
-        assert (await session.get(AgentInstanceGrantRow, (agent.id, str(operator.fixture.other.id)))).permissions == 7
-        assert (await session.get(SpaceGrantRow, (agent.home_id, "human", str(operator.fixture.other.id)))).permissions == 27
-        lifecycle = await session.get(AgentLifecycleRow, (agent.id, document["lifecycle_operation_id"]))
-        assert lifecycle.phase == "complete" and lifecycle.actor_id == str(operator.fixture.other.id) and lifecycle.prior_status == prior_status
-        events = (await session.scalars(select(SpaceEventRow).where(SpaceEventRow.space_id == agent.home_id, SpaceEventRow.action.in_(("operator-supervise-intent", "grant"))).order_by(SpaceEventRow.generation))).all()
-        intent = next(event for event in events if event.action == "operator-supervise-intent")
-        grant = next(event for event in events if event.action == "grant" and event.actor_id == str(operator.fixture.other.id))
-        assert grant.generation == intent.generation + 1 and grant.details["operator_host_id"] == "current-daemon"
-        assert (grant.actor_kind, grant.actor_id) == ("human", str(operator.fixture.other.id))
-    repeated = await operator.run("supervise", instance_id=agent.id, email=str(operator.fixture.other.email), issuer=None, subject=None, end_running_work=False, wait_seconds=0)
-    assert repeated["verdict"] == "unchanged" and repeated["lifecycle_operation_id"] is None
-
-
-@pytest.mark.asyncio
-async def test_supervise_resumes_only_its_exact_intent_after_the_first_grant_commits(operator, monkeypatch):
-    agent = await create(operator, custody="company")
-    async with operator.fixture.sf() as session, session.begin():
-        (await session.get(UserRow, str(operator.fixture.owner.id))).released_at = datetime.now(UTC)
-    original = operator.files.registry.host_grant
-
-    async def interrupted(*_args, **_kwargs):
-        raise OSError("Interrupted before the Space grant")
-
-    monkeypatch.setattr(operator.files.registry, "host_grant", interrupted)
-    with pytest.raises(OSError, match="Interrupted before the Space grant"):
-        await operator.run("supervise", instance_id=agent.id, email=str(operator.fixture.other.email), issuer=None, subject=None, end_running_work=False, wait_seconds=0)
-    async with operator.fixture.sf() as session:
-        assert (await session.get(AgentInstanceGrantRow, (agent.id, str(operator.fixture.other.id)))).permissions == 7
-        assert await session.get(SpaceGrantRow, (agent.home_id, "human", str(operator.fixture.other.id))) is None
-        before = (await session.scalars(select(SpaceEventRow).where(SpaceEventRow.space_id == agent.home_id, SpaceEventRow.action == "operator-supervise-intent"))).one()
-        facts = before.generation, before.details, before.created_at
-    monkeypatch.setattr(operator.files.registry, "host_grant", original)
-    document = await operator.run("supervise", instance_id=agent.id, email=str(operator.fixture.other.email), issuer=None, subject=None, end_running_work=False, wait_seconds=0)
-    assert document["verdict"] == "changed"
-    async with operator.fixture.sf() as session:
-        after = (await session.scalars(select(SpaceEventRow).where(SpaceEventRow.space_id == agent.home_id, SpaceEventRow.action == "operator-supervise-intent"))).one()
-        assert (after.generation, after.details, after.created_at) == facts
-        assert document["lifecycle_operation_id"] == after.details["lifecycle_operation_id"]
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("which", ["home", "instance"])
-async def test_supervise_reserves_enough_generation_room_before_publishing_a_manager(operator, which):
-    agent = await create(operator, custody="company")
-    async with operator.fixture.sf() as session, session.begin():
-        (await session.get(UserRow, str(operator.fixture.owner.id))).released_at = datetime.now(UTC)
-        if which == "home":
-            (await session.get(SpaceRow, agent.home_id)).generation = 2**31 - 2
-        else:
-            (await session.get(AgentInstanceRow, agent.id)).generation = 2**31 - 1
-    with pytest.raises(Exception, match="generation"):
-        await operator.run("supervise", instance_id=agent.id, email=str(operator.fixture.other.email), issuer=None, subject=None, end_running_work=False, wait_seconds=0)
-    async with operator.fixture.sf() as session:
-        assert await session.get(AgentInstanceGrantRow, (agent.id, str(operator.fixture.other.id))) is None
-        assert await session.get(SpaceGrantRow, (agent.home_id, "human", str(operator.fixture.other.id))) is None
-        assert (await session.scalars(select(SpaceEventRow).where(SpaceEventRow.space_id == agent.home_id, SpaceEventRow.action == "operator-supervise-intent"))).all() == []
-
-
-@pytest.mark.asyncio
-async def test_supervise_rechecks_manager_liveness_after_held_containment_proof_before_closure(operator, fixture):
-    from test_native_resident_containment_scope import prepare
-    from test_storage_spaces_attachments import ContainedProvider
-
-    from app.gateway.agent_operator_contract import CommandRefused
-    from deerflow.spaces.attachments import SpaceAttachments
-    from deerflow.spaces.native_create_evidence import NativeEvidenceReader
-    from deerflow.spaces.operator_containment import OperatorResidentContainmentScopes
-
-    agent = await create(operator, custody="company")
-    provider = ContainedProvider()
-    attachments = SpaceAttachments(operator.files, provider)
-    _gateway, saved, _captured, objects, calls = await prepare(
-        (operator.files, operator.fixture.sf, operator.fixture.catalog, attachments, provider), fixture, space_id=agent.home_id, actor=PrincipalRef("human", str(operator.fixture.owner.id))
-    )
-    provider._operator_only = True
-    evidence = NativeEvidenceReader(fixture[0].pool, daemon_id=provider.host_id)
-    provider._containment_scope = OperatorResidentContainmentScopes(files=operator.files, adapter=provider, evidence=evidence)
-    operator.adapter, operator.attachments = provider, None
-    entered, release = asyncio.Event(), asyncio.Event()
-
-    async def held():
-        entered.set()
-        await release.wait()
-        operator.attachments = attachments
-
-    operator._attachment_factory = held
-    async with operator.fixture.sf() as session, session.begin():
-        (await session.get(UserRow, str(operator.fixture.owner.id))).released_at = datetime.now(UTC)
-    task = asyncio.create_task(operator.run("supervise", instance_id=agent.id, email=str(operator.fixture.other.email), issuer=None, subject=None, end_running_work=False, wait_seconds=0))
-    try:
-        await asyncio.wait_for(entered.wait(), 5)
-        async with operator.fixture.sf() as session, session.begin():
-            (await session.get(UserRow, str(operator.fixture.owner.id))).released_at = None
-        release.set()
-        with pytest.raises(CommandRefused, match="manager who can sign in"):
-            await task
-        assert objects and not any(command[1] in ("stop", "rm") for command in calls)
-        async with operator.fixture.sf() as session:
-            assert (await session.get(SpaceAttachmentRow, saved.attachment_id)).phase == "active"
-            assert await session.get(AgentInstanceGrantRow, (agent.id, str(operator.fixture.other.id))) is None
-    finally:
-        release.set()
-        await asyncio.gather(task, return_exceptions=True)
-        evidence.close()
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("changed", ["host", "target"])
-async def test_supervise_partial_grant_cannot_be_resumed_by_another_host_or_target(operator, monkeypatch, changed):
-    agent = await create(operator, custody="company")
-    async with operator.fixture.sf() as session, session.begin():
-        (await session.get(UserRow, str(operator.fixture.owner.id))).released_at = datetime.now(UTC)
-    original = operator.files.registry.host_grant
-
-    async def interrupted(*_args, **_kwargs):
-        raise OSError("lost before Home grant")
-
-    monkeypatch.setattr(operator.files.registry, "host_grant", interrupted)
-    arguments = dict(instance_id=agent.id, email=str(operator.fixture.other.email), issuer=None, subject=None, end_running_work=False, wait_seconds=0)
-    with pytest.raises(OSError, match="lost before Home grant"):
-        await operator.run("supervise", **arguments)
-    monkeypatch.setattr(operator.files.registry, "host_grant", original)
-    if changed == "host":
-        operator.adapter.host_id = "another-daemon"
-    else:
-        third = User(email="third@example.com")
-        await operator.repository.create_user(third)
-        arguments["email"] = str(third.email)
-    with pytest.raises(RuntimeError, match="exact host and target"):
-        await operator.run("supervise", **arguments)
-    async with operator.fixture.sf() as session:
-        intents = (await session.scalars(select(SpaceEventRow).where(SpaceEventRow.space_id == agent.home_id, SpaceEventRow.action == "operator-supervise-intent"))).all()
-        assert len(intents) == 1 and intents[0].details["target_id"] == str(operator.fixture.other.id)
-        assert (await session.get(AgentInstanceRow, agent.id)).supervisor_id == str(operator.fixture.owner.id)
-        assert await session.get(SpaceGrantRow, (agent.home_id, "human", str(operator.fixture.other.id))) is None
-
-
-@pytest.mark.asyncio
-async def test_supervise_lost_home_grant_ack_reuses_the_committed_intent_and_grant(operator, monkeypatch):
-    agent = await create(operator, custody="company")
-    async with operator.fixture.sf() as session, session.begin():
-        (await session.get(UserRow, str(operator.fixture.owner.id))).released_at = datetime.now(UTC)
-    original = operator.files.registry.host_grant
-
-    async def lost_ack(*args, **kwargs):
-        await original(*args, **kwargs)
-        raise OSError("lost Home grant acknowledgement")
-
-    monkeypatch.setattr(operator.files.registry, "host_grant", lost_ack)
-    arguments = dict(instance_id=agent.id, email=str(operator.fixture.other.email), issuer=None, subject=None, end_running_work=False, wait_seconds=0)
-    with pytest.raises(OSError, match="lost Home grant acknowledgement"):
-        await operator.run("supervise", **arguments)
-    monkeypatch.setattr(operator.files.registry, "host_grant", original)
-    document = await operator.run("supervise", **arguments)
-    assert document["verdict"] == "changed"
-    async with operator.fixture.sf() as session:
-        events = (await session.scalars(select(SpaceEventRow).where(SpaceEventRow.space_id == agent.home_id, SpaceEventRow.actor_id == str(operator.fixture.other.id)))).all()
-        assert [event.action for event in sorted(events, key=lambda row: row.generation)] == ["operator-supervise-intent", "grant"]
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("phase", ["home-grant", "lifecycle"])
-async def test_supervise_rechecks_old_manager_at_each_authority_boundary(operator, monkeypatch, phase):
-    agent = await create(operator, custody="company")
-    async with operator.fixture.sf() as session, session.begin():
-        (await session.get(UserRow, str(operator.fixture.owner.id))).released_at = datetime.now(UTC)
-    original = operator.files.registry.host_grant
-
-    async def reactivated(*args, **kwargs):
-        if phase == "lifecycle":
-            await original(*args, **kwargs)
-        async with operator.fixture.sf() as session, session.begin():
-            (await session.get(UserRow, str(operator.fixture.owner.id))).released_at = None
-        if phase == "home-grant":
-            await original(*args, **kwargs)
-
-    monkeypatch.setattr(operator.files.registry, "host_grant", reactivated)
-    with pytest.raises(RuntimeError, match="manager who can sign in"):
-        await operator.run("supervise", instance_id=agent.id, email=str(operator.fixture.other.email), issuer=None, subject=None, end_running_work=False, wait_seconds=0)
-    async with operator.fixture.sf() as session:
-        assert (await session.get(AgentInstanceRow, agent.id)).supervisor_id == str(operator.fixture.owner.id)
-        assert (await session.get(AgentInstanceGrantRow, (agent.id, str(operator.fixture.other.id)))).permissions == 7
-        grant = await session.get(SpaceGrantRow, (agent.home_id, "human", str(operator.fixture.other.id)))
-        assert (grant.permissions if grant else None) == (27 if phase == "lifecycle" else None)
-        assert (await session.scalars(select(AgentLifecycleRow).where(AgentLifecycleRow.instance_id == agent.id))).all() == []
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize("payload", ["[]", "null", '{"facts":[]}'])
 @pytest.mark.parametrize("discard", [False, True])
 async def test_settle_malformed_receipt_remains_inspectable_and_can_be_explicitly_discarded(operator, payload, discard):
@@ -1113,144 +918,6 @@ async def test_settle_malformed_receipt_remains_inspectable_and_can_be_explicitl
     assert (receipt.path.read_bytes(), receipt.path.stat().st_ino) == before
     async with operator.fixture.sf() as session:
         assert (await session.get(SpaceFileOperationRow, (agent.home_id, identifier))).phase == ("failed" if discard else "pending")
-
-
-@pytest.mark.asyncio
-async def test_supervise_handoff_allows_a_later_independently_orphaned_recovery(operator):
-    agent = await create(operator, custody="company")
-    earlier = operation()
-    async with operator.fixture.sf() as session, session.begin():
-        (await session.get(UserRow, str(operator.fixture.owner.id))).released_at = datetime.now(UTC)
-        current = await session.get(AgentInstanceRow, agent.id)
-        current.generation += 1
-        current.status = "suspended"
-        home = await session.get(SpaceRow, agent.home_id)
-        session.add(
-            AgentLifecycleRow(
-                instance_id=agent.id,
-                operation_id=earlier,
-                actor_id=str(operator.fixture.owner.id),
-                generation=agent.generation,
-                home_generation=home.generation,
-                home_id=agent.home_id,
-                request={"action": "suspend"},
-                attachment_ids=[],
-                phase="pending",
-                prior_status="active",
-            )
-        )
-    arguments = dict(instance_id=agent.id, email=str(operator.fixture.other.email), issuer=None, subject=None, end_running_work=False, wait_seconds=0)
-    first = await operator.run("supervise", **arguments)
-    assert first["verdict"] == "manager_added" and first["returncode"] == 2
-    repeated = await operator.run("supervise", **arguments)
-    assert repeated["verdict"] == "manager_added" and repeated["grants"] == {"instance": 7, "space": 27}
-    # A human manager resolves the earlier product operation. Later, every
-    # manager leaves; a different live person must be recoverable independently.
-    async with operator.fixture.sf() as session, session.begin():
-        (await session.get(AgentLifecycleRow, (agent.id, earlier))).phase = "complete"
-        (await session.get(UserRow, str(operator.fixture.other.id))).released_at = datetime.now(UTC)
-    third = User(email="replacement@example.com")
-    await operator.repository.create_user(third)
-    arguments["email"] = str(third.email)
-    second = await operator.run("supervise", **arguments)
-    assert second["verdict"] == "changed" and second["supervisor"]["id"] == str(third.id)
-    async with operator.fixture.sf() as session:
-        intents = (await session.scalars(select(SpaceEventRow).where(SpaceEventRow.space_id == agent.home_id, SpaceEventRow.action == "operator-supervise-intent"))).all()
-        assert len(intents) == 2 and intents[0].details != intents[1].details
-
-
-@pytest.mark.asyncio
-async def test_supervise_resumes_its_own_pending_lifecycle_without_new_grants(operator, monkeypatch):
-    from deerflow.spaces.attachments import AttachmentPending, SpaceAttachments
-
-    agent = await create(operator, custody="company")
-    async with operator.fixture.sf() as session, session.begin():
-        (await session.get(UserRow, str(operator.fixture.owner.id))).released_at = datetime.now(UTC)
-    original = SpaceAttachments.retire
-
-    async def interrupted(self, **kwargs):
-        await original(self, **kwargs)
-        raise AttachmentPending("Confirmation was interrupted")
-
-    monkeypatch.setattr(SpaceAttachments, "retire", interrupted)
-    arguments = dict(instance_id=agent.id, email=str(operator.fixture.other.email), issuer=None, subject=None, end_running_work=False, wait_seconds=0)
-    first = await operator.run("supervise", **arguments)
-    assert first["verdict"] == "manager_added" and first["returncode"] == 2
-    async with operator.fixture.sf() as session:
-        pending = (await session.scalars(select(AgentLifecycleRow).where(AgentLifecycleRow.instance_id == agent.id))).one()
-        assert pending.phase == "pending" and pending.actor_id == str(operator.fixture.other.id)
-        selected_id = pending.operation_id
-        assert (await session.get(AgentInstanceRow, agent.id)).status == "suspended"
-    monkeypatch.setattr(SpaceAttachments, "retire", original)
-    second = await operator.run("supervise", **arguments)
-    assert second["verdict"] == "changed" and second["lifecycle_operation_id"] == selected_id
-    async with operator.fixture.sf() as session:
-        assert (await session.get(AgentLifecycleRow, (agent.id, selected_id))).phase == "complete"
-        assert (await session.get(AgentInstanceRow, agent.id)).status == "active"
-        events = (await session.scalars(select(SpaceEventRow).where(SpaceEventRow.space_id == agent.home_id, SpaceEventRow.actor_id == str(operator.fixture.other.id)))).all()
-        assert {event.action for event in events} == {"operator-supervise-intent", "grant"}
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("interruption", [None, "pending-retry", "later-orphan"])
-async def test_supervise_hands_off_a_real_product_lifecycle_started_after_the_grants(operator, monkeypatch, interruption):
-    from deerflow.agent_instances.lifecycle import InstanceLifecycle
-    from deerflow.spaces.attachments import AttachmentPending, SpaceAttachments
-
-    agent = await create(operator, custody="company")
-    async with operator.fixture.sf() as session, session.begin():
-        (await session.get(UserRow, str(operator.fixture.owner.id))).released_at = datetime.now(UTC)
-    # A newly admitted human manager starts an ordinary lifecycle at precisely
-    # the grant gap. Its genuine withdrawal must remain the product's operation.
-    operator.attachments = SpaceAttachments(operator.files, operator.adapter)
-    host_grant, retire, product_id = operator.files.registry.host_grant, SpaceAttachments.retire, operation()
-
-    async def pending_retire(self, **kwargs):
-        await retire(self, **kwargs)
-        raise AttachmentPending("Product confirmation is pending")
-
-    async def product_at_gap(*args, **kwargs):
-        await host_grant(*args, **kwargs)
-        monkeypatch.setattr(SpaceAttachments, "retire", pending_retire)
-        try:
-            result = await InstanceLifecycle(operator.agents).change(actor=PrincipalRef("human", str(operator.fixture.other.id)), instance_id=agent.id, expected_generation=agent.generation, operation_id=product_id, action="archive")
-            assert result["complete"] is False
-        finally:
-            monkeypatch.setattr(SpaceAttachments, "retire", retire)
-
-    monkeypatch.setattr(operator.files.registry, "host_grant", product_at_gap)
-    arguments = dict(instance_id=agent.id, email=str(operator.fixture.other.email), issuer=None, subject=None, end_running_work=False, wait_seconds=0)
-    handoff = operator._handoff_recovery
-    if interruption:
-
-        async def interrupted(*_args):
-            raise OSError("Handoff publication interrupted")
-
-        monkeypatch.setattr(operator, "_handoff_recovery", interrupted)
-        with pytest.raises(OSError, match="Handoff publication interrupted"):
-            await operator.run("supervise", **arguments)
-        monkeypatch.setattr(operator, "_handoff_recovery", handoff)
-        monkeypatch.setattr(operator.files.registry, "host_grant", host_grant)
-        if interruption == "later-orphan":
-            async with operator.fixture.sf() as session, session.begin():
-                (await session.get(AgentLifecycleRow, (agent.id, product_id))).phase = "complete"
-                (await session.get(AgentInstanceRow, agent.id)).status = "archived"
-                (await session.get(UserRow, str(operator.fixture.other.id))).released_at = datetime.now(UTC)
-            third = User(email="successor@example.com")
-            await operator.repository.create_user(third)
-            arguments["email"] = str(third.email)
-    result = await operator.run("supervise", **arguments)
-    assert (result["verdict"], result["returncode"]) == (("changed", 0) if interruption == "later-orphan" else ("manager_added", 2))
-    async with operator.fixture.sf() as session:
-        product = await session.get(AgentLifecycleRow, (agent.id, product_id))
-        assert product.phase == ("complete" if interruption == "later-orphan" else "pending") and product.request == {"action": "archive"} and product.actor_id == str(operator.fixture.other.id)
-        if interruption == "later-orphan":
-            current = await session.get(AgentInstanceRow, agent.id)
-            assert current.supervisor_id == str(third.id) and current.status == "archived"
-        else:
-            assert (await session.get(AgentInstanceRow, agent.id)).supervisor_id == str(operator.fixture.owner.id)
-            handoff_event = (await session.scalars(select(SpaceEventRow).where(SpaceEventRow.space_id == agent.home_id, SpaceEventRow.action == "operator-supervise-handoff"))).one()
-            assert handoff_event.details["blocking_operation_id"] == product_id
 
 
 @pytest.mark.asyncio

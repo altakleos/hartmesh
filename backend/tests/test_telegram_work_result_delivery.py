@@ -130,8 +130,9 @@ async def test_final_album_dispatch_admits_every_referenced_space_operation_guar
         return await original(*args, **kwargs)
 
     async def pending(writer, rows, requests, operation_id):
+        if at_dispatch:
+            checked.extend(requests)
         if at_dispatch and e.source_space.id in requests:
-            checked.append(set(requests))
             raise SpaceConflict("The second Space has a pending operation")
         if guard is not None:
             await guard(writer, rows, requests, operation_id)
@@ -142,7 +143,7 @@ async def test_final_album_dispatch_admits_every_referenced_space_operation_guar
     assert await e.sender.tick() == 1
     await e.sender.drain()
     assert at_dispatch and checked
-    assert checked[-1] == {e.home.id, e.source_space.id}
+    assert set(checked) == {e.home.id, e.source_space.id}
     assert len(e.native_reads) == 2
     assert not [call for call in e.channel.bot.request.calls if call.endpoint == "sendMediaGroup"]
     assert e.channel._services.file_bytes_budget.used == 0
@@ -180,8 +181,7 @@ async def test_card_transport_retry_does_not_resend_acknowledged_result_file(wor
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("work_exports", ["review"], indirect=True)
-@pytest.mark.parametrize("failure,key", [("missing", "file.out_failed"), ("large", "file.too_large_out"), ("grant", "file.no_access")])
+@pytest.mark.parametrize("work_exports,failure,key", [("review", "missing", "file.out_failed"), ("review", "large", "file.too_large_out"), ("external_review", "grant", "file.no_access")], indirect=["work_exports"])
 async def test_file_failure_notice_must_be_acknowledged_before_review_card(work_exports, failure, key):
     from test_telegram_bot_adapter import message
 
@@ -197,7 +197,7 @@ async def test_file_failure_notice_must_be_acknowledged_before_review_card(work_
         services.config = services.config.model_copy(update={"files": services.config.files.model_copy(update={"max_outbound_bytes": 3})})
     else:
         async with e.db.sessions.begin() as writer:
-            (await writer.get(SpaceGrantRow, (e.home.id, "human", e.actor.subject_id))).permissions = int(Permission.READ)
+            (await writer.get(SpaceGrantRow, (e.source_space.id, "human", e.actor.subject_id))).permissions = int(Permission.READ)
     assert await e.sender.tick() == 1
     await e.sender.drain()
     async with e.db.sessions() as reader:

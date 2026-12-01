@@ -31,7 +31,7 @@ async def second_wait(e, offers):
     async with e.db.sessions.begin() as writer:
         writer.add(UserRow(id=owner, email="second-capacity-owner@example.com", password_hash="fixture-unusable", system_role="user"))
         await writer.flush()
-        writer.add(AgentInstanceGrantRow(instance_id=e.instance.id, user_id=owner, permissions=7))
+        writer.add(AgentInstanceGrantRow(instance_id=e.instance.id, user_id=owner))
     await e.db.settings.ensure(owner, timezone="America/New_York", locale="en-US")
     link = await e.db.links.add(owner_user_id=owner, agent_kind="instance", agent_ref=e.instance.id, bot_id=9000000010, bot_username="second_capacity_fixture_bot", encrypted_token="wrapped-fixture", actor_id=owner)
     link = await e.db.links.bind(

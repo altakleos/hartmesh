@@ -7,7 +7,6 @@ from test_telegram_management_edit_prompt_barrier import acknowledge_cleanup, op
 from test_telegram_work_source_delivery import work_delivery as work_delivery
 from test_work_attention_pages import work_pages as work_pages
 
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 from deerflow.persistence.telegram_bots.model import TelegramCallbackRow, TelegramOutboxRow
 
 
@@ -31,7 +30,7 @@ async def test_prompt_fences_custody_after_real_cleanup_ack_and_final_read(work_
                     gesture = parent.payload["work_management_intent"]["origin"]["gesture_id"]
                     await writer.delete(await writer.get(TelegramCallbackRow, gesture))
                 elif drift == "grant":
-                    (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.link.owner_user_id))).permissions = 3
+                    await e.db.hold(writer, e.instance.id, e.link.owner_user_id, "shared")
                 elif drift == "editor":
                     parent.payload = {**parent.payload, "work_management_editor": {**parent.payload["work_management_editor"], "prompt_id": operation()}}
                 else:

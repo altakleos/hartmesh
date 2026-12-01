@@ -208,14 +208,13 @@ async def test_routing_no_controls_to_fresh_candidates_inherits_digest_age(work_
     from app.telegram_bots.work_routing_delivery import WorkRoutingSources
     from app.telegram_bots.work_routing_event_delivery import WorkRoutingEventDelivery
     from deerflow.agent_instances.human_input_contract import Respond
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
     from deerflow.persistence.telegram_bots.model import TelegramCallbackRow
 
     e = work_delivery
     plans, member, req, peer = await routing_event(e, monkeypatch, "cannot_provide")
     await e.human.respond(actor=e.actor, request_id=req["id"], request=Respond(operation_id=uuid4().hex, expected_request_revision=1, expected_assignment_revision=1, disposition="wrong_recipient", text="Ask another colleague."))
     async with e.db.sessions.begin() as writer:
-        (await writer.get(AgentInstanceGrantRow, (e.instance.id, peer.subject_id))).permissions = 2
+        await e.db.hold(writer, e.instance.id, peer.subject_id, None)
     assert await WorkRoutingEventDelivery(plans).materialize(e.link, member)
     digests, _batch, callback = await one_member_digest(e, member, routing=plans.reader)
     items = DigestItems(digests=digests, requests=e.plans, routing=plans)
@@ -226,7 +225,7 @@ async def test_routing_no_controls_to_fresh_candidates_inherits_digest_age(work_
         row = await writer.get(TelegramOutboxRow, identity)
         assert row.payload["work_request_basis"]["routing"]["recipients"] == []
         assert not list(await writer.scalars(select(TelegramCallbackRow).where(TelegramCallbackRow.group_id == row.parts[-1]["callback_group_id"])))
-        (await writer.get(AgentInstanceGrantRow, (e.instance.id, peer.subject_id))).permissions = 7
+        await e.db.hold(writer, e.instance.id, peer.subject_id, "shared")
     e.delivery_clock.advance(2)
     assert await e.sender.tick() == 1
     await e.sender.drain()

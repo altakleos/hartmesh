@@ -34,7 +34,6 @@ async def test_summary_final_provider_read_rejects_changed_complete_selection(wo
     from app.telegram_bots.summary_sources import SummaryReader
     from deerflow.agent_instances.contract import AgentDenied
     from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
     from deerflow.persistence.agent_instances.work import AgentWorkRow
 
     e = work_delivery
@@ -52,7 +51,7 @@ async def test_summary_final_provider_read_rejects_changed_complete_selection(wo
                     row = await writer.get(HumanInputRequestRow, e.request["id"])
                     row.state, row.closed_reason = "closed", "withdrawn"
                 elif change == "grant":
-                    (await writer.get(AgentInstanceGrantRow, (e.link.agent_ref, e.link.owner_user_id))).permissions = 1
+                    await e.db.hold(writer, e.link.agent_ref, e.link.owner_user_id, None)
                 else:
                     from copy import deepcopy
                     from uuid import uuid4

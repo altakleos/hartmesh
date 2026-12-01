@@ -169,7 +169,7 @@ def present_work_page(frame, *, link, owner_id, name, locale, protected=False, p
     if public_base_url is not None:
         from app.telegram_bots.pages import page_address
 
-        address = page_address("web.work", link, permissions=3, public_base_url=public_base_url)
+        address = page_address("web.work", link, permissions=agent_access.SHARED, public_base_url=public_base_url)
         if address is not None:
             keyboard.append([{"label": "label.open_work", "url": address}])
     chunks = split_html("\n".join(lines))

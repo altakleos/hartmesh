@@ -310,7 +310,6 @@ async def test_reveal_reads_new_comments_and_withholds_controls_until_all_chunks
 @pytest.mark.parametrize("withdraw", ["grant", "policy"])
 async def test_reveal_does_not_commit_consent_after_authority_withdrawal(work_delivery, monkeypatch, withdraw):
     from deerflow.agent_instances.contract import AgentDenied
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 
     e = work_delivery
     install(e)
@@ -321,7 +320,7 @@ async def test_reveal_does_not_commit_consent_after_authority_withdrawal(work_de
         result = await original(*args, **kwargs)
         async with e.db.sessions.begin() as writer:
             if withdraw == "grant":
-                (await writer.get(AgentInstanceGrantRow, (e.link.agent_ref, e.link.owner_user_id))).permissions = 1
+                await e.db.hold(writer, e.link.agent_ref, e.link.owner_user_id, None)
             else:
                 (await writer.get(TelegramInstancePolicyRow, e.link.agent_ref)).policy = "off"
         return result
@@ -431,7 +430,6 @@ async def test_reveal_authority_borrows_the_existing_writer_connection(work_deli
 @pytest.mark.asyncio
 async def test_reveal_final_outer_guard_cannot_bypass_current_permission(work_delivery):
     from deerflow.agent_instances.contract import AgentDenied
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 
     e = work_delivery
     install(e)
@@ -447,7 +445,7 @@ async def test_reveal_final_outer_guard_cannot_bypass_current_permission(work_de
             result = await base.check(writer)
             calls.append(True)
             if len(calls) == 3:
-                (await writer.get(AgentInstanceGrantRow, (e.link.agent_ref, e.link.owner_user_id))).permissions = 1
+                await e.db.hold(writer, e.link.agent_ref, e.link.owner_user_id, None)
                 await writer.flush()
             return result
 

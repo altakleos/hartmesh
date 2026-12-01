@@ -9,7 +9,7 @@ from test_telegram_agent_list_source import lists as lists
 from test_telegram_instance_presentation import presentation as presentation
 
 from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentInstanceRow
+from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.telegram_bots.model import TelegramBotLinkRow
 from deerflow.persistence.user.access import DisabledIdentityRow
 
@@ -28,7 +28,7 @@ async def test_one_final_snapshot_rejects_lost_list_authority(lists, change):
     owner = await e.services.prepare_live_owner(e.link.owner_user_id)
     async with e.db.sessions.begin() as writer:
         if change == "use":
-            await writer.execute(update(AgentInstanceGrantRow).values(permissions=2))
+            await e.db.hold_every(writer, e.link.owner_user_id, None)
         elif change in {"deleted", "name"}:
             await writer.execute(update(AgentInstanceRow).values(**({"status": "deleted"} if change == "deleted" else {"name": "Changed name"})))
         elif change == "open_bot":

@@ -89,13 +89,12 @@ async def test_failed_notice_uses_exact_recorded_run_reason(work_delivery, reaso
 @pytest.mark.asyncio
 @pytest.mark.parametrize("manager", [False, True])
 async def test_files_full_advice_and_navigation_follow_current_manager_grant(work_delivery, manager):
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 
     e = work_delivery
     e.live.config.model_extra["telegram_bots"] = {"public_base_url": "https://app.example.test"}
     item = await ended(e, "attempt.failed", reason="files-full")
     async with e.db.sessions.begin() as writer:
-        (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.actor.subject_id))).permissions = 7 if manager else 3
+        await e.db.hold(writer, e.instance.id, e.actor.subject_id, "owner" if manager else "shared")
     await prepare(e, item=item)
     message(e.channel.bot.request, identity=2821)
     assert await e.sender.tick() == 1
@@ -181,7 +180,6 @@ async def test_protected_interruption_show_uses_acknowledged_teaser(work_deliver
 @pytest.mark.asyncio
 @pytest.mark.parametrize("change", ["reason", "manager", "claim"])
 async def test_attempt_notice_final_source_and_grant_snapshot(work_delivery, monkeypatch, change):
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
     from deerflow.persistence.run.model import RunRow
 
     e = work_delivery
@@ -197,7 +195,7 @@ async def test_attempt_notice_final_source_and_grant_snapshot(work_delivery, mon
                 if change == "reason":
                     (await writer.get(RunRow, e.ended_run.run_id)).stop_reason = "busy"
                 elif change == "manager":
-                    (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.actor.subject_id))).permissions = 3
+                    await e.db.hold(writer, e.instance.id, e.actor.subject_id, "shared")
                 else:
                     (await writer.get(TelegramOutboxRow, item.id)).claim_id = "replaced-claim"
             changed.append(True)

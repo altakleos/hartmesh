@@ -27,7 +27,8 @@ from app.telegram_bots.gateway_client import GatewayClientOwner
 from deerflow.agent_instances.conversations import AgentConversations
 from deerflow.agent_instances.directory import InstanceDirectory
 from deerflow.agent_instances.service import AgentInstances
-from deerflow.persistence.agent_instances.model import AgentConversationRow, AgentDefinitionRevisionRow, AgentInstanceGrantRow, AgentInstanceRow
+from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow, AgentConversationRow, AgentDefinitionRevisionRow, AgentInstanceGrantRow, AgentInstanceRow
+from deerflow.persistence.agent_instances.work import AgentWorkRow
 from deerflow.persistence.base import Base
 from deerflow.persistence.channel_connections.model import ChannelConversationRow
 from deerflow.persistence.spaces.model import SpaceRow
@@ -41,7 +42,16 @@ pytestmark = pytest.mark.asyncio
 async def http_environment(db, monkeypatch):
     e = await environment(db, monkeypatch, off_loop=True)
     monkeypatch.setenv("DEER_FLOW_AUTH_DISABLED", "0")
-    tables = [SpaceRow.__table__, AgentDefinitionRevisionRow.__table__, AgentInstanceRow.__table__, AgentInstanceGrantRow.__table__, AgentConversationRow.__table__, ThreadMetaRow.__table__]
+    tables = [
+        SpaceRow.__table__,
+        AgentDefinitionRevisionRow.__table__,
+        AgentInstanceRow.__table__,
+        AgentInstanceGrantRow.__table__,
+        AgentWorkRow.__table__,
+        AgentConversationRow.__table__,
+        AgentConversationParticipantRow.__table__,
+        ThreadMetaRow.__table__,
+    ]
     async with db.engine.begin() as connection:
         if db.dialect == "sqlite":
             await connection.execute(text("BEGIN"))
@@ -134,10 +144,10 @@ async def test_create_replay_default_is_not_proof_when_real_binding_exists(db, m
                     id=agent,
                     principal_id="agent:" + agent,
                     name="Fixture AI employee",
-                    custody="company",
-                    owner_id=None,
+                    owner_id=e.link.owner_user_id,
                     creator_id=e.link.owner_user_id,
-                    supervisor_id=e.link.owner_user_id,
+                    sharing="shared",
+                    owner_set_how="created",
                     definition_revision=definition.revision,
                     home_id=home,
                     status="active",
@@ -147,8 +157,9 @@ async def test_create_replay_default_is_not_proof_when_real_binding_exists(db, m
                 )
             )
             await writer.flush()
-            writer.add(AgentInstanceGrantRow(instance_id=agent, user_id=e.link.owner_user_id, permissions=2))
-            writer.add(AgentConversationRow(thread_id=identity, instance_id=agent, requester_id=e.link.owner_user_id, creation_id=uuid4().hex))
+            writer.add(AgentConversationRow(thread_id=identity, instance_id=agent, requester_id=e.link.owner_user_id, creation_id=uuid4().hex, kind="telegram"))
+            await writer.flush()
+            writer.add(AgentConversationParticipantRow(thread_id=identity, user_id=e.link.owner_user_id))
         replay = await e.http_client.create_thread(e.link.owner_user_id, thread_id=identity, metadata={"channel_agent_name": "lead_agent"})
         assert replay["agent_instance"] is None  # the POST's default is unsafe proof
         if populated:

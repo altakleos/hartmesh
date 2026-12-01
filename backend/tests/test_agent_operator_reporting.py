@@ -8,6 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 import pytest_asyncio
+from test_agent_instances import host
 from test_agent_operator_commands import create
 from test_agent_operator_commands import operator as operator
 from test_native_create_bridge import fixture as fixture
@@ -40,7 +41,7 @@ async def workspace(operator, fixture, monkeypatch):
         ),
         fixture,
         space_id=agent.home_id,
-        actor=PrincipalRef("human", str(operator.fixture.owner.id)),
+        actor=host(agent, PrincipalRef("human", str(operator.fixture.owner.id))),
     )
     provider._operator_only = True
     evidence = NativeEvidenceReader(fixture[0].pool, daemon_id=provider.host_id)

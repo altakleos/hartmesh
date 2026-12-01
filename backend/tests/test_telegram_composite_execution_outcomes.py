@@ -183,7 +183,6 @@ async def test_explicit_composite_retry_keeps_child_and_closes_its_notice(work_d
 @pytest.mark.parametrize("damage", ["child_marker", "parent_forward", "root_body", "consent", "original_input", "inspect"])
 async def test_composite_notice_rechecks_actual_consent_after_limiter(work_delivery, monkeypatch, damage):
     from app.telegram_bots.work_actions import thaw
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
     from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramInboundMarkRow
 
     e = work_delivery
@@ -205,7 +204,7 @@ async def test_composite_notice_rechecks_actual_consent_after_limiter(work_deliv
                 callback = await writer.get(TelegramCallbackRow, parent_id)
                 callback.payload = {**callback.payload, "work_action_id": "e" * 32}
             elif damage == "inspect":
-                (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.link.owner_user_id))).permissions = 1
+                await e.db.hold(writer, e.instance.id, e.link.owner_user_id, None)
             else:
                 root = await writer.get(TelegramActRow, primary.continuation["delegate_source"]["draft_id"])
                 body = thaw(root.body)

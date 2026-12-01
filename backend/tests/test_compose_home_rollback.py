@@ -71,7 +71,7 @@ def test_reuse_checked_home_data_on_older_build(compose, session, version):
     directory = Path(f"/opt/hartmesh-rollback-{version}")
     older.command = ["docker", "compose", "--project-directory", str(directory), "--env-file", required("HARTMESH_BUNDLE_ENV_FILE")]
     expected_image = next(ref for ref in (directory / "images.txt").read_text(encoding="utf-8").splitlines() if "/hartmesh-backend@sha256:" in ref)
-    employees = json.loads(compose.psql("SELECT json_agg(row_to_json(a) ORDER BY a.home_id) FROM (SELECT id, home_id, custody FROM agent_instances WHERE status='active') a"))
+    employees = json.loads(compose.psql("SELECT json_agg(row_to_json(a) ORDER BY a.home_id) FROM (SELECT id, home_id, creation_request->>'custody' AS custody FROM agent_instances WHERE status='active') a"))
     unaffected = next(agent for agent in employees if agent["custody"] == "company")
     others = [agent for agent in employees if agent != unaffected]
     quiet, affected = others[0], others[-1]
