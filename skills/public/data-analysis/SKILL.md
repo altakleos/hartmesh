@@ -271,7 +271,7 @@ After analysis:
 
 The script automatically caches loaded data to avoid re-parsing files on every call:
 
-- On first load, files are parsed into a private DuckDB generation under the private chat workspace cache (`/mnt/user-data/workspace/.cache/data-analysis/generations-v1/`; `DATA_ANALYSIS_CACHE_DIR` overrides the location). Its writer closes before a complete generation and table map become visible together through an atomic manifest replacement
+- On first load, files are parsed into a private DuckDB generation under the private chat workspace cache (`/mnt/user-data/workspace/.cache/data-analysis/generations-v1/`, or `.cache/data-analysis/generations-v1/` under the directory the command runs in when an AI agent's workspace has no such directory; `DATA_ANALYSIS_CACHE_DIR` overrides the location). Its writer closes before a complete generation and table map become visible together through an atomic manifest replacement
 - The cache key hashes the ordered input basenames and a separate SHA256 digest of each file. Renaming, reordering, or changing inputs creates a new cache; moving unchanged, identically named inputs to another directory preserves reuse. Older flat caches are ignored and rebuilt from source without deleting the old files
 - Subsequent calls open a complete generation read-only. Overlapping readers can reuse it while another analysis is still running; invalid manifests or damaged databases rebuild from source
 - Cache is transparent — no extra parameters needed

@@ -159,16 +159,21 @@ def _view_image(
 
 def _view_image_authorized(runtime: Runtime, image_path: str, tool_call_id: str) -> Command:
     """Read image bytes only after the sandbox execution gate has passed."""
+    from deerflow.agent_instances.run_paths import run_paths, translate_path
     from deerflow.sandbox.exceptions import SandboxRuntimeError
     from deerflow.sandbox.overwrite import unwrap_sandbox
     from deerflow.sandbox.sandbox_provider import get_sandbox_provider
     from deerflow.sandbox.tools import (
+        _reject_path_traversal,
         get_thread_data,
         resolve_and_validate_user_data_path,
         validate_local_tool_path,
     )
 
-    thread_data = get_thread_data(runtime)
+    # An agent run's folders come from its execution, never from thread state,
+    # and its workspace has no link for these names: the host translates them.
+    run_folders = run_paths(getattr(runtime, "context", None))
+    thread_data = None if run_folders is not None else get_thread_data(runtime)
 
     if not _is_allowed_image_virtual_path(image_path):
         return Command(
@@ -183,8 +188,12 @@ def _view_image_authorized(runtime: Runtime, image_path: str, tool_call_id: str)
         )
 
     try:
-        validate_local_tool_path(image_path, thread_data, read_only=True)
-        actual_path = resolve_and_validate_user_data_path(image_path, thread_data)
+        if run_folders is not None:
+            _reject_path_traversal(image_path)
+            actual_path = translate_path(image_path, run_folders)
+        else:
+            validate_local_tool_path(image_path, thread_data, read_only=True)
+            actual_path = resolve_and_validate_user_data_path(image_path, thread_data)
     except (PermissionError, SandboxRuntimeError) as e:
         return Command(
             update={"messages": [ToolMessage(f"Error: {str(e)}", tool_call_id=tool_call_id)]},
@@ -212,7 +221,7 @@ def _view_image_authorized(runtime: Runtime, image_path: str, tool_call_id: str)
 
     if sandbox is not None:
         try:
-            image_data = sandbox.download_file(image_path, max_bytes=_MAX_IMAGE_BYTES)
+            image_data = sandbox.download_file(actual_path if run_folders is not None else image_path, max_bytes=_MAX_IMAGE_BYTES)
             read_source_sandbox_id = sandbox_id
         except IsADirectoryError:
             return Command(

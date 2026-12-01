@@ -2108,6 +2108,17 @@ def get_thread_data(runtime: Runtime | None) -> ThreadDataState | None:
     return runtime.state.get("thread_data")
 
 
+def _instance_run_paths(runtime: Runtime | None) -> dict[str, str] | None:
+    """The host's folders for an agent run; ``None`` for an ordinary conversation.
+
+    An agent's workspace holds no ``/mnt/user-data`` link, so every tool below
+    translates those names itself, from the run's own execution on each call.
+    """
+    from deerflow.agent_instances.run_paths import run_paths
+
+    return run_paths(getattr(runtime, "context", None))
+
+
 def is_local_sandbox(runtime: Runtime | None) -> bool:
     """Check if the current sandbox is a local sandbox.
 
@@ -3089,7 +3100,8 @@ def bash_tool(
         if lark_cli_env:
             injected_env = {**(injected_env or {}), **lark_cli_env}
         redaction_env = injected_env
-        if is_local_sandbox(runtime):
+        run_folders = _instance_run_paths(runtime)
+        if run_folders is None and is_local_sandbox(runtime):
             # Match the credential-name policy used for inherited host env.
             # Keep benign operator settings readable and redact effective
             # credentials before execution, including any exception output.
@@ -3143,10 +3155,13 @@ def bash_tool(
                 truncate=_truncate_bash_output,
             )
         ensure_thread_directories_exist(runtime)
-        from deerflow.agent_instances.conversations import AGENT_EXECUTION_CONTEXT_KEY, AgentExecution
+        if run_folders is not None:
+            from deerflow.agent_instances.run_paths import translate_command
 
-        if isinstance((runtime.context or {}).get(AGENT_EXECUTION_CONTEXT_KEY), AgentExecution):
-            command = f"cd {VIRTUAL_PATH_PREFIX}/workspace && {{\n{command}\n}}"
+            # Chained, so the command does not run when its folder is missing,
+            # and absolute, so neither the shell session's previous directory
+            # nor CDPATH decides where it runs. Output is not translated back.
+            command = f"cd {shlex.quote(run_folders['workspace_path'])} && {{\n{translate_command(command, run_folders)}\n}}"
         else:
             command = f"cd {VIRTUAL_PATH_PREFIX}/workspace; {command}"
         command = user_prefix + (identity_prefix or "") + command
@@ -3219,7 +3234,12 @@ def ls_tool(runtime: Runtime, path: str, description: str = "") -> str:
         requested_path = path
         thread_data = None
         user_data_dirs = None
-        if is_local_sandbox(runtime):
+        run_folders = _instance_run_paths(runtime)
+        if run_folders is not None:
+            from deerflow.agent_instances.run_paths import translate_path
+
+            path = translate_path(path, run_folders)
+        elif is_local_sandbox(runtime):
             thread_data = get_thread_data(runtime)
             validate_local_tool_path(path, thread_data, read_only=True)
             if _is_skills_path(path) or _is_acp_workspace_path(path):
@@ -3308,7 +3328,12 @@ def glob_tool(
             upper_bound=_MAX_GLOB_MAX_RESULTS,
         )
         thread_data = None
-        if is_local_sandbox(runtime):
+        run_folders = _instance_run_paths(runtime)
+        if run_folders is not None:
+            from deerflow.agent_instances.run_paths import translate_path
+
+            path = translate_path(path, run_folders)
+        elif is_local_sandbox(runtime):
             thread_data = get_thread_data(runtime)
             if thread_data is None:
                 raise SandboxRuntimeError("Thread data not available for local sandbox")
@@ -3395,7 +3420,12 @@ def grep_tool(
             upper_bound=_MAX_GREP_MAX_RESULTS,
         )
         thread_data = None
-        if is_local_sandbox(runtime):
+        run_folders = _instance_run_paths(runtime)
+        if run_folders is not None:
+            from deerflow.agent_instances.run_paths import translate_path
+
+            path = translate_path(path, run_folders)
+        elif is_local_sandbox(runtime):
             thread_data = get_thread_data(runtime)
             if thread_data is None:
                 raise SandboxRuntimeError("Thread data not available for local sandbox")
@@ -3475,7 +3505,12 @@ def _read_file_from_sandbox(
     """Read through the sandbox while preserving provider-owned mount paths."""
     sandbox = ensure_sandbox_initialized(runtime)
     ensure_thread_directories_exist(runtime)
-    if is_local_sandbox(runtime):
+    run_folders = _instance_run_paths(runtime)
+    if run_folders is not None:
+        from deerflow.agent_instances.run_paths import translate_path
+
+        path = translate_path(path, run_folders)
+    elif is_local_sandbox(runtime):
         path = _resolve_local_read_path(path, get_thread_data(runtime))
     if start_line is None and end_line is None:
         content = sandbox.read_file(path)
@@ -3758,7 +3793,12 @@ def write_file_tool(
         requested_path = path
         sandbox = ensure_sandbox_initialized(runtime)
         ensure_thread_directories_exist(runtime)
-        if is_local_sandbox(runtime):
+        run_folders = _instance_run_paths(runtime)
+        if run_folders is not None:
+            from deerflow.agent_instances.run_paths import translate_path
+
+            path = translate_path(path, run_folders)
+        elif is_local_sandbox(runtime):
             thread_data = get_thread_data(runtime)
             validate_local_tool_path(path, thread_data)
             if not _is_custom_mount_path(path):
@@ -3850,7 +3890,12 @@ def str_replace_tool(
         sandbox = ensure_sandbox_initialized(runtime)
         ensure_thread_directories_exist(runtime)
         requested_path = path
-        if is_local_sandbox(runtime):
+        run_folders = _instance_run_paths(runtime)
+        if run_folders is not None:
+            from deerflow.agent_instances.run_paths import translate_path
+
+            path = translate_path(path, run_folders)
+        elif is_local_sandbox(runtime):
             thread_data = get_thread_data(runtime)
             validate_local_tool_path(path, thread_data)
             if not _is_custom_mount_path(path):

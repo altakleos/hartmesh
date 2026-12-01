@@ -308,6 +308,7 @@ def _externalize_to_sandbox(
     tool_call_id: str,
     storage_subdir: str,
     sandbox: Sandbox,
+    outputs_dir: str | None = None,
 ) -> str | None:
     """Write *content* into the sandbox filesystem and return the virtual path.
 
@@ -316,6 +317,11 @@ def _externalize_to_sandbox(
     inside the sandbox, so the model's ``read_file`` tool could not read it
     back (issue #3416). Returns the same virtual-path contract on success, or
     ``None`` to signal the caller to fall back to inline truncation.
+
+    ``outputs_dir`` is where this sandbox holds the outputs folder when no
+    path inside it carries the virtual name, as in an agent's workspace. The
+    file is written there; the model is still given the virtual path, which
+    its ``read_file`` translates the same way.
     """
     if os.path.isabs(storage_subdir) or ".." in storage_subdir:
         return None
@@ -325,18 +331,20 @@ def _externalize_to_sandbox(
         filename = _build_externalized_filename(tool_name=tool_name, tool_call_id=tool_call_id, content=content)
         virtual_dir = f"{_VIRTUAL_OUTPUTS_BASE}/{storage_subdir}"
         virtual_path = f"{virtual_dir}/{filename}"
+        sandbox_dir = f"{outputs_dir}/{storage_subdir}" if outputs_dir else virtual_dir
+        sandbox_path = f"{sandbox_dir}/{filename}"
         # AIO sandbox write_file does NOT create parent directories, so create
         # them explicitly before writing. execute_command returns its stdout
         # verbatim (including an "Error: ..." string on failure) rather than
         # raising, so we cannot rely on exception propagation here.
-        sandbox.execute_command(f"mkdir -p {shlex.quote(virtual_dir)}")
-        sandbox.write_file(virtual_path, content)
+        sandbox.execute_command(f"mkdir -p {shlex.quote(sandbox_dir)}")
+        sandbox.write_file(sandbox_path, content)
         # Validate the file landed completely: execute_command may have silently
         # failed to create the directory, or write_file may have truncated the
         # content (disk full, backend pipe error). Refuse to hand the model an
         # incomplete or unreadable read_file path.
         expected_bytes = len(content.encode("utf-8"))
-        quoted_path = shlex.quote(virtual_path)
+        quoted_path = shlex.quote(sandbox_path)
         check = sandbox.execute_command(f'test -f {quoted_path} && test "$(wc -c < {quoted_path})" -eq {expected_bytes} && echo OK || echo MISSING')
         if not isinstance(check, str) or check.strip() != "OK":
             logger.warning(
@@ -472,9 +480,10 @@ def _build_fallback(
 
 
 def _resolve_outputs_path(request: ToolCallRequest) -> str | None:
-    """Best-effort extraction of the thread outputs path."""
+    """Best-effort extraction of the thread's outputs path on this host."""
     runtime = getattr(request, "runtime", None)
-    if runtime is None:
+    if runtime is None or _resolve_sandbox_outputs_dir(request) is not None:
+        # An agent's outputs folder exists only in its workspace.
         return None
     state = getattr(runtime, "state", None)
     if state is None:
@@ -484,6 +493,18 @@ def _resolve_outputs_path(request: ToolCallRequest) -> str | None:
         return None
     outputs_path = thread_data.get("outputs_path")
     return outputs_path if isinstance(outputs_path, str) else None
+
+
+def _resolve_sandbox_outputs_dir(request: ToolCallRequest) -> str | None:
+    """Where an agent run's workspace holds its outputs; ``None`` for any other run.
+
+    An agent's workspace has no link for the virtual outputs name, and the folder
+    belongs to the run, so it comes from the host's execution on every call.
+    """
+    from deerflow.agent_instances.run_paths import run_paths
+
+    folders = run_paths(getattr(getattr(request, "runtime", None), "context", None))
+    return folders["outputs_path"] if folders is not None else None
 
 
 def _resolve_thread_id(request: ToolCallRequest) -> str | None:
@@ -538,6 +559,7 @@ def _budget_content(
     config: ToolOutputConfig,
     sandbox: Sandbox | None = None,
     thread_id: str | None = None,
+    sandbox_outputs_dir: str | None = None,
 ) -> _BudgetedContent | None:
     """Apply budget to *content* and name the applied transform.
 
@@ -580,6 +602,7 @@ def _budget_content(
                     tool_call_id=tool_call_id,
                     storage_subdir=config.storage_subdir,
                     sandbox=sandbox,
+                    outputs_dir=sandbox_outputs_dir,
                 )
         elif outputs_path:
             # No sandbox in this call (legacy / non-sandbox tools): write to
@@ -695,6 +718,7 @@ def _patch_tool_message(
     outputs_path: str | None,
     sandbox: Sandbox | None = None,
     thread_id: str | None = None,
+    sandbox_outputs_dir: str | None = None,
 ) -> ToolMessage:
     """Apply budget to a single ToolMessage. Returns the original if unchanged."""
     tool_name = msg.name or "unknown"
@@ -713,6 +737,7 @@ def _patch_tool_message(
         config=config,
         sandbox=sandbox,
         thread_id=thread_id,
+        sandbox_outputs_dir=sandbox_outputs_dir,
     )
     update: dict[str, Any] = {}
     trigger = _effective_trigger(tool_name, config)
@@ -793,10 +818,11 @@ def _patch_result(
     outputs_path: str | None,
     sandbox: Sandbox | None = None,
     thread_id: str | None = None,
+    sandbox_outputs_dir: str | None = None,
 ) -> ToolMessage | Command:
     """Apply budget to a tool call result (ToolMessage or Command)."""
     if isinstance(result, ToolMessage):
-        return _patch_tool_message(result, config, outputs_path, sandbox, thread_id)
+        return _patch_tool_message(result, config, outputs_path, sandbox, thread_id, sandbox_outputs_dir)
 
     update = getattr(result, "update", None)
     if not isinstance(update, dict):
@@ -804,7 +830,7 @@ def _patch_result(
 
     messages = update.get("messages")
     if isinstance(messages, ToolMessage):
-        patched = _patch_tool_message(messages, config, outputs_path, sandbox, thread_id)
+        patched = _patch_tool_message(messages, config, outputs_path, sandbox, thread_id, sandbox_outputs_dir)
         return result if patched is messages else dc_replace(result, update={**update, "messages": patched})
     if not isinstance(messages, (list, tuple)):
         return result
@@ -813,7 +839,7 @@ def _patch_result(
     changed = False
     for msg in messages:
         if isinstance(msg, ToolMessage):
-            patched = _patch_tool_message(msg, config, outputs_path, sandbox, thread_id)
+            patched = _patch_tool_message(msg, config, outputs_path, sandbox, thread_id, sandbox_outputs_dir)
             if patched is not msg:
                 changed = True
             new_messages.append(patched)
@@ -1202,6 +1228,7 @@ class ToolOutputBudgetMiddleware(AgentMiddleware[AgentState]):
                 outputs_path,
                 sandbox,
                 _resolve_thread_id(request),
+                _resolve_sandbox_outputs_dir(request),
             )
         return _record_visible_skill_usage(result, request, skill_read_tool_names=self._skill_read_tool_names, skills_root=self._skills_root)
 
@@ -1225,6 +1252,7 @@ class ToolOutputBudgetMiddleware(AgentMiddleware[AgentState]):
                 outputs_path,
                 sandbox,
                 _resolve_thread_id(request),
+                _resolve_sandbox_outputs_dir(request),
             )
         return _record_visible_skill_usage(result, request, skill_read_tool_names=self._skill_read_tool_names, skills_root=self._skills_root)
 

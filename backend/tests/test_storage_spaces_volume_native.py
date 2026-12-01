@@ -641,11 +641,23 @@ async def test_agent_two_chats_use_one_qualified_home_with_real_aio_protocol(res
         creation = await await_drained(
             run_file_io(
                 first.sandbox.execute_command,
-                "cd /mnt/user-data/workspace && python3 -c \"import os; print('physical cwd:', os.getcwd()); assert os.getcwd() == '/mnt/spaces/home'; "
+                "cd /mnt/spaces/home && python3 -c \"import os; print('physical cwd:', os.getcwd()); assert os.getcwd() == '/mnt/spaces/home'; "
                 "open('uploads/input.txt','w').write('input'); open('outputs/result.txt','w').write('native output'); print('HARTMESH_OUTPUT_CREATED')\"",
             )
         )
         assert "HARTMESH_OUTPUT_CREATED" in creation.splitlines(), creation
+        # The container holds no link for the names the host translates, so a
+        # path the host never saw fails there and writes nothing.
+        for name in ("workspace", "uploads", "outputs"):
+            untranslated = await await_drained(
+                run_file_io(
+                    first.sandbox.execute_command,
+                    f"test ! -e /mnt/user-data/{name} && test ! -L /mnt/user-data/{name} && echo HARTMESH_NO_LINK; "
+                    f'printf \'open("/mnt/user-data/{name}/stray.txt", "w")\' > /tmp/stray.py; python3 /tmp/stray.py 2>&1; test ! -e /mnt/spaces/home/stray.txt && echo HARTMESH_NOTHING_WRITTEN',
+                )
+            )
+            assert "HARTMESH_NO_LINK" in untranslated.splitlines(), untranslated
+            assert "No such file or directory" in untranslated and "HARTMESH_NOTHING_WRITTEN" in untranslated.splitlines(), untranslated
         assert await await_drained(run_file_io(first.sandbox.read_file, "/mnt/spaces/home/outputs/result.txt")) == "native output"
         with execution_scope(first.execution) as environment:
             environment.provider = first

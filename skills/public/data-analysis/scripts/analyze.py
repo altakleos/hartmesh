@@ -52,9 +52,11 @@ except ImportError:
 # sandbox's temporary directory is container-scoped and discarded with it
 # (under gVisor it may also be an in-memory tmpfs). The cache sits under
 # ``.cache`` so the workspace-change scanner never reports it as an edited
-# file. Outside a sandbox (tests, local runs) it falls back to the temporary
-# directory.
+# file. An AI agent's workspace has no such directory: its runs start in their
+# own folder under its files, which outlives the container as well. Outside a
+# sandbox (tests, local runs) the cache falls back to the temporary directory.
 DEFAULT_WORKSPACE_DIR = "/mnt/user-data/workspace"
+AGENT_HOME_DIR = "/mnt/spaces/home"
 CACHE_DIR_NAME = ".cache/data-analysis"
 CACHE_DIR_ENV = "DATA_ANALYSIS_CACHE_DIR"
 TABLE_MAP_SUFFIX = ".table_map.json"
@@ -65,15 +67,25 @@ EXCEL_EXTENSIONS = (".xlsx", ".xlsm", ".xls")
 
 
 def resolve_cache_dir(
-    env: Mapping[str, str] | None = None, workspace_dir: str = DEFAULT_WORKSPACE_DIR
+    env: Mapping[str, str] | None = None,
+    workspace_dir: str = DEFAULT_WORKSPACE_DIR,
+    agent_home: str = AGENT_HOME_DIR,
 ) -> str:
-    """Pick the cache directory: explicit override, else the chat workspace, else the temp dir."""
+    """Pick the cache directory: explicit override, else the chat workspace, else
+    the current directory of an AI agent's run, else the temp dir."""
     env = os.environ if env is None else env
     override = env.get(CACHE_DIR_ENV)
     if override:
         return override
     if os.path.isdir(workspace_dir):
         return os.path.join(workspace_dir, CACHE_DIR_NAME)
+    try:
+        current = os.path.realpath(os.getcwd())
+    except OSError:  # The current directory was removed.
+        current = ""
+    home = os.path.realpath(agent_home)
+    if current == home or current.startswith(home + os.sep):
+        return os.path.join(current, CACHE_DIR_NAME)
     return os.path.join(tempfile.gettempdir(), CACHE_DIR_NAME)
 
 

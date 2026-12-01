@@ -1106,7 +1106,10 @@ def test_bundle_runs_an_agent_and_its_space_survives_gateway_restart_and_workspa
     assert tenant["RW"] is False
     for slot in (employee["slot"], shared["slot"]):
         assert labels["hartmesh.storage.space." + slot] == "1"
-    assert compose.invoke(["docker", "exec", entry["Id"], "cat", "/mnt/user-data/outputs/acceptance.txt"]).stdout.encode() == ARTIFACT
+    assert compose.invoke(["docker", "exec", entry["Id"], "cat", "/mnt/spaces/home/outputs/acceptance.txt"]).stdout.encode() == ARTIFACT
+    # The host translates these names; the container holds no link for them.
+    for name in ("workspace", "uploads", "outputs"):
+        assert compose.invoke(["docker", "exec", entry["Id"], "ls", "-d", "/mnt/user-data/" + name], check=False).returncode != 0
     # Exercise the bundle's ordinary maintenance loop and the separate startup
     # path. Only the owner mode of this test's already-verified Home is changed.
     inspect_mode = "import os, stat, sys; assert os.geteuid() == 1000; print(oct(stat.S_IMODE(os.stat(sys.argv[1]).st_mode)))"
@@ -1241,7 +1244,7 @@ def test_work_activation_on_a_real_workspace_settles_succeeded_and_submits_the_o
     proof = session.request("GET", f"/api/threads/{employee['thread_id']}/artifacts/mnt/user-data/outputs/proof.txt")
     assert proof.content == b"WORK-ACCEPTANCE-PROOF\n"
     _identity, entry = workspace(compose, employee)
-    assert compose.invoke(["docker", "exec", entry["Id"], "cat", "/mnt/user-data/outputs/proof.txt"]).stdout == "WORK-ACCEPTANCE-PROOF\n"
+    assert compose.invoke(["docker", "exec", entry["Id"], "cat", "/mnt/spaces/home/outputs/proof.txt"]).stdout == "WORK-ACCEPTANCE-PROOF\n"
 
 
 def test_attempt_in_flight_leaves_a_slot_for_an_ordinary_chat(compose, session, employee):
@@ -1320,7 +1323,7 @@ def attachment_awaiting_commit(compose, session, employee, workspace_id, browser
                 eventually(waiting, timeout=25, interval=0.25)
                 row_id, phase = compose.psql(f"SELECT operation_id,phase FROM storage_space_file_operations WHERE {predicate}").split("|")
                 assert phase == "pending"
-                assert compose.invoke(["docker", "exec", workspace_id, "cat", "/mnt/user-data/" + path]).stdout.encode() == content
+                assert compose.invoke(["docker", "exec", workspace_id, "cat", "/mnt/spaces/home/" + path]).stdout.encode() == content
                 outcome = dict(operation=operation, row_id=row_id, name=name, path=path, endpoint=endpoint, sha256=hashlib.sha256(content).hexdigest(), predicate=predicate)
                 yield outcome
                 if browser:
@@ -1400,7 +1403,7 @@ def test_new_activation_is_admitted_after_a_contained_attempt(compose, session, 
     settled = await_attempt(session, employee, prior["id"], {"succeeded"})
     assert settled["status"] == "submitted" and settled["outcome"]["attempt_id"] == activated["activation_receipt"]["attempt_id"]
     _identity, entry = workspace(compose, employee)
-    assert compose.invoke(["docker", "exec", entry["Id"], "cat", "/mnt/user-data/outputs/proof.txt"]).stdout == "WORK-ACCEPTANCE-PROOF\n"
+    assert compose.invoke(["docker", "exec", entry["Id"], "cat", "/mnt/spaces/home/outputs/proof.txt"]).stdout == "WORK-ACCEPTANCE-PROOF\n"
 
 
 def give_file(session, employee, content):
@@ -1423,7 +1426,7 @@ def test_file_given_while_the_workspace_runs_is_read_by_the_running_agent(compos
     content = MARKER + b"-while-running"
     files = give_file(session, employee, content)
     answered = time.monotonic()
-    assert compose.invoke(["docker", "exec", identity["container_id"], "cat", "/mnt/user-data/uploads/input.txt"], timeout=2).stdout.encode() == content
+    assert compose.invoke(["docker", "exec", identity["container_id"], "cat", "/mnt/spaces/home/uploads/input.txt"], timeout=2).stdout.encode() == content
     assert time.monotonic() - answered < 2
     assert workspace(compose, employee)[0] == identity
     run = session.run(employee["thread_id"], files=files)
@@ -1462,7 +1465,8 @@ def test_file_given_while_the_workspace_runs_is_read_by_the_running_agent(compos
     saved = session.request("POST", home_url + "/from-conversation", params={"operation_id": nonce}, json={**source, "acknowledge_disclosure": True}, expected=201).json()
     assert saved["virtual_path"] == "/mnt/user-data/uploads/acceptance.txt"
     assert saved["sha256"] == ordinary_digest and saved["size"] == len(ARTIFACT)
-    assert compose.invoke(["docker", "exec", identity["container_id"], "cat", saved["virtual_path"]]).stdout.encode() == ARTIFACT
+    real_path = saved["virtual_path"].replace("/mnt/user-data/", "/mnt/spaces/home/", 1)
+    assert compose.invoke(["docker", "exec", identity["container_id"], "cat", real_path]).stdout.encode() == ARTIFACT
     status = session.request("GET", home_url + "/operations/" + nonce, params={"filename": "acceptance.txt"}).json()
     assert status["status"] == "complete" and status["file"]["sandbox_path"] == saved["virtual_path"]
 
@@ -1477,7 +1481,7 @@ def test_file_given_while_no_workspace_runs_is_present_at_the_next_run(compose, 
     session.run(employee["thread_id"], files=files)
     current, _entry = workspace(compose, employee)
     assert current["container_id"] != previous["container_id"]
-    assert compose.invoke(["docker", "exec", current["container_id"], "cat", "/mnt/user-data/uploads/input.txt"]).stdout.encode() == content
+    assert compose.invoke(["docker", "exec", current["container_id"], "cat", "/mnt/spaces/home/uploads/input.txt"]).stdout.encode() == content
 
 
 def test_forty_mebibyte_file_arrives_with_the_same_sha256(compose, session, employee, tmp_path):
@@ -1501,7 +1505,7 @@ def test_forty_mebibyte_file_arrives_with_the_same_sha256(compose, session, empl
             content=iter(lambda: stream.read(65536), b""),
         ).json()
     assert saved["sha256"] == digest.hexdigest() and saved["size"] == payload.stat().st_size
-    assert compose.invoke(["docker", "exec", identity["container_id"], "sha256sum", "/mnt/user-data/uploads/forty-mebibytes.bin"]).stdout.split()[0] == digest.hexdigest()
+    assert compose.invoke(["docker", "exec", identity["container_id"], "sha256sum", "/mnt/spaces/home/uploads/forty-mebibytes.bin"]).stdout.split()[0] == digest.hexdigest()
     assert workspace(compose, employee)[0] == identity
 
 
