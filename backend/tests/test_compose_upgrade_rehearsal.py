@@ -1,32 +1,40 @@
 """Rehearse an in-place upgrade of the Compose bundle on existing data, and the way back.
 
 Four phases run in file order on the disposable, hosted bundle; each is one test
-and records its evidence in ``upgrade-rehearsal.json``:
+and records its evidence in ``upgrade-rehearsal.json``. What the two releases
+are is read from their bundles and their databases, never from a version
+number, and decides what is created and what is checked:
 
-1. The older release's published bundle starts on an empty data disk. An
-   administrator and a second person sign up; one personal AI assistant and one
-   company AI employee are created through the product's routes; the assistant
-   is shared with the second person; each agent is given a file and run once,
-   so it writes and presents a file. What the product then shows is saved.
-2. The stack stops, the Spaces are quiesced and the data disk is copied. The
-   candidate bundle replaces the older one on the same ``.env`` and starts.
-3. The saved data is compared before any new run: threads open, every stored
-   link serves the same file, the stored files keep their size and time, the
-   agents are listed as before and nothing is pending. Then each agent runs
-   again. Checks that concern one upgrade only live in ``UPGRADE_CHECKS``.
-4. The way back, as dispatched. ``bundle``: the older bundle starts on the
-   upgraded data. ``snapshot``: the disk copy of phase 2 replaces the disk and
-   the older bundle starts on it. Either way, the earlier files open and the
-   agents run again.
+1. The older release's published bundle starts on an empty data disk and data
+   is created through its routes, its operator commands and, for what no route
+   leaves behind, SQL and the host: in the ``agents`` scenario on a release with
+   AI assistants and employees, the people and agents of
+   ``_compose_upgrade_rehearsal.AGENTS``; in the ``no-agents`` scenario one
+   ordinary conversation on an installation that offers no agents.
+2. The stack stops, the Spaces are quiesced and the data disk is copied. When
+   the upgrade turns agents into synths, two interrupted first starts are
+   rehearsed on that copy and the copy is put back after each: one with
+   ``--scale storage-init=0`` and one whose Gateway is killed while a Home's
+   files move. Then the candidate bundle starts on the same ``.env``.
+3. The upgraded data is checked before any new run: the start-up lines,
+   ``ai list`` and ``ai status``, the files each move left, who reads which
+   conversation and file. The moves built to wait are then settled as the
+   runbook says, and new runs use the product.
+4. The way back, as dispatched. ``snapshot``: the disk copy replaces the disk and
+   the older bundle with its own ``.env`` starts on it; ``ai list``, ``ai
+   status``, the pending operations, the Homes and the conversations are what
+   was saved, and a file opens. ``bundle`` is offered only between two releases
+   of the same kind: the older bundle starts on the upgraded data.
 
-A scripted model writes the same bytes at the same path in every run, so a new
-run cannot prove an old file survived. Old files are checked before any run of
-a phase; their stored size and modification time carry the proof.
+Each check records ``passed``, ``failed``, ``not-run`` or ``not-applicable`` in
+the evidence and the phase fails afterwards for any that did not pass, so one
+run shows every mismatch.
 """
 
 import hashlib
 import json
 import os
+import time
 import uuid
 from pathlib import Path
 
@@ -37,35 +45,78 @@ if os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("HARTMESH_VERIFY
     pytest.skip("requires the hosted upgrade rehearsal", allow_module_level=True)
 
 from _compose_upgrade_rehearsal import (
+    ACCESS,
+    AGENTS,
     HOLDER_LABEL_FILTER,
     HOLDER_NAME_FILTERS,
     HOME_FILES,
+    OPEN,
+    PERSON_EMAILS,
+    PERSON_PASSWORD,
     RUNTIME_INSTANCE_FIELDS,
     RUNTIME_SPACE_FIELDS,
+    SCENARIOS,
     WAY_BACK_CHOICES,
+    Checks,
     DataDisk,
     Evidence,
+    NotExercised,
+    Pair,
+    access_problems,
     agent_identities,
     bundle_images,
+    expected_listing,
+    expected_status_counts,
     fstab_block,
+    listed_product,
+    listing_problems,
+    live,
+    log_lines,
     message_digest,
+    migration_line,
     mounts_below,
+    move_problems,
+    moved_line,
     observation_gaps,
     observation_problems,
+    over_limit_line,
+    owner_over_limit_line,
+    ownerless_line,
+    owners_over,
+    pair_refusal,
+    pending_lifecycle_sql,
+    pending_space_operation_sql,
+    protected_mark_sql,
     quiesce_problems,
     receipts,
-    run_upgrade_checks,
+    relabel_line,
+    release_product,
+    removed_keys_warning,
+    scenario_env,
     stored_agents,
+    surplus_line,
+    telegram_thread_sql,
+    top_entries,
+    tree_problems,
+    waiting_line,
 )
 from test_compose_instance_acceptance import ARTIFACT, MARKER, Bundle, Person, await_execution_ready, eventually, required
 
 pytestmark = pytest.mark.live
 
 DEFINITION = "rehearsal-agent"
-MEMBER_EMAIL = "rehearsal-member@example.com"
-MEMBER_PASSWORD = "Rehearsal-Member-2026!"
+BRIEF = "Complete the assigned work using the offered tools."
 GIVEN = MARKER + b"-given-before-the-upgrade"
 PRESENTED = "/mnt/user-data/outputs/acceptance.txt"
+MODULE = Path(__file__).with_name("_compose_upgrade_rehearsal.py")
+# The conversations whose messages, presented files and Homes are compared across the upgrade and the way back.
+# Agents with a change left pending are paused on the older release, so their conversations are compared by the
+# readers' checks and by the Homes' files instead.
+OBSERVED = {"agents": ("private-admin", "employee-admin"), "synths": ("private-admin", "shared-member"), "no-agents": ("chat-admin",)}
+# Homes read through the older release's Space routes in an observation, and by whom.
+OBSERVED_HOMES = {"agents": {"private": "admin", "employee": "admin"}}
+KEPT = {path: f"kept before the upgrade at {path}\n".encode() for path in ("library/kept.txt", "before-upgrade/kept.txt")}
+MOVE_TIMEOUT = 300
 
 
 def digest(content):
@@ -75,6 +126,7 @@ def digest(content):
 def bundle_at(directory):
     bundle = Bundle()
     bundle.command = ["docker", "compose", "--project-directory", str(directory), "--env-file", required("HARTMESH_BUNDLE_ENV_FILE")]
+    bundle.directory = Path(directory)
     return bundle
 
 
@@ -83,32 +135,62 @@ class Rehearsal:
 
     def __init__(self):
         self.way_back = required("REHEARSAL_WAY_BACK")
-        assert self.way_back in WAY_BACK_CHOICES, self.way_back
+        self.scenario = required("REHEARSAL_SCENARIO")
+        assert self.way_back in WAY_BACK_CHOICES and self.scenario in SCENARIOS, (self.way_back, self.scenario)
         self.release = required("REHEARSAL_FROM_RELEASE")
         self.directory = Path(required("EVIDENCE"))
         self.env_file = Path(required("HARTMESH_BUNDLE_ENV_FILE"))
         self.older, self.candidate = bundle_at(required("REHEARSAL_OLDER_DIR")), bundle_at(required("REHEARSAL_CANDIDATE_DIR"))
-        self.images = {name: bundle_images((Path(required(variable)) / "images.txt").read_text(encoding="utf-8")) for name, variable in (("older", "REHEARSAL_OLDER_DIR"), ("candidate", "REHEARSAL_CANDIDATE_DIR"))}
+        self.images = {name: bundle_images((bundle.directory / "images.txt").read_text(encoding="utf-8")) for name, bundle in (("older", self.older), ("candidate", self.candidate))}
         assert self.images["candidate"] == {"backend": required("REHEARSAL_BACKEND_IMAGE"), "frontend": required("REHEARSAL_FRONTEND_IMAGE")}
         assert self.images["older"] != self.images["candidate"], "the candidate must differ from the release it replaces"
+        self.pair = Pair(*(release_product((bundle.directory / "compose.yaml").read_text(encoding="utf-8")) for bundle in (self.older, self.candidate)))
         self.disk = DataDisk(Path(required("REHEARSAL_DISK_IMAGE")), Path(required("REHEARSAL_DISK_COPY")))
-        self.evidence = Evidence(self.directory / "upgrade-rehearsal.json", from_release=self.release, way_back=self.way_back, images=self.images)
-        self.admin = self.member = None
-        self.agents = {}
-        self.conversations = {}
-        self.saved = {}
+        self.evidence = Evidence(self.directory / "upgrade-rehearsal.json", from_release=self.release, way_back=self.way_back, scenario=self.scenario, images=self.images)
+        self.evidence.declare(self.pair.kind, self.scenario, self.way_back)
+        self.checks = Checks(self.evidence)
+        self.env = scenario_env(self.scenario)
+        self.people, self.user_ids, self.instances, self.threads, self.readers, self.homes, self.space_operations = {}, {}, {}, {}, {}, {}, {}
+        self.saved, self.start_logs = {}, {}
 
-    def person(self, name):
-        return {"admin": self.admin, "member": self.member}[name]
+    def ran_agents(self):
+        """The agents that ran, and so may hold a workspace."""
+        if self.data != "agents":
+            return sorted(self.instances)
+        return sorted(name for name, agent in AGENTS.items() if name in self.instances and any(conversation.ran for conversation in agent.conversations))
+
+    def set_homes(self, bundle, names):
+        """Each named agent's Home: its instance, its slot and the slot's volume on the host."""
+        listed = {item["id"]: item for item in ai(bundle, "list", "--all")["instances"]}
+        volumes = inventory()
+        for name in names:
+            slot = listed[self.instances[name]["id"]]["space"]["slot_id"]
+            self.homes[name] = {"id": self.instances[name]["id"], "slot": slot, "volume": volumes[slot]["mount_path"]}
+
+    @property
+    def data(self):
+        """Which data this rehearsal creates: the old agents, synths, or an installation without agents."""
+        if self.scenario == "no-agents":
+            return "no-agents"
+        return self.pair.older
+
+    @property
+    def upgrades_agents(self):
+        return self.pair.kind == "agents-to-synths"
+
+    def person(self, label):
+        return self.people[label]
 
     def close_people(self):
-        for person in (self.admin, self.member):
-            if person is not None:
-                person.client.close()
-        self.admin = self.member = None
+        for person in self.people.values():
+            person.client.close()
+        self.people = {}
 
     def write(self, name, document):
-        (self.directory / name).write_text(json.dumps(document, indent=2, sort_keys=True), encoding="utf-8")
+        (self.directory / name).write_text(json.dumps(document, indent=2, sort_keys=True, default=str), encoding="utf-8")
+
+    def require_phase(self, number):
+        assert self.evidence.phase(number)["completed"], f"phase {number} did not complete; nothing after it can be rehearsed"
 
 
 @pytest.fixture(scope="module")
@@ -124,12 +206,45 @@ def rehearsal():
 # What the host and the stack do ------------------------------------------------------------------------------------
 
 
-def bring_up(r, bundle, label, *, wait_timeout=900):
-    """``hm up -d --wait``; the Gateway's and the one-shot's logs are kept even when it fails."""
-    result = bundle.run("up", "-d", "--wait", "--wait-timeout", str(wait_timeout), check=False, timeout=wait_timeout + 300)
-    logs = bundle.run("logs", "--no-color", "--no-log-prefix", "gateway", "storage-init", check=False, timeout=300)
-    (r.directory / f"up-{label}.log").write_text(result.stdout + result.stderr + "\n" + logs.stdout, encoding="utf-8")
-    assert result.returncode == 0, f"{label}: hm up -d --wait failed\n{result.stderr[-3000:]}\n{logs.stdout[-3000:]}"
+def host(command, volume, *, timeout=600):
+    """Run one of the module's host commands as root on a Space volume."""
+    result = Bundle.invoke(["sudo", "python3", "-I", str(MODULE), command, str(volume)], timeout=timeout)
+    return json.loads(result.stdout.splitlines()[-1])
+
+
+def inventory():
+    raw = json.loads(Bundle.invoke(["sudo", "cat", "/srv/hartmesh/spaces/inventory.v2.json"]).stdout)
+    return {entry["slot_id"]: entry for entry in raw["volumes"]}
+
+
+def ai(bundle, *args, accept=(0,), timeout=180):
+    """An operator command whose exit status may be one of *accept*; its one JSON document."""
+    bootstrap = (
+        'cd /app/backend && exec setpriv --reuid=1000 --regid=1000 --groups="$(stat -c %g /var/run/docker.sock)" '
+        "--inh-caps=-all --no-new-privs env HOME=/tmp/gateway-home DOCKER_CONFIG=/tmp/gateway-home/.docker PYTHONPATH=. "
+        '/app/backend/.venv/bin/python -m app.gateway.agent_instances "$@"'
+    )
+    result = bundle.run("exec", "-T", "gateway", "sh", "-c", bootstrap, "agent_instances", *args, check=False, timeout=timeout)
+    document = json.loads(result.stdout.splitlines()[-1])
+    assert document["command"] == args[0] and result.returncode in accept and document["returncode"] == result.returncode, document
+    return document
+
+
+def bring_up(r, bundle, label, *extra, wait=True, wait_timeout=900):
+    """``hm up -d [--wait]``; the Gateway's and the one-shot's logs of this start are kept even when it fails."""
+    arguments = ["up", "-d", *(["--wait", "--wait-timeout", str(wait_timeout)] if wait else []), *extra]
+    result = bundle.run(*arguments, check=False, timeout=wait_timeout + 300)
+    logs = bundle.run("logs", "--no-color", "--no-log-prefix", "gateway", "storage-init", check=False, timeout=300).stdout
+    (r.directory / f"up-{label}.log").write_text(result.stdout + result.stderr + "\n" + logs, encoding="utf-8")
+    r.start_logs[label] = logs
+    assert result.returncode == 0, f"{label}: hm up failed\n{result.stderr[-3000:]}\n{logs[-3000:]}"
+    return logs
+
+
+def gateway_logs(r, bundle, label):
+    logs = bundle.run("logs", "--no-color", "--no-log-prefix", "gateway", "storage-init", check=False, timeout=300).stdout
+    (r.directory / f"logs-{label}.log").write_text(logs, encoding="utf-8")
+    return logs
 
 
 def running_images(bundle):
@@ -170,23 +285,42 @@ def remove_holders(bundle):
 
 
 def close_workspaces(r, bundle):
-    for instance in r.agents.values():
-        closed = bundle.ai("close-workspace", instance["id"])
+    """Close the workspace of every agent that ran; an agent that never ran has none."""
+    for name in r.ran_agents():
+        closed = ai(bundle, "close-workspace", r.instances[name]["id"])
         assert closed["verdict"] in ("closed", "already_closed"), closed
 
 
-def stop_and_quiesce(r, bundle, label):
-    """Close each workspace, stop the stack, remove the holders and quiesce the Spaces."""
-    close_workspaces(r, bundle)
+def stop(r, bundle, label, *, close=True):
+    if close:
+        close_workspaces(r, bundle)
     (r.directory / f"compose-before-down-{label}.log").write_text(bundle.run("logs", "--no-color", check=False, timeout=300).stdout, encoding="utf-8")
     bundle.run("down", "-t", "120", timeout=400)
     remove_holders(bundle)
+
+
+def quiesce(bundle):
+    spaces = len(inventory())
     quiesced = bundle.run("run", "--rm", "-T", "storage-init", "quiesce", timeout=600)
     document = json.loads(quiesced.stdout.splitlines()[-1])
-    assert not quiesce_problems(document), quiesce_problems(document)
+    assert not quiesce_problems(document, spaces=spaces), quiesce_problems(document, spaces=spaces)
     still = mounts_below(bundle.invoke(["findmnt", "-rn", "-o", "TARGET"]).stdout, Path("/srv/hartmesh/spaces"))
     assert not still, still
     return document
+
+
+def stop_and_quiesce(r, bundle, label, *, close=True):
+    """Close each workspace, stop the stack, remove the holders and quiesce the Spaces."""
+    stop(r, bundle, label, close=close)
+    return quiesce(bundle)
+
+
+def back_to_the_copy(r, label):
+    """After a rehearsed first start, put the disk copy back whatever that start left."""
+    stop(r, r.candidate, label, close=False)
+    quiesce(r.candidate)
+    r.disk.restore()
+    assert digest(r.env_file.read_bytes()) == r.saved["env_sha256"]
 
 
 def fstab():
@@ -196,6 +330,19 @@ def fstab():
 
 def database_head(bundle):
     return bundle.psql("SELECT version_num FROM alembic_version")
+
+
+def agent_columns(bundle):
+    return bundle.psql("SELECT COALESCE(string_agg(column_name, ',' ORDER BY column_name), '') FROM information_schema.columns WHERE table_name = 'agent_instances' AND column_name IN ('custody', 'sharing')")
+
+
+def trees(r):
+    """Every Home's files, folders, links and move record, read on the host."""
+    return {name: host("tree", home["volume"]) for name, home in r.homes.items()}
+
+
+def probe(r, name):
+    return host("probe", r.homes[name]["volume"], timeout=60)
 
 
 # What the people do ------------------------------------------------------------------------------------------------
@@ -213,72 +360,57 @@ def sign_in(bundle, email, password, *, how="login"):
     return person
 
 
-def sign_in_both(r, bundle):
+def sign_in_again(r, bundle, labels=("admin", "member")):
     r.close_people()
-    r.admin = sign_in(bundle, required("HARTMESH_BUNDLE_ADMIN_EMAIL"), required("HARTMESH_BUNDLE_ADMIN_PASSWORD"))
-    r.member = sign_in(bundle, MEMBER_EMAIL, MEMBER_PASSWORD)
-    await_execution_ready(r.admin, timeout=180)
-
-
-def create_agent(admin, custody, name):
-    return admin.request("POST", "/api/agent-instances", json={"creation_id": uuid.uuid4().hex, "name": name, "definition_name": DEFINITION, "custody": custody}, expected=201).json()
+    for label in labels:
+        email = required("HARTMESH_BUNDLE_ADMIN_EMAIL") if label == "admin" else PERSON_EMAILS[label]
+        password = required("HARTMESH_BUNDLE_ADMIN_PASSWORD") if label == "admin" else PERSON_PASSWORD
+        r.people[label] = sign_in(bundle, email, password)
+    await_execution_ready(r.people["admin"], timeout=180)
 
 
 def open_conversation(person, instance):
     return person.request("POST", f"/api/agent-instances/{instance['id']}/conversations", json={"creation_id": uuid.uuid4().hex}, expected=201).json()["thread_id"]
 
 
-# The lowest level that may read what an agent presented: write to it and see its work.
-MEMBER_LEVEL = 3
-
-
-def share(admin, member, instance):
-    url = f"/api/agent-instances/{instance['id']}"
-    change = {"action": "grant", "operation_id": uuid.uuid4().hex, "generation": admin.request("GET", url).json()["generation"], "member_id": member.user["id"], "permissions": MEMBER_LEVEL}
-    eventually(lambda: admin.request("POST", url + "/lifecycle", json=change, expected=(200, 202)).json()["complete"], timeout=120, interval=2)
-    assert member.request("GET", url).json()["permissions"] == MEMBER_LEVEL
-
-
-def give_file(admin, instance, thread, content):
-    saved = admin.request(
+def give_file(person, instance, thread, content):
+    """A file given to an agent's conversation, as the run's attachment names it."""
+    saved = person.request(
         "POST",
         f"/api/agent-instances/{instance['id']}/conversations/{thread}/files",
         params={"operation_id": uuid.uuid4().hex},
         files={"file": ("input.txt", content, "text/plain")},
         expected=201,
     ).json()
-    assert saved["path"] == "uploads/input.txt" and saved["sha256"] == digest(content) and saved["size"] == len(content)
+    assert saved["size"] == len(content) and saved.get("sha256") in (None, digest(content)), saved
     return [{"filename": "input.txt", "path": saved["sandbox_path"], "size": saved["size"], "status": "uploaded"}]
 
 
-def run_each(r, *, files=None):
-    """One run in every conversation; the run identities by conversation."""
-    runs = {}
-    for label, conversation in r.conversations.items():
-        result = r.person(conversation["reader"]).run(conversation["thread_id"], files=(files or {}).get(label))
-        runs[label] = result["run_id"]
-    return runs
+def run_and_present(person, thread, *, files=None):
+    """One run that presents the scripted file, and the stored link that opens it."""
+    run_id = person.run(thread, files=files)["run_id"]
+    listed = person.request("GET", f"/api/threads/{thread}/presented-files").json()["files"]
+    assert any(item["run_id"] == run_id and item["path"] == PRESENTED and item["available"] for item in listed), (thread, run_id, listed)
+    assert person.request("GET", f"/api/threads/{thread}/artifacts{PRESENTED}").content == ARTIFACT, thread
+    return run_id
 
 
-def assert_runs_presented(r, runs):
-    """Each new run presented the file, and the stored link opens it."""
-    for label, run_id in runs.items():
-        conversation = r.conversations[label]
-        reader, thread = r.person(conversation["reader"]), conversation["thread_id"]
-        listed = reader.request("GET", f"/api/threads/{thread}/presented-files").json()["files"]
-        assert any(item["run_id"] == run_id and item["path"] == PRESENTED and item["available"] for item in listed), (label, run_id, listed)
-        assert reader.request("GET", f"/api/threads/{thread}/artifacts{PRESENTED}").content == ARTIFACT, label
+def lifecycle(person, instance, action, **fields):
+    """A lifecycle change of the older release, retried with its operation id until it completes."""
+    url = f"/api/agent-instances/{instance['id']}"
+    change = {"action": action, "operation_id": uuid.uuid4().hex, "generation": person.request("GET", url).json()["generation"], **fields}
+    return eventually(lambda: (lambda answer: answer if answer["complete"] else None)(person.request("POST", url + "/lifecycle", json=change, expected=(200, 202)).json()), timeout=120, interval=2)
 
 
-def observe(r):
-    """What the product shows of the saved data now: conversations, stored links and the Homes' files.
+def observe(r, *, homes=True):
+    """What the product shows of the saved data now: conversations, stored links and, on the older release, Home files.
 
     The links are the thread's stored ones and those of every presented file; an observation that
     shows nothing is refused, so that two empty observations never count as unchanged data.
     """
     conversations = {}
-    for label, conversation in r.conversations.items():
-        reader, thread = r.person(conversation["reader"]), conversation["thread_id"]
+    for label in OBSERVED[r.data]:
+        reader, thread = r.person(r.readers[label]), r.threads[label]
         values = reader.request("GET", f"/api/langgraph/threads/{thread}/state").json()["values"]
         artifacts = list(values.get("artifacts") or [])
         listed = reader.request("GET", f"/api/threads/{thread}/presented-files").json()["files"]
@@ -289,66 +421,486 @@ def observe(r):
             "receipts": receipts(listed),
             "links": {path: digest(reader.request("GET", f"/api/threads/{thread}/artifacts/{path.lstrip('/')}").content) for path in paths},
         }
-    homes = {name: {path: r.admin.request("GET", f"/api/spaces/{agent['home_id']}/text", params={"path": path}).json()["sha256"] for path in HOME_FILES} for name, agent in r.agents.items()}
-    observed = {"conversations": conversations, "homes": homes}
+    observed_homes = {}
+    if homes:
+        for name, reader in OBSERVED_HOMES.get(r.data, {}).items():
+            home = r.instances[name]["home_id"]
+            observed_homes[name] = {path: r.person(reader).request("GET", f"/api/spaces/{home}/text", params={"path": path}).json()["sha256"] for path in HOME_FILES}
+    observed = {"conversations": conversations, "homes": observed_homes}
     gaps = observation_gaps(observed)
     assert not gaps, gaps
     return observed
 
 
-def assert_nothing_pending(bundle):
-    pending = bundle.ai("pending")
-    assert pending["operations"] == [] and pending.get("total", 0) == 0 and pending.get("next_after") is None, pending
+def pending_operations(bundle):
+    document = ai(bundle, "pending")
+    assert document.get("next_after") is None, document
+    return sorted((item["space_id"], item["operation_id"]) for item in document["operations"])
 
 
-# Checks that concern one upgrade ------------------------------------------------------------------------------------
+# The data of each scenario ------------------------------------------------------------------------------------------
 
 
-def check_database_head_log_line(r):
-    """The candidate's Gateway logged the database head it upgraded to, and that head is the one stored."""
+def people(r, labels):
+    bundle = r.older
+    r.people["admin"] = sign_in(bundle, required("HARTMESH_BUNDLE_ADMIN_EMAIL"), required("HARTMESH_BUNDLE_ADMIN_PASSWORD"), how="initialize")
+    for label in labels:
+        r.people[label] = sign_in(bundle, PERSON_EMAILS[label], PERSON_PASSWORD, how="register")
+    r.user_ids = {label: person.user["id"] for label, person in r.people.items()}
+    await_execution_ready(r.people["admin"], timeout=180)
+
+
+def seed_old_agents(r, phase):
+    """The people and agents of ``AGENTS``, through the older release's routes and operator commands, then SQL and the host."""
+    bundle = r.older
+    people(r, ("member", "leaver", "departed"))
+    for person in r.people.values():
+        person.request("POST", "/api/agents", json={"name": DEFINITION, "model": "acceptance-model", "skills": [], "mcp_plugins": [], "allowed_subagents": [], "soul": BRIEF}, expected=201)
+    for name, agent in AGENTS.items():
+        body = {"creation_id": uuid.uuid4().hex, "name": f"Rehearsal {name}", "definition_name": DEFINITION, "custody": "personal" if agent.kind == "assistant" else "company"}
+        if agent.kind == "employee":
+            body["supervisor_id"] = r.user_ids[agent.supervisor]
+        r.instances[name] = r.person(agent.creator).request("POST", "/api/agent-instances", json=body, expected=201).json()
+    for name, agent in AGENTS.items():
+        for label, level in agent.grants.items():
+            lifecycle(r.person(agent.creator), r.instances[name], "grant", member_id=r.user_ids[label], permissions=level)
+    # A grant contains the agent's workspace; wait for the agents to qualify again before anyone opens a conversation.
+    await_execution_ready(r.people["admin"], timeout=180)
+    for name, agent in AGENTS.items():
+        for conversation in agent.conversations:
+            r.threads[conversation.label] = open_conversation(r.person(conversation.person), r.instances[name])
+            r.readers[conversation.label] = conversation.person
+
+    # Runs: each owner gives the file the scripted model reads, which a Home of the older release keeps for every conversation.
+    runs = {}
+    for name, agent in AGENTS.items():
+        ran = [conversation for conversation in agent.conversations if conversation.ran]
+        for index, conversation in enumerate(ran):
+            files = give_file(r.person(conversation.person), r.instances[name], r.threads[conversation.label], GIVEN) if index == 0 else None
+            runs[conversation.label] = run_and_present(r.person(conversation.person), r.threads[conversation.label], files=files)
+    phase["runs"] = runs
+
+    for name, agent in AGENTS.items():
+        writer, url = r.person(agent.creator), f"/api/agent-instances/{r.instances[name]['id']}/home"
+        for folder in sorted({path.split("/", 1)[0] for path in agent.files} - {"uploads"}):
+            writer.request("POST", url + "/files", json={"operation_id": uuid.uuid4().hex, "action": "mkdir", "path": folder})
+        for path in agent.files:
+            writer.request("PUT", url + "/content", params={"path": path, "operation_id": uuid.uuid4().hex}, content=KEPT.get(path, f"{name}: {path}\n".encode()))
+        for number in range(agent.bulk):
+            writer.request("PUT", url + "/content", params={"path": f"bulk-{number:04d}.txt", "operation_id": uuid.uuid4().hex}, content=f"{number}\n".encode())
+    for name, agent in AGENTS.items():
+        for label in agent.revoked_by_supervisor:
+            lifecycle(r.person(agent.supervisor), r.instances[name], "grant", member_id=r.user_ids[label], permissions=0)
+        if agent.lifecycle is not None:
+            answer = lifecycle(r.person(agent.creator), r.instances[name], agent.lifecycle)
+            assert answer["instance"]["status"] == {"archive": "archived", "delete": "deleted"}[agent.lifecycle], answer
+
+    for label in ("leaver", "departed"):
+        r.people.pop(label).client.close()
+    for label in ("leaver", "departed"):
+        code, document = bundle.accounts("disable", PERSON_EMAILS[label])
+        assert code == 0 and document["verdict"] in ("disabled", "already_disabled"), document
+    code, document = bundle.accounts("release-seat", account_id=r.user_ids["departed"])
+    assert code == 0 and document["released"] == r.user_ids["departed"], document
+    phase["release_seat"] = document
+
+    def released():
+        listed = {item["id"]: item for item in ai(bundle, "list", "--all")["instances"]}
+        spaces = [listed[r.instances[name]["id"]].get("space") or {} for name, agent in AGENTS.items() if agent.expect.status == "deleted"]
+        return all(space.get("release") in (None, "done") for space in spaces)
+
+    try:
+        eventually(released, timeout=300, interval=15)
+        phase["deleted_slots_released"] = True
+    except AssertionError:
+        phase["deleted_slots_released"] = False  # Recorded; the slot counts are read from ai status, not assumed.
+
+    r.set_homes(bundle, live())
+    close_workspaces(r, bundle)
+    r.saved["phase_1"] = observe(r)
+
+    # What no route leaves behind, written last: the older release's maintenance leaves all of it as it is.
+    for name, agent in AGENTS.items():
+        if agent.pending is not None:
+            request = {"action": agent.pending.action}
+            for key, value in agent.pending.request.items():
+                request[key] = r.instances[name]["definition_revision"] if key == "definition_revision" else (r.user_ids[value] if key in ("member_id", "supervisor_id") else value)
+            paused = agent.expect.status != "deleted"
+            answer = bundle.psql(pending_lifecycle_sql(r.instances[name]["id"], uuid.uuid4().hex, r.user_ids[agent.pending.actor], request, paused=paused))
+            assert answer == ("1:1" if paused else "1:0"), (name, answer)
+        if agent.space_operation is not None:
+            home = r.instances[name]["home_id"]
+            if agent.space_operation == "copy":
+                source = r.instances["employee"]["home_id"]
+                request = {
+                    "action": "copy",
+                    "source_id": source,
+                    "source_generation": int(bundle.psql(f"SELECT generation FROM storage_spaces WHERE id = '{source}'")),
+                    "source_path": "outputs/acceptance.txt",
+                    "destination_id": home,
+                    "destination_path": "uploads/copied.txt",
+                    "acknowledge_disclosure": False,
+                }
+            else:
+                request = {"action": "backup", "backup_id": uuid.uuid4().hex}
+            operation = uuid.uuid4().hex
+            assert bundle.psql(pending_space_operation_sql(home, operation, r.user_ids[agent.creator], request)) == "1", name
+            r.space_operations[name] = (home, operation)
+        for conversation in agent.conversations:
+            if conversation.protected:
+                assert bundle.psql(protected_mark_sql(r.threads[conversation.label])) == "1"
+            if conversation.telegram:
+                column = bundle.psql("SELECT data_type FROM information_schema.columns WHERE table_name = 'threads_meta' AND column_name = 'metadata_json'")
+                assert bundle.psql(telegram_thread_sql(r.threads[conversation.label], column)) == "1"
+    # Recorded, not asserted here: the waiting line after the upgrade says whether the Home was full.
+    phase["filled"] = {name: host("fill", r.homes[name]["volume"]) for name, agent in AGENTS.items() if agent.full}
+
+
+def seed_synths(r, phase):
+    """A private and a shared synth, each with a conversation that ran, on a release that already has synths."""
+    people(r, ("member",))
+    settings = {"model": "acceptance-model", "skills": [], "allowed_subagents": []}
+    admin, member = r.person("admin"), r.person("member")
+    for name, sharing in (("private", "private"), ("shared", "shared")):
+        r.instances[name] = admin.request("POST", "/api/agent-instances", json={"creation_id": uuid.uuid4().hex, "name": f"Rehearsal {name}", "sharing": sharing, "brief": BRIEF, "settings": settings}, expected=201).json()
+    shared = r.instances["shared"]["id"]
+    assert admin.request("PUT", f"/api/agent-instances/{shared}/sharing/{r.user_ids['member']}").json()["outcome"] in ("done", "unchanged")
+    runs = {}
+    for label, name, person in (("private-admin", "private", admin), ("shared-member", "shared", member)):
+        r.threads[label], r.readers[label] = open_conversation(person, r.instances[name]), "admin" if person is admin else "member"
+        runs[label] = run_and_present(person, r.threads[label], files=give_file(person, r.instances[name], r.threads[label], GIVEN))
+    phase["runs"] = runs
+    r.set_homes(r.older, r.instances)
+    close_workspaces(r, r.older)
+    r.saved["phase_1"] = observe(r)
+
+
+def seed_no_agents(r, phase):
+    """An installation that offers no agents: one person's ordinary conversation with a presented file."""
+    people(r, ("member",))
+    admin = r.person("admin")
+    thread = admin.thread()
+    admin.upload(thread, GIVEN)
+    r.threads["chat-admin"], r.readers["chat-admin"] = thread, "admin"
+    phase["runs"] = {"chat-admin": run_and_present(admin, thread)}
+    r.saved["phase_1"] = observe(r)
+
+
+SEEDS = {"agents": seed_old_agents, "synths": seed_synths, "no-agents": seed_no_agents}
+
+
+# The rehearsed first starts of an upgrade that moves files ---------------------------------------------------------
+
+
+def wait_for_moves(r, bundle, label, *, timeout=MOVE_TIMEOUT):
+    """Until each Home that should move holds a complete record and each that should wait has said why.
+
+    Never raises: what is still unsettled at the deadline is returned, and the checks that follow fail on it.
+    """
+    deadline, unsettled, logs = time.monotonic() + timeout, ["not looked at yet"], ""
+    while unsettled and time.monotonic() < deadline:
+        logs, unsettled = bundle.logs(), []
+        for name, agent in live().items():
+            phase = probe(r, name)["phase"]
+            if agent.expect.waits is None and phase != "complete":
+                unsettled.append(f"{name}: record {phase!r}")
+            elif agent.expect.waits is not None and not log_lines(logs, waiting_line(r.homes[name]["id"], agent.expect.waits)):
+                unsettled.append(f"{name}: no waiting line yet (record {phase!r})")
+        if unsettled:
+            time.sleep(5)
+    (r.directory / f"moves-{label}.log").write_text(logs, encoding="utf-8")
+    return logs, unsettled
+
+
+def moved_homes_problems(r, current, *, names=None):
+    problems = []
+    for name in names or [name for name, agent in live().items() if agent.expect.waits is None]:
+        problems += [f"{name}: {problem}" for problem in move_problems(r.saved["trees"][name], current[name])]
+    return problems
+
+
+def start_without_storage_init(r):
+    """The first start of the candidate with storage preparation scaled to zero."""
+    logs = bring_up(r, r.candidate, "candidate-without-storage-init", "--scale", "storage-init=0")
+    wait_ready(r.candidate)
+    problems = []
+    if log_lines(logs, "storage-init: relabelled"):
+        problems.append("storage preparation ran although it was scaled to zero")
+    kinds = sorted({entry["kind"] for entry in inventory().values()})
+    if "synth" in kinds or not {"assistant", "employee"} <= set(kinds):
+        problems.append(f"the inventory should still hold the old kinds, it holds {kinds}")
+    lines = log_lines(logs, "agents: upgrade to synths applied")
+    if len(lines) != 1 or not lines[0].endswith(migration_line()):
+        problems.append(f"the migration line is {lines}")
+    logs, unsettled = wait_for_moves(r, r.candidate, "without-storage-init")
+    problems += [f"move not settled: {item}" for item in unsettled]
+    problems += moved_homes_problems(r, trees(r))
+    problems += listing_problems(expected_listing(AGENTS, {name: instance["id"] for name, instance in r.instances.items()}, r.user_ids), ai(r.candidate, "list", "--all"))
+    assert not problems, problems
+    return {"kinds": kinds}
+
+
+def gateway_killed_during_file_move(r):
+    """Kill the Gateway while the Home with the most entries is moving, start again, and compare with the expected move."""
+    name = max(live(), key=lambda label: AGENTS[label].bulk)
+    result = r.candidate.run("up", "-d", check=False, timeout=1200)
+    assert result.returncode == 0, result.stderr[-3000:]
+    deadline, seen = time.monotonic() + 900, None
+    while time.monotonic() < deadline:
+        seen = probe(r, name)
+        if seen["phase"] in ("moving", "placing", "complete"):
+            break
+        time.sleep(0.05)
+    r.candidate.run("kill", "-s", "SIGKILL", "gateway", check=False)
+    at_kill = probe(r, name)
+    (r.directory / "logs-before-kill.log").write_text(r.candidate.logs(), encoding="utf-8")
+    bring_up(r, r.candidate, "candidate-after-kill")
+    wait_ready(r.candidate)
+    _logs, unsettled = wait_for_moves(r, r.candidate, "after-kill")
+    current = trees(r)
+    problems = [f"move not settled: {item}" for item in unsettled] + moved_homes_problems(r, current)
+    if staging_left := [path for path in current[name]["dirs"] if path.startswith(".before-upgrade-moving")]:
+        problems.append(f"the staging folder remains: {staging_left}")
+    assert not problems, problems
+    if seen is None or seen["phase"] not in ("moving", "placing"):
+        raise NotExercised(f"the Gateway was killed when the record of {name} said {seen!r}: the move was not interrupted")
+    return {"home": name, "seen_before_kill": seen, "at_kill": at_kill}
+
+
+# Checks after the upgrade -------------------------------------------------------------------------------------------
+
+
+def one_line(logs, fragment, expected):
+    lines = log_lines(logs, fragment)
+    assert len(lines) == 1 and lines[0].endswith(expected), f"expected one line ending {expected!r}, found {lines}"
+    return lines[0]
+
+
+def check_database_head_log_line(r, logs):
     heads = r.evidence.document["database_head"]
     line = f"bootstrap: branch=versioned revision={heads['before']} -> upgrade head ({heads['after']})"
-    assert line in r.candidate.logs(), f"the candidate's Gateway never logged {line!r}"
+    assert log_lines(logs, line), f"the candidate's Gateway never logged {line!r}"
 
 
-def check_agents_keep_their_identity(r):
-    """`ai list` still names each agent, its owner, its supervisor and its Space."""
-    assert agent_identities(r.candidate.ai("list")) == agent_identities(r.saved["ai_list"])
+def check_relabel_line(r, logs):
+    expected = relabel_line(r.saved["old_kinds"]["assistant"], r.saved["old_kinds"]["employee"])
+    if expected is None:
+        assert not log_lines(logs, "storage-init: relabelled"), log_lines(logs, "storage-init: relabelled")
+        return "nothing to relabel"
+    kinds = sorted({entry["kind"] for entry in inventory().values()})
+    assert kinds == ["company", "synth", "user"], kinds
+    return one_line(logs, "storage-init: relabelled", expected)
 
 
-# One entry per check, keyed by a name the evidence repeats. Add the checks of a release here; a check that
-# concerns another pair of releases raises `_compose_upgrade_rehearsal.NotApplicable` and is recorded as such.
-UPGRADE_CHECKS = {
-    "database-head-log-line": check_database_head_log_line,
-    "agents-keep-their-identity": check_agents_keep_their_identity,
-}
+def check_migration_line(r, logs):
+    return one_line(logs, "agents: upgrade to synths applied", migration_line(AGENTS if r.data == "agents" else {}))
+
+
+def check_renderer_warning(r, logs):
+    expected = removed_keys_warning(r.env)
+    assert expected is not None and log_lines(logs, expected), f"no line {expected!r}"
+    return expected
+
+
+def check_synth_slots_prepared(r, logs):
+    kinds = [entry["kind"] for entry in inventory().values()]
+    assert kinds.count("synth") == int(r.env.get("HARTMESH_SYNTHS", 10)), kinds
+    assert log_lines(logs, "agents=on;") and log_lines(logs, "agents: ready (") and not log_lines(logs, "agents: none"), "agents are not on"
+
+
+def check_file_move_lines(r, logs):
+    problems = []
+    for name, agent in live().items():
+        instance = r.homes[name]["id"]
+        entries = len(top_entries(r.saved["trees"][name]))
+        if agent.expect.waits is not None:
+            if not log_lines(logs, waiting_line(instance, agent.expect.waits)):
+                problems.append(f"{name}: no line {waiting_line(instance, agent.expect.waits)!r}")
+        elif entries and len(log_lines(logs, moved_line(instance, entries))) != 1:
+            problems.append(f"{name}: not once {moved_line(instance, entries)!r} ({log_lines(logs, instance)})")
+        elif not entries and log_lines(logs, f"agents: files of synth {instance} moved"):
+            problems.append(f"{name}: a moved line for a Home that held nothing")
+    assert not problems, problems
+
+
+def check_over_limit_lines(r, logs, status):
+    synth = status["spaces"]["synth"]
+    key, used = int(r.env["HARTMESH_SYNTHS"]), synth["in_use"]
+    assert used == len(live()), f"ai status counts {used} synths in use; {len(live())} are not deleted"
+    found = [one_line(logs, "is below the", over_limit_line(key, used))]
+    surplus = surplus_line(key, used, synth["prepared"], synth["free"])
+    if surplus is None:
+        assert not log_lines(logs, "free synth space"), log_lines(logs, "free synth space")
+    else:
+        found.append(one_line(logs, "free synth space", surplus))
+    return found
+
+
+def check_owner_over_limit_line(r, logs):
+    per_user = int(r.env["HARTMESH_SYNTHS_PER_USER"])
+    over = owners_over(AGENTS, per_user)
+    assert over, "the data must hold a person above the limit"
+    for label, owned in over.items():
+        one_line(logs, f"agents: account {r.user_ids[label]} owns", owner_over_limit_line(r.user_ids[label], owned, per_user))
+    lines = log_lines(logs, "above HARTMESH_SYNTHS_PER_USER=")
+    assert len(lines) == len(over), lines
+
+
+def check_ownerless_line(r, logs):
+    count = sum(agent.expect.owner is None for agent in live().values())
+    return one_line(logs, "synths have no owner", ownerless_line(count))
+
+
+def check_listing(r, document):
+    problems = listing_problems(expected_listing(AGENTS, {name: instance["id"] for name, instance in r.instances.items()}, r.user_ids), document)
+    assert not problems, problems
+
+
+def check_listing_moved(r, document):
+    listed = {item["id"]: item for item in document["instances"]}
+    problems = []
+    for name, agent in live().items():
+        item = listed[r.homes[name]["id"]]
+        if item.get("upgrade_moved") is not (agent.expect.waits is None):
+            problems.append(f"{name}: upgrade_moved is {item.get('upgrade_moved', 'absent')!r}")
+    assert not problems, problems
+
+
+def check_status_counts(r, status):
+    expected = expected_status_counts(AGENTS if r.data == "agents" else {})
+    assert status["instances"] == expected, f"{status['instances']} != {expected}"
+
+
+def read(r, person, what, target):
+    """One request of the readers' check: its status and its JSON body or bytes."""
+    client = r.person(person)
+    if what == "conversation":
+        response = client.request("GET", f"/api/langgraph/threads/{r.threads[target]}/state", expected=(200, 403, 404))
+    elif what == "presented":
+        response = client.request("GET", f"/api/threads/{r.threads[target]}/artifacts{PRESENTED}", expected=(200, 403, 404))
+    elif what == "before-upgrade":
+        response = client.request("GET", f"/api/agent-instances/{r.instances[target]['id']}/before-upgrade/files", expected=(200, 403, 404, 409))
+    elif what == "before-upgrade-file":
+        name, path = target
+        response = client.request("GET", f"/api/agent-instances/{r.instances[name]['id']}/before-upgrade/files/content", params={"path": path}, expected=(200, 403, 404, 409))
+    else:
+        response = client.request("GET", f"/api/file-browser/v1/agents/{r.instances[target]['id']}/folder", expected=(200, 403, 404, 409))
+    try:
+        body = response.json()
+    except ValueError:
+        body = response.content
+    return response.status_code, body
+
+
+def check_readers(r):
+    observed, problems = [], []
+    for person, what, target, expected in ACCESS:
+        status, body = read(r, person, what, target)
+        observed.append((person, what, target, expected, status, body))
+        if expected != OPEN or status != 200:
+            continue
+        if what == "presented" and body != ARTIFACT:
+            problems.append(f"{person} opened {target}'s presented file and got other bytes")
+        if what == "before-upgrade-file" and body != KEPT[target[1]]:
+            problems.append(f"{person} opened {target} and got other bytes")
+        if what == "before-upgrade":
+            names = sorted(entry["name"] for entry in body["files"])
+            if names != top_entries(r.saved["trees"][target]):
+                problems.append(f"{person} lists {names} in {target}'s before-upgrade folder")
+        if what == "library" and body["files"]:
+            problems.append(f"{target}'s library is not empty after the upgrade: {body['files']}")
+    problems += access_problems(observed)
+    r.write("readers.json", [[person, what, target, list(expected), status, body if isinstance(body, dict | list) else f"{len(body)} bytes"] for person, what, target, expected, status, body in observed])
+    assert not problems, problems
+
+
+def settle(bundle, space, operation):
+    """``ai settle``, and with ``--discard`` when the operation cannot be settled, as the runbook says."""
+    document = ai(bundle, "settle", "--space", space, "--operation", operation, accept=(0, 2))
+    if document["verdict"] in ("settled-complete", "settled-failed"):
+        return [document["verdict"]]
+    discarded = ai(bundle, "settle", "--space", space, "--operation", operation, "--discard")
+    assert discarded["verdict"] == "discarded", discarded
+    return [document["verdict"], discarded["verdict"]]
+
+
+def finish_waiting_moves(r):
+    """Settle each pending operation, grow each full Home offline, and see every move finish."""
+    outcome, problems = {}, []
+    for name, (space, operation) in r.space_operations.items():
+        outcome[name] = settle(r.candidate, space, operation)
+    settled = [name for name in r.space_operations]
+    deadline = time.monotonic() + 180
+    while time.monotonic() < deadline and any(probe(r, name)["phase"] != "complete" for name in settled):
+        time.sleep(5)
+    full = [name for name, agent in live().items() if agent.expect.waits == "full"]
+    if full:
+        stop(r, r.candidate, "candidate-before-resize")
+        for name in full:
+            grown = json.loads(r.candidate.run("run", "--rm", "-T", "storage-init", "resize", r.homes[name]["slot"], "2", timeout=900).stdout.splitlines()[-1])
+            outcome[name] = grown
+            if grown.get("returncode") != 0 or grown.get("verdict") != "grown":
+                problems.append(f"{name}: resize answered {grown}")
+        bring_up(r, r.candidate, "candidate-after-resize")
+        wait_ready(r.candidate)
+        sign_in_again(r, r.candidate)
+        deadline = time.monotonic() + MOVE_TIMEOUT
+        while time.monotonic() < deadline and any(probe(r, name)["phase"] != "complete" for name in full):
+            time.sleep(5)
+    logs = gateway_logs(r, r.candidate, "after-waiting-moves")
+    current = trees(r)
+    problems += moved_homes_problems(r, current, names=[*settled, *full])
+    for name in [*settled, *full]:
+        entries = len(top_entries(r.saved["trees"][name]))
+        if not log_lines(logs, moved_line(r.homes[name]["id"], entries)):
+            problems.append(f"{name}: no line {moved_line(r.homes[name]['id'], entries)!r}")
+    assert not problems, problems
+    return outcome
+
+
+def check_moves_pending(before, after, waiting):
+    assert (before, after) == (waiting, 0), f"upgrade_moves_pending was {before!r} with {waiting} moves waiting, then {after!r}"
+
+
+def new_runs(r):
+    """New conversations, each given its file again, run and present it."""
+    runs = {}
+    if r.data == "no-agents":
+        runs["chat-admin"] = run_and_present(r.person("admin"), r.threads["chat-admin"])
+        return runs
+    for name, person in (("private", "admin"), ("shared", "member"), *((("employee", "admin"),) if "employee" in r.instances else ())):
+        client = r.person(person)
+        thread = open_conversation(client, r.instances[name])
+        runs[name] = run_and_present(client, thread, files=give_file(client, r.instances[name], thread, GIVEN + b"-after-the-upgrade"))
+    return runs
 
 
 # The ways back -----------------------------------------------------------------------------------------------------
 
 
 def way_back_by_bundle(r, phase):
-    """The older bundle on the upgraded data, which an older Gateway accepts only if it knows the head."""
+    """The older bundle on the upgraded data, between two releases of the same kind."""
     stop_and_quiesce(r, r.candidate, "candidate")
     heads = r.evidence.document["database_head"]
-    try:
-        bring_up(r, r.older, "older-on-upgraded-data", wait_timeout=180 if heads["before"] != heads["after"] else 900)
-    except AssertionError as failure:
-        logs = r.older.run("logs", "--no-color", "--no-log-prefix", "gateway", check=False).stdout
-        refusal = next((line for line in logs.splitlines() if "is not known to this build" in line), None)
-        phase["older_gateway_refusal"] = refusal
-        if refusal is not None:
-            raise AssertionError(f"way_back=bundle is not open for this upgrade: the older Gateway refuses the database head {heads['after']} ({refusal}). Rehearse way_back=snapshot.") from failure
-        raise
-    assert running_images(r.older) == r.images["older"]
-    wait_ready(r.older)
-    sign_in_both(r, r.older)
-    problems = observation_problems(r.saved["phase_3"], observe(r), exact=False)
-    assert not problems, problems
-    # The receipts of phase 3 hold the runs of both releases; the older release's runs are among them.
-    for label, before in r.saved["phase_1"]["conversations"].items():
-        assert {item["run_id"] for item in before["receipts"]} <= {item["run_id"] for item in r.saved["phase_3"]["conversations"][label]["receipts"]}
-    assert database_head(r.older) == heads["after"]
+
+    def older_starts():
+        try:
+            bring_up(r, r.older, "older-on-upgraded-data", wait_timeout=180 if heads["before"] != heads["after"] else 900)
+        except AssertionError:
+            logs = r.older.run("logs", "--no-color", "--no-log-prefix", "gateway", check=False).stdout
+            refusal = next((line for line in logs.splitlines() if "is not known to this build" in line), None)
+            phase["older_gateway_refusal"] = refusal
+            if refusal is not None:
+                raise AssertionError(f"the older Gateway refuses the database head {heads['after']} ({refusal}); rehearse way_back=snapshot") from None
+            raise
+        assert running_images(r.older) == r.images["older"]
+        wait_ready(r.older)
+        sign_in_again(r, r.older)
+        problems = observation_problems({**r.saved["phase_3"], "homes": {}}, observe(r, homes=False), exact=False)
+        assert database_head(r.older) == heads["after"]
+        assert not problems, problems
+
+    r.checks.run("older-bundle-on-upgraded-data", older_starts)
     return r.older
 
 
@@ -361,15 +913,29 @@ def way_back_by_snapshot(r, phase):
     bring_up(r, r.older, "older-on-restored-disk")
     assert running_images(r.older) == r.images["older"]
     wait_ready(r.older)
-    sign_in_both(r, r.older)
-    # Exactly the saved state: no conversation, receipt or file of phase 3 is back.
-    problems = observation_problems(r.saved["phase_1"], observe(r), exact=True)
-    assert not problems, problems
-    listing = r.older.ai("list")
-    assert stored_agents(listing) == stored_agents(r.saved["ai_list"]), "`ai list` differs from the saved one"
-    assert database_head(r.older) == r.evidence.document["database_head"]["before"]
-    status = r.older.ai("status")
-    assert status["instances"] == r.saved["ai_status"]["instances"], status["instances"]
+    sign_in_again(r, r.older)
+
+    def restored():
+        problems = []
+        listing = ai(r.older, "list", "--all")
+        if stored_agents(listing) != stored_agents(r.saved["ai_list"]):
+            problems.append("`ai list --all` differs from the saved one")
+            r.write("ai-list-restored.json", listing)
+        status = ai(r.older, "status")
+        if status["instances"] != r.saved["ai_status"]["instances"]:
+            problems.append(f"ai status instances {status['instances']} != {r.saved['ai_status']['instances']}")
+        if pending_operations(r.older) != r.saved["pending"]:
+            problems.append(f"pending operations {pending_operations(r.older)} != {r.saved['pending']}")
+        if database_head(r.older) != r.evidence.document["database_head"]["before"]:
+            problems.append("the database head is not the older one")
+        current = trees(r)
+        for name, saved in r.saved["trees"].items():
+            problems += [f"{name} Home: {problem}" for problem in tree_problems(saved, current[name])]
+        # Exactly the saved state: no conversation, receipt or file of the candidate is back, and the files open.
+        problems += observation_problems(r.saved["phase_1"], observe(r), exact=True)
+        assert not problems, problems
+
+    r.checks.run("restored-older-release", restored)
     return r.older
 
 
@@ -381,61 +947,63 @@ WAY_BACK = {"bundle": way_back_by_bundle, "snapshot": way_back_by_snapshot}
 
 def test_phase_1_install_the_older_release_and_create_its_data(rehearsal):
     r, phase = rehearsal, rehearsal.evidence.phase(1)
-    phase["release"] = r.release
+    failed = len(r.checks.failed)
+    phase.update(release=r.release, pair=r.pair.kind, scenario=r.scenario)
+    refusal = pair_refusal(r.pair, r.way_back)
+    assert refusal is None, refusal
     bring_up(r, r.older, "older-first-start")
     phase["images"] = running_images(r.older)
     assert phase["images"] == r.images["older"]
     wait_ready(r.older)
-    r.admin = sign_in(r.older, required("HARTMESH_BUNDLE_ADMIN_EMAIL"), required("HARTMESH_BUNDLE_ADMIN_PASSWORD"), how="initialize")
-    r.member = sign_in(r.older, MEMBER_EMAIL, MEMBER_PASSWORD, how="register")
-    await_execution_ready(r.admin, timeout=180)
+    columns = agent_columns(r.older)
+    phase["agent_columns"] = columns
+    SEEDS[r.data](r, phase)
 
-    r.admin.request("POST", "/api/agents", json={"name": DEFINITION, "model": "acceptance-model", "skills": [], "mcp_plugins": [], "allowed_subagents": [], "soul": "Complete the assigned work using the offered tools."}, expected=201)
-    r.agents = {"assistant": create_agent(r.admin, "personal", "Rehearsal AI assistant"), "employee": create_agent(r.admin, "company", "Rehearsal AI employee")}
-    r.conversations = {
-        "assistant": {"reader": "admin", "agent": "assistant", "thread_id": open_conversation(r.admin, r.agents["assistant"])},
-        "employee": {"reader": "admin", "agent": "employee", "thread_id": open_conversation(r.admin, r.agents["employee"])},
-    }
-    share(r.admin, r.member, r.agents["assistant"])
-    # A grant contains the assistant's workspace; wait for the agents to qualify again before anyone opens a conversation.
-    await_execution_ready(r.admin, timeout=180)
-    r.conversations["shared-assistant"] = {"reader": "member", "agent": "assistant", "thread_id": open_conversation(r.member, r.agents["assistant"])}
+    def older_is_what_its_bundle_says():
+        assert columns == {"agents": "custody", "synths": "sharing"}[r.pair.older], f"the older database has the agent columns {columns!r}"
+        listed = listed_product(ai(r.older, "list", "--all"))
+        assert listed in (None, r.pair.older), f"`ai list` shows {listed}, the bundle prepares {r.pair.older}"
+        return columns
 
-    files = {label: give_file(r.admin, r.agents[label], r.conversations[label]["thread_id"], GIVEN) for label in ("assistant", "employee")}
-    phase["runs"] = run_each(r, files=files)
-    assert_runs_presented(r, phase["runs"])
-    phase["people"] = {"administrator": r.admin.user["id"], "second_person": r.member.user["id"]}
-    phase["agents"] = {name: {"id": agent["id"], "home_id": agent["home_id"], "custody": agent["custody"]} for name, agent in r.agents.items()}
-    phase["conversations"] = r.conversations
-
-    # The "before" evidence is taken with every workspace closed and the data written to the disk. Reading
-    # the stored files may touch a workspace, so they are read first, the workspaces are closed again and
-    # the operator's lists are the last reads before the stack stops.
-    close_workspaces(r, r.older)
-    r.saved["phase_1"] = observe(r)
-    close_workspaces(r, r.older)
+    r.checks.run("older-release-is-what-its-bundle-says", older_is_what_its_bundle_says)
+    kinds = [entry["kind"] for entry in inventory().values()]
+    r.saved["old_kinds"] = {kind: kinds.count(kind) for kind in ("assistant", "employee")}
+    phase["slot_kinds"] = sorted(kinds)
     os.sync()
-    r.saved["ai_list"], r.saved["ai_status"] = r.older.ai("list"), r.older.ai("status")
-    assert_nothing_pending(r.older)
+    r.saved["ai_list"], r.saved["ai_status"], r.saved["pending"] = ai(r.older, "list", "--all"), ai(r.older, "status"), pending_operations(r.older)
+    assert r.saved["pending"] == sorted(r.space_operations.values()), (r.saved["pending"], r.space_operations)
     r.saved["env_sha256"] = digest(r.env_file.read_bytes())
     r.write("ai-list-before.json", r.saved["ai_list"])
     r.write("ai-status-before.json", r.saved["ai_status"])
     r.write("stored-files-before.json", r.saved["phase_1"])
     heads = r.evidence.document["database_head"] = {"before": database_head(r.older)}
-    phase["database_head"] = heads["before"]
-    phase["fstab"] = fstab()
+    phase.update(database_head=heads["before"], fstab=fstab(), people=r.user_ids, agents={name: {"id": item["id"], "home_id": item.get("home_id")} for name, item in r.instances.items()}, conversations=r.threads)
     r.evidence.document["excluded_from_ai_list_comparison"] = {"instance": list(RUNTIME_INSTANCE_FIELDS), "space": list(RUNTIME_SPACE_FIELDS)}
+    phase["completed"] = True
+    r.checks.require_none_failed(failed)
     phase["passed"] = True
     r.evidence.save()
 
 
 def test_phase_2_copy_the_data_disk_and_start_the_candidate(rehearsal):
     r, phase = rehearsal, rehearsal.evidence.phase(2)
+    r.require_phase(1)
+    failed = len(r.checks.failed)
     r.close_people()
-    phase["quiesce"] = stop_and_quiesce(r, r.older, "older")
+    stop(r, r.older, "older")
+    # Read with the stack down and before the Spaces leave: what the disk copy holds.
+    r.saved["trees"] = trees(r)
+    r.write("homes-before.json", r.saved["trees"])
+    phase["quiesce"] = quiesce(r.older)
     r.disk.snapshot()
     copied = r.disk.copy.stat()
     phase["disk_copy"] = {"path": str(r.disk.copy), "apparent_bytes": copied.st_size, "allocated_bytes": copied.st_blocks * 512}
+    if r.upgrades_agents and r.data == "agents":
+        # storage-init=0 first: once storage preparation has run, the slots are relabelled and it proves nothing.
+        r.checks.run("start-without-storage-init", lambda: start_without_storage_init(r))
+        back_to_the_copy(r, "candidate-without-storage-init")
+        r.checks.run("gateway-killed-during-file-move", lambda: gateway_killed_during_file_move(r))
+        back_to_the_copy(r, "candidate-after-kill")
     # Replace the bundle: the candidate's directory and the same .env.
     bring_up(r, r.candidate, "candidate-first-start")
     phase["images"] = running_images(r.candidate)
@@ -444,44 +1012,101 @@ def test_phase_2_copy_the_data_disk_and_start_the_candidate(rehearsal):
     assert digest(r.env_file.read_bytes()) == r.saved["env_sha256"], "the upgrade must run on the same .env"
     r.evidence.document["database_head"]["after"] = phase["database_head"] = database_head(r.candidate)
     phase["fstab"] = fstab()
+    phase["completed"] = True
+    r.checks.require_none_failed(failed)
     phase["passed"] = True
     r.evidence.save()
 
 
 def test_phase_3_existing_data_works_on_the_candidate(rehearsal):
     r, phase = rehearsal, rehearsal.evidence.phase(3)
-    sign_in_both(r, r.candidate)
+    r.require_phase(2)
+    failed = len(r.checks.failed)
+    sign_in_again(r, r.candidate)
+    logs = r.start_logs["candidate-first-start"]
+    moving = r.upgrades_agents and r.data == "agents"
+    if moving:
+        logs, phase["unsettled_moves"] = wait_for_moves(r, r.candidate, "first-start")
+    logs = gateway_logs(r, r.candidate, "first-start") if not moving else logs
+    status, listing = ai(r.candidate, "status"), ai(r.candidate, "list", "--all")
+    r.write("ai-status-after-upgrade.json", status)
+    r.write("ai-list-after-upgrade.json", listing)
+    current = trees(r)
+    r.write("homes-after-upgrade.json", current)
+    r.checks.run("database-head-log-line", lambda: check_database_head_log_line(r, logs))
     # Before any new run: a new run rewrites the files these checks look at.
-    problems = observation_problems(r.saved["phase_1"], observe(r), exact=False)
-    assert not problems, problems
-    assert r.member.request("GET", f"/api/agent-instances/{r.agents['assistant']['id']}").json()["permissions"] == MEMBER_LEVEL
-    assert_nothing_pending(r.candidate)
-    status = r.candidate.ai("status")
-    assert status["storage"] == "ready" and status["execution"] == "ready" and status["attempts_unresolved"] == 0 and status["file_operations_pending"] == 0, status
-    assert status["instances"] == r.saved["ai_status"]["instances"], status["instances"]
-    r.evidence.document["checks"] = phase["checks"] = run_upgrade_checks(UPGRADE_CHECKS, r)
+    r.checks.run("existing-data-unchanged", lambda: _existing_data_unchanged(r, current))
+    if r.upgrades_agents:
+        r.checks.run("storage-init-relabel-line", lambda: check_relabel_line(r, r.start_logs["candidate-first-start"]))
+        r.checks.run("migration-line", lambda: check_migration_line(r, r.start_logs["candidate-first-start"]))
+        r.checks.run("renderer-old-keys-warning", lambda: check_renderer_warning(r, r.start_logs["candidate-first-start"]))
+        r.checks.run("ai-status-counts", lambda: check_status_counts(r, status))
+    else:
+        r.checks.run("agents-keep-their-identity", lambda: _same_identities(r, listing))
+    if r.upgrades_agents and r.data == "no-agents":
+        r.checks.run("synth-slots-prepared", lambda: check_synth_slots_prepared(r, logs))
+        r.checks.run("ai-status-moves-pending", lambda: check_moves_pending(status.get("upgrade_moves_pending"), status.get("upgrade_moves_pending"), 0))
+    if moving:
+        waiting = sum(agent.expect.waits is not None for agent in live().values())
+        r.checks.run("file-move-lines", lambda: check_file_move_lines(r, logs))
+        r.checks.run("moved-files-keep-their-bytes", lambda: _moved(r, current))
+        r.checks.run("over-limit-lines", lambda: check_over_limit_lines(r, r.start_logs["candidate-first-start"], status))
+        r.checks.run("owner-over-limit-line", lambda: check_owner_over_limit_line(r, r.start_logs["candidate-first-start"]))
+        r.checks.run("ownerless-line", lambda: check_ownerless_line(r, r.start_logs["candidate-first-start"]))
+        r.checks.run("ai-list-owner-and-sharing", lambda: check_listing(r, listing))
+        r.checks.run("ai-list-upgrade-moved", lambda: check_listing_moved(r, listing))
+        r.checks.run("conversation-and-file-readers", lambda: check_readers(r))
+        r.checks.run("waiting-moves-finish", lambda: finish_waiting_moves(r))
+        after = ai(r.candidate, "status")
+        r.write("ai-status-after-waiting-moves.json", after)
+        r.checks.run("ai-status-moves-pending", lambda: check_moves_pending(status.get("upgrade_moves_pending"), after.get("upgrade_moves_pending"), waiting))
 
-    phase["runs"] = run_each(r)
-    assert_runs_presented(r, phase["runs"])
-    assert_nothing_pending(r.candidate)
-    # As in phase 1, what is saved for the way back is read with every workspace closed and the data on the disk.
-    close_workspaces(r, r.candidate)
-    os.sync()
-    r.saved["phase_3"] = observe(r)
-    r.write("stored-files-after-upgrade.json", r.saved["phase_3"])
+    def runs_work():
+        phase["runs"] = new_runs(r)
+        return phase["runs"]
+
+    r.checks.run("new-runs-work", runs_work)
+    if r.way_back == "bundle":
+        # Saved for the way back only: a restored disk is compared with phase 1 instead.
+        close_workspaces(r, r.candidate)
+        os.sync()
+        r.saved["phase_3"] = observe(r, homes=False)
+    phase["completed"] = True
+    r.checks.require_none_failed(failed)
     phase["passed"] = True
     r.evidence.save()
 
 
+def _existing_data_unchanged(r, current):
+    """Conversations and presented files as saved; Homes unchanged unless the upgrade moves their files."""
+    problems = observation_problems({**r.saved["phase_1"], "homes": {}}, observe(r, homes=False), exact=False)
+    if not (r.upgrades_agents and r.data == "agents"):
+        for name, saved in r.saved["trees"].items():
+            problems += [f"{name} Home: {problem}" for problem in tree_problems(saved, current[name])]
+    assert not problems, problems
+
+
+def _same_identities(r, listing):
+    assert agent_identities(listing) == agent_identities(r.saved["ai_list"])
+
+
+def _moved(r, current):
+    problems = moved_homes_problems(r, current)
+    assert not problems, problems
+
+
 def test_phase_4_the_way_back_restores_the_older_release(rehearsal):
     r, phase = rehearsal, rehearsal.evidence.phase(4)
+    r.require_phase(3)
+    failed = len(r.checks.failed)
     phase["way_back"] = r.way_back
     older = WAY_BACK[r.way_back](r, phase)
     phase["images"] = running_images(older)
     phase["fstab"] = fstab()
-    assert_nothing_pending(older)
-    phase["runs"] = run_each(r)
-    assert_runs_presented(r, phase["runs"])
+    # Use the older release again where nothing was left paused.
+    phase["runs"] = {label: run_and_present(r.person(r.readers[label]), r.threads[label]) for label in OBSERVED[r.data]}
+    phase["completed"] = True
+    r.checks.require_none_failed(failed)
     phase["passed"] = True
     r.evidence.document["complete"] = True
     r.evidence.save()
