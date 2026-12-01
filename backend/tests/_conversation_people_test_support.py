@@ -95,7 +95,7 @@ async def people_case(instances, monkeypatch, *, shared_with=(BOB, CAROL), shari
 
     agents, authority, threads, sf = await conversations(instances)
     turned_off = set()
-    everyone = {person: ResolvedPrincipal(person, person == ADMIN) for person in (ALICE, BOB, CAROL, DAVE, ADMIN)}
+    everyone = {person: ResolvedPrincipal(person, person in (ALICE, ADMIN)) for person in (ALICE, BOB, CAROL, DAVE, ADMIN)}
 
     async def lookup(reference):
         return None if reference in turned_off else everyone.get(reference)

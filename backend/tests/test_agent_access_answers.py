@@ -132,7 +132,10 @@ ROUTES = {
     "thread-uploads": ("GET", "/api/threads/{thread_id}/uploads/list", {}),
     "artifact": ("GET", "/api/threads/{thread_id}/artifacts/mnt/user-data/outputs/note.txt", {}),
     "artifact-download": ("GET", "/api/threads/{thread_id}/artifacts/mnt/user-data/outputs/note.txt?download=true", {}),
+    "participants": ("GET", AGENT + "/conversations/{thread_id}/participants", {}),
+    "add-participant": ("POST", AGENT + "/conversations/{thread_id}/participants", {"json": {"user_id": "dave"}}),
     "thread-delete": ("DELETE", "/api/threads/{thread_id}", {}),
+    "leave-conversation": ("POST", AGENT + "/conversations/{thread_id}/participants/leave", {"json": {}}),
 }
 
 ANSWERS = {
@@ -159,6 +162,11 @@ ANSWERS = {
     "off": (401, {"detail": "A current host identity is required"}),
     "ask-inactive": (409, {"detail": "New requests require an active reconciled Work policy"}),
     "paused": (409, {"detail": "Analyst is paused or retired, so Analyst's files cannot be changed.", "reason": "agent-not-active"}),
+    "synth-paused": (409, {"detail": "Analyst is paused, so nobody can send messages, start work or change its files until its owner resumes it.", "reason": "synth-paused"}),
+    "not-alone": (409, {"detail": "Other people are in this conversation, so it cannot be deleted. Remove it from your list instead.", "reason": "not-alone", "participant_count": 2}),
+    "no-access": (409, {"detail": "Analyst is not shared with that person. Ask its owner to share it with them first.", "reason": "no-access", "user_id": "dave"}),
+    "no-access-own": (409, {"detail": "Analyst is not shared with that person. Share Analyst with that person first.", "reason": "no-access", "user_id": "dave"}),
+    "no-access-none": (409, {"detail": "Analyst is not shared with that person, and nobody can share Analyst until an administrator assigns an owner.", "reason": "no-access", "user_id": "dave"}),
     "not-granted": (403, {"detail": "Space operation is not granted"}),
     "home-only": (501, {"detail": "Use the agent's Home Space for instance resources"}),
 }
@@ -361,12 +369,13 @@ async def test_lists_hold_only_the_agents_and_conversations_of_the_caller(surfac
 async def test_a_person_reads_and_writes_their_own_conversation_whatever_they_hold(surface, held):
     await _let(surface.sf, surface.agent, surface.chat, held, joined=False)
     own = await surface.authority.create(actor=BOB, instance_id=surface.agent.id, creation_id=operation())
-    names = ("conversation-agent", "thread", "thread-state", "thread-history", "thread-rename", "thread-run", "thread-runs", "thread-uploads", "thread-delete")
+    names = ("conversation-agent", "thread", "thread-state", "thread-history", "thread-rename", "thread-run", "thread-runs", "thread-uploads", "participants")
     found = {}
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=surface.app), base_url="http://test", cookies={"access_token": "fixture"}) as client:
         for name in names:
             method, path, options = ROUTES[name]
-            found[name] = _recorded(await client.request(method, path.replace("{thread_id}", own["thread_id"]), **options))
+            found[name] = _recorded(await client.request(method, path.replace("{instance_id}", surface.agent.id).replace("{thread_id}", own["thread_id"]), **options))
+        assert (await client.delete("/api/threads/" + own["thread_id"])).status_code == 200
     assert found == {name: _expected(name, held + "-in", own["thread_id"]) for name in names}
 
 

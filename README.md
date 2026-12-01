@@ -161,7 +161,10 @@ available file tools. Files survive conversations; clearing recalled memory does
 not remove them. Presenting an output registers a mutable reference: viewing and
 downloading it still require current access to the agent.
 A registered reference does not certify a completed download or immutable bytes.
-References and branches check their destination audience before copying context.
+A conversation with a synth is read only by the people in it. Anyone in it can add a
+colleague who has access, who then reads all of it, and can take it off their own list;
+the last person's removal deletes it. Each message records who sent it, and only that
+person edits it or has it answered again. It is not read into another conversation.
 `/workspace/instances` provides creation, conversations, adopted definitions,
 sharing and scoped memory controls. Suspend
 retains Home data and sharing while qualified storage containment
@@ -4786,13 +4789,14 @@ SDK clients that cannot add top-level request fields may send the same list as
 tool is enabled. When it is, the web composer shows a "Reference a conversation"
 button next to the attachment button: pick up to three of your recent
 conversations, and they are attached to the next message only, shown as chips
-in the composer and in the transcript. There is no automatic history search. See
+in the composer and in the transcript. A conversation with a synth can be
+neither read this way nor read others. There is no automatic history search. See
 [configuration](backend/docs/CONFIGURATION.md#reading-referenced-conversations)
 and the [request contract](backend/docs/API.md#referencing-a-previous-conversation).
 
 ### Share a conversation with your company
 
-Open the conversation and select **Share with everyone**. For a conversation with an AI assistant or AI employee, you need to be its owner and in that conversation. The confirmation lists the participants HartMesh can identify and which files the agent handed back in that conversation. Review their current names and sizes before confirming. A file in the agent’s Home can change after the message that first presented it.
+Open the conversation and select **Share with everyone**. The confirmation lists which files the assistant handed back in that conversation. Review their current names and sizes before confirming. A conversation with a synth is not shared this way: add a colleague to it instead. One that was published before stays, and is removed as before.
 
 Anyone with access to Company shared can read the published messages and download those files. Open and Download use the exact publication shown in the shared conversation. If someone removes or replaces the transcript or a file, its link reports that it is no longer available. Later messages and edits stay in the original conversation. You can remove the published copy from Company shared. If another operation is changing Shared, publishing and removal retry from the first storage check and share one wait budget of up to a minute.
 

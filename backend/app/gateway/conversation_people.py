@@ -22,7 +22,7 @@ logger = logging.getLogger(__name__)
 WORK_IN_FLIGHT = "Thread has work in flight. Delete it after the work finishes."
 
 
-async def person_name(user_id: str | None, *, fallback: str = "That person") -> str:
+async def person_name(user_id: str | None, *, fallback: str) -> str:
     """A person as the screens name them: their name, or else their e-mail address."""
     from app.gateway.auth.people import lookup_people
 
@@ -86,7 +86,7 @@ async def people_refusal(error: PeopleRefusal, conversation, reader_id: str) -> 
         template = _SENTENCES[error.reason]
     names = {"name": conversation.name}
     if "{person}" in template:
-        names["person"] = await person_name(error.extra.get("user_id"))
+        names["person"] = await person_name(error.extra.get("user_id"), fallback="that person")
     if "{owner}" in template:
         names["owner"] = await person_name(conversation.owner_id, fallback="its owner")
     return Refusal(template.format(**names), reason=error.reason, **error.extra)
