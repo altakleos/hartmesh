@@ -2195,10 +2195,11 @@ your instructions, or answer its prompt with text or voice, to review a private
 draft before saving or starting it. A result's suggested next step, including
 on a reviewer’s result card, offers
 Make this an assignment: review and edit its private draft, then explicitly Save
-or Start it. This works for everyone who has access to the synth, also on an older
-card after the synth changed owner; without access, the press says the synth is not
-available. When your account lacks a permission to start, change or withdraw, the
-reply says which permission is missing rather than naming the owner. Change and Withdraw open their own previews;
+or Start it. This works for everyone who has access to the synth, whoever owns it
+now, as long as the result on the card is still current; without access, the press
+says the synth is not available. When your account lacks a permission to start,
+change or withdraw, the reply says which permission is missing rather than naming
+the owner. Change and Withdraw open their own previews;
 an Edit prompt also accepts a voice note and shows its transcript with the revised
 draft. Saving an edit or confirming withdrawal is a separate gesture. Stopping targets the selected attempt;
 a newer attempt cannot inherit an earlier cancellation request. An acknowledgement
