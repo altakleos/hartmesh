@@ -70,6 +70,10 @@ def done(agent):
 
 async def test_the_company_answer_lists_shared_synths_and_never_a_private_one(world, admin, monkeypatch):  # noqa: F811 (shared fixture)
     """Of a private synth only its owner's count says anything, also while its owner is off and when the administrator owns it."""
+    from deerflow.config import agents_api_config
+    from deerflow.config.agents_api_config import AgentsApiConfig
+
+    monkeypatch.setattr(agents_api_config, "_agents_api_config", AgentsApiConfig(enabled=True, synths=10, synths_per_user=5))
     used, unused, private = await world.synth("shared", world.peer), await world.synth("shared", owner=world.peer), await world.synth("private")
     own = await world.bare("private", owner=admin.id)
     unfinished = await world.bare("shared", owner=world.peer)
@@ -312,7 +316,11 @@ async def test_an_open_question_goes_to_the_new_owner(world, admin):  # noqa: F8
         assert not await questions._eligible(session, row, world.owner, owner=True)
 
 
-async def test_the_person_named_goes_over_the_limit_and_keeps_every_synth(world, admin):  # noqa: F811 (shared fixture)
+async def test_the_person_named_goes_over_the_limit_and_keeps_every_synth(world, admin, monkeypatch):  # noqa: F811 (shared fixture)
+    from deerflow.config import agents_api_config
+    from deerflow.config.agents_api_config import AgentsApiConfig
+
+    monkeypatch.setattr(agents_api_config, "_agents_api_config", AgentsApiConfig(enabled=True, synths=10, synths_per_user=5))
     own = [await world.bare("private", owner=world.peer) for _ in range(5)]
     first, second, third = await world.synth(), await world.synth(), await world.synth()
     assert await admin.give(world.peer, first.id) == [done(first)]

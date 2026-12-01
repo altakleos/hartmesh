@@ -16,7 +16,7 @@ from app.gateway import storage_spaces as ss
 from app.gateway.auth.accounts import AccountsCommand
 from app.gateway.auth.models import User
 from deerflow.agent_instances import company, ownership
-from deerflow.agent_instances.contract import AgentDenied, DefinitionSnapshot
+from deerflow.agent_instances.contract import AgentDenied, DefinitionSnapshot, Ownerless
 from deerflow.agent_instances.conversations import AgentConversations
 from deerflow.agent_instances.lifecycle import InstanceLifecycle
 from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
@@ -273,11 +273,12 @@ async def test_a_synth_without_an_owner_keeps_its_conversations_and_refuses_ever
     from deerflow.agent_instances import agent_access
 
     assert (await world.files.registry.get(actor=agent_access.area(await world.service.get(actor=peer, instance_id=shared.id), peer), space_id=shared.home_id)).id == shared.home_id
-    for person in (peer, PrincipalRef("human", world.owner)):
-        with pytest.raises(AgentDenied):
+    # Its people are told it has no owner; the person who had it no longer has access.
+    for person, refusal in ((peer, Ownerless), (PrincipalRef("human", world.owner), AgentDenied)):
+        with pytest.raises(refusal):
             await world.service.rename(actor=person, instance_id=shared.id, expected_generation=shared.generation, name="Changed")
         for action in ("suspend", "delete"):
-            with pytest.raises(AgentDenied):
+            with pytest.raises(refusal):
                 await InstanceLifecycle(world.service).change(actor=person, instance_id=shared.id, expected_generation=shared.generation, operation_id=operation(), action=action)
     assert (await world.row(shared)).name == shared.name
 
