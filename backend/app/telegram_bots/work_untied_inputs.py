@@ -7,9 +7,11 @@ from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import aliased
 
 from app.telegram_bots.attention_authority import prepare_attention
+from app.telegram_bots.authority import CeilingRefused
 from app.telegram_bots.callbacks import CallbackRefused, _validate_rows
 from app.telegram_bots.inbox import InboxRow
 from app.telegram_bots.links import prepare_publication_guard
+from app.telegram_bots.press_permissions import resume_refusal
 from app.telegram_bots.producer import ProductSourceRetired
 from app.telegram_bots.work_actions import _ACT_SCOPE, same_body
 from app.telegram_bots.work_input_capture import _TEXT
@@ -20,7 +22,6 @@ from app.telegram_bots.work_request_source import _RequestProjection, same_displ
 from app.telegram_bots.work_untied_delivery import WorkAnswerNotice, answer_data, answer_input, answer_keyboard, answer_parts, answer_source_group, answer_source_input, callback_facts, notice_recipes, same_input
 from app.telegram_bots.work_untied_source import WorkUntiedSource
 from app.telegram_bots.work_views import START_PERMISSIONS
-from deerflow.agent_instances.contract import AgentDenied
 from deerflow.agent_instances.human_input_contract import Respond
 from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramCallbackRow, TelegramInboundMarkRow, TelegramOutboxRow
 from deerflow.utils.file_io import await_drained
@@ -239,7 +240,7 @@ class WorkUntiedInputs:
             if not same_displayed_basis(current, source):
                 raise ProductSourceRetired()
             if row.kind == "voice_save_resume" and current.request.get("can_resume") is not True:
-                raise CallbackRefused("denied.start")
+                raise CallbackRefused(await resume_refusal(self.plans.reader, link, current.work["id"]))
         admission = await prepare_attention(self.plans.reader, link)
         composed = _AnswerGuard(guard, admission, link, source, captured, row.id, callbacks=self.callbacks, fresh=existing is None)
         async with self.callbacks.writer(link, composed) as writer:
@@ -331,7 +332,8 @@ class _AnswerGuard:
         if self.composite and self.fresh and not START_PERMISSIONS <= held:
             raise CallbackRefused("denied.start")
         if "agents:write" not in held:
-            raise AgentDenied("The answer is unavailable")
+            # The account's permission is what refuses, not who owns the synth.
+            raise CeilingRefused()
         self.base.current()
         return current
 

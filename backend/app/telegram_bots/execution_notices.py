@@ -32,6 +32,9 @@ _START_REASONS = {
     "files-full": "start.refused.files-full",
     "superseded": "start.superseded",
 }
+# A Start is refused for the account's permissions ("ceiling") or because the person has no access to the synth.
+# "grant-required" is what releases before sharing saved for a person who lacked the grant to use the synth.
+_ACCESS_REASONS = {"ceiling": "denied.start", "not-visible": "access.agent_off", "unavailable": "access.agent_off", "grant-required": "access.agent_off"}
 
 
 def execution_notice(act, *, original=None, dispatch=None):
@@ -56,7 +59,9 @@ def execution_notice(act, *, original=None, dispatch=None):
         if act.state in {"refused", "conflict"}:
             if act.reason == "busy":
                 return ExecutionNotice("start.busy_gave_up", restart=True, preview=True)
-            key = _START_REASONS.get(act.reason, "denied.start" if act.reason in {"denied", "unavailable", "grant-required", "not-visible"} else "unavailable.fix" if act.reason == "execution-unavailable" else "tap.failed")
+            # "denied" is what a refusal without a reason of its own is saved as, so it says nothing about
+            # permissions: the reader of this notice looks at what the account holds now.
+            key = _START_REASONS.get(act.reason, _ACCESS_REASONS.get(act.reason, "unavailable.fix" if act.reason == "execution-unavailable" else "tap.failed"))
             again = act.reason in {"run-limit", "restarting", "storage-busy", "files-full", "lifecycle-pending"}
             return ExecutionNotice(key, restart=again, preview=key == "start.changed" or again)
     elif act.kind == "stop":
@@ -73,5 +78,7 @@ def execution_notice(act, *, original=None, dispatch=None):
         if act.state in {"pending", "waiting"}:
             return None
         if act.state in {"refused", "conflict"}:
-            return ExecutionNotice("stop.nothing" if act.reason == "no-running-attempt" else "stop.not_yours" if act.reason in {"denied", "not-owner", "ownerless", "grant-required"} else "stop.failed")
+            return ExecutionNotice(
+                "stop.nothing" if act.reason == "no-running-attempt" else "denied.permission" if act.reason == "ceiling" else "stop.not_yours" if act.reason in {"denied", "not-owner", "ownerless", "grant-required"} else "stop.failed"
+            )
     raise ValueError("unsupported-execution-outcome")

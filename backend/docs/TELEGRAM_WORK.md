@@ -143,7 +143,12 @@ press never asks who owns the synth: `fresh_result_projection` reads the carrier
 with `any_owner`, while its content checks (pending review, revisions, canonical
 suggestion) stay. `CallbackHandler`'s `refusal` hook answers each such press from
 a person without access with `access.agent_off` in the acknowledgement, which is
-not throttled and also covers a bot already marked unavailable.
+not throttled and also covers a bot already marked unavailable. The hook also
+answers every press on a question, and every Confirm and resume, that way.
+A card whose result was accepted, or whose suggestion or assignment changed since,
+can make no draft for anyone: the owner and a person with access alike are told
+`stale.not_waiting`, never `tap.failed`, because a change to what the card showed
+(`OldCardProjection`, `ResultSuggestionDrafts.open`) is final.
 
 `result_notice_sources.py` owns non-review `result.done` and
 `result.waiting_review` facts. Its joined provider-final read binds the exact
@@ -2086,7 +2091,23 @@ identity and owner metadata. Capability loss reuses the actual Save and
 Start permission predicates. Manage absence alone does not deny these actions.
 A missing account permission is never explained with an owner-only text: Start,
 Save and Save + Start say `denied.start` (also on Retry and on a saved
-continuation), Change says `denied.change` and Withdraw `denied.withdraw`.
+continuation), Change says `denied.change` and Withdraw `denied.withdraw`; an
+action with no text of its own (answer, decide, accept, ask for changes, Stop)
+says `denied.permission`. `denied.start` is for the missing permission only: a
+Start or resume refused for lack of access says `access.agent_off`, and one
+refused for any other reason says that reason (`press_permissions.resume_refusal`
+names it; the saved reason `denied`, which carries no cause, reads the current
+state instead).
+
+`press_permissions.py` answers a press on a question that still waits, put to a
+person who has access, whose account may not write (Stop: may not cancel) with
+`denied.permission` before any handler runs, and again when a handler fails or
+turns the press away while the permission is missing, so the answer is the same
+whether the permission was gone at the press or went during the action. A saved
+action refused as `ceiling` or `access-off` is worded the same way
+(`work_outcomes.outcome_text`, `execution_notices`), and `errors.text_key_for`
+maps `CeilingRefused` to `denied.permission` and `AccessOff` to `access.agent_off`
+for every kind. A press already admitted is answered by its receipt, not from here.
 Creation and SDK checks bind the complete actual group, full original ACK,
 signature, age, unadmitted draft lineage, current denial and global operation
 absence. Provider/SQL uncertainty holds the reply. The original control remains

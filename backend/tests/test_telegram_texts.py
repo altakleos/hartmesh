@@ -58,7 +58,7 @@ WORK_REQUEST_KEYS = frozenset(
         "voice.confirm_answer voice.discarded voice.transcript_part voice.answer_too_long ask.answer_too_long "
         "decide.done_line concealed.place_free "
         "ask.saved decide.saved review.changes_recorded ask.saved_echo ask.saved_file ask.saved_next ask.saved_running ask.saved_waiting ask.cant_saved ask.cant_saved_manager decide.saved_next decide.wait decide.comment_saved "
-        "review.done_line review.changes_saved denied.respond denied.decide denied.accept denied.changes denied.other stale.changed_resend stale.closed stale.replaced stale.withdrawn act.unconfirmed"
+        "review.done_line review.changes_saved denied.respond denied.decide denied.accept denied.changes denied.other denied.permission stale.changed_resend stale.closed stale.replaced stale.withdrawn act.unconfirmed"
     ).split()
 )
 
@@ -165,6 +165,7 @@ def test_text_catalog_locales_have_equal_keys():
     ("key", "en", "zh"),
     [
         ("denied.start", "Permission to start this assignment is missing. Ask an administrator.", "没有开始此任务的权限。请联系管理员。"),
+        ("denied.permission", "Your account does not have the permission for this. Ask an administrator.", "你的账号没有执行此操作的权限。请联系管理员。"),
         (
             "file.out_busy",
             "Nova's files are being changed right now, so a.txt could not be sent here. Open it in Example on the web in a few minutes.",

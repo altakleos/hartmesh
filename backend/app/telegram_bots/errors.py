@@ -162,6 +162,11 @@ def text_key_for(kind, exc):
     from app.telegram_bots.authority import AccessOff, CeilingRefused
     from deerflow.agent_instances.contract import AgentConflict, AgentDenied, Refusal
 
+    # What the account may do is not who owns the synth: neither of these names the owner.
+    if isinstance(exc, CeilingRefused):
+        return "denied.permission"
+    if isinstance(exc, AccessOff):
+        return "access.agent_off"
     if isinstance(exc, (AgentDenied, AgentConflict, Refusal)):
         reason = exc.reason
         if reason == "actions-paused" and kind in {"decide", "accept"}:
@@ -170,7 +175,7 @@ def text_key_for(kind, exc):
             return "decide.wait" if kind in {"decide", "accept"} else "tap.failed"
         if reason in {"not-owner", "ownerless"}:
             return WORK_DENIALS.get(kind, "denied.other")
-    if isinstance(exc, (AgentDenied, CeilingRefused, AccessOff)):
+    if isinstance(exc, AgentDenied):
         return WORK_DENIALS.get(kind, "denied.other")
     if isinstance(exc, AgentConflict):
         return "stale.changed_resend" if kind in {"respond", "decide", "accept", "changes_requested"} else "tap.failed"

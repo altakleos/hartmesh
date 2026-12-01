@@ -36,7 +36,7 @@ def source_id(link, intent):
 def refusal(kind, reason):
     if kind == "stop" and reason == "manage":
         return "stop.not_yours"
-    return {"edit": "denied.change", "cancel": "denied.withdraw", "activate": "denied.start", "delegate": "denied.start"}.get(kind, "denied.other")
+    return {"edit": "denied.change", "cancel": "denied.withdraw", "activate": "denied.start", "delegate": "denied.start"}.get(kind, "denied.permission")
 
 
 def validate_intent(value):

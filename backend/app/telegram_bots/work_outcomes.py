@@ -27,6 +27,11 @@ def outcome_text(act, *, purpose, permissions, attempt_status, continued=False):
             return WorkOutcomeText("link.limited")
         return None
     if act.state == "refused":
+        # The account's permissions and its access are not who owns the synth.
+        if act.reason == "ceiling":
+            return WorkOutcomeText("denied.permission")
+        if act.reason == "access-off":
+            return WorkOutcomeText("access.agent_off")
         return WorkOutcomeText("tap.failed" if act.reason in {"invalid", "storage-busy"} else WORK_DENIALS.get(act.kind, "denied.other"))
     if act.state == "conflict":
         return WorkOutcomeText("stale.changed_resend", refresh_request=True)

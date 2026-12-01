@@ -3,15 +3,17 @@
 import json
 
 from app.telegram_bots.attention_authority import prepare_attention
+from app.telegram_bots.authority import CeilingRefused
 from app.telegram_bots.callbacks import CallbackRefused, _plain
 from app.telegram_bots.links import prepare_publication_guard
+from app.telegram_bots.press_permissions import resume_refusal
 from app.telegram_bots.questions import answerable
 from app.telegram_bots.work_interaction_delivery import acknowledged_source
 from app.telegram_bots.work_interactions import interaction_state
 from app.telegram_bots.work_request_recovery import WorkRequestRecovery, _RecoveryProjection
 from app.telegram_bots.work_request_source import same_displayed_basis
 from app.telegram_bots.work_views import START_PERMISSIONS
-from deerflow.agent_instances.contract import AgentConflict, AgentDenied
+from deerflow.agent_instances.contract import AgentConflict
 from deerflow.agent_instances.human_input_contract import Respond
 from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramCallbackRow, TelegramOutboxRow
 from deerflow.utils.file_io import await_drained
@@ -61,7 +63,8 @@ class WorkControlAdmissions:
             if existing is None:
                 source, _settings = await self.recovery._source(link, request_id)
                 if callback.kind == "decide_confirm_resume" and source.request.get("can_resume") is not True:
-                    raise CallbackRefused("denied.start")
+                    # Only a missing permission to start is told as one; anything else in the way says what it is.
+                    raise CallbackRefused(await resume_refusal(self.plans.reader, link, source.work["id"]))
                 admission = await prepare_attention(self.plans.reader, link)
                 kind, _request = command(self.acts, callback, source)
                 composed = _ActionGuard(guard, admission, source, callback_id, kind, composite=callback.kind == "decide_confirm_resume")
@@ -132,7 +135,8 @@ class _ActionGuard:
             # Starting is what the account may not do; the action's owner-only text would blame the wrong thing.
             raise CallbackRefused("denied.start")
         if "agents:write" not in held:
-            raise AgentDenied("The action is unavailable")
+            # The account's permission is what refuses, not who owns the synth.
+            raise CeilingRefused()
         self.base.current()
         return current
 

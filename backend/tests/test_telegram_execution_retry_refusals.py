@@ -289,7 +289,7 @@ async def test_current_execution_retry_preserves_actual_native(capture_environme
         supervisor = await e.owner_account()
         inline = change in {"paused", "access"}
         # Stop has no text of its own for a missing account permission.
-        key = "agent.paused" if change == "paused" else "access.agent_off" if change == "access" else "stop.not_yours" if change == "manage" else "denied.start" if kind == "activate" else "denied.other"
+        key = "agent.paused" if change == "paused" else "access.agent_off" if change == "access" else "stop.not_yours" if change == "manage" else "denied.start" if kind == "activate" else "denied.permission"
         expected = render(key, "en-US", name=e.instance.name, product=e.host.product_name, owner=str(supervisor.email), person="colleague@example.com" if foreign else "")
         before = len(e.normal.calls)
         await tap(e, retry, 7113)

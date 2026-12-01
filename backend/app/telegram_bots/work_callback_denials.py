@@ -60,7 +60,7 @@ def denial_key(kind, reason):
     if kind == "stop_attempt" and reason == "manage":
         return "stop.not_yours"
     # Saving needs the same write permission as starting; Stop has no permission text of its own.
-    return {"work_change": "denied.change", "work_withdraw": "denied.withdraw", "work_start": "denied.start", "assign_start": "denied.start", "assign_save": "denied.start"}.get(kind, "denied.other")
+    return {"work_change": "denied.change", "work_withdraw": "denied.withdraw", "work_start": "denied.start", "assign_start": "denied.start", "assign_save": "denied.start"}.get(kind, "denied.permission")
 
 
 def permissions_for(kind, detail):

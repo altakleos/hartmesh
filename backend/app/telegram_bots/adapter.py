@@ -844,8 +844,11 @@ class TelegramBotChannel(TelegramChannel):
                 await channel._tell_press_failed(row, error, link=captured, update_id=update.update_id)
 
         async def refusal(link, row):
-            # Everyone with access may give an assignment, so each press of this button says when access is what is missing.
-            if row.kind != "assign_from_suggestion" or link.agent_kind != "instance":
+            # Everyone with access may give an assignment or start work, and the owner answers questions, so each
+            # press of these buttons says when access is what is missing.
+            from app.telegram_bots.press_permissions import ACCESS_PRESSES
+
+            if row.kind not in ACCESS_PRESSES or link.agent_kind != "instance":
                 return None
             state, _identity = await self._services.authority.instance_lifecycle(link)
             return state if state == "access.agent_off" else None
@@ -872,6 +875,31 @@ class TelegramBotChannel(TelegramChannel):
         await self.send_text(key, source_id=f"press:{row.id}:{update_id}", reply_to=row.message_id, thread=row.message_thread_id, _captured_link=link)
 
     async def execute_callback(self, row, *, query_id=None, update_id=None):
+        """Perform a press. What the account's own permissions refuse is said so, whichever step finds it out."""
+        from app.telegram_bots.authority import CeilingRefused
+        from app.telegram_bots.callbacks import CallbackRefused
+        from app.telegram_bots.press_permissions import REPLACEABLE, permission_denial
+
+        link = deepcopy(self.link)
+        denial = await permission_denial(self._services, link, row)
+        if denial is not None:
+            raise CallbackRefused(denial)
+        try:
+            return await self._perform_callback(row, query_id=query_id, update_id=update_id)
+        except CallbackRefused as refused:
+            # A press already refused for another reason keeps that reason, unless the permission is what refused it.
+            if refused.key not in REPLACEABLE or (denial := await permission_denial(self._services, link, row)) is None:
+                raise
+            raise CallbackRefused(denial) from None
+        except Exception as error:
+            denial = await permission_denial(self._services, link, row)
+            if denial is None and isinstance(error, CeilingRefused):
+                denial = "denied.permission"
+            if denial is None:
+                raise
+            raise CallbackRefused(denial) from None
+
+    async def _perform_callback(self, row, *, query_id=None, update_id=None):
         summaries = getattr(self._services, "summary_preferences", None)
         if summaries is not None and await summaries.execute_callback(self, row):
             return
@@ -1690,7 +1718,9 @@ class TelegramBotChannel(TelegramChannel):
 
         if set(source) != {"key", "values"} or not isinstance(source["key"], str) or not isinstance(source["values"], dict):
             raise PermanentDeliveryError("unsupported-source")
-        if link.agent_kind == "instance" and source["key"] in {"net.blocked_ask", "file.out_busy"}:
+        from app.telegram_bots.publication import PRESS_REPLIES
+
+        if link.agent_kind == "instance" and source["key"] in PRESS_REPLIES | {"net.blocked_ask", "file.out_busy"}:
             from app.telegram_bots.publication import fixed_source
 
             current = await fixed_source(self._services, link, source["key"])
