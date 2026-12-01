@@ -85,7 +85,8 @@ def test_dedicated_mounted_job_shares_candidate_verification_and_preserves_bundl
     assert "inputs.verify_agent_jobs" in signed["if"] and "verify-candidate" in signed["run"] and "deploy/compose/images.txt" in signed["run"]
     install = steps["Install the connection qualification fixture"]
     assert "HARTMESH_BATCHES=on" in install["run"]
-    assert install["env"]["SOURCE_JOB_REVISION"] == "${{ inputs.verify_agent_jobs && inputs.backend_image == '' && github.sha || '' }}"
+    # Every rehearsal without image inputs, of jobs or of connections, runs the checkout-built backend.
+    assert install["env"]["SOURCE_JOB_REVISION"] == "${{ inputs.backend_image == '' && github.sha || '' }}"
     fixture = steps["Qualify employee jobs and final-turn recovery"]
     assert fixture["if"] == "inputs.verify_agent_jobs" and "employee-jobs.xml" in fixture["run"] and "employee-jobs.json" in fixture["run"]
 

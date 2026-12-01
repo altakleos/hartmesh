@@ -1,23 +1,27 @@
 #!/usr/bin/env bash
 # Trust one disposable fixture CA inside a hosted release's Gateway.
 set -euo pipefail
+refuse() {
+  echo "connections/tls.sh: $*" >&2
+  exit 1
+}
 : "${RUNNER_TEMP:?}"
 : "${GITHUB_ACTIONS:?}"
-[[ "$GITHUB_ACTIONS" == true && $# -eq 2 ]]
+[[ "$GITHUB_ACTIONS" == true && $# -eq 2 ]] || refuse "runs only in GitHub Actions, with an image and a bundle directory"
 image=$1
 bundle=$2
 if [[ -n "${SOURCE_JOB_REVISION:-}" ]]; then
-  # Only the source job installs a checkout-built image in the primary fixture.
-  [[ "$bundle" == /opt/hartmesh && "$image" == "${BACKEND_REF:?}" ]]
-  [[ "$image" =~ ^localhost:80/hartmesh-backend@sha256:[a-f0-9]{64}$ ]]
-  [[ "$SOURCE_JOB_REVISION" =~ ^[a-f0-9]{40}$ && "$SOURCE_JOB_REVISION" == "${GITHUB_SHA:?}" ]]
-  grep -Fxq -- "$image" "$bundle/images.txt"
+  # Only a source rehearsal installs a checkout-built image in the primary fixture.
+  [[ "$bundle" == /opt/hartmesh && "$image" == "${BACKEND_REF:?}" ]] || refuse "a source rehearsal takes the built backend $BACKEND_REF and /opt/hartmesh, not $image and $bundle"
+  [[ "$image" =~ ^localhost:80/hartmesh-backend@sha256:[a-f0-9]{64}$ ]] || refuse "a source rehearsal's backend is not the local registry's: $image"
+  [[ "$SOURCE_JOB_REVISION" =~ ^[a-f0-9]{40}$ && "$SOURCE_JOB_REVISION" == "${GITHUB_SHA:?}" ]] || refuse "the source revision $SOURCE_JOB_REVISION is not this commit $GITHUB_SHA"
+  grep -Fxq -- "$image" "$bundle/images.txt" || refuse "$image is not in $bundle/images.txt"
   labels=$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}} {{index .Config.Labels "org.opencontainers.image.source"}}' "$image")
-  [[ "$labels" == "$SOURCE_JOB_REVISION https://github.com/${GITHUB_REPOSITORY:?}" ]]
+  [[ "$labels" == "$SOURCE_JOB_REVISION https://github.com/${GITHUB_REPOSITORY:?}" ]] || refuse "$image is labelled '$labels', not this commit and repository"
 else
-  [[ "$image" =~ ^ghcr\.io/altakleos/hartmesh-backend@sha256:[a-f0-9]{64}$ ]]
+  [[ "$image" =~ ^ghcr\.io/altakleos/hartmesh-backend@sha256:[a-f0-9]{64}$ ]] || refuse "a signed rehearsal needs a published backend digest, not $image (a source rehearsal sets SOURCE_JOB_REVISION)"
 fi
-[[ "$bundle" == /opt/hartmesh ]]
+[[ "$bundle" == /opt/hartmesh ]] || refuse "the bundle is not /opt/hartmesh: $bundle"
 tls_dir="$RUNNER_TEMP/connection-fixture-tls"
 if [[ ! -f "$tls_dir/ca.pem" ]]; then
   mkdir -m 0700 "$tls_dir"
@@ -35,7 +39,7 @@ if [[ ! -f "$tls_dir/ca.pem" ]]; then
 fi
 python=/app/backend/.venv/bin/python
 cafile=$(docker run --rm --entrypoint "$python" "$image" -c 'import certifi; print(certifi.where())')
-[[ "$cafile" == /etc/ssl/certs/ca-certificates.crt || "$cafile" =~ ^/app/backend/\.venv/lib/python3\.[0-9]+/site-packages/certifi/cacert.pem$ ]]
+[[ "$cafile" == /etc/ssl/certs/ca-certificates.crt || "$cafile" =~ ^/app/backend/\.venv/lib/python3\.[0-9]+/site-packages/certifi/cacert.pem$ ]] || refuse "the Gateway's CA bundle is in an unexpected place: $cafile"
 docker run --rm --entrypoint "$python" "$image" -c 'import certifi,sys;from pathlib import Path;sys.stdout.buffer.write(Path(certifi.where()).read_bytes())' > "$tls_dir/bundle.pem"
 cat "$tls_dir/ca.pem" >> "$tls_dir/bundle.pem"
 sudo install -m 0644 "$tls_dir/bundle.pem" "$bundle/notice-trust.pem"
