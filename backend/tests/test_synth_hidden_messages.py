@@ -146,6 +146,8 @@ def test_the_messages_of_a_run_leave_the_memory_out_through_either_route(monkeyp
         return True
 
     monkeypatch.setattr(agent_conversations, "require_conversation", synth_thread)
+    # The runs router holds its own name for the gate.
+    monkeypatch.setattr(runs, "require_conversation", synth_thread)
     with TestClient(app) as client:
         answer = client.get("/api/runs/run-1/messages")
     assert answer.status_code == 200, answer.text
