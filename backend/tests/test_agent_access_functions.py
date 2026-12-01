@@ -228,7 +228,8 @@ async def test_the_host_leaves_no_space_grant_behind(instances):
 WRITERS = {
     "packages/harness/deerflow/agent_instances/agent_access.py",
     "packages/harness/deerflow/agent_instances/service.py",
-    "packages/harness/deerflow/agent_instances/lifecycle.py",
+    "packages/harness/deerflow/agent_instances/ownership.py",
+    "packages/harness/deerflow/agent_instances/sharing.py",
     "packages/harness/deerflow/persistence/agent_instances/model.py",
     "packages/harness/deerflow/persistence/models/__init__.py",
     "app/gateway/agent_operator_services.py",

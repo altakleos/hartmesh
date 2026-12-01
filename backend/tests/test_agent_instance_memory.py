@@ -12,7 +12,7 @@ from test_agent_conversations import conversations
 from test_agent_instances import create, owned_by
 from test_agent_instances import instances as instances
 
-from deerflow.agent_instances.contract import AgentDenied
+from deerflow.agent_instances.contract import AgentDenied, NotOwner
 from deerflow.agent_instances.memory import InstanceMemory
 from deerflow.agents.memory.backends.deermem.deer_mem import DeerMem
 from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentInstanceRow, AgentMemoryRow
@@ -112,7 +112,7 @@ async def test_http_memory_management_and_provider_ceiling(instances, tmp_path, 
         assert (await client.delete(endpoint)).status_code == 200
     shared = app_for(agents, authority, threads, monkeypatch, permissions=["agents:read", "agents:write", "memory:read", "memory:write"])
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=shared), base_url="http://test", cookies={"access_token": "fixture"}) as client:
-        assert [(await client.request(method, endpoint)).status_code for method in ("GET", "DELETE")] == [404, 404]
+        assert [(await client.request(method, endpoint)).status_code for method in ("GET", "DELETE")] == [403, 403]
     limited = app_for(agents, authority, threads, monkeypatch, actor=ALICE, permissions=["agents:read"])
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=limited), base_url="http://test", cookies={"access_token": "fixture"}) as client:
         assert (await client.get(endpoint)).status_code == 403
@@ -180,7 +180,7 @@ async def test_distinct_instances_share_neither_facts_nor_summaries_and_new_chat
         retained = base.with_storage(await memory.bind(actor=actor, instance_id=one.id, execution=execution))
         content = await asyncio.to_thread(retained.get_context, actor.subject_id, agent_name="analyst")
         assert "Company summary" in content and "Company preference" in content and "personal secret" not in content
-    with pytest.raises(AgentDenied):
+    with pytest.raises(NotOwner):
         await memory.bind(actor=BOB, instance_id=two.id)
     empty = base.with_storage(await memory.bind(actor=ALICE, instance_id=two.id))
     assert (await asyncio.to_thread(empty.get_memory, agent_name="analyst", user_id="alice"))["facts"] == []
@@ -297,7 +297,7 @@ async def test_concurrent_duplicate_fact_and_the_next_owner_keeps_the_memory(ins
 
     agents.directory.human = remaining
     agents.files.registry._resolver._human = remaining
-    with pytest.raises(AgentDenied):
+    with pytest.raises(NotOwner):
         await memory.bind(actor=BOB, instance_id=agent.id)
     await owned_by(agents, agent, BOB)
     retained = base.with_storage(await memory.bind(actor=BOB, instance_id=agent.id))

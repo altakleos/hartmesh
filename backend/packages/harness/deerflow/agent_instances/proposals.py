@@ -70,18 +70,15 @@ class ReviewedProposal:
         if (self.base_generation, self.base_revision, self.candidate_digest) != (row.base_generation, row.base_revision, row.candidate_digest):
             raise AgentConflict("The reviewed proposal changed")
 
-    async def bind(self, session, agents, actor, current, operation_id, candidate, load_source):
+    async def bind(self, session, agents, actor, current, operation_id, candidate):
         review_authority(current)
         row = await proposal_row(session, current.id, self.id)
         self.matches(row)
         if row.decided_at is not None or current.status != "active" or current.generation != row.base_generation or current.definition_revision != row.base_revision:
             raise AgentConflict("The employee or proposal changed. Review a fresh proposal.")
         base = await agents._stored_definition(session, current.definition_revision)
-        if base.owner_id != actor.subject_id:
-            raise AgentDenied("Fresh adoption requires the definition owner")
         if candidate_for(base, row.proposed_value) != candidate or candidate.revision != row.candidate_digest:
             raise AgentConflict("The reviewed definition changed")
-        await load_source(actor, base.config["name"].lower())
         row.operation_id, row.decided_by, row.decided_at = operation_id, actor.subject_id, datetime.now(UTC)
 
 
@@ -163,21 +160,15 @@ class ConfigurationProposals:
                 await self.admission(session)
             yield session, view
 
-    async def _blocked(self, session, view, actor, base, load_source):
+    async def _blocked(self, session, view):
         if view.status != "active":
             return "employee-inactive"
-        if base.owner_id != actor.subject_id:
-            return "different-definition-owner"
         home = await session.get(SpaceRow, view.home_id)
         if home is None or home.status not in {"active", "archived"}:
             return "home-admin-required"
-        try:
-            await load_source(actor, base.config["name"].lower())
-        except (FileNotFoundError, ValueError):
-            return "definition-unavailable"
         return None
 
-    async def _project(self, session, view, actor, row, load_source, cache):
+    async def _project(self, session, view, row, cache):
         snapshots = cache.setdefault("snapshots", {})
 
         async def snapshot(revision):
@@ -205,7 +196,7 @@ class ConfigurationProposals:
             blocked = "stale"
         else:
             if "blocked" not in cache:
-                cache["blocked"] = await self._blocked(session, view, actor, base, load_source)
+                cache["blocked"] = await self._blocked(session, view)
             blocked = cache["blocked"]
         return dict(
             id=row.id,
@@ -242,33 +233,33 @@ class ConfigurationProposals:
                     for row in eligible:
                         row["adopt_blocked_reason"] = "lifecycle-unavailable"
 
-    async def list(self, actor, instance_id, load_source, *, limit=20, cursor=None):
+    async def list(self, actor, instance_id, *, limit=20, cursor=None):
         page = PageCursor.read(actor=actor, instance=instance_id, view="proposals", limit=limit, cursor=cursor)
         async with self._review(actor, instance_id) as (session, view):
             rows = (await session.scalars(select(AgentProposalRow).where(AgentProposalRow.instance_id == instance_id, *page.where(AgentProposalRow)).order_by(AgentProposalRow.created_at, AgentProposalRow.id).limit(limit + 1))).all()
             cache = {}
-            proposals = [await self._project(session, view, actor, row, load_source, cache) for row in rows[:limit]]
+            proposals = [await self._project(session, view, row, cache) for row in rows[:limit]]
             following = page.next(rows[limit - 1]) if len(rows) > limit else None
         await self._project_readiness(proposals, actor, instance_id)
         return {"proposals": proposals, "next_cursor": following}
 
-    async def detail(self, actor, instance_id, proposal_id, load_source):
+    async def detail(self, actor, instance_id, proposal_id):
         async with self._review(actor, instance_id) as (session, view):
             row = await proposal_row(session, instance_id, proposal_id)
-            result = await self._project(session, view, actor, row, load_source, {})
+            result = await self._project(session, view, row, {})
         await self._project_readiness([result], actor, instance_id)
         return result
 
-    async def decline(self, actor, instance_id, proposal_id, load_source):
+    async def decline(self, actor, instance_id, proposal_id):
         async with self._review(actor, instance_id, writing=True) as (session, _view):
             row = await proposal_row(session, instance_id, proposal_id)
             if row.operation_id:
                 raise AgentConflict("The proposal already has an adoption decision")
             if row.decided_at is None:
                 row.decided_at, row.decided_by = datetime.now(UTC), actor.subject_id
-        return await self.detail(actor, instance_id, proposal_id, load_source)
+        return await self.detail(actor, instance_id, proposal_id)
 
-    async def adopt(self, actor, instance_id, proposal_id, basis, load_source):
+    async def adopt(self, actor, instance_id, proposal_id, basis):
         reviewed = ReviewedProposal(id=proposal_id, **basis)
         async with self._review(actor, instance_id) as (session, view):
             row = await proposal_row(session, instance_id, proposal_id)
@@ -276,8 +267,6 @@ class ConfigurationProposals:
             if row.operation_id is None and row.decided_at is not None:
                 raise AgentConflict("The proposal was declined")
             base = await self.agents._stored_definition(session, row.base_revision)
-            if not row.operation_id and base.owner_id != actor.subject_id:
-                raise AgentDenied("Fresh adoption requires the definition owner")
             candidate = candidate_for(base, row.proposed_value)
             # Private unpredictable operation identity until withdrawal commits.
             operation_id = row.operation_id or uuid4().hex
@@ -294,8 +283,7 @@ class ConfigurationProposals:
             action="adopt",
             definition=candidate,
             proposal=reviewed,
-            load_source=load_source,
             only_if_idle=True,
             runs_in_flight=(lambda: self.agents.residents.in_flight(instance_id)) if self.agents.residents is not None else None,
         )
-        return await self.detail(actor, instance_id, proposal_id, load_source)
+        return await self.detail(actor, instance_id, proposal_id)

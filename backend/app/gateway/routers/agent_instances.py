@@ -1,7 +1,7 @@
 """Persistent instance management; request metadata never authenticates agents."""
 
 import logging
-from typing import Literal
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from fastapi.encoders import jsonable_encoder
@@ -9,13 +9,16 @@ from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from pydantic import Field, model_validator
 
-from app.gateway.agent_discovery import view
+from app.gateway.agent_discovery import view, views
+from app.gateway.agent_sharing import stop_work_of
 from app.gateway.authz import require_permission
 from app.gateway.refusals import SynthUnavailable, unavailable_response
 from app.gateway.routers.spaces import StrictRequest, _actor, _http_error
 from deerflow.agent_instances import agent_access
-from deerflow.agent_instances.contract import AgentConflict, AgentDenied, CompanyProvisioningDenied, DefinitionSnapshot
+from deerflow.agent_instances.brief import BRIEF_MAX, brief_revision, document_of, validated_settings
+from deerflow.agent_instances.contract import AgentConflict, AgentDenied, CompanyProvisioningDenied, DefinitionSnapshot, NotOwner, Ownerless
 from deerflow.agent_instances.service import AgentInstances
+from deerflow.agent_instances.sharing import DONE, change_many, change_person, people_of
 from deerflow.agents.memory.manager import MemoryConflictError, MemoryCorruptionError, _get_host_memory_manager
 from deerflow.config.agents_api_config import get_agents_api_config
 from deerflow.persistence.agents import get_agent_store
@@ -128,13 +131,40 @@ async def list_roles(request: Request):
     return {"roles": await run_file_io(role_templates)}
 
 
+PersonId = Annotated[str, Field(min_length=1, max_length=128)]
+
+
+class ChangeSharing(StrictRequest):
+    instance_ids: list[Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")]] = Field(min_length=1, max_length=100)
+    add: list[PersonId] = Field(default_factory=list, max_length=50)
+    remove: list[PersonId] = Field(default_factory=list, max_length=50)
+
+    @model_validator(mode="after")
+    def each_is_named_once(self):
+        people = [*self.add, *self.remove]
+        if not people or len(set(people)) != len(people) or len(set(self.instance_ids)) != len(self.instance_ids):
+            raise ValueError("Name people to add or to remove, and each synth and person once")
+        return self
+
+
+# Before every route of one synth, whose id would take the word.
+@router.post("/sharing")
+@require_permission("agents", "write")
+@require_permission("agents", "read")
+async def change_sharing(body: ChangeSharing, request: Request):
+    async def removed(instance_id, user_ids):
+        await stop_work_of(request.app, instance_id, user_ids)
+
+    return {"results": await change_many(await _service(request), actor=await _actor(request), instance_ids=body.instance_ids, add=body.add, remove=body.remove, removed=removed)}
+
+
 @router.get("")
 @require_permission("agents", "read")
 async def list_instances(request: Request, limit: int = Query(100, ge=1, le=500), offset: int = Query(0, ge=0), relation: Literal["mine", "shared"] | None = Query(None, alias="filter"), include_provisioning: bool = False):
     service = await _service(request)
     actor = await _actor(request)
     instances = await service.list(actor=actor, relation=relation, limit=limit, offset=offset, include_provisioning=include_provisioning)
-    return {"instances": [view(instance) for instance in instances], "ai_assistants": await service.personal_counts(actor=actor), "unfinished": jsonable_encoder(await service.unfinished(actor=actor))}
+    return {"instances": await views(service, actor, instances), "ai_assistants": await service.personal_counts(actor=actor), "unfinished": jsonable_encoder(await service.unfinished(actor=actor))}
 
 
 @router.post("", status_code=201)
@@ -156,7 +186,7 @@ async def create_instance(body: CreateInstance, request: Request):
         instance = await service.create(actor=actor, creation_id=body.creation_id, name=body.name, custody=body.custody, definition=definition)
     except AgentDenied as exc:
         raise HTTPException(403, str(exc)) from None
-    return view(instance)
+    return await view(service, actor, instance)
 
 
 @router.get("/{instance_id}")
@@ -234,14 +264,13 @@ async def create_company_copy(instance_id: str, body: CreateCompanyCopy, request
         instance = await service.create(actor=actor, creation_id=body.creation_id, name=body.name, custody="company", definition=snapshot, copy_from=instance_id, copy_generation=body.generation)
     except CompanyProvisioningDenied as exc:
         raise HTTPException(403, str(exc)) from None
-    return view(instance)
+    return await view(service, actor, instance)
 
 
 @router.get("/{instance_id}/definition")
 @require_permission("agents", "read")
 async def adopted_definition(instance_id: str, request: Request):
-    snapshot = await (await _service(request)).definition(actor=await _actor(request), instance_id=instance_id)
-    return {"revision": snapshot.revision, "config": snapshot.config, "soul": snapshot.soul}
+    return document_of(await (await _service(request)).definition(actor=await _actor(request), instance_id=instance_id))
 
 
 @router.get("/{instance_id}/connections")
@@ -261,7 +290,7 @@ async def instance_connections(instance_id: str, request: Request):
         for member_id in {row["given_by"] for row in rows if row["given_by"]}:
             try:
                 await service.get(actor=PrincipalRef("human", member_id), instance_id=instance_id, owner=True)
-            except AgentDenied:
+            except (AgentDenied, NotOwner, Ownerless):
                 former.add(member_id)
         for row in rows:
             if row["given_by"] in former:
@@ -308,20 +337,35 @@ async def remove_instance_connection(instance_id: str, connection_id: str, reque
     return await _change_instance_connection(request, instance_id, connection_id, give=False)
 
 
-@router.get("/{instance_id}/grants")
+@router.get("/{instance_id}/sharing")
 @require_permission("agents", "read")
-async def instance_grants(instance_id: str, request: Request):
-    service = await _service(request)
-    await service.get(actor=await _actor(request), instance_id=instance_id, owner=True)
-    async with service._sf() as session:
-        return {"grants": [{"user_id": user_id, "access": held} for user_id, held in await agent_access.everyone(session, instance_id)]}
+async def instance_people(instance_id: str, request: Request):
+    return await people_of(await _service(request), actor=await _actor(request), instance_id=instance_id)
+
+
+@router.put("/{instance_id}/sharing/{user_id}")
+@require_permission("agents", "write")
+@require_permission("agents", "read")
+async def share_instance(instance_id: str, user_id: str, request: Request):
+    return {"outcome": await change_person(await _service(request), actor=await _actor(request), instance_id=instance_id, user_id=user_id, share=True)}
+
+
+@router.delete("/{instance_id}/sharing/{user_id}")
+@require_permission("agents", "write")
+@require_permission("agents", "read")
+async def unshare_instance(instance_id: str, user_id: str, request: Request):
+    outcome = await change_person(await _service(request), actor=await _actor(request), instance_id=instance_id, user_id=user_id, share=False)
+    if outcome == DONE:
+        await stop_work_of(request.app, instance_id, [user_id])
+    return {"outcome": outcome}
 
 
 @router.patch("/{instance_id}")
 @require_permission("agents", "write")
 async def rename_instance(instance_id: str, body: RenameInstance, request: Request):
-    instance = await (await _service(request)).rename(actor=await _actor(request), instance_id=instance_id, expected_generation=body.generation, name=body.name)
-    return view(instance)
+    service = await _service(request)
+    actor = await _actor(request)
+    return await view(service, actor, await service.rename(actor=actor, instance_id=instance_id, expected_generation=body.generation, name=body.name))
 
 
 @router.post("/{instance_id}/conversations", status_code=201)
@@ -356,22 +400,18 @@ async def conversation_instance(thread_id: ThreadId, request: Request):
 class LifecycleChange(StrictRequest):
     operation_id: str = Field(pattern=r"^[0-9a-f]{32}$")
     generation: int = Field(ge=1, lt=2**31 - 1)
-    action: Literal["suspend", "delete", "restore", "adopt", "grant"]
-    definition_name: str | None = Field(default=None, pattern=r"^[a-z0-9-]{1,128}$")
-    member_id: str | None = Field(default=None, min_length=1, max_length=128)
-    # 0 ends the person's access and any other number gives it.
-    permissions: int | None = Field(default=None, ge=0, le=7)
+    action: Literal["suspend", "delete", "restore", "adopt"]
+    brief: str | None = Field(default=None, max_length=BRIEF_MAX)
+    settings: dict | None = None
     only_if_idle: bool = False
 
     @model_validator(mode="after")
     def fields_match_action(self):
-        if (self.action == "adopt") != (self.definition_name is not None):
-            raise ValueError("Lifecycle action fields do not match")
-        if self.action == "grant":
-            if self.member_id is None or self.permissions is None:
-                raise ValueError("Grant action requires member and permissions")
-        elif self.member_id is not None or self.permissions is not None:
-            raise ValueError("Grant fields require a grant action")
+        adopts = self.action == "adopt"
+        if any((sent is not None) != adopts for sent in (self.brief, self.settings)):
+            raise ValueError("The brief and settings are sent with adopt and with nothing else")
+        if adopts:
+            validated_settings(self.settings)
         return self
 
 
@@ -388,21 +428,15 @@ async def lifecycle_status(instance_id: str, request: Request):
 @require_permission("agents", "read")
 async def change_lifecycle(instance_id: str, body: LifecycleChange, request: Request, response: Response):
     from deerflow.agent_instances.lifecycle import InstanceLifecycle
-    from deerflow.persistence.agent_instances.model import AgentLifecycleRow
 
     service = await _service(request)
     actor = await _actor(request)
-    await service.get(actor=actor, instance_id=instance_id, owner=True, include_deleted=True)
+    instance = await service.get(actor=actor, instance_id=instance_id, owner=True, include_deleted=True)
     await _lifecycle_ready(service, instance_id, allow_unverified=body.action == "delete")
     definition = None
-    if body.definition_name is not None:
+    if body.action == "adopt":
         async with service._sf() as session:
-            intent = await session.get(AgentLifecycleRow, (instance_id, body.operation_id))
-            if intent is not None and intent.request.get("definition_revision"):
-                definition = await service._stored_definition(session, intent.request["definition_revision"])
-                if definition.config["name"].lower() != body.definition_name:
-                    raise AgentConflict("Lifecycle definition retry changed")
-        definition = definition or await _load_definition(request, actor, body.definition_name)
+            definition = await brief_revision(service, session, author=actor, instance=instance, operation_id=body.operation_id, brief=body.brief, settings=body.settings)
     result = await InstanceLifecycle(service, proposal_admission=_proposal_admission(request, actor, write=True)).change(
         actor=actor,
         instance_id=instance_id,
@@ -410,8 +444,6 @@ async def change_lifecycle(instance_id: str, body: LifecycleChange, request: Req
         operation_id=body.operation_id,
         action=body.action,
         definition=definition,
-        member=PrincipalRef("human", body.member_id) if body.member_id is not None else None,
-        permissions=body.permissions,
         only_if_idle=body.only_if_idle,
         runs_in_flight=(lambda: service.residents.in_flight(instance_id)) if service.residents is not None else None,
     )
@@ -421,7 +453,7 @@ async def change_lifecycle(instance_id: str, body: LifecycleChange, request: Req
 
         release = await release_deleted_space(request.app, result["instance"].home_id)
         result["space_released"] = release.get("complete") is True and release.get("slot_released") is True
-    return {**result, "instance": view(result["instance"])}
+    return {**result, "instance": await view(service, actor, result["instance"])}
 
 
 class AbandonLifecycle(StrictRequest):
@@ -440,7 +472,23 @@ async def abandon_lifecycle(instance_id: str, body: AbandonLifecycle, request: R
     await service.get(actor=actor, instance_id=instance_id, owner=True, include_deleted=True)
     await _lifecycle_ready(service, instance_id, allow_unverified=True)
     result = await InstanceLifecycle(service, proposal_admission=_proposal_admission(request, actor, write=True)).abandon(actor=actor, instance_id=instance_id, expected_generation=body.generation, operation_id=body.operation_id)
-    return {**result, "instance": view(result["instance"])}
+    return {**result, "instance": await view(service, actor, result["instance"])}
+
+
+class HandOver(StrictRequest):
+    operation_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    owner_id: str = Field(min_length=1, max_length=128)
+
+
+@router.post("/{instance_id}/owner")
+@require_permission("agents", "write")
+@require_permission("agents", "read")
+async def hand_over_instance(instance_id: str, body: HandOver, request: Request):
+    from deerflow.agent_instances.ownership import hand_over
+
+    service = await _service(request)
+    actor = await _actor(request)
+    return await view(service, actor, await hand_over(service, actor=actor, instance_id=instance_id, operation_id=body.operation_id, owner_id=body.owner_id))
 
 
 class CreateMemoryFact(StrictRequest):
@@ -575,39 +623,36 @@ async def _proposal_service(request, *, write=False):
     if getattr(request.state, "auth_source", None) != AUTH_SOURCE_SESSION:
         raise HTTPException(403, "Configuration review requires a human web session")
 
-    async def load_source(actor, name):
-        return await _load_definition(request, actor, name)
-
-    return ConfigurationProposals(service, admission=_proposal_admission(request, actor, write=write)), actor, load_source
+    return ConfigurationProposals(service, admission=_proposal_admission(request, actor, write=write)), actor
 
 
 @router.get("/{instance_id}/proposals")
 @require_permission("agents", "read")
 async def list_proposals(instance_id: str, request: Request, limit: int = Query(20, ge=1, le=100), cursor: str | None = Query(None, max_length=4096)):
-    service, actor, source = await _proposal_service(request)
-    return await service.list(actor, instance_id, source, limit=limit, cursor=cursor)
+    service, actor = await _proposal_service(request)
+    return await service.list(actor, instance_id, limit=limit, cursor=cursor)
 
 
 @router.get("/{instance_id}/proposals/{proposal_id}")
 @require_permission("agents", "read")
 async def proposal_detail(instance_id: str, proposal_id: str, request: Request):
-    service, actor, source = await _proposal_service(request)
-    return await service.detail(actor, instance_id, proposal_id, source)
+    service, actor = await _proposal_service(request)
+    return await service.detail(actor, instance_id, proposal_id)
 
 
 @router.post("/{instance_id}/proposals/{proposal_id}/decline")
 @require_permission("agents", "write")
 @require_permission("agents", "read")
 async def decline_proposal(instance_id: str, proposal_id: str, body: StrictRequest, request: Request):
-    service, actor, source = await _proposal_service(request, write=True)
-    return await service.decline(actor, instance_id, proposal_id, source)
+    service, actor = await _proposal_service(request, write=True)
+    return await service.decline(actor, instance_id, proposal_id)
 
 
 @router.post("/{instance_id}/proposals/{proposal_id}/adopt")
 @require_permission("agents", "write")
 @require_permission("agents", "read")
 async def adopt_proposal(instance_id: str, proposal_id: str, body: ProposalBasis, request: Request, response: Response):
-    service, actor, source = await _proposal_service(request, write=True)
-    projection = await service.adopt(actor, instance_id, proposal_id, body.model_dump(), source)
+    service, actor = await _proposal_service(request, write=True)
+    projection = await service.adopt(actor, instance_id, proposal_id, body.model_dump())
     response.status_code = 202 if projection["status"] == "applying" else 200
     return projection

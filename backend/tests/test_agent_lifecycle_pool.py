@@ -8,6 +8,7 @@ from test_agent_instances import instances as instances
 from test_agent_lifecycle import lifecycle_fixture
 
 from deerflow.agent_instances.contract import AgentConflict
+from deerflow.agent_instances.sharing import change_person
 
 
 @pytest.fixture(autouse=True)
@@ -47,7 +48,9 @@ async def test_lifecycle_sequence_never_checks_out_a_second_connection_for_human
     agents, _authority, sf, lifecycle, _attachments, _provider, _memory = await lifecycle_fixture(instances)
     agent = await create(agents)
     borrowed = install_human_reads(agents, sf, monkeypatch)
-    actions = [("suspend", {}), ("restore", {}), ("grant", {"member": BOB, "permissions": 2}), ("grant", {"member": BOB, "permissions": 0}), ("adopt", {"definition": definition(soul="Revised")})]
+    for share in (True, False):
+        assert await change_person(agents, actor=ALICE, instance_id=agent.id, user_id="bob", share=share) == "done"
+    actions = [("suspend", {}), ("restore", {}), ("adopt", {"definition": definition(soul="Revised")})]
     for action, fields in actions:
         answer = await lifecycle.change(actor=ALICE, instance_id=agent.id, expected_generation=agent.generation, operation_id=operation(), action=action, **fields)
         assert answer["complete"]
@@ -56,12 +59,13 @@ async def test_lifecycle_sequence_never_checks_out_a_second_connection_for_human
 
 
 @pytest.mark.asyncio
-async def test_pending_grant_abandon_and_terminal_replay_borrow_one_connection(instances, monkeypatch):
+async def test_pending_resume_abandon_and_terminal_replay_borrow_one_connection(instances, monkeypatch):
     agents, _authority, sf, lifecycle, _attachments, _provider, _memory = await lifecycle_fixture(instances)
     agent = await create(agents)
+    agent = (await lifecycle.change(actor=ALICE, instance_id=agent.id, expected_generation=agent.generation, operation_id=operation(), action="suspend"))["instance"]
     install_human_reads(agents, sf, monkeypatch)
     key = operation()
-    original = lifecycle._grant_ready
+    original = lifecycle._restore_ready
     calls = 0
 
     async def stop(session, *args):
@@ -71,8 +75,8 @@ async def test_pending_grant_abandon_and_terminal_replay_borrow_one_connection(i
             raise AgentConflict("injected finalize refusal")
         await original(session, *args)
 
-    monkeypatch.setattr(lifecycle, "_grant_ready", stop)
+    monkeypatch.setattr(lifecycle, "_restore_ready", stop)
     with pytest.raises(AgentConflict, match="injected"):
-        await lifecycle.change(actor=ALICE, instance_id=agent.id, expected_generation=agent.generation, operation_id=key, action="grant", member=BOB, permissions=2)
+        await lifecycle.change(actor=ALICE, instance_id=agent.id, expected_generation=agent.generation, operation_id=key, action="restore")
     for _retry in range(2):
         assert (await lifecycle.abandon(actor=ALICE, instance_id=agent.id, expected_generation=agent.generation + 1, operation_id=key))["abandoned"]

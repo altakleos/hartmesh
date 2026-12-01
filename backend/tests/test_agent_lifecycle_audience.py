@@ -10,7 +10,7 @@ from test_storage_spaces_attachments import ContainedProvider
 from test_work_execution import activation, run_record
 from test_work_execution import execution as execution
 
-from deerflow.agent_instances.lifecycle import InstanceLifecycle
+from deerflow.agent_instances.sharing import change_person
 from deerflow.persistence.spaces.model import SpaceGrantRow
 from deerflow.spaces.attachments import SpaceAttachments
 from deerflow.spaces.contract import SpaceNotFound
@@ -23,9 +23,8 @@ async def test_sharing_gives_no_right_on_the_files_and_blocks_no_other_conversat
     service, admitted, row, sf = execution
     agents = service.agents
     SpaceAttachments(agents.files, ContainedProvider())
-    lifecycle = InstanceLifecycle(agents)
-    result = await lifecycle.change(actor=ALICE, instance_id=admitted.instance.id, expected_generation=admitted.instance.generation, operation_id=operation(), action="grant", member=BOB, permissions=1)
-    assert result["complete"]
+    for share in (False, True):
+        assert await change_person(agents, actor=ALICE, instance_id=admitted.instance.id, user_id="bob", share=share) == "done"
     async with sf() as session:
         assert await session.get(SpaceGrantRow, (admitted.instance.home_id, "human", "bob")) is None
     with pytest.raises(SpaceNotFound):

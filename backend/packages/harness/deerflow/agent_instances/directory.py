@@ -42,6 +42,34 @@ class InstanceDirectory:
         borrowed = getattr(self.human, "in_session", None)
         return (await borrowed(owner, session) if session is not None and callable(borrowed) else await self.human(owner)) is None
 
+    async def account_on(self, user_id, session=None) -> bool:
+        """Whether this person's account is on, so that a synth may be given to them.
+
+        An account that is on but cannot sign in yet (inert) is on.
+        """
+        if not self.is_person_id(user_id):
+            return False
+        person = PrincipalRef("human", user_id)
+        answer = getattr(self.human, "account_on", None)
+        if callable(answer):
+            return await answer(person, session=session)
+        borrowed = getattr(self.human, "in_session", None)
+        return (await borrowed(person, session) if session is not None and callable(borrowed) else await self.human(person)) is not None
+
+    async def person_name(self, user_id, session=None) -> str:
+        """The name a refusal calls this person by, or their id when the host has none."""
+        name = getattr(self.human, "display_name", None)
+        return (await name(PrincipalRef("human", user_id), session=session) if callable(name) and self.is_person_id(user_id) else None) or user_id
+
+    @staticmethod
+    def is_person_id(user_id) -> bool:
+        """Whether this can be a person's id at all, before anything is asked about it."""
+        try:
+            PrincipalRef("human", user_id)
+        except ValueError:
+            return False
+        return True
+
     async def lookup(self, reference: PrincipalRef) -> ResolvedPrincipal | None:
         async with self.session_factory() as session, session.begin():
             return await self.lookup_in_session(reference, session)

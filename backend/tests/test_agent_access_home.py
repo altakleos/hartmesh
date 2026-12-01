@@ -11,7 +11,7 @@ from test_agent_lifecycle import lifecycle_fixture
 
 from deerflow.agent_instances.contract import AgentDenied
 from deerflow.agent_instances.work import AgentWork
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentInstanceRow, AgentLifecycleRow
+from deerflow.persistence.agent_instances.model import AgentInstanceRow, AgentLifecycleRow
 from deerflow.persistence.spaces.files import SpaceFileOperationRow
 from deerflow.persistence.spaces.lifecycle import SpaceAttachmentRow
 from deerflow.persistence.spaces.model import SpaceEventRow, SpaceGrantRow, SpaceRow
@@ -114,17 +114,16 @@ async def _with_workspace(agents, attachments, agent):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("action", ["suspend", "delete", "adopt", "share", "unshare"])
+@pytest.mark.parametrize("action", ["suspend", "delete", "adopt"])
 async def test_each_action_stores_the_fence_event_and_operation_it_always_stored(instances, action):
     agents, _authority, sf, lifecycle, attachments, _provider, _memory = await lifecycle_fixture(instances)
-    agent = await create(agents, custody="company", shared_with=BOB if action == "unshare" else None)
+    agent = await create(agents, custody="company")
     writer = await _with_workspace(agents, attachments, agent)
     async with sf() as session:
         home_generation = (await session.get(SpaceRow, agent.home_id)).generation
     key = operation()
-    fields = {"adopt": {"definition": definition(soul="Revised.")}, "share": {"member": BOB, "permissions": 3}, "unshare": {"member": BOB, "permissions": 0}}.get(action, {})
-    name = "grant" if action in {"share", "unshare"} else action
-    done = await lifecycle.change(actor=ALICE, instance_id=agent.id, expected_generation=agent.generation, operation_id=key, action=name, **fields)
+    fields = {"adopt": {"definition": definition(soul="Revised.")}}.get(action, {})
+    done = await lifecycle.change(actor=ALICE, instance_id=agent.id, expected_generation=agent.generation, operation_id=key, action=action, **fields)
     assert done["complete"], done
     async with sf() as session:
         attachment = await session.get(SpaceAttachmentRow, writer.id)
@@ -135,10 +134,7 @@ async def test_each_action_stores_the_fence_event_and_operation_it_always_stored
         events = (await session.scalars(select(SpaceEventRow).where(SpaceEventRow.space_id == agent.home_id, SpaceEventRow.generation > home_generation).order_by(SpaceEventRow.generation))).all()
         assert {(event.actor_kind, event.actor_id) for event in events} <= {("human", "alice")}
         stored = {(event.action, tuple(sorted(event.details.items()))) for event in events}
-        # Sharing writes no file half: what a person reaches is read from the row itself.
         assert stored == ({("delete", (("cause", "agent-deleted"), ("retained_backups", False), ("retained_binding", True)))} if action == "delete" else set())
-        if name == "grant":
-            assert (await session.get(AgentInstanceGrantRow, (agent.id, "bob")) is not None) is (action == "share")
     assert await _grants(sf, agent) == _principal_alone(agent)
 
 
@@ -147,13 +143,8 @@ async def test_resume_and_abandon_need_no_space_grant_and_name_the_person(instan
     agents, _authority, sf, lifecycle, attachments, _provider, _memory = await lifecycle_fixture(instances)
     agent = await create(agents)
     paused = await lifecycle.change(actor=ALICE, instance_id=agent.id, expected_generation=agent.generation, operation_id=operation(), action="suspend")
-    key = operation()
-    resumed = await lifecycle.change(actor=ALICE, instance_id=agent.id, expected_generation=paused["instance"].generation, operation_id=key, action="restore")
-    assert resumed["instance"].status == "active"
-    async with sf() as session:
-        assert (await session.get(AgentLifecycleRow, (agent.id, key))).resolved_by == "alice"
     stuck = operation()
-    ready, calls = lifecycle._grant_ready, []
+    ready, calls = lifecycle._restore_ready, []
 
     async def refuse_last(session, *args):
         calls.append(True)
@@ -161,18 +152,20 @@ async def test_resume_and_abandon_need_no_space_grant_and_name_the_person(instan
             raise SpaceConflict("held before completion")
         await ready(session, *args)
 
-    monkeypatch.setattr(lifecycle, "_grant_ready", refuse_last)
-    async with sf() as session, session.begin():
-        (await session.get(AgentInstanceRow, agent.id)).sharing = "shared"
-    held = await lifecycle.change(actor=ALICE, instance_id=agent.id, expected_generation=resumed["instance"].generation, operation_id=stuck, action="grant", member=BOB, permissions=3)
+    monkeypatch.setattr(lifecycle, "_restore_ready", refuse_last)
+    held = await lifecycle.change(actor=ALICE, instance_id=agent.id, expected_generation=paused["instance"].generation, operation_id=stuck, action="restore")
     assert held["complete"] is False
-    monkeypatch.setattr(lifecycle, "_grant_ready", ready)
+    monkeypatch.setattr(lifecycle, "_restore_ready", ready)
     answer = await lifecycle.abandon(actor=ALICE, instance_id=agent.id, expected_generation=held["instance"].generation, operation_id=stuck)
     assert answer["abandoned"]
     async with sf() as session:
         row = await session.get(AgentLifecycleRow, (agent.id, stuck))
         assert (row.phase, row.actor_id, row.resolved_by) == ("abandoned", "alice", "alice")
-        assert await session.get(AgentInstanceGrantRow, (agent.id, "bob")) is None
+    key = operation()
+    resumed = await lifecycle.change(actor=ALICE, instance_id=agent.id, expected_generation=answer["instance"].generation, operation_id=key, action="restore")
+    assert resumed["instance"].status == "active"
+    async with sf() as session:
+        assert (await session.get(AgentLifecycleRow, (agent.id, key))).resolved_by == "alice"
     assert attachments.uncontained == {}
 
 

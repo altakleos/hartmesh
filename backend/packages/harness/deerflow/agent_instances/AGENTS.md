@@ -15,6 +15,16 @@ the host acting on it for one person with the rights their access gives
 (`home_rights`); what is stored keeps the person, and a lifecycle fence stays
 `human`/`lifecycle`. Sharing writes no Space grant. Other Spaces keep theirs.
 
+An action that is the owner's alone decides in its own transaction with
+`AgentInstances.owned`: the synth's row locked, then `AgentDenied` without access,
+`Ownerless`, `NotOwner`. `ownership.py` hands over and `sharing.py` adds and removes
+people: rows only, no generation, no workspace. Both read `sharing` under that lock
+after the owner check. They take `hold_people` (the PostgreSQL `agent-personal:` keys
+of each person who gains a synth, in id order; the giver's too) before any row, then
+re-read that the person's account is on. `brief.py` builds a revision from the
+brief and settings sent; a revision's `owner_id` is who wrote it and gives nothing.
+The Gateway's `agent_sharing.stop_work_of` cancels a removed person's work after the commit.
+
 `connections.py` stores instance grants in the same locked extensions-config
 write as the registry-owned installation binding. Re-read grants and eligibility
 from the current file. Keep catalog selections independent; edits and disable
@@ -26,8 +36,7 @@ A synth can submit an installed configuration proposal during a
 direct web lead turn. The host binds the requester, run and issuing model call
 and rechecks Home, thread and instance authority in the insert transaction.
 The synth's owner reviews the immutable base and candidate digest in Settings.
-Fresh adoption requires the source definition owner, and writes
-the proposal association in the same transaction as lifecycle withdrawal.
+Fresh adoption writes the proposal association in the same transaction as lifecycle withdrawal.
 Idle-only withdrawal shares the resident Home admission lock from the idle
 check through the committed generation change. Release it before physical
 containment or consumer notifications. Pending adoption and abandonment use

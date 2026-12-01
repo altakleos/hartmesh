@@ -382,15 +382,42 @@ reads role starting points from `ui.roles` or the live tenant `roles.json`; chan
 one never changes an already adopted brief.
 
 `POST /api/agent-instances/{id}/lifecycle` accepts captured `generation`, UUID-hex
-`operation_id`, and `action`: `suspend`, `delete`, `restore`, `adopt` or `grant`.
-Adoption takes caller-visible `definition_name`, and grants take `member_id` plus
-`permissions`: zero ends the person's access, any other value shares the agent with
-them. `GET /{id}/grants` lists the people with access. No Space grant follows: the
-Files tab, artifacts, presented files, memory and these actions act on the files as
-the host under the person's current access, checked again inside each storage
+`operation_id`, and `action`: `suspend`, `delete`, `restore` or `adopt`.
+`adopt` takes `brief` (text) and `settings`, and no other action does. The host builds
+the configuration: it keeps the configuration name the agent has, a setting that is
+not sent keeps its value, and no custom agent is read or written. `GET /{id}/definition`
+returns `revision`, `brief` and `settings`. Only the fields of
+`agent_instances/brief.py` are settings; any other is a 422.
+The Files tab, artifacts, presented files, memory and these actions act on the files
+as the host under the person's current access, checked again inside each storage
 transaction. Access gives READ/EXPORT; the owner also has WRITE/ADMIN. Generic Space
 routes answer as if an agent's Space did not exist.
+
 The actions are the owner's, alongside provider `agents:read`/`agents:write` ceilings.
+A person with access who is not the owner gets 403 `not-owner`; while there is no owner
+the answer is 409 `ownerless`. Both come after the 404 of an agent the person may not
+see. Another operation in progress is 409 `lifecycle-pending` with its `operation_id`.
+
+`POST /api/agent-instances/{id}/owner` with `operation_id` and `owner_id` hands a shared
+agent to another person at once. The giver stays one of the people it is shared with.
+The receiver's account must be on and have room under the per-person limit
+(`synth-owner-limit`). It moves no generation and stops no work, and the same request
+sent again by the giver answers the first result. Refused: `synth-private`,
+`person-unavailable`, `is-owner`.
+
+### Sharing
+
+`GET /api/agent-instances/{id}/sharing` lists, to everyone with access, the owner and the
+people. The owner adds and removes one person with `PUT` and `DELETE
+/{id}/sharing/{user_id}`, or several on up to 100 agents with `POST
+/api/agent-instances/sharing` (`instance_ids`, `add`, `remove`), which answers each agent
+in request order; a refusal on one undoes nothing on another. Only a shared agent has
+people; on a private one its owner gets `synth-private`. A change is one transaction that
+moves no generation, writes no Space grant and restarts nothing. After it commits, the
+removed person's replies, large jobs and assignment attempts on that agent are cancelled;
+a run that escapes is refused at its next model or tool call. Their conversations come
+back if they are added again. The view's `shared_count` counts the people; `sharing`
+alone tells a private agent from a shared one.
 
 Optional `only_if_idle: true` checks the owning registry's actual run IDs inside
 withdrawal before changing state. Busy requests return HTTP409 `work-in-flight`
@@ -413,14 +440,14 @@ operations omit it. Maintenance retries bindings that remain. Uncertain release
 proof is retained until physical reclamation can be confirmed.
 
 Deleted agents cannot be restored. Restore requires a retained active, qualified Space, current resident read/write
-grants, a live owner and a valid adopted definition. Conflicting or
+grants and a valid adopted definition, and only the owner asks for it. Conflicting or
 unresolved native views prevent restoration. It restores no access that ended and
 does not reconstruct deleted Space backing. Use qualified Space recovery separately
 when storage itself needs recovery. Generations reject older runs and memory jobs.
 The current owner may resolve the exact committed pending
 request another person made; original actor remains recorded and `resolved_by`
-identifies the resolver. Captured
-adoption retries do not require the mutable source definition to survive.
+identifies the resolver. A pending adoption keeps the revision it recorded, whoever
+resumes it.
 `POST /api/agent-instances/{id}/lifecycle/abandon` takes the pending operation ID
 and current instance generation. The owner may abandon obsolete
 intents only after their exact captured attachment scope is fenced. It records

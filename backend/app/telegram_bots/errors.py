@@ -113,7 +113,7 @@ def _classify_run(run: ValidatedRun, scope: ChannelExecutionScope, facts=None) -
         if status == "error" and scope.instance_id is not None and facts is not None:
             if facts["name"] == "ResidentInterrupted":
                 return TurnFailure({"lifecycle": "refused.interrupted_manager", "storage-recovery": "refused.interrupted_recovery"}.get(facts["reason"], "refused.interrupted"))
-            if facts["name"] == "Refusal" and facts["reason"] == "managers-only":
+            if (facts["name"], facts["reason"]) in {("NotOwner", "not-owner"), ("Ownerless", "ownerless")}:
                 return TurnFailure("net.blocked_ask")
         # An externally interrupted run is not evidence of this chat's Stop.
         # Explicit original-turn Stop has its separate owned completion path.

@@ -188,7 +188,8 @@ Cancellation follow-up reads the original attempt, including a run bound later;
 it never substitutes a successor. A missing run or cancellation acknowledgment
 does not establish settlement. Current stop grants and route ceilings still apply.
 
-Access and brief changes close the workspace and end work in flight.
+Brief changes close the workspace and end work in flight. Sharing closes nothing:
+removing a person ends only the work that person started.
 `only_if_idle` instead refuses a busy change with `work-in-flight` and its run IDs.
 
 An attempt runs in `autonomous` interaction mode: it never offers

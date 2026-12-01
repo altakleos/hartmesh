@@ -4,6 +4,7 @@ import asyncio
 import threading
 from contextlib import nullcontext
 from dataclasses import replace
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -98,9 +99,18 @@ def test_manage_is_checked_again_when_the_answer_is_applied(context, decision, r
     if refused:
         with pytest.raises(Refusal) as error:
             runtime.check_network_decision(context, decision)
-        assert error.value.reason == "managers-only" and "Analyst" in str(error.value)
+        assert (error.value.reason, error.value.status) == ("not-owner", 403) and "Analyst" in str(error.value) and error.value.extra == {"owner_id": "owner"}
     else:
         runtime.check_network_decision(context, decision)
+
+
+def test_nobody_allows_a_site_for_a_synth_without_an_owner():
+    context = agent_context(manage=False)
+    bound = context[AGENT_EXECUTION_CONTEXT_KEY]
+    ownerless = replace(bound.instance, owner_id=None, previous_owner_id="alice", ownerless_since=datetime.now(UTC), ownerless_reason="account-off")
+    with pytest.raises(Refusal) as error:
+        runtime.check_network_decision({AGENT_EXECUTION_CONTEXT_KEY: replace(bound, instance=ownerless)}, "allow_temporary")
+    assert error.value.reason == "ownerless"
 
 
 def blocked_tool(context, *, async_path=False, instance_provider=False):
@@ -265,7 +275,7 @@ def test_apply_network_response_refuses_before_the_provider_is_asked():
     state = {"sandbox": {"sandbox_id": "existing"}, "messages": [response]}
     set_sandbox_provider(provider)
     try:
-        with pytest.raises(Refusal, match="Only a person who can manage"):
+        with pytest.raises(Refusal, match="Only the person who owns Analyst"):
             SandboxMiddleware()._apply_network_policy_response(state, Runtime(context=agent_context(manage=False)))
     finally:
         reset_sandbox_provider()

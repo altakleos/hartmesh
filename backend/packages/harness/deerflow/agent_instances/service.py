@@ -13,7 +13,7 @@ from sqlalchemy import delete, func, select, text
 from sqlalchemy.exc import IntegrityError
 
 from deerflow.agent_instances import agent_access
-from deerflow.agent_instances.contract import SHARED, AgentConflict, AgentDenied, AgentInstance, CompanyProvisioningDenied, DefinitionSnapshot, InstanceIdentity, Refusal
+from deerflow.agent_instances.contract import SHARED, AgentConflict, AgentDenied, AgentInstance, CompanyProvisioningDenied, DefinitionSnapshot, InstanceIdentity, LifecyclePending, NotOwner, Ownerless, Refusal
 from deerflow.agent_instances.directory import InstanceDirectory
 from deerflow.config.agents_api_config import get_agents_api_config
 from deerflow.persistence.agent_instances.model import AgentDefinitionRevisionRow, AgentInstanceGrantRow, AgentInstanceRow, AgentLifecycleRow
@@ -130,7 +130,11 @@ class AgentInstances:
         return AgentInstance(**vars(InstanceIdentity.from_row(row)), access=held)
 
     async def get(self, *, actor, instance_id, owner=False, include_deleted=False):
-        """The synth as this person sees it, or AgentDenied without access or, with ``owner``, without owning it."""
+        """The synth as this person sees it, or AgentDenied without access.
+
+        ``owner`` refuses a person with access who does not own it, too: a first
+        answer only, which ``owned`` decides again in the transaction that changes it.
+        """
         await self._human(actor)
         person = agent_access.people()
         async with reader_session(self._sf) as session:
@@ -145,16 +149,50 @@ class AgentInstances:
             raise AgentDenied("Agent instance is unavailable")
         view = self._view(*result)
         if owner and not agent_access.manages(view.access):
-            raise AgentDenied("Only the owner of this agent can do this")
+            if view.status == "deleted":
+                raise AgentDenied("Agent instance is unavailable")
+            await self.require_owner(view, view.access)
         return view
+
+    async def require_owner(self, instance, held, session=None):
+        """Refuse a person with access who is not the owner, or anybody while there is none."""
+        if instance.owner_id is None:
+            raise Ownerless(instance.name)
+        if not agent_access.manages(held):
+            raise NotOwner(instance.name, instance.owner_id, owner=await self.directory.person_name(instance.owner_id, session))
+
+    async def owned(self, session, actor, instance_id):
+        """The synth's row, locked, and its view, for its current owner.
+
+        Every action that is the owner's alone decides here, in its own transaction.
+        Without access the synth does not exist; that answer comes before the others.
+        """
+        row = (await session.execute(select(AgentInstanceRow).where(AgentInstanceRow.id == instance_id).with_for_update())).scalar_one_or_none()
+        held = await agent_access.access(session, instance_id, actor.subject_id) if row is not None else None
+        if held is None:
+            raise AgentDenied("Agent instance is unavailable")
+        await self._human(actor, session=session)
+        await self.require_owner(row, held, session)
+        return row, self._view(row, held)
+
+    @staticmethod
+    async def require_settled(session, row):
+        """Refuse while an operation on this synth is pending; the caller holds the synth's row."""
+        pending = await session.scalar(select(AgentLifecycleRow.operation_id).where(AgentLifecycleRow.instance_id == row.id, AgentLifecycleRow.phase == "pending"))
+        if pending is not None:
+            raise LifecyclePending(row.name, pending)
 
     async def creator_or_owner(self, *, actor, instance_id):
         """Who may remove a synth that is still being set up: its owner, or the person who began it."""
         await self._human(actor)
         async with self._sf() as session:
             row = await session.get(AgentInstanceRow, instance_id)
-            if row is None or row.status == "deleted" or actor.subject_id not in {row.owner_id, row.creator_id if row.status == "provisioning" else row.owner_id}:
+            if row is not None and row.status == "provisioning" and row.creator_id == actor.subject_id:
+                return
+            held = await agent_access.access(session, instance_id, actor.subject_id)
+            if row is None or held is None:
                 raise AgentDenied("Agent instance is unavailable")
+            await self.require_owner(row, held, session)
 
     async def list(self, *, actor, limit=100, offset=0, relation=None, include_provisioning=True):
         """The synths this person owns (``mine``), those shared with them (``shared``), or both, owned first."""
@@ -506,14 +544,10 @@ class AgentInstances:
         async def perform():
             async with self._sf() as session, session.begin():
                 await self._reserve_writer(session)
-                row = (await session.execute(select(AgentInstanceRow).where(AgentInstanceRow.id == instance_id).with_for_update())).scalar_one_or_none()
-                if row is None or not await agent_access.owner(session, instance_id, actor.subject_id):
-                    raise AgentDenied("Only the owner of this agent can rename it")
-                await self._human(actor, session=session)
+                row, _view = await self.owned(session, actor, instance_id)
+                await self.require_settled(session, row)
                 if row.generation != expected_generation or row.generation >= 2**31 - 1 or row.status == "provisioning":
                     raise AgentConflict("Stale generation or incomplete agent provisioning")
-                if await session.scalar(select(AgentLifecycleRow.operation_id).where(AgentLifecycleRow.instance_id == instance_id, AgentLifecycleRow.phase == "pending")) is not None:
-                    raise AgentConflict("Resolve the pending lifecycle operation before renaming")
                 row.name = name
                 row.generation += 1
                 row.updated_at = datetime.now(UTC)
