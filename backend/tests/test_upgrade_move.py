@@ -543,6 +543,25 @@ async def test_an_unverified_space_waits(surface, monkeypatch, caplog):
 
 
 @pytest.mark.asyncio
+async def test_a_home_whose_files_another_operation_holds_says_it_waits_and_moves_once_it_lets_go(surface, monkeypatch, caplog):
+    from deerflow.spaces.service import SpaceOperationPending
+
+    root = await earlier(surface)
+
+    def held(*_args, **_kwargs):
+        raise SpaceOperationPending("A file operation has an unconfirmed outcome; recovery is required")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(upgrade_move, "acquire", held)
+        status = await passes(surface, 3)
+    assert files_of(tree(root)) == LAYOUT and not (await record_path(surface)).exists()
+    # One line, however many passes find the same wait.
+    assert lines(caplog) == [f"agents: file move of synth {surface.agent.id} waits (another operation holds its files; the move goes on when it ends)"]
+    await passes(surface, 2, status=status)
+    assert files_of(tree(root)) == moved_layout()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("path", ["outputs/report.txt", "library/old.txt", "conversations/c/x.txt", "assignments/w/x.txt"])
 async def test_a_change_left_pending_before_the_upgrade_is_the_owners_to_accept(surface, caplog, path):
     """Its path names what the Home held then, whatever it looks like now."""

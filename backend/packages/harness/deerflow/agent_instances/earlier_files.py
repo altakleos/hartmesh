@@ -53,9 +53,13 @@ async def _began_before(files, thread_id, record) -> bool:
 
 
 def for_everyone(path) -> bool:
-    """Whether a stored source on a synth's Home lies where everyone with access to it may open it."""
+    """Whether a stored source on a synth's Home lies where everyone with access to it may open it.
+
+    Only the library and an assignment's folder are; a path in no area, such as a name at the
+    Home's root, is for no one.
+    """
     where = place(path)
-    return where is None or where.kind in (LIBRARY, ASSIGNMENT)
+    return where is not None and where.kind in (LIBRARY, ASSIGNMENT)
 
 
 def _walk(value, change):

@@ -71,6 +71,7 @@ async def save_to_library(path: str, runtime: ToolRuntime[dict | None], library_
     from deerflow.agent_instances.run_paths import translate_path
     from deerflow.agent_instances.work_tools import on_owner_loop
     from deerflow.sandbox.lease import sandbox_command_scope
+    from deerflow.spaces.contract import SpaceConflict
 
     context = runtime.context or {}
     execution = context.get(AGENT_EXECUTION_CONTEXT_KEY)
@@ -112,6 +113,9 @@ async def save_to_library(path: str, runtime: ToolRuntime[dict | None], library_
         return _refused(runtime, refusal.detail)
     except (AgentDenied, AgentConflict):
         return _refused(runtime, "This conversation can no longer save files.")
+    except SpaceConflict:
+        # The call's identifier is the save's identity: an earlier save of this conversation may have used it for another file.
+        return _refused(runtime, "Nothing was saved: a different save already used this call's identifier, or the files changed meanwhile. Call save_to_library again.")
     return ToolMessage(
         name="save_to_library",
         tool_call_id=runtime.tool_call_id,

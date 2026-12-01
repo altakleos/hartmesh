@@ -24,7 +24,8 @@ from deerflow.spaces.filesystem import UnsafeSpacePath
 logger = logging.getLogger(__name__)
 
 READABLE = ("active", "suspended")
-MAX_PER_PASS = 500
+PAGE = 500
+PAGES_PER_PASS = 20
 
 
 class _Kept(Exception):
@@ -85,36 +86,51 @@ async def remove_for_thread(agents, thread_id, *, reserved_by_caller=False) -> b
     return await remove(agents.files, InstanceIdentity.from_row(row), thread_id, reserved_by_caller=reserved_by_caller)
 
 
-async def sweep(agents) -> int:
-    """The maintenance pass: remove the folders of conversations whose thread no longer exists."""
+async def _deleted_among(agents, instance, names):
+    """Of these folder names, the conversations of this synth whose thread no longer exists."""
+    async with agents._sf() as session:
+        return (
+            await session.scalars(
+                select(AgentConversationRow.thread_id).where(
+                    AgentConversationRow.instance_id == instance.id,
+                    AgentConversationRow.thread_id.in_(names),
+                    ~select(ThreadMetaRow.thread_id).where(ThreadMetaRow.thread_id == AgentConversationRow.thread_id).exists(),
+                )
+            )
+        ).all()
+
+
+async def sweep(agents, resume: dict[str, str] | None = None) -> int:
+    """The maintenance pass: remove the folders of conversations whose thread no longer exists.
+
+    A pass reads at most ``PAGES_PER_PASS`` pages of ``PAGE`` folder names of each synth, in name
+    order. ``resume`` holds, for each synth's Home, the last name read when a pass stopped before the
+    end of its ``conversations/``, so the next pass goes on after it and every folder is reached
+    over successive passes; a pass that reaches the end clears it, and the next one starts again.
+    """
+    resume = {} if resume is None else resume
     removed = 0
     for instance in await upgrade_move.homes(agents):
         files = agents.files
-        try:
-            if await upgrade_move.record(files, instance.home_id) is None:
-                continue
-            entries, _ = await files.list_directory(actor=instance.principal, space_id=instance.home_id, path="conversations", limit=MAX_PER_PASS, follow_symlinks=False)
-        except FileNotFoundError:
-            continue
-        except Exception as error:
-            logger.warning("agents: conversation folders of synth %s were not checked (%s)", instance.id, type(error).__name__)
-            continue
-        names = [entry.name for entry in entries if entry.kind == "directory"]
-        if not names:
-            continue
-        async with agents._sf() as session:
-            gone = (
-                await session.scalars(
-                    select(AgentConversationRow.thread_id).where(
-                        AgentConversationRow.instance_id == instance.id,
-                        AgentConversationRow.thread_id.in_(names),
-                        ~select(ThreadMetaRow.thread_id).where(ThreadMetaRow.thread_id == AgentConversationRow.thread_id).exists(),
-                    )
-                )
-            ).all()
-        for thread_id in gone:
+        for _ in range(PAGES_PER_PASS):
             try:
-                removed += await remove(files, instance, thread_id)
+                if await upgrade_move.record(files, instance.home_id) is None:
+                    break
+                names, more = await files.directory_names(actor=instance.principal, space_id=instance.home_id, path="conversations", after=resume.get(instance.home_id, ""), limit=PAGE)
+            except FileNotFoundError:
+                resume.pop(instance.home_id, None)
+                break
             except Exception as error:
-                logger.warning("agents: the folder of a deleted conversation of synth %s stays for now (%s)", instance.id, type(error).__name__)
+                logger.warning("agents: conversation folders of synth %s were not checked (%s)", instance.id, type(error).__name__)
+                break
+            if names:
+                for thread_id in await _deleted_among(agents, instance, names):
+                    try:
+                        removed += await remove(files, instance, thread_id)
+                    except Exception as error:
+                        logger.warning("agents: the folder of a deleted conversation of synth %s stays for now (%s)", instance.id, type(error).__name__)
+            if not more:
+                resume.pop(instance.home_id, None)
+                break
+            resume[instance.home_id] = names[-1]
     return removed

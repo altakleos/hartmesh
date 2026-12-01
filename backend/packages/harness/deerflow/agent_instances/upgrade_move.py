@@ -35,10 +35,11 @@ from deerflow.spaces.trees import remove_if_empty
 from deerflow.spaces.workflows import acquire, close
 from deerflow.utils.file_io import await_drained, run_file_io
 
-OPEN, UNVERIFIED, FULL, FILE_CHANGE, OPERATION = "open", "unverified", "full", "file-change", "operation"
+OPEN, UNVERIFIED, FULL, FILE_CHANGE, OPERATION, HELD = "open", "unverified", "full", "file-change", "operation", "held"
 WAITS = {
     OPEN: "its workspace is still open",
     UNVERIFIED: "its space is unverified",
+    HELD: "another operation holds its files; the move goes on when it ends",
     FULL: "its space is full; grow it with si resize --kind synth <GiB>",
     FILE_CHANGE: "a file change is pending; its owner accepts it on the synth's Files tab, or run ai settle",
     OPERATION: "an operation that is not a file change is pending; only ai settle settles it",
@@ -256,7 +257,7 @@ class HomeMove:
                 except BackingUnavailable:
                     raise _Waits(UNVERIFIED) from None
                 except SpaceOperationPending:
-                    raise _Waits(None) from None
+                    raise _Waits(HELD) from None
                 try:
                     return await run_file_io(self.files._io, volume, call)
                 finally:

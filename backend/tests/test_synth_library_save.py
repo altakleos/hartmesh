@@ -149,6 +149,24 @@ async def test_the_synth_saves_a_file_of_its_folder_for_its_requester_with_a_typ
 
 
 @pytest.mark.asyncio
+async def test_a_call_identifier_that_another_save_already_used_gets_a_plain_refusal(surface):
+    """Some providers number the calls of every reply from the start, so a second reply can reuse the first one's."""
+    chat = await surface.chat(BOB)
+    await surface.put(f"conversations/{chat}/outputs/a.txt", b"a")
+    await surface.put(f"conversations/{chat}/outputs/b.txt", b"b")
+    _, runtime, *_ = await tool_run(surface, BOB, chat)
+    runtime.tool_call_id = "call_0"
+    assert (await call_tool(runtime, "/mnt/user-data/outputs/a.txt")).artifact == {"library_path": "a.txt"}
+    refused = await call_tool(runtime, "/mnt/user-data/outputs/b.txt")
+    assert refused.status == "error" and not refused.artifact and refused.content.startswith("Error: ")
+    assert set(await surface.entries()) == {"a.txt"}
+    # The same call again is still the same save, and a call of its own saves.
+    assert (await call_tool(runtime, "/mnt/user-data/outputs/a.txt")).artifact == {"library_path": "a.txt"}
+    runtime.tool_call_id = "call_1"
+    assert (await call_tool(runtime, "/mnt/user-data/outputs/b.txt")).artifact == {"library_path": "b.txt"}
+
+
+@pytest.mark.asyncio
 async def test_the_tool_refuses_a_helper_and_anything_outside_the_runs_folder(surface):
     chat, other = await surface.chat(BOB), await surface.chat(BOB)
     await surface.put(f"conversations/{chat}/outputs/a.txt", b"a")

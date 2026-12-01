@@ -528,6 +528,10 @@ class SpaceFiles:
             call=lambda fs: fs.list_directory(path, limit=limit, follow_symlinks=follow_symlinks, excluded_names=excluded_names),
         )
 
+    async def directory_names(self, *, actor: PrincipalRef, space_id: str, path: str, after: str = "", limit: int = 500, controller_admission=None):
+        """One page of a directory's folder names, in order, after ``after``; and whether more follow."""
+        return await self._read(actor=actor, space_id=space_id, permission=Permission.READ, controller_admission=controller_admission, call=lambda fs: fs.directory_names(path, after=after, limit=limit))
+
     async def entry_stat(self, *, actor: PrincipalRef, space_id: str, path: str, controller_admission):
         return await self._read(actor=actor, space_id=space_id, permission=Permission.READ, controller_admission=controller_admission, call=lambda fs: fs.entry_stat(path))
 

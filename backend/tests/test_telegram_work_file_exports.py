@@ -351,6 +351,31 @@ async def test_retirement_during_real_transaction_exit_drops_export(work_exports
     assert e.native_reads == (["library/result.txt"] if operation == "read" else [])
 
 
+@pytest.mark.parametrize("path", [".agent-skill-packages/pack.txt", "stray.txt"])
+@pytest.mark.asyncio
+async def test_a_result_source_in_no_area_of_the_synths_home_is_never_sent(work_exports, path):
+    """What lies at the Home's root, such as a skill package, belongs to no area that anyone with access opens."""
+    e = work_exports
+    if "/" in path:
+        await e.files.mkdir(actor=e.instance.principal, space_id=e.home.id, expected_generation=e.home.generation, operation_id=uuid4().hex, path=path.split("/")[0])
+    await e.files.write(actor=e.instance.principal, space_id=e.home.id, expected_generation=e.home.generation, operation_id=uuid4().hex, path=path, content=b"not for the recipient", create=True)
+    async with e.db.sessions.begin() as writer:
+        row = await writer.get(AgentWorkRow, e.result["id"])
+        row.outcome = {**row.outcome, "sources": [{"kind": "space_file", "space_id": e.home.id, "path": path}]}
+    access = await prepare(e)
+    with pytest.raises(SpaceDenied):
+        await access.read(max_bytes=50)
+    assert not e.native_reads
+
+
+def test_only_a_path_in_the_library_or_an_assignment_is_for_everyone():
+    from deerflow.agent_instances.earlier_files import for_everyone
+
+    assert for_everyone("library/plan.txt") and for_everyone("assignments/w/outputs/r.txt")
+    for path in ("conversations/t/outputs/a.txt", "before-upgrade/outputs/a.txt", ".agent-skill-packages/pack.txt", "stray.txt", "../library/a.txt", ""):
+        assert not for_everyone(path), path
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("work_exports", ["external"], indirect=True)
 async def test_result_source_outside_agent_home_never_substitutes_home_bytes(work_exports):

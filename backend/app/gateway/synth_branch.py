@@ -101,6 +101,12 @@ class SynthBranchSource:
             raise SynthUnavailable() from None
 
     def _guard(self, target):
+        """The check made under the synth's row lock, just before the copy.
+
+        The caller's place in the source was decided when the branch was created; a person
+        removed from it since, or whose access has ended, gets no copy of its files.
+        """
+
         async def admit(session, _rows):
             row = await session.get(AgentInstanceRow, self.instance.id, with_for_update=True, populate_existing=True)
             for thread in (self.thread_id, target):
@@ -108,6 +114,8 @@ class SynthBranchSource:
                 if binding is None or binding.instance_id != self.instance.id:
                     raise SynthUnavailable()
             if row is None or row.home_id != self.instance.home_id or row.status != "active":
+                raise SynthUnavailable()
+            if not await self.authority.locked_permission(session, self.thread_id, self.actor.subject_id):
                 raise SynthUnavailable()
 
         return admit

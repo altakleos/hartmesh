@@ -61,6 +61,66 @@ async def test_the_maintenance_pass_removes_only_folders_of_deleted_conversation
 
 
 @pytest.mark.asyncio
+async def test_the_maintenance_pass_reaches_a_deleted_conversation_wherever_its_folder_lies_among_many(surface):
+    gone = [await surface.chat(BOB) for _ in range(10)]
+    paths = [await folder(surface, thread) for thread in gone]
+    root = await surface.root()
+    for index in range(1200):
+        (root / "conversations" / f"live{index:04d}").mkdir()
+    for thread in gone:
+        await deleted(surface, thread)
+    assert await sweep(surface.agents) == len(gone)
+    assert not any(path.exists() for path in paths)
+    assert len(list((root / "conversations").iterdir())) == 1200
+
+
+@pytest.mark.asyncio
+async def test_a_large_folder_is_covered_over_successive_passes_each_doing_a_bounded_amount_of_work(surface, monkeypatch):
+    from deerflow.agent_instances import conversation_folders
+
+    monkeypatch.setattr(conversation_folders, "PAGE", 4)
+    monkeypatch.setattr(conversation_folders, "PAGES_PER_PASS", 2)
+    gone = [await surface.chat(BOB) for _ in range(6)]
+    paths = [await folder(surface, thread) for thread in gone]
+    root = await surface.root()
+    # Thirty folders that sort before the six deleted conversations' own.
+    for index in range(30):
+        (root / "conversations" / f"!live{index:02d}").mkdir()
+    for thread in gone:
+        await deleted(surface, thread)
+    resume = {}
+    removed = []
+    for _ in range(4):
+        removed.append(await sweep(surface.agents, resume))
+        assert resume, "a pass that did not reach the end says where the next one goes on"
+    # Eight names are read per pass: the fourth reaches two of the six.
+    assert removed == [0, 0, 0, 2]
+    removed.append(await sweep(surface.agents, resume))
+    assert removed[-1] == 4 and not resume
+    assert not any(path.exists() for path in paths)
+    # The pass after the last starts again from the first name.
+    await sweep(surface.agents, resume)
+    assert resume
+
+
+@pytest.mark.asyncio
+async def test_directory_names_are_paged_by_name_and_leave_out_what_is_not_a_folder(surface):
+    root = await surface.root()
+    folders = root / "conversations"
+    folders.mkdir(parents=True, exist_ok=True)
+    for name in ("b", "d", "a", "c", "e"):
+        (folders / name).mkdir()
+    (folders / "f-file").write_bytes(b"x")
+    (folders / "g-link").symlink_to("a")
+    ask = surface.agents.files.directory_names
+    options = {"actor": surface.agent.principal, "space_id": surface.agent.home_id, "path": "conversations"}
+    assert await ask(**options, after="", limit=2) == (["a", "b"], True)
+    assert await ask(**options, after="b", limit=2) == (["c", "d"], True)
+    assert await ask(**options, after="d", limit=2) == (["e"], False)
+    assert await ask(**options, after="e", limit=2) == ([], False)
+
+
+@pytest.mark.asyncio
 async def test_delete_by_the_only_participant_removes_the_folder_also_while_a_workspace_is_open(surface):
     from test_upgrade_move import open_workspace
 
