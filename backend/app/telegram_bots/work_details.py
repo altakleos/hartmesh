@@ -13,13 +13,14 @@ from app.telegram_bots.authority import AccessOff, AuthorityUnavailable, _Prepar
 from app.telegram_bots.work_actions import same_body
 from app.telegram_bots.work_result_identity import digest
 from app.telegram_bots.work_start_retention import closed_start
+from deerflow.agent_instances import agent_access
 from deerflow.agent_instances.contract import AgentPermission, DefinitionSnapshot
 from deerflow.agent_instances.conversations import AgentConversations
 from deerflow.agent_instances.human_input import HumanInput
 from deerflow.agent_instances.work import _date
 from deerflow.config.agents_config import AgentConfig
 from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow
-from deerflow.persistence.agent_instances.model import AgentConversationRow, AgentDefinitionRevisionRow, AgentInstanceGrantRow, AgentInstanceRow, AgentLifecycleRow
+from deerflow.persistence.agent_instances.model import AgentConversationRow, AgentDefinitionRevisionRow, AgentInstanceRow, AgentLifecycleRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkRow
 from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramBotLinkRow, TelegramCallbackRow
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
@@ -103,7 +104,7 @@ class WorkDetailProjection:
             aliased(AgentDefinitionRevisionRow),
             aliased(UserRow),
             aliased(UserRow),
-            aliased(AgentInstanceGrantRow),
+            agent_access.people(),
             aliased(DisabledIdentityRow),
             aliased(AgentConversationRow),
             aliased(ThreadMetaRow),
@@ -247,12 +248,12 @@ class WorkDetailProjection:
         )
         current_request = None
         if request is not None and HumanInput._source_current(request, work):
-            required = 3 if request.purpose == "information" else 6
-            eligible = recipient_live and type(recipient_grant) is int and 1 <= recipient_grant <= 7 and recipient_grant & required == required
+            required = agent_access.TAKE_PART if request.purpose == "information" else agent_access.MANAGE_WORK
+            eligible = recipient_live and agent_access.permits(recipient_grant, required)
             current_request = {
                 **_fields(request, _REQUEST),
-                "can_respond": "agents:write" in held and permissions & 3 == 3,
-                "can_manage": "agents:write" in held and permissions & 6 == 6,
+                "can_respond": "agents:write" in held and agent_access.meets(permissions, agent_access.TAKE_PART),
+                "can_manage": "agents:write" in held and agent_access.manages(permissions, agent_access.MANAGE_WORK),
                 "needs_routing": not eligible,
             }
         custodian_live = instance.custody == "company"

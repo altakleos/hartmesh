@@ -6,6 +6,7 @@ from zoneinfo import ZoneInfo
 
 from app.telegram_bots.config import TelegramBotsConfig
 from app.telegram_bots.settings import PersonSettings
+from deerflow.agent_instances import agent_access
 from deerflow.agent_instances.chat_tools import ProposeAssignment
 from deerflow.config.app_config import get_app_config
 from deerflow.utils.file_io import await_drained
@@ -92,5 +93,5 @@ def prepare_due_date(draft: DraftAssignment, *, permissions: int, now: datetime)
     if draft.due_at is None:
         return draft, False
     future = draft.due_at > now
-    manages = type(permissions) is int and 1 <= permissions <= 7 and permissions & 6 == 6
+    manages = agent_access.manages(permissions, agent_access.MANAGE_WORK)
     return (draft, False) if future and manages else (draft.model_copy(update={"due_at": None}), future and not manages)

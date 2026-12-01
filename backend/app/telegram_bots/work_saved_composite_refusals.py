@@ -23,6 +23,7 @@ from app.telegram_bots.work_request_continuations import request_activation
 from app.telegram_bots.work_result_identity import digest
 from app.telegram_bots.work_saved_refusals import _UNAVAILABLE, SavedStartProof
 from app.telegram_bots.work_views import work_start_permissions
+from deerflow.agent_instances import agent_access
 from deerflow.agent_instances.contract import AgentDenied
 from deerflow.persistence.agent_instances.work import AgentWorkEventRow, AgentWorkRow
 from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramCallbackRow, TelegramInstancePolicyRow, TelegramOutboxRow
@@ -103,7 +104,7 @@ class SavedCompositeProof(SavedStartProof):
             view = await owner.host.authority.instance_view(link)
         except (AgentDenied, CeilingRefused, AccessOff):
             view = None
-        if view is not None and view.status == "active" and view.permissions & 3 == 3:
+        if view is not None and view.status == "active" and agent_access.meets(view.permissions, agent_access.TAKE_PART):
             try:
                 detail = await owner.chat.views.reader.detail(link, proof.state["work_id"])
             except (AgentDenied, CeilingRefused, AccessOff):

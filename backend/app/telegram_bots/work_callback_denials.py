@@ -24,6 +24,7 @@ from app.telegram_bots.work_start_controls import displayed_start
 from app.telegram_bots.work_stop_controls import displayed_stop
 from app.telegram_bots.work_view_origins import acknowledged_view, anchor_signature
 from app.telegram_bots.work_views import work_management_permissions, work_start_permissions
+from deerflow.agent_instances import agent_access
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow, AgentWorkRow
 from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramCallbackRow, TelegramOutboxRow, TelegramPersonSettingsRow
 from deerflow.persistence.user.model import UserRow
@@ -231,14 +232,15 @@ class DenialProjection:
             raise ProductSourceRetired()
         if (callback.link_id, callback.binding_generation, callback.chat_id) != (self.link.id, self.link.binding_generation, self.link.chat_id):
             raise ProductSourceRetired()
+        sees = agent_access.meets(rows[0][2], agent_access.INSPECT)
         if self.intent["reason"] == "inspect":
-            if rows[0][2] & 2:
+            if sees:
                 raise ProductSourceRetired()
         elif self.intent["reason"] == "manage":
-            if not rows[0][2] & 2 or rows[0][2] & 4:
+            if not sees or agent_access.manages(rows[0][2]):
                 raise ProductSourceRetired()
         else:
-            if not rows[0][2] & 2:
+            if not sees:
                 raise ProductSourceRetired()
             if callback.kind in _WORK:
                 if self.detail is None:
@@ -326,8 +328,9 @@ class WorkCallbackDenials:
             current = await prepare_attention(self.chat.views.reader, link, require_inspect=False)
             host = self.chat.host
             held, basis = await current()
-            reason = "inspect" if not basis[0] & 2 else "manage" if row.kind in _MANAGEMENT | {"stop_attempt"} and not basis[0] & 4 else "capability"
-            if row.kind == "stop_attempt" and basis[0] & 2 and not permissions_for(row.kind, None).issubset(held):
+            sees = agent_access.meets(basis[0], agent_access.INSPECT)
+            reason = "inspect" if not sees else "manage" if row.kind in _MANAGEMENT | {"stop_attempt"} and not agent_access.manages(basis[0]) else "capability"
+            if row.kind == "stop_attempt" and sees and not permissions_for(row.kind, None).issubset(held):
                 reason = "capability"
             work_id = row.payload.get("work_id") if row.kind == "stop_attempt" else row.target_id
             detail = await self.chat.views.reader.detail(link, work_id) if row.kind in _WORK and (reason == "capability" or row.kind == "stop_attempt" and reason == "manage") else None

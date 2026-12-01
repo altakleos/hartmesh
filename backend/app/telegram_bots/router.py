@@ -385,9 +385,10 @@ async def _instance_target(request, owner, ref, *, writer=None, expected_service
     """Use precedes policy/readiness; the final writer borrows current grant authority."""
     from app.gateway.storage_spaces import require_execution
     from app.telegram_bots.policy import POLICIES, InstancePolicy
+    from deerflow.agent_instances import agent_access
     from deerflow.agent_instances.contract import AgentDenied, AgentPermission, ExecutionUnavailable
     from deerflow.agent_instances.service import AgentInstances
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentInstanceRow
+    from deerflow.persistence.agent_instances.model import AgentInstanceRow
     from deerflow.persistence.telegram_bots.model import TelegramInstancePolicyRow
     from deerflow.spaces.contract import PrincipalRef
 
@@ -405,10 +406,10 @@ async def _instance_target(request, owner, ref, *, writer=None, expected_service
             # The instance lock is also the policy writer's first lock. Reading
             # an absent policy here cannot race an off upsert past this commit.
             view = await writer.scalar(select(AgentInstanceRow).where(AgentInstanceRow.id == ref).with_for_update())
-            grant = await writer.scalar(select(AgentInstanceGrantRow).where(AgentInstanceGrantRow.instance_id == ref, AgentInstanceGrantRow.user_id == owner).with_for_update())
+            held = await agent_access.access(writer, ref, owner, AgentPermission.USE, lock=True)
             if not callable(getattr(agents.directory.human, "in_session", None)):
                 raise Refusal("agent-not-found")
-            if grant is None or not grant.permissions & int(AgentPermission.USE):
+            if held is None:
                 raise Refusal("agent-not-found")
     except AgentDenied:
         raise Refusal("agent-not-found") from None
@@ -481,7 +482,7 @@ async def removed_seen(event_id: str, request: Request, owner: str = Depends(_ca
 async def _visible_instance_settings(request, owner, links):
     from app.telegram_bots.authority import read_by_others
     from app.telegram_bots.policy import InstancePolicy
-    from deerflow.agent_instances.contract import AgentPermission
+    from deerflow.agent_instances import agent_access
     from deerflow.spaces.contract import PrincipalRef
 
     agents = getattr(request.app.state, "agent_instances", None)
@@ -496,7 +497,7 @@ async def _visible_instance_settings(request, owner, links):
     while True:
         views = await await_drained(agents.list(actor=PrincipalRef("human", owner), limit=500, offset=offset, include_provisioning=False))
         for view in views:
-            if not view.permissions & AgentPermission.USE:
+            if not agent_access.meets(view.permissions, agent_access.USE):
                 continue
             if view.custody == "company" and (value := await policy.get(view.id)) != "allowed":
                 policies.append({"instance_id": view.id, "policy": value})
@@ -517,8 +518,9 @@ async def disconnect_all(request: Request, owner: str = Depends(_caller)) -> dic
 
 
 async def _policy_manager(request: Request, owner: str, instance_id: str, *, writer=None):
-    from deerflow.agent_instances.contract import AgentDenied, AgentPermission
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentInstanceRow
+    from deerflow.agent_instances import agent_access
+    from deerflow.agent_instances.contract import AgentDenied
+    from deerflow.persistence.agent_instances.model import AgentInstanceRow
     from deerflow.spaces.contract import PrincipalRef
 
     agents = getattr(request.app.state, "agent_instances", None)
@@ -526,7 +528,7 @@ async def _policy_manager(request: Request, owner: str, instance_id: str, *, wri
         raise Refusal("manage-required")
     try:
         actor = PrincipalRef("human", owner)
-        required = AgentPermission.MANAGE | AgentPermission.INSPECT
+        required = agent_access.MANAGE_WORK
         if writer is None:
             view = await await_drained(agents.get(actor=actor, instance_id=instance_id, permission=required))
         else:
@@ -536,9 +538,9 @@ async def _policy_manager(request: Request, owner: str, instance_id: str, *, wri
             if bind is None or writer.get_bind() is not getattr(bind, "sync_engine", bind) or not callable(getattr(agents.directory.human, "in_session", None)):
                 raise Refusal("manage-required")
             view = await writer.scalar(select(AgentInstanceRow).where(AgentInstanceRow.id == instance_id).with_for_update())
-            grant = await writer.scalar(select(AgentInstanceGrantRow).where(AgentInstanceGrantRow.instance_id == instance_id, AgentInstanceGrantRow.user_id == owner).with_for_update())
+            held = await agent_access.owner(writer, instance_id, owner, required, lock=True)
             await agents._human(actor, session=writer)
-            if view is None or view.status == "deleted" or grant is None or grant.permissions & int(required) != int(required):
+            if view is None or view.status == "deleted" or held is None:
                 raise Refusal("manage-required")
     except AgentDenied:
         raise Refusal("manage-required") from None

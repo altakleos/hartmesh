@@ -7,7 +7,8 @@ from sqlalchemy import and_, false, or_, select
 from sqlalchemy.orm import aliased
 
 from app.telegram_bots.callbacks import CallbackRefused
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentInstanceRow
+from deerflow.agent_instances import agent_access
+from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.telegram_bots.model import TelegramBotLinkRow, TelegramOutboxRow
 from deerflow.persistence.user.access import DisabledIdentityRow, RoleLimitRow, issuer_key
 from deerflow.persistence.user.model import UserRow
@@ -81,7 +82,7 @@ async def check_targets(host, link, writer, owner, *, basis, captured=None):
     if writer.bind is not engine or not writer.in_transaction() or link.agent_kind != "lead_agent" or link.agent_ref != "lead_agent" or link.owner_user_id != basis["owner_user_id"]:
         raise CallbackRefused()
     targets = {target["id"]: target for target in basis["targets"]}
-    bot, instance, grant, owned = TelegramBotLinkRow, AgentInstanceRow, AgentInstanceGrantRow, aliased(TelegramBotLinkRow)
+    bot, instance, grant, owned = TelegramBotLinkRow, AgentInstanceRow, agent_access.people(), aliased(TelegramBotLinkRow)
     query = (
         select(bot, UserRow, DisabledIdentityRow, RoleLimitRow, instance, grant.permissions, owned)
         .join(UserRow, UserRow.id == bot.owner_user_id)
@@ -120,7 +121,7 @@ async def check_targets(host, link, writer, owner, *, basis, captured=None):
         if target is None:
             continue
         expected = targets.get(target.id)
-        if expected is None or type(permissions) is not int or permissions & expected["permissions"] != expected["permissions"] or _fact(target, required=expected["permissions"]) != expected:
+        if expected is None or not agent_access.permits(permissions, expected["permissions"]) or _fact(target, required=expected["permissions"]) != expected:
             raise CallbackRefused()
         if target.id in basis["open_bots"] and (own_bot is None or {key: getattr(own_bot, key) for key in ("id", "bot_id", "bot_username")} != basis["open_bots"][target.id]):
             raise CallbackRefused()

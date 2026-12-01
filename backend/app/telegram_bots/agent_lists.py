@@ -7,6 +7,7 @@ from app.channels.execution import ChannelExecutionProtocolError
 from app.telegram_bots.callbacks import canonical_keyboard
 from app.telegram_bots.pages import page_address
 from app.telegram_bots.render import render, render_plain
+from deerflow.agent_instances import agent_access
 from deerflow.spaces.contract import validate_name
 
 AGENT_LIST_LINES = 20
@@ -67,7 +68,7 @@ def select_agents(body, *, owner_user_id: str, custody: str) -> AgentList:
             continue
         if type(permissions) is not int or not 1 <= permissions <= 7:
             raise ChannelExecutionProtocolError()
-        if not permissions & 1 or row.get("status") in {"provisioning", "deleted"} or row.get("custody") != custody:
+        if not agent_access.meets(permissions, agent_access.USE) or row.get("status") in {"provisioning", "deleted"} or row.get("custody") != custody:
             continue
         try:
             validate_name(row.get("name"))
@@ -86,7 +87,7 @@ def present_list(snapshot: AgentList, *, link, bots, details: dict[str, AgentLis
     own, shared, lines, keyboard = [], [], [], []
     owned_bots = {bot.agent_ref: bot for bot in bots if bot.owner_user_id == snapshot.owner_user_id and bot.agent_kind == "instance"}
     for entry in snapshot.entries:
-        info = details.get(entry.id) if entry.permissions & 2 else None
+        info = details.get(entry.id) if agent_access.meets(entry.permissions, agent_access.INSPECT) else None
         key = "agents.line_plain" if info is None else "agents.line_work" if info.working or info.waiting else "agents.line_idle"
         line = {"key": key, "values": {"name": entry.name, "role": info.role if info else None, "working": info.working if info else 0, "waiting": info.waiting if info else 0}}
         (own if entry.own else shared).append(line)

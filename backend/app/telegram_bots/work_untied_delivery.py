@@ -15,6 +15,7 @@ from app.telegram_bots.work_actions import same_body
 from app.telegram_bots.work_interaction_delivery import acknowledged_source
 from app.telegram_bots.work_request_source import _RequestProjection
 from app.telegram_bots.work_typing import validate_shown_prompt
+from deerflow.agent_instances import agent_access
 from deerflow.persistence.telegram_bots.model import TelegramCallbackRow, TelegramInboundMarkRow, TelegramOutboxRow
 from deerflow.utils.file_io import await_drained
 
@@ -233,7 +234,7 @@ class _NoticeProjection:
         acknowledged_parts(notice, notice_recipes(notice, data, mark.message_id), sending_part_id=captured.part["part_id"])
         source = acknowledged_source(link, parent)
         answer_source_input(parent, mark, data)
-        if source.request["purpose"] != "information" and permissions & 6 != 6:
+        if source.request["purpose"] != "information" and not agent_access.manages(permissions, agent_access.MANAGE_WORK):
             raise ProductSourceRetired()
         if source.request["id"] != data["request_id"] or source.work["id"] != data["work_id"] or not same_body(source.seen, data["seen"]) or parent.payload["presentation_version"] != data["presentation_version"]:
             raise ProductSourceRetired()

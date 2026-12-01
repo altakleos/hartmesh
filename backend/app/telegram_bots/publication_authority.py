@@ -86,15 +86,15 @@ class _Admission:
         from sqlalchemy import and_, or_, select
 
         from app.telegram_bots.policy import POLICIES, pending_discard
-        from deerflow.agent_instances.contract import AgentPermission
-        from deerflow.persistence.agent_instances.model import AgentConversationRow, AgentInstanceGrantRow, AgentInstanceRow, AgentProtectedContextRow
+        from deerflow.agent_instances import agent_access
+        from deerflow.persistence.agent_instances.model import AgentConversationRow, AgentInstanceRow, AgentProtectedContextRow
         from deerflow.persistence.telegram_bots.model import TelegramBotLinkRow, TelegramInstancePolicyRow
         from deerflow.persistence.thread_meta.model import ThreadMetaRow
         from deerflow.persistence.user.access import DisabledIdentityRow
         from deerflow.persistence.user.model import UserRow
 
         async def read(session):
-            bot, instance, grant, policy = TelegramBotLinkRow, AgentInstanceRow, AgentInstanceGrantRow, TelegramInstancePolicyRow
+            bot, instance, grant, policy = TelegramBotLinkRow, AgentInstanceRow, agent_access.people(), TelegramInstancePolicyRow
             conversation, thread, protected = AgentConversationRow, ThreadMetaRow, AgentProtectedContextRow
             result = (
                 await session.execute(
@@ -122,10 +122,9 @@ class _Admission:
                 or current.health != "ok"
                 or status != "active"
                 or custody not in {"personal", "company"}
-                or type(permissions) is not int
-                or not permissions & int(AgentPermission.USE)
+                or not agent_access.meets(permissions, agent_access.USE)
                 or protected_thread is not None
-                and not permissions & int(AgentPermission.INSPECT)
+                and not agent_access.meets(permissions, agent_access.INSPECT)
                 or value not in POLICIES
                 or value == "off"
                 or pending_discard(current) is not None

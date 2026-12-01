@@ -39,16 +39,18 @@ async def authorize_notification(host, captured, *, silent, now):
         )
         agents = None
         if captured.link.agent_kind == "instance":
-            from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentInstanceRow
+            from deerflow.agent_instances import agent_access
+            from deerflow.persistence.agent_instances.model import AgentInstanceRow
             from deerflow.persistence.telegram_bots.model import TelegramInstancePolicyRow
 
+            person = agent_access.people()
             agents = getattr(getattr(host.authority.app, "state", None), "agent_instances", None)
             if agents is None or agents.directory.session_factory.kw.get("bind") is not host.links.session_factory.kw.get("bind"):
                 raise DeliveryClaimRetired()
             query = (
-                query.add_columns(AgentInstanceRow, AgentInstanceGrantRow.permissions, TelegramInstancePolicyRow.policy)
+                query.add_columns(AgentInstanceRow, person.permissions, TelegramInstancePolicyRow.policy)
                 .join(AgentInstanceRow, AgentInstanceRow.id == bot.agent_ref)
-                .join(AgentInstanceGrantRow, and_(AgentInstanceGrantRow.instance_id == AgentInstanceRow.id, AgentInstanceGrantRow.user_id == bot.owner_user_id))
+                .join(person, and_(person.instance_id == AgentInstanceRow.id, person.user_id == bot.owner_user_id))
                 .outerjoin(TelegramInstancePolicyRow, TelegramInstancePolicyRow.instance_id == AgentInstanceRow.id)
             )
         from app.telegram_bots.rejected_notices import RejectedProjection, owns
@@ -88,13 +90,11 @@ async def authorize_notification(host, captured, *, silent, now):
 
             instance, permissions, policy = facts[0][6:9]
             policy = "allowed" if instance.custody == "personal" or policy is None else policy
-            needed = 1 if row.class_ == "service" else 3  # Use; Work content also requires Inspect.
+            needed = agent_access.USE if row.class_ == "service" else agent_access.TAKE_PART  # Work content also requires Inspect.
             if (
                 instance.custody not in {"personal", "company"}
                 or instance.status != "active"
-                or type(permissions) is not int
-                or not 1 <= permissions <= 7
-                or permissions & needed != needed
+                or not agent_access.meets(permissions, needed)
                 or policy not in POLICIES
                 or policy == "off"
                 or policy == "protected"

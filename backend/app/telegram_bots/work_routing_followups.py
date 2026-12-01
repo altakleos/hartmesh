@@ -9,11 +9,12 @@ from app.telegram_bots.work_actions import same_body
 from app.telegram_bots.work_request_source import same_displayed_basis
 from app.telegram_bots.work_requests import WorkRequestRead, seen_basis
 from app.telegram_bots.work_routing import RoutingRead, present_routing
+from deerflow.agent_instances import agent_access
 
 
 async def read_followup(plans, link, read):
     act = read.act
-    if plans is None or act.kind != "respond" or act.state != "done" or act.body.get("disposition") != "wrong_recipient" or read.permissions & 6 != 6:
+    if plans is None or act.kind != "respond" or act.state != "done" or act.body.get("disposition") != "wrong_recipient" or not agent_access.manages(read.permissions, agent_access.MANAGE_WORK):
         return None
     value = await plans.reader.read_routing(link, act.request_id)
     if not same_displayed_basis(value.source, read.source):
@@ -41,7 +42,7 @@ def frozen_followup(value, data):
             or act["state"] != "done"
             or act["body"].get("disposition") != "wrong_recipient"
             or type(data["permissions"]) is not int
-            or data["permissions"] & 6 != 6
+            or not agent_access.manages(data["permissions"], agent_access.MANAGE_WORK)
             or type(source.protected) is not bool
             or source.request["work_id"] != source.work["id"]
             or source.request["instance_id"] != source.work["instance_id"]

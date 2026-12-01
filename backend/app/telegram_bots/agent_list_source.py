@@ -6,6 +6,7 @@ from app.channels.execution import ChannelExecutionProtocolError
 from app.telegram_bots.agent_lists import AgentList, AgentListDetails, select_agents
 from app.telegram_bots.authority import AuthorityUnavailable, ceilings, is_administrator
 from app.telegram_bots.roles import role_of
+from deerflow.agent_instances import agent_access
 from deerflow.agent_instances.contract import AgentPermission
 from deerflow.agent_instances.human_input import HumanInput
 from deerflow.agent_instances.work import AgentWork
@@ -53,7 +54,7 @@ async def _read_list(host, link, *, custody, before_read) -> AgentListRead:
     work, details, facts = AgentWork(agents), {}, []
     for entry in snapshot.entries:
         await check()
-        required = AgentPermission.USE | (AgentPermission.INSPECT if entry.permissions & int(AgentPermission.INSPECT) else AgentPermission(0))
+        required = AgentPermission.USE | (AgentPermission.INSPECT if agent_access.meets(entry.permissions, agent_access.INSPECT) else AgentPermission(0))
         view = await await_drained(agents.get(actor=actor, instance_id=entry.id, permission=required))
         if view.name != entry.name or view.custody != custody or view.status == "provisioning" or (view.owner_id == link.owner_user_id) != entry.own:
             raise ChannelExecutionProtocolError()

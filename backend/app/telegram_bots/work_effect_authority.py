@@ -6,9 +6,10 @@ from sqlalchemy.orm import aliased
 from app.telegram_bots.attention_authority import prepare_attention
 from app.telegram_bots.authority import AccessOff, AuthorityUnavailable, CeilingRefused, _PreparedLiveOwner
 from app.telegram_bots.work_actions import _ACT_SCOPE, same_body
+from deerflow.agent_instances import agent_access
 from deerflow.agent_instances.contract import AgentDenied
 from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentInstanceRow
+from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.agent_instances.work import AgentWorkRow
 from deerflow.persistence.spaces.model import SpaceRow
 from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramBotLinkRow, TelegramInboundMarkRow
@@ -58,7 +59,7 @@ class _EffectProjection:
 
     def extend(self, query):
         act, request, work, bot = TelegramActRow, HumanInputRequestRow, AgentWorkRow, TelegramBotLinkRow
-        user, grant, disabled = aliased(UserRow), aliased(AgentInstanceGrantRow), aliased(DisabledIdentityRow)
+        user, grant, disabled = aliased(UserRow), agent_access.people(), aliased(DisabledIdentityRow)
         result = (
             query.add_columns(act, request, work, user, grant.permissions, disabled)
             .join(act, act.id == self.act.id)
@@ -102,13 +103,13 @@ class _EffectProjection:
             raise AgentDenied("The action admission is no longer current")
         if transfer_receipt(saved.continuation) is not None:
             raise AgentDenied("The action presentation has been retired")
-        if saved.kind != "respond" and permissions & 6 != 6:
+        if saved.kind != "respond" and not agent_access.manages(permissions, agent_access.MANAGE_WORK):
             raise AgentDenied("Management access is unavailable")
         if saved.kind in {"decide", "accept"} and bot.acts_paused_since is not None:
             raise AgentDenied("Actions are temporarily paused", reason="actions-paused")
         if saved.kind == "route":
-            required = 3 if request.purpose == "information" else 6
-            if type(self.recipient_id) is not str or not self.recipient_id or recipient is None or type(recipient_grant) is not int or recipient_grant & required != required:
+            required = agent_access.TAKE_PART if request.purpose == "information" else agent_access.MANAGE_WORK
+            if type(self.recipient_id) is not str or not self.recipient_id or recipient is None or not agent_access.permits(recipient_grant, required):
                 raise AgentDenied("Recipient is not eligible", reason="recipient-ineligible")
             try:
                 self.recipient.check_snapshot(recipient, [row[13] for row in rows])

@@ -8,6 +8,7 @@ from app.telegram_bots.pages import page_address
 from app.telegram_bots.render import render
 from app.telegram_bots.split import split_html, visible_text
 from app.telegram_bots.work_requests import WorkRequestPresentation, WorkRequestRead, WorkRequestReader, present_request
+from deerflow.agent_instances import agent_access
 from deerflow.agent_instances.contract import AgentDenied, AgentPermission
 from deerflow.utils.file_io import await_drained
 
@@ -48,7 +49,7 @@ class WorkRoutingReader(WorkRequestReader):
         rows = body.get("grants") if type(body) is dict else None
         if type(rows) is not list:
             raise ChannelExecutionProtocolError()
-        required = 3 if source.request["purpose"] == "information" else 6
+        required = agent_access.TAKE_PART if source.request["purpose"] == "information" else agent_access.MANAGE_WORK
         latest = max((row for row in source.responses if row["disposition"] == "wrong_recipient"), key=lambda row: (row["created_at"], row["id"]), default=None)
         excluded = latest["actor_id"] if latest else None
         users = bind_user_repo(self.links.session_factory)
@@ -62,7 +63,7 @@ class WorkRoutingReader(WorkRequestReader):
                 raise ChannelExecutionProtocolError()
             identity = row["user_id"]
             seen.add(identity)
-            if identity == excluded or row["permissions"] & required != required:
+            if identity == excluded or not agent_access.permits(row["permissions"], required):
                 continue
             user = await users.get_user_by_id(identity)
             if user is None or account_refusal(user, sign_on_only_mode=mode) is not None:

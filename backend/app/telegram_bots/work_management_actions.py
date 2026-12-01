@@ -9,6 +9,7 @@ from sqlalchemy.orm import aliased
 from app.telegram_bots.attention_authority import prepare_attention
 from app.telegram_bots.authority import AccessOff, AuthorityUnavailable, CeilingRefused
 from app.telegram_bots.work_result_identity import digest
+from deerflow.agent_instances import agent_access
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied, Refusal
 from deerflow.agent_instances.work import UNRESOLVED
 from deerflow.agent_instances.work_contract import WorkCommand
@@ -436,7 +437,7 @@ class ManagementProjection:
         saved, work, attempt, control, event = rows[0][self.column : self.column + 5]
         if self.edit is not None:
             self.edit.check(rows)
-        if rows[0][2] & 6 != 6 or not {"agents:write", *(("runs:cancel",) if self.source["scope"] is not None else ())}.issubset(held):
+        if not agent_access.manages(rows[0][2], agent_access.MANAGE_WORK) or not {"agents:write", *(("runs:cancel",) if self.source["scope"] is not None else ())}.issubset(held):
             raise CeilingRefused()
         if (
             not self.attempt_current()

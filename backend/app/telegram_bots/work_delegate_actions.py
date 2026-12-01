@@ -8,6 +8,7 @@ from sqlalchemy import and_, select
 from sqlalchemy.orm import aliased
 
 from app.telegram_bots.authority import AccessOff, AuthorityUnavailable, CeilingRefused, require
+from deerflow.agent_instances import agent_access
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied, Refusal
 from deerflow.agent_instances.work import INSPECT
 from deerflow.agent_instances.work_contract import DelegateWork
@@ -614,7 +615,7 @@ class DelegateProjection:
         if self.consent is not None:
             root = rows[0][self.draft.column + 2]
             self.consent.check(rows, root, _snapshot(parent) if parent is not None else _snapshot(saved), _snapshot(saved) if parent is not None else None)
-        if "due_at" in saved.body and rows[0][2] & 6 != 6:
+        if "due_at" in saved.body and not agent_access.manages(rows[0][2], agent_access.MANAGE_WORK):
             raise AgentDenied("A due date requires current management access", reason="manage-required")
         if not self.attempt_current():
             raise AuthorityUnavailable()

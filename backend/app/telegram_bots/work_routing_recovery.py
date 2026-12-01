@@ -12,6 +12,7 @@ from app.telegram_bots.work_interaction_delivery import acknowledged_source
 from app.telegram_bots.work_request_recovery import WorkRequestRecovery, _RecoveryGuard, _RecoveryProjection
 from app.telegram_bots.work_routing import present_routing, routing_basis
 from app.telegram_bots.work_routing_authority import RoutingCandidates
+from deerflow.agent_instances import agent_access
 from deerflow.agent_instances.contract import AgentDenied
 from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramCallbackRow, TelegramOutboxRow
 from deerflow.utils.file_io import await_drained
@@ -144,7 +145,7 @@ class _RoutingRecoveryProjection(_RecoveryProjection):
     def check(self, rows):
         _bot, target, permissions, policy = rows[0][:4]
         work, request, unresolved = rows[0][8:11]
-        if permissions & 6 != 6:
+        if not agent_access.manages(permissions, agent_access.MANAGE_WORK):
             raise AgentDenied("The request is unavailable")
         if work.revision != self.source.seen["work_revision"] or request.revision != self.source.seen["revision"] or unresolved or (target.custody == "company" and policy == "protected") != self.source.protected:
             raise DeliveryRetry(timedelta(seconds=5))

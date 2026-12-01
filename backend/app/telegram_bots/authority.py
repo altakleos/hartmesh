@@ -228,8 +228,9 @@ class TelegramAuthority:
         from sqlalchemy import and_, select
 
         from app.telegram_bots.policy import POLICIES, pending_discard
-        from deerflow.agent_instances.contract import AgentDenied, AgentPermission
-        from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentInstanceRow
+        from deerflow.agent_instances import agent_access
+        from deerflow.agent_instances.contract import AgentDenied
+        from deerflow.persistence.agent_instances.model import AgentInstanceRow
         from deerflow.persistence.telegram_bots.model import TelegramBotLinkRow, TelegramInstancePolicyRow
         from deerflow.persistence.user.access import RoleLimitRow
         from deerflow.persistence.user.model import UserRow
@@ -256,7 +257,7 @@ class TelegramAuthority:
 
         async def read():
             async with self.links.session_factory() as session:
-                bot, instance, grant, policy = TelegramBotLinkRow, AgentInstanceRow, AgentInstanceGrantRow, TelegramInstancePolicyRow
+                bot, instance, grant, policy = TelegramBotLinkRow, AgentInstanceRow, agent_access.people(), TelegramInstancePolicyRow
                 query = (
                     select(bot, instance.custody, instance.status, grant.permissions, policy.policy)
                     .join(instance, instance.id == bot.agent_ref)
@@ -278,21 +279,21 @@ class TelegramAuthority:
                 value = "allowed" if custody == "personal" or value is None else value
                 if value not in POLICIES:
                     raise AuthorityUnavailable
-                if require_use and (not permissions or not permissions & int(AgentPermission.USE) or status != "active" or pending_discard(current) is not None):
+                if require_use and (not agent_access.meets(permissions, agent_access.USE) or status != "active" or pending_discard(current) is not None):
                     raise AgentDenied("The current Telegram send is unavailable")
                 if expected_lifecycle is not None:
                     actual = (
                         "agent.deleted"
                         if status == "deleted"
                         else "access.agent_off"
-                        if not lifecycle_ceiling or not permissions or not permissions & int(AgentPermission.USE)
+                        if not lifecycle_ceiling or not agent_access.meets(permissions, agent_access.USE)
                         else {"suspended": "agent.paused", "archived": "agent.retired"}.get(status)
                     )
                     if actual != expected_lifecycle or getattr(getattr(self.app, "state", None), "agent_instances", None) is not agents:
                         raise AuthorityUnavailable
-                if require_manage and (not permissions or not permissions & int(AgentPermission.MANAGE)):
+                if require_manage and not agent_access.manages(permissions):
                     raise AgentDenied("The current Telegram manager action is unavailable")
-                if require_inspect and (not permissions or not permissions & int(AgentPermission.INSPECT)):
+                if require_inspect and not agent_access.meets(permissions, agent_access.INSPECT):
                     raise AgentDenied("The current Telegram presentation is unavailable")
                 if require_use and getattr(getattr(self.app, "state", None), "agent_instances", None) is not agents:
                     raise AuthorityUnavailable
@@ -547,15 +548,14 @@ async def read_by_others(owner_user_id: str, view, *, session_factory) -> bool:
     """Privacy presentation from a current authorized view, never a new grant."""
     from sqlalchemy import select
 
-    from deerflow.agent_instances.contract import AgentPermission
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
+    from deerflow.agent_instances import agent_access
 
-    if not view.permissions & AgentPermission.MANAGE:
+    if not agent_access.manages(view.permissions):
         return True
 
     async def read():
         async with session_factory() as session:
-            grant = AgentInstanceGrantRow
-            return bool(await session.scalar(select(select(grant.user_id).where(grant.instance_id == view.id, grant.user_id != owner_user_id, grant.permissions.bitwise_and(int(AgentPermission.INSPECT)) != 0).exists())))
+            person = agent_access.people()
+            return bool(await session.scalar(select(select(person.user_id).where(person.instance_id == view.id, person.user_id != owner_user_id, agent_access.at_level(person, agent_access.INSPECT)).exists())))
 
     return await await_drained(read())

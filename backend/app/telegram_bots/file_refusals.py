@@ -8,9 +8,10 @@ from app.telegram_bots.instance_refusals import describe_send_refusal
 from app.telegram_bots.policy import POLICIES, pending_discard
 from app.telegram_bots.publication import fixed_source
 from app.telegram_bots.turns import _Guard
+from deerflow.agent_instances import agent_access
 from deerflow.agent_instances.contract import AgentDenied, ExecutionUnavailable
 from deerflow.agent_instances.service import AgentInstances
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentInstanceRow
+from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.telegram_bots.model import TelegramBotLinkRow, TelegramInstancePolicyRow
 from deerflow.persistence.user.access import DisabledIdentityRow
 from deerflow.persistence.user.model import UserRow
@@ -30,7 +31,7 @@ class _RefusalGuard(_Guard):
 
     async def check(self, writer):
         link = await super().check(writer)
-        bot, instance, grant, policy = TelegramBotLinkRow, AgentInstanceRow, AgentInstanceGrantRow, TelegramInstancePolicyRow
+        bot, instance, grant, policy = TelegramBotLinkRow, AgentInstanceRow, agent_access.people(), TelegramInstancePolicyRow
         facts = (
             await writer.execute(
                 select(instance, grant.permissions, policy.policy, bot, UserRow, DisabledIdentityRow)
@@ -57,9 +58,7 @@ class _RefusalGuard(_Guard):
             or target.status != "active"
             or target.generation != self.view.generation
             or target.custody not in {"personal", "company"}
-            or type(permissions) is not int
-            or not 1 <= permissions <= 7
-            or not permissions & 1
+            or not agent_access.meets(permissions, agent_access.USE)
             or value not in POLICIES
             or value == "off"
             or pending_discard(actual) is not None

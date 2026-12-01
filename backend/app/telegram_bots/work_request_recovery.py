@@ -12,6 +12,7 @@ from app.telegram_bots.links import prepare_publication_guard
 from app.telegram_bots.producer import DeliveryClaimRetired, DeliveryRetry, ProductSourceRetired, _safe_json, keyboard_cleanup_row
 from app.telegram_bots.work_request_source import require_show
 from app.telegram_bots.work_requests import present_request
+from deerflow.agent_instances import agent_access
 from deerflow.agent_instances.contract import AgentDenied
 from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow
 from deerflow.persistence.agent_instances.work import AgentWorkRow
@@ -295,7 +296,7 @@ class _RecoveryProjection:
     def check(self, rows):
         bot, target, permissions, policy = rows[0][:4]
         work, request, unresolved = rows[0][8:11]
-        if self.require_manage and self.source.request["purpose"] != "information" and permissions & 6 != 6:
+        if self.require_manage and self.source.request["purpose"] != "information" and not agent_access.manages(permissions, agent_access.MANAGE_WORK):
             raise AgentDenied("The request is unavailable")
         if work.revision != self.source.seen["work_revision"] or request.revision != self.source.seen["revision"] or unresolved or (target.custody == "company" and policy == "protected") != self.source.protected:
             raise DeliveryRetry(timedelta(seconds=5))

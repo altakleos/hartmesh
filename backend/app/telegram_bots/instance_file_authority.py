@@ -10,10 +10,11 @@ from sqlalchemy import and_, or_, select
 from app.telegram_bots.authority import AuthorityUnavailable, require
 from app.telegram_bots.links import BotLink
 from app.telegram_bots.policy import POLICIES, pending_discard
+from deerflow.agent_instances import agent_access
 from deerflow.agent_instances.agent_files import AgentFileRefusal, AgentFiles
-from deerflow.agent_instances.contract import AgentDenied, AgentPermission
+from deerflow.agent_instances.contract import AgentDenied
 from deerflow.agent_instances.service import AgentInstances
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentInstanceRow
+from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.spaces.model import SpaceRow
 from deerflow.persistence.telegram_bots.model import TelegramBotLinkRow, TelegramInstancePolicyRow
 from deerflow.persistence.user.access import DisabledIdentityRow
@@ -66,7 +67,7 @@ class _FileWrite:
         return current
 
     async def _check_snapshot(self, writer):
-        bot, instance, grant, policy = TelegramBotLinkRow, AgentInstanceRow, AgentInstanceGrantRow, TelegramInstancePolicyRow
+        bot, instance, grant, policy = TelegramBotLinkRow, AgentInstanceRow, agent_access.people(), TelegramInstancePolicyRow
         query = (
             select(bot, instance, grant.permissions, policy.policy, SpaceRow.generation, UserRow, DisabledIdentityRow)
             .join(instance, instance.id == bot.agent_ref)
@@ -95,9 +96,7 @@ class _FileWrite:
             or (target.id, target.principal_id, target.home_id, target.generation, target.definition_revision)
             != (self.instance.id, self.instance.principal.subject_id, self.instance.home_id, self.instance.generation, self.instance.definition_revision)
             or home_generation != self.home_generation
-            or type(permissions) is not int
-            or not 1 <= permissions <= 7
-            or not permissions & int(AgentPermission.USE)
+            or not agent_access.meets(permissions, agent_access.USE)
             or policy_value not in POLICIES
             or policy_value == "off"
             or pending_discard(actual) is not None
