@@ -206,6 +206,10 @@ async def test_a_chat_the_host_has_anything_of_is_known_and_an_ordinary_one_answ
         assert (await client.get(f"/api/threads/{others}/runs")).json() == {"detail": f"Thread {others} not found"}
         assert (await client.get(f"/api/agent-instances/conversations/{others}/instance")).content == UNAVAILABLE
         assert (await client.get(f"/api/threads/{operation()}/runs")).content == UNAVAILABLE
+    # A run still creates the thread it names, as an ordinary chat's always has.
+    from app.gateway.agent_conversations import _may_be_new
+
+    assert all(_may_be_new("POST", ["runs", *rest]) for rest in ([], ["stream"], ["wait"])) and not _may_be_new("GET", ["runs"])
 
 
 @pytest.mark.asyncio

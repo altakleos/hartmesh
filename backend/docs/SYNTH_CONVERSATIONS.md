@@ -24,6 +24,15 @@ Routes under `/api/threads/{thread_id}` ask it in `AuthMiddleware`, before
 anything else, and answer a person outside the conversation byte for byte as an
 unknown one. Routes whose thread is in the body, or is found from a run, ask it
 themselves. Streams ask it before every chunk.
+
+On a host that offers synths, an id the host keeps nothing of (no thread row, no
+run, no checkpoint) gets that same answer, and so do a run no one has and the
+`conversations/{thread_id}/instance` lookup of a thread the person may not read;
+otherwise a person could tell an unknown conversation from one they are not in.
+Run creation, uploads, the workspace prewarm, the browser and `PUT .../goal` are
+left out, because a page or a client names a new chat's id before the host keeps
+it; a deleted synth conversation keeps its binding, so it is still refused. A
+token gets its 403 only for a conversation its person reads.
 `tests/test_conversation_read_rule.py` walks every route of the Gateway; a new
 route that names a thread or a run is tested or listed there.
 

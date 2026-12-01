@@ -199,10 +199,21 @@ async def test_the_last_persons_removal_deletes_it_and_a_delete_with_others_in_i
             409,
             {"detail": "Other people are in this conversation, so it cannot be deleted. Remove it from your list instead.", "reason": "not-alone", "participant_count": 2},
         )
+    # Nor does someone who was added and did not start it delete it for the others.
+    async with case.client(CAROL) as client:
+        assert (await client.delete(f"/api/threads/{chat}")).json()["reason"] == "not-alone"
+    assert await exists(case, chat) and (await row(case, chat, BOB)).left_at is None
     assert (await case.leave(CAROL, chat)).status_code == 204
     assert (await case.leave(BOB, chat)).status_code == 204
     assert not await exists(case, chat)
     assert await case.authority.binding(chat) == case.agent.id and await row(case, chat, BOB) is not None
+    # Once the one who started it has left, the one left deletes it.
+    second = await case.conversation(BOB)
+    await case.add(BOB, second, CAROL)
+    assert (await case.leave(BOB, second)).status_code == 204
+    async with case.client(CAROL) as client:
+        assert (await client.delete(f"/api/threads/{second}")).status_code == 200
+    assert not await exists(case, second)
     telegram = await case.conversation(BOB, kind="telegram")
     async with case.client(BOB) as client:
         assert (await client.delete(f"/api/threads/{telegram}")).status_code == 200
