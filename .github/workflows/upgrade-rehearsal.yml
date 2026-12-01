@@ -26,6 +26,11 @@ on:
         options: [bundle, snapshot]
         default: snapshot
         required: true
+      candidate_commit:
+        description: Full commit whose bundle and build inputs the candidate images belong to; the dispatched commit when empty
+        type: string
+        default: ""
+        required: false
 
 concurrency:
   group: upgrade-rehearsal-${{ github.ref }}
@@ -51,6 +56,7 @@ jobs:
       REHEARSAL_BACKEND_IMAGE: ${{ inputs.backend_image }}
       REHEARSAL_FRONTEND_IMAGE: ${{ inputs.frontend_image }}
       REHEARSAL_WAY_BACK: ${{ inputs.way_back }}
+      REHEARSAL_CANDIDATE_COMMIT: ${{ inputs.candidate_commit }}
       REHEARSAL_OLDER_DIR: /opt/hartmesh-older
       REHEARSAL_CANDIDATE_DIR: /opt/hartmesh-candidate
       EVIDENCE: ${{ github.workspace }}/rehearsal-evidence
@@ -64,6 +70,8 @@ jobs:
           [[ "$REHEARSAL_BACKEND_IMAGE" =~ $backend ]] || { echo "backend_image must be a ghcr.io/altakleos/hartmesh-backend digest reference"; exit 1; }
           [[ "$REHEARSAL_FRONTEND_IMAGE" =~ $frontend ]] || { echo "frontend_image must be a ghcr.io/altakleos/hartmesh-frontend digest reference"; exit 1; }
           case "$REHEARSAL_WAY_BACK" in bundle|snapshot) ;; *) echo "way_back must be bundle or snapshot"; exit 1 ;; esac
+          commit='^([0-9a-f]{40})?$'
+          [[ "$REHEARSAL_CANDIDATE_COMMIT" =~ $commit ]] || { echo "candidate_commit must be a full commit or empty"; exit 1; }
 
       - uses: actions/checkout@v6
 
@@ -158,17 +166,20 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # The candidate pair must come from one commit whose build inputs match this checkout's.
-          version=$(jq -r .version frontend-hm/package.json)
+          # The candidate pair must come from one commit whose build inputs match the candidate commit's.
+          # The rehearsal itself may come from a later commit that corrected it.
+          candidate="${REHEARSAL_CANDIDATE_COMMIT:-$GITHUB_SHA}"
+          git cat-file -e "$candidate^{commit}" 2>/dev/null || git fetch --no-tags origin "$candidate"
+          version=$(git show "$candidate:frontend-hm/package.json" | jq -r .version)
           for component in backend frontend; do
             case "$component" in backend) image="$REHEARSAL_BACKEND_IMAGE" ;; frontend) image="$REHEARSAL_FRONTEND_IMAGE" ;; esac
             python3 scripts/release_artifacts.py verify-candidate --repository "$GITHUB_REPOSITORY" \
-              --component "$component" --version "$version" --image "$image" --revision "$GITHUB_SHA"
+              --component "$component" --version "$version" --image "$image" --revision "$candidate"
             revision=$(crane config --platform linux/amd64 "$image" | jq -er '.config.Labels["org.opencontainers.image.revision"]')
             if [ "$component" = backend ]; then common="$revision"; else test "$revision" = "$common"; fi
           done
           sudo install -d -m 0755 "$REHEARSAL_CANDIDATE_DIR"
-          sudo cp -R deploy/compose/. "$REHEARSAL_CANDIDATE_DIR/"
+          git archive "$candidate:deploy/compose" | sudo tar -x -C "$REHEARSAL_CANDIDATE_DIR"
           sudo find "$REHEARSAL_CANDIDATE_DIR" -type d -exec chmod 0755 {} +
           sudo find "$REHEARSAL_CANDIDATE_DIR" -type f -exec chmod 0644 {} +
           for component in backend frontend; do
@@ -180,7 +191,7 @@ jobs:
             test "$(grep -c -F "$image" "$REHEARSAL_CANDIDATE_DIR/compose.yaml")" = "$expected"
             test "$(grep -c -F "$image" "$REHEARSAL_CANDIDATE_DIR/images.txt")" = 1
           done
-          echo "$version $GITHUB_SHA $REHEARSAL_BACKEND_IMAGE $REHEARSAL_FRONTEND_IMAGE" >> "$EVIDENCE/candidate-images.txt"
+          echo "$version $candidate $REHEARSAL_BACKEND_IMAGE $REHEARSAL_FRONTEND_IMAGE" >> "$EVIDENCE/candidate-images.txt"
 
       - name: Prefetch every pinned image of both bundles
         run: |

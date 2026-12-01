@@ -77,6 +77,7 @@ def run_input_check(**overrides):
         "REHEARSAL_BACKEND_IMAGE": BACKEND,
         "REHEARSAL_FRONTEND_IMAGE": FRONTEND,
         "REHEARSAL_WAY_BACK": "snapshot",
+        "REHEARSAL_CANDIDATE_COMMIT": "",
         **overrides,
     }
     return subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script("Check the inputs")], env=environment, capture_output=True, text=True)
@@ -85,13 +86,13 @@ def run_input_check(**overrides):
 # The workflow ------------------------------------------------------------------------------------------------------
 
 
-def test_workflow_runs_on_dispatch_only_and_asks_for_the_four_inputs():
+def test_workflow_runs_on_dispatch_only_and_asks_for_its_inputs():
     document = load(WORKFLOW)
     triggers = document[True]  # YAML reads the key `on` as true
     assert list(triggers) == ["workflow_dispatch"]
     inputs = triggers["workflow_dispatch"]["inputs"]
-    assert list(inputs) == ["from_release", "backend_image", "frontend_image", "way_back"]
-    assert all(entry["required"] is True for entry in inputs.values())
+    assert list(inputs) == ["from_release", "backend_image", "frontend_image", "way_back", "candidate_commit"]
+    assert [name for name, entry in inputs.items() if entry["required"] is not True] == ["candidate_commit"] and inputs["candidate_commit"]["default"] == ""
     assert inputs["way_back"]["type"] == "choice" and tuple(inputs["way_back"]["options"]) == WAY_BACK_CHOICES
     assert inputs["way_back"]["default"] in WAY_BACK_CHOICES
     assert all(inputs[name]["type"] == "string" for name in ("from_release", "backend_image", "frontend_image"))
@@ -118,6 +119,7 @@ def test_inputs_reach_scripts_only_through_the_job_environment():
         {},
         {"REHEARSAL_WAY_BACK": "bundle"},
         {"REHEARSAL_FROM_RELEASE": "v10.20.30+hartmesh.1"},
+        {"REHEARSAL_CANDIDATE_COMMIT": "c" * 40},
     ],
 )
 def test_input_check_accepts_a_release_tag_two_digests_and_either_way_back(overrides):
@@ -144,6 +146,10 @@ def test_input_check_accepts_a_release_tag_two_digests_and_either_way_back(overr
         {"REHEARSAL_WAY_BACK": "both"},
         {"REHEARSAL_WAY_BACK": "bundle; id"},
         {"REHEARSAL_WAY_BACK": ""},
+        {"REHEARSAL_CANDIDATE_COMMIT": "main"},
+        {"REHEARSAL_CANDIDATE_COMMIT": "c" * 39},
+        {"REHEARSAL_CANDIDATE_COMMIT": "c" * 40 + "\n"},
+        {"REHEARSAL_CANDIDATE_COMMIT": "--upload-pack=id"},
     ],
 )
 def test_input_check_refuses_anything_that_is_not_one_of_the_expected_shapes(overrides):
@@ -210,10 +216,11 @@ def test_older_release_is_installed_unmodified_from_its_tag_and_its_images_are_v
     assert load(WORKFLOW)["jobs"]["rehearsal"]["steps"][[step.get("name") for step in steps()].index("Install the older release's bundle and verify its published images")]["env"] == {"GH_TOKEN": "${{ github.token }}"}
 
 
-def test_candidate_bundle_takes_the_requested_pair_after_each_image_is_verified_against_this_checkout():
+def test_candidate_bundle_takes_the_requested_pair_after_each_image_is_verified_against_its_commit():
     text = script("Install the candidate bundle with the requested images")
-    assert text.index("verify-candidate") < text.index("cp -R deploy/compose/.") < text.index("sed -i -E")
-    assert '--revision "$GITHUB_SHA"' in text and '--version "$version"' in text
+    assert text.index("verify-candidate") < text.index('git archive "$candidate:deploy/compose"') < text.index("sed -i -E")
+    assert 'candidate="${REHEARSAL_CANDIDATE_COMMIT:-$GITHUB_SHA}"' in text
+    assert '--revision "$candidate"' in text and '--version "$version"' in text
     assert 'test "$revision" = "$common"' in text
     assert 'test "$(grep -c -F "$image" "$REHEARSAL_CANDIDATE_DIR/compose.yaml")" = "$expected"' in text
 
