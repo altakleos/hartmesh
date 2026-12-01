@@ -17,7 +17,6 @@ import {
 } from "@/components/workspace/instances/execution-notice";
 import { usePersonName } from "@/components/workspace/person-name";
 import type { SynthView } from "@/core/agent-instances/synths";
-import { useAuth } from "@/core/auth/AuthProvider";
 import type { ExecutionReason } from "@/core/features/api";
 import { useBranding, useStorage } from "@/core/features/hooks";
 import { useI18n } from "@/core/i18n/hooks";

@@ -872,7 +872,7 @@ describe("instance setup privacy", () => {
           ? /Only you and Mira can read this conversation.*library can be opened by everyone Mira is shared with\./
           : "Only you can use Mira. It can never be shared.",
       );
-      expect(document.body.textContent!.includes("library")).toBe(library);
+      expect(document.body.textContent.includes("library")).toBe(library);
     },
   );
   it("explains protected delivery only when the list carries that policy", async () => {

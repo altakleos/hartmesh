@@ -2,11 +2,12 @@
 import { expect, test } from "@playwright/test";
 
 import { mockLangGraphAPI } from "../e2e/utils/mock-api";
+import { inputRequest } from "../fixtures/attention";
 
 const id = "a".repeat(32),
   instance = "b".repeat(32),
   work = "c".repeat(32);
-test("Attention discovers addressed input without opening an AI employee and replies without a run", async ({
+test("Attention shows a question without opening the synth and replies without a run", async ({
   page,
 }) => {
   mockLangGraphAPI(page);
@@ -18,42 +19,19 @@ test("Attention discovers addressed input without opening an AI employee and rep
           enabled: true,
           execution: "ready",
           reason: null,
-          ai_assistants: { per_user: 3, allowed: 8, in_use: 1, mine: 1 },
-          ai_employees: { allowed: 4, in_use: 1 },
+          synths: { allowed: 8, in_use: 1, per_user: 3, mine: 1 },
         },
         storage_spaces: { enabled: true },
       },
     }),
   );
-  let row = {
+  let row = inputRequest({
     id,
     instance_id: instance,
     work_id: work,
-    instance_name: "Documentation AI employee",
-    work_objective: "Review guide",
-    assignment_revision: 1,
-    basis_id: "d".repeat(32),
-    basis_revision: 1,
-    revision: 1,
-    request_revision: 1,
-    purpose: "information",
+    instance_name: "Documentation",
     question: "Which guide should be checked?",
-    reason: "A source is needed",
-    expected_response: "A reference or explanation",
-    choices: [],
-    sources: [],
-    state: "pending",
-    closed_reason: null,
-    recipient_id: "default",
-    creator_id: "manager",
-    needs_routing: false,
-    read_revision: 0,
-    can_respond: true,
-    can_manage: true,
-    can_recover_response: true,
-    can_recover_management: true,
-    updated_at: "2026-10-09T00:00:00Z",
-  };
+  });
   const replies: object[] = [];
   let runs = 0;
   let overviews = 0;
@@ -62,7 +40,7 @@ test("Attention discovers addressed input without opening an AI employee and rep
     if (request.method() === "POST" && /\/runs(?:\/|$)/.test(path)) runs++;
   });
   page.on("framenavigated", (frame) => {
-    // Production Link prefetches are not visits to the AI employee overview.
+    // Production Link prefetches are not visits to the synth's page.
     if (
       frame === page.mainFrame() &&
       new URL(frame.url()).pathname === "/workspace/instances"
@@ -128,7 +106,6 @@ test("Attention discovers addressed input without opening an AI employee and rep
         requests: view === row.state || view === "all" ? [row] : [],
         counts: {
           pending: row.state === "pending" ? 1 : 0,
-          routing: 0,
           answered: row.state === "answered" ? 1 : 0,
         },
         has_more: false,
@@ -138,7 +115,7 @@ test("Attention discovers addressed input without opening an AI employee and rep
   await page.goto("/workspace/chats");
   await page.getByRole("link", { name: /Attention/ }).click();
   await page
-    .getByRole("button", { name: /Documentation AI employee.*Which guide/ })
+    .getByRole("button", { name: /Documentation.*Which guide/ })
     .click();
   await expect(page.getByRole("heading", { name: row.question })).toBeVisible();
   await page

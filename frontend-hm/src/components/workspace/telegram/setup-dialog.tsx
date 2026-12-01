@@ -625,7 +625,6 @@ function DoneScreen({
   const { agents } = useAgents();
   const leaving = useTelegramDisconnect();
   const discovery = useTelegramInstanceDiscovery();
-  const { user } = useAuth();
 
   const settings = data?.settings;
   const blocked =

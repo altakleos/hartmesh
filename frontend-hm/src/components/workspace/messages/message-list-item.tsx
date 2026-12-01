@@ -36,6 +36,7 @@ import {
   isConversationFileURL,
   useConversationFiles,
 } from "@/components/workspace/chats/conversation-files";
+import { senderOf } from "@/core/agent-instances/conversation-presentation";
 import {
   deleteFeedback,
   upsertFeedback,
@@ -46,7 +47,6 @@ import {
   resolveMessageImageURL,
 } from "@/core/artifacts/utils";
 import { extractCitationSources } from "@/core/citations/sources";
-import { senderOf } from "@/core/agent-instances/conversation-presentation";
 import { useI18n } from "@/core/i18n/hooks";
 import {
   extractContentFromMessage,

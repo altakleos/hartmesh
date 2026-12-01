@@ -73,8 +73,8 @@ export function RemoveConversationDialog({
   }, [instance.id, threadId]);
   const last =
     people?.kind === "telegram" ||
-    (people !== null &&
-      people.participants.every((person) => person.user_id === user?.id));
+    people?.participants.every((person) => person.user_id === user?.id) ===
+      true;
 
   async function remove() {
     if (busyRef.current || !people) return;

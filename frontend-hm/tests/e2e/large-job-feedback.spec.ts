@@ -4,7 +4,7 @@ import { workInstance } from "../fixtures/agent-work";
 
 import { mockLangGraphAPI, MOCK_THREAD_ID } from "./utils/mock-api";
 
-test("a conversation shows a busy job, then its saved deadline and manager stop", async ({
+test("a conversation shows a busy job, then its saved deadline and the owner's stop", async ({
   page,
 }) => {
   const agent = workInstance();
@@ -20,7 +20,6 @@ test("a conversation shows a busy job, then its saved deadline and manager stop"
         agent_instance: {
           id: agent.id,
           name: agent.name,
-          custody: agent.custody,
           status: agent.status,
           requester_id: "default",
         },
@@ -105,7 +104,7 @@ test("a conversation shows a busy job, then its saved deadline and manager stop"
   const drawer = page.getByRole("dialog", { name: "Subagent batches" });
   await expect(drawer).toContainText("Working in this conversation.");
   stopped = true;
-  await expect(drawer).toContainText("Stopped by a manager.");
+  await expect(drawer).toContainText("Stopped by the synth's owner.");
   await expect(drawer).toContainText(
     "1 of 2 checks finished. Time limit reached.",
   );

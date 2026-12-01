@@ -1,13 +1,22 @@
 import { expect, test } from "@playwright/test";
 
-import { detail, MOCK_THREAD_ID, setupAgents } from "./utils/compose-agents";
+import { enUS } from "../../src/core/i18n/locales/en-US";
+
+import {
+  agent,
+  detail,
+  MOCK_THREAD_ID,
+  setupAgents,
+  storedFile,
+} from "./utils/compose-agents";
 const file = {
   name: "note.txt",
   mimeType: "text/plain",
   buffer: Buffer.from("notes"),
 };
+const copy = enUS.synths;
 
-test("a file from the composer and from the Files tab is saved at once with no waiting state", async ({
+test("a file from the composer and from the library is saved at once with no waiting state", async ({
   page,
 }) => {
   const state = await setupAgents(page);
@@ -22,42 +31,102 @@ test("a file from the composer and from the Files tab is saved at once with no w
     await page.locator('input[type="file"]').first().setInputFiles(file);
     await expect(page.getByText(/Uploading…/).first()).toBeVisible();
     release();
-    await expect(
-      page.getByText("Saved in Researcher's files", { exact: true }).first(),
-    ).toBeVisible();
+    if (location === "files")
+      await expect(
+        page.getByText("Saved in Researcher's files", { exact: true }).first(),
+      ).toBeVisible();
+    else await expect(page.getByText(/Uploading…/)).toHaveCount(0);
     await expect(page.locator("body")).not.toContainText(
       /waiting for.*workspace/i,
     );
   }
   expect(state.writes).toHaveLength(2);
+  expect(state.writes[0]!.path).toContain(`/conversations/${MOCK_THREAD_ID}/`);
+  expect(state.writes[1]!.path).toContain("/home/operations/content");
   expect(state.writes.every((w) => !!w.operation)).toBe(true);
   expect(state.runs).toBe(0);
   expect(state.executionStarts).toEqual([]);
+});
+
+test("a library file says who put it there, and a conversation's file is saved to the library after asking", async ({
+  page,
+}) => {
+  const state = await setupAgents(page);
+  state.files.push(storedFile("report.txt"));
+  state.conversationFiles.push(storedFile("draft.txt"));
   await detail(page, "files");
-  await page.getByRole("button", { name: "Uploads", exact: true }).click();
+  await expect(page.getByText(/^Made by Researcher, /)).toBeVisible();
+  await page
+    .getByRole("link", { name: copy.library.myConversations, exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: "Guide discussion", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: copy.files.saveToLibrary, exact: true })
+    .click();
+  const dialog = page.getByRole("dialog");
   await expect(
-    page.getByText("note.txt", { exact: true }).first(),
+    dialog.getByText(copy.files.saveTitle("draft.txt", "Researcher")),
+  ).toBeVisible();
+  expect(state.saved).toEqual([]);
+  await dialog
+    .getByRole("button", { name: copy.files.saveToLibrary, exact: true })
+    .click();
+  await expect(page.getByText(copy.files.saved("draft.txt"))).toBeVisible();
+  expect(state.saved).toEqual([{ path: "draft.txt" }]);
+  await page
+    .getByRole("link", { name: copy.library.switch, exact: true })
+    .click();
+  await expect(
+    page.getByRole("button", { name: "draft.txt", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByText(/^Saved by you from a conversation, /i),
   ).toBeVisible();
 });
 
-test("an output shows Produced by", async ({ page }) => {
-  const state = await setupAgents(page);
-  state.files.push({
-    name: "report.txt",
-    path: "outputs/report.txt",
-    kind: "file",
-    size: 5,
-    modified: 1,
-    accessible: true,
+test("while the earlier files are being moved the owner accepts a pending change and the list comes back", async ({
+  page,
+}) => {
+  const state = await setupAgents(page, {
+    instance: agent({ before_upgrade: true }),
   });
+  state.files.push(storedFile("report.txt"));
+  state.recovery = [
+    {
+      operation_id: "d".repeat(32),
+      generation: 1,
+      action: "write",
+      path: "outputs/report.txt",
+      place: "before-upgrade",
+      created_at: "2026-10-16T08:00:00Z",
+    },
+  ];
+  let moving = true;
+  await page.route("**/api/file-browser/v1/agents/*/folder?**", (route) =>
+    moving
+      ? route.fulfill({ status: 409, json: { reason: "storage-busy" } })
+      : route.fallback(),
+  );
   await detail(page, "files");
-  await page.getByRole("button", { name: "Outputs", exact: true }).click();
-  await page
-    .getByRole("button", { name: "More actions for report.txt" })
-    .click();
   await expect(
-    page.getByRole("dialog").getByText(/Produced by Researcher on/),
+    page.getByText(enUS.agentInstances.filesBusy("Researcher")),
   ).toBeVisible();
+  const accept = {
+    name: enUS.agentInstances.files.recovery.accept,
+    exact: true,
+  };
+  await page.getByRole("button", accept).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("button", accept)).toBeDisabled();
+  await dialog.getByRole("checkbox").check();
+  moving = false;
+  await dialog.getByRole("button", accept).click();
+  await expect(
+    page.getByRole("button", { name: "report.txt", exact: true }),
+  ).toBeVisible();
+  expect(state.recovery).toEqual([]);
 });
 
 test("files that are full and a file that is too large show their sentences", async ({
