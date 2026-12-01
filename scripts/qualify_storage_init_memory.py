@@ -25,7 +25,12 @@ MEMORY = re.compile(r"memory peak .*\(peak_bytes=(\d+) limit_bytes=(\d+)\)")
 IMAGE = re.compile(r"[a-zA-Z0-9./:_-]+@sha256:[0-9a-f]{64}\Z")
 EXPECTED_LIMIT = 256 << 20
 BASELINE_LIMIT = 128 << 20
-COUNTS = {"user": 10, "assistant": 10, "employee": 10, "company": 1}
+# Both images prepare 31 spaces from one fixture, so the memory readings compare
+# like with like. The image under test reads HARTMESH_SYNTHS and ignores the four
+# older agent keys; the baseline image reads those and has no synth key.
+SYNTHS = 20
+COUNTS = {"user": 10, "synth": SYNTHS, "company": 1}
+BASELINE_COUNTS = {"user": 10, "assistant": 10, "employee": 10, "company": 1}
 
 
 class MemoryMarginExceeded(ValueError):
@@ -56,6 +61,7 @@ def validate_sample(
     require_telemetry=True,
     require_margin=True,
     expected_limit=EXPECTED_LIMIT,
+    expected_counts=COUNTS,
 ):
     """No process-exit-only success: admission needs the actual preparation result."""
     if (
@@ -72,7 +78,7 @@ def validate_sample(
     ):
         raise ValueError("storage preparation did not complete")
     if (
-        doc.get("prepared") != COUNTS
+        doc.get("prepared") != expected_counts
         or len(doc.get("spaces", [])) != 31
         or any(not row.get("mounted") for row in doc["spaces"])
     ):
@@ -336,6 +342,32 @@ def measure(compose_file, directory, name, *, recreate):
     return sample
 
 
+def fixture_env(data):
+    """The one .env both images start from: the synth keys for the image under test, the older agent keys for the baseline."""
+    return [
+        f"HARTMESH_DATA_DIR={data}",
+        "HARTMESH_TENANT=memory-ci",
+        "HARTMESH_USERS=10",
+        f"HARTMESH_SYNTHS={SYNTHS}",
+        "HARTMESH_SYNTHS_PER_USER=5",
+        "HARTMESH_USER_STORAGE_GIB=1",
+        "HARTMESH_SYNTH_STORAGE_GIB=1",
+        "HARTMESH_COMPANY_STORAGE_GIB=1",
+        # The baseline image still reads these four; the image under test ignores them.
+        "HARTMESH_AI_ASSISTANTS_PER_USER=1",
+        "HARTMESH_AI_EMPLOYEES=10",
+        "HARTMESH_AI_ASSISTANT_STORAGE_GIB=1",
+        "HARTMESH_AI_EMPLOYEE_STORAGE_GIB=1",
+        "HARTMESH_PUBLIC_HOST=localhost",
+        "HARTMESH_TRUSTED_PROXIES=127.0.0.1",
+        "HARTMESH_LISTEN=127.0.0.1:2026",
+        "SANDBOX_RUNTIME=runc",
+        "POSTGRES_PASSWORD=memory-ci-postgres",
+        "REDIS_PASSWORD=memory-ci-redis",
+        "AUTH_JWT_SECRET=synthetic-memory-qualification-secret",
+    ]
+
+
 def verify_mounts(data):
     inventory = json.loads(
         command("sudo", "cat", str(data / "spaces/inventory.v2.json"))
@@ -413,30 +445,7 @@ def main(argv=None):
         str(data / "spaces"),
     )
     env_file = directory / "fixture.env"
-    env_file.write_text(
-        "\n".join(
-            [
-                f"HARTMESH_DATA_DIR={data}",
-                "HARTMESH_TENANT=memory-ci",
-                "HARTMESH_USERS=10",
-                "HARTMESH_AI_ASSISTANTS_PER_USER=1",
-                "HARTMESH_AI_EMPLOYEES=10",
-                "HARTMESH_USER_STORAGE_GIB=1",
-                "HARTMESH_AI_ASSISTANT_STORAGE_GIB=1",
-                "HARTMESH_AI_EMPLOYEE_STORAGE_GIB=1",
-                "HARTMESH_COMPANY_STORAGE_GIB=1",
-                "HARTMESH_PUBLIC_HOST=localhost",
-                "HARTMESH_TRUSTED_PROXIES=127.0.0.1",
-                "HARTMESH_LISTEN=127.0.0.1:2026",
-                "SANDBOX_RUNTIME=runc",
-                "POSTGRES_PASSWORD=memory-ci-postgres",
-                "REDIS_PASSWORD=memory-ci-redis",
-                "AUTH_JWT_SECRET=synthetic-memory-qualification-secret",
-            ]
-        )
-        + "\n",
-        encoding="utf-8",
-    )
+    env_file.write_text("\n".join(fixture_env(data)) + "\n", encoding="utf-8")
     old_profile = directory / "baseline-compose.yaml"
     old_profile.write_text(
         command("git", "show", f"{args.baseline_ref}:deploy/compose/compose.yaml"),
@@ -497,6 +506,7 @@ def main(argv=None):
                             require_telemetry=False,
                             require_margin=False,
                             expected_limit=BASELINE_LIMIT,
+                            expected_counts=BASELINE_COUNTS,
                         )
                     negative.append(
                         sample["peak_bytes"] * 4 > sample["limit_bytes"] * 3

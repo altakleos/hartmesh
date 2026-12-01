@@ -25,7 +25,7 @@ def prepared_sample():
         "peak_bytes": 192 << 20,
         "observed_peak_bytes": 191 << 20,
         "reported_memory": {"limit_bytes": 256 << 20, "peak_bytes": 192 << 20},
-        "document": {"command": "prepare", "returncode": 0, "verdict": "complete", "prepared": {"user": 10, "assistant": 10, "employee": 10, "company": 1}, "spaces": [{"mounted": True} for _ in range(31)]},
+        "document": {"command": "prepare", "returncode": 0, "verdict": "complete", "prepared": {"user": 10, "synth": 20, "company": 1}, "spaces": [{"mounted": True} for _ in range(31)]},
     }
 
 
@@ -62,13 +62,42 @@ def test_process_exit_zero_cannot_qualify_bad_preparation_or_memory(mutation):
 
 def test_baseline_admission_removes_only_new_telemetry_and_margin_requirements():
     sample = prepared_sample()
+    sample["document"]["prepared"] = qualification.BASELINE_COUNTS
     sample["reported_memory"] = None
     sample["peak_bytes"] = 128 << 20
     sample["limit_bytes"] = 128 << 20
-    qualification.validate_sample(sample, require_telemetry=False, require_margin=False, expected_limit=128 << 20)
+    qualification.validate_sample(sample, require_telemetry=False, require_margin=False, expected_limit=128 << 20, expected_counts=qualification.BASELINE_COUNTS)
     sample["document"]["returncode"] = 1
     with pytest.raises(ValueError, match="did not complete"):
-        qualification.validate_sample(sample, require_telemetry=False, require_margin=False, expected_limit=128 << 20)
+        qualification.validate_sample(sample, require_telemetry=False, require_margin=False, expected_limit=128 << 20, expected_counts=qualification.BASELINE_COUNTS)
+
+
+def test_each_image_must_prepare_the_pool_its_own_keys_call_for():
+    """The image under test prepares synth slots and the baseline the older agent kinds; neither passes for the other."""
+    synth, older = prepared_sample(), prepared_sample()
+    older["document"]["prepared"] = {"user": 10, "assistant": 10, "employee": 10, "company": 1}
+    qualification.validate_sample(synth)
+    with pytest.raises(ValueError, match="all 31 spaces"):
+        qualification.validate_sample(older)
+    with pytest.raises(ValueError, match="all 31 spaces"):
+        qualification.validate_sample(synth, expected_counts=qualification.BASELINE_COUNTS)
+
+
+def test_the_fixture_gives_both_images_a_pool_of_the_same_size_and_the_image_under_test_ignores_the_older_keys():
+    """One .env feeds both images, so the memory readings compare like with like."""
+    from pathlib import Path
+
+    from app.gateway import storage_init
+    from deerflow.spaces.provision import plan_counts
+
+    environ = dict(line.split("=", 1) for line in qualification.fixture_env(Path("/srv/hartmesh-memory")))
+    assert plan_counts(storage_init.parse_plan(environ)) == qualification.COUNTS
+    older = {key: value for key, value in environ.items() if key.startswith("HARTMESH_AI_")}
+    assert set(older) == {"HARTMESH_AI_ASSISTANTS_PER_USER", "HARTMESH_AI_EMPLOYEES", "HARTMESH_AI_ASSISTANT_STORAGE_GIB", "HARTMESH_AI_EMPLOYEE_STORAGE_GIB"}
+    users = int(environ["HARTMESH_USERS"])
+    assert sum(qualification.COUNTS.values()) == sum(qualification.BASELINE_COUNTS.values()) == users + users * int(older["HARTMESH_AI_ASSISTANTS_PER_USER"]) + int(older["HARTMESH_AI_EMPLOYEES"]) + 1 == 31
+    # The image under test is unmoved by the older keys: the same plan with them removed.
+    assert storage_init.parse_plan({key: value for key, value in environ.items() if key not in older}) == storage_init.parse_plan(environ)
 
 
 @pytest.mark.parametrize("limit", [256 << 20, 384 << 20])
@@ -192,6 +221,7 @@ def test_failed_margin_retains_all_readings_and_never_passes_run(monkeypatch, tm
         elif name.startswith("baseline-"):
             sample["limit_bytes"] = 128 << 20
             sample["peak_bytes"] = 128 << 20
+            sample["document"]["prepared"] = qualification.BASELINE_COUNTS
         return sample
 
     monkeypatch.setattr(qualification, "measure", measured)

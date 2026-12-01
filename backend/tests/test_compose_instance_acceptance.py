@@ -357,7 +357,7 @@ def employee(compose, session):
     instance = session.request("POST", "/api/agent-instances", json={"creation_id": uuid.uuid4().hex, "name": "Qualification AI assistant", "definition_name": definition["name"], "custody": "personal"}, expected=201).json()
     thread = session.request("POST", f"/api/agent-instances/{instance['id']}/conversations", json={"creation_id": uuid.uuid4().hex}, expected=201).json()
     slot = compose.psql("SELECT b.slot_id FROM storage_spaces s JOIN storage_space_backings b ON b.backing_handle=s.backing_handle WHERE s.id=" + sql(instance["home_id"]))
-    assert compose.state["inventory"][slot]["kind"] == "assistant"
+    assert compose.state["inventory"][slot]["kind"] == "synth"
     root = compose.state["inventory"][slot]["mount_path"] + "/data"
     # The pre-run Space WRITE route is available now; composer transfers are
     # stage-four qualification and must not be claimed by this setup.
@@ -716,7 +716,7 @@ assert os.geteuid() == os.getegid() == 1000
 path = Path(os.environ['HARTMESH_DATA_DIR']) / 'spaces/inventory.v2.json'
 raw = json.loads(path.read_text(encoding='utf-8'))
 assert raw['schema_version'] == 2
-assert all(entry['kind'] in ('user', 'assistant', 'employee', 'company') and 'host_image_path' not in entry for entry in raw['volumes'])
+assert all(entry['kind'] in ('user', 'synth', 'company') and 'host_image_path' not in entry for entry in raw['volumes'])
 catalog = PreparedVolumeCatalog.from_manifest(path)
 for slot in catalog.volumes:
     catalog.verify(slot)
@@ -1530,8 +1530,8 @@ def test_stop_ends_a_held_attempt_and_leaves_the_assignment_open(compose, sessio
     assert await_attempt(session, employee, held["id"], {"succeeded"})["status"] == "submitted"
 
 
-def assistant_slots(compose):
-    return sum(slot["use"] == "assistant" for slot in compose.ai("verify")["spaces"])
+def synth_slots(compose):
+    return sum(slot["use"] == "synth" for slot in compose.ai("verify")["spaces"])
 
 
 def create_agent(session, employee, custody, name, *, expected=201):
@@ -1545,23 +1545,24 @@ def listed_agent(compose, instance_id, *, all=False):
 
 def test_creation_past_the_count_is_refused_for_each_kind(compose, session, employee):
     counts = session.request("GET", "/api/features").json()["agent_instances"]
-    personal = counts["ai_assistants"]
+    assert "ai_assistants" not in counts and "ai_employees" not in counts
+    personal = counts["synths"]
     assert set(personal) == {"per_user", "mine", "allowed", "in_use"}
     remaining = personal["per_user"] - personal["mine"]
     assert 0 <= remaining <= 10
     for _ in range(remaining):
         previous_mine = personal["mine"]
         create_agent(session, employee, "personal", "Counted AI assistant " + uuid.uuid4().hex)
-        personal = session.request("GET", "/api/features").json()["agent_instances"]["ai_assistants"]
+        personal = session.request("GET", "/api/features").json()["agent_instances"]["synths"]
         assert personal["mine"] == previous_mine + 1
     before = compose.psql("SELECT count(*) FROM agent_instances")
     refused = create_agent(session, employee, "personal", "Refused AI assistant", expected=409)
     assert refused["reason"] == "ai-assistant-limit"
     assert {key: refused[key] for key in personal} == personal and personal["mine"] == personal["per_user"]
     assert compose.psql("SELECT count(*) FROM agent_instances") == before
-    occupied = assistant_slots(compose)
-    company_count = session.request("GET", "/api/features").json()["agent_instances"]["ai_employees"]
-    assert set(company_count) == {"allowed", "in_use"} and company_count["allowed"] > company_count["in_use"]
+    occupied = synth_slots(compose)
+    company_count = session.request("GET", "/api/features").json()["agent_instances"]["synths"]
+    assert company_count["allowed"] > company_count["in_use"]
     last = None
     remaining = company_count["allowed"] - company_count["in_use"]
     assert 1 <= remaining <= 100
@@ -1569,8 +1570,8 @@ def test_creation_past_the_count_is_refused_for_each_kind(compose, session, empl
         previous_in_use = company_count["in_use"]
         last = create_agent(session, employee, "company", "Counted AI employee " + uuid.uuid4().hex)
         listed = listed_agent(compose, last["id"])
-        assert listed["kind"] == "employee" and compose.state["inventory"][listed["space"]["slot_id"]]["kind"] == "employee"
-        company_count = session.request("GET", "/api/features").json()["agent_instances"]["ai_employees"]
+        assert listed["kind"] == "employee" and compose.state["inventory"][listed["space"]["slot_id"]]["kind"] == "synth"
+        company_count = session.request("GET", "/api/features").json()["agent_instances"]["synths"]
         assert company_count["in_use"] == previous_in_use + 1
     assert last is not None
     before = compose.psql("SELECT count(*) FROM agent_instances")
@@ -1578,12 +1579,13 @@ def test_creation_past_the_count_is_refused_for_each_kind(compose, session, empl
     assert refused["reason"] == "ai-employee-limit" and refused["allowed"] == refused["in_use"] == company_count["allowed"]
     assert compose.psql("SELECT count(*) FROM agent_instances") == before
     assert session.request("GET", "/api/agent-instances", params={"include_provisioning": "true"}).json()["unfinished"] == []
-    assert assistant_slots(compose) == occupied
+    # One kind of slot serves every synth, so each creation took one more of them.
+    assert synth_slots(compose) == occupied + remaining
     compose.state["last_company_employee"] = last
-    compose.state["assistant_slots_in_use"] = occupied
+    compose.state["synth_slots_in_use"] = occupied + remaining
 
 
-def test_deleted_agents_slot_is_reused_by_the_same_kind_at_once(compose, session, employee):
+def test_deleted_agents_slot_is_reused_at_once(compose, session, employee):
     previous = compose.state["last_company_employee"]
     slot = listed_agent(compose, previous["id"])["space"]["slot_id"]
     removed = session.request(
@@ -1597,8 +1599,8 @@ def test_deleted_agents_slot_is_reused_by_the_same_kind_at_once(compose, session
     replacement = create_agent(session, employee, "company", "Replacement AI employee")
     listed = listed_agent(compose, replacement["id"])
     assert listed["space"]["slot_id"] == slot and listed["kind"] == "employee"
-    assert compose.state["inventory"][slot]["kind"] == "employee"
-    assert assistant_slots(compose) == compose.state["assistant_slots_in_use"]
+    assert compose.state["inventory"][slot]["kind"] == "synth"
+    assert synth_slots(compose) == compose.state["synth_slots_in_use"]
     session.request("POST", f"/api/agent-instances/{previous['id']}/lifecycle", json={"operation_id": uuid.uuid4().hex, "generation": removed["instance"]["generation"], "action": "restore"}, expected=404)
 
 
