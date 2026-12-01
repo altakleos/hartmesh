@@ -320,7 +320,7 @@ it("continues observing a locally pending deletion after detail becomes deleted 
   );
   await waitFor(() =>
     expect(state.push).toHaveBeenCalledWith(
-      "/workspace/employees?deleted=Resident+analyst&clearing=1",
+      "/workspace/assistants?deleted=Resident+analyst&clearing=1",
     ),
   );
 });

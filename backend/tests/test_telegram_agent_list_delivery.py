@@ -60,7 +60,7 @@ async def test_list_replay_sends_one_owner_bound_list_with_open_link(delivery):
     await drain(e)
     calls = [call for call in e.request.calls if call.endpoint == "sendMessage"]
     assert len(calls) == 1
-    assert calls[0].parameters["text"] == "AI employees you can chat with:\nFixture employee"
+    assert calls[0].parameters["text"] == "AI employees you can chat with:\nFixture employee: nothing in progress"
     assert calls[0].parameters["reply_markup"]["inline_keyboard"][0][0]["url"] == "https://t.me/instance_fixture_bot"
     assert (await e.services.outbox.get(e.link, identity)).parts[0]["state"] == "sent"
 
@@ -113,7 +113,7 @@ async def test_list_uses_current_language_for_text_and_url_labels(delivery):
     e.request.enqueue("sendMessage", result=sent(e, identity=902))
     await drain(e)
     call = next(call for call in e.request.calls if call.endpoint == "sendMessage")
-    assert call.parameters["text"] == "你可以聊天的 AI 员工：\nFixture employee"
+    assert call.parameters["text"] == "你可以聊天的 AI 员工：\nFixture employee：没有正在处理的事"
     assert call.parameters["reply_markup"]["inline_keyboard"][0][0]["text"] == "打开 Fixture employee"
 
 
@@ -225,6 +225,7 @@ async def test_assistants_dispatch_reads_the_bound_owners_personal_list(delivery
     e = delivery
     async with e.db.sessions.begin() as writer:
         await e.db.hold_every(writer, e.link.owner_user_id, None if empty else "owner")
+    e.live.config.model_extra["telegram_bots"] = {"enabled": True, "public_base_url": "https://product.example"}
     assert await e.channel.handle_update(message(e, 1901, content="/assistants"))
     e.request.enqueue("sendMessage", result=sent(e, identity=901))
     await drain(e)

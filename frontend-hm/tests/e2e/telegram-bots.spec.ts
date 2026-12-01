@@ -955,12 +955,10 @@ async function mockInstanceTelegram(page: Page) {
     const url = new URL(route.request().url());
     const path = url.pathname;
     if (path.endsWith("/agent-instances")) {
-      if (
-        state.companyListFails &&
-        url.searchParams.get("custody") === "company"
-      )
+      if (state.companyListFails && url.searchParams.get("filter") === "shared")
         return route.fulfill({ status: 503, json: {} });
-      const custody = url.searchParams.get("custody");
+      const filter = url.searchParams.get("filter");
+      const custody = filter && (filter === "shared" ? "company" : "personal");
       return route.fulfill({
         json: {
           instances: state.instances.filter(

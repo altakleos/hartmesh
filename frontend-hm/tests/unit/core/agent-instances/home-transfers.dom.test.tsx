@@ -17,6 +17,7 @@ rs.mock("@/core/agent-instances/agent-files", () => ({
 rs.mock("@/core/agent-instances/api", () => ({
   ...rs.requireActual<typeof instanceApi>("@/core/agent-instances/api"),
   getInstance: rs.fn(),
+  getInstanceHome: (id: string, signal: AbortSignal) => getSpace(id, signal),
 }));
 rs.mock("@/core/spaces/api", () => ({
   ...rs.requireActual<typeof spaceApi>("@/core/spaces/api"),

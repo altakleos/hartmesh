@@ -116,15 +116,12 @@ it.each([
             bot({ agent_kind: "instance", agent_ref: target.id, health }),
           ]),
         ),
-      [`GET /api/agent-instances/${target.id}?include_deleted=true`]: () =>
-        json(target),
+      [`GET /api/agent-instances/${target.id}`]: () => json(target),
     });
     rs.mocked(fetch).mockImplementation(handle);
     renderWithClient(<WorkspaceChannelsList />);
     await waitFor(() =>
-      expect(calls.some((call) => call.url.includes("include_deleted"))).toBe(
-        true,
-      ),
+      expect(calls.some((call) => call.url.endsWith(target.id))).toBe(true),
     );
     await screen.findByRole("button", { name: label });
   },

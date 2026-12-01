@@ -8,7 +8,7 @@ async function confirm(page: Page, action: string) {
   await dialog.getByRole("button", { name: action, exact: true }).click();
 }
 
-test("Pause, Resume, Retire, Bring back and Delete show their texts for both kinds", async ({
+test("Pause, Resume and Delete show their texts for both kinds", async ({
   page,
 }) => {
   const state = await setupAgents(page);
@@ -24,27 +24,6 @@ test("Pause, Resume, Retire, Bring back and Delete show their texts for both kin
       page.getByRole("button", { name: "Resume", exact: true }),
     ).toBeEnabled();
     await page.getByRole("button", { name: "Resume", exact: true }).click();
-    await expect(
-      page.getByRole("button", { name: "Pause", exact: true }),
-    ).toBeEnabled();
-    await page.getByRole("button", { name: "Retire", exact: true }).click();
-    await expect(
-      page
-        .getByRole("dialog")
-        .getByText(
-          custody === "personal"
-            ? /counts as one of your AI assistants/
-            : /counts as one of the AI employees/,
-        ),
-    ).toBeVisible();
-    await page
-      .getByRole("dialog")
-      .getByRole("button", { name: "Retire", exact: true })
-      .click();
-    await expect(
-      page.getByRole("button", { name: "Bring back", exact: true }),
-    ).toBeEnabled();
-    await page.getByRole("button", { name: "Bring back", exact: true }).click();
     await expect(
       page.getByRole("button", { name: "Pause", exact: true }),
     ).toBeEnabled();
@@ -69,7 +48,6 @@ test("the list of the kind moves the agent between its groups", async ({
     for (const [action, group] of [
       ["Pause", "Paused"],
       ["Resume", "Active"],
-      ["Retire", "Retired"],
     ]) {
       await detail(page, "settings");
       if (action === "Resume")

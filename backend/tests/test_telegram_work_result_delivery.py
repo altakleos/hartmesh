@@ -132,7 +132,7 @@ async def test_final_album_dispatch_admits_every_referenced_space_operation_guar
     async def pending(writer, rows, requests, operation_id):
         if at_dispatch:
             checked.extend(requests)
-        if at_dispatch and e.source_space.id in requests:
+        if len(set(checked)) == 2:
             raise SpaceConflict("The second Space has a pending operation")
         if guard is not None:
             await guard(writer, rows, requests, operation_id)

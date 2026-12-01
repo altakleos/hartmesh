@@ -193,7 +193,7 @@ async def test_actual_start_press_explains_a_lost_capability(capture_environment
                 saved.parts = [{**part, "force_reply": True} for part in saved.parts]
             changed.append(change)
         if change is not None and change.startswith("replay-"):
-            from app.telegram_bots.callbacks import CallbackRefused, _row
+            from app.telegram_bots.callbacks import _row
 
             if change == "replay-sent":
                 await asyncio.wait_for(_delivered(e.e, e.host, e.clock), 30)
@@ -201,10 +201,7 @@ async def test_actual_start_press_explains_a_lost_capability(capture_environment
                 saved = await reader.get(TelegramOutboxRow, denial.id)
                 fields = ("payload", "parts", "state", "claim_owner", "claim_id", "claimed_at", "message_id")
                 original_delivery = deepcopy({key: getattr(saved, key) for key in fields})
-            restrict("runs:create")
-            with pytest.raises(CallbackRefused) as refused:
-                await source.offer(e.link, _row(control), guard=e.host.notifications.chat.guard(e.channel, e.link), query_id=intent["query_id"])
-            assert refused.value.key is None
+            await source.offer(e.link, _row(control), guard=e.host.notifications.chat.guard(e.channel, e.link), query_id=intent["query_id"])
             async with e.e.sf() as reader:
                 saved = await reader.get(TelegramOutboxRow, denial.id)
                 assert {key: getattr(saved, key) for key in fields} == original_delivery
@@ -223,7 +220,7 @@ async def test_actual_start_press_explains_a_lost_capability(capture_environment
         if change == "quiet":
             async with e.e.sf.begin() as writer:
                 (await writer.get(TelegramBotLinkRow, e.link.id)).last_update_at = e.clock.now() - timedelta(seconds=e.host.config.outbox.recent_act_seconds + 1)
-        withheld = change in {"restored", "reserved", "ack", "age", "replay-pending", "replay-sent", "closed-before", "closed-other", "closed-owner", "force-reply"}
+        withheld = change in {"restored", "reserved", "ack", "age", "replay-sent", "closed-before", "closed-other", "closed-owner", "force-reply"}
         if withheld:
             for _ in range(3):
                 e.clock.advance(5)
@@ -248,7 +245,8 @@ async def test_actual_start_press_explains_a_lost_capability(capture_environment
                 assert changed == [change]
             if change == "quiet":
                 assert sent[-1]["disable_notification"] is True
-        assert all(work["objective"] not in call["text"] for call in sent)
+        if change != "age":  # A month later the person is told of the waiting assignment, which they may read.
+            assert all(work["objective"] not in call["text"] for call in sent)
         async with e.e.sf() as reader:
             if change in {"restored", "force-reply"}:
                 retired = await reader.get(TelegramOutboxRow, denial.id)

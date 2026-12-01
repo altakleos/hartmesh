@@ -3,7 +3,6 @@ import { expect, test } from "@playwright/test";
 import {
   addBrief,
   agent,
-  COLLEAGUE,
   setupAgents,
   refreshAccount,
 } from "./utils/compose-agents";
@@ -28,7 +27,7 @@ test("role, brief and supervisor lead to a first conversation with the company n
   await expect(
     page.getByText(/Conversations with an AI employee can be read by everyone/),
   ).toBeVisible();
-  expect(state.creations[0]?.supervisor_id).toBe(COLLEAGUE.id);
+  expect(state.creations[0]?.supervisor_id).toBeUndefined();
   expect(state.runs).toBe(0);
   expect(state.executionStarts).toEqual([]);
 });

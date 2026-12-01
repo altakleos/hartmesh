@@ -64,12 +64,18 @@ rs.mock("@/core/spaces/api", () => {
     readSpaceText: rs.fn(),
   };
 });
+rs.mock("@/core/agent-instances/api", () => ({
+  ...rs.requireActual<typeof instances>("@/core/agent-instances/api"),
+  getInstanceHome: (_id: string, signal: AbortSignal) =>
+    spaces.getSpace(home, signal),
+}));
 rs.mock("@/core/agent-instances/agent-files", () => ({
   putAgentFile: rs.fn(),
   changeAgentFile: rs.fn(),
 }));
 import { FilesTab } from "@/components/workspace/instances/files-tab";
 import * as transfers from "@/core/agent-instances/agent-files";
+import type * as instances from "@/core/agent-instances/api";
 import {
   InstanceApiError,
   type AgentInstanceDetail,
@@ -854,8 +860,7 @@ test.each([
       window.location.origin,
     );
     return Response.json({
-      instances:
-        url.searchParams.get("custody") === "personal" ? [available] : [],
+      instances: url.searchParams.get("filter") === "mine" ? [available] : [],
     });
   });
   show();

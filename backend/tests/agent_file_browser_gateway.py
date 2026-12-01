@@ -17,7 +17,7 @@ from sqlalchemy import func, select
 from test_agent_file_http import file_app
 from test_agent_instances import make_instances
 
-from app.gateway.routers.spaces import router as space_router
+from app.gateway.routers.file_browser import router as browser_router
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.spaces.files import SpaceBackingRow, SpaceFileOperationRow
 from deerflow.spaces.filesystem import ConfinedFilesystem
@@ -113,7 +113,7 @@ async def serve(thread_id, folder):
         patch.setattr(storage_support, "FixtureCatalog", BrowserCatalog)
         async with aclosing(make_instances(folder, SimpleNamespace(param="sqlite"), patch)) as fixture:
             app, agents, agent, authority, sf = await file_app(await anext(fixture), patch, creation_id="a" * 32)
-            app.include_router(space_router)
+            app.include_router(browser_router)
             home = await agents.files.registry.get(actor=agent.principal, space_id=agent.home_id)
             async with sf() as session:
                 backing = await session.get(SpaceBackingRow, home.backing_handle)

@@ -61,7 +61,7 @@ test("discovery pages past inventory-only entries and the selected agent uses ve
     return route.fulfill({
       json: {
         instances:
-          url.searchParams.get("custody") === "company"
+          url.searchParams.get("filter") === "shared"
             ? []
             : url.searchParams.get("offset") === "100"
               ? [agent()]

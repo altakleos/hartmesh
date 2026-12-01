@@ -248,6 +248,7 @@ test("a later failed read retains only the known employee return-list kind", asy
     ...instance(),
     custody: "company",
     owner_id: null,
+    permissions: 3,
   });
   const view = show();
   await screen.findByText("Conversation history shown");
@@ -262,15 +263,15 @@ test("a later failed read retains only the known employee return-list kind", asy
   expect(screen.queryByText("Researcher")).toBeNull();
 });
 
-for (const [custody, label, href] of [
-  ["personal", "My assistants", "/workspace/assistants"],
-  ["company", "AI employees", "/workspace/employees"],
+for (const [permissions, label, href] of [
+  [7, "My assistants", "/workspace/assistants"],
+  [3, "AI employees", "/workspace/employees"],
 ] as const) {
-  test(`the ${custody} detail breadcrumb uses verified custody without another read`, async () => {
+  test(`the detail breadcrumb for access ${permissions} leads to the list that holds it, without another read`, async () => {
     rs.mocked(api.getInstance).mockResolvedValue({
       ...instance(),
-      custody,
-      owner_id: custody === "personal" ? "reader" : null,
+      custody: "company",
+      permissions,
     });
     show();
     await screen.findByText("Conversation history shown");
