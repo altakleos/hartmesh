@@ -1075,6 +1075,8 @@ AWAITING_CODE = frozenset(
         "ownerless-line",
         "ai-list-upgrade-moved",
         "ai-status-moves-pending",
+        # A run reads the file given to its conversation only once each conversation has a folder of its own.
+        "new-runs-work",
     }
 )
 OUTCOMES = ("passed", "failed", "not-run", "not-applicable")

@@ -720,8 +720,11 @@ def test_phases_run_in_file_order_as_four_tests_with_the_names_the_workflow_chec
 def test_each_phase_needs_the_one_before_it_and_fails_for_any_check_that_did_not_pass():
     for number, name in enumerate(PHASE_TESTS, start=1):
         source = source_of(name)
-        if number > 1:
+        if 1 < number < 4:
             assert f"r.require_phase({number - 1})" in source
+        if number == 4:
+            # The restore of the disk copy needs phase 2 only, so a phase 3 that stopped early still rehearses it.
+            assert "r.require_phase(2 if r.way_back == 'snapshot' else 3)" in source
         assert source.index("phase['completed'] = True") < source.index("r.checks.require_none_failed(failed)") < source.index("phase['passed'] = True")
 
 
@@ -766,7 +769,8 @@ def test_the_running_images_are_asserted_after_every_start_of_a_phase():
 def test_snapshot_way_back_compares_the_exact_saved_state_and_the_env_file():
     source = source_of("way_back_by_snapshot")
     assert "observation_problems(r.saved['phase_1'], observe(r), exact=True)" in source
-    assert "stored_agents(listing) != stored_agents(r.saved['ai_list'])" in source
+    assert "[without(agent, observed) for agent in stored_agents(listing)] != [without(agent, observed) for agent in stored_agents(r.saved['ai_list'])]" in source
+    assert "observed = ('verified', 'reason')" in source and "Homes not verified after the restore" in source
     assert "pending_operations(r.older) != r.saved['pending']" in source and "tree_problems(saved, current[name])" in source
     assert "r.saved['env_sha256']" in source and source.index("r.disk.restore()") < source.index("bring_up(")
 
@@ -775,6 +779,19 @@ def test_bundle_way_back_names_the_refusal_of_a_gateway_that_does_not_know_the_h
     source = source_of("way_back_by_bundle")
     assert "is not known to this build" in source and "rehearse way_back=snapshot" in source
     assert "database_head(r.older) == heads['after']" in source
+
+
+def test_only_a_run_waits_for_agent_execution_and_an_installation_without_agents_never_does():
+    callers = {node.name for node in module_tree().body if isinstance(node, ast.FunctionDef) and "await_execution_ready(" in ast.unparse(node)}
+    assert callers == {"agents_ready", "seed_old_agents"}
+    assert "if r.data != 'no-agents':" in source_of("agents_ready")
+    assert "agents_ready(r)" in source_of("new_runs") and "agents_ready(r)" in source_of(PHASE_TESTS[3])
+    assert "await_execution_ready" not in source_of("sign_in_again")
+
+
+def test_a_resize_that_fails_still_brings_the_stack_back():
+    source = source_of("finish_waiting_moves")
+    assert source.index("try:") < source.index("'resize'") < source.index("finally:") < source.index("bring_up(r, r.candidate, 'candidate-after-resize')")
 
 
 def test_every_observation_is_refused_when_it_shows_nothing():
