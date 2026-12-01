@@ -18,7 +18,7 @@ from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from deerflow.persistence.spaces.model import SpaceEventRow, SpaceGrantRow, SpaceRow
-from deerflow.spaces.contract import Custody, FeatureBinding, InvalidPrincipal, MutationMode, Permission, PrincipalRef, ResolvedPrincipal, Space, SpaceConflict, SpaceDenied, SpaceNotFound, validate_name, validate_permissions
+from deerflow.spaces.contract import Custody, FeatureBinding, HostActor, InvalidPrincipal, MutationMode, Permission, PrincipalRef, ResolvedPrincipal, Space, SpaceConflict, SpaceDenied, SpaceNotFound, validate_name, validate_permissions
 from deerflow.spaces.principals import PrincipalResolver
 
 
@@ -42,6 +42,8 @@ class SpaceRegistry:
     async def _actor(self, actor: PrincipalRef, *, session=None) -> ResolvedPrincipal:
         if not isinstance(actor, PrincipalRef):
             raise InvalidPrincipal("Storage requires a host-validated principal")
+        if isinstance(actor, HostActor):
+            actor = actor.subject
         borrowed = getattr(self._resolver, "resolve_in_session", None)
         resolved = await borrowed(actor, session) if session is not None and callable(borrowed) else await self._resolver.resolve(actor)
         if not isinstance(resolved, ResolvedPrincipal) or resolved.reference != actor or type(resolved.can_provision_company) is not bool:
@@ -66,6 +68,12 @@ class SpaceRegistry:
     @staticmethod
     async def _grant(session: AsyncSession, row: SpaceRow, actor: PrincipalRef) -> SpaceGrantRow | None:
         return await session.get(SpaceGrantRow, (row.id, actor.kind, actor.subject_id))
+
+    @staticmethod
+    async def _host_grant(session: AsyncSession, row: SpaceRow, actor: HostActor) -> SpaceGrantRow | None:
+        """What the host's own rule gives on this Space; never stored."""
+        permissions = await actor.rights(session) if actor.space_id == row.id else Permission(0)
+        return SpaceGrantRow(space_id=row.id, principal_kind=actor.kind, subject_id=actor.subject_id, permissions=int(permissions)) if permissions else None
 
     @asynccontextmanager
     async def admitted(self, *, actor: PrincipalRef, requests: dict[str, tuple[Permission, int | None]], operation_id: tuple[str, str] | None = None, confirmation_pending: set[str] | None = None):
@@ -109,7 +117,10 @@ class SpaceRegistry:
             row = (await session.execute(select(SpaceRow).where(SpaceRow.id == space_id).with_for_update().execution_options(populate_existing=True))).scalar_one_or_none()
             if row is None or row.status not in ("active", "archived"):
                 raise SpaceNotFound("Space is unavailable")
-            grant = await session.get(SpaceGrantRow, (row.id, actor.kind, actor.subject_id), populate_existing=True)
+            if isinstance(actor, HostActor):
+                grant = await self._host_grant(session, row, actor)
+            else:
+                grant = await session.get(SpaceGrantRow, (row.id, actor.kind, actor.subject_id), populate_existing=True)
             if grant is None:
                 raise SpaceNotFound("Space is unavailable")
             view = self._view(row, grant.permissions)
@@ -289,13 +300,18 @@ class SpaceRegistry:
         if expected_generation is not None and (type(expected_generation) is not int or expected_generation < 1):
             raise ValueError("Expected generation must be a positive integer")
         async with self._sf() as session:
-            result = (
-                await session.execute(
-                    select(SpaceRow, SpaceGrantRow.permissions)
-                    .join(SpaceGrantRow, SpaceGrantRow.space_id == SpaceRow.id)
-                    .where(SpaceRow.id == space_id, SpaceRow.status.in_(("active", "archived")), SpaceGrantRow.principal_kind == actor.kind, SpaceGrantRow.subject_id == actor.subject_id)
-                )
-            ).one_or_none()
+            if isinstance(actor, HostActor):
+                row = await session.scalar(select(SpaceRow).where(SpaceRow.id == space_id, SpaceRow.status.in_(("active", "archived"))))
+                grant = await self._host_grant(session, row, actor) if row is not None else None
+                result = (row, grant.permissions) if grant is not None else None
+            else:
+                result = (
+                    await session.execute(
+                        select(SpaceRow, SpaceGrantRow.permissions)
+                        .join(SpaceGrantRow, SpaceGrantRow.space_id == SpaceRow.id)
+                        .where(SpaceRow.id == space_id, SpaceRow.status.in_(("active", "archived")), SpaceGrantRow.principal_kind == actor.kind, SpaceGrantRow.subject_id == actor.subject_id)
+                    )
+                ).one_or_none()
             if result is None:
                 raise SpaceNotFound("Space is unavailable")
             row, permissions = result

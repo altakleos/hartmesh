@@ -20,6 +20,7 @@ from dataclasses import dataclass
 
 from sqlalchemy import select
 
+from deerflow.agent_instances import agent_access
 from deerflow.agent_instances.contract import AgentDenied, AgentPermission, InstanceIdentity
 from deerflow.agent_instances.conversations import AgentExecution
 from deerflow.agents.memory.backends.deermem.deermem.core.storage import (
@@ -32,7 +33,7 @@ from deerflow.agents.memory.backends.deermem.deermem.core.storage import (
     normalize_memory_data,
     utc_now_iso_z,
 )
-from deerflow.persistence.agent_instances.model import AgentConversationRow, AgentInstanceGrantRow, AgentInstanceRow, AgentMemoryRow, AgentProtectedContextRow
+from deerflow.persistence.agent_instances.model import AgentConversationRow, AgentInstanceRow, AgentMemoryRow, AgentProtectedContextRow
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.spaces.contract import Permission, SpaceDenied
 from deerflow.utils.file_io import await_drained
@@ -119,7 +120,7 @@ class InstanceMemory:
             await execution.validate()
             needed |= AgentPermission.USE
         view = await self.agents.get(actor=actor, instance_id=instance_id, permission=needed)
-        home = await self.agents.files.registry.get(actor=actor, space_id=view.home_id)
+        home = await self.agents.files.registry.get(actor=agent_access.area(view, actor), space_id=view.home_id)
         identity = InstanceIdentity(**{key: getattr(view, key) for key in InstanceIdentity.__dataclass_fields__})
         async with self.agents._sf() as session:
             definition = await self.agents._stored_definition(session, view.definition_revision)
@@ -137,14 +138,14 @@ class InstanceMemory:
             raise AgentDenied("The instance memory service is closing")
         # No filesystem WRITE/ADMIN claim: native memory is SQL state.
         try:
-            async with agents.files.registry.admitted(actor=scope.actor, requests={scope.instance.home_id: (Permission.READ, scope.home_generation)}) as (session, homes):
+            async with agents.files.registry.admitted(actor=agent_access.area(scope.instance, scope.actor), requests={scope.instance.home_id: (Permission.READ, scope.home_generation)}) as (session, homes):
                 if scope.execution is not None:
                     thread = (await session.execute(select(ThreadMetaRow).where(ThreadMetaRow.thread_id == scope.execution.thread_id).with_for_update())).scalar_one_or_none()
                     binding = await session.get(AgentConversationRow, scope.execution.thread_id)
                     if thread is None or thread.incarnation != scope.execution.thread_incarnation or binding is None or binding.instance_id != scope.instance.id:
                         raise AgentDenied("Memory conversation authority changed")
                 instance = (await session.execute(select(AgentInstanceRow).where(AgentInstanceRow.id == scope.instance.id).with_for_update())).scalar_one_or_none()
-                grant = await session.get(AgentInstanceGrantRow, (scope.instance.id, scope.actor.subject_id))
+                held = await agent_access.access(session, scope.instance.id, scope.actor.subject_id)
                 needed = AgentPermission.INSPECT
                 if scope.execution is not None:
                     needed |= AgentPermission.USE
@@ -156,7 +157,7 @@ class InstanceMemory:
                     raise AgentDenied("Instance memory is unavailable") from None
                 if identity != scope.instance or identity.status not in {"active", "suspended", "archived"}:
                     raise AgentDenied("Instance memory generation changed")
-                if grant is None or not 1 <= grant.permissions <= 7 or grant.permissions & int(needed) != int(needed):
+                if not agent_access.permits(held, needed):
                     raise AgentDenied("Instance memory audience changed")
                 await agents._human(scope.actor)
                 if identity.custody == "personal":
@@ -497,7 +498,7 @@ def execution_memory_enabled(execution, config):
 
     if not isinstance(execution, AgentExecution) or not execution.execution_allowed or not execution.memory_audience_allowed or not config.enabled or execution.definition.config.get("memory_enabled", True) is False:
         return False
-    if getattr(execution.instance, "permissions", AgentPermission(0)) & AgentPermission.INSPECT != AgentPermission.INSPECT:
+    if not agent_access.meets(getattr(execution.instance, "permissions", None), AgentPermission.INSPECT):
         return False
     if config.backend_config.get("storage_class", "") not in ("", "file", "markdown") or config.backend_config.get("retrieval_adapter", "fts5") not in ("", "fts5"):
         return False

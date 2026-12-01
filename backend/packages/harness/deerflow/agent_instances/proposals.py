@@ -7,7 +7,8 @@ from uuid import uuid4
 
 from sqlalchemy import select
 
-from deerflow.agent_instances.contract import AgentConflict, AgentDenied, AgentPermission, DefinitionSnapshot, ExecutionUnavailable
+from deerflow.agent_instances import agent_access
+from deerflow.agent_instances.contract import AgentConflict, AgentDenied, DefinitionSnapshot, ExecutionUnavailable
 from deerflow.agent_instances.conversations import AgentExecution
 from deerflow.agent_instances.lifecycle import InstanceLifecycle
 from deerflow.agent_instances.paging import PageCursor, stored_time
@@ -18,7 +19,6 @@ from deerflow.persistence.spaces.model import SpaceRow
 from deerflow.spaces.contract import Permission
 
 FIELD = "work_policy.enabled"
-REVIEW = AgentPermission.INSPECT | AgentPermission.MANAGE
 
 
 def effective_policy(snapshot):
@@ -44,7 +44,7 @@ async def proposal_row(session, instance_id, proposal_id):
 
 
 def review_authority(view):
-    if view.custody != "company" or view.permissions & REVIEW != REVIEW or view.status == "deleted":
+    if view.custody != "company" or not agent_access.manages(view.permissions, agent_access.MANAGE_WORK) or view.status == "deleted":
         raise AgentDenied("Configuration review requires current Inspect and Manage")
 
 
