@@ -47,7 +47,7 @@ async def test_partial_result_refresh_keeps_real_file_ack_and_updates_card(work_
         assert "已完成" in calls[-1].parameters["text"]
     else:
         assert "result.txt" not in calls[-1].parameters["text"]
-    assert e.native_reads == ["outputs/result.txt"]
+    assert e.native_reads == ["library/result.txt"]
     async with e.db.sessions() as reader:
         assert (await reader.get(TelegramOutboxRow, identity)).state == "sent"
 
@@ -90,7 +90,7 @@ async def test_protection_upgrade_requires_new_show_without_relabeling_old_file(
         assert row.parts[0]["message_ids"] == [1301] and row.parts[0]["protect_content"] is False
         assert row.parts[-1]["message_ids"] == [1303] and row.parts[-1]["protect_content"] is True
     assert len([call for call in sdk.calls if call.endpoint == "sendDocument"]) == 1
-    assert e.native_reads == ["outputs/result.txt"]
+    assert e.native_reads == ["library/result.txt"]
 
 
 @pytest.mark.asyncio
@@ -176,7 +176,7 @@ async def test_explicit_repair_preserves_uploaded_file_and_replaces_only_card(wo
         assert row.state == "sent", (row.state, row.failed_reason, e.dispatch_errors)
         assert row.parts[0]["message_ids"] == [1501] and row.parts[-1]["message_ids"] == [1502]
     assert len([call for call in sdk.calls if call.endpoint == "sendDocument"]) == 1
-    assert e.native_reads == ["outputs/result.txt"]
+    assert e.native_reads == ["library/result.txt"]
 
 
 @pytest.mark.asyncio
@@ -212,7 +212,7 @@ async def test_partial_album_refresh_survives_restart_and_keeps_unsent_hash(work
             space_id=e.source_space.id,
             expected_generation=e.source_space.generation,
             operation_id=uuid4().hex,
-            path="outputs/picture.png",
+            path="library/picture.png",
             content=png_header(3, 3),
             expected_sha256=hashlib.sha256(png_header(2, 2)).hexdigest(),
         )
@@ -283,4 +283,4 @@ async def test_changed_event_or_historical_media_cannot_authorize_refreshed_card
         assert await e.sender.tick() == 1
         await e.sender.drain()
     assert not [call for call in sdk.calls if call.endpoint == "sendMessage"]
-    assert e.native_reads == ["outputs/result.txt"]
+    assert e.native_reads == ["library/result.txt"]

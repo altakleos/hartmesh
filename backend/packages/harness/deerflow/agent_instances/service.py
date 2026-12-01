@@ -45,13 +45,23 @@ class AgentInstances:
         self.directory = directory
         self._sf = directory.session_factory
         if files is not None:
+            from deerflow.agent_instances import library
+
             files.home_lookup = self._bound_home_ids
+            files.operation_confirmed = library.confirmed
         self.execution_probe = None
         self.allowance_of = None
         self.residents = None
+        self.files_moving = self._files_moving
         from deerflow.agent_instances.agent_files import AgentFiles
 
         self.agent_files = AgentFiles(self)
+
+    async def _files_moving(self, instance) -> bool:
+        """Whether the synth's earlier files are still being moved, so that nothing may use its files."""
+        from deerflow.agent_instances import upgrade_move
+
+        return await upgrade_move.record(self.files, instance.home_id) is None
 
     @staticmethod
     async def _bound_home_ids(session, space_ids):

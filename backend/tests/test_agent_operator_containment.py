@@ -146,7 +146,7 @@ async def test_gateway_preparation_observes_operator_closure_before_replacing_wo
     from unittest.mock import AsyncMock, Mock
 
     from _sandbox_provider_fakes import _make_provider
-    from _storage_spaces_test_support import ALICE, operation
+    from _storage_spaces_test_support import ALICE, EveryHomeMoved, operation
 
     from deerflow.agent_instances.contract import ResidentStartFailed
     from deerflow.agent_instances.resident_preparation import _attachment
@@ -156,6 +156,7 @@ async def test_gateway_preparation_observes_operator_closure_before_replacing_wo
     files, sf, _catalog, mounts, adapter = storage
     # These injected roots do not qualify native quotas; admit headroom explicitly.
     monkeypatch.setattr(files, "quota", AsyncMock(return_value={"available_bytes": 32 << 20, "available_inodes": 1024}))
+    monkeypatch.setattr(files, "moved_homes", EveryHomeMoved())
     root = saved.roots[0]
     instance = SimpleNamespace(id=operation(), home_id=root.space_id, principal=ALICE, name="Qualification AI employee")
     provider, _backend = _make_provider(tmp_path, monkeypatch)

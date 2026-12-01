@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 from _sandbox_provider_fakes import _make_provider
+from _storage_spaces_test_support import EveryHomeMoved
 from test_agent_execution_runtime import execution as make_execution
 
 from deerflow.agent_instances import runtime
@@ -30,7 +31,7 @@ def setup(tmp_path, monkeypatch):
     )
     manager = SimpleNamespace(task_runs=Mock(return_value={}))
     registry = ResidentRegistry(attachments=mounts, provider=provider, run_manager=manager, settle=AsyncMock(return_value=[]), owner_of=AsyncMock(return_value=None), replicas=2, idle_timeout=600)
-    files = SimpleNamespace(quota=AsyncMock(return_value={"available_bytes": 32 << 20, "available_inodes": 1024}))
+    files = SimpleNamespace(quota=AsyncMock(return_value={"available_bytes": 32 << 20, "available_inodes": 1024}), moved_homes=EveryHomeMoved())
     authority = SimpleNamespace(instances=SimpleNamespace(files=files, residents=registry), validate=AsyncMock())
     execution = replace(make_execution(), authority=authority)
     environment = runtime.ExecutionEnvironment(execution)

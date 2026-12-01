@@ -160,6 +160,8 @@ class ExecutionStatus:
     qualified_provider: object | None = field(default=None, repr=False)
     user_spaces_reclaimed: int = 0
     spaces_reclaimed: int = 0
+    # The reason each move of earlier files was last said to wait for.
+    file_moves_waiting: dict[str, str] = field(default_factory=dict)
 
 
 async def storage_state(app) -> StorageState:
@@ -1036,6 +1038,7 @@ async def _maintenance_step(app, *, timeout: float) -> bool:
 
     async def perform():
         from app.gateway.agent_home_maintenance import repair_home_directories
+        from app.gateway.earlier_files import move_earlier_files
 
         try:
             await repair_home_directories(app)
@@ -1088,6 +1091,11 @@ async def _maintenance_step(app, *, timeout: float) -> bool:
                 runtime.blocked_file_operations = blocked
         except Exception:
             logger.exception("storage: operation settlement failed; existing facts are kept")
+        try:
+            await move_earlier_files(app)
+        except Exception as error:
+            # Only the class: the error of a database read may carry private values.
+            logger.warning("agents: file moves remain pending (%s)", type(error).__name__)
         if not status.agents_ready_reported and (await execution_state(app)).execution == "ready":
             _agents_ready_line(app)
         _recheck_pending_soon(app)

@@ -270,6 +270,27 @@ with the shared confined scanner and no text cache. Revalidate execution after
 scanning; drain cancellation before releasing the Home admission. Missing or
 unavailable roots cannot prove an empty inventory. This evidence grants no export.
 
+A person reaches a synth's files only through a place of `areas.py`: the library,
+one conversation's folder, one assignment's folder, or the owner's `before-upgrade`.
+Each route checks that place's rule inside the storage transaction that reads or
+writes, acts as `agent_access.area`, follows no link and is confined to the place;
+`SpaceRegistry` answers a Home to every person as an unknown Space. Library records
+are written by `library.confirmed` in the transaction that confirms the file change.
+
+`upgrade_move.py` moves every top-level entry of a Home that an earlier release
+filled (all but `.agent-skill-packages`) into `before-upgrade/`, recorded first in
+`control/synth-upgrade-move.json` (`spaces/upgrade_record.py`), then by receipted,
+no-replace host renames with a fresh operation each, so a rerun after any stop
+ends the same. It runs only while no attachment of the Home is unfenced and nothing
+else is pending; a record that cannot be read waits and is never taken for absent.
+Until the record says complete, `require_moved` refuses runs and every person's
+file route with `storage-busy`, except the two recovery routes; a change pending
+from before is the owner's alone (place `before-upgrade`). New slots are bound with
+a complete record. `earlier_files.py` resolves what was stored before: old presented
+`outputs` paths only for a path a `run.delivery` event of that thread records, and
+stored Work sources through `landed`, except `library/` and `assignments/`. Stored
+paths are never rewritten.
+
 `agent_files.py` owns direct host Home mutations through existing `SpaceFiles`:
 resident actor, human provenance, bounded bytes and immutable operation receipts.
 Read file outcomes only for the current Home generation and original requester.

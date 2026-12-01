@@ -21,7 +21,8 @@ from app.gateway.routers.conversation_files import ImportedAttachment
 from app.gateway.routers.spaces import _actor
 from app.gateway.routers.threads import _CHECKPOINT_MODE_ERRORS, ThreadCreateRequest, _checkpoint_mode_http_error, _create_thread_locked
 from app.gateway.services import build_checkpoint_state_mutation_accessor
-from deerflow.agent_instances.contract import AgentConflict, AgentDenied, ExecutionUnavailable, Refusal, ResidentUnavailable
+from deerflow.agent_instances import upgrade_move
+from deerflow.agent_instances.contract import AgentConflict, AgentDenied, ExecutionUnavailable, Refusal, ResidentFilesBusy, ResidentUnavailable
 from deerflow.config.app_config import AppConfig
 from deerflow.runtime.goal import goal_thread_lock
 from deerflow.runtime.journal import build_shared_history_seed_events
@@ -189,6 +190,8 @@ async def _agent_destination(request, body, snapshot, answerer, thread_id):
     actor = await _actor(request)
     authority = request.app.state.agent_conversations
     try:
+        instance = await authority.instances.get(actor=actor, instance_id=answerer.id)
+        await upgrade_move.require_moved(authority.instances.files, instance)
         record = await authority.create(actor=actor, instance_id=answerer.id, thread_id=thread_id, creation_id=UUID(thread_id).hex, display_name=snapshot.title)
     except (AgentDenied, AgentConflict):
         await _check_choice(request, body.answerer, await snapshot_answerer(request, snapshot.with_agent), thread_id)
@@ -232,6 +235,8 @@ async def continue_conversation(request: Request, publication_id: str, body: Con
         raise _interrupted() from None
     except ConflictError:
         raise HTTPException(409, detail={"code": "conversation_busy"}) from None
+    except ResidentFilesBusy:
+        raise
     except HTTPException as exc:
         if execution is not None and exc.status_code == 404:
             raise _interrupted() from None

@@ -21,6 +21,7 @@ class RuntimeScope:
     tools: frozenset[str]
     memory: Literal["ordinary", "instance", "disabled"]
     agent_role: Literal["an AI", "a synth"] = "an AI"
+    earlier_files: tuple[tuple[str, str], ...] = ()
 
     def working_directory(self, *, delegated=False, ordinary_extras="", libraries="") -> str:
         lines = ['<working_directory existed="true">']
@@ -38,6 +39,12 @@ class RuntimeScope:
                 "- Your files are ordinary mutable data, separate from adopted instructions and recalled memory. Clearing memory does not delete files.",
                 "- If a write fails because there is no space left, say that your files are full and that a person who can manage you can delete files on your Files tab.",
             ]
+            if self.earlier_files:
+                places = " and ".join(f"`/mnt/user-data/{name}/` at `/mnt/spaces/home/{path}/`" for name, path in self.earlier_files)
+                lines.append(
+                    f"- This conversation began before your files were moved. What its earlier messages name under these folders lies elsewhere now: {places}. "
+                    "To show a person one of those files, copy it into this conversation's folder first."
+                )
             if "report_work" in self.tools and not delegated:
                 lines.append(ASSIGNMENT_QUESTION_RULE)
         else:
@@ -95,4 +102,4 @@ def build_runtime_scope(*, execution=None, tools=(), memory_enabled=False) -> Ru
     qualified = environment is not None and environment.execution is execution and isinstance(environment.provider, InstanceSandboxProvider) and environment.provider.execution is execution
     if not qualified:
         return RuntimeScope("unavailable", frozenset(), "disabled", role)
-    return RuntimeScope("instance", names, "instance" if memory_enabled else "disabled", role)
+    return RuntimeScope("instance", names, "instance" if memory_enabled else "disabled", role, tuple(sorted(environment.earlier_files.items())))

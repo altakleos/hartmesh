@@ -55,23 +55,22 @@ async def work_exports(work_delivery, tmp_path, monkeypatch, request):
     e.http_app.state.storage_spaces = e.files
     e.instance = await e.file_service.get(actor=e.actor, instance_id=e.link.agent_ref)
     e.home = await e.files.registry.get(actor=e.instance.principal, space_id=e.home.id)
-    await e.files.mkdir(actor=e.instance.principal, space_id=e.home.id, expected_generation=e.home.generation, operation_id=uuid4().hex, path="outputs")
-    await e.files.write(actor=e.instance.principal, space_id=e.home.id, expected_generation=e.home.generation, operation_id=uuid4().hex, path="outputs/result.txt", content=b"verified result", create=True)
+    await e.files.write(actor=e.instance.principal, space_id=e.home.id, expected_generation=e.home.generation, operation_id=uuid4().hex, path="library/result.txt", content=b"verified result", create=True)
     e.source_space = e.home
     if external or album or mode in {"external", "review_album"}:
         from deerflow.spaces.contract import Custody, MutationMode
 
         e.source_space = await e.files.create(actor=e.actor, name="Shared evidence", custody=Custody.personal(e.actor), mode=MutationMode.NATIVE)
-        await e.files.mkdir(actor=e.actor, space_id=e.source_space.id, expected_generation=e.source_space.generation, operation_id=uuid4().hex, path="outputs")
-        await e.files.write(actor=e.actor, space_id=e.source_space.id, expected_generation=e.source_space.generation, operation_id=uuid4().hex, path="outputs/result.txt", content=b"external result", create=True)
-    sources = [WorkSource(space_id=e.source_space.id, path="outputs/result.txt")]
+        await e.files.mkdir(actor=e.actor, space_id=e.source_space.id, expected_generation=e.source_space.generation, operation_id=uuid4().hex, path="library")
+        await e.files.write(actor=e.actor, space_id=e.source_space.id, expected_generation=e.source_space.generation, operation_id=uuid4().hex, path="library/result.txt", content=b"external result", create=True)
+    sources = [WorkSource(space_id=e.source_space.id, path="library/result.txt")]
     if album or mode == "review_album":
         from test_telegram_output_planning import png_header
 
         sources = []
         for space, actor in ((e.home, e.instance.principal), (e.source_space, e.actor)):
-            await e.files.write(actor=actor, space_id=space.id, expected_generation=space.generation, operation_id=uuid4().hex, path="outputs/picture.png", content=png_header(2, 2), create=True)
-            sources.append(WorkSource(space_id=space.id, path="outputs/picture.png"))
+            await e.files.write(actor=actor, space_id=space.id, expected_generation=space.generation, operation_id=uuid4().hex, path="library/picture.png", content=png_header(2, 2), create=True)
+            sources.append(WorkSource(space_id=space.id, path="library/picture.png"))
     if mode == "review_empty":
         sources = []
     review = {"review_required": True} if mode in {"review", "review_album", "review_empty", "waiting", "unrouted"} else {"review_required": False} if mode == "done" else {}
@@ -133,8 +132,8 @@ async def test_canonical_result_file_exports_as_recipient_without_workspace(work
     e = work_exports
     access = await prepare(e)
     assert await access.read(max_bytes=50) == b"verified result"
-    assert [(call[0].subject_id, *call[1:]) for call in e.export_calls] == [(e.actor.subject_id, e.home.id, "outputs/result.txt", 50)]
-    assert e.native_reads == ["outputs/result.txt"]
+    assert [(call[0].subject_id, *call[1:]) for call in e.export_calls] == [(e.actor.subject_id, e.home.id, "library/result.txt", 50)]
+    assert e.native_reads == ["library/result.txt"]
 
 
 @pytest.mark.asyncio
@@ -152,7 +151,7 @@ async def test_changed_result_authority_prevents_native_read(work_exports, chang
         elif change == "evidence":
             row.outcome = {**row.outcome, "evidence_revision": 2}
         elif change == "source":
-            row.outcome = {**row.outcome, "sources": [{"kind": "space_file", "space_id": e.home.id, "path": "outputs/other.txt"}]}
+            row.outcome = {**row.outcome, "sources": [{"kind": "space_file", "space_id": e.home.id, "path": "library/other.txt"}]}
         elif change == "assignment":
             row.assignment_revision += 1
             row.outcome_assignment_revision = row.assignment_revision
@@ -208,7 +207,7 @@ async def test_result_proof_is_current_at_native_io_boundaries(work_exports, mon
     with pytest.raises(ProductSourceRetired):
         await access.read(max_bytes=50)
     assert changed
-    assert e.native_reads == (["outputs/result.txt"] if boundary == "after_read" else [])
+    assert e.native_reads == (["library/result.txt"] if boundary == "after_read" else [])
 
 
 @pytest.mark.asyncio
@@ -346,7 +345,7 @@ async def test_retirement_during_real_transaction_exit_drops_export(work_exports
         else:
             await access.authorize()
     assert live[0] is (retire != "lifetime")
-    assert e.native_reads == (["outputs/result.txt"] if operation == "read" else [])
+    assert e.native_reads == (["library/result.txt"] if operation == "read" else [])
 
 
 @pytest.mark.asyncio
@@ -355,5 +354,5 @@ async def test_result_source_outside_agent_home_never_substitutes_home_bytes(wor
     e = work_exports
     access = await prepare(e)
     assert await access.read(max_bytes=50) == b"external result"
-    assert e.export_calls == [(e.actor, e.source_space.id, "outputs/result.txt", 50)]
+    assert e.export_calls == [(e.actor, e.source_space.id, "library/result.txt", 50)]
     assert e.source_space.id != e.instance.home_id

@@ -69,7 +69,7 @@ async def test_result_file_upload_precedes_card_and_arms_controls_after_whole_ac
     assert "reply_to_message_id" not in calls[0].parameters
     assert charges == [len(b"verified result")]
     assert e.channel._services.file_bytes_budget.used == 0
-    assert e.native_reads == ["outputs/result.txt"]
+    assert e.native_reads == ["library/result.txt"]
     async with e.db.sessions() as reader:
         row = await reader.get(TelegramOutboxRow, identity)
         assert row.state == "sent"
@@ -191,7 +191,7 @@ async def test_file_failure_notice_must_be_acknowledged_before_review_card(work_
     e = work_exports
     identity = await prepare_delivery(e)
     if failure == "missing":
-        await e.files.remove(actor=e.instance.principal, space_id=e.home.id, expected_generation=e.home.generation, operation_id=uuid4().hex, path="outputs/result.txt")
+        await e.files.remove(actor=e.instance.principal, space_id=e.home.id, expected_generation=e.home.generation, operation_id=uuid4().hex, path="library/result.txt")
     elif failure == "large":
         services = e.channel._services
         services.config = services.config.model_copy(update={"files": services.config.files.model_copy(update={"max_outbound_bytes": 3})})
@@ -325,7 +325,7 @@ async def test_retry_cannot_upload_changed_bytes_under_an_existing_result_receip
     assert await e.sender.tick() == 1
     await e.sender.drain()
     await e.files.write(
-        actor=e.instance.principal, space_id=e.home.id, expected_generation=e.home.generation, operation_id=uuid4().hex, path="outputs/result.txt", content=b"changed result", expected_sha256=hashlib.sha256(b"verified result").hexdigest()
+        actor=e.instance.principal, space_id=e.home.id, expected_generation=e.home.generation, operation_id=uuid4().hex, path="library/result.txt", content=b"changed result", expected_sha256=hashlib.sha256(b"verified result").hexdigest()
     )
     e.delivery_clock.advance(120)
     assert await e.sender.tick() == 1
@@ -442,7 +442,7 @@ async def test_review_files_and_card_share_one_source_qualified_plan(work_export
         row.parts = [selected, row.parts[1]]
         basis, source, part = frozen(SimpleNamespace(link=e.link, item=_item(row), part=selected))
         assert basis["result_files"]["version"] == 1
-        assert part["files"][0]["source"] == {"kind": "space_file", "space_id": e.home.id, "path": "outputs/result.txt"}
+        assert part["files"][0]["source"] == {"kind": "space_file", "space_id": e.home.id, "path": "library/result.txt"}
         assert source.seen["outcome_id"] == e.result["outcome_id"]
     assert await plans.plan(e.link, request_id=request_id, dedupe_key=key) == identity
     async with e.db.sessions() as reader:

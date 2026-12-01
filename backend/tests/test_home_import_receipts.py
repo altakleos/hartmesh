@@ -24,13 +24,13 @@ async def test_import_remembers_chosen_path_and_retries_with_original_name(insta
     await put(agents, agent, b"occupied")
     key = operation()
     first = await put(agents, agent, operation_id=key, file_import=origin())
-    assert first.path == "uploads/report (2).pdf"
+    assert first.path == "conversations/chat/uploads/report (2).pdf"
     async with sf() as session:
         row = await session.get(SpaceFileOperationRow, (agent.home_id, key))
         assert row.request == {
             "action": "put",
             "path": first.path,
-            "requested_path": "uploads/report.pdf",
+            "requested_path": "conversations/chat/uploads/report.pdf",
             "destination": None,
             "size": 8,
             "sha256": hashlib.sha256(b"document").hexdigest(),
@@ -40,15 +40,19 @@ async def test_import_remembers_chosen_path_and_retries_with_original_name(insta
         }
     root = await backing_root(instances, agent)
     (root / first.path).unlink()
-    (root / "uploads/report (3).pdf").write_bytes(b"later")
+    (root / "conversations/chat/uploads/report (3).pdf").write_bytes(b"later")
     assert await put(agents, agent, operation_id=key, file_import=origin()) == first
     assert not (root / first.path).exists()
     home = await files.registry.get(actor=agent.principal, space_id=agent.home_id)
-    status = await agents.agent_files.status(instance=agent, requester=ALICE, generation=home.generation, operation_id=key, upload_name="report.pdf")
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    chat = SimpleNamespace(thread_id="chat", authority=SimpleNamespace(context_admission_in_session=AsyncMock()))
+    status = await agents.agent_files.status(instance=agent, requester=ALICE, generation=home.generation, operation_id=key, upload_name="report.pdf", conversation=chat)
     assert status["status"] == "complete"
-    assert status["file"]["sandbox_path"] == "/mnt/user-data/" + first.path
+    assert status["file"]["sandbox_path"] == "/mnt/spaces/home/" + first.path and status["file"]["path"] == "uploads/report (2).pdf"
     assert "source" not in status["file"]
-    for kwargs in ({"file_import": origin("b")}, {"file_import": origin(publication="b" * 32)}, {"file_import": origin(), "path": "uploads/different.pdf"}, {"file_import": origin(), "content": b"changed"}):
+    for kwargs in ({"file_import": origin("b")}, {"file_import": origin(publication="b" * 32)}, {"file_import": origin(), "path": "conversations/chat/uploads/different.pdf"}, {"file_import": origin(), "content": b"changed"}):
         with pytest.raises(SpaceConflict, match="different request"):
             await put(agents, agent, operation_id=key, **kwargs)
 
@@ -65,14 +69,14 @@ async def test_concurrent_occupant_cannot_redirect_an_import(instances, monkeypa
     async def concurrent_publication(session, _):
         row = await session.get(SpaceFileOperationRow, (agent.home_id, key))
         if row is not None:
-            assert row.request["path"] == "uploads/report (2).pdf"
+            assert row.request["path"] == "conversations/chat/uploads/report (2).pdf"
             (root / row.request["path"]).write_bytes(b"other writer")
 
     with pytest.raises(AgentFileRefusal) as refused:
         await put(agents, agent, operation_id=key, file_import=origin(), admission=concurrent_publication)
     assert refused.value.reason == "name-collision"
-    assert (root / "uploads/report (2).pdf").read_bytes() == b"other writer"
-    assert not (root / "uploads/report (3).pdf").exists()
+    assert (root / "conversations/chat/uploads/report (2).pdf").read_bytes() == b"other writer"
+    assert not (root / "conversations/chat/uploads/report (3).pdf").exists()
     async with sf() as session:
         row = await session.get(SpaceFileOperationRow, (agent.home_id, key))
         assert row.phase == "failed"
@@ -125,7 +129,7 @@ def test_administrator_sees_only_recognized_provenance(source, expected):
 
     from deerflow.spaces.recovery import SpaceRecovery
 
-    request = {"action": "put", "path": "uploads/sample.txt", "source": source, "import_binding": "a" * 64}
+    request = {"action": "put", "path": "conversations/chat/uploads/sample.txt", "source": source, "import_binding": "a" * 64}
     row = SimpleNamespace(operation_id="1" * 32, generation=1, phase="complete", request=request, result={}, created_at=datetime.now(UTC))
     public = SpaceRecovery._operation_view(row)["request"]
     assert public.get("source") == expected
@@ -172,7 +176,7 @@ async def test_interrupted_import_settles_only_its_recorded_name(instances, monk
             await put(agents, agent, operation_id=key, file_import=origin(), admission=admit)
     async with sf() as session:
         row = await session.get(SpaceFileOperationRow, (agent.home_id, key))
-        assert row.request["path"] == "uploads/report (2).pdf"
+        assert row.request["path"] == "conversations/chat/uploads/report (2).pdf"
         assert row.request["action"] == "put"
         assert row.phase == ("failed" if cut == "admission_refused" else "pending")
     if cut != "admission_refused":
@@ -188,8 +192,8 @@ async def test_interrupted_import_settles_only_its_recorded_name(instances, monk
             assert row.phase == "failed"
             assert not (root / row.request["path"]).exists()
         assert row.request["source"] == {"kind": "own_conversation"}
-    assert (root / "uploads/report.pdf").read_bytes() == b"original"
-    await put(agents, agent, b"later", path="uploads/other.pdf")
+    assert (root / "conversations/chat/uploads/report.pdf").read_bytes() == b"original"
+    await put(agents, agent, b"later", path="conversations/chat/uploads/other.pdf")
 
 
 @pytest.mark.asyncio
@@ -211,10 +215,12 @@ async def test_home_picker_obtains_consent_before_read_and_refuses_agent_sources
             response = await client.post(dest, params={"operation_id": operation()}, json={**data, **ack})
             assert response.status_code == 409, response.text
             assert response.json()["detail"]["code"] == "disclosure-needs-confirmation"
-        for source in (chat, other):
-            response = await client.post(dest, params={"operation_id": operation()}, json={**data, "source_thread_id": source["thread_id"], "acknowledge_disclosure": True})
-            assert response.status_code == 403, response.text
-            assert response.json()["detail"]["code"] == "not-between-agents"
+        refused = {**data, "acknowledge_disclosure": True}
+        response = await client.post(dest, params={"operation_id": operation()}, json={**refused, "source_thread_id": other["thread_id"]})
+        assert response.status_code == 403, response.text
+        assert response.json()["detail"]["code"] == "not-between-agents"
+        # Another conversation with the same synth is a source; this file was never presented there.
+        assert (await client.post(dest, params={"operation_id": operation()}, json={**refused, "source_thread_id": chat["thread_id"]})).status_code == 404
     async with sf() as session:
         assert await session.scalar(select(func.count()).select_from(SpaceFileOperationRow).where(SpaceFileOperationRow.space_id == target.home_id)) == 0
 
@@ -243,7 +249,7 @@ async def test_home_route_scopes_private_origin_and_checks_it_again_at_publicati
 
     async def capture(request, source, **options):
         assert options["acknowledge_disclosure"] is True
-        assert options["home_destination"] is True
+        assert options["home_destination"] == target.id
 
         async def admit(session):
             pending = await session.scalar(select(SpaceFileOperationRow).where(SpaceFileOperationRow.space_id == target.home_id, SpaceFileOperationRow.phase == "pending"))
@@ -261,7 +267,7 @@ async def test_home_route_scopes_private_origin_and_checks_it_again_at_publicati
         key = operation()
         response = await client.post(base + "/from-conversation", params={"operation_id": key}, json=body)
         assert response.status_code == 201, response.text
-        assert response.json() == {"filename": "note.txt", "size": 4, "sha256": hashlib.sha256(b"data").hexdigest(), "virtual_path": "/mnt/user-data/uploads/note.txt"}
+        assert response.json() == {"filename": "note.txt", "size": 4, "sha256": hashlib.sha256(b"data").hexdigest(), "virtual_path": f"/mnt/spaces/home/conversations/{chat['thread_id']}/uploads/note.txt"}
         assert phases[-1] == "effect"
         retry = await client.post(base + "/from-conversation", params={"operation_id": key}, json=body)
         assert retry.status_code == 201 and retry.json() == response.json()
@@ -332,8 +338,8 @@ def test_effect_admission_requires_the_exact_reserved_import_path():
 
     from deerflow.spaces.service import SpaceFiles
 
-    request = {"path": "uploads/report (2).pdf", **origin().request_fields("uploads/report.pdf")}
-    row = SimpleNamespace(actor_kind=ALICE.kind, actor_id=ALICE.subject_id, generation=1, request={**request, "path": "uploads/report (3).pdf"})
+    request = {"path": "conversations/chat/uploads/report (2).pdf", **origin().request_fields("conversations/chat/uploads/report.pdf")}
+    row = SimpleNamespace(actor_kind=ALICE.kind, actor_id=ALICE.subject_id, generation=1, request={**request, "path": "conversations/chat/uploads/report (3).pdf"})
     with pytest.raises(SpaceConflict):
         SpaceFiles._same_operation(row, ALICE, 1, request)
 
@@ -369,9 +375,13 @@ async def test_changed_home_maps_to_a_retryable_state_conflict(monkeypatch, meta
         raise SpaceConflict("Stale space generation")
         yield
 
+    from deerflow.agent_instances.areas import CONVERSATION, Area
+
     files = SimpleNamespace(registry=SimpleNamespace(admitted=changed_home), export_regular=AsyncMock(side_effect=SpaceConflict("Stale space generation")))
-    inspection = SimpleNamespace(instance=SimpleNamespace(home_id="home"), requester=ALICE, home_generation=1, authority=SimpleNamespace(instances=SimpleNamespace(files=files)))
+    inspection = SimpleNamespace(instance=SimpleNamespace(id="synth", name="Synth", home_id="home"))
+    area = Area(SimpleNamespace(instances=SimpleNamespace(files=files)), inspection.instance, ALICE, 1, CONVERSATION, "thread", "incarnation")
     monkeypatch.setattr(conversation_file_home, "inspection_for_read", AsyncMock(return_value=inspection))
+    monkeypatch.setattr(conversation_file_home, "open_area", AsyncMock(return_value=area))
     with pytest.raises(HTTPException) as refused:
         if metadata_only:
             await conversation_file_home.admit_agent_presented_source(None, "thread")

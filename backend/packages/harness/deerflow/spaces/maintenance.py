@@ -18,6 +18,7 @@ from deerflow.spaces.attachments import RetainedAttachment, SpaceAttachments
 from deerflow.spaces.filesystem import FileConflict, UnsafeSpacePath, _path
 from deerflow.spaces.incarnations import BoundVolume, validate_marker
 from deerflow.spaces.settlement import host_settlement_result
+from deerflow.spaces.trees import purge_all, stage_name
 from deerflow.spaces.workflows import MissingWorkflowReceipt, WorkflowLockMissing, WorkflowReceipt, WorkflowResolution, _owner, _read_only, _receipt, acquire, close
 from deerflow.utils.file_io import run_file_io
 
@@ -27,6 +28,12 @@ _ACTIONS = _DIRECT_ACTIONS | {"feature-workflow"}
 _BINDING = ("backing_handle", "space_id", "slot_id", "filesystem_uuid", "root_inode", "control_inode", "max_bytes", "max_inodes")
 _INTENT = ("space_id", "operation_id", "actor_kind", "actor_id", "generation", "request")
 _OBSERVED_INTENT = (*_INTENT, "created_at", "result")
+
+
+def _direct_request(operation):
+    """A file change whose own receipt settles it: a copy between two resources has none here."""
+    action = operation.request.get("action") if isinstance(operation.request, dict) else None
+    return isinstance(action, str) and action in _DIRECT_ACTIONS or stage_name(operation.request, operation.operation_id) is not None
 
 
 def _facts(row, attributes):
@@ -174,6 +181,7 @@ def _cleanup(filesystem):
         metadata = os.stat(name, dir_fd=root, follow_symlinks=False)
         if stat.S_ISREG(metadata.st_mode) and metadata.st_nlink == 1 and metadata.st_uid == os.getuid():
             os.unlink(name, dir_fd=root)
+    purge_all(filesystem)
     os.fsync(root)
 
 
@@ -191,9 +199,9 @@ class BlockedFileOperation:
     async def capture(cls, session, parent, operation, mounts):
         if parent is None or parent.status != "active" or parent.mode != "native" or operation is None or operation.phase != "pending" or operation.generation != parent.generation:
             return None
-        if len(mounts) != 1 or not isinstance(operation.request, dict) or operation.request.get("action") not in _DIRECT_ACTIONS:
+        if len(mounts) != 1 or not _direct_request(operation):
             return None
-        if operation.request["action"] == "mkdir" and operation.result is not None and not directory_creation.valid_identity(operation.result):
+        if stage_name(operation.request, operation.operation_id) is not None and operation.result is not None and not directory_creation.valid_identity(operation.result):
             return None
         attachment, mount = mounts[0]
         if attachment.phase != "active" or attachment.actor_kind != "nonhuman" or (mount.generation, mount.alias, mount.writable) != (parent.generation, "home", 1):
@@ -295,11 +303,13 @@ async def _settle(files, candidate, *, discard=False, raise_errors=False, operat
                     current.phase, current.result = "failed", {"resolution": "host-settled"}
                 else:
                     current.phase, current.result = "complete", {"resolution": resolution.value, "value": None, "facts": receipt.value["facts"]}
-            elif request["action"] == "mkdir" and current.result is not None:
-                current.phase, current.result = await run_file_io(directory_creation.settle, filesystem, _path(request["path"]), current.result)
+            elif (stage := stage_name(request, current.operation_id)) is not None and current.result is not None:
+                current.phase, current.result = await run_file_io(directory_creation.settle, filesystem, _path(request["path"]), current.result, stage)
             else:
                 current.phase, current.result = await run_file_io(_direct, filesystem, request)
             current.result = host_settlement_result(current.result)
+            if current.phase == "complete" and files.operation_confirmed is not None:
+                await files.operation_confirmed(session, current)
             await run_file_io(_current_roots, filesystem, volume)
             phase = current.phase
             kind = getattr(volume.spec, "kind", None) or row.custody_kind
@@ -360,9 +370,10 @@ async def settle_interrupted(files, *, space_id=None, operation_id=None, blocked
     count = 0
     for candidate in candidates:
         action = candidate.request.get("action") if isinstance(candidate.request, dict) else None
-        if isinstance(action, str) and action in _ACTIONS:
+        direct = _direct_request(candidate)
+        if direct or isinstance(action, str) and action in _ACTIONS:
             try:
-                result = await _settle(files, candidate, observe=blocked_residents is not None and space_id is None and action in _DIRECT_ACTIONS)
+                result = await _settle(files, candidate, observe=blocked_residents is not None and space_id is None and direct)
                 if isinstance(result, BlockedFileOperation):
                     blocked_residents[result.attachment.id] = result
                 elif result:

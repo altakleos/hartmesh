@@ -138,7 +138,11 @@ async def test_the_host_gives_a_person_what_a_space_grant_of_the_same_rights_giv
             async with sf() as session, session.begin():
                 if rights:
                     session.add(SpaceGrantRow(space_id=agent.home_id, principal_kind="human", subject_id="bob", permissions=rights))
+            # A grant gives a person nothing on a Home; what it gives elsewhere is what the host gives there.
+            assert all(outcome[0] is SpaceNotFound for outcome in await _reaches(files, BOB, agent.home_id, permission, generation))
+            lookup, files.home_lookup = files.home_lookup, None
             stored = await _reaches(files, BOB, agent.home_id, permission, generation)
+            files.home_lookup = lookup
             async with sf() as session, session.begin():
                 row = await session.get(SpaceGrantRow, (agent.home_id, "human", "bob"))
                 if row is not None:

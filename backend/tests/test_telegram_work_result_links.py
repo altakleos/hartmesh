@@ -41,7 +41,7 @@ async def test_warning_url_uses_exact_outcome_attempt_and_durable_plain_fallback
         async with e.db.sessions.begin() as writer:
             (await writer.get(SpaceGrantRow, (e.source_space.id, "human", e.actor.subject_id))).permissions = int(Permission.READ)
     else:
-        await e.files.remove(actor=e.instance.principal, space_id=e.home.id, expected_generation=e.home.generation, operation_id=uuid4().hex, path="outputs/result.txt")
+        await e.files.remove(actor=e.instance.principal, space_id=e.home.id, expected_generation=e.home.generation, operation_id=uuid4().hex, path="library/result.txt")
     sdk = e.channel.bot.request
     assert await e.sender.tick() == 1
     await e.sender.drain()

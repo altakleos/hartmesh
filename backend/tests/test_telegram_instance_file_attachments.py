@@ -23,7 +23,7 @@ async def test_composer_projects_completed_receipt_without_download_or_write(fil
 
     monkeypatch.setattr(e.file_service.agent_files, "apply", forbidden)
     actual = await service.composer_files(e.link, [file], authority=e.live.authority, current=lambda: e.active[0])
-    assert actual == [{"filename": "input.txt", "size": 4, "path": "/mnt/user-data/" + saved.result["path"], "status": "uploaded"}]
+    assert actual == [{"filename": "input.txt", "size": 4, "path": "/mnt/spaces/home/" + saved.result["path"], "status": "uploaded"}]
     assert len(calls) == 1 and len(releases) == 1 and e.bus.inbound_queue.empty()
 
 
@@ -104,7 +104,7 @@ async def test_pending_instance_file_keeps_actual_path_and_attaches_without_anot
     assert await pending.take(e.link, target) == [file]
     assert await pending.take(e.link, target) == [file]
     attached = await service.composer_files(e.link, [file], authority=e.live.authority, current=lambda: e.active[0])
-    assert attached[0]["path"] == "/mnt/user-data/" + saved.result["path"]
+    assert attached[0]["path"] == "/mnt/spaces/home/" + saved.result["path"]
     async with e.db.sessions() as reader:
         assert await reader.get(TelegramPendingFileRow, (e.link.id, file["message_id"])) is None
     assert len(calls) == len(releases) == 1 and e.bus.inbound_queue.empty()

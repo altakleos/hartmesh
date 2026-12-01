@@ -168,7 +168,7 @@ async def send_file_part(channel, saved, capture) -> list[int]:
                     try:
                         if instance:
                             data = await retry_export(
-                                lambda: export.read(member.path, max_bytes=member.size, check_delivery=claimed),
+                                lambda: export.read(member.path, thread_id=prepared.record.scope.thread_id, max_bytes=member.size, check_delivery=claimed),
                                 current=current,
                                 retry_seconds=services.config.files.retry_seconds,
                                 retry_max_seconds=services.config.files.retry_max_seconds,

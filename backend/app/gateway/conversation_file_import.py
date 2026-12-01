@@ -8,7 +8,7 @@ from pathlib import PurePosixPath
 from typing import Annotated, Literal
 
 from fastapi import HTTPException, Request
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -46,14 +46,63 @@ class ConversationSource(BaseModel):
     path: str = Field(min_length=1, max_length=4096)
 
 
-class PresentedFileSelection(BaseModel):
+class SynthSource(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    source_thread_id: ThreadId
-    source_run_id: str = Field(min_length=1, max_length=256)
+
+    instance_id: str = Field(pattern=r"^[0-9a-f]{32}$")
     path: str = Field(min_length=1, max_length=4096)
 
-    def as_source(self) -> ConversationSource:
-        return ConversationSource(thread_id=self.source_thread_id, run_id=self.source_run_id, path=self.path)
+
+class SynthLibrarySource(SynthSource):
+    """A file of a synth's library, for a person with access to the synth."""
+
+    kind: Literal["synth_library"] = "synth_library"
+
+    def place(self):
+        return "library", None
+
+
+class SynthAssignmentSource(SynthSource):
+    """A file of one of a synth's assignments, for a person with access to the synth."""
+
+    kind: Literal["synth_assignment"] = "synth_assignment"
+    work_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+
+    def place(self):
+        return "assignment", self.work_id
+
+
+class SynthWorkingFileSource(SynthSource):
+    """Any file of a synth conversation, for a person who may read that conversation."""
+
+    kind: Literal["synth_working_file"] = "synth_working_file"
+    thread_id: ThreadId
+
+    def place(self):
+        return "conversation", self.thread_id
+
+
+SynthFileSource = Annotated[SynthLibrarySource | SynthAssignmentSource | SynthWorkingFileSource, Field(discriminator="kind")]
+
+
+class PresentedFileSelection(BaseModel):
+    """A file a finished answer presented, or a file of a synth named by its place."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    source_thread_id: ThreadId | None = None
+    source_run_id: str | None = Field(default=None, min_length=1, max_length=256)
+    path: str | None = Field(default=None, min_length=1, max_length=4096)
+    source: SynthFileSource | None = None
+
+    @model_validator(mode="after")
+    def one_source(self):
+        presented = (self.source_thread_id, self.source_run_id, self.path)
+        if any(value is None for value in presented) if self.source is None else any(value is not None for value in presented):
+            raise ValueError("Name one file: a presented one by its conversation, answer and path, or a synth's by its place")
+        return self
+
+    def as_source(self):
+        return self.source or ConversationSource(thread_id=self.source_thread_id, run_id=self.source_run_id, path=self.path)
 
 
 class SharedPublicationSource(BaseModel):
@@ -64,7 +113,7 @@ class SharedPublicationSource(BaseModel):
     sha256: str = Field(pattern="^[a-f0-9]{64}$")
 
 
-FileSource = Annotated[ConversationSource | SharedPublicationSource, Field(discriminator="kind")]
+FileSource = Annotated[ConversationSource | SharedPublicationSource | SynthLibrarySource | SynthAssignmentSource | SynthWorkingFileSource, Field(discriminator="kind")]
 
 
 @dataclass(frozen=True)
@@ -179,13 +228,13 @@ def _read_opened(file, maximum_bytes):
 
 async def read_presented(request, thread_id, path, *, maximum_bytes=None):
     """Read a regular presented output, or just its current size and modification time."""
-    relative = _output_relative(path)
-    if relative is None:
-        raise _missing()
     if await require_conversation(request, thread_id):
         from app.gateway.conversation_file_home import read_agent_presented_file
 
         return await read_agent_presented_file(request, thread_id, path, maximum_bytes=maximum_bytes)
+    relative = _output_relative(path)
+    if relative is None:
+        raise _missing()
     if getattr(request.app.state, "storage_spaces_enabled", False):
         actor = await _actor(request)
         with storage_actor_scope(actor):
@@ -223,7 +272,9 @@ async def receipt_paths(request, thread_id, run_id, scope):
     events = await get_run_event_store(request).list_events(thread_id, run_id, event_types=["run.delivery"], limit=2, user_id=user_id)
     if len(events) != 1 or not isinstance(content := events[0].get("content"), dict):
         return []
-    return [path for path in presented_paths(content) if _output_relative(path) is not None]
+    from app.gateway.conversation_file_home import presentable
+
+    return [path for path in presented_paths(content) if (presentable(path) if scope[0] == "agent" else _output_relative(path) is not None)]
 
 
 def _no_longer_shared():
@@ -314,20 +365,46 @@ async def _shared_capture(request: Request, source: SharedPublicationSource, max
     return CapturedFile(PurePosixPath(row["path"]).name, content, digest, recheck, admit)
 
 
-async def capture_source(request, source: ConversationSource | SharedPublicationSource, *, maximum_bytes: int, home_destination=False, acknowledge_disclosure=False):
+async def capture_source(request, source, *, maximum_bytes: int, home_destination=None, acknowledge_disclosure=False):
+    """Read one source as the caller. ``home_destination`` is the synth whose conversation receives it, if one does."""
     if isinstance(source, SharedPublicationSource):
         return await _shared_capture(request=request, source=source, maximum_bytes=maximum_bytes)
+    if isinstance(source, SynthSource):
+        return await _synth_capture(request=request, source=source, maximum_bytes=maximum_bytes, home_destination=home_destination, acknowledge_disclosure=acknowledge_disclosure)
     if not isinstance(source, ConversationSource):
         raise HTTPException(422, "Unknown file source")
     return await _conversation_capture(request=request, source=source, maximum_bytes=maximum_bytes, home_destination=home_destination, acknowledge_disclosure=acknowledge_disclosure)
 
 
+@require_permission("agents", "read")
+async def _synth_capture(request: Request, source: SynthSource, maximum_bytes: int, home_destination: str | None, acknowledge_disclosure: bool):
+    from app.gateway.synth_files import open_area, read_area
+
+    kind, key = source.place()
+    if home_destination is not None:
+        if source.instance_id != home_destination:
+            raise HTTPException(403, {"code": "not-between-agents"})
+        # Everyone with access opens the other two places already.
+        if kind == "conversation" and not acknowledge_disclosure:
+            raise HTTPException(409, {"code": "disclosure-needs-confirmation"})
+    area = await open_area(request, source.instance_id, kind, key)
+    payload, _ = await read_area(area, source.path, max_bytes=maximum_bytes)
+
+    async def recheck():
+        await read_area(await open_area(request, source.instance_id, kind, key), source.path, max_bytes=None)
+
+    async def admit(session):
+        await area.admit(session, lock=False)
+
+    return CapturedFile(PurePosixPath(source.path).name, payload, await run_file_io(lambda: hashlib.sha256(payload).hexdigest()), recheck, admit)
+
+
 @require_permission("threads", "read")
 @require_permission("runs", "read")
-async def _conversation_capture(request: Request, source: ConversationSource, maximum_bytes: int, home_destination: bool, acknowledge_disclosure: bool):
+async def _conversation_capture(request: Request, source: ConversationSource, maximum_bytes: int, home_destination: str | None, acknowledge_disclosure: bool):
     scope = await conversation_scope(request, source.thread_id)
-    if home_destination:
-        if scope[0] == "agent":
+    if home_destination is not None:
+        if scope[0] == "agent" and scope[1] != home_destination:
             raise HTTPException(403, {"code": "not-between-agents"})
         if not acknowledge_disclosure:
             raise HTTPException(409, {"code": "disclosure-needs-confirmation"})
@@ -343,9 +420,16 @@ async def _conversation_capture(request: Request, source: ConversationSource, ma
         if scope[0] == "agent":
             await read_presented(request, source.thread_id, source.path)
 
+    source_area = None
+    if scope[0] == "agent":
+        from app.gateway.synth_files import open_area
+
+        source_area = await open_area(request, scope[1], "conversation", source.thread_id)
+
     async def admit(session):
-        if scope[0] != "ordinary":
-            raise HTTPException(403, {"code": "not-between-agents"})
+        if source_area is not None:
+            # The destination's rows are locked already; this only reads.
+            return await source_area.admit(session, lock=False)
         row = await session.get(ThreadMetaRow, source.thread_id, populate_existing=True, with_for_update={"read": True})
         if row is None or (row.user_id, row.incarnation or coerce_iso(row.created_at)) != scope[1:] or await session.get(AgentConversationRow, source.thread_id) is not None:
             raise _missing()
