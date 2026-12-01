@@ -3064,8 +3064,9 @@ def bash_tool(
       output redirected, e.g. `your-command > /mnt/user-data/workspace/server.log 2>&1 &`, then check
       the log file or poll the port. A long-lived process run in the foreground blocks the turn until
       it is killed at the command timeout.
-    - A command that writes files the user should receive can hand them
-      over in the same call: name them under `present`. Once the command has run, each named file that
+    - Name files the user should receive under `present` in the command that writes them.
+      Use `/mnt/user-data/outputs` in an ordinary chat. In a synth run, use the working folder or library.
+      Once the command has run, each named file that
       has qualifying metadata is registered as a mutable output reference and named under "Presented to
       the user". This validates observed metadata, not immutable contents or completed human retrieval;
       current access still applies. Missing or stale outputs are named on a "Not attached:" line. Do not call `present_files` for files
@@ -3075,10 +3076,9 @@ def bash_tool(
     Args:
         command: The bash command to execute. Always use absolute paths for files and directories.
         description: Optional short explanation of this command shown in the UI.
-        present: Absolute paths to files this command writes for the user. Use `/mnt/user-data/outputs`
-            in a personal chat, or the run's working folder or library for a synth. Name finished files only, not intermediate ones a
-            later step reads. Leave it out when the command makes nothing for the user, and when you are a
-            delegated task: report the paths to the agent that delegated instead.
+        present: Absolute paths to finished files this command writes for the user. Leave it out
+            when the command makes nothing for the user. Delegated tasks report the paths to the
+            agent that delegated.
     """
     # A file named under ``present`` counts as this command's only if it was
     # modified after this moment.

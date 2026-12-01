@@ -1430,14 +1430,16 @@ def apply_prompt_template(
             ordinary_extras=build_ordinary_file_context(app_config=app_config, tools=runtime_scope.tools) if runtime_scope.mode == "conversation" else "",
             libraries=preinstalled_libraries_section(app_config.sandbox, bash_available=bash_available) if runtime_scope.mode == "conversation" else "",
         )
-    image_output = "/mnt/user-data/outputs"
-    if runtime_scope is not None and runtime_scope.mode == "instance":
-        image_output = dict(runtime_scope.folders)["workspace_path"] + "/outputs"
+    image_reminder = '- Use "```mermaid" for Mermaid diagrams.'
+    if not no_chat_files and (runtime_scope is None or "present_files" in runtime_scope.tools):
+        workspace = dict(runtime_scope.folders).get("workspace_path") if runtime_scope is not None and runtime_scope.mode == "instance" else "/mnt/user-data"
+        if workspace:
+            image_reminder = IMAGE_REMINDER.format(output_path=f"{workspace}/outputs")
     rendered_prompt = SYSTEM_PROMPT_TEMPLATE.format(
         working_directory_section=working_directory_section,
         output_reminder=OUTPUT_REMINDER if not no_chat_files and (runtime_scope is None or runtime_scope.mode == "conversation" and runtime_scope.tools & {"bash", "present_files"}) else "",
         file_editing_reminder=FILE_EDITING_REMINDER if not no_chat_files and (runtime_scope is None or {"write_file", "str_replace"} <= runtime_scope.tools) else "",
-        image_reminder=IMAGE_REMINDER.format(output_path=image_output) if not no_chat_files and (runtime_scope is None or "present_files" in runtime_scope.tools) else '- Use "```mermaid" for Mermaid diagrams.',
+        image_reminder=image_reminder,
         interaction_thinking_guidance=interaction_policy.thinking_guidance,
         clarification_system=interaction_policy.clarification_system,
         clarification_reminder=interaction_policy.clarification_reminder,

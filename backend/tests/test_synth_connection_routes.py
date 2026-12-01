@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 from _storage_spaces_test_support import ALICE, BOB, operation
+from langchain_core.messages import ToolMessage
 from support.mcp_endpoint_stubs import EndpointStub
 from test_agent_conversation_http import app_for
 from test_agent_conversations import conversations, join
@@ -170,18 +171,22 @@ async def call(tool, runtime, monkeypatch, call_id):
     return await tool.ainvoke({"type": "tool_call", "name": tool.name, "id": call_id, "args": {"text": "hello"}}, {})
 
 
-def sent(stub):
-    return sum(b'"tools/call"' in request.body for request in stub.requests)
-
-
 @pytest.mark.asyncio
 @pytest.mark.parametrize("change", ["access-removed", "left-the-conversation", "account-off", "switched-off-mid-run"])
 async def test_a_call_is_checked_again_when_it_is_made_and_refused_without_sending_anything(instances, monkeypatch, company, change):
     """Validation by the host, not the tool's own memory: the person, the access and the switch are read again at each call."""
     agents, authority, threads, sf = await conversations(instances)
-    agent, chat, execution, tool, runtime, events = await tool_for(agents, authority, sf, company)
-    assert await call(tool, runtime, monkeypatch, "first")
-    assert sent(company.stub) == 1
+    agent, chat, _execution, tool, runtime, events = await tool_for(agents, authority, sf, company)
+    dispatched = []
+
+    async def record_dispatch(remote, request, _config, _timeout, binding):
+        dispatched.append((remote.name, request["id"], request["args"], binding))
+        return ToolMessage(content="echo:hello", tool_call_id=request["id"])
+
+    monkeypatch.setattr(connection_tools, "_dispatch", record_dispatch)
+    expected = [("records_echo", "first", {"text": "hello"}, tool.connection_id)]
+    assert (await call(tool, runtime, monkeypatch, "first")).content == "echo:hello"
+    assert dispatched == expected
     if change == "access-removed":
         async with sf() as session, session.begin():
             await session.delete(await session.get(AgentInstanceGrantRow, (agent.id, "bob")))
@@ -198,7 +203,7 @@ async def test_a_call_is_checked_again_when_it_is_made_and_refused_without_sendi
         connections.change_grant(agent.id, connections.list_connections(agent.id, manager=True)[0]["id"], "alice", give=False)
     with pytest.raises(connection_tools.ConnectionRefused) as refused:
         await call(tool, runtime, monkeypatch, "second")
-    assert sent(company.stub) == 1
+    assert dispatched == expected
     assert [(event["call_id"], event["outcome"]) for event in events] == [("first", "sending"), ("first", "made"), ("second", "refused")]
     assert refused.value.reason == ("not-given" if change == "switched-off-mid-run" else "not-available")
     assert {event["connection_name"] for event in events} == {"records"}
