@@ -225,9 +225,8 @@ def test_hosted_qualification_verifies_both_images_before_boot_and_uses_the_ship
     assert steps.index(verification) < steps.index(boot)
     assert "verify-candidate" in verification["run"] and "GITHUB_SHA" in verification["run"]
     assert "frontend" in verification["run"] and "backend" in verification["run"]
-    older = next(step for step in steps if step.get("name") == "Install connection rollback bundles")
-    for commit in ("d9d1a21a4451b13d0919c665b51b7635aba9fc91", "40aa905acbb4e7d890b0a4840a9915de0a710ea9", "b2548de9ae0ee664c526fcbad294aec5f1ad75f9"):
-        assert commit in older["run"]
+    # Bundles from before synths cannot run on a pool of synth slots, so none is installed to roll back to.
+    assert not any(step.get("name") == "Install connection rollback bundles" for step in steps)
     rehearsal = next(step for step in steps if step.get("name") == "Exercise company connections with mounted employees")
     assert "test_compose_agent_connections.py" in rehearsal["run"]
     assert "pytest.importorskip" not in (root / "backend/tests/test_compose_agent_connections.py").read_text()
