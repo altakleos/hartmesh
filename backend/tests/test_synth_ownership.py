@@ -248,6 +248,43 @@ async def test_a_synth_that_is_not_the_callers_to_give_is_refused_in_that_order(
 
 
 @pytest.mark.asyncio
+async def test_hand_overs_beside_a_running_reply_never_wait_for_each_other_in_a_circle(instances):
+    """A reply checks the Home's row and then the synth's; a hand-over takes them in the same order."""
+    from sqlalchemy.exc import DBAPIError
+
+    agents, authority, sf, _lifecycle, _attachments, _provider, _memory = await lifecycle_fixture(instances)
+    if sf.kw["bind"].dialect.name != "postgresql":
+        pytest.skip("SQLite has one writer at a time")
+    people(agents)
+    agent = await create(agents, shared_with=CAROL)
+    chat = await authority.create(actor=CAROL, instance_id=agent.id)
+    reply = await authority.execution(actor=CAROL, thread_id=chat["thread_id"])
+    stop, failures, checked = asyncio.Event(), [], [0]
+
+    async def running():
+        while not stop.is_set():
+            try:
+                await reply.validate()
+                checked[0] += 1
+            except DBAPIError as exc:
+                failures.append(repr(exc.orig)[:120])
+
+    replies = [asyncio.create_task(running()) for _ in range(2)]
+    owner, other = ALICE, BOB
+    try:
+        for _ in range(20):
+            try:
+                await hand_over(agents, actor=owner, instance_id=agent.id, operation_id=operation(), owner_id=other.subject_id)
+                owner, other = other, owner
+            except DBAPIError as exc:
+                failures.append(repr(exc.orig)[:120])
+    finally:
+        stop.set()
+        await asyncio.wait_for(asyncio.gather(*replies), 30)
+    assert failures == [] and checked[0] > 0
+
+
+@pytest.mark.asyncio
 async def test_two_hand_overs_at_once_end_in_one_done_and_one_refused(instances):
     agents, _files, sf, _catalog = instances
     people(agents)

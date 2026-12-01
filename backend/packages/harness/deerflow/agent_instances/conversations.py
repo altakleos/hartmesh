@@ -97,6 +97,25 @@ class AgentExecution:
             raise AgentDenied("Synchronous instance operations cannot block their authority loop")
         return asyncio.run_coroutine_threadsafe(self._validate(environment), self.owner_loop).result()
 
+    async def _owner_now(self):
+        async with self.authority.instances._sf() as session:
+            return await session.scalar(select(AgentInstanceRow.owner_id).where(AgentInstanceRow.id == self.instance.id, AgentInstanceRow.status != "deleted"))
+
+    def owner_now_sync(self):
+        """Who owns the synth at this moment, read again; the run's own copy may predate a change of owner.
+
+        Without a host loop the run's copy is all there is.
+        """
+        if self.owner_loop is None:
+            return self.instance.owner_id
+        try:
+            current = asyncio.get_running_loop()
+        except RuntimeError:
+            current = None
+        if current is self.owner_loop or not self.owner_loop.is_running():
+            raise AgentDenied("Synchronous instance operations cannot block their authority loop")
+        return asyncio.run_coroutine_threadsafe(self._owner_now(), self.owner_loop).result()
+
 
 class AgentConversations:
     def __init__(self, instances, *, session_factory=None):

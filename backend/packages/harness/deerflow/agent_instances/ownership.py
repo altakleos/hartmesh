@@ -65,6 +65,23 @@ async def hold_people(session, user_ids) -> None:
             await session.execute(text("SELECT pg_advisory_xact_lock(hashtext(:key))"), {"key": "agent-personal:" + user_id})
 
 
+async def lock_synth(session, instance_id):
+    """The synth's row, locked after its Home's, as every transaction that also locks the Home takes them.
+
+    A change of owner writes a completed operation that refers to the Home, which
+    holds the Home's row too: taken in the other order it would wait in a circle
+    with a reply's admission or a lifecycle change. None without a row.
+    """
+    home_id = await session.scalar(select(AgentInstanceRow.home_id).where(AgentInstanceRow.id == instance_id))
+    if home_id is not None:
+        await session.execute(select(SpaceRow.id).where(SpaceRow.id == home_id).with_for_update())
+    row = await session.scalar(select(AgentInstanceRow).where(AgentInstanceRow.id == instance_id).with_for_update().execution_options(populate_existing=True))
+    if row is not None and row.home_id != home_id:
+        # Bound to its Home between the two reads: only a creation does that, and it is not changed here.
+        raise AgentConflict("The synth changed; try again")
+    return row
+
+
 async def require_room(agents, session, user_id, *, named=True):
     """Refuse when this person owns as many synths as one person may; the caller holds their key.
 
@@ -178,7 +195,7 @@ async def hand_over(agents, *, actor, instance_id, operation_id, owner_id):
         async with agents._sf() as session, session.begin():
             await agents._reserve_writer(session)
             await hold_people(session, (actor.subject_id, owner_id))
-            row = (await session.execute(select(AgentInstanceRow).where(AgentInstanceRow.id == instance_id).with_for_update())).scalar_one_or_none()
+            row = await lock_synth(session, instance_id)
             done = await recorded_change(session, instance_id, operation_id=operation_id, actor_id=actor.subject_id, action=HAND_OVER) if row is not None else None
             if done is not None:
                 # Sent again after it succeeded, when the giver is no longer the owner.

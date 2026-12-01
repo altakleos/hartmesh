@@ -98,7 +98,8 @@ async def change_many(agents, *, actor, instance_ids, add=(), remove=(), removed
         except (AgentDenied, NotOwner, Ownerless):
             results.append({"instance_id": instance_id, "outcome": REFUSED, "reason": "unavailable"})
             continue
-        gone = [item.user_id for item in changes if (item.change, item.outcome) == ("remove", DONE)]
+        # Also when the row was gone already: an unshare sent again stops what an earlier one failed to stop.
+        gone = [item.user_id for item in changes if item.change == "remove" and item.outcome in (DONE, UNCHANGED)]
         if removed is not None and gone:
             await removed(instance_id, gone)
         outcome = DONE if any(item.outcome == DONE for item in changes) else UNCHANGED

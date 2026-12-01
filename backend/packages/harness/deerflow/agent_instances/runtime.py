@@ -229,9 +229,14 @@ def network_card_allowed(context: Mapping[str, object] | None) -> bool | None:
 
 def check_network_decision(context: Mapping[str, object] | None, decision: str) -> None:
     allowed = network_card_allowed(context)
-    if allowed is not None and (decision == "allow_sandbox" or (decision != "deny" and not allowed)):
-        instance = context[AGENT_EXECUTION_CONTEXT_KEY].instance
-        raise Ownerless(instance.name) if instance.owner_id is None else NotOwner(instance.name, instance.owner_id)
+    if allowed is None or decision == "deny":
+        return
+    execution = context[AGENT_EXECUTION_CONTEXT_KEY]
+    instance = execution.instance
+    # The run began for its owner; a hand-over or a change of owner since then is read here.
+    owner_id = execution.owner_now_sync() if allowed and decision != "allow_sandbox" else instance.owner_id
+    if decision == "allow_sandbox" or not allowed or owner_id != instance.owner_id:
+        raise Ownerless(instance.name) if owner_id is None else NotOwner(instance.name, owner_id)
 
 
 def network_denial_artifact(provider, sandbox_id: str, result):

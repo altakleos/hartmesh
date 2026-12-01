@@ -384,6 +384,34 @@ async def test_a_removed_persons_reply_stops_and_nobody_elses(instances, monkeyp
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("bulk", [False, True])
+async def test_an_unshare_sent_again_stops_a_reply_the_first_one_did_not(instances, monkeypatch, bulk):
+    agents, authority, sf, _lifecycle, _attachments, _provider, _memory = await lifecycle_fixture(instances)
+    people(agents)
+    agent = await create(agents)
+    await share(agents, agent, BOB)
+    async with client_for(agents, authority, sf, monkeypatch, ALICE) as client:
+
+        async def unshare():
+            if bulk:
+                return (await client.post("/api/agent-instances/sharing", json={"instance_ids": [agent.id], "remove": ["bob"]})).json()["results"][0]["people"][0]["outcome"]
+            return (await client.delete(f"/api/agent-instances/{agent.id}/sharing/bob")).json()["outcome"]
+
+        assert await unshare() == "done"
+        # A reply that escaped the first cancel, as when a cancel request failed.
+        manager = client._transport.app.state.run_manager
+        record = await manager.create("thread-escaped", user_id="bob", metadata={"agent_instance_id": agent.id})
+        record.status, record.task = type(record.status).running, asyncio.create_task(asyncio.sleep(60))
+        try:
+            assert await unshare() == "unchanged"
+            await asyncio.sleep(0)
+            assert record.abort_event.is_set()
+        finally:
+            record.task.cancel()
+            await asyncio.gather(record.task, return_exceptions=True)
+
+
+@pytest.mark.asyncio
 async def test_a_removed_persons_runs_of_another_process_and_their_large_jobs_are_asked_to_stop(repo):  # noqa: F811
     await seed_source(repo)
     await submit(repo)

@@ -96,7 +96,7 @@ async def give_owner(agents, actor, *, instance_id, owner_id, operation_id):
             # Holding the person's key, their account cannot be turned off before the commit.
             await ownership.hold_people(session, [owner_id])
             await _require_administrator(agents, actor, session=session)
-            row = await session.get(AgentInstanceRow, instance_id, with_for_update=True, populate_existing=True)
+            row = await ownership.lock_synth(session, instance_id)
             if row is None or row.sharing != SHARED or row.status not in ownership.LIVE:
                 return "unavailable"
             done = await ownership.recorded_change(session, instance_id, operation_id=operation_id, actor_id=actor.subject_id, action=ownership.ASSIGN_OWNER)

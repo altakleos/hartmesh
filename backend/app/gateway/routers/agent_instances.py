@@ -19,7 +19,7 @@ from deerflow.agent_instances import agent_access
 from deerflow.agent_instances.brief import BRIEF_MAX, brief_revision, document_of, validated_settings
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied, NotOwner, Ownerless
 from deerflow.agent_instances.service import AgentInstances
-from deerflow.agent_instances.sharing import DONE, change_many, change_person, people_of
+from deerflow.agent_instances.sharing import change_many, change_person, people_of
 from deerflow.agents.memory.manager import MemoryConflictError, MemoryCorruptionError, _get_host_memory_manager
 from deerflow.config.agents_api_config import get_agents_api_config
 from deerflow.spaces.contract import PrincipalRef, SpaceConflict, SpaceDenied
@@ -354,8 +354,8 @@ async def share_instance(instance_id: str, user_id: str, request: Request):
 @require_permission("agents", "read")
 async def unshare_instance(instance_id: str, user_id: str, request: Request):
     outcome = await change_person(await _service(request), actor=await _actor(request), instance_id=instance_id, user_id=user_id, share=False)
-    if outcome == DONE:
-        await stop_work_of(request.app, instance_id, [user_id])
+    # Also when nothing was left to remove: sent again, it stops what an earlier one failed to stop.
+    await stop_work_of(request.app, instance_id, [user_id])
     return {"outcome": outcome}
 
 

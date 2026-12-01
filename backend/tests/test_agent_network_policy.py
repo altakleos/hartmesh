@@ -104,6 +104,19 @@ def test_manage_is_checked_again_when_the_answer_is_applied(context, decision, r
         runtime.check_network_decision(context, decision)
 
 
+@pytest.mark.parametrize("owner_now", ["new-owner", None])
+def test_a_run_begun_for_the_owner_allows_no_site_once_the_synth_changed_owner(monkeypatch, owner_now):
+    """A hand-over or an owner lost while the reply runs is read when the answer is applied."""
+    context = agent_context()
+    bound = context[AGENT_EXECUTION_CONTEXT_KEY]
+    monkeypatch.setattr(type(bound), "owner_now_sync", lambda self: owner_now)
+    with pytest.raises(Refusal) as error:
+        runtime.check_network_decision(context, "allow_temporary")
+    assert error.value.reason == ("not-owner" if owner_now else "ownerless")
+    monkeypatch.setattr(type(bound), "owner_now_sync", lambda self: "owner")
+    runtime.check_network_decision(context, "allow_temporary")
+
+
 def test_nobody_allows_a_site_for_a_synth_without_an_owner():
     context = agent_context(manage=False)
     bound = context[AGENT_EXECUTION_CONTEXT_KEY]
