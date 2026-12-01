@@ -6,7 +6,7 @@ The question, reason and expected response are shared with everyone with access.
 HartMesh handles attribution, current access and history. Domain rules
 and specialist validation remain in skills and optional trusted plugins.
 
-Authenticated humans can create and manage requests. During explicit Work
+The owner creates and manages requests. During explicit Work
 execution, the agent can ask for input and assess the exact set of factual
 replies, or revise an inadequate factual question. Human decisions and outcome
 acceptance remain authenticated human actions.
