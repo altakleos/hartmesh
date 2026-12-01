@@ -73,7 +73,9 @@ class WorkAttempt:
         return await self.service.report(execution, self, request)
 
     async def context(self, execution, *, response_offset=0):
-        return await self.service.context(execution, self, response_offset=response_offset)
+        from deerflow.agent_instances.earlier_files import told
+
+        return await told(execution, await self.service.context(execution, self, response_offset=response_offset))
 
     async def finish(self, execution, record, *, settled):
         self.retired = True

@@ -11,20 +11,16 @@ from datetime import UTC
 from sqlalchemy import select
 
 from deerflow.agent_instances import agent_access
-from deerflow.agent_instances.areas import ASSIGNMENT, BEFORE_UPGRADE, LIBRARY, place
+from deerflow.agent_instances.areas import ASSIGNMENT, BEFORE_UPGRADE, LIBRARY, Place, place
 from deerflow.agent_instances.contract import AgentDenied
+from deerflow.agent_instances.upgrade_move import is_file_change, is_own_step, unfinished
 from deerflow.persistence.agent_instances.model import AgentConversationRow, AgentInstanceRow
 from deerflow.persistence.spaces.files import SpaceFileOperationRow
 from deerflow.persistence.spaces.model import SpaceRow
 from deerflow.spaces.contract import HostActor, Permission, SpaceConflict
 from deerflow.spaces.recovery import SpaceRecovery
 
-FILE_CHANGES = frozenset(("put", "write", "mkdir", "rename", "remove", "copy"))
 OTHER_CONVERSATION = "other-conversation"
-
-
-def is_file_change(request) -> bool:
-    return isinstance(request, dict) and request.get("action") in FILE_CHANGES
 
 
 def named(request, home_id):
@@ -51,23 +47,29 @@ async def _readable(authority, session, instance, person, held, path):
     return binding is not None and binding.instance_id == instance.id and await authority._reads(session, where.key, person.subject_id)
 
 
-async def _view(authority, session, instance, person, held, operation):
-    """The change as this person is shown it, or None when it is not theirs to accept."""
+async def _view(authority, session, instance, person, held, operation, moving):
+    """The change as this person is shown it, or None when it is not theirs to accept.
+
+    ``moving`` is what an unfinished move of the earlier files has recorded. A change
+    that is not one of its steps was left pending before the upgrade, so its paths
+    name what only the owner opens, whatever they look like.
+    """
     if not is_file_change(operation.request):
         return None
     paths = named(operation.request, instance.home_id)
-    mine = bool(paths) and all([await _readable(authority, session, instance, person, held, path) for path in paths])
+    earlier = moving is not None and not is_own_step(operation.request, moving)
+    mine = not earlier and bool(paths) and all([await _readable(authority, session, instance, person, held, path) for path in paths])
     if not mine and not agent_access.manages(held):
         return None
-    where = place(paths[0]) if paths else None
-    shown = where is not None and await _readable(authority, session, instance, person, held, paths[0])
+    where = Place(BEFORE_UPGRADE, None, "") if earlier else place(paths[0]) if paths else None
+    shown = bool(paths) and where is not None and (earlier or await _readable(authority, session, instance, person, held, paths[0]))
     created = operation.created_at if operation.created_at.tzinfo else operation.created_at.replace(tzinfo=UTC)
     return {
         "operation_id": operation.operation_id,
         "generation": operation.generation,
         "action": operation.request["action"],
         "path": paths[0] if shown else None,
-        "place": where.kind if shown else OTHER_CONVERSATION,
+        "place": where.kind if earlier or shown else OTHER_CONVERSATION,
         "created_at": created.isoformat(),
     }
 
@@ -84,6 +86,9 @@ async def _synth(authority, session, actor, instance_id):
 async def pending(authority, *, actor, instance_id):
     """The pending file changes of a synth that this person may accept."""
     async with authority.instances._sf() as session:
+        row, _held = await _synth(authority, session, actor, instance_id)
+    moving = await unfinished(authority.instances.files, row.home_id)
+    async with authority.instances._sf() as session:
         row, held = await _synth(authority, session, actor, instance_id)
         home = await session.get(SpaceRow, row.home_id)
         rows = await session.scalars(
@@ -91,7 +96,7 @@ async def pending(authority, *, actor, instance_id):
             .where(SpaceFileOperationRow.space_id == row.home_id, SpaceFileOperationRow.phase == "pending", SpaceFileOperationRow.generation == home.generation)
             .order_by(SpaceFileOperationRow.created_at, SpaceFileOperationRow.operation_id)
         )
-        views = [await _view(authority, session, row, actor, held, operation) for operation in rows]
+        views = [await _view(authority, session, row, actor, held, operation, moving) for operation in rows]
     return [view for view in views if view is not None]
 
 
@@ -101,13 +106,14 @@ async def accept(authority, *, actor, instance_id, operation_id, generation) -> 
     agents.files._operation_id(operation_id)
     async with agents._sf() as session:
         row, _held = await _synth(authority, session, actor, instance_id)
+    moving = await unfinished(agents.files, row.home_id)
 
     async def mine(session):
         current, held = await _synth(authority, session, actor, instance_id)
         operation = await session.get(SpaceFileOperationRow, (row.home_id, operation_id))
         if current.home_id != row.home_id or operation is None or operation.phase != "pending" or operation.generation != generation:
             return None
-        return await _view(authority, session, current, actor, held, operation)
+        return await _view(authority, session, current, actor, held, operation, moving)
 
     async with agents._sf() as session:
         if await mine(session) is None:

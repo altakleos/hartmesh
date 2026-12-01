@@ -19,6 +19,7 @@ from deerflow.persistence.base import Base
 from deerflow.persistence.spaces.files import SpaceBackingRow, SpaceFileOperationRow
 from deerflow.persistence.spaces.lifecycle import SpaceAttachmentRow, SpaceBackupRow, SpaceMountRow, StorageHostReplacementRow
 from deerflow.persistence.spaces.model import SpaceEventRow, SpaceGrantRow, SpaceRow
+from deerflow.spaces import upgrade_record
 from deerflow.spaces.contract import Custody, MutationMode, Permission, PrincipalRef
 from deerflow.spaces.principals import HostPrincipalResolver
 from deerflow.spaces.registry import SpaceRegistry
@@ -60,6 +61,11 @@ async def prepare_file_home(e, tmp_path, monkeypatch):
         await writer.execute(update(AgentInstanceRow).where(AgentInstanceRow.id == view.id).values(home_id=home.id))
         await writer.execute(delete(SpaceGrantRow).where(SpaceGrantRow.space_id == home.id, SpaceGrantRow.principal_kind == "human"))
     agents.files = files
+    async with e.db.sessions() as reader:
+        slot = await reader.scalar(select(SpaceBackingRow.slot_id).where(SpaceBackingRow.space_id == home.id))
+    for folder in ("library", "conversations", "assignments"):
+        await asyncio.to_thread((catalog.verified[slot].data_path / folder).mkdir)
+    files.moved_homes[home.id] = upgrade_record.complete()
 
     async def quota(**kwargs):
         return {"available_bytes": 64 << 20, "available_inodes": 1024}

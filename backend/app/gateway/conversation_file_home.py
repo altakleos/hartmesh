@@ -3,12 +3,14 @@
 from fastapi import HTTPException
 
 from app.gateway.agent_conversations import inspection_for_read
+from app.gateway.deps import get_run_event_store
 from app.gateway.refusals import SynthUnavailable
 from app.gateway.routers.spaces import _ERRORS, _http_error
 from app.gateway.synth_files import AreaFileResponse, open_area, read_area
 from deerflow.agent_instances import areas
 from deerflow.agent_instances.agent_files import AgentFileRefusal
 from deerflow.agent_instances.contract import AgentDenied
+from deerflow.agent_instances.earlier_files import presented_root
 from deerflow.spaces.contract import SpaceDenied, SpaceNotFound
 from deerflow.spaces.filesystem import FileConflict, FileTooLarge, UnsafeSpacePath
 from deerflow.spaces.service import MAX_TRANSFER_BYTES
@@ -35,7 +37,10 @@ async def _shown(request, thread_id, path):
     where, relative = found
     if where is not None and where.kind == areas.CONVERSATION and where.key != thread_id:
         raise _missing()
-    return area.shown(where.root if where is not None else "outputs"), relative
+    root = where.root if where is not None else await presented_root(area.files, area.instance.home_id, get_run_event_store(request), thread_id, relative)
+    if root is None:
+        raise _missing()
+    return area.shown(root), relative
 
 
 async def admit_agent_presented_source(request, thread_id):

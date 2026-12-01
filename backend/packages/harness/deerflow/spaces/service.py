@@ -25,7 +25,7 @@ from sqlalchemy.exc import IntegrityError
 
 from deerflow.persistence.spaces.files import SpaceBackingRow, SpaceFileOperationRow
 from deerflow.persistence.spaces.model import SpaceGrantRow, SpaceRow
-from deerflow.spaces import directory_creation, trees
+from deerflow.spaces import directory_creation, trees, upgrade_record
 from deerflow.spaces.backings import BackingUnavailable, PreparedVolumeCatalog
 from deerflow.spaces.contract import Custody, FeatureBinding, InvalidPrincipal, MutationMode, Permission, PrincipalRef, Space, SpaceConflict, SpaceDenied, SpaceNotFound
 from deerflow.spaces.file_import import MAX_NAME_SUFFIX as MAX_NAME_SUFFIX
@@ -87,6 +87,8 @@ class SpaceFiles:
         # Called in the transaction that confirms a file operation, whoever
         # confirms it: the writer itself, or the settlement of its receipt.
         self.operation_confirmed = None
+        # What an upgrade did to each Home, once it is done for good.
+        self.moved_homes, self.emptied_homes = {}, set()
 
     async def _guard(self, session, admitted, requests, operation_id, *, confirmation_pending=None):
         from deerflow.spaces.workflows import _owner, probe
@@ -207,6 +209,8 @@ class SpaceFiles:
                     filesystem.mkdir(name)
                 except FileConflict:
                     filesystem.list_directory(name, limit=1)
+            if set(upgrade_record.FOLDERS) <= set(LAYOUT[kind][0]):
+                upgrade_record.bind(filesystem)
             fd = os.dup(filesystem._control_fd)
             try:
                 owner = os.fstat(fd)

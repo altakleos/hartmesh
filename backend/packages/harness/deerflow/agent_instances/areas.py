@@ -10,7 +10,7 @@ from dataclasses import dataclass, replace
 
 from sqlalchemy import select
 
-from deerflow.agent_instances import agent_access
+from deerflow.agent_instances import agent_access, upgrade_move
 from deerflow.agent_instances.contract import AgentDenied, InstanceIdentity, Refusal, ResidentFilesBusy
 from deerflow.persistence.agent_instances.model import AgentConversationRow, AgentInstanceRow
 from deerflow.persistence.agent_instances.work import AgentWorkRow
@@ -210,6 +210,7 @@ async def conversation_area(authority, *, actor, instance_id, thread_id) -> Area
     inspection = await authority.inspection(actor=actor, thread_id=thread_id)
     if inspection.instance.id != instance_id:
         raise AgentDenied("This conversation is unavailable")
+    await upgrade_move.require_moved(authority.instances.files, inspection.instance)
     return Area(authority, inspection.instance, actor, inspection.home_generation, CONVERSATION, thread_id, inspection.thread_incarnation)
 
 
@@ -220,4 +221,5 @@ async def synth_area(authority, *, actor, instance_id, kind, key=None) -> Area:
         raise AgentDenied("This synth is unavailable")
     host = agent_access.area(instance, actor)
     home = await authority.instances.files.registry.get(actor=host, space_id=instance.home_id)
+    await upgrade_move.require_moved(authority.instances.files, instance)
     return Area(authority, instance, actor, home.generation, kind, key)

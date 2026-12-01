@@ -127,6 +127,9 @@ ROUTES = {
     "attached-from-library": ("POST", CONVERSATION + "/from-library", {"json": {"operation_id": CREATION, "path": "missing.txt"}}),
     "work-files": ("GET", AGENT + f"/work/{WORK}/files", {}),
     "work-file": ("GET", AGENT + f"/work/{WORK}/files/content?path=missing.txt", {}),
+    "earlier-files": ("GET", AGENT + "/before-upgrade/files", {}),
+    "earlier-file": ("GET", AGENT + "/before-upgrade/files/content?path=missing.txt", {}),
+    "earlier-remove": ("POST", AGENT + "/before-upgrade/files/remove", {"json": {"operation_id": "5" * 32, "path": "missing.txt"}}),
     "take-back": ("POST", AGENT + "/library/remove-mine", {"json": {"operation_id": "4" * 32, "path": "missing.txt"}}),
     "keep": ("POST", AGENT + "/files/copy-to-my-files", {"json": {"source": {"kind": "synth_library", "instance_id": "{instance_id}", "path": "missing.txt"}}}),
     "recovery": ("GET", AGENT + "/files/recovery", {}),
@@ -140,8 +143,8 @@ ROUTES = {
     "thread-run": ("POST", "/api/threads/{thread_id}/runs", {"json": {"input": {"messages": []}}}),
     "thread-runs": ("GET", "/api/threads/{thread_id}/runs", {}),
     "thread-uploads": ("GET", "/api/threads/{thread_id}/uploads/list", {}),
-    "artifact": ("GET", "/api/threads/{thread_id}/artifacts/mnt/user-data/outputs/note.txt", {}),
-    "artifact-download": ("GET", "/api/threads/{thread_id}/artifacts/mnt/user-data/outputs/note.txt?download=true", {}),
+    "artifact": ("GET", "/api/threads/{thread_id}/artifacts/mnt/spaces/home/library/note.txt", {}),
+    "artifact-download": ("GET", "/api/threads/{thread_id}/artifacts/mnt/spaces/home/library/note.txt?download=true", {}),
     "thread-delete": ("DELETE", "/api/threads/{thread_id}", {}),
 }
 
@@ -219,7 +222,7 @@ async def surface(instances, tmp_path, monkeypatch):
     agent = await create(agents, custody="company", snapshot=snapshot)
     removed = await create(agents, custody="company", snapshot=definition())
     home = await agents.files.registry.get(actor=agent.principal, space_id=agent.home_id)
-    for path in ("library/note.txt", "outputs/note.txt"):
+    for path in ("library/note.txt",):
         await agents.files.write(actor=agent.principal, space_id=home.id, expected_generation=home.generation, operation_id=operation(), path=path, content=b"note", create=True)
     chat = await authority.create(actor=ALICE, instance_id=agent.id, creation_id=operation())
     removed_chat = await authority.create(actor=ALICE, instance_id=removed.id, creation_id=operation())
@@ -323,7 +326,16 @@ async def test_each_agent_route_gives_its_recorded_answer(surface, target):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("target", GONE)
 async def test_an_unknown_synth_a_deleted_one_and_one_the_caller_may_not_see_answer_byte_for_byte_alike(surface, target):
+    """Also while nothing can run there: whether it has a space is told only to a person with access."""
     identifier, thread = await _target(surface, target)
+
+    async def probe(instance_id=None):
+        # A deleted synth has no space any more that could fail to be verified.
+        if instance_id in (None, surface.removed.id):
+            return SimpleNamespace(execution="ready", reason=None)
+        return SimpleNamespace(execution="unavailable", reason="space-not-assigned" if instance_id == "f" * 32 else "space-unverified")
+
+    surface.agents.execution_probe = probe
     expected = json.dumps({"detail": "This synth is not available.", "reason": "unavailable"}, separators=(",", ":")).encode()
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=surface.app, raise_app_exceptions=False), base_url="http://test", cookies={"access_token": "fixture"}) as client:
         for name, (method, path, options) in ROUTES.items():

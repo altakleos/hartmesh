@@ -9,7 +9,7 @@ from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from pydantic import Field, model_validator
 
-from app.gateway.agent_discovery import view
+from app.gateway.agent_discovery import view, views
 from app.gateway.authz import require_permission
 from app.gateway.refusals import SynthUnavailable, unavailable_response
 from app.gateway.routers.spaces import StrictRequest, _actor, _http_error
@@ -134,7 +134,7 @@ async def list_instances(request: Request, limit: int = Query(100, ge=1, le=500)
     service = await _service(request)
     actor = await _actor(request)
     instances = await service.list(actor=actor, relation=relation, limit=limit, offset=offset, include_provisioning=include_provisioning)
-    return {"instances": [view(instance) for instance in instances], "ai_assistants": await service.personal_counts(actor=actor), "unfinished": jsonable_encoder(await service.unfinished(actor=actor))}
+    return {"instances": await views(service, actor, instances), "ai_assistants": await service.personal_counts(actor=actor), "unfinished": jsonable_encoder(await service.unfinished(actor=actor))}
 
 
 @router.post("", status_code=201)
@@ -156,7 +156,7 @@ async def create_instance(body: CreateInstance, request: Request):
         instance = await service.create(actor=actor, creation_id=body.creation_id, name=body.name, custody=body.custody, definition=definition)
     except AgentDenied as exc:
         raise HTTPException(403, str(exc)) from None
-    return view(instance)
+    return await view(service, actor, instance)
 
 
 @router.get("/{instance_id}")
@@ -234,7 +234,7 @@ async def create_company_copy(instance_id: str, body: CreateCompanyCopy, request
         instance = await service.create(actor=actor, creation_id=body.creation_id, name=body.name, custody="company", definition=snapshot, copy_from=instance_id, copy_generation=body.generation)
     except CompanyProvisioningDenied as exc:
         raise HTTPException(403, str(exc)) from None
-    return view(instance)
+    return await view(service, actor, instance)
 
 
 @router.get("/{instance_id}/definition")
@@ -320,8 +320,8 @@ async def instance_grants(instance_id: str, request: Request):
 @router.patch("/{instance_id}")
 @require_permission("agents", "write")
 async def rename_instance(instance_id: str, body: RenameInstance, request: Request):
-    instance = await (await _service(request)).rename(actor=await _actor(request), instance_id=instance_id, expected_generation=body.generation, name=body.name)
-    return view(instance)
+    service, actor = await _service(request), await _actor(request)
+    return await view(service, actor, await service.rename(actor=actor, instance_id=instance_id, expected_generation=body.generation, name=body.name))
 
 
 @router.post("/{instance_id}/conversations", status_code=201)
@@ -421,7 +421,7 @@ async def change_lifecycle(instance_id: str, body: LifecycleChange, request: Req
 
         release = await release_deleted_space(request.app, result["instance"].home_id)
         result["space_released"] = release.get("complete") is True and release.get("slot_released") is True
-    return {**result, "instance": view(result["instance"])}
+    return {**result, "instance": await view(service, actor, result["instance"])}
 
 
 class AbandonLifecycle(StrictRequest):
@@ -440,7 +440,7 @@ async def abandon_lifecycle(instance_id: str, body: AbandonLifecycle, request: R
     await service.get(actor=actor, instance_id=instance_id, owner=True, include_deleted=True)
     await _lifecycle_ready(service, instance_id, allow_unverified=True)
     result = await InstanceLifecycle(service, proposal_admission=_proposal_admission(request, actor, write=True)).abandon(actor=actor, instance_id=instance_id, expected_generation=body.generation, operation_id=body.operation_id)
-    return {**result, "instance": view(result["instance"])}
+    return {**result, "instance": await view(service, actor, result["instance"])}
 
 
 class CreateMemoryFact(StrictRequest):

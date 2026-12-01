@@ -7,14 +7,17 @@ from sqlalchemy import and_
 from sqlalchemy.orm import aliased
 
 from app.telegram_bots.attention_authority import prepare_attention
+from app.telegram_bots.instance_file_exports import require_moved
 from app.telegram_bots.producer import DeliveryClaimRetired, ProductSourceRetired
 from app.telegram_bots.work_actions import same_body
 from deerflow.agent_instances import agent_access
+from deerflow.agent_instances.earlier_files import for_everyone
 from deerflow.agent_instances.work_contract import WorkOutcome, WorkSource
 from deerflow.persistence.agent_instances.work import AgentWorkRow
 from deerflow.persistence.spaces.model import SpaceGrantRow, SpaceRow
 from deerflow.spaces.contract import Permission, PrincipalRef, SpaceDenied
 from deerflow.spaces.service import SpaceFiles
+from deerflow.spaces.upgrade_record import moved, resolve
 from deerflow.utils.file_io import await_drained
 
 
@@ -81,12 +84,23 @@ class _WorkFileExport:
             self._current()
             admission = await prepare_attention(self.reader, self.link)
 
+            path, home_id = self.source["path"], self.instance.home_id
+            earlier = False
+            if self.source["space_id"] == home_id:
+                record = await require_moved(self.files, home_id)
+                path, earlier = resolve(record, path), moved(record, path)
+                if not earlier and not for_everyone(path):
+                    raise SpaceDenied("The original result file is unavailable")
+
             async def admitted(writer, rows):
                 await self._admit(admission, writer, rows, check_delivery=check_delivery, projection=projection, require_write=require_write)
+                # What the synth held before the upgrade is for its owner only.
+                if earlier and not agent_access.manages(await agent_access.access(writer, self.instance.id, self.link.owner_user_id)):
+                    raise SpaceDenied("The original result file is unavailable")
 
             result = None
             try:
-                result = await self.files.export_file(actor=self.actor, space_id=self.source["space_id"], path=self.source["path"], max_bytes=max_bytes, follow_symlinks=False, controller_admission=admitted)
+                result = await self.files.export_file(actor=self.actor, space_id=self.source["space_id"], path=path, max_bytes=max_bytes, follow_symlinks=False, controller_admission=admitted)
                 self._current()
                 return result
             finally:

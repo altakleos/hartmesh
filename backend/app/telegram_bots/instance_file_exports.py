@@ -9,9 +9,10 @@ from app.telegram_bots.authority import AuthorityUnavailable, require
 from app.telegram_bots.instance_file_authority import _SCOPE
 from app.telegram_bots.links import BotLink
 from app.telegram_bots.policy import POLICIES, pending_discard
-from deerflow.agent_instances import agent_access
+from deerflow.agent_instances import agent_access, upgrade_move
 from deerflow.agent_instances.areas import CONVERSATION, presented
 from deerflow.agent_instances.contract import AgentDenied
+from deerflow.agent_instances.earlier_files import presented_root
 from deerflow.agent_instances.service import AgentInstances
 from deerflow.persistence.agent_instances.model import AgentConversationRow, AgentInstanceRow
 from deerflow.persistence.spaces.model import SpaceRow
@@ -19,17 +20,24 @@ from deerflow.persistence.telegram_bots.model import TelegramBotLinkRow, Telegra
 from deerflow.persistence.user.access import DisabledIdentityRow
 from deerflow.persistence.user.model import UserRow
 from deerflow.spaces.contract import Permission, PrincipalRef, SpaceDenied
-from deerflow.spaces.service import SpaceFiles
+from deerflow.spaces.service import SpaceFiles, SpaceOperationPending
 from deerflow.utils.file_io import await_drained
 
 
-def _relative_output(path, thread_id):
-    """The Home path of a file that this conversation's runs presented."""
+async def require_moved(files, home_id):
+    """Wait, as for any pending change of these files, until the earlier ones are moved."""
+    found = await upgrade_move.record(files, home_id)
+    if found is None:
+        raise SpaceOperationPending("The earlier files of this Home are being moved")
+    return found
+
+
+def _presented(path, thread_id):
+    """The place and path of a file that this conversation's runs presented."""
     found = presented(path) if type(path) is str and "\\" not in path and not any(ord(char) < 32 or ord(char) == 127 for char in path) else None
     if found is None or (found[0] is not None and found[0].kind == CONVERSATION and found[0].key != thread_id):
         raise ValueError("instance-output-path-unavailable") from None
-    where, relative = found
-    return f"{where.root if where is not None else 'outputs'}/{relative}"
+    return found
 
 
 @dataclass(frozen=True)
@@ -127,7 +135,7 @@ class _FileExport:
         return await await_drained(perform())
 
     async def read(self, path, *, thread_id, max_bytes, check_delivery=None):
-        relative = _relative_output(path, thread_id)
+        where, relative = _presented(path, thread_id)
         conversations = getattr(self.authority.app.state, "agent_conversations", None)
         if type(max_bytes) is not int or not 0 < max_bytes <= 50_000_000:
             raise ValueError("instance-export-limit-unavailable") from None
@@ -144,7 +152,12 @@ class _FileExport:
                 if conversations is None or binding is None or binding.instance_id != self.instance.id or not await conversations._reads(writer, thread_id, self.link.owner_user_id):
                     raise AgentDenied("The current file recipient is unavailable")
 
-            return await self.files.export_file(actor=self.host, space_id=self.instance.home_id, path=relative, max_bytes=max_bytes, follow_symlinks=False, controller_admission=admitted)
+            await require_moved(self.files, self.instance.home_id)
+            events = getattr(self.authority.app.state, "run_event_store", None)
+            root = where.root if where is not None else await presented_root(self.files, self.instance.home_id, events, thread_id, relative)
+            if root is None:
+                raise FileNotFoundError("The file is no longer available")
+            return await self.files.export_file(actor=self.host, space_id=self.instance.home_id, path=f"{root}/{relative}", max_bytes=max_bytes, follow_symlinks=False, controller_admission=admitted)
 
         return await await_drained(perform())
 

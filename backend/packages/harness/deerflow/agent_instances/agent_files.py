@@ -18,7 +18,7 @@ from deerflow.spaces.provision import HOST_WRITE_MARGIN_BYTES, HOST_WRITE_MIN_IN
 from deerflow.spaces.service import MAX_TRANSFER_BYTES, SpaceOperationPending
 from deerflow.utils.file_io import await_drained, run_file_io
 
-from . import agent_access
+from . import agent_access, upgrade_move
 from .areas import BEFORE_UPGRADE, CONVERSATION, HOME_ROOT, LIBRARY, paused, place, root_of
 from .contract import InstanceIdentity, Refusal, ResidentFilesBusy
 from .library import MAX_PATH, UPLOAD, LibraryFile
@@ -267,6 +267,7 @@ class AgentFiles:
                 await guard(session)
 
         try:
+            await upgrade_move.require_moved(files, instance)
             async with files.registry.admitted(actor=instance.principal, requests={instance.home_id: (Permission.READ, None)}, operation_id=(instance.home_id, operation_id)) as (session, admitted):
                 if admission is not None:
                     await admission(session, admitted)

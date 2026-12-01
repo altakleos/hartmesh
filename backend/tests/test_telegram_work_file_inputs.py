@@ -694,7 +694,7 @@ async def test_closed_saved_file_send_new_reaches_actual_chat_publication(work_d
                 if state == "uncertain":
                     assert pending is None and not questions and not reads
                 else:
-                    assert pending.agent_file_path == "uploads/statement.pdf" and len(questions) == 1 and reads == [True]
+                    assert pending.agent_file_path.startswith("conversations/") and pending.agent_file_path.endswith("/uploads/statement.pdf") and len(questions) == 1 and reads == [True]
             assert (await e.human.responses(actor=e.actor, request_id=request["id"]))["responses"] == []
             return
         assert len(started) == 1

@@ -13,8 +13,11 @@ from test_telegram_instance_publication import publication as publication
 
 from deerflow.agent_instances.contract import AgentDenied
 from deerflow.persistence.spaces.files import SpaceBackingRow
+from deerflow.runtime.events.store.memory import MemoryRunEventStore
+from deerflow.spaces import upgrade_record
 from deerflow.spaces.contract import SpaceDenied, SpaceNotFound
 from deerflow.spaces.filesystem import ConfinedFilesystem, FileTooLarge, UnsafeSpacePath
+from deerflow.spaces.service import SpaceOperationPending
 
 pytestmark = pytest.mark.asyncio
 
@@ -27,8 +30,13 @@ async def exports(file_admission, monkeypatch):
     e.http_app.state.storage_spaces = e.files
     view = await e.file_service.get(actor=e.actor, instance_id=e.link.agent_ref)
     home = await e.files.registry.get(actor=view.principal, space_id=e.home.id)
-    await e.files.mkdir(actor=view.principal, space_id=home.id, expected_generation=home.generation, operation_id=uuid4().hex, path="outputs")
-    await e.files.write(actor=view.principal, space_id=home.id, expected_generation=home.generation, operation_id=uuid4().hex, path="outputs/result.txt", content=b"result", create=True)
+    for folder in ("before-upgrade", "before-upgrade/outputs"):
+        await e.files.mkdir(actor=view.principal, space_id=home.id, expected_generation=home.generation, operation_id=uuid4().hex, path=folder)
+    await e.files.write(actor=view.principal, space_id=home.id, expected_generation=home.generation, operation_id=uuid4().hex, path="before-upgrade/outputs/result.txt", content=b"result", create=True)
+    # A run of this conversation presented the file before the upgrade.
+    e.files.moved_homes[home.id] = upgrade_record.complete() | {"entries": ["outputs"], "landed": upgrade_record.landed(["outputs"])}
+    e.http_app.state.run_event_store = e.events = MemoryRunEventStore()
+    await e.events.put(thread_id=e.thread_id, run_id="earlier", event_type="run.delivery", category="outputs", content={"presented_files": ["/mnt/user-data/outputs/result.txt"]})
     e.export_calls, e.native_reads = [], []
     original, read = e.files.export_file, ConfinedFilesystem.read_bytes
 
@@ -55,9 +63,31 @@ async def test_exports_as_the_human_without_execution_or_workspace(exports):
     e = exports
     access = await prepare_file_export(e.live.authority, e.link, current=lambda: e.active[0])
     assert await access.read("/mnt/user-data/outputs/result.txt", thread_id=e.thread_id, max_bytes=20) == b"result"
-    assert [(call[0].subject_id, *call[1:]) for call in e.export_calls] == [(e.actor.subject_id, e.home.id, "outputs/result.txt", 20)]
+    assert [(call[0].subject_id, *call[1:]) for call in e.export_calls] == [(e.actor.subject_id, e.home.id, "before-upgrade/outputs/result.txt", 20)]
     assert e.export_calls[0][0].space_id == e.home.id
-    assert e.native_reads == ["outputs/result.txt"]
+    assert e.native_reads == ["before-upgrade/outputs/result.txt"]
+    # A path no run of this conversation presented opens nothing, whoever asks and whatever lies there.
+    for path in ("/mnt/user-data/outputs/other.txt", "/mnt/spaces/home/outputs/other.txt"):
+        with pytest.raises(FileNotFoundError):
+            await access.read(path, thread_id=e.thread_id, max_bytes=20)
+    await e.events.delete_by_thread(e.thread_id)
+    await e.events.put(thread_id="another", run_id="earlier", event_type="run.delivery", category="outputs", content={"presented_files": ["/mnt/user-data/outputs/result.txt"]})
+    with pytest.raises(FileNotFoundError):
+        await access.read("/mnt/user-data/outputs/result.txt", thread_id=e.thread_id, max_bytes=20)
+    assert e.native_reads == ["before-upgrade/outputs/result.txt"]
+
+
+async def test_nothing_is_sent_while_the_earlier_files_are_being_moved(exports):
+    from app.telegram_bots.instance_file_exports import prepare_file_export
+
+    e = exports
+    access = await prepare_file_export(e.live.authority, e.link, current=lambda: e.active[0])
+    e.files.moved_homes.clear()
+    for path in ("/mnt/user-data/outputs/result.txt", f"/mnt/spaces/home/conversations/{e.thread_id}/outputs/a.txt", "/mnt/spaces/home/library/plan.txt"):
+        # The sender tries again, as it does while any change of these files is pending.
+        with pytest.raises(SpaceOperationPending):
+            await access.read(path, thread_id=e.thread_id, max_bytes=20)
+    assert not e.native_reads
 
 
 async def test_a_file_is_sent_only_from_the_conversation_that_showed_it_the_library_or_an_assignment(exports):
@@ -112,7 +142,7 @@ async def test_actual_confined_read_enforces_export_ceiling(exports):
     access = await prepare_file_export(e.live.authority, e.link, current=lambda: e.active[0])
     with pytest.raises(FileTooLarge):
         await access.read("/mnt/user-data/outputs/result.txt", thread_id=e.thread_id, max_bytes=3)
-    assert [call[1:] for call in e.export_calls] == [(e.home.id, "outputs/result.txt", 3)]
+    assert [call[1:] for call in e.export_calls] == [(e.home.id, "before-upgrade/outputs/result.txt", 3)]
 
 
 async def test_inspect_lost_after_volume_validation_prevents_native_read(exports, monkeypatch):
@@ -156,7 +186,7 @@ async def test_inspect_lost_after_native_read_discards_result(exports, monkeypat
     monkeypatch.setattr(service, "run_file_io", reading)
     with pytest.raises((AgentDenied, SpaceDenied)):
         await access.read("/mnt/user-data/outputs/result.txt", thread_id=e.thread_id, max_bytes=20)
-    assert e.native_reads == ["outputs/result.txt"]
+    assert e.native_reads == ["before-upgrade/outputs/result.txt"]
 
 
 @pytest.mark.parametrize("change", ["access", "binding", "disabled", "home_generation"])
@@ -223,7 +253,7 @@ async def test_repeated_cancellation_drains_native_export(exports, monkeypatch):
         release.set()
         with pytest.raises(asyncio.CancelledError):
             await task
-        assert e.native_reads == ["outputs/result.txt"]
+        assert e.native_reads == ["before-upgrade/outputs/result.txt"]
     finally:
         release.set()
         await asyncio.gather(task, return_exceptions=True)

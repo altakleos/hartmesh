@@ -349,7 +349,7 @@ class ConfinedFilesystem:
         operation = getattr(libc, "renameat2", None)
         if operation is None:
             raise FilesystemUnavailable("Atomic no-replace publication requires Linux renameat2")
-        result = operation(source_fd, ctypes.c_char_p(source.encode("utf-8")), destination_fd, ctypes.c_char_p(destination.encode("utf-8")), 1)
+        result = operation(source_fd, ctypes.c_char_p(os.fsencode(source)), destination_fd, ctypes.c_char_p(os.fsencode(destination)), 1)
         if result:
             error = ctypes.get_errno()
             if error == errno.EEXIST:

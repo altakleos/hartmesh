@@ -145,7 +145,7 @@ async def test_a_synth_is_returned_with_its_sharing_the_callers_access_and_how_i
 
     service, _files, sf, _catalog = instances
     agent = await create(service, shared_with=BOB)
-    fields = {"id", "principal", "name", "owner_id", "creator_id", "definition_revision", "home_id", "status", "generation", "sharing", "ownerless_since", "owner_since", "owner_set_by", "owner_set_how", "access"}
+    fields = {"id", "principal", "name", "owner_id", "creator_id", "definition_revision", "home_id", "status", "generation", "sharing", "ownerless_since", "owner_since", "owner_set_by", "owner_set_how", "access", "before_upgrade"}
     for person, access in ((ALICE, "owner"), (BOB, "shared")):
         app = app_for(service, None, None, monkeypatch, actor=person)
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test", cookies={"access_token": "fixture"}) as client:

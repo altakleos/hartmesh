@@ -107,6 +107,29 @@ async def assignment_file_content(instance_id: str, work_id: str, path: str, req
     return AreaFileResponse(await open_area(request, instance_id, areas.ASSIGNMENT, work_id), path, download)
 
 
+@router.get("/{instance_id}/before-upgrade/files")
+@require_permission("agents", "read")
+async def earlier_files(instance_id: str, request: Request, response: Response, path: str = "", limit: int = Query(200, ge=1, le=500)):
+    return await _listing(response, await open_area(request, instance_id, areas.BEFORE_UPGRADE), path, limit)
+
+
+@router.get("/{instance_id}/before-upgrade/files/content")
+@require_permission("agents", "read")
+async def earlier_file_content(instance_id: str, path: str, request: Request, download: bool = False):
+    return AreaFileResponse(await open_area(request, instance_id, areas.BEFORE_UPGRADE), path, download)
+
+
+@router.post("/{instance_id}/before-upgrade/files/remove")
+@require_permission("agents", "write")
+@require_permission("agents", "read")
+async def remove_earlier_file(instance_id: str, body: FileName, request: Request):
+    """Take one earlier file away, or a folder of them with everything in it."""
+    area = await _may_change(request, instance_id, areas.BEFORE_UPGRADE)
+    target, receipt = _named(area, body.path), await _receipt(area, body.operation_id)
+    result = await area.agents.agent_files.apply(instance=area.instance, requester=area.person, operation_id=receipt, action="remove", path=target, tree=True, admission=area.admission(change=True))
+    return {"complete": True, "path": area.relative(result.path)}
+
+
 @router.post("/{instance_id}/library/remove-mine")
 @require_permission("agents", "write")
 @require_permission("agents", "read")

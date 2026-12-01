@@ -24,7 +24,7 @@ from app.gateway.routers.agent_instances import _service
 from app.gateway.routers.spaces import StrictRequest, _actor
 from app.gateway.storage_spaces import require_execution
 from app.gateway.synth_files import open_area
-from deerflow.agent_instances import agent_access, areas
+from deerflow.agent_instances import agent_access, areas, upgrade_move
 from deerflow.agent_instances.agent_files import AgentFileRefusal
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied
 from deerflow.spaces.contract import InvalidPrincipal, Permission, SpaceConflict, SpaceDenied, SpaceNotFound
@@ -333,6 +333,7 @@ async def conversation_file_operation(instance_id: str, thread_id: ThreadId, fil
     instance = conversation.instance
     if instance.id != instance_id:
         raise SynthUnavailable()
+    await upgrade_move.require_moved(service.files, instance)
     if instance.status != "active" or _filename(filename) != filename:
         return {"status": "unknown"}
     receipt_id = await _receipt_id(instance, actor, operation_id, conversation=conversation, read_only=True)

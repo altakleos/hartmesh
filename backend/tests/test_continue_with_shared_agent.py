@@ -18,6 +18,7 @@ from test_threads_router import _RawStateAccessor
 from app.gateway.deps import get_config
 from app.gateway.routers import continued_conversations as continued
 from app.gateway.snapshot_manifest import SnapshotAgent
+from deerflow.agent_instances import upgrade_move
 from deerflow.agent_instances.memory import execution_memory_enabled
 from deerflow.config.memory_config import MemoryConfig
 from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow, AgentConversationRow, AgentInstanceGrantRow, AgentInstanceRow
@@ -103,6 +104,11 @@ async def test_continue_seeds_its_own_conversation_under_strict_fencing(instance
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test", cookies={"access_token": "fixture"}) as client:
             mismatch = await client.post(url, json={**body, "answerer": {"kind": "assistant"}})
             assert mismatch.status_code == 409 and mismatch.json()["detail"]["answerer"] == {"kind": "agent", "id": agent.id, "name": agent.name}
+            with monkeypatch.context() as patch:
+                # The earlier files of the synth are still being moved: nothing is started.
+                patch.setattr(upgrade_move, "record", AsyncMock(return_value=None))
+                moving = await client.post(url, json=body)
+                assert (moving.status_code, moving.json()["reason"]) == (409, "storage-busy")
             async with sf() as session:
                 assert (await session.scalars(select(AgentConversationRow))).all() == []
             write_events = app.state.run_event_store.put_batch
