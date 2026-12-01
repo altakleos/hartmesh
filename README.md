@@ -170,21 +170,14 @@ current rights. Explicit company copies start with a separate empty Home and mem
 transfer selected files through Spaces and memory through export/import. Existing
 default/custom-agent chats retain their behavior.
 
-[Work records](docs/AGENT_WORK.md) let authorized humans delegate objectives,
-set success criteria and manage an AI employee’s shared commitments across
-conversations. Enable Work in a custom definition’s settings, then explicitly
-adopt that definition for the instance. **Work on this** and **Resume** explicitly
-start an AI employee attempt; saving an assignment or response never starts a run.
-If Work is switched off during a save, its private card explains the refusal and
-keeps the original retry; only the current owner receives a settings link.
-The bundled `hartmesh-work-proposals` extension lets an AI employee ask
-its owner to turn tracked assignments on or off during a web conversation.
-Open the employee’s **Settings** to review the proposed value, adopted revision
-and effective assignment rules. An owner who also owns the source definition
-can adopt the change when the employee is idle.
-Adoption changes this employee's settings and creates zero assignments.
-Existing deployments can enable the extension using its entry in
-`config.example.yaml` and restarting the Gateway.
+[Assignments](docs/AGENT_WORK.md) let everyone with access to a synth give it
+objectives with success criteria, see them all, and start work on them; every synth
+takes them, with no switch. **Work on this** and **Resume** explicitly
+start an attempt, in the assignment's own conversation, which everyone with access
+reads; saving an assignment or response never starts a run. The owner edits,
+decides, accepts and answers the synth's questions. An assignment names files of the
+synth's library, of its assignments or of Company shared; files of a conversation
+are copied to it when it is given from there.
 
 The Work page separates progress, blockers, execution attempts and human review.
 A reviewer’s request-for-changes note stays in later attempts’ context until the
@@ -229,9 +222,9 @@ ordinary chats retain their existing network approval options.
 AI assistants and employees read blocked-site events through their prepared
 workspace provider, so manager prompts and denied-result details reach the same
 conversation path without reading another workspace's events.
-[Attention](docs/HUMAN_INPUT_REQUESTS.md) gives human collaborators addressed
-requests for information, decisions and review, with current-access counts,
-routing recovery and attributed replies. Responses never start an AI employee
+[Attention](docs/HUMAN_INPUT_REQUESTS.md) gives a synth's owner its
+requests for information, decisions and review, and everyone with access a view of
+them, with current-access counts and attributed replies. Responses never start a
 run. Domain rules remain in skills and optional trusted plugins.
 
 The [Storage Spaces foundation](docs/STORAGE_SPACES.md) adds stable resource
@@ -1237,12 +1230,6 @@ prefixes when registration is closed and exact addresses when registration is
 open. Unfinished setup attempts appear separately from the normal agent list.
 Their creator can remove them, and maintenance removes attempts older than 24 hours,
 reclaiming any assigned Space after containment and cleanup are confirmed.
-
-In a web conversation, an employee can propose turning tracked assignments
-on or off. In the employee’s **Settings**, its owner can
-review the proposed change, its definition revision and the resulting assignment
-policy. Adoption also requires owning the current definition. The owner can decline an outdated proposal
-and ask for a new one.
 
 An operator hold or unavailable execution blocks new conversations, replies,
 Work activations and lifecycle changes before durable admission. Current grants

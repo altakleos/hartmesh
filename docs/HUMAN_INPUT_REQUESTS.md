@@ -1,11 +1,9 @@
 # Human-input requests and Attention
 
-An agent is a person’s own AI assistant or a company’s AI employee.
-
-**Attention** gives human collaborators a durable inbox for questions attached
-to an agent's Work. A manager opens Work and selects **Request human input**.
-The question, reason and expected response are shared with current Work inspectors.
-HartMesh handles attribution, current access, routing and history. Domain rules
+**Attention** gives people a durable inbox for questions attached
+to a synth's assignments. The owner opens one and selects **Request human input**.
+The question, reason and expected response are shared with everyone with access.
+HartMesh handles attribution, current access and history. Domain rules
 and specialist validation remain in skills and optional trusted plugins.
 
 Authenticated humans can create and manage requests. During explicit Work
@@ -18,33 +16,33 @@ email, reminder or background activation is implied.
 
 ## Discovery and permissions
 
-Attention has **Needs your input**, **Needs routing**, **Awaiting check** and
-**Shared requests** views. Counts reflect current access and action eligibility
+Attention has **Needs your input** and **Awaiting check**, the questions of the
+synths a person owns, and **Shared requests**, every question of the synths they
+have access to. Counts reflect current access and action eligibility
 before pagination. The navigation refreshes every 30 seconds while mounted;
 account changes retire queries and in-flight actions. Failed access revalidation
 hides protected cached details and counts.
 
-Each request records one primary human recipient. Creation defaults to the
-agent's owner; without one it is left in Needs routing. The owner
-may explicitly select a recipient by name from the people with access, or
-clear it. Only the owner can be asked for a decision or a review. Attention remains available whenever agents are enabled, including
-while their execution is unavailable. Addressing grants no access and does
-not exclude another authorized human from helping. A change of owner does not
-retarget existing requests. If a recipient loses eligibility, its personal action
-count disappears and the owner sees Needs routing. Legitimately restoring the same
-identity's access restores its existing addressed action; no grant is created.
+Every question goes to the synth's owner, whoever that is when it is read, and
+nobody passes it on. It names no recipient: `human_input_requests.recipient_id` is
+written by nothing, and empty means the owner. The questions of a synth without an
+owner wait, and the next owner sees them unchanged. Attention remains available
+whenever synths are enabled, including while their execution is unavailable.
 
-Access permits shared reads and factual responses. The owner does
-routing, withdrawal and canonical Work decisions or
-reviews. Provider `agents:read` and `agents:write` are additional ceilings.
-Deleted agents cannot receive factual responses. Authorized
+Access permits shared reads. The owner alone replies, withdraws, decides and
+reviews; anyone else with access gets `not-owner` (403), and while nobody owns the
+synth, `ownerless` (409). Provider `agents:read` and `agents:write` are additional
+ceilings. A question carries `can_answer` and `can_decide`, true for the owner who
+may write while it is not closed and still stands for its assignment, and
+`can_recover_response` and `can_recover_management`, true for the owner who may
+write whether or not it still stands. Authorized
 history and deliberate management remain available. PATs and caller-selected
 human/nonhuman identities are not accepted.
 
 ## Responses, decisions and files
 
 An information response becomes **Awaiting check**, preserving the blocker until
-qualified assessment or an explicit manager scope change. A later “cannot provide”
+qualified assessment or an explicit scope change by the owner. A later “cannot provide”
 reply does not erase already supplied information. Decision/review requests stay
 Pending after context, file references or free text such as “approved”. Only the
 exact authorized Work decision or outcome acceptance closes them as resolved.
@@ -55,9 +53,9 @@ submitted outcome. Scope changes supersede the request; cancellation withdraws i
 An information/decision request may be explicitly withdrawn with a reason, which
 clears that blocker without claiming the information was assessed. A submitted
 review requires the existing Work Changes requested/Cancel/Accept controls.
-History retains prior responses and routing actions.
+History retains prior responses and the actions of earlier releases.
 
-References use existing Space locators with current shared-audience admission.
+References follow the rule for [assignment sources](AGENT_WORK.md#sources-limits-and-api).
 References do not upload, copy, verify contents or mount a resource for the agent. Its workspace mounts its own files at `/mnt/spaces/home` read-write and
 the company's Shared folder at `/mnt/user-data/shared` read-only, and none of the
 requester's My Files or Projects. Give a file through the agent’s Files tab or
@@ -74,12 +72,12 @@ unchecked.
 | Method/path | Operation |
 | --- | --- |
 | `POST /api/agent-instances/{instance}/work/{work}/requests` | Create a request against expected Work/assignment revisions |
-| `GET /api/human-input` | `view=pending\|routing\|answered\|all`, optional Work/instance filter, counts and page |
+| `GET /api/human-input` | `view=pending\|answered\|all`, optional Work/instance filter, counts and page |
 | `GET /api/human-input/{id}` | Current authorized request and available controls |
 | `GET /api/human-input/{id}/responses` | Attributed responses, oldest first |
 | `GET /api/human-input/{id}/history` | Request operations, newest first |
 | `POST /api/human-input/{id}/responses` | Text/choice/reference with exact request/assignment revision |
-| `POST /api/human-input/{id}/commands` | Route or withdraw with current row/request revision |
+| `POST /api/human-input/{id}/commands` | Withdraw with current row/request revision |
 | `POST /api/human-input/{id}/read` | Mark a seen row revision read, without changing content revisions |
 
 Request purpose is `information`, `decision` or `review`. Review creation requires
@@ -94,8 +92,7 @@ paths are at most 1024 characters. Pagination offsets are bounded to 100000.
 Revisions are positive 31-bit integers and operation IDs are 32-character UUID hex.
 
 Responses append against request/source revisions, not the row revision, so two
-independent same-question responses both survive. A routing change advances the
-request revision and rejects stale forms. Every write has an exact actor-bound
+independent same-question responses both survive. Every write has an exact actor-bound
 receipt; retry the same operation ID and body after uncertain persistence.
 Canonical Work `decide`/`accept` commands with a live request require
 `request_basis: {id, revision, request_revision, response_ids}` naming every

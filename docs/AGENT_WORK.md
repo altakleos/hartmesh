@@ -1,9 +1,8 @@
 # Work records
 
-An agent is a person’s own AI assistant or a company’s AI employee.
-Work is a durable commitment owned by an agent instance. An authorized
-human delegates an objective and assessable success criteria; the record and
-its history persist independently of conversations. Domain procedures belong in
+An assignment (Work in the code and the routes) is a durable commitment of a synth.
+A person with access gives it an objective and assessable success criteria; the
+record and its history persist independently of people's conversations. Domain procedures belong in
 adopted instructions, skills and trusted extensions, not Work schemas.
 
 Saving an assignment, providing input, recording a decision or changing a due
@@ -13,27 +12,25 @@ start an attempt through the existing conversation runtime. The
 attributed human responses and separate factual assessment during execution.
 Ordinary conversations remain available independently of Work.
 
-## Enable and use
+## Use
 
-Enable **Work → Enable tracked Work** in a custom definition’s settings. Review
-its human-review requirement, then use the agent’s **Settings → Apply updated
-brief** action. Existing adoption and containment checks still apply. A
-changed definition does not silently update an existing instance.
-
-Open **My assistants** or **AI employees**, select the agent and use **Work**. Delegation
-uses the adopted priority and review defaults. Managers may change priority,
+Assignments are available for every synth; there is no switch, and
+`work_policy.enabled` of a stored brief is not read. Delegation
+uses the adopted priority and review defaults. The owner may change priority,
 review and due targets; an adopted required-review policy cannot be waived.
-Dates express expectations and do not schedule execution. Missing/disabled
-policy prevents new delegation but preserves authorized history and management.
+Dates express expectations and do not schedule execution.
 
-Work and notes are shared with everyone with access to the instance, who may also
-delegate and supply factual input. The owner controls
-assignment changes, cancellation/reopening, binding decisions and review.
+Everyone with access to the synth sees every assignment with its notes, history,
+questions, answers, results and files, gives assignments, and starts and resumes
+work. The owner alone edits, withdraws, reopens, requests changes, decides,
+accepts and reconciles, and answers questions: anyone else with access gets
+`not-owner` (403), and while nobody owns the synth, `ownerless` (409). An attempt is
+stopped by the person who started it or by the owner.
 Provider `agents:read` is also required, and mutations require `agents:write`.
 PATs and client-selected actor identities are unsupported. Work visibility does
 not require Space READ; referenced files have their own current access checks.
 
-Optional `work_policy` fields are `enabled` (default false), `default_priority`
+Optional `work_policy` fields are `default_priority`
 (`normal`), `review_required` (true), `responsibilities` (up to 32 unique key/label
 pairs), `allow_derived` (false) and `max_derived_per_activation` (1–20, default3).
 During an admitted attempt, the agent may suggest follow-up Work or register
@@ -46,10 +43,10 @@ cannot alter them. Old adopted snapshots retain their exact bytes and hashes.
 Open means a commitment remains. Blocked means input or a decision is needed.
 Submitted means **Ready for review**. Completed means either a human accepted
 the exact outcome or, where review was not required, **{name} reported
-complete**. Cancelled means a manager withdrew the commitment. A run ending does
+complete**. Cancelled means the owner withdrew the commitment. A run ending does
 not prove an outcome is complete.
 
-New records start Open. A manager can create a linked human-input request, atomically blocking open
+New records start Open. The owner can create a linked human-input request, atomically blocking open
 Work. An admitted agent can also request information or a decision. Human
 commands cannot invent a completion report; only the exact current attempt may
 report a completion candidate. Submitted assignments
@@ -60,10 +57,11 @@ revision. Progress/input changes advance the row revision without silently
 changing the commitment.
 
 Factual input is attributed history; it does not approve a decision or resolve a
-blocker. A binding manager decision targets the exact question/revision and
-requires current access to its source basis. Neither action starts execution or
-waives review. A changed adopted mandate requires deliberate manager revalidation
-of open Work before any future execution.
+blocker. The owner's binding decision targets the exact question/revision and
+requires current access to its source basis; a source on a person's own Space,
+which only an older record can name, holds nothing up. Neither action starts
+execution or waives review. A changed brief requires the owner to confirm open
+Work before any future execution.
 
 Acceptance binds the current assignment, outcome and evidence-set revision to
 the authenticated human. This stage supports only explicit acceptance of the
@@ -74,11 +72,21 @@ contents not checked** is always shown until a qualified observation exists.
 
 ## Sources, limits and API
 
-References are bounded `{kind: "space_file", space_id, path}` locators. New
-references require current READ for the actor and everyone with access.
-Paths are canonical relative paths, at most 1024 characters; no private-chat
-adapter, inline source copy, existence certification or content retrieval is
-implied. Current access is rechecked on records, history and exact retries;
+References are bounded `{kind: "space_file", space_id, path}` locators. A reference
+given now, by a person or by the synth's own report, names a file of the synth's
+`library/`, of the folder of one of its assignments (`assignments/<id>/…`), or of a
+company Space everyone with access reads; anything else, a conversation's folder
+included, is refused with `source-not-shared`. An edit keeps the references an
+assignment already holds without testing them again, and stored references stop no
+start: what is unavailable is shown so, and the work goes on without it.
+Paths are canonical relative paths, at most 1024 characters; no existence
+certification or content retrieval is implied.
+
+`POST /` also takes `conversation_files: {thread_id, paths}` (1–16 paths relative to
+that conversation's folder, which the caller must read). Each file is copied to
+`assignments/<id>/<name>` by one host file operation before the record is written,
+and becomes one of its references. The same request repeated copies nothing twice.
+It answers `storage-busy` while the synth's earlier files are being moved. Current access is rechecked on records, history and exact retries;
 unavailable references become opaque placeholders. Spaces owns viewing,
 exporting and all filesystem guarantees.
 
@@ -91,7 +99,7 @@ Endpoints below are under `/api/agent-instances/{instance_id}/work`:
 | `GET /{work_id}` | Current record, attempt and explicit-activation availability |
 | `GET /{work_id}/history` | Newest-first attributed events, same pagination |
 | `POST /{work_id}/commands` | Typed human command with expected row/assignment revisions |
-| `POST /{work_id}/activate` | Explicit activation with exact operation, row/assignment revisions and bound conversation ID |
+| `POST /{work_id}/activate` | Explicit activation with exact operation and row/assignment revisions; the answer names the assignment's conversation as `thread_id` |
 
 Command actions: `edit`, `cancel`, `reopen`, `changes_requested`,
 `stop`, `reconcile_mandate`, `reconcile_attempt`, `input`, `decide`, `accept`. Every command rejects fields
@@ -110,15 +118,15 @@ requires explicit reference replacement when unavailable references would be
 removed. Concurrency conflicts require reviewing the current record.
 
 Conflicts with a stable reason return HTTP 409 with `reason` beside `detail`.
-Uncoded conflicts keep their existing `detail` body; access denials remain 404
-without a reason. Clients should use the code rather than parse the sentence.
+Uncoded conflicts keep their existing `detail` body; access denials are 404 with
+`unavailable`. Clients should use the code rather than parse the sentence.
 Activation codes are `conversation-changed`, `space-changed`, `sources-changed`,
-`agent-not-active`, `execution-stale`, `brief-changed`, `work-off`,
+`agent-not-active`, `execution-stale`, `brief-changed`,
 `lifecycle-pending`, `awaiting-review`, `work-closed`, `conversation-mismatch`,
 `operation-mismatch`, `work-changed`, `attempt-running`, `attempt-unsettled` and
 `revision-exhausted`. Delegation and shared admission also use `not-visible`,
-`grant-required`, `source-unavailable`, `source-not-shared`,
-`responsibility-unknown`, `manage-required` and `review-required`.
+`not-owner`, `ownerless`, `source-unavailable`, `source-not-shared`,
+`responsibility-unknown` and `review-required`.
 Decisions and acceptance refused during an unresolved attempt carry
 `attempt-unresolved`; this does not authorize an automatic retry or new run.
 
@@ -148,9 +156,18 @@ database schema or configuration-version change.
 ## Explicit execution and supervision
 
 Activation adds the current `runs:create` ceiling to access and
-`agents:read`/`agents:write`. Creating a new execution conversation also requires
-`threads:write`. The server checks the adopted mandate, exact assignment, current
-source access and audience of the conversation and the agent’s files before dispatch.
+`agents:read`/`agents:write`. The server checks the adopted mandate and the exact
+assignment before dispatch.
+
+Each assignment has one conversation, of kind `assignment`. Its first activation
+starts it and every later attempt runs in it; its creation id is derived from the
+assignment's id, so a retry and two people who start at once find the same one. It
+has no participant: everyone with access reads it, search finds it, no list of
+conversations shows it, and nobody types, renames, branches or deletes there
+(`assignment-conversation`, 409). A run in it is cancelled by its requester or the
+owner. Each attempt in the work answers carries `conversation_readable`, whether the
+caller reads the conversation it ran in: an attempt from before assignments had
+their own ran in some person's.
 
 The latest request-for-changes note, its author and timestamp are included in
 `changes_requested` in every later attempt's Work context, including after an
@@ -211,7 +228,7 @@ blocker. It cannot impersonate a human decision or accept its own outcome.
 
 Editing or cancelling active Work also requires `runs:cancel`, records the exact
 stop intent and fences stale reports. Cancellation metadata is not physical
-containment. For an unresolved attempt, a manager with current Space ADMIN first
+containment. For an unresolved attempt, the owner first
 completes the existing lifecycle containment operation. **Reconcile contained
 attempt** submits that exact operation and attempt, expected revisions and a note;
 the server verifies the captured native environments are fenced. Recovery preserves
@@ -221,8 +238,7 @@ uses `attempt_id` and `containment_operation_id` for this same operation.
 
 The Work page shows responsibilities and page-scoped current Work, needs attention
 and recent outcomes, with separate attempt status and last activity. Follow-up
-suggestions can prefill a delegation form but need human submission. Resume can
-use a new conversation; receipt recovery always retains its original conversation.
+suggestions can prefill a delegation form but need human submission.
 No calendar, event or reply automatically activates Work.
 
 Additive migration `0040_work_execution` adds nullable candidate/settlement columns
