@@ -104,7 +104,7 @@ async def test_interaction_rejects_wrong_purpose_permissions_and_unshown_fields(
     for state in ({"view": "accept"}, {"view": "answer", "text": "Answer", "acknowledge_unchecked_sources": True}, {"view": "unknown"}, {"view": "prompt", "purpose": "decision"}, {"view": "answer", "text": "x" * 4097}):
         with pytest.raises(ValueError):
             present_interaction(source, state, locale="en")
-    denied = replace(source, request={**source.request, "can_respond": False})
+    denied = replace(source, request={**source.request, "can_answer": False})
     with pytest.raises(AgentDenied):
         present_interaction(denied, {"view": "answer", "text": "No access"}, locale="en")
     state = {"view": "answer", "text": "Allowed"}

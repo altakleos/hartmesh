@@ -98,6 +98,26 @@ async def test_the_owner_is_offered_i_dont_have_this_and_not_the_wrong_person(wo
 
 
 @pytest.mark.asyncio
+async def test_the_owner_answers_from_a_message_that_was_sent_before_the_upgrade(work_delivery):
+    e = work_delivery
+    install(e)
+    install_dispatch(e, WorkOutcomePlans(e.plans, admissions(e).acts))
+    await dispatch(e, 801)
+    async with e.db.sessions.begin() as writer:
+        row = await writer.get(TelegramOutboxRow, e.identity)
+        basis = row.payload["work_request_basis"]
+        saved = {key: value for key, value in basis["source"]["request"].items() if key not in {"can_answer", "can_decide"}}
+        saved = {**saved, "recipient_id": e.actor.subject_id, "needs_routing": False, "can_respond": True, "can_manage": True}
+        row.payload = {**row.payload, "work_request_basis": {**basis, "source": {**basis["source"], "request": saved}}}
+    button = await selected(e, "hi_answer")
+    await press_work(e, button, message_id=801)
+    async with e.db.sessions() as reader:
+        opened = await reader.scalar(select(TelegramOutboxRow).where(TelegramOutboxRow.dedupe_key == "notice:work-interaction:" + button.id))
+        assert opened is not None and opened.payload["work_request_basis"]["interaction"]["view"] == "prompt"
+    assert not e.dispatch_errors, e.dispatch_errors
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("kind", ["hi_wrong", "route_to"])
 async def test_a_button_of_an_earlier_message_passes_nothing_on(work_delivery, kind):
     e = work_delivery

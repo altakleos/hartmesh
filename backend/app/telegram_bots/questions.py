@@ -11,4 +11,6 @@ def waits_for(owner_id, person) -> bool:
 
 def answerable(request) -> bool:
     """Whether the reader of this view may answer or decide the question it shows."""
-    return request["can_answer"] if request["purpose"] == "information" else request["can_decide"]
+    now, before = ("can_answer", "can_respond") if request["purpose"] == "information" else ("can_decide", "can_manage")
+    # A message sent before the upgrade holds the view as it was read then.
+    return request[now] if now in request else request[before]
