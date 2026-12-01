@@ -440,6 +440,20 @@ def test_every_route_that_names_an_agent_is_recorded(surface):
     assert named <= recorded
 
 
+def test_every_route_of_the_gateway_that_names_a_synth_is_recorded():
+    """The whole Gateway, so that a route added to a router this file does not mount fails here too."""
+    from app.gateway.app import create_app
+
+    recorded = {
+        (method, path.partition("?")[0].replace(WORK, "{work_id}").replace(OPERATION, "{operation_id}").replace("/notices", "/{connection_id}").replace("/facts/missing", "/facts/{fact_id}").replace("/sharing/carol", "/sharing/{user_id}"))
+        for method, path, _ in ROUTES.values()
+    }
+    # Asked by test_each_telegram_agent_route_gives_its_recorded_answer, on the Telegram router's own fixture.
+    telegram = {(method, "/api/telegram-bots/instances/{instance_id}/policy") for method in ("GET", "PUT")}
+    named = {(method, route.path) for route in create_app().routes if isinstance(route, APIRoute) and "{instance_id}" in route.path for method in route.methods}
+    assert named - recorded == telegram
+
+
 TELEGRAM_CASES = {"unknown": (None, None), "deleted": ("deleted", "owner"), "none": ("active", None), "shared": ("active", "shared")}
 
 

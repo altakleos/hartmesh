@@ -91,8 +91,9 @@ async def test_no_list_count_mark_or_bulk_answer_names_a_synth_its_caller_may_no
     async with case.client(person) as client:
         before = {key: (await client.request(key[0], PREFIX + key[1])).json() for key in (("GET", ""), ("GET", "/notices"))}
     private = await create(case.agents, name=SECRET, sharing="private")
-    async with case.sf() as session:
-        seen = (await session.get(AgentInstanceRow, private.id)).owner_seen_at
+    # Not yet seen by its owner, so that a mark by somebody else would show.
+    async with case.sf() as session, session.begin():
+        (await session.get(AgentInstanceRow, private.id)).owner_seen_at = None
     async with case.client(person) as client:
         client.cookies.set("csrf_token", "token")
         answers = {}
@@ -107,7 +108,7 @@ async def test_no_list_count_mark_or_bulk_answer_names_a_synth_its_caller_may_no
     assert answers["GET", "/notices"].json() == before["GET", "/notices"]
     # Somebody else's mark leaves it unseen by its owner.
     async with case.sf() as session:
-        assert (await session.get(AgentInstanceRow, private.id)).owner_seen_at == seen
+        assert (await session.get(AgentInstanceRow, private.id)).owner_seen_at is None
     # Each bulk answer gives the private synth what it gives an id nobody holds.
     [mine, unknown] = answers["POST", "/sharing"].json()["results"]
     assert mine == {**unknown, "instance_id": private.id} and unknown == {"instance_id": UNKNOWN, "outcome": "refused", "reason": "unavailable"}

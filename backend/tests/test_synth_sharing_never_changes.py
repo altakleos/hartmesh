@@ -189,6 +189,8 @@ async def test_no_action_turns_a_private_synth_shared_or_a_shared_one_private(wo
             # The owner's list of interrupted file changes, read with the accounts the product reads.
             listed = await call(world, monkeypatch, owner, "GET", f"/{agent.id}/files/recovery")
             assert (listed.status_code, listed.json()) == (200, {"operations": []}), listed.text
+            accepted = await call(world, monkeypatch, owner, "POST", f"/{agent.id}/files/recovery", json={"operation_id": operation(), "generation": 1, "acknowledge_uncertain_outcome": True})
+            assert (accepted.status_code, accepted.json()["reason"]) == (404, "not-found"), accepted.text
         await as_created("memory cleared")
     finally:
         event.remove(engine, "before_cursor_execute", watch)
@@ -216,12 +218,14 @@ def _writes_of_the_column(tree):
 
 
 def test_only_creation_and_the_upgrade_write_whether_a_synth_is_private_or_shared():
-    """A search of every module of the Gateway and the harness, so that a new writer fails here."""
+    """A search of every module of the backend but its tests, so that a new writer fails here."""
     found = set()
-    for root in (BACKEND / "app", BACKEND / "packages"):
-        for path in root.rglob("*.py"):
-            for line in _writes_of_the_column(ast.parse(path.read_text(encoding="utf-8"), filename=str(path))):
-                found.add((path.relative_to(BACKEND).as_posix(), line))
+    for path in BACKEND.rglob("*.py"):
+        relative = path.relative_to(BACKEND)
+        if relative.parts[0] in ("tests", ".venv") or "node_modules" in relative.parts:
+            continue
+        for line in _writes_of_the_column(ast.parse(path.read_text(encoding="utf-8"), filename=str(path))):
+            found.add((relative.as_posix(), line))
     places = {path for path, _line in found}
     assert places == {"packages/harness/deerflow/agent_instances/service.py", "packages/harness/deerflow/persistence/migrations/versions/0059_synths.py"}, sorted(found)
     # In the service, the one write is the new row of a creation.

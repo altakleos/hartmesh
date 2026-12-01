@@ -168,7 +168,7 @@ async def test_a_file_is_sent_only_from_the_conversation_that_showed_it_the_libr
 
 @pytest.mark.xfail(
     strict=True,
-    reason="The Telegram file export refuses every file of a paused synth (app/telegram_bots/instance_file_exports.py, the status checks in _FileExport and prepare_file_export), "
+    reason="The Telegram file export refuses every file of a paused synth (app/telegram_bots/instance_file_exports.py:96 and :181 ask for status 'active'), "
     "while the people of a conversation keep reading it, its files included, while the synth is paused.",
 )
 async def test_a_paused_synths_file_is_still_sent_to_the_person_of_its_conversation(exports):
