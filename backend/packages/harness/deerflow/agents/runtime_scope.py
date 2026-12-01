@@ -22,22 +22,30 @@ class RuntimeScope:
     memory: Literal["ordinary", "instance", "disabled"]
     agent_role: Literal["an AI", "a synth"] = "an AI"
     earlier_files: tuple[tuple[str, str], ...] = ()
+    folders: tuple[tuple[str, str], ...] = ()
 
     def working_directory(self, *, delegated=False, ordinary_extras="", libraries="") -> str:
         lines = ['<working_directory existed="true">']
         if self.mode == "unavailable":
             return "<working_directory>Instance storage is not qualified for this assembly. No requester filesystem fallback is available.</working_directory>"
         if self.mode == "instance":
+            folders = dict(self.folders)
+            folder = folders.get("workspace_path", "/mnt/spaces/home")
+            library = folders.get("library_path", "/mnt/spaces/home/library")
+            assignment = folders.get("uploads_path") == folder
+            place = "this assignment's folder" if assignment else "this conversation's folder"
+            inputs = "Its files are your inputs" if assignment else "Inputs the people here attached are in `uploads/`"
             lines += [
-                "- Your own files are at `/mnt/spaces/home`; files here persist across conversations.",
-                "- Default working directory: `/mnt/spaces/home`. Its children `uploads/` and `outputs/` hold inputs and output files.",
-                "- Compatibility names: in commands and file paths, `/mnt/user-data/workspace` becomes your own files and `/mnt/user-data/uploads` and `/mnt/user-data/outputs` those children. "
+                f"- Your working directory is {place}, `{folder}`; files here persist. {inputs}, deliverables go in `outputs/`, and relative paths work.",
+                f"- The library, `{library}`, holds what everyone you are shared with may open. Put a file there only with `save_to_library`; never write into it otherwise.",
+                f"- Work only in `{folder}` and the library; the other folders under `/mnt/spaces/home` belong to other conversations and assignments. You can show a person only a file of your working directory or of the library.",
+                "- Compatibility names: in commands and file paths, `/mnt/user-data/workspace` becomes your working directory and `/mnt/user-data/uploads` and `/mnt/user-data/outputs` its inputs and deliverables. "
                 "Inside a file they are not translated: in a script, use real or relative paths.",
                 "- Shared: `/mnt/user-data/shared`, files anyone at the company published for everyone, read-only. You cannot put anything here; a person uses Share with everyone in the app.",
-                "- File audience follows the current permissions on your files; it is neither requester-private nor automatically company-wide. Your file access does not grant a human access.",
                 "- Only your own files and Shared are mounted. The requester's My Files and Project directories are not inherited. A referenced external file is not automatically an input here.",
                 "- Your files are ordinary mutable data, separate from adopted instructions and recalled memory. Clearing memory does not delete files.",
-                "- If a write fails because there is no space left, say that your files are full and that a person who can manage you can delete files on your Files tab.",
+                "- If a write fails because there is no space left, say that your files are full: your owner can delete files on your Files tab, "
+                "and anyone else can delete files of a conversation they are in, or a conversation only they are in, or ask your owner to remove files from the library.",
             ]
             if self.earlier_files:
                 places = " and ".join(f"`/mnt/user-data/{name}/` at `/mnt/spaces/home/{path}/`" for name, path in self.earlier_files)
@@ -102,4 +110,4 @@ def build_runtime_scope(*, execution=None, tools=(), memory_enabled=False) -> Ru
     qualified = environment is not None and environment.execution is execution and isinstance(environment.provider, InstanceSandboxProvider) and environment.provider.execution is execution
     if not qualified:
         return RuntimeScope("unavailable", frozenset(), "disabled", role)
-    return RuntimeScope("instance", names, "instance" if memory_enabled else "disabled", role, tuple(sorted(environment.earlier_files.items())))
+    return RuntimeScope("instance", names, "instance" if memory_enabled else "disabled", role, tuple(sorted(environment.earlier_files.items())), tuple(sorted(execution.thread_paths.items())))

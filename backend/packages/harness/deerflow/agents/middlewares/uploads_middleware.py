@@ -264,7 +264,8 @@ class UploadsMiddleware(AgentMiddleware[UploadsMiddlewareState]):
                 {
                     "filename": filename,
                     "size": size,
-                    "path": f"/mnt/user-data/uploads/{filename}",
+                    # A synth's run is told the real path of its own folder.
+                    "path": f"{execution.thread_paths['uploads_path'] if execution is not None else '/mnt/user-data/uploads'}/{filename}",
                     "extension": file_path.suffix,
                 }
             )

@@ -277,7 +277,7 @@ async def test_checkpoint_branch_retains_instance_and_never_clones_requester_wor
         assert response.status_code == 200, response.text
         new_id = response.json()["thread_id"]
         assert await authority.binding(new_id) == agent.id
-        assert response.json()["workspace_clone_mode"] == "shared_agent_home"
+        assert response.json()["workspace_clone_mode"] == "synth_working_folder"
         assert (await threads.get(new_id, user_id="bob"))["display_name"] == "New branch"
         assert (await authority.execution(actor=BOB, thread_id=new_id)).instance.home_id == agent.home_id
         assert (await app.state.run_event_store.list_messages(new_id))[0]["content"]["content"] == "work"
@@ -319,7 +319,9 @@ async def test_registered_instance_outputs_recheck_access_and_the_conversation(i
     reference = "/mnt/user-data/outputs/result.txt"
     # Registration is valid even when the path is missing; retrieval has its own result.
     registered = present_file_tool.func(runtime=runtime, filepaths=[reference, "/mnt/user-data/outputs/missing.txt"], tool_call_id="present")
-    assert registered.update["artifacts"] == [reference, "/mnt/user-data/outputs/missing.txt"]
+    # A run now stores the real path of its own folder; the old form stays for what was presented before.
+    folder = f"/mnt/spaces/home/conversations/{chat['thread_id']}/outputs/"
+    assert registered.update["artifacts"] == [folder + "result.txt", folder + "missing.txt"]
     app = app_for(agents, authority, threads, monkeypatch)
     app.state.storage_spaces, app.state.run_event_store = files, events
     monkeypatch.setattr(spaces, "get_current_user_from_request", AsyncMock(return_value=SimpleNamespace(id=BOB.subject_id)))
@@ -341,7 +343,7 @@ async def test_registered_instance_outputs_recheck_access_and_the_conversation(i
             await session.delete(await session.get(AgentInstanceGrantRow, (agent.id, "bob")))
         assert (await client.get(endpoint + "result.txt")).status_code == 404
         assert (await client.get(endpoint + "result.txt", params={"download": "true"})).status_code == 404
-        assert registered.update["artifacts"][0] == reference
+        assert registered.update["artifacts"][0] == folder + "result.txt"
 
 
 @pytest.mark.asyncio

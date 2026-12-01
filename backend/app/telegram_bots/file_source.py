@@ -14,7 +14,7 @@ from pathlib import PurePosixPath
 def qualify_file_output(record, output):
     from app.gateway.run_output import RunOutputProjectionV2
     from app.telegram_bots.inbox import PublicationOrigin, PublicationRecord, PublicationScope, publication_identity
-    from deerflow.runtime.runs.output_inventory import delivery_items
+    from deerflow.runtime.runs.output_inventory import delivery_items, is_output_path
 
     try:
         if type(record) is not PublicationRecord or type(output) is not RunOutputProjectionV2:
@@ -45,7 +45,7 @@ def qualify_file_output(record, output):
             path = item.path
             parsed = PurePosixPath(path)
             if (
-                not path.startswith("/mnt/user-data/outputs/")
+                not is_output_path(path)
                 or str(parsed) != path
                 or "\\" in path
                 or any(ord(char) < 32 or ord(char) == 127 for char in path)

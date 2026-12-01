@@ -12,20 +12,36 @@ from deerflow.spaces.contract import Permission
 from deerflow.spaces.filesystem import _openat2, _path
 from deerflow.utils.file_io import await_drained, run_file_io
 
+HOME_ROOT = "/mnt/spaces/home"
 
-def _metadata(filesystem, relative, directory="outputs"):
-    outputs = filesystem._open(directory, os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW)
+
+def _home_relative(path):
+    return path.removeprefix(HOME_ROOT + "/")
+
+
+def _in_folder(execution, path):
+    """``(folder, relative)`` of a real path in the run's own folder or the library, both relative to the Home."""
+    paths = execution.thread_paths
+    for key in ("workspace_path", "library_path"):
+        root = paths[key]
+        if isinstance(path, str) and path.startswith(root + "/") and len(path) > len(root) + 1:
+            return _home_relative(root), path[len(root) + 1 :]
+    raise ValueError("Only a file of the run's own folder or of the library is observed")
+
+
+def _metadata(filesystem, relative, directory, *, follow=True):
+    folder = filesystem._open(directory, os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
-        descriptor = _openat2(outputs, _path(relative), os.O_PATH, follow_symlinks=directory != "uploads")
+        descriptor = _openat2(folder, _path(relative), os.O_PATH, follow_symlinks=follow)
         try:
             return os.fstat(descriptor)
         finally:
             os.close(descriptor)
     finally:
-        os.close(outputs)
+        os.close(folder)
 
 
-def _observed_metadata(execution, relative, directory):
+def _observed_metadata(execution, relative, directory, *, follow=True):
     """Run in a tool worker, outside the authority loop and file-I/O pool.
 
     SQL remains on its owning loop; backing verification and descriptor reads
@@ -33,13 +49,13 @@ def _observed_metadata(execution, relative, directory):
     """
     environment = current_environment()
     if environment is None or environment.execution is not execution or not isinstance(environment.provider, InstanceSandboxProvider) or environment.provider.execution is not execution:
-        raise ValueError(f"The exact prepared {'Space' if directory == 'uploads' else 'Home'} is unavailable")
+        raise ValueError("The exact prepared Home is unavailable")
 
     async def read():
         files = execution.authority.instances.files
         async with files.registry.admitted(actor=execution.instance.principal, requests={execution.instance.home_id: (Permission.READ, execution.home_generation)}) as (session, rows):
             volume = await files._volume(session, rows[execution.instance.home_id][0])
-            return await run_file_io(files._io, volume, lambda fs: _metadata(fs, relative, directory))
+            return await run_file_io(files._io, volume, lambda fs: _metadata(fs, relative, directory, follow=follow))
 
     try:
         # Reject inspection/expired authority and blocking our owner loop.
@@ -47,21 +63,23 @@ def _observed_metadata(execution, relative, directory):
         execution.validate_sync()
         return asyncio.run_coroutine_threadsafe(await_drained(read()), execution.owner_loop).result()
     except (AgentDenied, AgentConflict, StorageAccessDenied, StorageConflict, StorageUnavailable) as exc:
-        raise ValueError(f"The admitted {'Space' if directory == 'uploads' else 'Home'} metadata is unavailable") from exc
+        raise ValueError("The admitted Home metadata is unavailable") from exc
 
 
-def output_metadata(execution, relative):
-    return _observed_metadata(execution, relative, "outputs")
+def output_metadata(execution, path):
+    """A presented file, named by its real path: in the run's own folder or the library, and nowhere else."""
+    directory, relative = _in_folder(execution, path)
+    return _observed_metadata(execution, relative, directory)
 
 
 def upload_metadata(execution, filename):
-    """Observe a regular upload only; never open its content or a link."""
+    """Observe a regular upload of the run's own folder only; never open its content or a link."""
     from deerflow.spaces.filesystem import UnsafeSpacePath
 
     if not isinstance(filename, str) or "/" in filename or "\\" in filename:
         return None
     try:
-        result = _observed_metadata(execution, _path(filename), "uploads")
+        result = _observed_metadata(execution, _path(filename), _home_relative(execution.thread_paths["uploads_path"]), follow=False)
     except (FileNotFoundError, UnsafeSpacePath):
         return None
     return result if stat.S_ISREG(result.st_mode) else None
@@ -82,7 +100,9 @@ async def capture_instance_outputs(execution, *, limits=None, extra_excluded_dir
         files = execution.authority.instances.files
         async with files.registry.admitted(actor=execution.instance.principal, requests={execution.instance.home_id: (Permission.READ, execution.home_generation)}) as (session, rows):
             volume = await files._volume(session, rows[execution.instance.home_id][0])
-            roots = [WorkspaceRoot("outputs", volume.data_path / "outputs", "/mnt/user-data/outputs")]
+            # The run's own outputs, named by their real paths, as they are presented.
+            outputs = execution.thread_paths["outputs_path"]
+            roots = [WorkspaceRoot("outputs", volume.data_path / _home_relative(outputs), outputs)]
             return await run_file_io(scan_confined_roots, volume, roots, limits=limits, include_text=False, extra_excluded_dir_names=extra_excluded_dir_names, observe_roots=observe_roots)
 
     # Qualification also uses file workers. Own the entire admitted read until

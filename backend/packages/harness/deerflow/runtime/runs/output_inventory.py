@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import re
 from collections.abc import Mapping
 from typing import Annotated, Literal
 from uuid import UUID
@@ -157,10 +158,41 @@ type InventoryEvidence = EventInventoryEvidence | UnavailableInventoryEvidence
 _EVIDENCE = TypeAdapter(Annotated[InventoryEvidence, Field(discriminator="kind")])
 
 
+COMPATIBILITY_OUTPUTS = "/mnt/user-data/outputs"
+# A synth run's outputs are named by their real path: its conversation's or its assignment's own folder.
+_SYNTH_OUTPUTS = re.compile(r"/mnt/spaces/home/(?:conversations|assignments)/[A-Za-z0-9_-]{1,128}/outputs")
+_SYNTH_FILE = re.compile(r"/mnt/spaces/home/(?:library|(?:conversations|assignments)/[A-Za-z0-9_-]{1,128})/.+")
+
+
+def is_outputs_root(value) -> bool:
+    """A root the outputs of a run are named under."""
+    return isinstance(value, str) and (value == COMPATIBILITY_OUTPUTS or _SYNTH_OUTPUTS.fullmatch(value) is not None)
+
+
+def is_output_path(value) -> bool:
+    """A path a run may name as its output: under the compatibility root, or a real path of a synth's own folders."""
+    if not isinstance(value, str) or "\\" in value:
+        return False
+    if value.startswith(COMPATIBILITY_OUTPUTS + "/"):
+        inside = value[len(COMPATIBILITY_OUTPUTS) + 1 :]
+    elif _SYNTH_FILE.fullmatch(value) is not None:
+        inside = value[len("/mnt/spaces/home/") :]
+    else:
+        return False
+    return not any(part in {"", ".", ".."} for part in inside.split("/"))
+
+
 class InventoryScanScope(_Version1):
     kind: Literal["managed_outputs_regular_changes"]
-    virtual_root: Literal["/mnt/user-data/outputs"]
+    virtual_root: str
     excluded_dir_names: tuple[str, ...]
+
+    @field_validator("virtual_root")
+    @classmethod
+    def known_root(cls, value):
+        if not is_outputs_root(value):
+            raise ValueError("Invalid outputs root")
+        return value
 
     @field_validator("excluded_dir_names")
     @classmethod

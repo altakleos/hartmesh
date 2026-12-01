@@ -60,16 +60,14 @@ def resolve_presented_filepath(
 
     run_folders = run_paths(runtime.context)
     if run_folders is not None:
-        # The run's own outputs folder, named either way. The stored form stays
-        # the compatibility name, which every reader of a presented path knows.
-        outputs = run_folders["outputs_path"]
+        # Any file of the run's own folder or of the library, stored by its real
+        # path, which names the folder and so the conversation it belongs to.
         actual = translate_path(filepath, run_folders)
-        if actual.startswith(outputs + "/"):
-            relative = actual[len(outputs) + 1 :]
-            if not relative or any(part in {".", "..", ""} for part in relative.split("/")) or "\\" in relative:
-                raise ValueError("Only a file within the instance home outputs can be presented")
-            return OUTPUTS_VIRTUAL_PREFIX + "/" + relative, Path(outputs) / PurePosixPath(relative)
-        raise ValueError("Only files within the instance home outputs can be presented")
+        for root in (run_folders["workspace_path"], run_folders["library_path"]):
+            relative = actual[len(root) + 1 :] if actual.startswith(root + "/") else None
+            if relative and not any(part in {".", "..", ""} for part in relative.split("/")) and "\\" not in relative:
+                return actual, Path(root) / PurePosixPath(relative)
+        raise ValueError(f"Only files in {run_folders['workspace_path']} or the library can be presented: {filepath}")
 
     from deerflow.spaces.chat_paths import ChatStoragePaths
     from deerflow.spaces.filesystem import _path

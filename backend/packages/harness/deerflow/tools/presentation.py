@@ -156,13 +156,13 @@ def validate_presentation(runtime: Any, paths: Sequence[Any] | None, *, written_
         try:
             virtual_path, actual_path = resolve_presented_filepath(runtime, path)
         except ValueError:
-            refused.append((path, "outside this conversation's outputs"))
+            refused.append((path, "outside this conversation's folder and the library" if isinstance(execution, AgentExecution) else "outside this conversation's outputs"))
             continue
         try:
             if isinstance(execution, AgentExecution):
                 from deerflow.agent_instances.presentation import output_metadata
 
-                metadata = output_metadata(execution, virtual_path.removeprefix("/mnt/user-data/outputs/"))
+                metadata = output_metadata(execution, virtual_path)
             else:
                 metadata = os.stat(actual_path)
         except OSError:

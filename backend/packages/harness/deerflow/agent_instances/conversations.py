@@ -17,6 +17,7 @@ from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.spaces.contract import Permission, PrincipalRef
 
 AGENT_EXECUTION_CONTEXT_KEY = "__agent_execution"
+HOME_ROOT = "/mnt/spaces/home"
 READABLE = ("active", "suspended")
 
 
@@ -71,7 +72,17 @@ class AgentExecution:
 
     @property
     def thread_paths(self):
-        return {"workspace_path": "/mnt/spaces/home", "uploads_path": "/mnt/spaces/home/uploads", "outputs_path": "/mnt/spaces/home/outputs"}
+        """The run's own folder: its conversation's, or in an attempt its assignment's; and the library.
+
+        A function of this execution alone, so two runs of one workspace never
+        share a folder that is not the library.
+        """
+        work_id = getattr(self.work, "work_id", None)
+        if work_id is not None:
+            folder = f"{HOME_ROOT}/assignments/{work_id}"
+            return {"workspace_path": folder, "uploads_path": folder, "outputs_path": folder + "/outputs", "library_path": HOME_ROOT + "/library"}
+        folder = f"{HOME_ROOT}/conversations/{self.thread_id}"
+        return {"workspace_path": folder, "uploads_path": folder + "/uploads", "outputs_path": folder + "/outputs", "library_path": HOME_ROOT + "/library"}
 
     async def validate(self, environment=None):
         if self.owner_loop is None or asyncio.get_running_loop() is self.owner_loop:
@@ -265,6 +276,9 @@ class AgentConversations:
                     raise AgentDenied("Branch context must belong to the same instance")
                 if not await self._reads(session, source_thread_id, actor.subject_id):
                     raise AgentDenied("Branch source access changed")
+                # Only a conversation is branched; Telegram's and an assignment's are not.
+                if source.kind != "conversation":
+                    raise AgentDenied("Branch source is not a conversation")
             session.add(AgentConversationRow(thread_id=thread_id, instance_id=instance_id, requester_id=actor.subject_id, creation_id=creation_id, kind=kind))
             await session.flush()
             session.add(AgentConversationParticipantRow(thread_id=thread_id, user_id=actor.subject_id, added_at=datetime.now(UTC)))

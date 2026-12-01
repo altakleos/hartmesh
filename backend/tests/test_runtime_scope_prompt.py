@@ -33,11 +33,11 @@ def test_instance_guidance_uses_prepared_home_and_actual_tools(render):
     with execution_scope(bound) as environment:
         environment.provider = InstanceSandboxProvider(bound, SimpleNamespace(id="native"))
         prompt = render(runtime_scope=scope(bound))
-    assert "persist across conversations" in prompt
+    assert f"this conversation's folder, `/mnt/spaces/home/conversations/{bound.thread_id}`; files here persist" in prompt
     assert "`uploads/data.csv`" in prompt and "`outputs/result.md`" in prompt
     for forbidden in ("../outputs", "../uploads", "list_uploaded_files", "/mnt/user-data/files", "global user and history summaries", "Working directory for temporary files", "are delivered"):
         assert forbidden not in prompt
-    assert "current permissions on your files" in prompt
+    assert "holds what everyone you are shared with may open" in prompt
     assert "`/mnt/user-data/shared`" in prompt and "read-only" in prompt
     assert "operational facts" in prompt and "credentials" in prompt
     assert "registered" in prompt and "retrieval" in prompt
@@ -170,24 +170,31 @@ def test_generic_run_role_is_ai(render):
     assert "an AI." in render(runtime_scope=scope())
 
 
-def test_instance_files_guidance_has_eight_lines_and_no_internal_home_term():
+@pytest.mark.parametrize("attempt", [False, True])
+def test_a_run_is_told_its_own_folder_and_the_library_and_no_internal_home_term(attempt):
+    from dataclasses import replace
+
     from deerflow.agent_instances.runtime import InstanceSandboxProvider, execution_scope
 
     bound = execution()
+    if attempt:
+        bound = replace(bound, work=SimpleNamespace(work_id="w" * 32))
+    folder = f"/mnt/spaces/home/assignments/{'w' * 32}" if attempt else f"/mnt/spaces/home/conversations/{bound.thread_id}"
     with execution_scope(bound) as environment:
         environment.provider = InstanceSandboxProvider(bound, SimpleNamespace(id="native"))
         files = scope(bound).working_directory(delegated=True)
     required = (
-        "Your own files are at `/mnt/spaces/home`; files here persist across conversations.",
-        "Default working directory: `/mnt/spaces/home`. Its children `uploads/` and `outputs/` hold inputs and output files.",
-        "Compatibility names: in commands and file paths, `/mnt/user-data/workspace` becomes your own files and `/mnt/user-data/uploads` and `/mnt/user-data/outputs` those children. "
+        f"Your working directory is {'this assignment' if attempt else 'this conversation'}'s folder, `{folder}`; files here persist.",
+        "deliverables go in `outputs/`, and relative paths work.",
+        "The library, `/mnt/spaces/home/library`, holds what everyone you are shared with may open. Put a file there only with `save_to_library`",
+        f"Work only in `{folder}` and the library",
+        "Compatibility names: in commands and file paths, `/mnt/user-data/workspace` becomes your working directory and `/mnt/user-data/uploads` and `/mnt/user-data/outputs` its inputs and deliverables. "
         "Inside a file they are not translated: in a script, use real or relative paths.",
         "Shared: `/mnt/user-data/shared`, files anyone at the company published for everyone, read-only. You cannot put anything here; a person uses Share with everyone in the app.",
-        "File audience follows the current permissions on your files; it is neither requester-private nor automatically company-wide. Your file access does not grant a human access.",
         "Only your own files and Shared are mounted. The requester's My Files and Project directories are not inherited. A referenced external file is not automatically an input here.",
         "Your files are ordinary mutable data, separate from adopted instructions and recalled memory. Clearing memory does not delete files.",
-        "If a write fails because there is no space left, say that your files are full and that a person who can manage you can delete files on your Files tab.",
+        "If a write fails because there is no space left, say that your files are full: your owner can delete files on your Files tab, and anyone else can delete files of a conversation they are in",
     )
-    assert all(line in files for line in required)
-    assert "Home" not in files and "/mnt/user-data/files" not in files
+    assert all(line in files for line in required), files
+    assert "Home" not in files and "/mnt/user-data/files" not in files and "before-upgrade" not in files
     assert "This delegated task inherits the parent's mounted files and filesystem authority." in files

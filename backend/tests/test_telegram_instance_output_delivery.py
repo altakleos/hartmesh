@@ -38,7 +38,7 @@ async def delivery(exports, monkeypatch, request):
         home = await e.files.registry.get(actor=view.principal, space_id=e.home.id)
         e.contents = {f"image-{index}.png": png_header(2, 2) for index in range(count)}
         for name, content in e.contents.items():
-            await e.files.write(actor=view.principal, space_id=home.id, expected_generation=home.generation, operation_id=uuid4().hex, path="outputs/" + name, content=content, create=True)
+            await e.files.write(actor=view.principal, space_id=home.id, expected_generation=home.generation, operation_id=uuid4().hex, path=f"{e.folder}/{name}", content=content, create=True)
         await e.present(*e.contents)
     # Publication admission remains real; only resident startup is a fixture.
     # Once the record exists, exports must never consult either dependency.
@@ -52,7 +52,7 @@ async def delivery(exports, monkeypatch, request):
         e.file_service.residents = residents
     guard = (await e.host.capture(e.link, thread_id=e.thread_id, endpoint_id=e.http_client.endpoint_id)).read_guard
     e.record = await e.inbox.bind_publication_run(saved, run_id="managed-primary-run", guard=guard)
-    e.output = instance_output(e.record, paths=tuple("/mnt/user-data/outputs/" + name for name in e.contents))
+    e.output = instance_output(e.record, paths=tuple(f"/mnt/spaces/home/{e.folder}/{name}" for name in e.contents))
     services = e.channel._services
     services.authority = e.live.authority
     from app.telegram_bots.callbacks import CallbackRepository
@@ -148,7 +148,7 @@ async def test_claimed_sender_exports_as_human_and_acks_without_rereading(delive
     assert e.charges == [50_000_000]
     assert e.uploads == [[("result.txt", hashlib.sha256(b"result").hexdigest())]]
     assert [call[0].subject_id for call in e.export_calls] == [e.actor.subject_id]
-    assert [call[1:] for call in e.export_calls] == [(e.home.id, "outputs/result.txt", 50_000_000)]
+    assert [call[1:] for call in e.export_calls] == [(e.home.id, e.stored, 50_000_000)]
     assert e.channel._services.file_bytes_budget.used == 0
     e.legacy.assert_not_awaited()
     await e.sender._run(e.link.id, e.output_id, e.link.binding_generation, "export-claim")
@@ -214,7 +214,7 @@ async def test_final_sdk_authority_snapshot_refuses_late_changes(delivery, chang
     try:
         await send(e)
         assert changed == [True]
-        assert e.native_reads == ["outputs/result.txt"]
+        assert e.native_reads == [e.stored]
         assert not [call for call in e.sdk.calls if call.endpoint == "sendDocument"]
         assert not e.uploads and e.channel._services.file_bytes_budget.used == 0
     finally:
@@ -309,7 +309,7 @@ async def test_space_conflicts_keep_one_reservation_and_never_publish_a_new_turn
     assert e.output_state == "sent", (e.failures, item.parts)
     assert attempts == [(0, 50_000_000), (3, 50_000_000), (6, 50_000_000)]
     assert e.reservations == [(50_000_000,)] and budget.used == 0
-    assert e.native_reads == (["outputs/result.txt"] if succeed else [])
+    assert e.native_reads == ([e.stored] if succeed else [])
     assert e.bus.inbound_queue.qsize() == initial_inputs
 
 
@@ -349,7 +349,7 @@ async def test_file_failure_preserves_caption_and_requires_explicit_retry(delive
     else:
         view = await e.file_service.get(actor=e.actor, instance_id=e.link.agent_ref)
         home = await e.files.registry.get(actor=view.principal, space_id=e.home.id)
-        await e.files.remove(actor=view.principal, space_id=home.id, expected_generation=home.generation, operation_id=uuid4().hex, path="outputs/result.txt")
+        await e.files.remove(actor=view.principal, space_id=home.id, expected_generation=home.generation, operation_id=uuid4().hex, path=e.stored)
     e.sdk.enqueue("sendMessage", result=message(701))
     e.sdk.enqueue("sendMessage", result=message(702))
     for _ in range(4):
