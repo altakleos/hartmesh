@@ -286,6 +286,45 @@ async def test_list_shows_each_synths_sharing_in_the_synths_words(operator):
     assert document["note"] == "2 synths listed; 0 deleted and released"
 
 
+@pytest.mark.asyncio
+async def test_list_and_status_say_which_synths_have_their_earlier_files_moved(operator):
+    """A synth created now is moved at once; one whose record is missing or unfinished is pending, and a deleted one is not counted."""
+    import os
+
+    from app.gateway.agent_operator_services import inspect_operator_volume
+    from app.gateway.gateway_observation import publish
+    from deerflow.persistence.spaces.files import SpaceBackingRow
+    from deerflow.spaces import upgrade_record
+
+    first = await create(operator, name="Older", sharing="shared")
+    second = await create(operator, name="Newer", sharing="private")
+
+    async def binding_of(agent):
+        async with operator.fixture.sf() as session:
+            return await session.scalar(select(SpaceBackingRow).where(SpaceBackingRow.space_id == agent.home_id))
+
+    async def moved_and_pending():
+        listed = {row["id"]: row["upgrade_moved"] for row in (await operator.run("list", all=True))["instances"]}
+        return listed, (await operator.run("status"))["upgrade_moves_pending"]
+
+    lifetime = publish(operator.fixture.path, started_at=datetime.now(UTC) - timedelta(seconds=10))
+    try:
+        assert await moved_and_pending() == ({first.id: True, second.id: True}, 0)
+        volume, _used, _empty = inspect_operator_volume(operator.files, await binding_of(first), managed_home=True)
+        with volume.filesystem() as filesystem:
+            os.unlink(upgrade_record.NAME, dir_fd=filesystem._control_fd)
+        assert await moved_and_pending() == ({first.id: False, second.id: True}, 1)
+        with volume.filesystem() as filesystem:
+            upgrade_record.write(filesystem, upgrade_record.new(["outputs"]), first=True)
+        assert await moved_and_pending() == ({first.id: False, second.id: True}, 1)
+        async with operator.fixture.sf() as session, session.begin():
+            (await session.get(AgentInstanceRow, first.id)).status = "deleted"
+            (await session.get(SpaceRow, first.home_id)).status = "deleted"
+        assert (await moved_and_pending())[1] == 0
+    finally:
+        lifetime.close()
+
+
 # The start-up lines
 
 

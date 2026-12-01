@@ -2679,7 +2679,8 @@ exclusion, not evidence that every storage container has been removed.
 
 Assignment creates kind-specific folders at 0700: user `files/`, `projects/`,
 `conversations/`; company `shared/`, `projects/`; synth `library/`,
-`conversations/`, `assignments/` and the hidden `.agent-skill-packages/`. A
+`conversations/`, `assignments/`, `uploads/`, `outputs/` and the hidden
+`.agent-skill-packages/`. A
 synth that existed before the upgrade to synths also has `before-upgrade/`
 while it holds something (§ "Upgrading to synths"). Feature plugins only look
 up assigned roles and folders.
@@ -2761,6 +2762,7 @@ missing slots and does not cure a Gateway helper failure.
 | `agents: upgrade to synths applied (0059_synths): 18 synths, 10 private and 8 shared; …` | Written once, at the start that applied the upgrade to synths, with its counts (§ "Upgrading to synths"). |
 | `agents: files of synth <id> moved into its before-upgrade folder (<n> entries)` | That synth's earlier files are now in the folder only its owner opens. A synth with nothing to move writes no line. |
 | `agents: file move of synth <id> waits (…)` | Why that synth's earlier files have not moved yet; written once per start and again when the reason changes (§ "Upgrading to synths", step 5). |
+| `agents: file move of synth <id> could not be carried on (<error class>)` | One pass of the move failed unexpectedly; the next pass, within a minute, tries again. |
 | `agents: account <id> owns 7 synths, above HARTMESH_SYNTHS_PER_USER=5; they keep them all and can create one or receive one by hand-over only once they own fewer than 5` | One line per person over the per-person key, at every start. |
 | `agents: 3 synths have no owner; an administrator assigns their owners in the product, or the provider runs ai assign-owner when no administrator can sign in` | At every start while any synth has no owner. |
 | `agents: synth <id> deleted by the operator; space <slot> released` | The Gateway reclaimed the storage of a synth `ai delete` deleted. |
@@ -2903,7 +2905,7 @@ agents: file move of synth 4f1c2d7e9a0b4c6d8e1f3a5b7c9d0e2f waits (an operation 
 
 The migration's line appears at the start that applied it only, and not after a start whose migration failed. It counts the synths that are not deleted. "Shared with nobody" counts the synths without an owner that nobody has access to, and the line names the two commands only when there is at least one. "People kept access" counts the people each synth is shared with. "Pending changes" counts the pending changes of the old release that the migration completed, gave up, and left for the synth's owner. While another database session holds a table the migration needs, such as an operator command started just before the Gateway, it writes `0059_synths: waiting for other database sessions to finish` once and tries again; an interrupted migration changed nothing, and the next start runs it again.
 
-After the upgrade `ai list` shows each synth's `sharing` (`private` or `shared`) and its owner, or, for a synth without an owner, `owner_id` null with `previous_owner_id` and `ownerless_reason`. A synth still being set up at the upgrade does not finish; the Gateway removes it 24 hours after it was created. A file move waits while the synth's workspace is open, and nobody opens that synth's files until its move is complete; its runs are refused as busy meanwhile.
+After the upgrade `ai list` shows each synth's `sharing` (`private` or `shared`) and its owner, or, for a synth without an owner, `owner_id` null with `previous_owner_id` and `ownerless_reason`. A synth still being set up at the upgrade does not finish; the Gateway removes it 24 hours after it was created. A file move waits while the synth's workspace is open; the Gateway closes an idle workspace itself for it. Nobody opens that synth's files until its move is complete, and its runs are refused as busy meanwhile.
 
 A synth's workspace has no `/mnt/user-data/workspace`, `/mnt/user-data/uploads` or `/mnt/user-data/outputs` links, as since the release named in § "Paths under `/mnt/user-data`". From this release the synth's file tools and commands translate these names to the folder of the conversation or assignment it is working on, and no longer to the top of the synth's files. A path written inside a file, such as a script with a fixed path, is not translated and fails with "No such file or directory"; such a script names its paths explicitly.
 
