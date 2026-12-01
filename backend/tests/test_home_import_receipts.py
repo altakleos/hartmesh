@@ -100,7 +100,7 @@ async def test_home_output_export_reads_exact_named_file_with_current_access_and
     async def admit(session, rows):
         await execution.authority.admit_file_export(session, inspection, rows[home][0].generation)
 
-    options = dict(actor=host(execution.instance, actor), space_id=home, path="outputs/result.txt", controller_admission=admit)
+    options = dict(actor=host(execution.instance, actor), space_id=home, path=f"conversations/{execution.thread_id}/outputs/result.txt", controller_admission=admit)
     await join(sf, {"thread_id": execution.thread_id}, actor, left=True)
     with pytest.raises(AgentDenied):
         await files.export_regular(**options, maximum_bytes=16)
@@ -386,7 +386,7 @@ async def test_changed_home_maps_to_a_retryable_state_conflict(monkeypatch, meta
         if metadata_only:
             await conversation_file_home.admit_agent_presented_source(None, "thread")
         else:
-            await conversation_file_home.read_agent_presented_file(None, "thread", "/mnt/user-data/outputs/sample.txt", maximum_bytes=8)
+            await conversation_file_home.read_agent_presented_file(None, "thread", "/mnt/spaces/home/conversations/thread/outputs/sample.txt", maximum_bytes=8)
     assert refused.value.status_code == 409
 
 
@@ -411,9 +411,10 @@ async def test_a_participant_can_list_and_copy_another_requesters_presented_home
     source = chat["thread_id"]
     dest = (await app.state.thread_store.create(operation(), user_id=ALICE.subject_id))["thread_id"]
     root = await backing_root(instances, agent)
-    path = "/mnt/user-data/outputs/example.txt"
-    (root / "outputs").mkdir(exist_ok=True)
-    (root / "outputs/example.txt").write_bytes(b"field notes")
+    # What a run of the conversation presented from its own folder.
+    path = f"/mnt/spaces/home/conversations/{source}/outputs/example.txt"
+    (root / f"conversations/{source}/outputs").mkdir(parents=True, exist_ok=True)
+    (root / f"conversations/{source}/outputs/example.txt").write_bytes(b"field notes")
     run = operation()
     await app.state.run_store.put(run, thread_id=source, user_id=BOB.subject_id, status="success", created_at="2026-01-02T00:00:00+00:00")
     with bind_authenticated_user(BOB.subject_id):

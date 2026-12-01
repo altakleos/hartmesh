@@ -13,7 +13,7 @@ from sqlalchemy import select
 from deerflow.agent_instances import agent_access
 from deerflow.agent_instances.areas import ASSIGNMENT, BEFORE_UPGRADE, LIBRARY, Place, place
 from deerflow.agent_instances.contract import AgentDenied
-from deerflow.agent_instances.upgrade_move import is_file_change, is_own_step, unfinished
+from deerflow.agent_instances.upgrade_move import is_file_change, unfinished
 from deerflow.persistence.agent_instances.model import AgentConversationRow, AgentInstanceRow
 from deerflow.persistence.spaces.files import SpaceFileOperationRow
 from deerflow.persistence.spaces.model import SpaceRow
@@ -50,14 +50,16 @@ async def _readable(authority, session, instance, person, held, path):
 async def _view(authority, session, instance, person, held, operation, moving):
     """The change as this person is shown it, or None when it is not theirs to accept.
 
-    ``moving`` is what an unfinished move of the earlier files has recorded. A change
-    that is not one of its steps was left pending before the upgrade, so its paths
-    name what only the owner opens, whatever they look like.
+    ``moving`` is what an unfinished move of the earlier files has recorded. Nothing
+    but the move reaches such a Home, so a change pending on it was either left
+    before the upgrade or is a step of the move that was never settled. Either names
+    what only the owner opens, whatever its path looks like; accepting a step of the
+    move changes no file, and the move then goes on from its record.
     """
     if not is_file_change(operation.request):
         return None
     paths = named(operation.request, instance.home_id)
-    earlier = moving is not None and not is_own_step(operation.request, moving)
+    earlier = moving is not None
     mine = not earlier and bool(paths) and all([await _readable(authority, session, instance, person, held, path) for path in paths])
     if not mine and not agent_access.manages(held):
         return None

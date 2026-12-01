@@ -37,6 +37,7 @@ from app.telegram_bots.sql_readers import reader_session
 from app.telegram_bots.sql_writers import writer_session
 from app.telegram_bots.token_pattern import TOKEN_IN_TEXT
 from deerflow.persistence.telegram_bots.model import TelegramBotLinkRow, TelegramCallbackRow, TelegramOutboxRow
+from deerflow.runtime.runs.output_inventory import is_output_path
 from deerflow.runtime.runs.terminal import failure_chain
 from deerflow.utils.file_io import await_drained
 
@@ -960,7 +961,7 @@ class Outbox:
                 if part["kind"] not in {"document", "photo", "album"} or type(source["output_files"]) is not list or not source["output_files"]:
                     raise ValueError("invalid-delivery-source")
                 for file in source["output_files"]:
-                    if type(file) is not dict or set(file) != {"path", "sha256"} or type(file["path"]) is not str or not file["path"].startswith("/mnt/user-data/outputs/") or file["sha256"] is not None and not _digest(file["sha256"]):
+                    if type(file) is not dict or set(file) != {"path", "sha256"} or type(file["path"]) is not str or not is_output_path(file["path"]) or file["sha256"] is not None and not _digest(file["sha256"]):
                         raise ValueError("invalid-delivery-source")
             elif "preview_sha256" in source:
                 if set(source) != {"preview_sha256", "thread_id", "run_id", "range", "slice"}:

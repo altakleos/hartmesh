@@ -1030,6 +1030,16 @@ async def delete_thread_remains(request: Request, thread_id: str, *, user_id: st
     # by thread_id, so leaving one alive after the owner deletes the thread lets
     # a later caller who guesses the id reuse the retained page/cookies.
     if instance_conversation:
+        # Its working folder goes too, still under this delete's reservation; if this
+        # fails, the maintenance pass removes it.
+        agents = getattr(request.app.state, "agent_instances", None)
+        if agents is not None:
+            from deerflow.agent_instances.conversation_folders import remove_for_thread
+
+            try:
+                await remove_for_thread(agents, thread_id, reserved_by_caller=True)
+            except Exception as error:
+                logger.warning("Could not remove the folder of deleted conversation %s yet (%s)", sanitize_log_param(thread_id), type(error).__name__)
         return response
     try:
         from deerflow.community.browser_automation import get_browser_session_manager
@@ -1245,9 +1255,10 @@ async def _branch_thread_with_reservation(
 
     thread_store = get_thread_store(request)
 
-    from app.gateway.agent_conversations import execution_for_run
+    from app.gateway.synth_branch import admit_branch
 
-    source_execution = await execution_for_run(request, thread_id)
+    # A synth's conversation: its gate, before anything of the branch is read or written.
+    synth = await admit_branch(request, thread_id)
 
     source_record = await thread_store.get(thread_id)
     if source_record is None:
@@ -1288,21 +1299,21 @@ async def _branch_thread_with_reservation(
     new_thread_id = str(uuid.uuid4())
     from app.gateway.chat_branch import native_branch_scope
 
-    async with native_branch_scope(request, thread_id, new_thread_id, latest=branch_from_latest_turn, ordinary=source_execution is None) as native_mode:
-        return await _materialize_branch(
-            thread_id,
-            body,
-            request,
-            source_record=source_record,
-            source_accessor=source_accessor,
-            source_execution=source_execution,
-            snapshot=snapshot,
-            parent_checkpoint_id=parent_checkpoint_id,
-            replay_base_tuple=replay_base_tuple,
-            branch_from_latest_turn=branch_from_latest_turn,
-            new_thread_id=new_thread_id,
-            native_mode=native_mode,
-        )
+    options = {
+        "source_record": source_record,
+        "source_accessor": source_accessor,
+        "snapshot": snapshot,
+        "parent_checkpoint_id": parent_checkpoint_id,
+        "replay_base_tuple": replay_base_tuple,
+        "branch_from_latest_turn": branch_from_latest_turn,
+        "new_thread_id": new_thread_id,
+    }
+    if synth is not None:
+        # The branch thread is reserved before anything of it is written, and held until the answer.
+        async with get_run_manager(request).reserve_thread_operation(new_thread_id, kind=ThreadOperationKind.branch, user_id=synth.actor.subject_id):
+            return await _materialize_branch(thread_id, body, request, synth=synth, native_mode=None, **options)
+    async with native_branch_scope(request, thread_id, new_thread_id, latest=branch_from_latest_turn, ordinary=True) as native_mode:
+        return await _materialize_branch(thread_id, body, request, synth=None, native_mode=native_mode, **options)
 
 
 async def _materialize_branch(
@@ -1312,13 +1323,72 @@ async def _materialize_branch(
     *,
     source_record,
     source_accessor,
-    source_execution,
+    synth,
     snapshot,
     parent_checkpoint_id,
     replay_base_tuple,
     branch_from_latest_turn,
     new_thread_id,
     native_mode,
+):
+    if synth is None:
+        return await _materialize_branch_rows(
+            thread_id,
+            body,
+            request,
+            source_record=source_record,
+            source_accessor=source_accessor,
+            synth=None,
+            snapshot=snapshot,
+            parent_checkpoint_id=parent_checkpoint_id,
+            replay_base_tuple=replay_base_tuple,
+            branch_from_latest_turn=branch_from_latest_turn,
+            new_thread_id=new_thread_id,
+            native_mode=native_mode,
+        )
+    created = []
+    try:
+        return await _materialize_branch_rows(
+            thread_id,
+            body,
+            request,
+            source_record=source_record,
+            source_accessor=source_accessor,
+            synth=synth,
+            snapshot=snapshot,
+            parent_checkpoint_id=parent_checkpoint_id,
+            replay_base_tuple=replay_base_tuple,
+            branch_from_latest_turn=branch_from_latest_turn,
+            new_thread_id=new_thread_id,
+            native_mode=native_mode,
+            created=created,
+        )
+    except BaseException:
+        # A refused or failed branch is deleted before the answer, still under its reservation:
+        # thread, checkpoints, events and folder. Its binding stays, as after any Delete.
+        if created:
+            try:
+                await _delete_thread_data_with_reservation(new_thread_id, request)
+            except Exception as error:
+                logger.warning("A failed branch %s stays until it is removed (%s)", sanitize_log_param(new_thread_id), type(error).__name__)
+        raise
+
+
+async def _materialize_branch_rows(
+    thread_id,
+    body,
+    request,
+    *,
+    source_record,
+    source_accessor,
+    synth,
+    snapshot,
+    parent_checkpoint_id,
+    replay_base_tuple,
+    branch_from_latest_turn,
+    new_thread_id,
+    native_mode,
+    created=None,
 ):
     from app.gateway.deps import get_thread_store
 
@@ -1356,16 +1426,15 @@ async def _materialize_branch(
             branch_metadata[_BRANCH_TITLE_SEQUENCE_METADATA_KEY] = title_sequence
     thread_owner_user_id = get_trusted_internal_owner_user_id(request)
     thread_owner_kwargs = {"user_id": thread_owner_user_id} if thread_owner_user_id else {}
-    if source_execution is not None:
-        await source_execution.validate()
-        await source_execution.authority.create(
-            actor=source_execution.requester,
-            instance_id=source_execution.instance.id,
-            thread_id=new_thread_id,
-            metadata=branch_metadata,
-            display_name=display_name,
-            source_thread_id=thread_id,
-        )
+    rewrite = None
+    if synth is not None:
+        from app.gateway.synth_branch import Rewrite
+
+        await synth.create(new_thread_id, metadata=branch_metadata, display_name=display_name)
+        created.append(new_thread_id)
+        # The whole working folder, whichever reply was chosen; the copied paths then name it.
+        await synth.copy(new_thread_id)
+        rewrite = Rewrite(thread_id, new_thread_id)
 
     # Copy materialized values with replace semantics: reducer channels must
     # not re-merge an already-aggregated value, so every copied reducer value
@@ -1389,6 +1458,8 @@ async def _materialize_branch(
         for key, value in source_values.items():
             if key in _BRANCH_EXCLUDED_CHANNELS:
                 continue
+            if rewrite is not None:
+                value = rewrite(value)
             if key in branch_reducer_fields:
                 values[key] = Overwrite(list(value) if key == "messages" and isinstance(value, list) else value)
             else:
@@ -1442,7 +1513,7 @@ async def _materialize_branch(
         branch_assistant_id = None
 
     async def _write_branch_row(project_id: str | None) -> dict | None:
-        if source_execution is not None:
+        if synth is not None:
             # The instance authority already wrote this row. Branch history
             # seeding still needs its identity to admit the seed producer.
             return await thread_store.get(new_thread_id, user_id=None)
@@ -1479,8 +1550,9 @@ async def _materialize_branch(
     # visible only through the checkpoint overlay until it is re-branched.
     try:
         async with reserve_history_seed(request, new_thread_id) as reservation:
+            seeded = _checkpoint_messages(snapshot)
             seed_events = build_branch_history_seed_events(
-                _checkpoint_messages(snapshot),
+                rewrite(seeded) if rewrite is not None else seeded,
                 thread_id=new_thread_id,
                 run_id_prefix=f"branch-seed-{new_thread_id}",
                 parent_thread_id=thread_id,
@@ -1496,8 +1568,10 @@ async def _materialize_branch(
         logger.exception("Failed to seed branch history run-events for thread %s", sanitize_log_param(new_thread_id))
         history_seed_mode = "failed"
 
-    if source_execution is not None:
-        workspace_clone_mode = "shared_agent_home"
+    if synth is not None:
+        from app.gateway.synth_branch import WORKSPACE_CLONE_MODE
+
+        workspace_clone_mode = WORKSPACE_CLONE_MODE
     elif native_mode is not None:
         workspace_clone_mode = native_mode
     elif branch_from_latest_turn:

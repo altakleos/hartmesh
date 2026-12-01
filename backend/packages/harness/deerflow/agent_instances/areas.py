@@ -100,6 +100,34 @@ async def paused(session, row):
     return Refusal(doing, reason="synth-paused")
 
 
+def full_sentence(name, reader_id, owner_id, owner) -> str:
+    """What frees room in a full Home, for its reader: only what that reader can open or delete.
+
+    The owner deletes files on the Files tab, which holds the library and the earlier
+    files, or a conversation only he is in; nobody else is sent to the library.
+    """
+    first = f"{name}'s storage is full, so {name} cannot start."
+    if owner_id is not None and reader_id == owner_id:
+        return f"{first} Delete files on {name}'s Files tab, or delete a conversation only you are in."
+    if owner_id is None:
+        return f"{first} Delete files of a conversation you are in, or a conversation only you are in."
+    return f"{first} Delete files of a conversation you are in, or a conversation only you are in, or ask {owner} to remove files from the library."
+
+
+async def files_full(session_factory, instance, reader_id, refusal):
+    """*refusal*, a ``files-full`` one, told in its reader's form, with the owner it names."""
+    owner_id = owner = getattr(instance, "owner_id", None)
+    if session_factory is not None:
+        # Who owns it now, not when the run was admitted.
+        async with session_factory() as session:
+            owner_id = await session.scalar(select(AgentInstanceRow.owner_id).where(AgentInstanceRow.id == instance.id))
+            owner = await owner_label(session, owner_id)
+    sentence = full_sentence(instance.name, reader_id, owner_id, owner)
+    refusal.detail, refusal.args = sentence, (sentence,)
+    refusal.extra = {**refusal.extra, "owner_id": owner_id}
+    return refusal
+
+
 def not_yours(path):
     return Refusal("You did not save this file to the library, so you cannot delete it.", status=403, reason="not-yours", path=path)
 

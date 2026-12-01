@@ -25,38 +25,44 @@ async def prepared(instances):
     execution = await authority.execution(actor=ALICE, thread_id=chat["thread_id"])
     async with sf() as session:
         backing = await session.scalar(select(SpaceBackingRow).where(SpaceBackingRow.space_id == instance.home_id))
-    root = instances[3].verified[backing.slot_id].data_path
-    assert (root / "outputs").is_dir()
+    # The run's own folder, as its preparation makes it.
+    root = instances[3].verified[backing.slot_id].data_path / "conversations" / execution.thread_id
+    (root / "outputs").mkdir(parents=True)
     (root / "outputs/result.txt").write_text("real output", encoding="utf-8")
     runtime = SimpleNamespace(context={AGENT_EXECUTION_CONTEXT_KEY: execution, "thread_id": execution.thread_id}, state={"thread_data": execution.thread_paths})
     return execution, runtime, root
+
+
+def real(execution, path):
+    return f"/mnt/spaces/home/conversations/{execution.thread_id}/{path}"
 
 
 @pytest.mark.asyncio
 async def test_instance_metadata_comes_from_confined_home_and_never_opens_special_files(instances):
     execution, runtime, root = await prepared(instances)
     outputs = root / "outputs"
-    (root / "private.txt").write_text("not an output", encoding="utf-8")
+    # Outside the conversation's folder: the Home's root.
+    (root.parent.parent / "private.txt").write_text("not an output", encoding="utf-8")
     (outputs / "internal.txt").symlink_to("result.txt")
-    (outputs / "escape.txt").symlink_to("../private.txt")
+    (outputs / "escape.txt").symlink_to("../../../private.txt")
     (outputs / "directory").mkdir()
     os.mkfifo(outputs / "pipe")
     names = ["result.txt", "internal.txt", "escape.txt", "directory", "pipe", "missing.txt"]
     with execution_scope(execution) as environment:
         environment.provider = InstanceSandboxProvider(execution, SimpleNamespace(id="fixture"))
         result = await asyncio.wait_for(asyncio.to_thread(validate_presentation, runtime, ["/mnt/user-data/outputs/" + name for name in names]), 5)
-        stale = await asyncio.to_thread(validate_presentation, runtime, ["/mnt/spaces/home/outputs/result.txt"], written_after=time.time() + 10)
-    assert result.presented == ["/mnt/user-data/outputs/result.txt", "/mnt/user-data/outputs/internal.txt"]
+        stale = await asyncio.to_thread(validate_presentation, runtime, [real(execution, "outputs/result.txt")], written_after=time.time() + 10)
+    assert result.presented == [real(execution, "outputs/result.txt"), real(execution, "outputs/internal.txt")]
     assert result.sizes == dict.fromkeys(result.presented, 11)
     assert len(result.refused) == 4
     assert not stale.presented and "not written by this call" in stale.refused[0][1]
 
 
 @pytest.mark.asyncio
-async def test_instance_metadata_rejects_replaced_outputs_root(instances):
+async def test_instance_metadata_rejects_a_replaced_folder_of_the_run(instances):
     execution, runtime, root = await prepared(instances)
-    (root / "outputs").rename(root / "private")
-    (root / "outputs").symlink_to("private", target_is_directory=True)
+    root.rename(root.parent / "private")
+    root.symlink_to("private", target_is_directory=True)
     with execution_scope(execution) as environment:
         environment.provider = InstanceSandboxProvider(execution, SimpleNamespace(id="fixture"))
         result = await asyncio.to_thread(validate_presentation, runtime, ["/mnt/user-data/outputs/result.txt"])
@@ -114,5 +120,5 @@ async def test_upload_metadata_stats_only_inside_uploads_as_the_agent(instances)
         assert (await asyncio.to_thread(upload_metadata, execution, "report.txt")).st_size == 8
         for filename in ("missing", "directory", "pipe", "link.txt", "../outputs/result.txt", "sub/file"):
             assert await asyncio.to_thread(upload_metadata, execution, filename) is None
-    with pytest.raises(ValueError, match="exact prepared Space"):
+    with pytest.raises(ValueError, match="exact prepared Home"):
         await asyncio.to_thread(upload_metadata, execution, "report.txt")

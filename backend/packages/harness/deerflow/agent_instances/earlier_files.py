@@ -39,11 +39,8 @@ async def presented_root(files, home_id, events, thread_id, relative) -> str | N
     record = await upgrade_move.record(files, home_id)
     if record is None or events is None or not await presented_here(events, thread_id, relative):
         return None
-    # Until each conversation has a folder of its own, runs still present into the Home's
-    # outputs; a conversation begun before the move finds its earlier ones where they landed.
-    if OUTPUTS in record["landed"] and await _began_before(files, thread_id, record):
-        return record["landed"][OUTPUTS]
-    return OUTPUTS
+    # Runs store these forms no more, so each names a file of the old outputs, wherever it landed.
+    return record["landed"].get(OUTPUTS)
 
 
 async def _began_before(files, thread_id, record) -> bool:

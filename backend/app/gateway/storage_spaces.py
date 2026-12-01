@@ -1109,6 +1109,14 @@ async def _maintenance_step(app, *, timeout: float) -> bool:
         except Exception as error:
             # Only the class: the error of a database read may carry private values.
             logger.warning("agents: file moves remain pending (%s)", type(error).__name__)
+        try:
+            agents = getattr(app.state, "agent_instances", None)
+            if agents is not None:
+                from deerflow.agent_instances.conversation_folders import sweep
+
+                await sweep(agents)
+        except Exception as error:
+            logger.warning("agents: folders of deleted conversations remain (%s)", type(error).__name__)
         if not status.agents_ready_reported and (await execution_state(app)).execution == "ready":
             _agents_ready_line(app)
         _recheck_pending_soon(app)

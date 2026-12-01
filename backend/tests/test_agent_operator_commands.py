@@ -19,7 +19,7 @@ from app.gateway.storage_spaces import build_storage_services
 from deerflow.config.agents_api_config import AgentsApiConfig
 from deerflow.config.storage_spaces_config import StoragePlan, StorageSpacesConfig
 from deerflow.features.resources import StorageFeatureLinkRow
-from deerflow.persistence.agent_instances.model import AgentDefinitionRevisionRow, AgentInstanceGrantRow, AgentInstanceRow, AgentLifecycleRow
+from deerflow.persistence.agent_instances.model import AgentDefinitionRevisionRow, AgentInstanceGrantRow, AgentInstanceRow, AgentLifecycleRow, AgentMemoryRow, SynthLibraryEntryRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow, AgentWorkRow
 from deerflow.persistence.base import Base
 from deerflow.persistence.run.model import RunChangeClockRow, RunRow
@@ -47,6 +47,8 @@ async def operator(tmp_path, request, monkeypatch):
             AgentInstanceRow,
             AgentInstanceGrantRow,
             AgentLifecycleRow,
+            AgentMemoryRow,
+            SynthLibraryEntryRow,
             AgentWorkRow,
             AgentWorkAttemptRow,
             AgentWorkEventRow,

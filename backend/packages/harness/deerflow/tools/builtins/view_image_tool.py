@@ -175,12 +175,14 @@ def _view_image_authorized(runtime: Runtime, image_path: str, tool_call_id: str)
     run_folders = run_paths(getattr(runtime, "context", None))
     thread_data = None if run_folders is not None else get_thread_data(runtime)
 
-    if not _is_allowed_image_virtual_path(image_path):
+    # A synth run also names its own folder and the library by their real paths, as presenting does.
+    real_roots = (run_folders["workspace_path"], run_folders["library_path"]) if run_folders is not None else ()
+    if not _is_allowed_image_virtual_path(image_path) and not any(image_path.startswith(root + "/") for root in real_roots):
         return Command(
             update={
                 "messages": [
                     ToolMessage(
-                        f"Error: Only image paths under {_ALLOWED_IMAGE_VIRTUAL_ROOTS_TEXT} are allowed",
+                        f"Error: Only image paths under {', '.join((*_ALLOWED_IMAGE_VIRTUAL_ROOTS, *real_roots))} are allowed",
                         tool_call_id=tool_call_id,
                     )
                 ]

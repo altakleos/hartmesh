@@ -166,7 +166,12 @@ network controller and exact read-only configured mounts; other transports refus
 run worker, journals and checkpoint accessors remain in use. The environment
 mounts instance Space at `/mnt/spaces/home` and the freshly qualified Company
 `shared/` directory read-only at `/mnt/user-data/shared`. The environment holds
-no `/mnt/user-data/workspace`, `uploads` or `outputs` link. The host translates a
+no `/mnt/user-data/workspace`, `uploads` or `outputs` link. A run's own folder
+is its conversation's, `/mnt/spaces/home/conversations/<thread>` with `uploads/`
+and `outputs/` (an assignment's attempt: `/mnt/spaces/home/assignments/<work>`),
+beside the library at `/mnt/spaces/home/library`, which it writes only through
+`save_to_library`; it presents and stores real paths of these two places only.
+The host translates a
 leading one of these names to the run's own folders on every call, in command
 text and in the paths of the file tools, `view_image`, `present_files` and the
 `present` argument; it does the same for an oversized result it saves and for the

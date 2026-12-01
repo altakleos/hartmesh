@@ -344,10 +344,60 @@ async def test_a_step_that_is_not_settled_yet_holds_the_move_and_nothing_else_is
     before = tree(root)
     assert (await move(surface.agents, surface.agent)).waits == upgrade_move.FILE_CHANGE
     assert tree(root) == before
-    # A step of the move itself is not what somebody changed before the upgrade.
     assert upgrade_move.is_own_step(pending.request, await upgrade_move.unfinished(files, surface.agent.home_id))
-    listed = {person: (await surface.get(person, "/files/recovery")).json()["operations"] for person in (ALICE, BOB)}
-    assert [row["place"] for row in listed[ALICE]] == ["other-conversation"] and not listed[BOB]
+
+
+@pytest.mark.asyncio
+async def test_a_step_of_the_move_left_pending_is_the_owners_to_accept_and_the_move_then_completes(surface, monkeypatch):
+    """A step of the move that stays pending is listed as what was left before the upgrade: to the owner alone."""
+    root = await earlier(surface)
+    files = surface.agents.files
+    with monkeypatch.context() as patch:
+        Points(files, patch, 18)
+        try:
+            await move(surface.agents, surface.agent)
+        except Stopped:
+            pass
+    (pending,) = await operations(surface, "pending")
+    assert upgrade_move.is_own_step(pending.request, await upgrade_move.unfinished(files, surface.agent.home_id))
+    listed = {person: (await surface.get(person, "/files/recovery")).json()["operations"] for person in (ALICE, BOB, CAROL)}
+    assert [(row["place"], row["operation_id"]) for row in listed[ALICE]] == [("before-upgrade", pending.operation_id)]
+    assert not listed[BOB] and not listed[CAROL]
+    body = {"operation_id": pending.operation_id, "generation": pending.generation, "acknowledge_uncertain_outcome": True}
+    refused = await surface.post(BOB, "/files/recovery", **body)
+    assert (refused.status_code, refused.json()["reason"]) == (404, "not-found")
+    accepted = await surface.post(ALICE, "/files/recovery", **body)
+    assert accepted.json() == {"complete": True, "resolution": "owner-accepted-current-state"}
+    # Accepting changes no file: the move reads its record and the Home, and goes on.
+    assert (await move(surface.agents, surface.agent)).finished
+    assert files_of(tree(root)) == moved_layout()
+    assert (await recorded(surface))["phase"] == "complete"
+
+
+@pytest.mark.asyncio
+async def test_a_synths_files_are_never_restored_from_a_backup_by_anyone_the_host_included(surface):
+    """A backup taken before the move would put the old folders back under a complete record."""
+    from deerflow.spaces.contract import HostActor, Permission, SpaceDenied
+    from deerflow.spaces.recovery import SpaceRecovery
+
+    root = await earlier(surface)
+    files = surface.agents.files
+    everything = Permission.READ | Permission.WRITE | Permission.EXPORT | Permission.ADMIN
+    host = HostActor(surface.agent.principal.kind, surface.agent.principal.subject_id, surface.agent.home_id, AsyncMock(return_value=everything))
+    async with surface.sf() as session:
+        generation = (await session.get(SpaceRow, surface.agent.home_id)).generation
+    backup = await SpaceRecovery(files).backup(actor=host, space_id=surface.agent.home_id, expected_generation=generation, operation_id=operation())
+    assert (await move(surface.agents, surface.agent)).finished
+    moved = tree(root)
+    async with surface.sf() as session:
+        generation = (await session.get(SpaceRow, surface.agent.home_id)).generation
+    for actor in (host, ALICE):
+        with pytest.raises(SpaceDenied):
+            await SpaceRecovery(files).restore(actor=actor, space_id=surface.agent.home_id, expected_generation=generation, operation_id=operation(), backup_id=backup.id)
+    assert tree(root) == moved
+    async with surface.sf() as session:
+        restores = [row for row in await session.scalars(select(SpaceFileOperationRow).where(SpaceFileOperationRow.space_id == surface.agent.home_id)) if (row.request or {}).get("action") == "restore"]
+    assert restores == []
 
 
 # Waiting
@@ -604,6 +654,9 @@ async def test_while_the_move_is_incomplete_nobody_reaches_a_file_and_no_run_sta
         ("GET", "/before-upgrade/files", {}),
         ("GET", "/before-upgrade/files/content", {"params": {"path": "outputs/report.txt"}}),
         ("POST", "/before-upgrade/files/remove", {"json": op}),
+        ("POST", "/before-upgrade/files/save-to-library", {"json": op}),
+        ("POST", f"/conversations/{chat}/files/save-to-library", {"json": op}),
+        ("POST", f"/work/{work}/files/save-to-library", {"json": op}),
         ("POST", "/files/copy-to-my-files", {"json": {"source": {"kind": "synth_library", "instance_id": surface.agent.id, "path": "old.txt"}}}),
         ("GET", f"/api/threads/{chat}/presented-files", {}),
         ("GET", f"/api/threads/{chat}/artifacts/mnt/user-data/outputs/report.txt", {}),

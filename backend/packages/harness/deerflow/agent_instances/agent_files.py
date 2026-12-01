@@ -19,7 +19,7 @@ from deerflow.spaces.service import MAX_TRANSFER_BYTES, SpaceOperationPending
 from deerflow.utils.file_io import await_drained, run_file_io
 
 from . import agent_access, upgrade_move
-from .areas import BEFORE_UPGRADE, CONVERSATION, HOME_ROOT, LIBRARY, paused, place, root_of
+from .areas import BEFORE_UPGRADE, CONVERSATION, HOME_ROOT, LIBRARY, files_full, paused, place, root_of
 from .contract import InstanceIdentity, Refusal, ResidentFilesBusy
 from .library import MAX_PATH, UPLOAD, LibraryFile
 
@@ -288,12 +288,16 @@ class AgentFiles:
             if action in ("put", "mkdir", "copy"):
                 quota = await files.quota(actor=instance.principal, space_id=instance.home_id)
                 if (size or 0) + HOST_WRITE_MARGIN_BYTES > quota["available_bytes"] or quota["available_inodes"] < HOST_WRITE_MIN_INODES:
-                    raise AgentFileRefusal("files-full", name=instance.name)
+                    raise SpaceFull("The Home has no room for this change")
             options = {"actor": instance.principal, "space_id": instance.home_id, "expected_generation": home.generation, "operation_id": operation_id, "path": path, "on_behalf_of": requester.subject_id, "controller_admission": change}
             if action == "put":
                 payload = await await_drained(run_file_io(self._payload, content, size, digest))
                 if expected_sha256 is None:
-                    value = await files.put_unique(**options, content=payload, folders=self._folders(where), **({"file_import": numbered} if numbered is not None else {}))
+                    folders = self._folders(where)
+                    if where.kind == LIBRARY and library is not None and library.own_copy and "/" in where.relative:
+                        # A save names its place in the library, which it makes when it is new.
+                        folders += (path.rpartition("/")[0],)
+                    value = await files.put_unique(**options, content=payload, folders=folders, **({"file_import": numbered} if numbered is not None else {}))
                 else:
                     value = await files.write(**options, content=payload, expected_sha256=expected_sha256, create=False, record=request.get("library"))
             elif action == "rename":
@@ -309,7 +313,8 @@ class AgentFiles:
                 value = await getattr(files, action)(**options)
             return self._result(recorded_action, request, value)
         except SpaceFull:
-            raise AgentFileRefusal("files-full", name=instance.name) from None
+            # What frees room, as the person who asked can do it.
+            raise await files_full(self.agents._sf, instance, requester.subject_id, AgentFileRefusal("files-full", name=instance.name)) from None
         except FileNotFoundError:
             raise AgentFileRefusal("not-found") from None
         except UnsafeSpacePath:
