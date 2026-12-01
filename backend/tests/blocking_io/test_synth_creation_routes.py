@@ -6,6 +6,9 @@ from _storage_spaces_test_support import FixtureVolume
 from test_agent_instances import instances as instances
 from test_synth_creation import configuration as configuration
 
+# Imported before the loop runs: importing the routes reads files.
+import app.gateway.routers.agent_instances  # noqa: F401, E402
+
 pytestmark = pytest.mark.asyncio
 
 
