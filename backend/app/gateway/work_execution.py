@@ -24,20 +24,30 @@ async def activate_work(request, *, instance_id, work_id, body, admission=None):
     HTTP callers retain their route ceilings; trusted in-process callers must
     check their owner's ceilings before calling. Instance and conversation
     authority remain mandatory here, including on exact replay.
+
+    The attempt runs in the assignment's own conversation, which its first
+    activation starts. Only a saved Telegram act still names another one.
     """
     from app.gateway.agent_conversations import execution_for_run
     from app.gateway.routers.agent_instances import _service
+    from app.gateway.routers.spaces import _actor
     from deerflow.agent_instances.work import AgentWork
     from deerflow.agent_instances.work_execution import WorkExecution
 
     work = AgentWork(await _service(request))
     service = WorkExecution(work)
     replay = await service.activation_exists(work_id, body.operation_id)
-    execution = await execution_for_run(request, body.thread_id, require_ready=not replay)
+    thread_id = getattr(body, "thread_id", None)
+    if thread_id is None:
+        actor = await _actor(request)
+        await service.require_startable(actor=actor, instance_id=instance_id, work_id=work_id, request=None if replay else body)
+        thread_id = (await request.app.state.agent_conversations.assignment(actor=actor, instance_id=instance_id, work_id=work_id))["thread_id"]
+    execution = await execution_for_run(request, thread_id, require_ready=not replay)
     if execution is None or execution.instance.id != instance_id:
-        raise AgentDenied("Activation requires this AI employee's bound conversation")
+        raise AgentDenied("Activation requires this synth's bound conversation")
     scope = await activate_work_run(request, service, execution, work_id, body, admission=admission)
-    return {**await work.get(actor=execution.requester, instance_id=instance_id, work_id=work_id), "activation_receipt": {"operation_id": body.operation_id, "attempt_id": scope.attempt_id}}
+    record = await work.get(actor=execution.requester, instance_id=instance_id, work_id=work_id)
+    return {**record, "thread_id": thread_id, "activation_receipt": {"operation_id": body.operation_id, "attempt_id": scope.attempt_id}}
 
 
 class _NewActivationRequired(Exception):
@@ -126,7 +136,7 @@ async def activate_work_run(request, service, execution, work_id, body, *, admis
             if not scope.retired:
                 record = await start_run(
                     RunCreateRequest(input={"messages": [{"role": "user", "content": ACTIVATION_MESSAGE}]}),
-                    body.thread_id,
+                    execution.thread_id,
                     request,
                     idempotency_key="agent-work:" + scope.attempt_id,
                     require_existing_thread=True,

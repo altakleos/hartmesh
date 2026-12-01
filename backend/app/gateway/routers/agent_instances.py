@@ -14,7 +14,7 @@ from app.gateway.authz import require_permission
 from app.gateway.refusals import SynthUnavailable, unavailable_response
 from app.gateway.routers.spaces import StrictRequest, _actor, _http_error
 from deerflow.agent_instances import agent_access
-from deerflow.agent_instances.contract import AgentConflict, AgentDenied, CompanyProvisioningDenied, DefinitionSnapshot
+from deerflow.agent_instances.contract import AgentConflict, AgentDenied, CompanyProvisioningDenied, DefinitionSnapshot, Refusal
 from deerflow.agent_instances.service import AgentInstances
 from deerflow.agents.memory.manager import MemoryConflictError, MemoryCorruptionError, _get_host_memory_manager
 from deerflow.config.agents_api_config import get_agents_api_config
@@ -32,6 +32,9 @@ class InstanceRoute(APIRoute):
         async def admitted(request):
             try:
                 return await handler(request)
+            except Refusal:
+                # Its reason is the answer, also where the harness treats it as a denial.
+                raise
             except (AgentDenied, SynthUnavailable):
                 return unavailable_response()
             except AgentConflict as exc:

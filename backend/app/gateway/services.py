@@ -2717,6 +2717,11 @@ async def _start_run(
         if not isinstance(work_attempt, WorkAttempt) or instance_execution is None:
             raise HTTPException(409, "Work activation requires a host-owned instance attempt")
         instance_execution = replace(instance_execution, work=work_attempt)
+    elif instance_execution is not None:
+        # The routes that name a thread in their body reach no gate of a thread path.
+        from app.gateway.agent_conversations import refuse_typing
+
+        await refuse_typing(request, thread_id)
     if instance_execution is not None:
         if (getattr(body, "metadata", None) or {}).get("scheduled_task_id"):
             raise HTTPException(501, "Persistent instance scheduling is outside the current execution contract")

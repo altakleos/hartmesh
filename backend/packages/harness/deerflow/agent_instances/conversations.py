@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
+from hashlib import sha256
 from typing import Literal
 from uuid import uuid4
 
@@ -95,6 +96,18 @@ class AgentExecution:
         return asyncio.run_coroutine_threadsafe(self._validate(environment), self.owner_loop).result()
 
 
+@dataclass(frozen=True, slots=True)
+class BoundConversation:
+    """What a gate asks about a conversation whose reader it has admitted."""
+
+    instance_id: str
+    name: str
+    owner_id: str | None
+    status: str
+    kind: str
+    work_id: str | None
+
+
 class AgentConversations:
     def __init__(self, instances, *, session_factory=None):
         self.instances = instances
@@ -137,8 +150,12 @@ class AgentConversations:
             or_(AgentConversationRow.kind == "assignment", here),
         )
 
-    async def clause(self, user_id):
-        """The read rule, for lists: it filters before pagination."""
+    async def clause(self, user_id, *, assignments=True):
+        """The read rule, for lists: it filters before pagination.
+
+        ``assignments`` is False for a list of a person's conversations: an
+        assignment's opens from the assignment.
+        """
         bound = select(AgentConversationRow.thread_id).where(AgentConversationRow.thread_id == ThreadMetaRow.thread_id).exists()
         legacy = and_(~bound, ThreadMetaRow.user_id == user_id)
         if self.instances is None:
@@ -150,7 +167,7 @@ class AgentConversations:
         readable = (
             select(AgentConversationRow.thread_id)
             .join(AgentInstanceRow, AgentInstanceRow.id == AgentConversationRow.instance_id)
-            .where(AgentConversationRow.thread_id == ThreadMetaRow.thread_id, AgentInstanceRow.principal_id == "agent:" + AgentInstanceRow.id, self._read_rule(user_id))
+            .where(AgentConversationRow.thread_id == ThreadMetaRow.thread_id, AgentInstanceRow.principal_id == "agent:" + AgentInstanceRow.id, True if assignments else AgentConversationRow.kind != "assignment", self._read_rule(user_id))
             .correlate(ThreadMetaRow)
             .exists()
         )
@@ -175,6 +192,28 @@ class AgentConversations:
             return row is not None and InstanceIdentity.from_row(row) is not None
         except (TypeError, ValueError):
             return False
+
+    async def described(self, thread_id) -> BoundConversation | None:
+        """The binding a gate decides by; None for a thread no synth has."""
+        async with self._sf() as session:
+            found = (
+                await session.execute(
+                    select(AgentInstanceRow.id, AgentInstanceRow.name, AgentInstanceRow.owner_id, AgentInstanceRow.status, AgentConversationRow.kind, AgentConversationRow.work_id)
+                    .join(AgentConversationRow, AgentConversationRow.instance_id == AgentInstanceRow.id)
+                    .where(AgentConversationRow.thread_id == thread_id)
+                )
+            ).one_or_none()
+        return BoundConversation(*found) if found is not None else None
+
+    async def readable(self, session, thread_ids, user_id) -> set[str]:
+        """Which of these threads this person reads, by the read rule; callers check that their account is on."""
+        found = (
+            select(AgentConversationRow.thread_id)
+            .join(AgentInstanceRow, AgentInstanceRow.id == AgentConversationRow.instance_id)
+            .join(ThreadMetaRow, ThreadMetaRow.thread_id == AgentConversationRow.thread_id)
+            .where(AgentConversationRow.thread_id.in_(set(thread_ids)), self._read_rule(user_id))
+        )
+        return set(await session.scalars(found))
 
     async def mutation_allowed(self, session, thread_id, user_id):
         return await self.locked_permission(session, thread_id, user_id)
@@ -204,8 +243,17 @@ class AgentConversations:
         found = select(AgentConversationRow.thread_id).join(AgentInstanceRow, AgentInstanceRow.id == AgentConversationRow.instance_id).where(AgentConversationRow.thread_id == thread_id, self._read_rule(user_id))
         return await session.scalar(found) is not None
 
-    async def create(self, *, actor, instance_id, kind="conversation", thread_id=None, creation_id=None, metadata=None, display_name=None, source_thread_id=None):
+    async def assignment(self, *, actor, instance_id, work_id):
+        """The one conversation of an assignment. Whoever first starts work on it starts it.
+
+        Everyone with access reads it and nobody is in it, so it has no participant.
+        """
+        creation_id = sha256(("synth-assignment-conversation-v1:" + work_id).encode()).hexdigest()[:32]
+        return await self.create(actor=actor, instance_id=instance_id, kind="assignment", work_id=work_id, creation_id=creation_id)
+
+    async def create(self, *, actor, instance_id, kind="conversation", thread_id=None, creation_id=None, metadata=None, display_name=None, source_thread_id=None, work_id=None):
         """Start a conversation of one ``kind``; whoever starts it is its first participant."""
+        from deerflow.persistence.agent_instances.work import AgentWorkRow
         from deerflow.persistence.thread_meta.sql import ThreadMetaRepository
 
         # Thread ID syntax remains the runtime's public contract.
@@ -215,8 +263,8 @@ class AgentConversations:
         creation_id = creation_id or uuid4().hex
         validate_thread_id(thread_id)
         self.instances.files._operation_id(creation_id)
-        if kind not in {"conversation", "telegram"}:
-            raise ValueError("A conversation is started on the web or in Telegram")
+        if kind not in {"conversation", "telegram", "assignment"} or (kind == "assignment") != (work_id is not None):
+            raise ValueError("A conversation is started on the web, in Telegram or by work on an assignment")
         view = await self.instances.get(actor=actor, instance_id=instance_id)
         if view.status != "active":
             raise AgentDenied("Only active instances can start conversations")
@@ -239,13 +287,18 @@ class AgentConversations:
                     raise AgentDenied("Branch context must belong to the same instance")
                 if not await self._reads(session, source_thread_id, actor.subject_id):
                     raise AgentDenied("Branch source access changed")
-            session.add(AgentConversationRow(thread_id=thread_id, instance_id=instance_id, requester_id=actor.subject_id, creation_id=creation_id, kind=kind))
+            if work_id is not None and await session.scalar(select(AgentWorkRow.id).where(AgentWorkRow.id == work_id, AgentWorkRow.instance_id == instance_id)) is None:
+                raise AgentDenied("Work is unavailable")
+            session.add(AgentConversationRow(thread_id=thread_id, instance_id=instance_id, requester_id=actor.subject_id, creation_id=creation_id, kind=kind, work_id=work_id))
             await session.flush()
-            session.add(AgentConversationParticipantRow(thread_id=thread_id, user_id=actor.subject_id, added_at=datetime.now(UTC)))
+            if work_id is None:
+                session.add(AgentConversationParticipantRow(thread_id=thread_id, user_id=actor.subject_id, added_at=datetime.now(UTC)))
+
+        created = AgentConversationRow.work_id == work_id if work_id is not None else and_(AgentConversationRow.requester_id == actor.subject_id, AgentConversationRow.creation_id == creation_id)
 
         for attempt in range(3):
             async with self._sf() as session:
-                existing = (await session.execute(select(AgentConversationRow).where(AgentConversationRow.requester_id == actor.subject_id, AgentConversationRow.creation_id == creation_id))).scalar_one_or_none()
+                existing = (await session.execute(select(AgentConversationRow).where(created))).scalar_one_or_none()
                 if existing is not None:
                     if existing.instance_id != instance_id:
                         raise AgentConflict("Conversation creation identity belongs to another instance")

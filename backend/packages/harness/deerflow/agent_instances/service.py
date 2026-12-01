@@ -13,7 +13,7 @@ from sqlalchemy import delete, func, select, text
 from sqlalchemy.exc import IntegrityError
 
 from deerflow.agent_instances import agent_access
-from deerflow.agent_instances.contract import SHARED, AgentConflict, AgentDenied, AgentInstance, CompanyProvisioningDenied, DefinitionSnapshot, InstanceIdentity, Refusal
+from deerflow.agent_instances.contract import SHARED, AgentConflict, AgentDenied, AgentInstance, CompanyProvisioningDenied, DefinitionSnapshot, InstanceIdentity, NotOwner, Ownerless, Refusal
 from deerflow.agent_instances.directory import InstanceDirectory
 from deerflow.config.agents_api_config import get_agents_api_config
 from deerflow.persistence.agent_instances.model import AgentDefinitionRevisionRow, AgentInstanceGrantRow, AgentInstanceRow, AgentLifecycleRow
@@ -62,6 +62,9 @@ class AgentInstances:
         self.execution_probe = None
         self.allowance_of = None
         self.residents = None
+        # Whether a synth's earlier files are still being moved: while they are, no
+        # person's file action reaches its Home.
+        self.files_moving = None
         from deerflow.agent_instances.agent_files import AgentFiles
 
         self.agent_files = AgentFiles(self)
@@ -152,6 +155,13 @@ class AgentInstances:
         if owner and not agent_access.manages(view.access):
             raise AgentDenied("Only the owner of this agent can do this")
         return view
+
+    async def require_owner(self, instance, held, session=None):
+        """Refuse a person with access who is not the owner, or anybody while there is none."""
+        if instance.owner_id is None:
+            raise Ownerless(instance.name)
+        if not agent_access.manages(held):
+            raise NotOwner(instance.name, instance.owner_id, owner=await self.directory.person_name(instance.owner_id, session))
 
     async def creator_or_owner(self, *, actor, instance_id):
         """Who may remove a synth that is still being set up: its owner, or the person who began it."""

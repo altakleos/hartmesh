@@ -225,3 +225,36 @@ class AgentInstance(InstanceIdentity):
         super().__post_init__()
         if self.access not in {"owner", "shared"}:
             raise ValueError("Invalid access to a synth")
+
+
+class NotOwner(Refusal):
+    """A person with access asked for what only the synth's owner does."""
+
+    reason = "not-owner"
+    status = 403
+
+    def __init__(self, name: str, owner_id: str, *, owner: str | None = None):
+        who = f"{owner}, who owns {name}," if owner is not None else f"the person who owns {name}"
+        super().__init__(f"Only {who} can do this.", owner_id=owner_id)
+
+
+class Ownerless(Refusal):
+    """Nothing about a synth without an owner changes until it has one."""
+
+    reason = "ownerless"
+
+    def __init__(self, name: str):
+        super().__init__(f"{name} has no owner right now, so this cannot be changed. An administrator can assign an owner.")
+
+
+class WorkRefused(Refusal, AgentDenied):
+    """An assignment cannot be started, or continued, as things stand now."""
+
+
+class AssignmentConversation(Refusal):
+    """Nobody types into an assignment's conversation, and nobody is added to it."""
+
+    reason = "assignment-conversation"
+
+    def __init__(self, work_id: str):
+        super().__init__("This conversation belongs to an assignment. Use the assignment's actions on the Assignments tab instead.", work_id=work_id)

@@ -36,7 +36,7 @@ def _conversations(instance_id):
 
 async def conversations(app, service, instance, *, actor, limit, offset):
     authority = app.state.agent_conversations
-    query = _conversations(instance.id).where(await authority.clause(actor.subject_id)).order_by(ThreadMetaRow.updated_at.desc(), ThreadMetaRow.thread_id).limit(limit).offset(offset)
+    query = _conversations(instance.id).where(await authority.clause(actor.subject_id, assignments=False)).order_by(ThreadMetaRow.updated_at.desc(), ThreadMetaRow.thread_id).limit(limit).offset(offset)
     async with service._sf() as session:
         rows = (await session.execute(query)).all()
     return [{"thread_id": row.thread_id, "requester_id": requester, "title": row.display_name, "updated_at": _date(row.updated_at), "running": await app.state.run_manager.has_inflight(row.thread_id)} for row, requester in rows]

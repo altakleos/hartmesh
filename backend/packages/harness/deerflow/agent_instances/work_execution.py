@@ -11,7 +11,7 @@ from uuid import uuid4
 
 from sqlalchemy import func, select
 
-from deerflow.agent_instances.contract import AgentConflict, AgentDenied
+from deerflow.agent_instances.contract import AgentConflict, AgentDenied, WorkRefused
 from deerflow.agent_instances.human_input import HumanInput
 from deerflow.agent_instances.work import UNRESOLVED, AgentWork, _date
 from deerflow.agent_instances.work_contract import WorkSource
@@ -108,7 +108,8 @@ class WorkExecution:
         parent, _ = await self.work._parent(session, execution.requester, execution.instance.id, lock=True)
         row = (await session.execute(select(AgentWorkRow).where(AgentWorkRow.id == work_id, AgentWorkRow.instance_id == parent.id).with_for_update().execution_options(populate_existing=True))).scalar_one_or_none()
         binding = await session.get(AgentConversationRow, execution.thread_id)
-        if row is None or thread is None or thread.incarnation != execution.thread_incarnation or binding is None or binding.instance_id != parent.id:
+        bound = binding is not None and binding.instance_id == parent.id and (binding.kind != "assignment" or binding.work_id == work_id)
+        if row is None or thread is None or thread.incarnation != execution.thread_incarnation or not bound:
             raise AgentDenied("Work conversation binding changed", reason="conversation-changed")
         home = await session.get(SpaceRow, execution.instance.home_id)
         if home is None or home.status != "active" or home.generation != execution.home_generation:
@@ -118,34 +119,45 @@ class WorkExecution:
         return parent, row
 
     async def _admit(self, session, execution, parent, row):
-        policy = await self.work._policy(session, parent)
-        if (
-            parent.status != "active"
-            or parent.generation != execution.instance.generation
-            or parent.definition_revision != execution.definition.revision
-            or row.definition_revision != parent.definition_revision
-            or not policy
-            or not policy.enabled
-        ):
-            if parent.status != "active":
-                reason = "agent-not-active"
-            elif parent.generation != execution.instance.generation or parent.definition_revision != execution.definition.revision:
-                reason = "execution-stale"
-            elif row.definition_revision != parent.definition_revision:
-                reason = "brief-changed"
-            else:
-                reason = "work-off"
-            raise AgentDenied("Work requires an active reconciled mandate", reason=reason)
+        await self.work.require_active(session, parent)
+        if parent.generation != execution.instance.generation or parent.definition_revision != execution.definition.revision:
+            raise AgentDenied("Work requires an active reconciled mandate", reason="execution-stale")
+        await self._require_open(session, parent, row)
+
+    @staticmethod
+    async def _require_open(session, parent, row):
+        """What an assignment must be for work on it to start, or to go on.
+
+        The files it already names refuse nothing: the synth reads what is still
+        there, and the work goes on without what is not.
+        """
+        if row.definition_revision != parent.definition_revision:
+            raise WorkRefused("Work requires an active reconciled mandate", reason="brief-changed")
         if await session.scalar(select(AgentLifecycleRow.operation_id).where(AgentLifecycleRow.instance_id == parent.id, AgentLifecycleRow.phase == "pending")):
-            raise AgentDenied("Lifecycle containment is pending", reason="lifecycle-pending")
+            raise WorkRefused(f"Something else is being done to {parent.name} right now. Try again when it has finished.", reason="lifecycle-pending")
         if row.status not in {"open", "blocked"}:
             raise AgentConflict("Work requires Changes requested or Reopen before activation", reason="awaiting-review" if row.status == "submitted" else "work-closed")
-        await self.work._admit_sources(session, execution.requester, parent, [WorkSource.model_validate(s) for s in await self._sources(session, row)])
-        return policy
+
+    @staticmethod
+    def _require_current(row, request):
+        if (row.revision, row.assignment_revision) != (request.expected_revision, request.expected_assignment_revision):
+            raise AgentConflict("Work changed; reload before activation", reason="work-changed")
+
+    async def require_startable(self, *, actor, instance_id, work_id, request: ActivateWork | None):
+        """Refuse before a conversation is started what ``reserve`` would refuse; a replay names no request."""
+        async with self._sf() as session:
+            parent, _ = await self.work._parent(session, actor, instance_id)
+            row = await self.work._row(session, instance_id, work_id)
+            await self.work.require_active(session, parent)
+            if request is not None:
+                await self._require_open(session, parent, row)
+                self._require_current(row, request)
 
     async def reserve(self, *, execution, work_id, request: ActivateWork, before_admit: Callable[[str], None] | None = None, on_rollback: Callable[[], None] | None = None, admission=None):
-        request = ActivateWork.model_validate(request.model_dump())
-        if request.thread_id != execution.thread_id or not execution.execution_allowed:
+        # Only a saved Telegram act names the conversation it was saved for.
+        request = type(request).model_validate(request.model_dump())
+        named = getattr(request, "thread_id", None)
+        if named not in {None, execution.thread_id} or not execution.execution_allowed:
             raise AgentDenied("Activation requires the admitted conversation", reason="conversation-mismatch")
         await execution.authority.validate(execution)
 
@@ -164,8 +176,7 @@ class WorkExecution:
                 if admission is not None:
                     await admission(session)
                 await self._admit(session, execution, parent, row)
-                if (row.revision, row.assignment_revision) != (request.expected_revision, request.expected_assignment_revision):
-                    raise AgentConflict("Work changed; reload before activation", reason="work-changed")
+                self._require_current(row, request)
                 unresolved = await session.scalar(select(AgentWorkAttemptRow.status).where(AgentWorkAttemptRow.work_id == row.id, AgentWorkAttemptRow.status.in_(UNRESOLVED)))
                 if unresolved is not None:
                     raise AgentConflict("Reconcile the prior attempt before activating", reason="attempt-running" if unresolved in {"starting", "running"} else "attempt-unsettled")
@@ -233,7 +244,7 @@ class WorkExecution:
         its original starting attempt may still need the host launch recovery.
         Current access and the original actor/body remain mandatory.
         """
-        request = ActivateWork.model_validate(request.model_dump())
+        request = type(request).model_validate(request.model_dump())
         async with self._sf() as session:
             parent, _ = await self.work._parent(session, actor, instance_id)
             receipt = await self.work._receipt(session, actor, parent, request, work_id)
@@ -530,15 +541,11 @@ class WorkExecution:
         purpose = "review" if review else request.purpose
         sources = (row.outcome or {}).get("sources", []) if review else [s.model_dump() for s in request.sources]
         basis_id = row.outcome_id if review else uuid4().hex
-        question = "Review the AI employee's reported outcome." if review else request.statement
+        question = "Review the synth's reported outcome." if review else request.statement
         if not review:
             row.blocker = {"id": basis_id, "revision": 1, "assignment_revision": row.assignment_revision, "kind": purpose, "question": question, "sources": sources, "resolution": None}
             row.status = "blocked"
             row.next_action = "Await an authorized human response, then explicitly resume."
-        recipient = parent.owner_id
-        human_input = HumanInput(self.work)
-        if not await human_input._eligible(session, parent, recipient, owner=True):
-            recipient = None
         req = HumanInputRequestRow(
             id=uuid4().hex,
             source_kind="work",
@@ -549,7 +556,6 @@ class WorkExecution:
             basis_revision=(row.outcome["evidence_revision"] if review else 1),
             creator_id=creator,
             creator_kind="nonhuman",
-            recipient_id=recipient,
             revision=1,
             request_revision=1,
             purpose=purpose,
@@ -711,7 +717,7 @@ class WorkExecution:
                         row.outcome_assignment_revision = row.assignment_revision
                         row.status = "submitted" if row.review_required else "completed"
                         row.review_state = "pending" if row.review_required else "reported"
-                        row.next_action = "Human review required." if row.review_required else "AI employee reported complete."
+                        row.next_action = "Human review required." if row.review_required else "The synth reported complete."
                         if row.review_required:
                             await self._request(session, parent, row, None, creator=parent.principal_id, review=True)
                 self._advance(row)
