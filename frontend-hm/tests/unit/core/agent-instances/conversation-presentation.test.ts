@@ -183,7 +183,11 @@ test("a conversation with a synth is branched only where the person can send, an
   );
   for (const kind of ["telegram", "assignment", null] as const)
     expect(conversationBranches(binding, kind, null)).toBe(false);
-  expect(conversationBranches(null, null, "loading")).toBe(true);
+  expect(conversationBranches(null, null, null)).toBe(true);
+});
+
+test("a conversation not yet known to be an ordinary chat or a synth's offers no branch", () => {
+  expect(conversationBranches(null, null, "loading")).toBe(false);
 });
 
 const message = (additional_kwargs: Record<string, unknown>, run_id = "run") =>

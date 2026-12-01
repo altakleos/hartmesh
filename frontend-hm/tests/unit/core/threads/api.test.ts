@@ -113,6 +113,32 @@ test("branchThreadFromTurn surfaces gateway detail on failure", async () => {
   ).rejects.toThrow("This turn can no longer be branched from.");
 });
 
+test("a refused branch keeps the status and the code that select what the person reads", async () => {
+  fetchWithAuth.mockResolvedValue({
+    ok: false,
+    status: 507,
+    json: async () => ({
+      detail: "Nova's storage is full, so Nova cannot start.",
+      reason: "files-full",
+      owner_id: "owner-1",
+    }),
+  });
+
+  const { branchThreadFromTurn, ThreadBranchError } =
+    await import("@/core/threads/api");
+
+  const refusal = await branchThreadFromTurn("thread-1", {
+    messageId: "ai-2",
+  }).catch((error: unknown) => error);
+
+  expect(refusal).toBeInstanceOf(ThreadBranchError);
+  expect(refusal).toMatchObject({
+    status: 507,
+    reason: "files-full",
+    detail: "Nova's storage is full, so Nova cannot start.",
+  });
+});
+
 test("compactThreadContext posts agent attribution and abort signal", async () => {
   const controller = new AbortController();
   fetchWithAuth.mockResolvedValue({

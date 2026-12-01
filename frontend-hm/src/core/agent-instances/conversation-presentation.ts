@@ -95,13 +95,17 @@ export function conversationSendBlock({
   return null;
 }
 
-/** An ordinary chat is branched as ever; a conversation with a synth only while the person can send there. */
+/**
+ * A branch is offered only while the person can send here: so not before the
+ * thread is known to be an ordinary chat or a synth's, and with a synth only in
+ * a conversation, never on Telegram or in an assignment.
+ */
 export function conversationBranches(
   binding: AgentThread["agent_instance"],
   kind: ConversationKind | null,
   block: ConversationSendBlock | null,
 ): boolean {
-  return !binding || (kind === "conversation" && block === null);
+  return block === null && (!binding || kind === "conversation");
 }
 
 /** Anyone in a conversation may stop a reply there; an assignment's work is stopped by who started it and by the owner. */
