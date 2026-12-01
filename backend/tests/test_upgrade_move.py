@@ -31,7 +31,7 @@ from deerflow.persistence.agent_instances.model import SynthLibraryEntryRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow, AgentWorkRow
 from deerflow.persistence.spaces.files import SpaceFileOperationRow
 from deerflow.persistence.spaces.lifecycle import SpaceAttachmentRow, SpaceMountRow
-from deerflow.persistence.spaces.model import SpaceRow
+from deerflow.persistence.spaces.model import SpaceGrantRow, SpaceRow
 from deerflow.spaces import directory_creation, upgrade_record
 from deerflow.spaces.contract import Custody, MutationMode
 from deerflow.spaces.filesystem import ConfinedFilesystem, SpaceFull
@@ -147,6 +147,9 @@ async def test_every_entry_moves_and_the_new_places_are_empty(surface):
     assert set(record["entries"]) == entries and record["landed"] == {name: "before-upgrade/" + name for name in entries}
     async with surface.sf() as session:
         assert list(await session.scalars(select(SynthLibraryEntryRow))) == []
+        # The folder is the owner's by the product's routes, never by a right on the Home.
+        holders = {(grant.principal_kind, grant.subject_id) for grant in await session.scalars(select(SpaceGrantRow).where(SpaceGrantRow.space_id == surface.agent.home_id))}
+        assert holders == {("nonhuman", surface.agent.principal.subject_id)}
     # A later pass finds nothing to do and moves nothing again.
     (root / "stray.txt").write_bytes(b"later")
     surface.agents.files.moved_homes.clear()

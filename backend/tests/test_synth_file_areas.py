@@ -480,6 +480,10 @@ async def test_a_change_left_pending_under_the_homes_new_generation_is_accepted_
     assert (row.phase, row.result["resolution"], row.result["actor_id"]) == ("failed", "owner-accepted-current-state", "alice")
     assert (await surface.post(ALICE, "/files/recovery", **body)).json()["reason"] == "not-found"
     assert (await surface.get(ALICE, "/files/recovery")).json() == {"operations": []}
+    # Accepting the files as they are gives no person a right on the Home.
+    async with surface.sf() as session:
+        holders = {(grant.principal_kind, grant.subject_id) for grant in await session.scalars(select(SpaceGrantRow).where(SpaceGrantRow.space_id == surface.agent.home_id))}
+    assert holders == {("nonhuman", surface.agent.principal.subject_id)}
 
 
 @pytest.mark.asyncio
