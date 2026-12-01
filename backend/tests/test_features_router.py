@@ -108,6 +108,7 @@ def test_features_reports_agents_api_enabled(monkeypatch) -> None:
             "configuration_proposals": False,
             "connections": False,
             "enabled": False,
+            "administrator": False,
             "execution": "unavailable",
             "reason": None,
             "ai_assistants": {"per_user": 0, "allowed": 0, "in_use": 0, "mine": 0},
@@ -184,6 +185,7 @@ async def test_features_report_storage_allowances_and_only_the_callers_assistant
         "configuration_proposals": False,
         "connections": False,
         "enabled": True,
+        "administrator": True,
         "execution": "ready",
         "reason": None,
         "ai_assistants": {"per_user": 1, "allowed": 1, "in_use": 1, "mine": 1},
@@ -192,6 +194,7 @@ async def test_features_report_storage_allowances_and_only_the_callers_assistant
     other = await _managed_features(startup, user_id="bob")
     assert other["agent_instances"]["ai_assistants"]["mine"] == 0
     assert other["agent_instances"]["ai_assistants"]["in_use"] == 1
+    assert other["agent_instances"]["administrator"] is False
     assert response["agents_api"] == {"enabled": True}
 
 
@@ -320,6 +323,7 @@ def test_features_reports_agents_api_disabled(monkeypatch) -> None:
             "configuration_proposals": False,
             "connections": False,
             "enabled": False,
+            "administrator": False,
             "execution": "unavailable",
             "reason": None,
             "ai_assistants": {"per_user": 0, "allowed": 0, "in_use": 0, "mine": 0},

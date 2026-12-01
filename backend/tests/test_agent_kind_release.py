@@ -205,12 +205,19 @@ async def test_postgres_release_waits_for_allocation_before_snapshot_and_parent_
 
     try:
         await asyncio.wait_for(entered.wait(), 10)
-        await asyncio.wait_for(command.run("disable", account_id=str(person.id)), 10)
+        disabling = asyncio.create_task(command.run("disable", account_id=str(person.id)))
+        if phase == "enrollment":
+            # The enrollment holds the creator's key, which turning them off takes too.
+            await asyncio.sleep(0.5)
+            assert not disabling.done()
+            proceed.set()
+        await asyncio.wait_for(disabling, 30)
         releasing = asyncio.create_task(release())
         await asyncio.wait_for(release_waiting.wait(), 10)
-        assert not releasing.done()
+        if phase == "binding":
+            assert not releasing.done()
         proceed.set()
-        outcomes = await asyncio.wait_for(asyncio.gather(creation, releasing, return_exceptions=True), 10)
+        outcomes = await asyncio.wait_for(asyncio.gather(creation, releasing, return_exceptions=True), 30)
         assert isinstance(outcomes[0], (AgentDenied, InvalidPrincipal))
         assert not isinstance(outcomes[1], BaseException), outcomes[1]
         async with sf() as session:

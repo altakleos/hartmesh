@@ -84,12 +84,18 @@ New reply/Work admission checks current grants → execution → storage, repeat
 the decision immediately before durable admission and after capacity reservation.
 Exact Work retries validate their recorded intent without another readiness
 decision. Preserve uncertain committed launch promises. Lifecycle delete/abandon
-alone admit `space-unverified`. Account release locks allocation → seats → role
-→ sorted Space parents → instances; no parent-locked reclamation callback may
-acquire allocation. Delete only grants plus an exact personal provisioning row
-with no Home; unexpected referenced history rolls back. Bound assistants and
-their Spaces become deleted together. The release receipt counts currently
-matched assistants, so a retry excludes a removed unfinished creation.
+alone admit `space-unverified`.
+
+`ownership.py` alone changes who owns a synth when an account goes off, comes on or
+is released, and `company.py` for an administrator; both decide by `sharing` on the
+locked row, never by its sharing rows. Locks: allocation → seats → role → identity
+and account rows → `hold_people` keys by user id → Spaces by id → threads → synths
+by id. Account commands lock no thread and delete no conversation of a synth they
+keep. Creation's last transaction takes the creator's key before the Home. An
+operation is abandoned without a fence test; run preparation keeps one workspace.
+Release deletes only a provisioning row with no Home; unexpected referenced history
+rolls back, and bound synths and their Spaces become deleted together.
+`test_synth_ownership_races.py` proves both orders on PostgreSQL.
 
 SQLite reserves its writer before instance reads; PostgreSQL locks the parent.
 Resource locks precede instance locks during home binding/activation. Confirm
@@ -112,7 +118,7 @@ Discovery projections live in `app.gateway.agent_discovery`: bindings come from
 one durable batch read; metadata grants no identity. Reuse conversation authority
 before pagination, retaining Inspect-required protected context. Running details
 and Home state require Inspect; quota bytes never leave the detail projection.
-Administrator inventory adds four summary fields without granting access.
+The administrator's answers show shared synths only and never a private one.
 `abandon_creation` locks Home before instance, retains bound deletion evidence and
 never resolves humans or performs file effects under that lock. Gateway maintenance
 expires 24-hour intents before release, including when no adapter is available;
