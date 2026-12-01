@@ -575,9 +575,12 @@ def request_app(service, *, actor=ALICE, permissions=("agents:read", "agents:wri
     from fastapi import FastAPI
 
     from app.gateway.authz import AuthContext
+    from app.gateway.refusals import refusal_handler
     from app.gateway.routers.agent_instances import router
+    from deerflow.agent_instances.contract import Refusal
 
     app = FastAPI()
+    app.add_exception_handler(Refusal, refusal_handler)
     app.state.agent_instances = service
     app.state.storage_spaces = service.files
 
@@ -916,7 +919,8 @@ async def test_company_connection_routes_follow_live_grants_and_provider_switch(
         [row] = (await manager.get(path)).json()["connections"]
         give = path + "/" + row["id"]
         assert (await member.get(path)).json() == {"connections": []}
-        assert (await member.put(give)).status_code == 404
+        refused = await member.put(give)
+        assert (refused.status_code, refused.json()["reason"], refused.json()["owner_id"]) == (403, "not-owner", ALICE.subject_id)
         async with http(ALICE, source="pat") as token:
             assert (await token.put(give)).status_code == 403
         async with http(ALICE, permissions=("agents:read",)) as limited:
@@ -925,7 +929,7 @@ async def test_company_connection_routes_follow_live_grants_and_provider_switch(
         assert response.status_code == 204, response.text
         assert installation_id("records", json.loads(file.read_text())["mcpServers"]["records"]) == installation_id("records", server)
         assert (await member.get(path)).json() == {"connections": [{"name": "records", "host": "example.test"}]}
-        assert (await member.delete(give)).status_code == 404
+        assert (await member.delete(give)).status_code == 403
         give = path + "/" + (await manager.get(path)).json()["connections"][0]["id"]
         enabled = False
         assert (await member.get(path)).json() == {"connections": []}

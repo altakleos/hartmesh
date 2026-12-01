@@ -141,7 +141,7 @@ ANSWERS = {
     "no-file": (404, {"detail": "Resource or file is unavailable"}),
     "no-write": (403, {"detail": "You do not have permission to change these files."}),
     "set-up": (409, {"detail": "Only an AI assistant or AI employee whose setting up did not finish can be removed this way.", "reason": "not-removable"}),
-    "no-conns": (409, {"detail": "Company connections are unavailable.", "reason": "not-available"}),
+    "no-conns": (409, {"detail": "Connections for synths are switched off for this installation.", "reason": "not-available"}),
     "stale": (409, {"detail": "Stale generation or incomplete agent provisioning"}),
     "changed": (409, {"detail": "Agent lifecycle changed; resolve its current intent"}),
     "no-intent": (409, {"detail": "Pending lifecycle intent is unavailable"}),
@@ -161,6 +161,8 @@ ANSWERS = {
     "paused": (409, {"detail": "Analyst is paused or retired, so Analyst's files cannot be changed.", "reason": "agent-not-active"}),
     "not-granted": (403, {"detail": "Space operation is not granted"}),
     "home-only": (501, {"detail": "Use the agent's Home Space for instance resources"}),
+    "not-owner": (403, {"detail": "Only the owner, who owns Analyst, can do this.", "reason": "not-owner", "owner_id": "alice"}),
+    "ownerless": (409, {"detail": "Analyst has no owner right now, so this cannot be changed. An administrator can assign an owner.", "reason": "ownerless"}),
 }
 
 

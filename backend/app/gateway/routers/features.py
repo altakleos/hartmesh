@@ -75,6 +75,7 @@ class AssistantAllowance(SeatCount):
 class AgentInstancesFeature(BaseModel):
     configuration_proposals: bool = False
     connections: bool = False
+    synth_connections: bool = False
     enabled: bool = False
     execution: Literal["ready", "unavailable"] = "unavailable"
     reason: str | None = None
@@ -416,10 +417,12 @@ async def _storage_features(request, config):
                     own = "ready" if await files.binding_verified(space_id) else "unverified"
         storage = StorageSpacesFeature(enabled=True, backend="fixed-ext4", editor_concurrency="shared", user_spaces=files.user_spaces, state=state.state, reason=state.reason, own=own)
         accounts = AccountsFeature(seats=SeatCount(allowed=counts["user"].allowed, in_use=counts["user"].in_use))
+        company_connections = config.agents_api.enabled and getattr(getattr(config, "agent_connections", None), "enabled", False) is True
         instances = AgentInstancesFeature(
             enabled=config.agents_api.enabled,
             configuration_proposals=config.agents_api.enabled and bool(installed_forms(getattr(app.state, "extensions", None))),
-            connections=config.agents_api.enabled and getattr(getattr(config, "agent_connections", None), "enabled", False) is True,
+            connections=company_connections,
+            synth_connections=company_connections,
             execution=execution.execution,
             reason=execution.reason,
             ai_assistants=AssistantAllowance(per_user=getattr(config.agents_api, "ai_assistants_per_user", 1), allowed=counts["assistant"].allowed, in_use=counts["assistant"].in_use, mine=mine),

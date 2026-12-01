@@ -107,6 +107,7 @@ def test_features_reports_agents_api_enabled(monkeypatch) -> None:
         "agent_instances": {
             "configuration_proposals": False,
             "connections": False,
+            "synth_connections": False,
             "enabled": False,
             "execution": "unavailable",
             "reason": None,
@@ -183,6 +184,7 @@ async def test_features_report_storage_allowances_and_only_the_callers_assistant
     assert response["agent_instances"] == {
         "configuration_proposals": False,
         "connections": False,
+        "synth_connections": False,
         "enabled": True,
         "execution": "ready",
         "reason": None,
@@ -319,6 +321,7 @@ def test_features_reports_agents_api_disabled(monkeypatch) -> None:
         "agent_instances": {
             "configuration_proposals": False,
             "connections": False,
+            "synth_connections": False,
             "enabled": False,
             "execution": "unavailable",
             "reason": None,
@@ -674,8 +677,12 @@ def test_message_search_feature_uses_the_same_caller_and_ready_provider_as_searc
 
 @pytest.mark.asyncio
 async def test_features_expose_operator_agent_connection_switch(startup):
-    assert (await _managed_features(startup, agent_connections_enabled=True))["agent_instances"]["connections"] is True
-    assert (await _managed_features(startup, agents_api_enabled=False, agent_connections_enabled=True))["agent_instances"]["connections"] is False
+    on = (await _managed_features(startup, agent_connections_enabled=True))["agent_instances"]
+    assert (on["connections"], on["synth_connections"]) == (True, True)
+    off = (await _managed_features(startup, agents_api_enabled=False, agent_connections_enabled=True))["agent_instances"]
+    assert (off["connections"], off["synth_connections"]) == (False, False)
+    unset = (await _managed_features(startup, agent_connections_enabled=False))["agent_instances"]
+    assert (unset["connections"], unset["synth_connections"]) == (False, False)
 
 
 @pytest.mark.parametrize("markdown", ["", "# Example Product\n\nVersion 1.4.8"])

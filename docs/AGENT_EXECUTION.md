@@ -196,12 +196,16 @@ The requester supplies attribution and current provider ceilings, rather than
 My Files, private memory, private skills or personal credentials. Instance
 definitions may reference currently enabled public skills. Private/legacy
 skill packages and personal MCP credentials stay outside the instance. With
-`agent_connections.enabled` on, managers can give or remove an eligible company
-HTTP/SSE connection through `PUT` or `DELETE` on
-`/api/agent-instances/{id}/connections/{selector}`. Obtain the opaque selector
-from the same instance’s `GET /connections` response. A person with Use or
-Inspect sees effective names and hosts. Switching a connection off preserves
-its grant; deleting and recreating the connection requires a fresh grant. Composer
+`agent_connections.enabled` on, the owner of a synth can switch an eligible company
+HTTP/SSE connection on or off for it through `PUT` or `DELETE` on
+`/api/agent-instances/{id}/connections/{selector}`; anyone else with access gets
+`not-owner`, and a synth without an owner `ownerless`. Obtain the opaque selector
+from the same instance’s `GET /connections` response. A person the synth is shared
+with sees the names and hosts of the connections switched on. Switching a connection
+off preserves its grant; deleting and recreating the connection requires a fresh
+grant. A switch stays on when the owner changes. A synth is never given a tool from
+a person's own connections: its runs and its helpers are assembled without them,
+whoever sends the message. Composer
 uploads use the direct agent file routes below.
 Public package bytes are captured with bounded readers, copied and verified in
 a content-addressed Space cache; they count against Space quotas. Run evidence

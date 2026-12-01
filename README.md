@@ -81,8 +81,9 @@ API supports inspection, generation-checked rename and instance conversations.
 Those conversations use the adopted definition and one qualified Docker Home
 across chats, with current Use/Inspect/Manage grants. They inherit no requester
 files, private skills, memory or credentials. When the operator enables company
-connections, an instance manager can give an assistant or employee a selected
-company HTTP or SSE connection. People who can chat or inspect see its name and host.
+connections, the owner of a synth can switch a selected company HTTP or SSE
+connection on for it. People it is shared with see its name and host. No tool from a
+person's own connections reaches a synth, whoever is talking to it.
 Employees can still propose and report work in Telegram with no company connections.
 DeerMem facts and summaries use a
 separate instance scope, with current audience checks and stale-write fencing.
@@ -106,7 +107,7 @@ answer. A confirmation shows the copied filename, and the copy stays in the
 receiving chat's uploads. Giving a file
 to an AI assistant or employee asks for confirmation. The copy stays in the
 agent's files, and anyone who can chat with the agent can ask about it.
-If a manager gives the agent a company connection, it can send the copy to that
+If the owner switches a company connection on for the agent, it can send the copy to that
 service without asking you first.
 Colleagues with Can chat alone see produced filenames; opening files requires
 Can see all work. Managers can

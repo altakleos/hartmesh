@@ -62,7 +62,7 @@ def test_services_record_discovery_and_calls_separately_and_never_collect_argume
             return reply({"tools": [{"function": {"name": "notices_read_notice"}}], "messages": [{"role": "user", "content": "acceptance:notice:read"}, _convert_message_to_dict(assistant), result]})
 
         assert send(wire) == {"content": "Notice from notices-a."}
-        for other in ([{"type": "text", "text": "Something else"}], [*wire["content"], {"type": "image_url", "image_url": {"url": "test"}}], [{"type": "text", "text": "A manager took away this connection."}]):
+        for other in ([{"type": "text", "text": "Something else"}], [*wire["content"], {"type": "image_url", "image_url": {"url": "test"}}], [{"type": "text", "text": "The owner of this synth switched this connection off for it."}]):
             with pytest.raises(ValueError):
                 send({**wire, "content": other})
         with pytest.raises(ValueError):
@@ -183,7 +183,7 @@ def test_assignment_waits_for_each_new_address_and_for_a_confirmed_refusal(monke
     def envelope(text, status="error", source="exception"):
         return json.dumps({"deerflow_tool_meta": {"status": status, "source": source}, "content": text})
 
-    guidance = "Error: Tool 'notices_read_notice' failed: A manager took away this connection. Ask a manager if it is needed again."
+    guidance = "Error: Tool 'notices_read_notice' failed: The owner of this synth switched this connection off for it."
     assert next_tool(first, second, envelope(guidance)) == "report_work"
     assert next_tool(first, second, envelope(guidance), nudge=True) == "report_work"
     statement = "Read the updated notice before the connection was taken away."

@@ -252,46 +252,40 @@ async def instance_connections(instance_id: str, request: Request):
 
     service = await _service(request)
     actor = await _actor(request)
-    manager = agent_access.manages((await service.get(actor=actor, instance_id=instance_id)).access)
+    owner = agent_access.manages((await service.get(actor=actor, instance_id=instance_id)).access)
     if not await run_file_io(agent_connections_enabled):
         return {"connections": []}
-    rows = await run_file_io(list_connections, instance_id, manager=manager)
-    if manager:
-        former = set()
+    rows = await run_file_io(list_connections, instance_id, manager=owner)
+    if owner:
+        # Name nobody whose account is gone as the person who switched a connection on.
+        gone = set()
         for member_id in {row["given_by"] for row in rows if row["given_by"]}:
             try:
-                await service.get(actor=PrincipalRef("human", member_id), instance_id=instance_id, owner=True)
+                await service._human(PrincipalRef("human", member_id))
             except AgentDenied:
-                former.add(member_id)
+                gone.add(member_id)
         for row in rows:
-            if row["given_by"] in former:
+            if row["given_by"] in gone:
                 row["given_by"] = None
-        async with service._sf() as session:
-            count = 0
-            for user_id, _held in await agent_access.everyone(session, instance_id):
-                try:
-                    await service._human(PrincipalRef("human", user_id), session=session)
-                except AgentDenied:
-                    continue
-                count += 1
         await service.get(actor=actor, instance_id=instance_id, owner=True)
-        return {"connections": rows, "chat_member_count": count}
-    await service.get(actor=actor, instance_id=instance_id)
+    else:
+        await service.get(actor=actor, instance_id=instance_id)
     return {"connections": rows}
 
 
 async def _change_instance_connection(request, instance_id, connection_id, *, give):
     from deerflow.agent_instances.connections import change_grant
-    from deerflow.agent_instances.lifecycle import InstanceLifecycle
+    from deerflow.agent_instances.owner_gate import require_owner
     from deerflow.config.app_config import agent_connections_enabled
 
     service = await _service(request)
     actor = await _actor(request)
     async with service._sf() as session, session.begin():
         await service._reserve_writer(session)
-        await InstanceLifecycle(service)._parent(session, actor, instance_id)
+        await service._human(actor, session=session)
+        await require_owner(session, instance_id, actor.subject_id)
         if not await run_file_io(agent_connections_enabled):
-            raise AgentConflict("Company connections are unavailable.", reason="not-available")
+            raise AgentConflict("Connections for synths are switched off for this installation.", reason="not-available")
         await await_drained(run_file_io(change_grant, instance_id, connection_id, actor.subject_id, give=give))
     return Response(status_code=204)
 

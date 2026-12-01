@@ -20,8 +20,16 @@ These still read the person's Space grant: assignment sources
 write as the registry-owned installation binding. Re-read grants and eligibility
 from the current file. Keep catalog selections independent; edits and disable
 preserve a grant, and a recreated installation needs a new grant. The embedded
-client omits the private binding. A manager sees the registry and grants; a
-viewer with Use or Inspect sees only active connection names and hosts.
+client omits the private binding. Only the synth's owner switches a connection
+on or off: `owner_gate.py` answers a person with access who is not the owner
+`not-owner`, any person with access to an ownerless synth `ownerless`, and a
+person without access `unavailable`, under the synth's row lock. The owner sees
+the registry and the switches; everyone else with access sees only the names and
+hosts of the connections switched on. A switch outlives its writer and a change of
+owner. A synth uses company connections only: a run is assembled with
+`include_mcp=False`, so no tool from a person's own store (`user_tools.py`) reaches it,
+whoever sends, owns or shares it (`tests/test_synth_connections.py` pins every
+assembly site).
 
 A company employee can submit an installed configuration proposal during a
 direct web lead turn. The host binds the requester, run and issuing model call
