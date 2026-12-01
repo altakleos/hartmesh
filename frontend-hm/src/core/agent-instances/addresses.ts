@@ -66,7 +66,7 @@ export function readSynthAddress(search: {
         ? place
         : "library",
     folder: search.get("folder") ?? undefined,
-    added: search.get("added") === "1" || search.get("employeeAdded") === "1",
+    added: search.get("added") === "1",
   };
 }
 

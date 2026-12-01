@@ -12,6 +12,7 @@ from app.telegram_bots.policy import POLICIES, pending_discard
 from deerflow.agent_instances import agent_access, upgrade_move
 from deerflow.agent_instances.areas import CONVERSATION, presented
 from deerflow.agent_instances.contract import AgentDenied
+from deerflow.agent_instances.conversations import READABLE
 from deerflow.agent_instances.earlier_files import presented_root
 from deerflow.agent_instances.service import AgentInstances
 from deerflow.persistence.agent_instances.model import AgentConversationRow, AgentInstanceRow
@@ -61,7 +62,7 @@ class _FileExport:
         if self.current() is not True or state.agent_instances is not self.service or state.storage_spaces is not self.files or self.service.files is not self.files:
             raise ValueError("instance-export-retired") from None
 
-    async def _admit(self, writer, admitted, *, protect_content=None):
+    async def _admit(self, writer, admitted, *, thread_id, protect_content=None):
         self._current()
         bind = self.authority.links.session_factory.kw.get("bind")
         if not writer.in_transaction() or not writer.is_active or writer.get_bind() is not getattr(bind, "sync_engine", bind):
@@ -93,7 +94,7 @@ class _FileExport:
             any(getattr(actual, key) != getattr(self.link, key) for key in _SCOPE)
             or actual.state != "connected"
             or actual.health != "ok"
-            or target.status != "active"
+            or target.status not in READABLE
             or (target.id, target.principal_id, target.home_id, target.generation, target.definition_revision)
             != (self.instance.id, self.instance.principal.subject_id, self.instance.home_id, self.instance.generation, self.instance.definition_revision)
             or not agent_access.meets(permissions)
@@ -104,13 +105,16 @@ class _FileExport:
             raise AgentDenied("The current file recipient is unavailable")
         if home_status != "active" or home_generation != self.home_generation:
             raise SpaceDenied("The original file Home is no longer available")
+        conversations = getattr(self.authority.app.state, "agent_conversations", None)
+        if conversations is None or not await writer.scalar(conversations.readable_threads(self.link.owner_user_id).where(AgentConversationRow.thread_id == thread_id, AgentConversationRow.instance_id == self.instance.id)):
+            raise AgentDenied("The current file recipient is unavailable")
         if value == "protected" and protect_content is False:
             from app.telegram_bots.producer import DeliveryClaimRetired
 
             raise DeliveryClaimRetired()
         self._current()
 
-    async def authorize(self, *, check_delivery=None, protect_content=None):
+    async def authorize(self, *, thread_id, check_delivery=None, protect_content=None):
         if protect_content is not None and type(protect_content) is not bool or check_delivery is not None and not callable(check_delivery):
             raise ValueError("instance-export-dispatch-unavailable") from None
 
@@ -127,30 +131,22 @@ class _FileExport:
             async with self.files.registry.admitted(actor=self.host, requests={self.instance.home_id: (Permission.READ | Permission.EXPORT, self.home_generation)}) as (writer, admitted):
                 if check_delivery is not None:
                     await check_delivery(writer)
-                if protect_content is None:
-                    await self._admit(writer, admitted)
-                else:
-                    await self._admit(writer, admitted, protect_content=protect_content)
+                await self._admit(writer, admitted, thread_id=thread_id, protect_content=protect_content)
 
         return await await_drained(perform())
 
     async def read(self, path, *, thread_id, max_bytes, check_delivery=None):
         where, relative = _presented(path, thread_id)
-        conversations = getattr(self.authority.app.state, "agent_conversations", None)
         if type(max_bytes) is not int or not 0 < max_bytes <= 50_000_000:
             raise ValueError("instance-export-limit-unavailable") from None
 
         async def perform():
-            await self.authorize(check_delivery=check_delivery)
+            await self.authorize(thread_id=thread_id, check_delivery=check_delivery)
 
             async def admitted(writer, rows):
                 if check_delivery is not None:
                     await check_delivery(writer)
-                await self._admit(writer, rows)
-                # The person is sent what a conversation they may read was shown.
-                binding = await writer.get(AgentConversationRow, thread_id)
-                if conversations is None or binding is None or binding.instance_id != self.instance.id or not await conversations._reads(writer, thread_id, self.link.owner_user_id):
-                    raise AgentDenied("The current file recipient is unavailable")
+                await self._admit(writer, rows, thread_id=thread_id)
 
             await require_moved(self.files, self.instance.home_id)
             events = getattr(self.authority.app.state, "run_event_store", None)
@@ -178,7 +174,7 @@ async def prepare_file_export(authority, link, *, current):
 
         instance = await authority.instance_view(link)
         check()
-        if instance.status != "active" or not agent_access.meets(instance.access):
+        if instance.status not in READABLE or not agent_access.meets(instance.access):
             raise AgentDenied("The current file recipient is unavailable")
         await require(link.owner_user_id, "agents:read", "threads:read", "runs:read")
         check()

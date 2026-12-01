@@ -198,7 +198,31 @@ def test_chat_texts_use_no_personal_pronoun_after_name():
 @pytest.mark.parametrize("locale", ["en", "zh-CN"])
 def test_every_text_says_synth_for_what_used_to_have_two_kinds(locale):
     texts = [*catalog(locale).values(), *(text for variants in forms(locale).values() for text in variants.values()), *words(locale).values()]
-    assert not [text for text in texts if re.search(r"AI (?:assistant|employee)s?|AI (?:助理|员工)|/(?:assistants|employees)", text)]
+    retired = re.compile(
+        r"AI (?:assistant|employee)s?|AI ?(?:助理|助手|员工)|监督者|\bsupervisor\b|\bcan (?:chat|see all work|manage)\b|\bretire\b|\bbring back\b|company copy|configuration proposal|/(?:assistants|employees)",
+        re.IGNORECASE,
+    )
+    assert not [text for text in texts if retired.search(text)]
+
+
+def test_telegram_refusal_text_tables_drop_removed_reasons():
+    from app.telegram_bots.execution_notices import _ACCESS_REASONS, _START_REASONS
+    from app.telegram_bots.file_outcomes import _REFUSED
+
+    removed = {
+        "ai-assistant-limit",
+        "ai-assistant-none-free",
+        "ai-employee-limit",
+        "owned-space",
+        "managers-only",
+        "manage-required",
+        "grant-required",
+        "agent-personal",
+        "work-off",
+        "different-definition-owner",
+        "managers-active",
+    }
+    assert removed.isdisjoint(_ACCESS_REASONS.keys() | _START_REASONS.keys() | _REFUSED.keys())
 
 
 def test_chat_texts_use_no_internal_term():

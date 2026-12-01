@@ -49,8 +49,9 @@ class AttachmentBrowser:
 
         self.page.on("request", request_seen)
         self.page.on("response", response_seen)
+        attach.click()
         with self.page.expect_file_chooser() as chooser:
-            attach.click()
+            self.page.get_by_role("menuitem", name="Upload from device", exact=True).click()
         with self.page.expect_request(lambda request: urlsplit(request.url).path == endpoint and request.method == "POST", timeout=20000) as sent:
             chooser.value.set_files({"name": name, "mimeType": "text/plain", "buffer": content})
         (operation,) = parse_qs(urlsplit(sent.value.url).query)["operation_id"]

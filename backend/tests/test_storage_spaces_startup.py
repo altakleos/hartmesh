@@ -703,7 +703,7 @@ async def test_application_refusal_handler_preserves_fields_without_router_inter
     async with AsyncClient(transport=ASGITransport(app), base_url="http://test") as client:
         response = await client.get("/refusal")
     assert response.status_code == 409
-    assert response.json() == {"detail": "AI assistants and AI employees cannot run on this deployment right now.", "reason": "execution-unavailable", "execution_reason": "space-unverified"}
+    assert response.json() == {"detail": "Synths cannot run on this deployment right now.", "reason": "execution-unavailable", "execution_reason": "space-unverified"}
 
 
 @pytest.mark.asyncio

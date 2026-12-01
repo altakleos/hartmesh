@@ -1,7 +1,6 @@
-# AI assistants and AI employees
+# Synths
 
-An agent here is a synth: the API and the data no longer tell an AI assistant from an
-AI employee, while the screens still use both names. A synth has one owner, or none
+A synth has one owner, or none
 while nobody has taken it over, and is private to its owner or shared with people.
 Everyone it is shared with has the same access: they chat with it, see its work, use
 its files and delegate to it. Only the owner changes, shares, pauses or deletes it. API identifiers
@@ -27,13 +26,10 @@ reports `agent_instances.execution` as `ready` or `unavailable` with a bounded
 reason; `/health` maps this to state words `ready`, `none`, `held` or `unavailable`
 (and `off` with storage disabled). Current reasons include `storage-unavailable`,
 `agents-none`, `space-unverified`, `space-not-assigned`, `operator-hold` and
-`host-replaced`. AI assistant/AI employee allowances expose
-`allowed` and `in_use` counts, never bytes. An execution admission refusal carries
+`host-replaced`. Synth allowances expose `allowed` and `in_use` counts. An execution admission refusal carries
 HTTP 409 with a public `detail`, `reason: execution-unavailable` and a separate
 `execution_reason`. Feature file routes instead use a structured `detail` with
-`code`, `reason` and a public message. The Compose renderer still writes both
-explicit agent creation counts: one AI assistant per person and ten company AI
-employees by default. Both can be zero while personal/company storage stays enabled.
+`code`, `reason` and a public message. The Compose renderer defaults to ten synths overall and up to five owned by a person. Either allowance can be zero while personal and company storage stay enabled.
 
 Startup logs report storage and agent execution readiness separately. A prepared
 storage pool can coexist with `agents: unavailable (storage-unavailable)` while
@@ -382,10 +378,9 @@ refuses used memory or provenance; configuration format is unchanged.
 
 ## Lifecycle and product controls
 
-**My assistants** (`/workspace/assistants`) lists the agents a person owns;
-**AI employees** (`/workspace/employees`) lists those shared with them. Their page offers
-Conversations, Files and Work to everyone with access, and Memory, Access and
-Settings to the owner.
+**Synths** (`/workspace/synths`) lists the synths a person owns or uses. Each
+synth has Conversations, Files and Assignments. The owner also has Settings for
+its brief, sharing, company connections, memory and Telegram policy.
 
 The existing chat page uses the canonical thread row’s `agent_instance` binding. A failed or unknown binding keeps legacy actions and file
 requests unavailable. Bound conversations do not prewarm a sandbox or expose
@@ -506,8 +501,8 @@ verbs include `list`, `status`, `close-workspace`, `verify`, `export`,
 `assign-owner`, `delete`, `adopt-host` and `settle`. Each invocation emits one JSON document;
 exit 0 means complete, 1 refusal/failure, and 2 incomplete or unconfirmed effects.
 
-`supervise` is refused: a synth has no supervisor; `assign-owner` gives one
-without an owner an owner, checking no limit and waiting for nothing. `delete`
+`assign-owner` gives a synth without an owner an owner, without checking the
+per-person limit. `delete`
 removes only a synth without an owner, or a private one whose owner's account is
 turned off. It holds that owner's key before the Home's row and rechecks this
 before committing

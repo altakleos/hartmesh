@@ -173,7 +173,7 @@ fences, including unclosed fences, in complete and streamed replies.
    `make support-bundle`. The command prints reporter next steps, writes a
    `*-issue-summary.md` file to paste into the issue, a `*-issue-draft.md` file
    for AI-assisted issue filing, and an optional evidence zip under
-   `.deer-flow/support-bundles/`. If an AI assistant files the issue, start from
+   `.deer-flow/support-bundles/`. If a coding agent files the issue, start from
    the draft and replace every REQUIRED placeholder instead of inventing missing
    facts. Attach the zip only if a maintainer asks for it, or if the summary
    alone is not enough. Maintainers and AI triage tools can start with

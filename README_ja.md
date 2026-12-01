@@ -20,6 +20,10 @@ https://github.com/user-attachments/assets/a8bcadc4-e040-4cf2-8fda-dd768b999c18
 
 **実際のデモ**は[**公式ウェブサイト**](https://deerflow.tech)でご覧いただけます。
 
+## HartMesh の Synth
+
+**Synths** では、専用のファイルとメモリを持つ Synth を作成できます。非公開の Synth は所有者専用です。共有の Synth は所有者が同僚を招待できます。会話とそのファイルを開けるのは参加者だけです。ライブラリのファイルは、Synth へのアクセス権を持つ全員が開けます。[アップグレードガイド](deploy/compose/README.md#upgrading-to-synths)
+
 ## 姉妹プロジェクト
 
 <img width="446" height="280" alt="image" align="middle" src="https://github.com/user-attachments/assets/077edef4-d560-41af-bb0d-d0a5f14fcc20" />

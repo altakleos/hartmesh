@@ -55,7 +55,7 @@ work. Standalone harness hosts with mutable accounts can supply the same
 
 Follow-up needs a session-authorized Gateway AgentRuns capability or local auth-disabled
 mode. Internal/PAT callers and unsupported embedded runtimes retain ordinary batches.
-An interactive AI assistant or employee conversation can register one large job when
+An interactive synth conversation can register one large job when
 batches and its helper tools are enabled. Its items run inside the newly admitted
 follow-up, with the requester's current permission to use the agent and that agent's
 workspace. Work attempts, output capture, packages, channels and schedules cannot

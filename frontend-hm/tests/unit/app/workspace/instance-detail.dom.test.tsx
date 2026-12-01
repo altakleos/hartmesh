@@ -181,12 +181,9 @@ test("the Files tab receives the place and folder of the address", async () => {
   });
 });
 test("a synth just created whose conversation did not open says so", async () => {
-  for (const marker of ["added", "employeeAdded"]) {
-    state.query = `instance=${SYNTH_ID}&${marker}=1`;
-    const view = show();
-    await screen.findByText(enUS.synths.create.noConversation("Researcher"));
-    view.unmount();
-  }
+  state.query = `instance=${SYNTH_ID}&added=1`;
+  show();
+  await screen.findByText(enUS.synths.create.noConversation("Researcher"));
 });
 test("only the owner reads the changes in progress", async () => {
   rs.mocked(api.getInstanceLifecycle).mockResolvedValue({

@@ -1727,7 +1727,7 @@ export function createEnUS(product: string): Translations {
         "execution-unavailable": "The workspace is unavailable.",
         "start-failed": "The workspace could not start yet.",
         "starting-elsewhere": "The workspace is starting.",
-        "run-limit": "The agent is working in other conversations.",
+        "run-limit": "The synth is working in other conversations.",
         "goal-active": "A goal is active in this conversation.",
         unavailable: "Large jobs were unavailable.",
         interrupted:
@@ -1740,10 +1740,10 @@ export function createEnUS(product: string): Translations {
         time_limit: "The job reached its time limit.",
         "account-changed": "Your account changed.",
         "access-lost": "Access to this conversation changed.",
-        "agent-paused": "The agent is paused.",
-        "agent-archived": "The agent is archived.",
-        "cannot-run": "The agent is unavailable.",
-        "files-full": "The agent's files are full.",
+        "agent-paused": "The synth is paused.",
+        "agent-archived": "The synth is unavailable.",
+        "cannot-run": "The synth is unavailable.",
+        "files-full": "The synth's file storage is full.",
         busy: "The conversation or workspace is busy.",
         restarting: "The workspace is restarting.",
         "waiting-for-answer": "A response is needed in this conversation.",
@@ -3061,8 +3061,7 @@ export function createEnUS(product: string): Translations {
           button: "Turn off",
         },
         saved: {
-          allowed: ({ name }) =>
-            `Saved. People can chat with ${name} on Telegram.`,
+          allowed: ({ name }) => `Saved. Telegram is available for ${name}.`,
           protected: ({ name }) =>
             `Saved. From now on Telegram stops forwarding and saving of what ${name} sends. Messages ${name} sends first show their details only after a tap; an answer to a person's own message is shown as usual. Messages already sent are not affected.`,
           off: ({ name }) => `Saved. ${name}'s Telegram bots have stopped.`,

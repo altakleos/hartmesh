@@ -48,7 +48,7 @@ class ExecutionUnavailable(Refusal):
     reason = "execution-unavailable"
 
     def __init__(self, execution_reason: str | None):
-        super().__init__("AI assistants and AI employees cannot run on this deployment right now.", execution_reason=execution_reason)
+        super().__init__("Synths cannot run on this deployment right now.", execution_reason=execution_reason)
 
 
 class ResidentUnavailable(Refusal):

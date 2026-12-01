@@ -28,7 +28,7 @@ async def publish_screenshot(app, user_id, thread_id, *, name, content, frames, 
         raise HTTPException(413, "Screenshot exceeds the 64 MiB publication limit")
     authority = getattr(app.state, "agent_conversations", None)
     if authority is not None and await authority.binding(thread_id) is not None:
-        raise HTTPException(501, "Use the AI employee's Home Space for instance resources")
+        raise HTTPException(501, "Use the synth's files for its resources.")
     actor = PrincipalRef("human", user_id)
     sources = await NativeFileSources.prepare_host(app, actor, required=Permission.READ | Permission.WRITE)
     paths = ChatStoragePaths(get_paths(), user_id=user_id, user=sources.user, user_reference=sources.snapshot[0][:2])

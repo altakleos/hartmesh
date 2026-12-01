@@ -166,20 +166,24 @@ async def test_a_file_is_sent_only_from_the_conversation_that_showed_it_the_libr
         await access.read("/mnt/spaces/home/library/plan.txt", thread_id=e.thread_id, max_bytes=20)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="The Telegram file export refuses every file of a paused synth (app/telegram_bots/instance_file_exports.py:96 and :181 ask for status 'active'), "
-    "while the people of a conversation keep reading it, its files included, while the synth is paused.",
-)
 async def test_a_paused_synths_file_is_still_sent_to_the_person_of_its_conversation(exports):
     from app.telegram_bots.instance_file_exports import prepare_file_export
-    from deerflow.persistence.agent_instances.model import AgentInstanceRow
+    from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow, AgentInstanceRow
 
     e = exports
     async with e.db.sessions.begin() as writer:
         (await writer.get(AgentInstanceRow, e.link.agent_ref)).status = "suspended"
     access = await prepare_file_export(e.live.authority, e.link, current=lambda: e.active[0])
     assert await access.read(e.result, thread_id=e.thread_id, max_bytes=20) == b"result"
+
+    async with e.db.sessions.begin() as writer:
+        participant = await writer.get(AgentConversationParticipantRow, (e.thread_id, e.link.owner_user_id))
+        participant.left_at = datetime.now(UTC)
+    with pytest.raises(AgentDenied):
+        await access.authorize(thread_id=e.thread_id)
+    with pytest.raises(AgentDenied):
+        await access.read(e.result, thread_id=e.thread_id, max_bytes=20)
+    assert e.native_reads == [e.stored]
 
 
 @pytest.mark.parametrize("change", ["access", "home"])
@@ -236,9 +240,9 @@ async def test_inspect_lost_after_native_read_discards_result(exports, monkeypat
     original, snapshots = service.run_file_io, []
     admit = access._admit
 
-    async def observed(writer, rows):
+    async def observed(self, writer, rows, **options):
         snapshots.append(writer)
-        await admit(writer, rows)
+        await admit(writer, rows, **options)
 
     async def reading(call, *args, **kwargs):
         result = await original(call, *args, **kwargs)
@@ -246,7 +250,7 @@ async def test_inspect_lost_after_native_read_discards_result(exports, monkeypat
             await snapshots[-1].execute(e.db.access_lost())
         return result
 
-    monkeypatch.setattr(type(access), "_admit", lambda self, writer, rows: observed(writer, rows))
+    monkeypatch.setattr(type(access), "_admit", observed)
     monkeypatch.setattr(service, "run_file_io", reading)
     with pytest.raises((AgentDenied, SpaceDenied)):
         await access.read(e.result, thread_id=e.thread_id, max_bytes=20)
@@ -286,7 +290,7 @@ async def test_final_authorization_uses_one_current_joined_snapshot(exports, cha
     event.listen(e.db.engine.sync_engine, "before_cursor_execute", withdraw)
     try:
         with pytest.raises((AgentDenied, SpaceDenied, AccessOff)):
-            await access.authorize()
+            await access.authorize(thread_id=e.thread_id)
         assert changed == [True] and not e.native_reads
     finally:
         event.remove(e.db.engine.sync_engine, "before_cursor_execute", withdraw)
@@ -331,15 +335,15 @@ async def test_repeated_cancellation_retains_authorization_writer(exports, monke
     entered, release, completed = asyncio.Event(), asyncio.Event(), []
     original = type(access)._admit
 
-    async def admitted(self, writer, rows):
-        await original(self, writer, rows)
+    async def admitted(self, writer, rows, **options):
+        await original(self, writer, rows, **options)
         entered.set()
         await release.wait()
         assert writer.in_transaction() and writer.is_active
         completed.append(True)
 
     monkeypatch.setattr(type(access), "_admit", admitted)
-    task = asyncio.create_task(access.authorize())
+    task = asyncio.create_task(access.authorize(thread_id=e.thread_id))
     try:
         await asyncio.wait_for(entered.wait(), 5)
         task.cancel()

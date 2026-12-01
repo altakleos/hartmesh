@@ -19,7 +19,7 @@ it in the file panel. Download retrieves the complete original file.
 - A slide deck shows the text and speaker notes of up to 60 visible slides.
 
 The preview reports omissions. Pictures, charts and embedded objects remain in
-the original download. AI employee and assistant conversations, attachments,
+the original download. Synth conversations, attachments,
 My Files and Shared retain their file download behavior.
 
 ## Attachments and downloads

@@ -35,6 +35,8 @@ def test_instance_guidance_uses_prepared_home_and_actual_tools(render):
         prompt = render(runtime_scope=scope(bound))
     assert f"this conversation's folder, `/mnt/spaces/home/conversations/{bound.thread_id}`; files here persist" in prompt
     assert "`uploads/data.csv`" in prompt and "`outputs/result.md`" in prompt
+    assert f"![Chart](/mnt/spaces/home/conversations/{bound.thread_id}/outputs/chart.png)" in prompt
+    assert "![Chart](/mnt/user-data/outputs/chart.png)" not in prompt
     for forbidden in ("../outputs", "../uploads", "list_uploaded_files", "/mnt/user-data/files", "global user and history summaries", "Working directory for temporary files", "are delivered"):
         assert forbidden not in prompt
     assert "holds what everyone you are shared with may open" in prompt

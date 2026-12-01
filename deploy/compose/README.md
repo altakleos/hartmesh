@@ -3450,7 +3450,6 @@ Refusals, exit 1, beside the common ones:
 - `--email cannot be combined with --issuer or --subject`
 - `the Docker daemon did not answer: <text>`
 
-`ai supervise` is no longer a command. It answers exit 1 with the `error` `supervise is no longer a command; a synth with no owner gets one with assign-owner`.
 
 ##### `delete`
 
@@ -4066,7 +4065,7 @@ It reads the rendered configuration, the row of `telegram_deployment`, the Docke
 | `attention[].bot_id` | integer | The Telegram bot id. |
 | `attention[].owner` | string | The owner's account id. |
 | `attention[].agent_kind` | string | `lead_agent`, `custom_agent` or `instance`. |
-| `attention[].agent_ref` | string | `lead_agent`, the custom agent's name, or the assistant or employee instance ID. |
+| `attention[].agent_ref` | string | `lead_agent`, the custom agent's name, or a synth ID. |
 | `attention[].origin` | string | `pasted` or `managed`. |
 | `attention[].state` | string | The link's `state`. |
 | `attention[].health` | string | The link's `health`. |

@@ -9,7 +9,7 @@ core domain schemas, execution triggers, decisions or approval records.
 The form checks bounded supplier text, canonical delivery date, uppercase
 currency and a quoted total with two decimal places. These are field-format
 checks, not verification of the supplier or commercial facts. The receipt says
-that AI employee assessment remains outstanding. Human decisions/reviews use
+that synth assessment remains outstanding. Human decisions/reviews use
 canonical Attention controls. The request ID selects a record; current source
 permissions and provider ceilings remain authoritative on every action.
 
@@ -25,7 +25,7 @@ validation is then unavailable; a plain response does not claim that it ran.
 Invalid field responses explicitly confirm no submission, allowing correction.
 Transport or canonical mutation failures keep the exact operation ID/body for
 retry, and link to the exact Attention request for reconciliation. A successful
-reply does not resume an AI employee run. Refreshing/unmounting retires this
+reply does not resume a synth run. Refreshing/unmounting retires this
 page; inspect canonical Attention before making a new intent after a lost reply.
 
 The backend qualification imports this actual package and calls the production

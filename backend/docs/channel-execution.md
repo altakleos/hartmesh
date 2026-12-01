@@ -13,7 +13,7 @@ construction. A supplied valid context always uses its capability, including
 when a check refuses. Metadata cannot manufacture or replace this capability.
 
 The frozen scope captures publication, real human owner, connection, chat,
-original thread, endpoint fingerprint and resolved factory/AI employee target
+original thread, endpoint fingerprint and resolved factory or synth target
 before asynchronous queueing or preparation. Conflicting carriers refuse. The
 manager uses the supplied client without changing the current conversation map
 or remembered target. It preserves original content and file metadata.

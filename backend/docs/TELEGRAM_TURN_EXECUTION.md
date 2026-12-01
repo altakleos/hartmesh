@@ -363,7 +363,11 @@ without this receipt are not automatically republished or upgraded. No extra
 outbox retention pin or schema change is required.
 
 
-## Instance output delivery
+## Synth output delivery
+
+Before opening file bytes and again before dispatch, apply the web read rule to
+the original conversation. Participants can receive previously presented files
+while the synth is paused.
 
 The existing claimed sender consumes instance `export` descriptors by calling
 `SpaceFiles.export_file` through the human-authorized Home bridge. It reserves
@@ -385,7 +389,7 @@ same reservation and original source. A large file produces `file.too_large_out`
 missing/unavailable files produce `file.out_failed` with saved explicit retry.
 Missing Inspect or human READ/EXPORT produces `file.no_access` without controls.
 A failed captioned file restores the independently verified text first. The
-access explanation resolves the current instance name and supervisor as the
+access explanation resolves the current synth name and owner as the
 recipient, and every instance text dispatch keeps its current Use/policy fence.
 
 
@@ -396,7 +400,7 @@ runtime already excludes non-managers and assignment execution from raising it.
 A retained request cannot keep manager authority after a grant changes:
 `HumanInputs` checks current Use/Manage, instance/link/account and policy in its
 borrowed action writer, including before commit. A refused press stages no answer
-and writes no network Act; `net.blocked_ask` uses current instance/supervisor and
+and writes no network Act; `net.blocked_ask` uses current synth and owner and
 support values. Current manager responses retain the existing durable publication
 confirmation and next-run network middleware protocol.
 

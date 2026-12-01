@@ -490,7 +490,7 @@ class DelegateActionMethods:
             admission = await prepare_delegate_admission(self, link, act, attempt_current=attempt_current)
             result = await self.work.delegate(actor=PrincipalRef("human", act.owner_user_id), instance_id=act.instance_id, request=request_for("delegate", act.body, identity=act.id), admission=admission)
         except (AgentDenied, Refusal) as exc:
-            if exc.reason in {"not-owner", "ownerless", "manage-required"} and delegate_source(act)["parent_id"] is None and "due_at" in act.body:
+            if exc.reason in {"not-owner", "ownerless"} and delegate_source(act)["parent_id"] is None and "due_at" in act.body:
                 try:
                     receipt = await self.receipt_for(act)
                     if receipt is not None:

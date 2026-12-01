@@ -1068,17 +1068,6 @@ CHECKS = {
     "older-bundle-on-upgraded-data": CheckSpec(SAME, EVERY_SCENARIO, "the older bundle starts on the upgraded data", frozenset({"bundle"})),
     "restored-older-release": CheckSpec(ALL_PAIRS, EVERY_SCENARIO, "the restored disk with the older bundle: ai list, ai status, pending operations, files and Homes are what was saved", frozenset({"snapshot"})),
 }
-# The checks whose expectations no code of this tree produces yet; they rest on the documented behaviour.
-AWAITING_CODE = frozenset(
-    {
-        "owner-over-limit-line",
-        "ownerless-line",
-        "ai-list-upgrade-moved",
-        "ai-status-moves-pending",
-        # A run reads the file given to its conversation only once each conversation has a folder of its own.
-        "new-runs-work",
-    }
-)
 OUTCOMES = ("passed", "failed", "not-run", "not-applicable")
 
 
@@ -1105,7 +1094,7 @@ class Evidence:
                 outcome = {"outcome": "not-run", "detail": "the rehearsal stopped before this check"}
             else:
                 outcome = {"outcome": "not-applicable", "detail": f"concerns {sorted(spec.pairs)}, scenarios {sorted(spec.scenarios)} and way back {sorted(spec.way_backs)}"}
-            self.document["checks"][name] = {**outcome, "what": spec.what, "awaiting_code": name in AWAITING_CODE}
+            self.document["checks"][name] = {**outcome, "what": spec.what}
 
     def record(self, name: str, outcome: str, detail) -> None:
         if name not in CHECKS or outcome not in OUTCOMES:

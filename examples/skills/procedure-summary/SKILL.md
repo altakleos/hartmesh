@@ -36,12 +36,12 @@ procedure.
 
 ## Retained working choices and tracked Work
 
-Use only the host-qualified workspace scope. For a persistent AI employee,
+Use only the host-qualified workspace scope. For a synth,
 `workflow-data/procedure-summary/settings.json` under Home survives conversations.
 The path is a consumer convention, not a permission boundary; current Home
 permissions apply. In ordinary chat, keep the file with that conversation and
 use explicit export/import for reuse. Save only an explicitly requested lasting
-choice; clarify personal versus shared AI employee scope when ambiguous.
+choice; clarify private versus shared synth scope when ambiguous.
 
 Run `python3 -B <skill-directory>/scripts/working_data.py read <settings-path>`.
 It reports `missing` without creating a file, or returns settings, revision and

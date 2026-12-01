@@ -244,7 +244,7 @@ async def set_grant(space_id: str, body: GrantRequest, request: Request):
     service, actor = _service(request), await _actor(request)
     await service.registry.get(actor=actor, space_id=space_id, permission=Permission.ADMIN, expected_generation=body.generation)
     if service.user_spaces is False:
-        raise Refusal("This storage belongs to a person, an AI assistant, an AI employee or the company; who may use it, and whether it is kept, is decided in the product", reason="owned-space")
+        raise SpaceConflict("This deployment manages access to storage through the product.")
     space = await service.registry.set_grant(
         actor=actor,
         space_id=space_id,

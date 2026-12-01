@@ -21,6 +21,10 @@ https://github.com/user-attachments/assets/a8bcadc4-e040-4cf2-8fda-dd768b999c18
 [**공식 웹사이트**](https://deerflow.tech)에서 더 자세히 알아보고 **실제 데모**를 확인하세요.
 랜딩 페이지의 사례 연구는 허용 목록에 등록된 읽기 전용 쇼케이스로 열리며, 로그인이 필요하지 않습니다.
 
+## HartMesh의 Synth
+
+**Synths**에서 자체 파일과 메모리를 갖춘 Synth를 만들 수 있습니다. 비공개 Synth는 소유자만 사용할 수 있습니다. 공유 Synth의 소유자는 동료를 초대할 수 있습니다. 대화와 그 파일은 참여자만 열 수 있으며, 라이브러리 파일은 해당 Synth에 접근할 수 있는 모든 사람이 열 수 있습니다. [업그레이드 안내](deploy/compose/README.md#upgrading-to-synths)
+
 ## 자매 프로젝트
 
 <img width="446" height="280" alt="image" align="middle" src="https://github.com/user-attachments/assets/077edef4-d560-41af-bb0d-d0a5f14fcc20" />

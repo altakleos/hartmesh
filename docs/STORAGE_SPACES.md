@@ -1,6 +1,6 @@
 # Storage Spaces
 
-An agent is a person’s own AI assistant or a company’s AI employee. Identifiers
+A synth has its own persistent Storage Space. Identifiers
 `home`, `home_id`, `/home/` and `/mnt/spaces/home` name that agent’s Space.
 
 ## AI agent operator commands
@@ -27,7 +27,7 @@ failure; exit 2 means verification or recovery remains unfinished. Inspect the
 document's `verdict`, unconfirmed IDs and `note`. There is no `--json` flag.
 Storage must be enabled. These commands do not initialize the Gateway runtime.
 
-`list --all` includes deleted AI assistants and AI employees whose slots were
+`list --all` includes deleted synths whose slots were
 released. `status` observes the actual running Gateway lifetime through a private,
 process-checked receipt; missing or stale evidence fails the command rather than
 inventing a start time. A daemon outage with valid Gateway evidence remains a
@@ -352,13 +352,11 @@ caller's commit or rollback, and failed refresh commits publish no cache facts.
 Claims are operational bookkeeping; current resource, grant, root and private
 marker verification remain mandatory. One allowance definition
 uses prepared capacity, configured counts and existing use. Disabled human
-accounts still hold seats until explicitly released; AI assistants and AI
-employees count in every status except deleted.
+accounts still hold seats until explicitly released. Every synth except a deleted one counts.
 
 `GET /api/features` reports the storage state/reason, the caller's own-file
-readiness, account seats and AI assistant/AI employee allowances. Aggregate
-`allowed` and `in_use` counts are global; an AI assistant's `mine` count is
-caller-specific. Identity comes from an authenticated session, explicit
+readiness, account seats and synth allowances. Aggregate `allowed` and `in_use`
+counts are global. The `mine` count shows how many synths the caller owns. Identity comes from an authenticated session, explicit
 auth-disabled adapter or attributed internal owner. Unsupported credentials
 receive no personal projection. The existing `agents_api.enabled` flag remains
 independent so custom-agent clients retain their existing contract. Off deployments

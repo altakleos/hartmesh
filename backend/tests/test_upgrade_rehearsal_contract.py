@@ -23,7 +23,6 @@ import yaml
 from _compose_upgrade_rehearsal import (
     ACCESS,
     AGENTS,
-    AWAITING_CODE,
     BASE_ENV,
     CHECKS,
     HOLDER_LABEL_FILTER,
@@ -482,22 +481,21 @@ def test_bootstrap_lines_are_the_ones_the_database_bootstrap_writes():
     assert "bootstrap: branch=versioned revision=%s -> upgrade head (%s)" in bootstrap
 
 
-def test_lines_awaiting_their_code_have_the_documented_form():
+def test_synth_upgrade_lines_have_the_documented_form():
     assert moved_line(ID, 6) == f"agents: files of synth {ID} moved into its before-upgrade folder (6 entries)"
     assert waiting_line(ID, "full") == f"agents: file move of synth {ID} waits (its space is full; grow it with si resize --kind synth <GiB>)"
     assert owner_over_limit_line("acct", 3, 2) == "agents: account acct owns 3 synths, above HARTMESH_SYNTHS_PER_USER=2; they keep them all and can create one or receive one by hand-over only once they own fewer than 2"
     assert ownerless_line(2) == "agents: 2 synths have no owner; an administrator assigns their owners in the product, or the provider runs ai assign-owner when no administrator can sign in"
 
 
-# Each expected line, field or route, and the file that writes it once it is built. A literal not found
-# there belongs to a check listed as awaiting its code.
+# Each expected line, field or route and the file that emits it.
 PINS = (
     ("file-move-lines", "backend/app/gateway/earlier_files.py", "agents: files of synth %s moved into its before-upgrade folder (%s entries)"),
     ("file-move-lines", "backend/app/gateway/earlier_files.py", "agents: file move of synth %s waits (%s)"),
     *(("file-move-lines", "backend/packages/harness/deerflow/agent_instances/upgrade_move.py", reason) for reason in WAIT_REASONS.values()),
     ("moved-files-keep-their-bytes", "backend/packages/harness/deerflow/spaces/upgrade_record.py", 'NAME = "synth-upgrade-move.json"'),
-    ("owner-over-limit-line", "backend/app/gateway/storage_spaces.py", "above HARTMESH_SYNTHS_PER_USER="),
-    ("ownerless-line", "backend/app/gateway/storage_spaces.py", "synths have no owner"),
+    ("owner-over-limit-line", "backend/app/gateway/synth_owner_lines.py", "above HARTMESH_SYNTHS_PER_USER="),
+    ("ownerless-line", "backend/app/gateway/synth_owner_lines.py", "agents: %s %s no owner;"),
     ("ai-list-upgrade-moved", "backend/app/gateway/agent_operator_services.py", "upgrade_moved"),
     ("ai-status-moves-pending", "backend/app/gateway/agent_operator_services.py", "upgrade_moves_pending"),
     ("conversation-and-file-readers", "backend/app/gateway/routers/synth_files.py", '"/{instance_id}/before-upgrade/files"'),
@@ -512,11 +510,9 @@ PINS = (
 
 
 @pytest.mark.parametrize(("check", "relative", "literal"), PINS, ids=[f"{check}:{index}" for index, (check, _relative, _literal) in enumerate(PINS)])
-def test_every_expected_literal_is_in_its_code_or_its_check_awaits_that_code(check, relative, literal):
+def test_every_expected_literal_is_in_its_code(check, relative, literal):
     assert check in CHECKS
-    path = ROOT / relative
-    if not (path.exists() and literal in path.read_text(encoding="utf-8")):
-        assert check in AWAITING_CODE, f"{literal!r} is not in {relative}, and {check} is not listed as awaiting its code"
+    assert literal in product_source(relative)
 
 
 def test_every_check_is_declared_once_and_run_by_name_in_the_hosted_module():
@@ -525,7 +521,6 @@ def test_every_check_is_declared_once_and_run_by_name_in_the_hosted_module():
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "run" and node.args and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str):
             names.add(node.args[0].value)
     assert {name for name in names if name in CHECKS or "-" in name} == set(CHECKS)
-    assert AWAITING_CODE <= set(CHECKS)
 
 
 # Who reads what -----------------------------------------------------------------------------------------------------
@@ -1137,7 +1132,6 @@ def test_evidence_declares_every_check_and_records_each_outcome_once(tmp_path):
     assert set(evidence.document["checks"]) == set(CHECKS)
     assert evidence.document["checks"]["migration-line"]["outcome"] == "not-run"
     assert evidence.document["checks"]["agents-keep-their-identity"]["outcome"] == "not-applicable"
-    assert all(evidence.document["checks"][name]["awaiting_code"] is (name in AWAITING_CODE) for name in CHECKS)
     evidence.phase(1)["images"] = {"backend": BACKEND}
     assert evidence.phase(1) is evidence.phase(1) and evidence.phase(2) == {"completed": False, "passed": False}
     with pytest.raises(ValueError):

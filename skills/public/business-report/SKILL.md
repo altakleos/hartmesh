@@ -157,7 +157,7 @@ with the intended choices before claiming they are verified.
 
 ## Saving and preferences
 
-Use the host's qualified runtime scope. On a persistent AI employee, the
+Use the host's qualified runtime scope. On a synth, the
 existing `/mnt/user-data/outputs/reports/preferences.json` alias belongs to its
 Home and remains available in later conversations. Read only this known file,
 using `report.py preferences read`; use `--prefs` when it exists. In an ordinary
@@ -165,7 +165,7 @@ conversation the same spelling is conversation-scoped; export/import is needed
 for reuse elsewhere. Current Home permissions control access, not the filename.
 Report downloads and sharing still require their own current access.
 
-Save only an explicit lasting choice, such as “use short summaries from now on”. If personal versus shared AI employee
+Save only an explicit lasting choice, such as “use short summaries from now on”. If private versus shared synth
 scope is unclear, clarify before writing. A temporary request affects this
 report only: use `--summary-length standard` to contradict saved `short`, or
 `--prefs-override <v1-json>` for other fields. Override fields and collections
@@ -175,7 +175,7 @@ which saved choices applied to that draft, even after the defaults change. Saved
 
 Use the validated [preferences operations](references/preferences.md) to read,
 save, patch or reset. Do not write the saved file directly. A successful save
-acknowledgement names the AI employee, document, current Home-permission audience
+acknowledgement names the synth, document, current Home-permission audience
 and future scope. For ordinary chat, explain conversation scope. Reset changes
 future defaults only; it does not erase reports, messages or memory. These are
 ordinary working files, not mandate, approval, credential or permission settings.

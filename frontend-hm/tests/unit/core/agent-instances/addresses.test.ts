@@ -27,9 +27,9 @@ describe("old addresses lead to the new ones", () => {
     });
   });
 
-  it("reads the former marker of a synth just created", () => {
+  it("recognizes only the current creation marker", () => {
     expect(read("added=1").added).toBe(true);
-    expect(read("employeeAdded=1").added).toBe(true);
+    expect(read("employeeAdded=1").added).toBe(false);
     expect(read("").added).toBe(false);
   });
 });

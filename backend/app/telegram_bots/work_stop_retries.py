@@ -4,12 +4,24 @@ import hashlib
 from collections.abc import Mapping
 from datetime import timedelta
 
+from sqlalchemy import select
+
 from deerflow.agent_instances.contract import AgentDenied
 from deerflow.agent_instances.work_contract import WorkCommand
+from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow
 from deerflow.persistence.telegram_bots.model import TelegramActRow
 from deerflow.spaces.contract import PrincipalRef
 
 STOP_REPEATS = 3
+
+
+async def capture_stop_scope(writer, *, work_id, attempt_id):
+    """Capture a host cancellation target for an already qualified Work record."""
+    attempt = AgentWorkAttemptRow
+    target = (await writer.execute(select(attempt.thread_id, attempt.run_id).where(attempt.id == attempt_id, attempt.work_id == work_id, attempt.status.in_(("starting", "running"))))).one_or_none()
+    if target is None:
+        return None
+    return {"attempt_id": attempt_id, "thread_id": target.thread_id, "run_id": target.run_id, "state": "awaiting_command", "attempts": 0, "not_before": None}
 
 
 def child_identity(parent, ordinal):
@@ -123,9 +135,6 @@ class StopRetryMethods:
         attempt = current["attempt"]
         if not attempt or attempt["id"] != parent.body["attempt_id"] or attempt["status"] not in {"starting", "running"}:
             return None
-        scope = parent.stop_dispatch
-        if scope is None or attempt["thread_id"] != scope["thread_id"] or scope["run_id"] is not None and attempt["run_id"] != scope["run_id"]:
-            raise AgentDenied("The original stop scope changed")
         body = WorkCommand(operation_id=child_identity(parent.id, ordinal), action="stop", attempt_id=attempt["id"], expected_revision=current["revision"], expected_assignment_revision=current["assignment_revision"])
         owner = await prepare_work_owner(self.authority, parent.owner_user_id)
         async with self.outbox._writer(link.id) as (writer, _link):
@@ -143,9 +152,15 @@ class StopRetryMethods:
                 raise ValueError("invalid-stop-retry")
             if await writer.get(TelegramActRow, body.operation_id) is not None:
                 raise ValueError("orphaned-stop-retry")
+            scope = parent.stop_dispatch
+            target = await capture_stop_scope(writer, work_id=parent.work_id, attempt_id=attempt["id"])
+            if target is None:
+                return None
+            if scope is None or target["thread_id"] != scope["thread_id"] or scope["run_id"] is not None and target["run_id"] != scope["run_id"]:
+                raise AgentDenied("The original stop scope changed")
             await self._stage_work_act(link, kind="stop", request_id=None, work_id=parent.work_id, request=body, owner=owner, session=writer)
             child = await writer.get(TelegramActRow, body.operation_id, with_for_update=True, populate_existing=True)
-            child.stop_dispatch = {"attempt_id": attempt["id"], "thread_id": attempt["thread_id"], "run_id": attempt["run_id"], "state": "awaiting_command", "attempts": 0, "not_before": None}
+            child.stop_dispatch = target
             child.continuation = {"version": 1, "stop_retry": {"parent_id": parent.id, "ordinal": ordinal}}
             row.operation_ids = [*row.operation_ids, child.id]
             row.state, row.reason, row.updated_at = "pending", None, self.outbox.clock()

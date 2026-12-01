@@ -363,7 +363,7 @@ Borrow human reads; never nest pool checkouts.
 identity or broad reservations. Generic Space grants cannot bypass live ownership.
 Existing-chat legacy actions need a positive unbound lookup.
 
-The authority middleware adds the current AI employee display name only as
+The authority middleware adds the current synth display name only as
 sanitized transient human-role data; never interpolate editable identity into
 system text or persist this projection in checkpoints. Scope disclosures do not
 include principal IDs, grants, credentials or host paths.

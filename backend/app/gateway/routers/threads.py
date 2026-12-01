@@ -501,7 +501,7 @@ class ThreadResponse(_MetadataRedactingResponse):
     metadata: dict[str, Any] = Field(default_factory=dict, description="Thread metadata")
     values: dict[str, Any] = Field(default_factory=dict, description="Current state channel values")
     interrupts: dict[str, Any] = Field(default_factory=dict, description="Pending interrupts")
-    agent_instance: dict[str, Any] | None = Field(default=None, description="The AI assistant or AI employee this conversation belongs to, or null")
+    agent_instance: dict[str, Any] | None = Field(default=None, description="The synth this conversation belongs to, or null")
     unread: bool | None = Field(default=None, description="Thread search only: a server-originated run of the caller changed since the caller last opened the thread; null when unknown")
 
 

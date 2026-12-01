@@ -10,7 +10,7 @@ from typing import Literal
 ASSIGNMENT_QUESTION_RULE = (
     "- This run works on an assignment, and no person is waiting in this conversation. "
     "When you need information or a decision from a person, call `report_work` with the action `request_input` before you stop: "
-    "that puts your question in front of the supervisor. "
+    "that puts your question in front of the synth's owner. "
     "Never end your turn with a question in prose, and a `BLOCKED` result is complete only after that report."
 )
 
@@ -82,7 +82,8 @@ class RuntimeScope:
                 lines.append("- This delegated task inherits the parent's mounted files and filesystem authority. A narrower tool list does not narrow that native filesystem scope.")
             lines.append("- Report useful file paths to the parent; a delegated task cannot present files itself.")
         elif "present_files" in self.tools or "bash" in self.tools:
-            lines.append("- Final deliverables belong in `/mnt/user-data/outputs`. Skill drafts remain ordinary artifacts until explicitly installed through authorized skill management.")
+            output_path = "`outputs/` in your working directory" if self.mode == "instance" else "`/mnt/user-data/outputs`"
+            lines.append(f"- Final deliverables belong in {output_path}. Skill drafts remain ordinary artifacts until explicitly installed through authorized skill management.")
             if "bash" in self.tools:
                 lines.append("- When a `bash` command writes a deliverable, name it under `present` in that same call for output validation and reference registration.")
             if "present_files" in self.tools:

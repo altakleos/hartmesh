@@ -68,7 +68,7 @@ union destination rights, borrowed SQL guards, fresh pinned-root admission.
 Stages/`NativeDirectoryChanges` remove owned files/empty dirs only. Shared receipts
 pin inodes; project placement borrows its writer, with file-before-row outcomes.
 Retain ZIP budgets/private-skill delegation. Browser REST/tools use the Gateway;
-AI employees cannot use human User storage. Account exports select owned chats,
+Synths cannot use human User storage. Account exports select owned chats,
 My Files/live shelf rows plus legacy skills; exclude Company/Homes/control/orphans.
 Refresh exact job/authority before ready/headers; drain builders/download work.
 NoUser has no legacy fallback.

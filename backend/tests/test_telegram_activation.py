@@ -44,6 +44,32 @@ async def seeded_attempt(e, *, bound=True):
 
 
 @pytest.mark.asyncio
+async def test_work_detail_only_includes_readable_attempt_conversations(actions):
+    from app.telegram_bots.work_details import WorkDetailsReader
+    from deerflow.agent_instances.conversations import AgentConversations
+    from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow
+
+    e = actions
+    attempt_id, run, _manager = await seeded_attempt(e)
+    conversations = AgentConversations(e.human.work.agents)
+    reader = WorkDetailsReader(links=e.db.links, authority=e.live.authority, work=e.human.work)
+    arguments = (e.link, e.work["id"])
+
+    hidden = await reader.detail(*arguments)
+    assert hidden.record["attempt"]["id"] == attempt_id
+    assert hidden.record["attempt"]["thread_id"] is None
+
+    await conversations.create(actor=e.actor, instance_id=e.instance.id, thread_id=run.thread_id)
+    visible = await reader.detail(*arguments)
+    assert visible.record["attempt"]["thread_id"] == run.thread_id
+
+    async with e.db.sessions.begin() as writer:
+        participant = await writer.get(AgentConversationParticipantRow, (run.thread_id, e.actor.subject_id))
+        participant.left_at = datetime.now(UTC)
+    assert (await reader.detail(*arguments)).record["attempt"]["thread_id"] is None
+
+
+@pytest.mark.asyncio
 async def test_command_receipt_does_not_lose_stop_dispatch(actions, monkeypatch):
     e = actions
     attempt_id, record, manager = await seeded_attempt(e)

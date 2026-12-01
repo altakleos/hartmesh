@@ -33,8 +33,7 @@ _START_REASONS = {
     "superseded": "start.superseded",
 }
 # A Start is refused for the account's permissions ("ceiling") or because the person has no access to the synth.
-# "grant-required" is what releases before sharing saved for a person who lacked the grant to use the synth.
-_ACCESS_REASONS = {"ceiling": "denied.start", "not-visible": "access.agent_off", "unavailable": "access.agent_off", "grant-required": "access.agent_off"}
+_ACCESS_REASONS = {"ceiling": "denied.start", "not-visible": "access.agent_off", "unavailable": "access.agent_off"}
 
 
 def execution_notice(act, *, original=None, dispatch=None):
@@ -61,7 +60,9 @@ def execution_notice(act, *, original=None, dispatch=None):
                 return ExecutionNotice("start.busy_gave_up", restart=True, preview=True)
             # "denied" is what a refusal without a reason of its own is saved as, so it says nothing about
             # permissions: the reader of this notice looks at what the account holds now.
-            key = _START_REASONS.get(act.reason, _ACCESS_REASONS.get(act.reason, "unavailable.fix" if act.reason == "execution-unavailable" else "tap.failed"))
+            # Older receipts used this code for a person who lacked access.
+            reason = "unavailable" if act.reason == "grant-required" else act.reason
+            key = _START_REASONS.get(reason, _ACCESS_REASONS.get(reason, "unavailable.fix" if reason == "execution-unavailable" else "tap.failed"))
             again = act.reason in {"run-limit", "restarting", "storage-busy", "files-full", "lifecycle-pending"}
             return ExecutionNotice(key, restart=again, preview=key == "start.changed" or again)
     elif act.kind == "stop":

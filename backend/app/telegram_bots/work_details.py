@@ -4,7 +4,7 @@ from copy import deepcopy
 from dataclasses import asdict, dataclass
 from datetime import datetime
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, case, or_, select
 from sqlalchemy.orm import aliased
 
 from app.telegram_bots.attention import AttentionReader
@@ -15,10 +15,11 @@ from app.telegram_bots.work_actions import same_body
 from app.telegram_bots.work_result_identity import digest
 from app.telegram_bots.work_start_retention import closed_start
 from deerflow.agent_instances.contract import DefinitionSnapshot
+from deerflow.agent_instances.conversations import AgentConversations
 from deerflow.agent_instances.human_input import HumanInput
 from deerflow.agent_instances.work import _date
 from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow
-from deerflow.persistence.agent_instances.model import AgentDefinitionRevisionRow, AgentInstanceRow, AgentLifecycleRow
+from deerflow.persistence.agent_instances.model import AgentConversationRow, AgentDefinitionRevisionRow, AgentInstanceRow, AgentLifecycleRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkRow
 from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramBotLinkRow, TelegramCallbackRow
 from deerflow.persistence.user.model import UserRow
@@ -120,6 +121,7 @@ class WorkDetailProjection:
             select(AgentWorkEventRow.id).where(AgentWorkEventRow.operation_id == journal.id).correlate(journal).exists(),
         )
         pending = select(AgentLifecycleRow.operation_id).where(AgentLifecycleRow.instance_id == instance_entity.id, AgentLifecycleRow.phase == "pending").correlate(instance_entity).exists()
+        readable = AgentConversations.readable_threads(self.link.owner_user_id).where(AgentConversationRow.thread_id == attempt.thread_id).correlate(attempt).exists()
         return (
             query.add_columns(
                 work,
@@ -138,6 +140,7 @@ class WorkDetailProjection:
                 context_attempt,
                 context_event,
                 original_exists,
+                case((readable, attempt.thread_id)),
             )
             .join(work, and_(work.id.in_(work_ids) if work_ids is not None else work.id == self.record["id"], work.instance_id == TelegramBotLinkRow.agent_ref))
             .outerjoin(attempt, attempt.id == current_attempt)
@@ -175,7 +178,11 @@ class WorkDetailProjection:
         if peek_loaded_app_config() is not self.config:
             raise AuthorityUnavailable()
         work, attempt, request, definition, creator, owner, pending = rows[0][self.column : self.column + 7]
-        if _fields(work, _WORK) != _fields(self.record, _WORK) or _fields(attempt, _ATTEMPT) != _fields(self.record.get("attempt"), _ATTEMPT) or _fields(request, _REQUEST) != _fields(self.request, _REQUEST):
+        attempt_fields = _fields(attempt, _ATTEMPT)
+        if attempt_fields is not None:
+            # Match the public Work projection using conversation access from this same read.
+            attempt_fields["thread_id"] = rows[0][self.column + 16]
+        if _fields(work, _WORK) != _fields(self.record, _WORK) or attempt_fields != _fields(self.record.get("attempt"), _ATTEMPT) or _fields(request, _REQUEST) != _fields(self.request, _REQUEST):
             raise AuthorityUnavailable()
         captured_definition = DefinitionSnapshot.capture(owner_id=definition.owner_id, config=definition.config, soul=definition.soul)
         if captured_definition.revision != instance.definition_revision:
@@ -201,7 +208,7 @@ class WorkDetailProjection:
                 pending_activation = pending_activation or marker.id
         record = _fields(work, _WORK)
         record.update(
-            attempt=_fields(attempt, _ATTEMPT),
+            attempt=attempt_fields,
             execution_available=self.record["execution_available"],
             needs_mandate_reconciliation=work.definition_revision != instance.definition_revision,
             activation_pending=pending_activation,

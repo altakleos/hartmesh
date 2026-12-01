@@ -27,6 +27,8 @@ function sources(folder: string): string[] {
 }
 
 test("both languages hold the same texts", () => {
+  // The factories return Translations, so the type check also covers the
+  // declared keys. Comparing the objects catches any runtime-only extra keys.
   expect(keysOf(zhCN).sort()).toEqual(keysOf(enUS).sort());
 });
 
@@ -34,13 +36,13 @@ const REMOVED = [
   /AI assistants?\b/i,
   /AI employees?\b/i,
   /\bsupervis(or|ed|es|ing)\b/i,
-  /Can chat\b/,
-  /Can see all work/,
-  /Can manage\b/,
-  /\bBring back\b/,
+  /Can chat\b/i,
+  /Can see all work/i,
+  /Can manage\b/i,
+  /\bBring back\b/i,
   /company copy/i,
   /configuration proposal/i,
-  /AI ?助理|AI ?助手|AI ?员工|监督者/,
+  /AI ?助理|AI ?助手|AI ?员工|监督者/i,
 ];
 test.each(["en-US.ts", "zh-CN.ts"])("no removed word is left in %s", (file) => {
   const text = read(`core/i18n/locales/${file}`);
@@ -94,5 +96,17 @@ test("no screen knows a removed refusal", () => {
     const text = read(path);
     for (const code of REMOVED_CODES)
       expect(text.includes(`"${code}"`), `${path} ${code}`).toBe(false);
+  }
+});
+
+test("removed synth labels have no remaining readers", () => {
+  const removed =
+    /\b(?:assistantNoMyFiles|companyCopy|companyCopyNotice|fileNeedsInspect|makeEmployee|retireConfirm|retiredNotice|supervisorHeading|supervisorHelp|supervisorHint|supervisorLine|supervisorNote)\b/;
+  for (const path of [
+    ...sources("app"),
+    ...sources("components"),
+    ...sources("core"),
+  ]) {
+    expect(read(path), path).not.toMatch(removed);
   }
 });

@@ -100,7 +100,7 @@ from _compose_upgrade_rehearsal import (
     tree_problems,
     waiting_line,
 )
-from test_compose_instance_acceptance import ARTIFACT, MARKER, Bundle, Person, await_execution_ready, eventually, required
+from test_compose_instance_acceptance import ARTIFACT, MARKER, Bundle, Person, await_execution_ready, eventually, required, synth_path
 
 pytestmark = pytest.mark.live
 
@@ -404,12 +404,12 @@ def give_file(person, instance, thread, content):
     return [{"filename": "input.txt", "path": saved["sandbox_path"], "size": saved["size"], "status": "uploaded"}]
 
 
-def run_and_present(person, thread, *, files=None):
+def run_and_present(person, thread, *, files=None, presented=PRESENTED):
     """One run that presents the scripted file, and the stored link that opens it."""
     run_id = person.run(thread, files=files)["run_id"]
     listed = person.request("GET", f"/api/threads/{thread}/presented-files").json()["files"]
-    assert any(item["run_id"] == run_id and item["path"] == PRESENTED and item["available"] for item in listed), (thread, run_id, listed)
-    assert person.request("GET", f"/api/threads/{thread}/artifacts{PRESENTED}").content == ARTIFACT, thread
+    assert any(item["run_id"] == run_id and item["path"] == presented and item["available"] for item in listed), (thread, run_id, listed)
+    assert person.request("GET", f"/api/threads/{thread}/artifacts{presented}").content == ARTIFACT, thread
     return run_id
 
 
@@ -591,7 +591,9 @@ def seed_synths(r, phase):
     runs = {}
     for label, name, person in (("private-admin", "private", admin), ("shared-member", "shared", member)):
         r.threads[label], r.readers[label] = open_conversation(person, r.instances[name]), "admin" if person is admin else "member"
-        runs[label] = run_and_present(person, r.threads[label], files=give_file(person, r.instances[name], r.threads[label], GIVEN))
+        thread = r.threads[label]
+        files = give_file(person, r.instances[name], thread, GIVEN)
+        runs[label] = run_and_present(person, thread, files=files, presented=synth_path(thread, "outputs", "acceptance.txt"))
     phase["runs"] = runs
     r.set_homes(r.older, r.instances)
     close_workspaces(r, r.older)
@@ -907,7 +909,8 @@ def new_runs(r):
     for name, person in (("private", "admin"), ("shared", "member"), *((("employee", "admin"),) if "employee" in r.instances else ())):
         client = r.person(person)
         thread = open_conversation(client, r.instances[name])
-        runs[name] = run_and_present(client, thread, files=give_file(client, r.instances[name], thread, GIVEN + b"-after-the-upgrade"))
+        files = give_file(client, r.instances[name], thread, GIVEN + b"-after-the-upgrade")
+        runs[name] = run_and_present(client, thread, files=files, presented=synth_path(thread, "outputs", "acceptance.txt"))
     return runs
 
 

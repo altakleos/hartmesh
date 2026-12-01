@@ -1238,7 +1238,7 @@ def _assemble_lead_agent_body(config: RunnableConfig, *, app_config: AppConfig) 
     interaction_policy = resolve_run_interaction_policy(config)
     non_interactive = not interaction_policy.allows_clarification
     # The live host capability never comes from checkpoint-configurable data.
-    # HartMesh instance (AI employee) runs never get it: Work has no policy for
+    # Synth runs never get it: Work has no policy for
     # an employee creating scheduled tasks.
     runtime_context = config.get("context")
     scheduler_capability = runtime_context.get(SCHEDULER_CAPABILITY_CONTEXT_KEY) if isinstance(runtime_context, Mapping) else None

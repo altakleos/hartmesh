@@ -348,8 +348,8 @@ that release, copies the quiesced disk and starts the candidate on the same `.en
 What the two releases are is read from their bundles and databases, never from a
 version number. Two jobs run per dispatch:
 
-- `agents`: from a release with AI assistants and AI employees, the people and agents
-  of `AGENTS` in `backend/tests/_compose_upgrade_rehearsal.py`: both kinds, retired and
+- `agents`: from a release before synths, the people and instances
+  of `AGENTS` in `backend/tests/_compose_upgrade_rehearsal.py`: both kinds, inactive and
   deleted agents, a lifecycle change left pending for each action, a pending copy and
   backup, a protected mark, a Telegram thread, a turned-off owner, a released one, a
   full Home and Homes with a top-level `library` and `before-upgrade`. The `.env`
@@ -366,8 +366,7 @@ be as saved, and a file must open. An upgrade that turns agents into synths refu
 `way_back=bundle` before it starts; between two releases with synths, `bundle` puts the
 older bundle on the upgraded data. Read `upgrade-rehearsal.json` in each job's
 artifact: every check is `passed`, `failed`, `not-run` or `not-applicable`, and only
-`passed` counts. Checks marked `awaiting_code` expect documented behaviour that the
-tree does not produce yet.
+`passed` counts.
 
 ```sh
 gh workflow run upgrade-rehearsal.yml --repo altakleos/hartmesh --ref <release-branch> \

@@ -1286,7 +1286,7 @@ def _run_accepts_inputs(ctx: RunContext, run_manager: RunManager, config: dict, 
     """Whether this run opens Queue and Steer (#7729) for its person.
 
     Only an interactive chat a person drives. An autonomous or scheduled run
-    (an AI employee's Work attempt among them), an agent-instance run and an
+    (a synth's assignment attempt among them), an agent-instance run and an
     output-captured run each hold one admitted input as their evidence, so a
     second input steered in mid-flight would break it. Without this run's
     input state the Gateway refuses a Queue or Steer submission with 409.

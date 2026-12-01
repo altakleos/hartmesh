@@ -117,7 +117,7 @@ async def send_file_part(channel, saved, capture) -> list[int]:
         if instance:
             if export is None:
                 raise DeliveryClaimRetired()
-            await export.authorize(check_delivery=claimed, protect_content=bool(part.get("protect_content", False)))
+            await export.authorize(thread_id=prepared.record.scope.thread_id, check_delivery=claimed, protect_content=bool(part.get("protect_content", False)))
             if not channel._callback_current(original_link):
                 raise DeliveryClaimRetired()
             return

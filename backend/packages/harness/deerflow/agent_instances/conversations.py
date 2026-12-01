@@ -276,14 +276,15 @@ class AgentConversations:
         except (TypeError, ValueError):
             return False
 
+    @classmethod
+    def readable_threads(cls, user_id):
+        """SQL projection of readable bound threads. Callers check that the account is on."""
+        sources = select(AgentConversationRow.thread_id).join(AgentInstanceRow, AgentInstanceRow.id == AgentConversationRow.instance_id).join(ThreadMetaRow, ThreadMetaRow.thread_id == AgentConversationRow.thread_id)
+        return sources.where(cls._read_rule(user_id))
+
     async def readable(self, session, thread_ids, user_id) -> set[str]:
         """Which of these threads this person reads, by the read rule; callers check that their account is on."""
-        found = (
-            select(AgentConversationRow.thread_id)
-            .join(AgentInstanceRow, AgentInstanceRow.id == AgentConversationRow.instance_id)
-            .join(ThreadMetaRow, ThreadMetaRow.thread_id == AgentConversationRow.thread_id)
-            .where(AgentConversationRow.thread_id.in_(set(thread_ids)), self._read_rule(user_id))
-        )
+        found = self.readable_threads(user_id).where(AgentConversationRow.thread_id.in_(set(thread_ids)))
         return set(await session.scalars(found))
 
     async def mutation_allowed(self, session, thread_id, user_id):
