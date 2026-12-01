@@ -344,10 +344,34 @@ async def test_a_step_that_is_not_settled_yet_holds_the_move_and_nothing_else_is
     before = tree(root)
     assert (await move(surface.agents, surface.agent)).waits == upgrade_move.FILE_CHANGE
     assert tree(root) == before
-    # A step of the move itself is not what somebody changed before the upgrade.
     assert upgrade_move.is_own_step(pending.request, await upgrade_move.unfinished(files, surface.agent.home_id))
-    listed = {person: (await surface.get(person, "/files/recovery")).json()["operations"] for person in (ALICE, BOB)}
-    assert [row["place"] for row in listed[ALICE]] == ["other-conversation"] and not listed[BOB]
+
+
+@pytest.mark.asyncio
+async def test_a_step_of_the_move_left_pending_is_the_owners_to_accept_and_the_move_then_completes(surface, monkeypatch):
+    """A step of the move that stays pending is listed as what was left before the upgrade: to the owner alone."""
+    root = await earlier(surface)
+    files = surface.agents.files
+    with monkeypatch.context() as patch:
+        Points(files, patch, 18)
+        try:
+            await move(surface.agents, surface.agent)
+        except Stopped:
+            pass
+    (pending,) = await operations(surface, "pending")
+    assert upgrade_move.is_own_step(pending.request, await upgrade_move.unfinished(files, surface.agent.home_id))
+    listed = {person: (await surface.get(person, "/files/recovery")).json()["operations"] for person in (ALICE, BOB, CAROL)}
+    assert [(row["place"], row["operation_id"]) for row in listed[ALICE]] == [("before-upgrade", pending.operation_id)]
+    assert not listed[BOB] and not listed[CAROL]
+    body = {"operation_id": pending.operation_id, "generation": pending.generation, "acknowledge_uncertain_outcome": True}
+    refused = await surface.post(BOB, "/files/recovery", **body)
+    assert (refused.status_code, refused.json()["reason"]) == (404, "not-found")
+    accepted = await surface.post(ALICE, "/files/recovery", **body)
+    assert accepted.json() == {"complete": True, "resolution": "owner-accepted-current-state"}
+    # Accepting changes no file: the move reads its record and the Home, and goes on.
+    assert (await move(surface.agents, surface.agent)).finished
+    assert files_of(tree(root)) == moved_layout()
+    assert (await recorded(surface))["phase"] == "complete"
 
 
 # Waiting
