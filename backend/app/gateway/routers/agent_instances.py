@@ -311,7 +311,7 @@ async def _change_instance_connection(request, instance_id, connection_id, *, gi
     async with service._sf() as session, session.begin():
         await service._reserve_writer(session)
         await service._human(actor, session=session)
-        await require_owner(session, instance_id, actor.subject_id)
+        await require_owner(session, instance_id, actor.subject_id, directory=service.directory)
         if not await run_file_io(agent_connections_enabled):
             raise AgentConflict("Connections for synths are switched off for this installation.", reason="not-available")
         await await_drained(run_file_io(change_grant, instance_id, connection_id, actor.subject_id, give=give))
@@ -506,7 +506,7 @@ async def _require_memory_owner(agents, actor, instance_id):
 
     async with agents._sf() as session:
         await agents._human(actor, session=session)
-        await require_owner(session, instance_id, actor.subject_id, lock=False)
+        await require_owner(session, instance_id, actor.subject_id, lock=False, directory=agents.directory)
 
 
 _MANUAL_SOURCES = {"manual", "import"}

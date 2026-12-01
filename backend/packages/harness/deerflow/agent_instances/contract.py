@@ -229,9 +229,15 @@ class NotOwner(Refusal):
     reason = "not-owner"
     status = 403
 
+    sentence = "Only {owner}, who owns {name}, can do this."
+
     def __init__(self, name: str, owner_id: str, *, owner: str | None = None):
-        who = f"{owner}, who owns {name}," if owner is not None else f"the person who owns {name}"
-        super().__init__(f"Only {who} can do this.", owner_id=owner_id)
+        super().__init__(self.sentence.format(owner=owner or "the owner", name=name), owner_id=owner_id)
+        self.name = name
+
+    def named(self, owner: str) -> str:
+        """The fallback sentence naming the owner the way the people directory does."""
+        return self.sentence.format(owner=owner, name=self.name)
 
 
 class Ownerless(Refusal):

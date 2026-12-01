@@ -3,8 +3,7 @@
 from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
 
-from deerflow.agent_instances.contract import Refusal
-from deerflow.agent_instances.owner_gate import NotOwner
+from deerflow.agent_instances.contract import NotOwner, Refusal
 
 UNAVAILABLE = {"detail": "This synth is not available.", "reason": "unavailable"}
 
