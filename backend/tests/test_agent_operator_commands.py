@@ -683,7 +683,7 @@ async def test_settle_acts_only_on_the_exact_pending_pair_and_reports_the_files(
     document = await operator.run("settle", space_id=agent.home_id, operation_id=wanted, discard=discard)
     assert document["returncode"] == 0 and document["verdict"] == ("discarded" if discard else "settled-complete")
     assert document["resolution"] == ("host-discarded" if discard else "host-settled")
-    assert document["kind"] == "assistant" and document["namespace"] is document["on_behalf_of"] is document["receipt"] is None
+    assert document["kind"] == "synth" and document["namespace"] is document["on_behalf_of"] is document["receipt"] is None
     assert document["request"] == request and document["files"] == ["result.txt"]
     async with operator.fixture.sf() as session:
         assert (await session.get(SpaceFileOperationRow, (agent.home_id, sibling))).phase == "pending"
