@@ -52,7 +52,7 @@ person to sign-in from the browser through `RedirectToLogin`, because a layout
 receives no query. `qrcode.react` is imported only by `qr-code.tsx`, behind the
 dynamic set-up host, so it stays out of the workspace's first load.
 
-`TelegramPolicySection` follows Add a colleague on the employee Access tab. Only current company Manage+Inspect with `agents:read` reads policy;
+`TelegramPolicySection` follows Add a colleague on the employee Access tab. Only the current owner with `agents:read` reads policy;
 `agents:write` enables Save, including while Telegram is off. Off requires the
 connected-count confirmation. Account, role, ceilings, instance and grant changes
 remount the controls and abort owned reads/actions; a late response cannot toast

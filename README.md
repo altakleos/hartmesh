@@ -75,14 +75,14 @@ For a legacy Shared directory, preserve its private `.shared-state` folder
 together with Shared storage and the publication database when backing up or restoring.
 
 [Persistent agent instances](docs/AGENT_EXECUTION.md) add resident non-login
-identities, personal/company custody, adopted custom definition revisions and
+identities with one owner, adopted custom definition revisions and
 stable Storage Spaces homes, created before the first chat. The opt-in management
 API supports inspection, generation-checked rename and instance conversations.
 Those conversations use the adopted definition and one qualified Docker Home
-across chats, with current Use/Inspect/Manage grants. They inherit no requester
+across chats, for its owner and the people it is shared with. They inherit no requester
 files, private skills, memory or credentials. When the operator enables company
 connections, the owner of a synth can switch a selected company HTTP or SSE
-connection on for it. People it is shared with see its name and host. No tool from a
+connection on for it. Everyone with access sees its name and host. No tool from a
 person's own connections reaches a synth, whoever is talking to it.
 Employees can still propose and report work in Telegram with no company connections.
 DeerMem facts and summaries use a
@@ -98,11 +98,10 @@ After an operator closes a workspace, the next message confirms its original
 containment before preparing a replacement; uncertain cleanup keeps it unavailable.
 See [the file API](docs/AGENT_EXECUTION.md#direct-agent-file-writes). My assistants
 and AI employees provide role-based setup and separate Conversations, Files, Work,
-Memory, Access and Settings tabs. Conversations show the AI identity and supervisor;
+Memory, Access and Settings tabs. Conversations show the AI identity and owner;
 attachments save immediately in the agent's files. **From a conversation** in
 the attach menu copies a file presented in another chat. In a personal chat,
-you can also browse an agent’s conversations when you have **Can see all work**,
-including conversations a colleague started. The composer shows the source
+you can also browse the agent conversations you are in. The composer shows the source
 conversation beside the attachment. You can also paste a conversation link
 into the composer and ask about that conversation on your next turn. In an
 ordinary personal chat, ask the assistant to bring over a file from a linked
@@ -112,9 +111,8 @@ to an AI assistant or employee asks for confirmation. The copy stays in the
 agent's files, and anyone who can chat with the agent can ask about it.
 If the owner switches a company connection on for the agent, it can send the copy to that
 service without asking you first.
-Colleagues with Can chat alone see produced filenames; opening files requires
-Can see all work. Managers can
-update the brief and access, pause, retire or delete the AI assistant or AI employee.
+Everyone with access opens the agent's files. The owner can
+update the brief and sharing, pause or delete the AI assistant or AI employee.
 Messages that supply a valid time zone give the model the person's current local
 date and UTC offset without adding that context to the saved conversation.
 Normal AI assistant and AI employee conversations can offer a web-page link when
@@ -165,13 +163,12 @@ the run. Existing conversations remain readable.
 The AI employee's runtime guidance describes its admitted persistent Home and
 available file tools. Files survive conversations; clearing recalled memory does
 not remove them. Presenting an output registers a mutable reference: viewing and
-downloading it still require current access to see all the agent's work.
+downloading it still require current access to the agent.
 A registered reference does not certify a completed download or immutable bytes.
-Memory-bearing and cross-requester copied history require current Inspect;
-references and branches check their destination audience before copying context.
+References and branches check their destination audience before copying context.
 `/workspace/instances` provides creation, conversations, adopted definitions,
-supervision, Use/Inspect/Manage access and scoped memory controls. Suspend, archive
-and remove retain Home data and human grants while qualified storage containment
+sharing and scoped memory controls. Suspend
+retains Home data and sharing while qualified storage containment
 stops the environment; uncertain outcomes remain visibly pending. Restore rechecks
 current rights. Explicit company copies start with a separate empty Home and memory;
 transfer selected files through Spaces and memory through export/import. Existing
@@ -183,12 +180,12 @@ conversations. Enable Work in a custom definition’s settings, then explicitly
 adopt that definition for the instance. **Work on this** and **Resume** explicitly
 start an AI employee attempt; saving an assignment or response never starts a run.
 If Work is switched off during a save, its private card explains the refusal and
-keeps the original retry; only current managers receive a settings link.
-The bundled `hartmesh-work-proposals` extension lets a company AI employee ask
-a manager to turn tracked assignments on or off during a web conversation.
+keeps the original retry; only the current owner receives a settings link.
+The bundled `hartmesh-work-proposals` extension lets an AI employee ask
+its owner to turn tracked assignments on or off during a web conversation.
 Open the employee’s **Settings** to review the proposed value, adopted revision
-and effective assignment rules. A manager who owns the source definition and
-has Home administration can adopt the change when the employee is idle.
+and effective assignment rules. An owner who also owns the source definition
+can adopt the change when the employee is idle.
 Adoption changes this employee's settings and creates zero assignments.
 Existing deployments can enable the extension using its entry in
 `config.example.yaml` and restarting the Gateway.
@@ -200,10 +197,10 @@ In an agent bot, Start on an assignment awaiting review opens the current full
 review, including permitted result files, even with proactive notifications off.
 Review controls become available after the complete reply arrives; accepting a
 result still requires confirmation.
-An unadmitted Start in an agent bot shows the agent's current paused or retired
+An unadmitted Start in an agent bot shows the agent's current paused
 status, with the existing access-loss notice taking precedence.
 Change and Withdraw explain lost permissions when pressed. A denied Stop keeps
-the original attempt and identifies its requester only with current Inspect.
+the original attempt and identifies its requester only with current access.
 If permissions change after a preview, Start and Save explain missing access
 without showing assignment contents. Restored access requires another press.
 Saved Starts report current lifecycle and execution-readiness refusals. When
@@ -215,23 +212,23 @@ reissuing the command. Typed Stop replies remain tied to every selected attempt.
 Restoring Stop access offers a full preview and requires a new press.
 A Retry on an unknown operation explains current permission loss while preserving
 that operation and its original execution. Known committed results remain visible.
-A requester can retry their own unfinished physical Stop without Manage access;
+A requester can retry their own unfinished physical Stop without being the owner;
 the original target and run-cancellation permission still apply.
-Retry also reports a paused or retired agent and lost chat/read access. A known
-receipt is recovered while paused only when current read access still permits it.
-Current Inspect grants control Work visibility. In Work and Attention, select a
+Retry also reports a paused agent and lost access. A known
+receipt is recovered while paused only when current access still permits it.
+Current access controls Work visibility. In Work and Attention, select a
 referenced filename to open that file if you still have read access to its Space.
 Uncertain execution requires qualified containment and explicit recovery.
 The Work command API can stop one exact running attempt without cancelling the
-assignment. It requires the run cancellation capability and current Inspect,
-plus Manage or Use as that attempt's requester. Delayed cancellation stays tied
+assignment. It requires the run cancellation capability, and the owner or
+that attempt's requester with current access. Delayed cancellation stays tied
 to the original attempt; its acknowledgment keeps Stop pending until that attempt
 settles. Work attempts run autonomously:
-questions go through `report_work` to the supervisor, and blocked workspace
+questions go through `report_work` to the owner, and blocked workspace
 connections are denied and marked on the tool result while the attempt continues.
 Bounded details added by tool middleware remain in saved conversation results;
 the terminal output inventory confirms the enriched artifact when it is retained.
-Interactive agent conversations offer human managers temporary site approval;
+Interactive agent conversations offer the owner temporary site approval;
 ordinary chats retain their existing network approval options.
 AI assistants and employees read blocked-site events through their prepared
 workspace provider, so manager prompts and denied-result details reach the same
@@ -1110,8 +1107,8 @@ files. While an image fails verification, `/health` reads `incomplete` rather th
 With managed storage enabled, the backend also provides
 `python -m app.gateway.agent_instances` for operator inspection and recovery.
 Its commands list AI assistants and AI employees, report storage/execution
-status, verify slots, close a workspace, export files, recover an orphaned AI
-employee's supervisor, delete an orphaned AI agent, acknowledge a replaced Docker
+status, verify slots, close a workspace, export files, delete an AI agent nobody
+can delete in the product, acknowledge a replaced Docker
 host, and settle one interrupted file operation. Every response is one JSON line;
 exit 2 means recovery or Gateway settlement remains unfinished. See
 [the command guide](docs/STORAGE_SPACES.md#ai-agent-operator-commands) before recovery.
@@ -1233,10 +1230,8 @@ and assigns files from the matching kind of prepared slot. Exact creation retrie
 retain their identity and files. Default activation remains staged separately.
 
 The management API supports separate AI assistant and AI employee lists, role
-templates, activity and execution status, and paginated conversations. Inspect
-permits shared conversation and running-work details; Use alone keeps conversation
-reads within the caller's existing access. Company administrators can inventory
-AI employees without gaining access to their files or conversations. Role templates
+templates, activity and execution status, and paginated conversations. Access
+permits running-work details; a conversation is read by the people in it. Role templates
 come from the tenant bundle's optional `roles.json`, falling back to `ui.roles`;
 an empty list deliberately removes the templates. Only enabled public skills are
 offered. Templates carry no permissions.
@@ -1244,14 +1239,13 @@ offered. Templates carry no permissions.
 People lookup requires an interactive session. It searches literal address
 prefixes when registration is closed and exact addresses when registration is
 open. Unfinished setup attempts appear separately from the normal agent list.
-A manager can remove them, and maintenance removes attempts older than 24 hours,
+Their creator can remove them, and maintenance removes attempts older than 24 hours,
 reclaiming any assigned Space after containment and cleanup are confirmed.
 
-In a web conversation, a company employee can propose turning tracked assignments
-on or off. In the employee’s **Settings**, a manager with inspection access can
+In a web conversation, an employee can propose turning tracked assignments
+on or off. In the employee’s **Settings**, its owner can
 review the proposed change, its definition revision and the resulting assignment
-policy. Adoption also requires the current definition owner and administrator
-access to the employee’s Home. The manager can decline an outdated proposal
+policy. Adoption also requires owning the current definition. The owner can decline an outdated proposal
 and ask for a new one.
 
 An operator hold or unavailable execution blocks new conversations, replies,
@@ -1261,17 +1255,17 @@ an agent or abandoning its lifecycle operation remains possible when only its
 files Space is unverified. Generic Space actions cannot archive or delete the
 files of an agent that still exists. Work records expose execution availability,
 workspace readiness and containment receipts; capacity counts include hidden
-assignments while their details require Inspect.
+assignments while their details require access.
 
 Deleting an AI assistant or AI employee marks its files deleted atomically, then
 tries to reclaim its typed storage slot. The response reports `space_released`;
 uncertain cleanup stays charged for maintenance to retry. Deleted agents cannot
-be restored. Access changes map Inspect to file reading/export, and Inspect plus
-Manage to file administration; chat-only members receive no file grant. Managers
+be restored. Everyone with access reads and exports the agent's files; only the owner
+changes them. The owner
 can send `only_if_idle: true` to refuse a change while a run is in flight.
 
-Releasing a disabled account also deletes its personal AI assistants and marks
-their bound files for cleanup, preserving company AI employees. An unfinished
+Releasing a disabled account also deletes its private AI agents and marks
+their bound files for cleanup, preserving those it shared. An unfinished
 creation without a files Space is removed with its grants. Unknown cleanup
 outcomes keep capacity charged until containment and release are confirmed.
 
@@ -2309,9 +2303,8 @@ for access; it grants no permission and creates no action record.
 If the turn ends with a question or permission card, its files and controls arrive
 first. Answering that question does not cancel an earlier blocked-site notice.
 
-Employee Telegram policy can be read and stored through the browser-session API
-by a person with both Manage and Inspect. Personal assistants use their access
-settings instead. The browser-session API now accepts instance bots after current
+An agent's Telegram policy can be read and stored through the browser-session API
+by its owner. The browser-session API now accepts instance bots after current
 chat access, employee policy and execution readiness checks, before validating
 the token. It rechecks access and policy in the atomic writer. The host publication
 path checks the
@@ -2327,12 +2320,11 @@ reply. Unavailable execution closes the message without downloading its files
 or starting a conversation; withdrawn chat access takes precedence.
 After a restart, saved files keep their completion receipts and interrupted file
 writes offer an explicit retry. Recovery does not download or write them again.
-The instance file-export boundary requires the recipient's current Inspect and
-Space read/export permissions. It reads the original Home directly, without
+The instance file-export boundary requires the recipient's current access. It reads the original Home directly, without
 requiring a running workspace. Saved output plans reserve each unknown-size
 file's maximum before reading; albums split to fit the configured memory budget.
 The sender holds that reservation through export and Telegram delivery, rechecking
-file access and content protection after limiter waits. A person without Inspect
+file access and content protection after limiter waits. A person without access
 receives the text answer and a plain file-access explanation. Only Space
 contention retries automatically; other failures offer the appropriate saved
 notice or explicit Send again control.
@@ -4804,7 +4796,7 @@ and the [request contract](backend/docs/API.md#referencing-a-previous-conversati
 
 ### Share a conversation with your company
 
-Open the conversation and select **Share with everyone**. For a conversation with an AI assistant or AI employee, you need both **Can manage** and **Can see all work**. The confirmation lists the participants HartMesh can identify and which files the agent handed back in that conversation. Review their current names and sizes before confirming. A file in the agent’s Home can change after the message that first presented it.
+Open the conversation and select **Share with everyone**. For a conversation with an AI assistant or AI employee, you need to be its owner and in that conversation. The confirmation lists the participants HartMesh can identify and which files the agent handed back in that conversation. Review their current names and sizes before confirming. A file in the agent’s Home can change after the message that first presented it.
 
 Anyone with access to Company shared can read the published messages and download those files. Open and Download use the exact publication shown in the shared conversation. If someone removes or replaces the transcript or a file, its link reports that it is no longer available. Later messages and edits stay in the original conversation. You can remove the published copy from Company shared. If another operation is changing Shared, publishing and removal retry from the first storage check and share one wait budget of up to a minute.
 
