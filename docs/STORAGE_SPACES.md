@@ -231,12 +231,17 @@ Gateway startup applies the migration through the existing bootstrap.
 ## Qualified Linux backing
 
 See the [Compose storage runbook](../deploy/compose/README.md#storage-and-agents)
-for the shared-mount preflight, seven planning keys, pool layout, operator verbs
+for the shared-mount preflight, six planning keys, pool layout, operator verbs
 and snapshot rollback. The renderer and operator CLI both use
-`ABSENT_MEANS_DEFAULT = True`: absent keys prepare ten User, ten AI assistant,
-ten AI employee and one company slot, 1 GiB each. Allocation needs 31 GiB plus
+`ABSENT_MEANS_DEFAULT = True`: absent keys prepare ten User, ten agent (`synth`)
+and one company slot, 1 GiB each. Allocation needs 21 GiB plus
 `max(4 GiB, 10% of disk size)` headroom. Counts permit creation; preparation does
-not create agents. Both agent counts set to zero keep personal/company storage enabled.
+not create agents. `HARTMESH_SYNTHS=0` keeps personal/company storage enabled.
+`HARTMESH_SYNTHS_PER_USER` (default 5) limits how many agents one person may own and
+sizes no slot. `storage-init prepare` relabels slots an earlier release recorded as
+`assistant` or `employee` as `synth` before it checks the fit; until then every
+reader counts them as `synth` slots. The four earlier agent keys are ignored, and
+the renderer names any that remain in `.env`.
 
 
 The opt-in host filesystem adapter exposes a product file API and browser. It supports
