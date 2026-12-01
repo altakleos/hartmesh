@@ -230,6 +230,39 @@ async def test_a_retry_answers_done_and_changes_nothing(world, admin, monkeypatc
     assert await other.give(world.peer, shared.id, operation_id=key) == [refused(shared, "same-owner")]
 
 
+async def test_the_same_operation_naming_another_person_is_another_request_and_changes_nothing(world, admin):  # noqa: F811 (shared fixture)
+    third = str((await world.repo.create_user(User(email="third@example.com", password_hash="fixture"))).id)
+    shared, key = await world.synth("shared", world.peer), operation()
+    assert await admin.give(world.peer, shared.id, operation_id=key) == [done(shared)]
+    answer = await admin.call("POST", "/company/owner", json={"operation_id": key, "instance_ids": [shared.id], "owner_id": third})
+    assert answer.status_code == 409 and answer.json()["detail"] == "Operation identity belongs to another request"
+    assert await world.owners(shared) == (world.peer, None, None)
+
+
+async def test_the_company_answer_is_of_one_moment_while_a_synth_loses_its_owner(world, admin, monkeypatch):  # noqa: F811 (shared fixture)
+    """A synth whose owner is turned off while the answer is read is on one list, and the counts agree with the lists."""
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    shared = await world.synth("shared", world.peer)
+    original, waiting = AsyncSession.execute, [True]
+
+    async def execute(self, statement, *args, **kwargs):
+        result = await original(self, statement, *args, **kwargs)
+        # Right after the first read of the synths, the owner's account is turned off.
+        if waiting[0] and str(statement).lstrip().upper().startswith("SELECT") and "agent_instances" in str(statement):
+            waiting[0] = False
+            await world.repo.disable_identity(LOCAL_ACCOUNT_ISSUER, world.owner)
+        return result
+
+    monkeypatch.setattr(AsyncSession, "execute", execute)
+    answer = await admin.company()
+    monkeypatch.setattr(AsyncSession, "execute", original)
+    lists = [item["id"] for item in answer["ownerless"]] + [item["id"] for item in answer["shared"]]
+    assert lists.count(shared.id) == 1
+    assert answer["counts"]["ownerless"] == len(answer["ownerless"])
+    assert (await world.owners(shared))[0] is None
+
+
 async def test_a_synth_whose_last_person_is_removed_after_the_list_was_read_is_still_changed(world, admin):  # noqa: F811 (shared fixture)
     shared = await world.synth("shared", world.peer)
     assert [item["id"] for item in (await admin.company())["shared"]] == [shared.id]

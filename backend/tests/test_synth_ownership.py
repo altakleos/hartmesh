@@ -359,7 +359,7 @@ async def test_the_owner_finishes_or_gives_up_an_operation_another_person_began(
 async def test_the_next_owner_saves_a_brief_and_the_synth_keeps_its_configuration_name(instances, monkeypatch):
     """No custom agent of anybody is read or written, and a setting that is not sent keeps its value."""
     agents, authority, sf, _lifecycle, _attachments, _provider, _memory = await lifecycle_fixture(instances)
-    monkeypatch.setattr("app.gateway.routers.agent_instances.get_agent_store", lambda: pytest.fail("A brief is no custom agent"))
+    monkeypatch.setattr("deerflow.persistence.agents.get_agent_store", lambda *args, **kwargs: pytest.fail("A brief is no custom agent"))
     monkeypatch.setattr(agents, "residents", None)
     snapshot = definition(soul="First brief.")
     agent = await create(agents, snapshot=snapshot)

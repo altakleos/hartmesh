@@ -7,9 +7,15 @@ from fastapi import HTTPException
 
 from app.gateway.refusals import SynthUnavailable
 from app.gateway.request_path import get_request_route_path
-from app.gateway.routers.spaces import _actor
 from deerflow.agent_instances.contract import AgentDenied
 from deerflow.agent_instances.conversations import AgentConversations
+
+
+async def _actor(request):
+    # The routers import this module; reading the person here keeps the import one way.
+    from app.gateway.routers.spaces import _actor as actor
+
+    return await actor(request)
 
 
 def _authority(request):

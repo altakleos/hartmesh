@@ -59,8 +59,20 @@ def as_sent(snapshot):
 
 
 async def create(service, *, actor=ALICE, creation_id=None, name="Analyst", sharing="shared", shared_with=None, snapshot=None, custody=None):
-    """A synth this person creates, shared unless asked otherwise; ``custody`` is an older name that chooses nothing."""
-    agent = await service.create(actor=actor, creation_id=creation_id or operation(), name=name, sharing=sharing, **as_sent(snapshot or definition(actor.subject_id)))
+    """A synth this person creates, shared unless asked otherwise; ``custody`` is an older name that chooses nothing.
+
+    Its revision is then the definition's exact document, as for a synth that came
+    through the upgrade, so that what it remembers is filed under that name.
+    """
+    snapshot = snapshot or definition(actor.subject_id)
+    agent = await service.create(actor=actor, creation_id=creation_id or operation(), name=name, sharing=sharing, **as_sent(snapshot))
+    if agent.definition_revision != snapshot.revision:
+        async with service._sf() as session, session.begin():
+            if await session.get(AgentDefinitionRevisionRow, snapshot.revision) is None:
+                session.add(AgentDefinitionRevisionRow(revision=snapshot.revision, owner_id=snapshot.owner_id, config=snapshot.config, soul=snapshot.soul))
+                await session.flush()
+            (await session.get(AgentInstanceRow, agent.id)).definition_revision = snapshot.revision
+        agent = await service.get(actor=actor, instance_id=agent.id)
     if shared_with is not None:
         await share(service, agent, shared_with)
     return agent
