@@ -285,10 +285,18 @@ def remove_holders(bundle):
 
 
 def close_workspaces(r, bundle):
-    """Close the workspace of every agent that ran; an agent that never ran has none."""
+    """Close the workspace of every agent that ran; an agent that never ran has none.
+
+    An agent left paused by a pending change may refuse the command; what is still held is
+    refused by the quiesce that follows every stop, so the answers are kept, not judged here.
+    """
+    answers = {}
     for name in r.ran_agents():
-        closed = ai(bundle, "close-workspace", r.instances[name]["id"])
-        assert closed["verdict"] in ("closed", "already_closed"), closed
+        closed = ai(bundle, "close-workspace", r.instances[name]["id"], accept=(0, 1))
+        answers[name] = closed.get("verdict") or closed.get("error")
+        if closed["returncode"] == 0:
+            assert closed["verdict"] in ("closed", "already_closed"), closed
+    r.saved.setdefault("closed_workspaces", []).append(answers)
 
 
 def stop(r, bundle, label, *, close=True):
@@ -828,7 +836,11 @@ def finish_waiting_moves(r):
     """Settle each pending operation, grow each full Home offline, and see every move finish."""
     outcome, problems = {}, []
     for name, (space, operation) in r.space_operations.items():
-        outcome[name] = settle(r.candidate, space, operation)
+        # One operation the command refuses must not keep the others, or the full Home, from being rehearsed.
+        try:
+            outcome[name] = settle(r.candidate, space, operation)
+        except AssertionError as refused:
+            problems.append(f"{name}: ai settle answered {str(refused)[-1500:]}")
     settled = [name for name in r.space_operations]
     deadline = time.monotonic() + 180
     while time.monotonic() < deadline and any(probe(r, name)["phase"] != "complete" for name in settled):
