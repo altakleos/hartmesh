@@ -95,6 +95,15 @@ export function conversationSendBlock({
   return null;
 }
 
+/** An ordinary chat is branched as ever; a conversation with a synth only while the person can send there. */
+export function conversationBranches(
+  binding: AgentThread["agent_instance"],
+  kind: ConversationKind | null,
+  block: ConversationSendBlock | null,
+): boolean {
+  return !binding || (kind === "conversation" && block === null);
+}
+
 /** Anyone in a conversation may stop a reply there; an assignment's work is stopped by who started it and by the owner. */
 export function conversationStopAllowed({
   detail,

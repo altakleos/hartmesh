@@ -51,6 +51,7 @@ import {
 } from "@/core/agent-instances/conversation-details";
 import { additionsOf } from "@/core/agent-instances/conversation-notices";
 import {
+  conversationBranches,
   conversationIdentity,
   conversationSendBlock,
   isSomeoneElses,
@@ -801,9 +802,6 @@ export default function ChatPage() {
                         notices={notices}
                         messageTimes={messageTimes}
                         canBranch={
-                          (!binding ||
-                            (people.kind === "conversation" &&
-                              sendBlock === null)) &&
                           !isNewThread &&
                           !isMock &&
                           env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true" &&
@@ -812,8 +810,7 @@ export default function ChatPage() {
                           !branchThread.isPending
                         }
                         onBranchTurn={
-                          !binding ||
-                          (people.kind === "conversation" && sendBlock === null)
+                          conversationBranches(binding, people.kind, sendBlock)
                             ? handleBranchTurn
                             : undefined
                         }

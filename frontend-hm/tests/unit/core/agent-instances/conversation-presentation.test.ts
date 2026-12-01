@@ -2,6 +2,7 @@ import type { Message } from "@langchain/langgraph-sdk";
 import { expect, test } from "@rstest/core";
 
 import {
+  conversationBranches,
   conversationIdentity,
   conversationSendBlock,
   conversationStopAllowed,
@@ -170,6 +171,19 @@ test("anyone in a conversation stops a reply, and an assignment is stopped by it
       canCancel: false,
     }),
   ).toBe(false);
+});
+
+test("a conversation with a synth is branched only where the person can send, and an ordinary chat as ever", () => {
+  expect(conversationBranches(binding, "conversation", null)).toBe(true);
+  expect(conversationBranches(binding, "conversation", "suspended")).toBe(
+    false,
+  );
+  expect(conversationBranches(binding, "conversation", "withdrawn")).toBe(
+    false,
+  );
+  for (const kind of ["telegram", "assignment", null] as const)
+    expect(conversationBranches(binding, kind, null)).toBe(false);
+  expect(conversationBranches(null, null, "loading")).toBe(true);
 });
 
 const message = (additional_kwargs: Record<string, unknown>, run_id = "run") =>
