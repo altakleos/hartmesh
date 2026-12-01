@@ -38,8 +38,12 @@ class CapturedWorkspace:
     container_name: str
     relay_id: str
     relay_name: str
+    # Whether the synth is private or shared, as it was when captured.
+    sharing: str
 
     def __post_init__(self):
+        if self.sharing not in ("private", "shared"):
+            _refuse()
         for value in (self.instance_id, self.home_id, self.attachment_id, self.incarnation):
             if type(value) is not str or re.fullmatch(r"[0-9a-f]{32}", value) is None:
                 _refuse()
@@ -73,7 +77,7 @@ def _scope(captured, row):
         instance_owner_id=captured.owner_id,
         instance_generation=captured.instance_generation,
         instance_status="active",
-        instance_sharing="shared",
+        instance_sharing=captured.sharing,
         home_id=captured.home_id,
         home_generation=captured.home_generation,
         home_status="active",
