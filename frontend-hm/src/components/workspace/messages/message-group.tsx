@@ -30,10 +30,6 @@ import { Button } from "@/components/ui/button";
 import { useConversationFiles } from "@/components/workspace/chats/conversation-files";
 import { LIBRARY_ROOT } from "@/core/agent-instances/attached-paths";
 import {
-  connectionCallText,
-  useConnectionCall,
-} from "@/core/agent-instances/connection-calls";
-import {
   buildWriteFileArtifactURL,
   resolveArtifactURL,
 } from "@/core/artifacts/utils";
@@ -55,6 +51,7 @@ import { useMaybeBrowserView } from "../browser-view";
 import { FlipDisplay } from "../flip-display";
 import { Tooltip } from "../tooltip";
 
+import { ConnectionUse } from "./connection-use";
 import { MarkdownContent } from "./markdown-content";
 import { NetworkDenials } from "./network-denials";
 
@@ -620,12 +617,6 @@ function ToolCall({
     useArtifacts();
   const conversation = useConversationFiles();
   const artifactViewsEnabled = !conversation.agent && !conversation.locked;
-  const connectionCall = useConnectionCall(
-    conversation.agent ? threadId : undefined,
-    runId,
-    id,
-    result !== undefined,
-  );
   const browserViewPanel = useMaybeBrowserView();
   const tokenLabel = tokenDebugStep
     ? formatDebugToken(tokenDebugStep, t)
@@ -995,15 +986,24 @@ function ToolCall({
   } else {
     const description: string | undefined = (args as { description: string })
       ?.description;
-    const used =
-      connectionCall && conversation.agent
-        ? connectionCallText(t, connectionCall, conversation.agent.name)
-        : null;
     return (
       <ChainOfThoughtStep
         key={id}
         label={resolveLabel(description ?? t.toolCalls.useTool(name))}
-        description={used}
+        description={
+          conversation.agent &&
+          threadId &&
+          runId &&
+          id &&
+          result !== undefined ? (
+            <ConnectionUse
+              threadId={threadId}
+              runId={runId}
+              callId={id}
+              name={conversation.agent.name}
+            />
+          ) : undefined
+        }
         icon={WrenchIcon}
       ></ChainOfThoughtStep>
     );

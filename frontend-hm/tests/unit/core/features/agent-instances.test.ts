@@ -6,8 +6,6 @@ const full = {
   enabled: true,
   execution: "ready",
   reason: null,
-  ai_assistants: { per_user: 2, allowed: 6, in_use: 4, mine: 1 },
-  ai_employees: { allowed: 10, in_use: 5 },
   synths: { allowed: 10, in_use: 5, per_user: 5, mine: 1 },
 };
 const features = (value: unknown, people: unknown = "exact") =>
@@ -17,8 +15,6 @@ const features = (value: unknown, people: unknown = "exact") =>
     people_search: people,
   }) as unknown as api.FeaturesResponse;
 const emptyCounts = {
-  assistants: { perUser: 0, allowed: 0, inUse: 0, mine: 0 },
-  employees: { allowed: 0, inUse: 0 },
   synths: { allowed: 0, inUse: 0, perUser: 0, mine: 0 },
 };
 const closed = {
@@ -40,8 +36,6 @@ describe("agent instance feature discovery", () => {
       enabled: true,
       execution: "ready",
       reason: null,
-      assistants: { perUser: 2, allowed: 6, inUse: 4, mine: 1 },
-      employees: { allowed: 10, inUse: 5 },
       synths: { allowed: 10, inUse: 5, perUser: 5, mine: 1 },
     });
   });
@@ -113,13 +107,6 @@ describe("agent instance feature discovery", () => {
         api.selectAgentInstances(
           features({
             ...full,
-            ai_assistants: {
-              per_user: count,
-              allowed: count,
-              in_use: count,
-              mine: count,
-            },
-            ai_employees: { allowed: count, in_use: count },
             synths: {
               allowed: count,
               in_use: count,

@@ -115,16 +115,12 @@ export async function branchThreadFromTurn(
   );
 
   if (!response.ok) {
-    const body: unknown = await response
-      .clone()
-      .json()
-      .catch(() => null);
-    const reason =
-      typeof body === "object" && body !== null && "reason" in body
-        ? body.reason
-        : undefined;
+    const body: unknown = await response.json().catch(() => null);
+    const { reason, detail } = (
+      typeof body === "object" && body !== null ? body : {}
+    ) as { reason?: unknown; detail?: unknown };
     throw new ThreadBranchError(
-      await readThreadAPIError(response, ""),
+      typeof detail === "string" ? detail : "",
       response.status,
       typeof reason === "string" ? reason : undefined,
     );

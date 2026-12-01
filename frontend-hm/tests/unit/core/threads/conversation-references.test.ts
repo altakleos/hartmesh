@@ -64,15 +64,15 @@ describe("pasted conversation references", () => {
     expect(readableReference(row, "other", "me", undefined)).toBeNull();
     expect(readableReference(row, "abc", "another", undefined)).toBeNull();
     expect(readableReference(row, "abc", "me", "agent")).toBeNull();
+  });
+  it("offers no reference to or from a conversation with a synth", () => {
     const bound = {
-      ...row,
-      owner_user_id: "other",
+      thread_id: "abc",
+      owner_user_id: "me",
+      values: { title: "Budget review" },
       agent_instance: { id: "agent" },
     };
-    expect(readableReference(bound, "abc", "me", "another")).toBeNull();
-    expect(readableReference(bound, "abc", "me", "agent")).toEqual({
-      id: "abc",
-      title: "Budget review",
-    });
+    expect(readableReference(bound, "abc", "me", undefined)).toBeNull();
+    expect(readableReference(bound, "abc", "me", "agent")).toBeNull();
   });
 });

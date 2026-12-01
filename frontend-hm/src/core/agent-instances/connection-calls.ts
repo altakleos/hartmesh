@@ -41,23 +41,23 @@ export function connectionCallsOf(
 }
 
 export function useConnectionCall(
-  threadId: string | undefined,
-  runId: string | undefined,
-  callId: string | undefined,
-  finished: boolean,
+  threadId: string,
+  runId: string,
+  callId: string,
 ): ConnectionCall | null {
+  // Every line of a run reads the same list, again when a new line appears.
   const query = useQuery({
-    queryKey: ["connection-calls", threadId, runId, finished],
+    queryKey: ["connection-calls", threadId, runId],
     queryFn: ({ signal }) =>
       request<unknown>(
-        `${getBackendBaseURL()}/api/threads/${encodeURIComponent(threadId!)}/runs/${encodeURIComponent(runId!)}/events?event_types=${encodeURIComponent("middleware:connection_call")}&limit=2000`,
+        `${getBackendBaseURL()}/api/threads/${encodeURIComponent(threadId)}/runs/${encodeURIComponent(runId)}/events?event_types=${encodeURIComponent("middleware:connection_call")}&limit=2000`,
         { signal },
       ).then(connectionCallsOf),
-    enabled: !!threadId && !!runId && !!callId && finished,
     retry: false,
-    staleTime: Infinity,
+    staleTime: 0,
+    refetchOnWindowFocus: false,
   });
-  return query.isError || !callId ? null : (query.data?.get(callId) ?? null);
+  return query.isError ? null : (query.data?.get(callId) ?? null);
 }
 
 /** What a tool call's line says about the connection it went through. */

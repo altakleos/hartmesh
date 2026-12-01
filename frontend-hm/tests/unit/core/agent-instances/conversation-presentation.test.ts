@@ -1,36 +1,29 @@
+import type { Message } from "@langchain/langgraph-sdk";
 import { expect, test } from "@rstest/core";
 
-import type { AgentInstanceDetail } from "@/core/agent-instances/api";
 import {
   conversationIdentity,
   conversationSendBlock,
-  conversationStopAuthority,
+  conversationStopAllowed,
+  isSomeoneElses,
+  senderOf,
 } from "@/core/agent-instances/conversation-presentation";
+
+import { synthDetail } from "../../../fixtures/synth";
+
 const binding = {
   id: "a".repeat(32),
   name: "Researcher",
   status: "active" as const,
-  custody: "personal" as const,
   requester_id: "reader",
 };
-const detail: AgentInstanceDetail = {
-  ...binding,
-  principal: { kind: "nonhuman", subject_id: "ai" },
-  creator_id: "reader",
-  definition_revision: "revision",
-  home_id: "b".repeat(32),
-  generation: 1,
-  permissions: 7,
-  owner_id: "reader",
-  supervisor: { kind: "human", subject_id: "reader" },
-  execution: { execution: "ready", reason: null },
-  home: { state: "available", workspace: "absent" },
-  activity: {
-    running_runs: 0,
-    running: [],
-    open_conversations: 1,
-    last_active_at: null,
-  },
+const detail = synthDetail({ name: "Researcher" });
+const input = {
+  binding,
+  detail,
+  feature: { known: true, enabled: true },
+  detailStatus: "ready" as const,
+  pendingLifecycle: false,
 };
 test.each([{ isNew: true }, { isMock: true }, { createdHere: "thread" }])(
   "ordinary local/new/mock conversations retain their capabilities before metadata",
@@ -51,13 +44,13 @@ test.each([
   { row: undefined, rowKnown: false },
   { row: {}, rowKnown: true },
   { row: { agent_instance: null }, rowKnown: false },
-])("uncertain existing rows cannot authorize legacy controls: %j", (input) => {
+])("uncertain existing rows cannot authorize legacy controls: %j", (row) => {
   expect(
     conversationIdentity({
       threadId: "thread",
       isNew: false,
       isMock: false,
-      ...input,
+      ...row,
     }).legacyCapabilities,
   ).toBe(false);
 });
@@ -81,142 +74,131 @@ test("a loaded canonical ordinary row keeps controls and an agent row binds iden
     }),
   ).toMatchObject({ legacyCapabilities: false, agent: binding });
 });
-test.each(["deleted", "archived", "suspended"] as const)(
-  "status %s has priority over feature or access refusal",
-  (status) => {
-    expect(
-      conversationSendBlock({
-        binding: { ...binding, status },
-        detail: null,
-        feature: { known: true, enabled: false },
-        detailStatus: "not-found",
-        pendingLifecycle: false,
-      }),
-    ).toBe(status);
-  },
-);
-test("a forbidden detail response with storage off is not mislabeled as withdrawn access", () => {
+test("a person who left, or whose synth is gone, sees only that the conversation is withdrawn", () => {
+  for (const change of [
+    { left: true },
+    { detailStatus: "not-found" as const },
+    { detail: synthDetail({ status: "deleted" }) },
+  ])
+    expect(conversationSendBlock({ ...input, ...change })).toBe("withdrawn");
+});
+test("the conversation of an assignment takes no message from anybody, the owner included", () => {
+  expect(conversationSendBlock({ ...input, kind: "assignment" })).toBe(
+    "assignment",
+  );
+  for (const kind of ["conversation", "telegram", null] as const)
+    expect(conversationSendBlock({ ...input, kind })).toBeNull();
+});
+test("a forbidden detail response with the feature off is not mislabeled as withdrawn access", () => {
+  const forbidden = {
+    ...input,
+    detail: null,
+    detailStatus: "forbidden" as const,
+  };
   expect(
     conversationSendBlock({
-      binding,
-      detail: null,
+      ...forbidden,
       feature: { known: true, enabled: false },
-      detailStatus: "forbidden",
-      pendingLifecycle: false,
     }),
   ).toBe("model-off");
-  expect(
-    conversationSendBlock({
-      binding,
-      detail: null,
-      feature: { known: true, enabled: true },
-      detailStatus: "forbidden",
-      pendingLifecycle: false,
-    }),
-  ).toBe("unavailable");
-  expect(
-    conversationSendBlock({
-      binding,
-      detail: null,
-      feature: { known: true, enabled: true },
-      detailStatus: "not-found",
-      pendingLifecycle: false,
-    }),
-  ).toBe("withdrawn");
+  expect(conversationSendBlock(forbidden)).toBe("unavailable");
 });
-test("a starting workspace can admit messages, while missing Use cannot", () => {
-  expect(
-    conversationSendBlock({
-      binding,
-      detail: {
-        ...detail,
-        home: { state: "available", workspace: "starting" },
-      },
-      feature: { known: true, enabled: true },
-      detailStatus: "ready",
-      pendingLifecycle: false,
-    }),
-  ).toBeNull();
-  expect(
-    conversationSendBlock({
-      binding,
-      detail: { ...detail, permissions: 2 },
-      feature: { known: true, enabled: true },
-      detailStatus: "ready",
-      pendingLifecycle: false,
-    }),
-  ).toBe("no-use");
+test("a starting workspace can admit messages, for the owner and for a person it is shared with", () => {
+  for (const access of ["owner", "shared"] as const)
+    expect(
+      conversationSendBlock({
+        ...input,
+        detail: synthDetail({
+          access,
+          home: { state: "available", workspace: "starting" },
+        }),
+      }),
+    ).toBeNull();
 });
-test("only authorized inspectors/managers see pending lifecycle instead of the ordinary paused notice", () => {
+test("only the owner sees a change in progress instead of the ordinary paused notice", () => {
+  const paused = { ...input, pendingLifecycle: true };
   expect(
     conversationSendBlock({
-      binding,
-      detail: { ...detail, status: "suspended" },
-      feature: { known: true, enabled: true },
-      detailStatus: "ready",
-      pendingLifecycle: true,
+      ...paused,
+      detail: synthDetail({ status: "suspended" }),
     }),
   ).toBe("changing");
   expect(
     conversationSendBlock({
-      binding,
-      detail: { ...detail, status: "suspended", permissions: 1 },
-      feature: { known: true, enabled: true },
-      detailStatus: "ready",
-      pendingLifecycle: true,
+      ...paused,
+      detail: synthDetail({ status: "suspended", access: "shared" }),
     }),
   ).toBe("suspended");
 });
-test("an assignment reply uses Work stop authority, while normal replies use their actual sender", () => {
-  const running = {
-    run_id: "run",
-    thread_id: "thread",
-    requester_id: "other",
-    work_id: "work",
-    objective: "Research",
+test("full files hold back a new message until there is room", () => {
+  expect(conversationSendBlock({ ...input, filesFull: true })).toBe(
+    "files-full",
+  );
+  expect(conversationSendBlock({ ...input, filesFull: false })).toBeNull();
+});
+test("anyone in a conversation stops a reply, and an assignment is stopped by its requester or the owner", () => {
+  const working = {
+    assignments: [
+      {
+        work_id: "work",
+        objective: "Research",
+        requester_id: "starter",
+        started_at: "2026-11-01T00:00:00Z",
+      },
+    ],
+    last_active_at: null,
+    open_conversations: 1,
   };
+  const shared = synthDetail({ access: "shared", activity: working });
+  const allowed = (
+    userId: string,
+    kind: "conversation" | "assignment",
+    synth = shared,
+  ) =>
+    conversationStopAllowed({ detail: synth, kind, userId, canCancel: true });
+  expect(allowed("someone", "conversation")).toBe(true);
+  expect(allowed("someone", "assignment")).toBe(false);
+  expect(allowed("starter", "assignment")).toBe(true);
   expect(
-    conversationStopAuthority({
-      threadId: "thread",
-      binding,
-      detail: {
-        ...detail,
-        permissions: 3,
-        activity: { ...detail.activity, running: [running] },
-      },
-      userId: "reader",
-      sentHere: false,
-      canCancel: true,
+    allowed("owner-1", "assignment", synthDetail({ activity: working })),
+  ).toBe(true);
+  expect(
+    conversationStopAllowed({
+      detail: shared,
+      kind: "conversation",
+      userId: "starter",
+      canCancel: false,
     }),
-  ).toEqual({ allowed: false, workId: "work" });
+  ).toBe(false);
+});
+
+const message = (additional_kwargs: Record<string, unknown>, run_id = "run") =>
+  ({
+    type: "human",
+    id: "m",
+    content: "Hello",
+    additional_kwargs,
+    run_id,
+  }) as unknown as Message;
+test("a sender is named only by the stamp the Gateway wrote", () => {
+  expect(senderOf(message({ sender_id: "kim", sender_name: "Kim" }))).toEqual({
+    id: "kim",
+    name: "Kim",
+  });
+  expect(senderOf(message({ sender_id: "kim" }))).toEqual({
+    id: "kim",
+    name: null,
+  });
+  expect(senderOf(message({ name: "Forged" }))).toBeNull();
+});
+test("another person's message, and a copied one without a stamp, is not the reader's to change", () => {
+  expect(isSomeoneElses(message({ sender_id: "kim" }), "reader")).toBe(true);
+  expect(isSomeoneElses(message({ sender_id: "reader" }), "reader")).toBe(
+    false,
+  );
+  expect(isSomeoneElses(message({}), "reader")).toBe(false);
+  expect(isSomeoneElses(message({}, "branch-seed-1"), "reader")).toBe(true);
   expect(
-    conversationStopAuthority({
-      threadId: "thread",
-      binding,
-      detail: {
-        ...detail,
-        activity: { ...detail.activity, running: [running] },
-      },
-      userId: "reader",
-      sentHere: false,
-      canCancel: true,
-    }),
-  ).toEqual({ allowed: true, workId: "work" });
-  expect(
-    conversationStopAuthority({
-      threadId: "thread",
-      binding,
-      detail: {
-        ...detail,
-        permissions: 3,
-        activity: {
-          ...detail.activity,
-          running: [{ ...running, work_id: null }],
-        },
-      },
-      userId: "reader",
-      sentHere: false,
-      canCancel: true,
-    }).allowed,
+    isSomeoneElses(message({ sender_id: "reader" }, "branch-seed-1"), "reader"),
   ).toBe(false);
 });

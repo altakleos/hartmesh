@@ -1,31 +1,21 @@
-import type {
-  AgentInstanceDetail,
-  WorkRecord,
-} from "@/core/agent-instances/api";
+import type { WorkRecord } from "@/core/agent-instances/api";
+import type { SynthDetail } from "@/core/agent-instances/synths";
 
-export function workInstance(): AgentInstanceDetail {
-  return {
-    id: "a".repeat(32),
+import { synthDetail } from "./synth";
+
+/** A shared synth that the person `reader` owns. */
+export function workInstance(
+  overrides: Partial<SynthDetail> = {},
+): SynthDetail {
+  return synthDetail({
     name: "Researcher",
-    principal: { kind: "nonhuman", subject_id: "ai" },
-    custody: "company",
-    owner_id: null,
+    owner_id: "reader",
+    owner_set_by: "reader",
     creator_id: "reader",
-    supervisor: { kind: "human", subject_id: "supervisor" },
-    definition_revision: "revision",
-    generation: 1,
     home_id: "b".repeat(32),
-    status: "active",
-    permissions: 7,
-    activity: {
-      running_runs: 0,
-      running: [],
-      last_active_at: null,
-      open_conversations: 1,
-    },
-    home: { state: "available", workspace: "absent" },
-    execution: { execution: "ready", reason: null },
-  };
+    generation: 1,
+    ...overrides,
+  });
 }
 export function workRecord(): WorkRecord {
   return {
@@ -51,12 +41,12 @@ export function workRecord(): WorkRecord {
       id: "d".repeat(32),
       status: "running",
       thread_id: "work-chat",
+      conversation_readable: true,
       run_id: "run",
       requester_id: "reader",
     },
     execution_available: true,
     availability: "explicit_activation",
-    work_enabled: true,
     needs_mandate_reconciliation: false,
     current_contents: "not_checked",
     created_at: "2026-10-16T07:00:00Z",

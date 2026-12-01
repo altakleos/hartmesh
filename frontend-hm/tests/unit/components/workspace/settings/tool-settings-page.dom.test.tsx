@@ -675,10 +675,10 @@ it("shows affected agent counts on the correct connection and explains removal",
   twoServers();
   mcpMockState.counts = { remote: 2 };
   render(<ToolSettingsPage />);
-  expect(screen.getByText("Given to 2 AI agents")).toBeDefined();
+  expect(screen.getByText("Switched on for 2 synths")).toBeDefined();
   fireEvent.click(screen.getByRole("button", { name: "Delete remote" }));
   expect(screen.getByRole("dialog").textContent).toContain(
-    "2 AI agents will lose",
+    "2 synths will lose",
   );
   expect(screen.getByRole("dialog").textContent).toContain("same name");
 });
@@ -687,10 +687,10 @@ it("withdraws cached counts and removal warnings when the deployment turns conne
   twoServers();
   mcpMockState.counts = { remote: 2 };
   const view = render(<ToolSettingsPage />);
-  expect(screen.getByText("Given to 2 AI agents")).toBeDefined();
+  expect(screen.getByText("Switched on for 2 synths")).toBeDefined();
   mcpMockState.connections = false;
   view.rerender(<ToolSettingsPage />);
-  expect(screen.queryByText(/Given to/)).toBeNull();
+  expect(screen.queryByText(/Switched on/)).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Delete remote" }));
-  expect(screen.getByRole("dialog").textContent).not.toContain("2 AI agents");
+  expect(screen.getByRole("dialog").textContent).not.toContain("2 synths");
 });

@@ -2,7 +2,7 @@ import { instanceBaseURL, request, write } from "@/core/agent-instances/api";
 import { isAttachedPath } from "@/core/agent-instances/attached-paths";
 import { copyFromLibrary } from "@/core/agent-instances/synth-files";
 import { getBackendBaseURL } from "@/core/config";
-import { readAgentFolder } from "@/core/file-areas/browser-protocol";
+import { readAgentFolder } from "@/core/file-areas/browser-reads";
 import type { FileInMessage } from "@/core/messages/utils";
 import { shouldShowInPrimaryThreadLists } from "@/core/sidecar/thread";
 

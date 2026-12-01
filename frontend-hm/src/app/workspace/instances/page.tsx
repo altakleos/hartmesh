@@ -152,7 +152,8 @@ function InstanceDetail({
       : undefined;
   const name = current?.name;
   useEffect(() => {
-    if (name) onName(name);
+    // A synth that is no longer available leaves no name behind.
+    onName(name ?? "");
     // The name is reported when it changes, not on every render of the page.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [name]);

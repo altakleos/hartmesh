@@ -40,20 +40,24 @@ describe("telegram targets", () => {
 describe("webPageHref", () => {
   const chat: AgentTarget = { kind: "chat" };
   const custom: AgentTarget = { kind: "custom_agent", name: "helper" };
-  const agent = (permissions?: number): AgentTarget => ({
+  const agent = (access?: "owner" | "shared"): AgentTarget => ({
     kind: "agent",
     id,
     name: "Maya",
-    permissions,
+    access,
   });
   const here = "/workspace/chats/thread";
   const instance = `/workspace/instances?instance=${id}`;
 
-  it("gives every address of the table for each kind of agent", () => {
+  it("gives every address of the table for each kind of target", () => {
     const table: [WebPageKey, string | null, string | null, string | null][] = [
-      ["access", `${instance}&tab=access`, null, null],
       ["files", `${instance}&tab=files`, null, null],
-      ["memory", `${instance}&tab=memory`, `${here}?settings=memory`, null],
+      [
+        "memory",
+        `${instance}&tab=settings&section=memory`,
+        `${here}?settings=memory`,
+        null,
+      ],
       [
         "conversations",
         `${instance}&tab=conversations`,
@@ -63,16 +67,10 @@ describe("webPageHref", () => {
       ["work", `${instance}&tab=work`, null, null],
       ["agentSettings", `${instance}&tab=settings`, null, null],
       [
-        "addAssistant",
-        "/workspace/assistants",
-        "/workspace/assistants",
-        "/workspace/assistants",
-      ],
-      [
-        "addEmployee",
-        "/workspace/employees",
-        "/workspace/employees",
-        "/workspace/employees",
+        "addSynth",
+        "/workspace/synths",
+        "/workspace/synths",
+        "/workspace/synths",
       ],
       [
         "telegram",
@@ -99,30 +97,19 @@ describe("webPageHref", () => {
         `${here}?settings=account`,
       ],
     ];
-    expect(table).toHaveLength(12);
     for (const [key, forAgent, forChat, forCustom] of table) {
-      expect(webPageHref(key, agent(6), here)).toBe(forAgent);
+      expect(webPageHref(key, agent("owner"), here)).toBe(forAgent);
       expect(webPageHref(key, chat, here)).toBe(forChat);
-      expect(webPageHref(key, custom, here)).toBe(forCustom);
+      expect(webPageHref(key, custom, here) ?? null).toBe(forCustom);
     }
   });
 
-  it("gives null where the reader cannot use the page", () => {
-    for (const key of ["access", "agentSettings"] as const) {
-      expect(webPageHref(key, agent(2), here)).toBeNull();
-    }
-    for (const key of ["files", "work", "memory"] as const) {
-      expect(webPageHref(key, agent(4), here)).toBeNull();
-    }
-    for (const key of [
-      "access",
-      "agentSettings",
-      "files",
-      "work",
-      "memory",
-    ] as const) {
+  it("opens the memory for the owner only, and nothing without access", () => {
+    expect(webPageHref("memory", agent("shared"), here)).toBeNull();
+    for (const key of ["files", "work", "agentSettings"] as const)
+      expect(webPageHref(key, agent("shared"), here)).not.toBeNull();
+    for (const key of ["agentSettings", "files", "work", "memory"] as const)
       expect(webPageHref(key, agent(undefined), here)).toBeNull();
-    }
   });
 
   it("keeps the current path for an address that opens the settings", () => {
@@ -131,9 +118,11 @@ describe("webPageHref", () => {
     );
   });
 
-  it("knows the twelve keys and no other", () => {
+  it("knows its keys and no other, and none of the removed ones", () => {
     expect(isWebPageKey("telegram")).toBe(true);
-    expect(isWebPageKey("constructor")).toBe(false);
+    expect(isWebPageKey("addSynth")).toBe(true);
+    for (const key of ["access", "addAssistant", "addEmployee", "constructor"])
+      expect(isWebPageKey(key)).toBe(false);
     expect(isWebPageKey(1)).toBe(false);
   });
 });
