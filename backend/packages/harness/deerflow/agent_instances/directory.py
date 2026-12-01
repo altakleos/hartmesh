@@ -33,14 +33,22 @@ class InstanceDirectory:
         A synth without an owner works for the people it is shared with. So does one
         whose owner's account is on but cannot sign in yet (inert).
         """
-        if instance.owner_id is None:
-            return False
-        owner = PrincipalRef("human", instance.owner_id)
-        departed = getattr(self.human, "departed", None)
-        if callable(departed):
-            return await departed(owner, session=session)
+        return instance.owner_id is not None and await self.departed(PrincipalRef("human", instance.owner_id), session)
+
+    async def departed(self, person, session=None) -> bool:
+        """Whether this person's account is turned off or released; one that is only inert is neither."""
+        return await self._left("departed", person, session)
+
+    async def released(self, person, session=None) -> bool:
+        """Whether this person's seat is released, which is final."""
+        return await self._left("released", person, session)
+
+    async def _left(self, fact, person, session):
+        read = getattr(self.human, fact, None)
+        if callable(read):
+            return await read(person, session=session)
         borrowed = getattr(self.human, "in_session", None)
-        return (await borrowed(owner, session) if session is not None and callable(borrowed) else await self.human(owner)) is None
+        return (await borrowed(person, session) if session is not None and callable(borrowed) else await self.human(person)) is None
 
     async def lookup(self, reference: PrincipalRef) -> ResolvedPrincipal | None:
         async with self.session_factory() as session, session.begin():

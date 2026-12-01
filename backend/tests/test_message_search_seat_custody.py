@@ -137,7 +137,7 @@ async def test_release_removes_a_private_synth_atomically_and_the_shared_one_rem
 
     try:
         result = await command.run("release-seat", account_id=actor.subject_id)
-        assert result["returncode"] == 0 and result["assistants"] == 1
+        assert result["returncode"] == 0 and result["synths"]["deleted"] == 1
     finally:
         resume.set()
     if stale_task is not None:

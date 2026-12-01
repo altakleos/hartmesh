@@ -15,6 +15,7 @@ from __future__ import annotations
 import hashlib
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from uuid import UUID
 
@@ -24,6 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.gateway.auth.models import User
 from app.gateway.auth.repositories.base import UserNotFoundError, UserRepository
+from deerflow.agent_instances import ownership
 from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
 from deerflow.persistence.readers import reader_session
 from deerflow.persistence.user.access import LIMIT_ROLES, ROLES, DisabledIdentityRow, IdentityHoldRow, RoleLimitRow, identity_lock_key, issuer_key, limited_role, local_account
@@ -165,6 +167,19 @@ class ReleasedAccount(Exception):
     def __init__(self, account_id):
         super().__init__("This account's seat has been released")
         self.account_id = str(account_id)
+
+
+@dataclass(frozen=True)
+class IdentityChange:
+    """Whether turning an identity off or on changed anything, and what it did to the synths of its accounts."""
+
+    changed: bool
+    ownerless: int = 0
+    operations_abandoned: int = 0
+    owner_again: int = 0
+
+    def __bool__(self) -> bool:
+        return self.changed
 
 
 class SQLiteUserRepository(UserRepository):
@@ -776,28 +791,31 @@ class SQLiteUserRepository(UserRepository):
         async with self._sf() as session:
             return await session.scalar(stmt) is not None
 
-    async def disable_identity(self, issuer: str, subject: str) -> bool:
-        """Record the refusal; returns False when it was already recorded (idempotent)."""
+    async def disable_identity(self, issuer: str, subject: str) -> IdentityChange:
+        """Record the refusal, and in the same transaction take the owner of each shared synth of every account it covers.
+
+        False when it was already recorded; a repeat finds nothing left to change.
+        """
         key = issuer_key(issuer)
         async with self._sf() as session:
             if session.get_bind().dialect.name == "sqlite":
                 await self.serialize_seats(session)
             await self._hold_identity(session, key, subject)
-            existing = await session.get(DisabledIdentityRow, (key, subject))
-            if existing is not None:
-                return False
-            session.add(DisabledIdentityRow(issuer=key, subject=subject, disabled_at=datetime.now(UTC)))
-            try:
-                await session.commit()
-            except IntegrityError:
-                # Lost a race with another disable of the same identity: the
-                # refusal is recorded either way.
-                await session.rollback()
-                return False
-            return True
+            now = datetime.now(UTC)
+            recorded = await session.get(DisabledIdentityRow, (key, subject)) is None
+            if recorded:
+                session.add(DisabledIdentityRow(issuer=key, subject=subject, disabled_at=now))
+                await session.flush()
+            # A first sign-in that would add an account takes the identity's lock too.
+            lost = await ownership.accounts_turned_off(session, [row.id for row in await self._covered_rows(session, key, subject)], now=now)
+            await session.commit()
+            return IdentityChange(recorded, ownerless=lost.ownerless, operations_abandoned=lost.operations_abandoned)
 
-    async def enable_identity(self, issuer: str, subject: str, *, account_id=None, discard_holds=False) -> bool:
-        """Withdraw the refusal; returns False when there was none (idempotent)."""
+    async def enable_identity(self, issuer: str, subject: str, *, account_id=None, discard_holds=False) -> IdentityChange:
+        """Withdraw the refusal, and in the same transaction give the accounts that are on again the synths still waiting for them.
+
+        False when there was no refusal.
+        """
         async with self._sf() as session:
             key = issuer_key(issuer)
             if session.get_bind().dialect.name == "sqlite":
@@ -815,12 +833,16 @@ class SQLiteUserRepository(UserRepository):
             if discard_holds:
                 await session.execute(delete(IdentityHoldRow).where(IdentityHoldRow.issuer == key, IdentityHoldRow.subject == subject))
             existing = await session.get(DisabledIdentityRow, (key, subject), with_for_update=True)
-            if existing is None:
-                await session.commit()
-                return False
-            await session.delete(existing)
+            if existing is not None:
+                await session.delete(existing)
+                await session.flush()
+            await ownership.hold_people(session, [row.id for row in covered])
+            # Read under the keys: an account linked before its issuer was recorded
+            # may still be off through another identity.
+            on = [row.id for row in covered if await self._disabled_at(session, row) is None]
+            owner_again = await ownership.accounts_turned_on(session, on, now=datetime.now(UTC))
             await session.commit()
-            return True
+            return IdentityChange(existing is not None, owner_again=owner_again)
 
     async def list_refused_user_ids(self) -> set[str]:
         """Every account a recorded refusal covers, in one read.

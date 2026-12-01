@@ -5,6 +5,7 @@ from traceback import format_exception
 
 import pytest
 import pytest_asyncio
+from _storage_spaces_test_support import create_synth_tables
 from sqlalchemy import delete, update
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
@@ -21,6 +22,7 @@ async def accounts(tmp_path, monkeypatch):
     engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/users.db")
     async with engine.begin() as connection:
         await connection.run_sync(lambda sync: UserRow.metadata.create_all(sync, tables=[UserRow.__table__, DisabledIdentityRow.__table__, RoleLimitRow.__table__]))
+        await create_synth_tables(connection)
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     repo = SQLiteUserRepository(sessions)
     owner = await repo.create_user(User(email="owner@example.com", system_role="admin", oauth_provider="oidc", oauth_issuer="https://identity.example.test", oauth_id="current"))

@@ -60,7 +60,7 @@ async def test_release_marks_all_private_synths_and_their_spaces_but_preserves_s
     command = AccountsCommand(repo, tokens=None, schedules=None)
     await command.run("disable", account_id=str(person.id))
     result = await command.run("release-seat", account_id=str(person.id))
-    assert result["assistants"] == 2
+    assert result["synths"] == {"deleted": 2, "ownerless_final": 1, "sharing_removed": 0}
     async with sf() as session:
         for assistant in (first, second):
             assert (await session.get(AgentInstanceRow, assistant.id)).status == "deleted"
@@ -71,7 +71,7 @@ async def test_release_marks_all_private_synths_and_their_spaces_but_preserves_s
         assert (await session.get(AgentInstanceRow, employee.id)).status == "active"
         assert (await session.get(SpaceRow, employee.home_id)).status == "active"
     again = await command.run("release-seat", account_id=str(person.id))
-    assert again["assistants"] == 2
+    assert again["synths"] == {"deleted": 0, "ownerless_final": 0, "sharing_removed": 0}
     async with sf() as session:
         assert len((await session.scalars(select(SpaceEventRow).where(SpaceEventRow.action == "delete"))).all()) == 2
 
@@ -90,11 +90,11 @@ async def test_release_includes_unfinished_personal_enrollment_without_a_home(ac
     command = AccountsCommand(repo, tokens=None, schedules=None)
     await command.run("disable", account_id=str(person.id))
     result = await command.run("release-seat", account_id=str(person.id))
-    assert result["assistants"] == 1
+    assert result["synths"]["deleted"] == 1
     async with sf() as session:
         assert (await session.scalars(select(AgentInstanceRow))).all() == []
         assert (await session.scalars(select(AgentInstanceGrantRow))).all() == []
-    assert (await command.run("release-seat", account_id=str(person.id)))["assistants"] == 0
+    assert (await command.run("release-seat", account_id=str(person.id)))["synths"]["deleted"] == 0
 
 
 @pytest.mark.asyncio
@@ -119,7 +119,7 @@ async def test_release_fences_an_enrollment_or_binding_that_observed_an_enabled_
         command = AccountsCommand(repo, tokens=None, schedules=None)
         await command.run("disable", account_id=str(person.id))
         released = await command.run("release-seat", account_id=str(person.id))
-        assert released["assistants"] == (0 if phase == "enrollment" else 1)
+        assert released["synths"]["deleted"] == (0 if phase == "enrollment" else 1)
         proceed.set()
         with pytest.raises((AgentDenied, InvalidPrincipal)):
             await asyncio.wait_for(creation, 5)
@@ -241,7 +241,7 @@ async def test_released_assistant_slot_stays_charged_until_offline_containment_p
     provider.gate.register_slots(reference, (slot,))
     command = AccountsCommand(repo, tokens=None, schedules=None)
     await command.run("disable", account_id=str(person.id))
-    assert (await command.run("release-seat", account_id=str(person.id)))["assistants"] == 1
+    assert (await command.run("release-seat", account_id=str(person.id)))["synths"]["deleted"] == 1
     try:
         assert await ss.finish_releases(app) == 0
         assert (volume.data_path / "retained.txt").read_bytes() == b"old assistant data"

@@ -1,13 +1,13 @@
 """Persistent instance management; request metadata never authenticates agents."""
 
 import logging
-from typing import Literal
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
-from pydantic import Field, model_validator
+from pydantic import AwareDatetime, Field, model_validator
 
 from app.gateway.agent_discovery import view
 from app.gateway.authz import require_permission
@@ -126,6 +126,56 @@ async def list_roles(request: Request):
     if not (await run_file_io(get_agents_api_config)).enabled:
         raise HTTPException(403, "Agent management API is disabled")
     return {"roles": await run_file_io(role_templates)}
+
+
+class GiveOwners(StrictRequest):
+    operation_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    instance_ids: list[Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")]] = Field(min_length=1, max_length=100)
+    owner_id: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.:@+-]{0,127}$")
+
+
+class NoticesSeen(StrictRequest):
+    loaded_at: AwareDatetime = Field(strict=False)
+
+
+# These paths come before every one that names a synth.
+@router.get("/company")
+@require_permission("agents", "read")
+async def company_synths(request: Request, limit: int = Query(100, ge=1, le=500), offset: int = Query(0, ge=0)):
+    from deerflow.agent_instances.company import company
+
+    service = await _service(request)
+    return jsonable_encoder(await company(service, await _actor(request), limit=limit, offset=offset))
+
+
+@router.post("/company/owner")
+@require_permission("agents", "write")
+@require_permission("agents", "read")
+async def give_company_owners(body: GiveOwners, request: Request):
+    from deerflow.agent_instances.company import give_owners
+
+    service = await _service(request)
+    return {"results": await give_owners(service, await _actor(request), instance_ids=body.instance_ids, owner_id=body.owner_id, operation_id=body.operation_id)}
+
+
+@router.get("/notices")
+@require_permission("agents", "read")
+async def synth_notices(request: Request):
+    from deerflow.agent_instances.company import notices
+
+    service = await _service(request)
+    return await notices(service, await _actor(request))
+
+
+@router.post("/notices/seen", status_code=204)
+@require_permission("agents", "write")
+@require_permission("agents", "read")
+async def see_synth_notices(body: NoticesSeen, request: Request):
+    from deerflow.agent_instances.company import mark_seen
+
+    service = await _service(request)
+    await mark_seen(service, await _actor(request), loaded_at=body.loaded_at)
+    return Response(status_code=204)
 
 
 @router.get("")
