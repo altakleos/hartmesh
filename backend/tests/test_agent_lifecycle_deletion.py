@@ -141,7 +141,7 @@ async def test_deleting_a_synth_forgets_its_memory_and_its_library_records_in_th
         await session.merge(AgentMemoryRow(instance_id=agent.id, epoch=1, document={"facts": []}))
         await session.merge(AgentMemoryRow(instance_id=kept.id, epoch=1, document={"facts": []}))
         for owner in (agent, kept):
-            session.add(SynthLibraryEntryRow(instance_id=owner.id, path="plan.md", saved_by="bob", saved_at=datetime.now(UTC), source_kind="upload", source_id=None))
+            session.add(SynthLibraryEntryRow(instance_id=owner.id, path="notes.md", saved_by="bob", saved_at=datetime.now(UTC), source_kind="upload", source_id=None))
     # A failure after the synth is deleted leaves both, as it leaves the synth.
     key = operation()
     advance = SpaceRecovery._advance
@@ -154,15 +154,15 @@ async def test_deleting_a_synth_forgets_its_memory_and_its_library_records_in_th
     with pytest.raises(RuntimeError):
         await lifecycle.change(actor=ALICE, instance_id=agent.id, expected_generation=agent.generation, operation_id=key, action="delete")
     async with sf() as session:
-        assert await session.get(AgentMemoryRow, agent.id) is not None and await session.get(SynthLibraryEntryRow, (agent.id, "plan.md")) is not None
+        assert await session.get(AgentMemoryRow, agent.id) is not None and await session.get(SynthLibraryEntryRow, (agent.id, "notes.md")) is not None
     monkeypatch.setattr(SpaceRecovery, "_advance", staticmethod(advance))
     answer = await lifecycle.change(actor=ALICE, instance_id=agent.id, expected_generation=agent.generation, operation_id=key, action="delete")
     assert answer["complete"] and answer["instance"].status == "deleted"
     async with sf() as session:
         assert await session.get(AgentMemoryRow, agent.id) is None
-        assert await session.get(SynthLibraryEntryRow, (agent.id, "plan.md")) is None
+        assert await session.get(SynthLibraryEntryRow, (agent.id, "notes.md")) is None
         # Another synth keeps what is its own.
-        assert await session.get(AgentMemoryRow, kept.id) is not None and await session.get(SynthLibraryEntryRow, (kept.id, "plan.md")) is not None
+        assert await session.get(AgentMemoryRow, kept.id) is not None and await session.get(SynthLibraryEntryRow, (kept.id, "notes.md")) is not None
 
 
 @pytest.mark.asyncio
