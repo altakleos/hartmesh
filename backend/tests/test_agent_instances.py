@@ -8,6 +8,7 @@ import pytest
 import pytest_asyncio
 from _storage_spaces_test_support import ALICE, BOB, make_storage_fixture, operation
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 
 from deerflow.agent_instances import agent_access
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied, DefinitionSnapshot, NotOwner, Ownerless, Refusal
@@ -72,8 +73,11 @@ async def create(service, *, actor=ALICE, creation_id=None, name="Analyst", shar
     if agent.definition_revision != snapshot.revision:
         async with service._sf() as session, session.begin():
             if await session.get(AgentDefinitionRevisionRow, snapshot.revision) is None:
-                session.add(AgentDefinitionRevisionRow(revision=snapshot.revision, owner_id=snapshot.owner_id, config=snapshot.config, soul=snapshot.soul))
-                await session.flush()
+                try:
+                    async with session.begin_nested():
+                        session.add(AgentDefinitionRevisionRow(revision=snapshot.revision, owner_id=snapshot.owner_id, config=snapshot.config, soul=snapshot.soul))
+                except IntegrityError:
+                    pass  # A concurrent call of this helper stored the same revision first.
             (await session.get(AgentInstanceRow, agent.id)).definition_revision = snapshot.revision
         agent = await service.get(actor=actor, instance_id=agent.id)
     if shared_with is not None:
@@ -172,7 +176,7 @@ async def test_a_synth_is_returned_with_its_sharing_the_callers_access_and_how_i
     service, _files, sf, _catalog = instances
     agent = await create(service, shared_with=BOB)
     fields = {"id", "principal", "name", "owner_id", "creator_id", "definition_revision", "home_id", "status", "generation", "sharing", "ownerless_since", "owner_since", "owner_set_by", "owner_set_how", "access", "before_upgrade"}
-    fields |= {"shared_count", "shared_by", "shared_at", "is_new"}
+    fields |= {"shared_count", "shared_by", "shared_at", "is_new", "working"}
     for person, access in ((ALICE, "owner"), (BOB, "shared")):
         app = app_for(service, None, None, monkeypatch, actor=person)
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test", cookies={"access_token": "fixture"}) as client:
