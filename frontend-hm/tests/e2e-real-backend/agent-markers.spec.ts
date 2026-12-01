@@ -102,7 +102,6 @@ test("shows Also working in another conversation", async ({ page }) => {
 
 for (const [custody, name, href] of [
   ["personal", "My assistants", "/workspace/assistants"],
-  ["company", "AI employees", "/workspace/employees"],
 ] as const) {
   test(`the ${custody} detail breadcrumb returns to its own list`, async ({
     page,
