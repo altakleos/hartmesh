@@ -2,9 +2,10 @@
 
 from datetime import UTC, datetime
 
-from sqlalchemy import JSON, CheckConstraint, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint, text
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy import JSON, CheckConstraint, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint, select, text
+from sqlalchemy.orm import Mapped, column_property, mapped_column
 
+from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.base import Base
 
 
@@ -28,7 +29,10 @@ class HumanInputRequestRow(Base):
     basis_revision: Mapped[int] = mapped_column(Integer)
     creator_id: Mapped[str] = mapped_column(String(128))
     creator_kind: Mapped[str] = mapped_column(String(16), default="human", server_default="human")
-    recipient_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    # Nothing writes it: an empty recipient means the synth's owner.
+    stored_recipient_id: Mapped[str | None] = mapped_column("recipient_id", String(128), nullable=True)
+    # Whoever owns the synth when the question is read; the Telegram cards read it.
+    recipient_id: Mapped[str | None] = column_property(select(AgentInstanceRow.owner_id).where(AgentInstanceRow.id == instance_id).correlate_except(AgentInstanceRow).scalar_subquery())
     revision: Mapped[int] = mapped_column(Integer)
     request_revision: Mapped[int] = mapped_column(Integer)
     purpose: Mapped[str] = mapped_column(String(16))

@@ -6,6 +6,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StringConstraints, field_validator, model_validator
 
 from deerflow.config.work_policy import WorkPriority
+from deerflow.utils.thread_id import validate_thread_id
 
 Key = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{32}$")]
 Revision = Annotated[int, Field(strict=True, ge=1, le=2147483647)]
@@ -85,10 +86,37 @@ class AssignmentFields(StrictModel):
         return value
 
 
+class ConversationFiles(StrictModel):
+    """Files of one conversation's folder, by their paths in it."""
+
+    thread_id: str = Field(min_length=1, max_length=64)
+    paths: list[Annotated[str, Field(min_length=1, max_length=1024)]] = Field(min_length=1, max_length=16)
+
+    @field_validator("thread_id")
+    @classmethod
+    def valid_thread(cls, value):
+        validate_thread_id(value)
+        return value
+
+    @field_validator("paths")
+    @classmethod
+    def relative_paths(cls, value):
+        if len(set(value)) != len(value):
+            raise ValueError("Each file is named once")
+        return [WorkSource.relative_path(path) for path in value]
+
+
 class DelegateWork(AssignmentFields):
     operation_id: Key
     objective: Statement
     success_criteria: Statement
+    conversation_files: ConversationFiles | None = None
+
+    @model_validator(mode="after")
+    def bounded_sources(self):
+        if self.conversation_files is not None and len(self.sources or []) + len(self.conversation_files.paths) > 16:
+            raise ValueError("An assignment names at most 16 files")
+        return self
 
 
 class RequestBasis(StrictModel):
