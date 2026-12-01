@@ -566,8 +566,28 @@ async def test_bound_verification_timeout_leaves_database_writable(startup, monk
 
 
 @pytest.mark.asyncio
-async def test_largest_plan_with_a_missing_inventory_keeps_startup_and_existing_authority(startup, monkeypatch):
-    from deerflow.spaces.provision import storage_fit
+async def test_a_fit_that_cannot_be_computed_with_a_missing_inventory_keeps_startup_and_existing_authority(startup, monkeypatch):
+    ss, app, config, sf, _, _, _ = startup
+
+    def unreadable(*_args, **_kwargs):
+        raise OSError("fixture pool unreadable")
+
+    monkeypatch.setattr(ss, "storage_fit", unreadable)
+
+    def missing(_path):
+        raise FileNotFoundError("fixture missing inventory")
+
+    monkeypatch.setattr(ss.PreparedVolumeCatalog, "from_manifest", missing)
+    await ss.initialize_storage_spaces(app, config, session_factory=sf)
+    assert app.state.agent_execution.fit is None
+    assert (await ss.storage_state(app)).reason == "storage-pool-missing"
+    assert app.state.agent_instances is not None
+
+
+@pytest.mark.asyncio
+async def test_the_largest_plan_is_fitted_like_any_other_and_never_refused_for_its_number_of_spaces(startup, monkeypatch):
+    """The keys call for at most 201 Spaces, so the plan alone cannot exceed what one VM may hold."""
+    from deerflow.spaces.provision import MAX_SPACES, storage_fit
 
     ss, app, config, sf, _, _, _ = startup
     config.plan = config.plan.model_copy(update={"users": 100, "synths": 100})
@@ -578,7 +598,8 @@ async def test_largest_plan_with_a_missing_inventory_keeps_startup_and_existing_
 
     monkeypatch.setattr(ss.PreparedVolumeCatalog, "from_manifest", missing)
     await ss.initialize_storage_spaces(app, config, session_factory=sf)
-    assert app.state.agent_execution.fit is None
+    fit = app.state.agent_execution.fit
+    assert fit is not None and sum(fit.required.values()) == 201 <= MAX_SPACES
     assert (await ss.storage_state(app)).reason == "storage-pool-missing"
     assert app.state.agent_instances is not None
 
