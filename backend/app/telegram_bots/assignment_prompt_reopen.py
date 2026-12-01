@@ -199,7 +199,7 @@ class ReopenAdmission:
 
     def check_with_permissions(self, rows, held):
         self.source.check_with_permissions(rows, held)
-        if "agents:write" not in held or not agent_access.meets(prompt_permissions(self.source), agent_access.INSPECT):
+        if "agents:write" not in held or not agent_access.meets(prompt_permissions(self.source)):
             raise AgentDenied("The assignment is unavailable")
         self.proof.check(rows)
 

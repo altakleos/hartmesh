@@ -1,8 +1,6 @@
 import { afterEach, expect, test } from "@rstest/core";
 import { act, cleanup, renderHook } from "@testing-library/react";
 
-import { enUS } from "@/core/i18n/locales/en-US";
-import { zhCN } from "@/core/i18n/locales/zh-CN";
 import { useComposerImports } from "@/core/threads/composer-imports";
 
 const note = {
@@ -33,16 +31,4 @@ test("admission clears only its own capture, and switching account or destinatio
   view.rerender({ scope: "reader/chat-a" });
   act(() => first.add(note, "Retired account incarnation"));
   expect(view.result.current.chips).toEqual([]);
-});
-test("both access descriptions explain what a person with chat access can ask in each language", () => {
-  for (const sentence of [
-    enUS.agentInstances.access.useHelp("Library"),
-    enUS.agentInstances.access.chatOnlyNote("Kim", "Library"),
-  ])
-    expect(sentence).toContain("ask Library about anything in its files");
-  for (const sentence of [
-    zhCN.agentInstances.access.useHelp("文库"),
-    zhCN.agentInstances.access.chatOnlyNote("小林", "文库"),
-  ])
-    expect(sentence).toContain("可以向其询问文件中的任何内容");
 });

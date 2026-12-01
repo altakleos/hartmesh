@@ -91,8 +91,8 @@ class InstancePolicy:
         async def read():
             async with self.session_factory() as session:
                 grant, link = agent_access.people(), TelegramBotLinkRow
-                connected = select(link.id).where(link.agent_kind == "instance", link.agent_ref == grant.instance_id, link.owner_user_id == grant.user_id, link.state == "connected").exists()
-                query = select(func.count(), func.count().filter(connected)).where(grant.instance_id == instance_id, agent_access.at_level(grant, agent_access.USE))
+                connected = select(link.id).where(link.agent_kind == "instance", link.agent_ref == grant.c.instance_id, link.owner_user_id == grant.c.user_id, link.state == "connected").exists()
+                query = select(func.count(), func.count().filter(connected)).select_from(grant).where(grant.c.instance_id == instance_id)
                 return tuple((await session.execute(query)).one())
 
         return await await_drained(read())

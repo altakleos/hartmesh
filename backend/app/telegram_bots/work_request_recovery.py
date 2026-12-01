@@ -10,9 +10,9 @@ from app.telegram_bots.attention_authority import prepare_attention
 from app.telegram_bots.callbacks import CallbackRefused, _validate_rows
 from app.telegram_bots.links import prepare_publication_guard
 from app.telegram_bots.producer import DeliveryClaimRetired, DeliveryRetry, ProductSourceRetired, _safe_json, keyboard_cleanup_row
+from app.telegram_bots.questions import answerable, waits_for
 from app.telegram_bots.work_request_source import require_show
 from app.telegram_bots.work_requests import present_request
-from deerflow.agent_instances import agent_access
 from deerflow.agent_instances.contract import AgentDenied
 from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow
 from deerflow.persistence.agent_instances.work import AgentWorkRow
@@ -22,7 +22,6 @@ from deerflow.utils.file_io import await_drained
 
 class WorkRequestRecovery:
     family_versions = {1, 2}
-    basis_version = 2
 
     def __init__(self, plans):
         self.plans = plans
@@ -31,7 +30,7 @@ class WorkRequestRecovery:
     async def _source(self, link, request_id, *, intent=None):
         source = await self.reader.read_request(link, request_id)
         request = source.request
-        if request["state"] != "pending" or request["needs_routing"] or request["recipient_id"] != link.owner_user_id or not (request["can_respond"] if request["purpose"] == "information" else request["can_manage"]):
+        if request["state"] != "pending" or not answerable(request):
             raise ProductSourceRetired()
         settings = await self.plans.settings.get(link.owner_user_id)
         if settings is None:
@@ -127,14 +126,14 @@ class WorkRequestRecovery:
     def _separate_reveal(self, reveal, fresh):
         return reveal is not None and len(fresh) > 1
 
-    async def _replace(self, writer, link, row, source, settings, *, reveal=None, force_new=False, choice=None, navigation_origin=None):
+    async def _replace(self, writer, link, row, source, settings, *, reveal=None, force_new=False, navigation_origin=None):
         saved_origin = row.payload.get("work_request_basis", {}).get("navigation_origin")
         if saved_origin is not None or navigation_origin is not None:
             from app.telegram_bots.work_actions import same_body
             from app.telegram_bots.work_navigation_origin import validate_origin
 
             validate_origin(navigation_origin)
-            if not same_body(saved_origin, navigation_origin) or reveal is not None or choice is not None:
+            if not same_body(saved_origin, navigation_origin) or reveal is not None:
                 raise ProductSourceRetired()
         if not self._owns_basis(row.payload.get("work_request_basis", {})):
             # Result receipts and file ownership require their dedicated
@@ -155,15 +154,7 @@ class WorkRequestRecovery:
         unresolved = await writer.scalar(select(TelegramActRow.id).where(TelegramActRow.owner_user_id == link.owner_user_id, TelegramActRow.request_id == request.id, TelegramActRow.state.in_({"pending", "waiting", "uncertain"})).limit(1))
         if unresolved is not None:
             raise DeliveryRetry(timedelta(seconds=5))
-        choice_origin = choice or row.payload["work_request_basis"].get("choice_origin")
-        if choice_origin is not None and self.basis_version != 6:
-            raise ProductSourceRetired()
-        if choice_origin is not None and choice is None:
-            from app.telegram_bots.work_routing_origin import require_choice
-
-            proof = await writer.get(TelegramCallbackRow, choice_origin, with_for_update=True, populate_existing=True)
-            require_choice(proof, row)
-        reply_origin = None if choice_origin is not None else reveal or row.payload["work_request_basis"].get("reply_origin") or row.payload["work_request_basis"].get("reveal")
+        reply_origin = reveal or row.payload["work_request_basis"].get("reply_origin") or row.payload["work_request_basis"].get("reveal")
         if reply_origin is not None:
             proof = await writer.get(TelegramCallbackRow, reply_origin, with_for_update=True, populate_existing=True)
             require_show(proof, row)
@@ -181,12 +172,12 @@ class WorkRequestRecovery:
                 raise ProductSourceRetired()
         for control in controls:
             if control.consumed_at is None:
-                control.consumed_at, control.closed_reason = self.outbox.clock(), "routing-refresh" if choice is not None else "superseded"
+                control.consumed_at, control.closed_reason = self.outbox.clock(), "superseded"
         target = next((part for part in old if part["presentation_version"] == version - 1 and part["state"] == "sent" and part["message_ids"]), None)
         for part in old:
             if part["state"] not in {"sent", "unavailable", "retired"}:
                 part["state"] = "retired"
-        concealed = source.protected and reply_origin is None and choice_origin is None and navigation_origin is None
+        concealed = source.protected and reply_origin is None and navigation_origin is None
         presentation = self._presentation(source, settings, link, row, concealed)
         keyboard = [list(line) for line in presentation.keyboard]
         recipes = []
@@ -198,7 +189,7 @@ class WorkRequestRecovery:
         snapshot = self._snapshot(source)
         snapshot["responses"] = list(snapshot["responses"])
         basis = {
-            "version": self.basis_version,
+            "version": 2,
             **self._replacement_extras(source, row.payload["work_request_basis"]),
             "source": snapshot,
             "locale": settings.locale,
@@ -209,8 +200,6 @@ class WorkRequestRecovery:
             "cleanup_id": None,
             "reply_origin": reply_origin,
         }
-        if choice_origin is not None:
-            basis["choice_origin"] = choice_origin
         if navigation_origin is not None:
             basis["navigation_origin"] = navigation_origin
         fresh = self.outbox._parts(recipes, version)
@@ -229,7 +218,7 @@ class WorkRequestRecovery:
                 writer.add(cleanup)
                 if multipart_reveal and control.id == reveal:
                     basis["cleanup_id"] = cleanup.id
-        row.class_ = "reply" if reply_origin is not None or choice_origin is not None or navigation_origin is not None else "question"
+        row.class_ = "reply" if reply_origin is not None or navigation_origin is not None else "question"
         row.payload = _safe_json({**row.payload, "presentation_version": version, "work_request_basis": basis, "product_keyboard_basis": keyboard})
         row.parts = old + fresh
         row.state, row.not_before = "pending", self.outbox.clock()
@@ -270,9 +259,11 @@ class _RecoveryGuard:
 class _RecoveryProjection:
     """Current source, pending actions and privacy in the final account read."""
 
-    def __init__(self, source, *, allowed_act_id=None, require_manage=True):
+    # Set for a use open to everyone with access, not only to the person the question waits for.
+    any_owner = False
+
+    def __init__(self, source, *, allowed_act_id=None):
         self.source, self.allowed_act_id = source, allowed_act_id
-        self.require_manage = require_manage
 
     def extend(self, query):
         work, request, bot = AgentWorkRow, HumanInputRequestRow, TelegramBotLinkRow
@@ -294,11 +285,9 @@ class _RecoveryProjection:
         )
 
     def check(self, rows):
-        bot, target, permissions, policy = rows[0][:4]
+        bot, target, _permissions, policy = rows[0][:4]
         work, request, unresolved = rows[0][8:11]
-        if self.require_manage and self.source.request["purpose"] != "information" and not agent_access.manages(permissions, agent_access.MANAGE_WORK):
-            raise AgentDenied("The request is unavailable")
-        if work.revision != self.source.seen["work_revision"] or request.revision != self.source.seen["revision"] or unresolved or (target.custody == "company" and policy == "protected") != self.source.protected:
+        if work.revision != self.source.seen["work_revision"] or request.revision != self.source.seen["revision"] or unresolved or (policy == "protected") != self.source.protected:
             raise DeliveryRetry(timedelta(seconds=5))
-        if request.recipient_id != bot.owner_user_id or request.state != "pending":
+        if request.state != "pending" or not (self.any_owner or waits_for(target.owner_id, bot.owner_user_id)):
             raise ProductSourceRetired()

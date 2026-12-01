@@ -246,13 +246,13 @@ async def test_existing_delivery_dedupe_does_not_prevent_cursor_progress(actions
 
 @pytest.mark.asyncio
 async def test_backlog_pages_keep_revision_order_in_one_commit(actions):
-    from deerflow.agent_instances.human_input_contract import RequestCommand
+    from deerflow.agent_instances.human_input_contract import Respond
 
     e = actions
     await WorkEventCursors(e.db.links).initialize()
-    # Actual canonical route commands create > one page of Work history.
-    for revision in range(1, 102):
-        await e.human.command(actor=e.actor, request_id=e.request["id"], request=RequestCommand(operation_id=uuid4().hex, action="route", expected_revision=revision, expected_request_revision=revision, recipient_id=e.actor.subject_id))
+    # Actual canonical responses create > one page of Work history.
+    for number in range(1, 102):
+        await e.human.respond(actor=e.actor, request_id=e.request["id"], request=Respond(operation_id=uuid4().hex, expected_request_revision=1, expected_assignment_revision=1, text=f"Comment {number}"))
     seen = []
 
     async def record(writer, link, event):

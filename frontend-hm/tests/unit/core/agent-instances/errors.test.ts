@@ -115,7 +115,7 @@ test.each([
     "runProgress.residentStartFailed",
     "agentWork.attempt.startFailed",
   ],
-  ["files-full", "agentInstances.fullStart", "agentWork.attempt.full"],
+  ["files-full", "synths.refusals.files-full", "synths.refusals.files-full"],
 ] as const)(
   "maps %s for a conversation and assignment",
   (reason, conversation, work) => {
@@ -135,13 +135,14 @@ test.each([
   ["name-collision", "agentInstances.files.nameTaken"],
   ["file-changed", "agentInstances.files.fileChanged"],
   ["directory-not-empty", "agentInstances.files.folderNotEmpty"],
-  ["agent-not-active", "agentInstances.files.notActive"],
+  ["agent-not-active", "synths.refusals.agent-not-active"],
+  ["synth-paused", "synths.refusals.synth-paused"],
+  ["ownerless", "synths.refusals.ownerless"],
+  ["not-owner", "synths.refusals.not-owner"],
+  ["source-not-shared", "synths.refusals.source-not-shared"],
   ["not-found", "agentInstances.files.notFound"],
   ["not-removable", "agentInstances.unfinishedCompleted"],
-  ["ai-assistant-none-free", "agentInstances.assistants.noneFree"],
   ["no-running-attempt", "agentWork.stopNothing"],
-  ["owned-space", "storageSpaces.agentFilesOf"],
-  ["managers-only", "sandboxNetwork.managersOnly"],
   ["new-server-reason", "agentInstances.operationError"],
 ] as const)(
   "maps the structured reason %s without server prose",
@@ -152,10 +153,26 @@ test.each([
   },
 );
 
-test("uses agent file wording for uploads, distinct from run admission", () => {
-  expect(refusalSentence({ reason: "files-full", extra: {} }, "files")).toBe(
-    "agentInstances.files.full",
-  );
+test.each([
+  "ai-assistant-limit",
+  "ai-assistant-none-free",
+  "ai-employee-limit",
+  "ai-employee-none-free",
+  "owned-space",
+  "managers-only",
+  "work-off",
+  "wrong-recipient",
+])("knows no sentence for the removed reason %s", (reason) => {
+  for (const place of ["conversation", "work", "files"] as const)
+    expect(refusalSentence({ reason, extra: {} }, place)).toBe(
+      "agentInstances.operationError",
+    );
+});
+
+test("says in a conversation that only the owner can allow a site", () => {
+  expect(
+    refusalSentence({ reason: "not-owner", extra: {} }, "conversation"),
+  ).toBe("sandboxNetwork.managersOnly");
 });
 
 test.each([
@@ -204,7 +221,7 @@ test.each(["AgentDenied", "BackingUnavailable"])(
         { name, reason: "files-full", extra: {} },
         "conversation",
       ),
-    ).toBe("agentInstances.fullStart");
+    ).toBe("synths.refusals.files-full");
   },
 );
 
@@ -228,7 +245,7 @@ test.each(["toString", "constructor", "__proto__"])(
         { reason: "execution-unavailable", executionReason: value, extra: {} },
         "conversation",
       ),
-    ).toBe("sidebar.agentsUnavailable");
+    ).toBe("sidebar.synthsUnavailable");
   },
 );
 
@@ -236,10 +253,10 @@ test.each([
   ["operator-hold", "agentInstances.unavailable.agentsPaused"],
   ["host-replaced", "agentInstances.unavailable.serverMoved"],
   ["space-unverified", "agentInstances.unavailable.filesUnchecked"],
-  ["storage-unavailable", "sidebar.agentsUnavailable"],
-  ["agents-none", "sidebar.agentsUnavailable"],
-  ["space-not-assigned", "sidebar.agentsUnavailable"],
-  ["unknown", "sidebar.agentsUnavailable"],
+  ["storage-unavailable", "sidebar.synthsUnavailable"],
+  ["agents-none", "sidebar.synthsUnavailable"],
+  ["space-not-assigned", "sidebar.synthsUnavailable"],
+  ["unknown", "sidebar.synthsUnavailable"],
 ])(
   "maps execution reason %s with context deferred to the caller",
   (executionReason, key) => {
@@ -251,14 +268,3 @@ test.each([
     ).toBe(key);
   },
 );
-
-test.each([
-  ["ai-assistant-limit", { per_user: 0 }, "assistants.notOffered"],
-  ["ai-assistant-limit", { per_user: 2 }, "assistants.limitReached"],
-  ["ai-employee-limit", { allowed: 0 }, "employees.notOffered"],
-  ["ai-employee-limit", { allowed: 2 }, "employees.limitReached"],
-])("uses refusal counts for %s", (reason, extra, key) => {
-  expect(refusalSentence({ reason, extra }, "conversation")).toBe(
-    `agentInstances.${key}`,
-  );
-});

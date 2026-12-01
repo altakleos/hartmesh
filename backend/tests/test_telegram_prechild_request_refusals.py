@@ -15,19 +15,18 @@ from test_telegram_prechild_composite_refusals import damage_primary_ack
 from test_telegram_retained_management_refusals import tap
 from test_telegram_supervisor import _supervisor_logging as _supervisor_logging
 
-from app.telegram_bots.authority import get_local_provider
 from app.telegram_bots.render import render
 from deerflow.config.app_config import peek_loaded_app_config
 from deerflow.config.authorization_config import AuthorizationConfig
 from deerflow.persistence.agent_instances.human_input import HumanInputResponseRow
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentInstanceRow
+from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow
 from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramOutboxRow
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("kind", ["decision", "voice"])
-@pytest.mark.parametrize("change", ["capability", "inspect", "paused"])
+@pytest.mark.parametrize("change", ["capability", "access", "paused"])
 async def test_request_primary_survives_unadmitted_start(capture_environment, monkeypatch, tmp_path, kind, change, *, damage_ack=False, pending_primary=False):
     await asyncio.to_thread(render_compose_config, tmp_path, monkeypatch, keys={"OPENAI_API_KEY": "sk-synthetic"})
     async with installed_worker(capture_environment, monkeypatch, tmp_path) as e:
@@ -119,8 +118,8 @@ async def test_request_primary_survives_unadmitted_start(capture_environment, mo
                     captured.append((act.body, act.result, state["child_id"], act.attempts, state["authorized_at"]))
                     if change == "paused":
                         (await writer.get(AgentInstanceRow, e.instance.id)).status = "suspended"
-                    elif change == "inspect":
-                        (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.link.owner_user_id))).permissions = 1
+                    elif change == "access":
+                        await e.hold(writer, e.instance.id, e.link.owner_user_id, None)
                 if change == "capability":
                     policy = {"routes": {"allow": "*", "deny": ["runs:create"]}}
                     monkeypatch.setattr(
@@ -166,8 +165,9 @@ async def test_request_primary_survives_unadmitted_start(capture_environment, mo
             e.clock.advance(5)
             await e.host.sender.tick()
             await e.host.sender.drain()
-        supervisor = await get_local_provider().get_user(e.instance.supervisor.subject_id)
-        expected = render("agent.paused" if change == "paused" else "denied.start", "en-US", name=e.instance.name, supervisor=str(supervisor.email))
+        supervisor = await e.owner_account()
+        key = {"paused": "agent.paused", "access": "access.agent_off"}.get(change, "denied.start")
+        expected = render(key, "en-US", name=e.instance.name, product=e.host.product_name, supervisor=str(supervisor.email))
         sent = [call.parameters["text"] for call in e.normal.calls[before:] if call.endpoint == "sendMessage"]
         if not damage_ack:
             assert expected in sent and sent.count(expected) == 1, sent

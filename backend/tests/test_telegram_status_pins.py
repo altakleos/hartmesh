@@ -188,7 +188,6 @@ async def test_status_pin_service_message_is_deleted_only_for_an_owned_pin(work_
 @pytest.mark.parametrize("damage", ["grant", "claim", "event"])
 async def test_status_pin_final_fence_rejects_provider_time_changes(work_delivery, monkeypatch, damage):
     from app.telegram_bots.work_status_pins import WorkStatusPins
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
     from deerflow.persistence.agent_instances.work import AgentWorkEventRow
 
     e = work_delivery
@@ -206,7 +205,7 @@ async def test_status_pin_final_fence_rejects_provider_time_changes(work_deliver
                 if damage == "claim":
                     (await writer.get(TelegramOutboxRow, identity)).claim_id = "different-claim"
                 elif damage == "grant":
-                    (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.actor.subject_id))).permissions = 1
+                    await e.db.hold(writer, e.instance.id, e.actor.subject_id, None)
                 else:
                     (await writer.get(AgentWorkEventRow, root.event_id)).actor_id = "different-person"
         return settings

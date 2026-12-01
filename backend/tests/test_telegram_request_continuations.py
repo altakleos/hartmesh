@@ -93,7 +93,6 @@ async def ready_decision(e, monkeypatch):
 async def test_decision_child_rechecks_original_consent_and_primary_at_service_commit(work_delivery, monkeypatch, damage):
     from app.gateway import work_execution
     from deerflow.persistence.agent_instances.human_input import HumanInputEventRow
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
     from deerflow.persistence.agent_instances.work import AgentWorkEventRow
 
     e = work_delivery
@@ -121,7 +120,7 @@ async def test_decision_child_rechecks_original_consent_and_primary_at_service_c
             elif damage == "cancel":
                 (await writer.get(TelegramActRow, parent.id)).cancel_requested_at = e.clock()
             else:
-                (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.link.owner_user_id))).permissions = 1
+                await e.db.hold(writer, e.instance.id, e.link.owner_user_id, None)
         return await original(*args, **kwargs)
 
     monkeypatch.setattr(work_execution, "activate_work", retire)

@@ -732,7 +732,7 @@ def render_ai_issue_draft(triage: dict[str, Any], issue_summary: str, doctor: di
     lines = [
         "# AI issue draft",
         "",
-        "Use this when a coding agent or AI assistant files a DeerFlow bug report.",
+        "Use this when a coding agent files a DeerFlow bug report.",
         "Do not file this issue until every REQUIRED placeholder is replaced.",
         "Do not invent if unknown; ask the reporter for missing reproduction facts instead.",
         "",
@@ -833,7 +833,7 @@ def render_bundle_readme(triage: dict[str, Any]) -> str:
         "## Start here",
         "",
         "Paste `issue-summary.md` into the GitHub issue body.",
-        "If an AI assistant is filing the issue, start from `ai-issue-draft.md` and replace every REQUIRED placeholder first.",
+        "If a coding agent is filing the issue, start from `ai-issue-draft.md` and replace every REQUIRED placeholder first.",
         "Maintainers or AI triage tools should read `triage.json` first, then inspect the evidence JSON files only as needed.",
         "",
         "## Triage Summary",
@@ -999,7 +999,7 @@ def main(argv: list[str] | None = None) -> int:
     for step in triage["reporter_next_steps"]:
         print(f"- {step}")
     print("If you still file an issue, paste the issue summary.")
-    print("If an AI assistant files the issue, start from the issue draft and replace every REQUIRED placeholder.")
+    print("If a coding agent files the issue, start from the issue draft and replace every REQUIRED placeholder.")
     print("Attach the zip if a maintainer asks for the evidence bundle, or if the summary alone is not enough.")
     print("Maintainers or AI triage tools should read triage.json first.")
     return 0

@@ -10,7 +10,8 @@ from test_telegram_instance_lifecycle import lifecycle as lifecycle
 from test_telegram_instance_publication import publication as publication
 from test_telegram_supervisor import _supervisor_logging as _supervisor_logging
 
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentInstanceRow
+from app.telegram_bots.render import render_plain
+from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.telegram_bots.model import TelegramInboundMarkRow
 
 pytestmark = pytest.mark.asyncio
@@ -19,7 +20,7 @@ pytestmark = pytest.mark.asyncio
 async def withdraw(e, status):
     async with e.db.sessions.begin() as writer:
         if status == "use":
-            await writer.execute(update(AgentInstanceGrantRow).values(permissions=2))
+            await writer.execute(e.db.access_lost())
         else:
             await writer.execute(update(AgentInstanceRow).values(status=status))
 
@@ -31,7 +32,7 @@ async def closed(e):
     assert e.turn.input_closed and e.turn.record is None and e.bus.inbound_queue.empty()
 
 
-@pytest.mark.parametrize("status,key", [("use", "access.agent_off"), ("suspended", "agent.paused"), ("archived", "agent.retired")])
+@pytest.mark.parametrize("status,key", [("use", "access.agent_off"), ("suspended", "agent.paused")])
 @pytest.mark.parametrize("health", ["ok", "agent_unavailable"])
 async def test_queued_input_closes_before_storage_or_execution(admission, monkeypatch, status, key, health):
     from app.gateway import storage_spaces
@@ -265,9 +266,9 @@ async def test_queued_followups_close_through_supervisor_notice_and_do_not_resta
         rows = list(await reader.scalars(select(TelegramInboundMarkRow).where(TelegramInboundMarkRow.message_id.in_([2511, 2512]))))
         assert len(rows) == 2 and all(row.route_complete and row.state == "done" and row.turn_id is None for row in rows)
     texts = [call.parameters["text"] for call in e.runtime.normal.calls if call.endpoint == "sendMessage"]
-    assert len(texts) == 1 and "You no longer have access" in texts[0]
+    assert texts == [render_plain("access.agent_off", "en")]
     async with e.db.sessions.begin() as writer:
-        await writer.execute(update(AgentInstanceGrantRow).values(permissions=7))
+        await e.db.hold_every(writer, e.link.owner_user_id, "owner")
     await e.supervisor.reconcile()
     assert not turns._turns and not (await inbox.prepublication_page(link_id=e.link.id)).entries
     assert e.runtime.service.bus.inbound_queue.empty()
@@ -308,7 +309,7 @@ async def test_closed_input_retires_wait_delivery_before_raw_send_after_restore(
         assert await e.turns._prepare(e.turn) is False
         await closed(e)
         async with e.db.sessions.begin() as writer:
-            await writer.execute(update(AgentInstanceGrantRow).values(permissions=7))
+            await e.db.hold_every(writer, e.link.owner_user_id, "owner")
 
     if claimed == "final_authority":
         import inspect

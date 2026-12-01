@@ -26,16 +26,10 @@ async def account_storage(seated_accounts, monkeypatch, tmp_path):
     files.registry._resolver = HostPrincipalResolver(human=ss.human_lookup(repo))
     async with sf.kw["bind"].begin() as connection:
         await connection.run_sync(StorageFeatureLinkRow.__table__.create)
-        from deerflow.persistence.agent_instances.model import AgentDefinitionRevisionRow, AgentInstanceGrantRow, AgentInstanceRow, AgentLifecycleRow
-
-        for model in (AgentDefinitionRevisionRow, AgentInstanceRow, AgentInstanceGrantRow, AgentLifecycleRow):
-            await connection.run_sync(model.__table__.create)
     for spec, kind in zip(catalog.volumes.values(), ("user", "user", "user", "company"), strict=True):
         spec.kind = kind
     company = await files.registry.host_create(name="Company", custody=Custody.company(), mode=MutationMode.NATIVE, feature=None, kind="company")
-    config = StorageSpacesConfig(
-        enabled=True, inventory_path=str(tmp_path / "inventory.v2.json"), user_spaces=False, plan=StoragePlan(users=3, user_gib=1, ai_assistants_per_user=0, ai_assistant_gib=1, ai_employees=0, ai_employee_gib=1, company_gib=1)
-    )
+    config = StorageSpacesConfig(enabled=True, inventory_path=str(tmp_path / "inventory.v2.json"), user_spaces=False, plan=StoragePlan(users=3, user_gib=1, synths=0, synth_gib=1, company_gib=1))
     app = SimpleNamespace(state=SimpleNamespace(storage_spaces=files, storage_spaces_enabled=True, storage_spaces_config=config, agent_execution=ss.ExecutionStatus(host_id="qualified-test-host")))
     yield app, repo, sf, files, catalog, company
 

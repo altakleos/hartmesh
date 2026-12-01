@@ -14,9 +14,9 @@ from deerflow.runtime.keyed_lock import AsyncKeyedLockTable
 from deerflow.utils.file_io import await_drained
 
 logger = logging.getLogger(__name__)
-PROFILE_VERSION = 4
+PROFILE_VERSION = 5
 ALL_PARTS = frozenset({"name", "descriptions", "commands", "picture"})
-_MENUS = {"lead_agent": ("assistants", "employees", "new", "stop", "settings", "help"), "custom_agent": ("new", "stop", "help"), "instance": ("work", "assign", "new", "stop", "settings", "help")}
+_MENUS = {"lead_agent": ("synths", "new", "stop", "settings", "help"), "custom_agent": ("new", "stop", "help"), "instance": ("work", "assign", "new", "stop", "settings", "help")}
 _TEXTS = {"lead_agent": "chat", "custom_agent": "custom_agent", "instance": "agent"}
 _NAME_MAX = 64
 
@@ -77,6 +77,8 @@ class ProfileSync:
         return True
 
     async def _push(self, link, parts) -> None:
+        from app.telegram_bots.adapter import LiveRequestFence
+
         services = self.services
         channel = services.channel(link.id)
         if link.agent_kind not in _MENUS or channel is None:
@@ -87,37 +89,53 @@ class ProfileSync:
                 raise _Retired()
 
         check()
+        if link.agent_kind == "instance" and (await services.authority.instance_lifecycle(link))[0] == "access.agent_off":
+            # Nothing of the synth, its new name least, is pushed to the bot of a person who has lost access to it.
+            raise _Retired()
         await channel.read_bot_flags()
         settings = await services.settings.get(link.owner_user_id)
         values = await services.prepare_ingress_values(link)
+
+        async def check_target():
+            if link.agent_kind == "instance":
+                state, target = await services.authority.instance_lifecycle(link)
+                if state not in {None, "agent.paused"} or target.name != values["name"]:
+                    raise _Retired()
+            check()
+
         locale, product, kind = settings.locale, values["product"], _TEXTS[link.agent_kind]
-        description_values = {"product": product, "name": values["name"], "custody": values.get("custody")}
+        description_values = {"product": product, "name": values["name"]}
         lead = link.agent_kind == "lead_agent"
         name = render_plain("profile.name.chat", locale, product=product) if lead else display_name_of(values["name"])
         bot = channel.bot
+        fence = {"rate_limit_args": LiveRequestFence(check_target)} if link.agent_kind == "instance" else {}
         check()
         if "descriptions" in parts:
-            await bot.set_my_short_description(short_description=render_plain(f"profile.short.{kind}", locale, **description_values))
-            check()
-            await bot.set_my_description(description=render_plain(f"profile.description.{kind}", locale, **description_values))
+            await check_target()
+            await bot.set_my_short_description(short_description=render_plain(f"profile.short.{kind}", locale, **description_values), **fence)
+            await check_target()
+            await bot.set_my_description(description=render_plain(f"profile.description.{kind}", locale, **description_values), **fence)
             check()
         if "commands" in parts:
             commands = [BotCommand(word, render_plain("menu.stop_work" if word == "stop" and link.agent_kind == "instance" else f"menu.{word}", locale, **description_values)) for word in _MENUS[link.agent_kind]]
-            await bot.set_my_commands(commands, scope=BotCommandScopeAllPrivateChats())
+            await check_target()
+            await bot.set_my_commands(commands, scope=BotCommandScopeAllPrivateChats(), **fence)
             check()
             await bot.set_chat_menu_button(menu_button=MenuButtonCommands())
             check()
         if "picture" in parts:
             initials, color = ("", CHAT_COLOR) if lead else (initials_of(values["name"]), color_of(link.agent_ref))
             picture = await await_drained(asyncio.to_thread(render_avatar, initials, color, link.agent_kind))
-            check()
-            await bot.set_my_profile_photo(photo=InputProfilePhotoStatic(picture))
+            await check_target()
+            await bot.set_my_profile_photo(photo=InputProfilePhotoStatic(picture), **fence)
             check()
         if "name" in parts:
             # Last: Telegram rations this call, and its long wait must not strand the rest.
-            await bot.set_my_name(name=name)
+            await check_target()
+            await bot.set_my_name(name=name, **fence)
             check()
-        target = {"name": values["name"], "custody": values["custody"]} if link.agent_kind == "instance" else None
+        await check_target()
+        target = {"name": values["name"]} if link.agent_kind == "instance" else None
         saved = await await_drained(services.links.finish_profile(link.id, token_revision=link.token_revision, version=PROFILE_VERSION, bot_name=name, locale=locale, at=datetime.now(UTC), target=target))
         if saved is None:
             raise _Retired()

@@ -16,7 +16,6 @@ from test_work_attention_pages import work_pages as work_pages
 from app.telegram_bots.assign import DraftAssignment
 from app.telegram_bots.assignment_drafts import AssignmentDrafts
 from app.telegram_bots.retention import sweep_rows
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 from deerflow.persistence.agent_instances.work import AgentWorkRow
 from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramCallbackRow, TelegramInboundMarkRow, TelegramOutboxRow
 
@@ -177,7 +176,7 @@ async def test_damaged_child_references_keep_both_complete_families(work_deliver
     await dispatch(e, 5012)
     _button, admitted = await save_card(e, plans)
     async with e.db.sessions.begin() as writer:
-        (await writer.get(AgentInstanceGrantRow, (e.link.agent_ref, e.link.owner_user_id))).permissions = 3
+        await e.db.hold(writer, e.link.agent_ref, e.link.owner_user_id, "shared")
     saved = await e.acts.check(admitted.id)
     assert saved.state == "done" and len(saved.operation_ids) == 1
     child_id = saved.operation_ids[0]

@@ -15,7 +15,6 @@ def native_outcome(link, data, shown, *, locale, timezone):
         held=frozenset(detail["held"]),
         request=detail["request"],
         lifecycle_pending=detail["lifecycle_pending"],
-        can_reuse_conversation=detail["can_reuse_conversation"],
     )
     allowed = {"work_change"} if shown.text.key == "ask.cant_saved_manager" else {"work_start"} if shown.text.open_assignment else set()
     keyboard = [[button for button in line if button.get("kind") in allowed] for line in controls]
@@ -35,7 +34,6 @@ def native_outcome(link, data, shown, *, locale, timezone):
             due=data["detail_dates"]["due"],
             protected=data["protected"],
             lifecycle_pending=detail["lifecycle_pending"],
-            can_reuse_conversation=detail["can_reuse_conversation"],
             link=link,
             public_base_url=None,
         )

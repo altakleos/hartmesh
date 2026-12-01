@@ -60,6 +60,8 @@ HEALTH_WAIT_SECONDS, HEALTH_WAIT_INTERVAL_SECONDS = 60.0, 0.5
 STOP_TIMEOUT_SECONDS = 5.0
 NOTICE_EVERY_HOURS = 24
 RETENTION_SWEEP_SECONDS = 86400
+# Notices of a synth's Telegram setting, which name the synth.
+POLICY_NOTICES = frozenset({"policy.off", "policy.on", "policy.on_protected", "policy.protected", "policy.unprotected"})
 
 logger = logging.getLogger(__name__)
 _current: TelegramSupervisor | None = None
@@ -418,6 +420,7 @@ class TelegramSupervisor:
             self.publications.human_input_planner = self.human_inputs.plan_terminal
             self.model_source = ModelSource(
                 read_output=self.publications.read_output,
+                read_file_output=self.publications.read_retained_file_output,
                 assignment_proposal_source=self.assignment_proposal_source,
                 human_input_source=self.human_inputs.source,
                 outbox=self.outbox,
@@ -854,6 +857,11 @@ class TelegramSupervisor:
                 if link is None:
                     return
                 self._observe(link, reason="policy" if target == "policy_off" else "agent")
+            elif target == "instance_paused" and link.health == "agent_unavailable":
+                link = await self.links.set_health(link.id, "agent_unavailable", holds=False, expected_token_revision=link.token_revision)
+                if link is None:
+                    return
+                self._observe(link, reason="recovered")
             if pending_discard(link) is not None and target not in {None, "held", "policy_off"}:
                 await self.links.end_pending(link.id, skip_reason="policy-off", consume_callbacks=False)
                 link = await self.links.set_health(link.id, "policy_off", holds=False, expected_token_revision=link.token_revision)
@@ -1133,7 +1141,7 @@ class TelegramSupervisor:
 
         if link.agent_kind == "instance":
             identity = await self.authority.instance_identity(link)
-            return {"product": product_name(self._app_config), "name": identity.name, "agent": identity.name, "custody": identity.custody, "memory_url": None}
+            return {"product": product_name(self._app_config), "name": identity.name, "agent": identity.name, "memory_url": None}
 
         def prepare():
             product = product_name(self._app_config)
@@ -1167,9 +1175,9 @@ class TelegramSupervisor:
         if channel is None or channel.transport_revision != link.token_revision:
             return
         key, _identity = await self.authority.instance_lifecycle(link)
-        if key not in {"access.agent_off", "agent.paused", "agent.retired"}:
+        if key not in {"access.agent_off", "agent.paused"}:
             return
-        saved = await self.links.set_health(link.id, "agent_unavailable", holds=True, captured_link=link, expected_token_revision=link.token_revision)
+        saved = await self.links.set_health(link.id, "agent_unavailable", holds=key == "access.agent_off", captured_link=link, expected_token_revision=link.token_revision)
         if saved is not None and self.channel(link.id) is channel:
             channel.link = saved
             await self._notice(channel, key, file_input=file_input)
@@ -1457,6 +1465,9 @@ class TelegramSupervisor:
         try:
             if not await self._wait_send_release() or self.channel(link.id) is not channel:
                 return
+            if link.agent_kind == "instance" and key in POLICY_NOTICES and (await self.authority.instance_lifecycle(link))[0] == "access.agent_off":
+                # Access settles first: nothing about the synth's setting or name reaches a person without it.
+                key = "access.agent_off"
             async with self._locks[link.id]:
                 if not self._send_ready or self.channel(link.id) is not channel:
                     return
@@ -1484,30 +1495,26 @@ class TelegramSupervisor:
                 token_revision=channel.transport_revision,
                 purpose="optional",
                 expected_policy=expected_policy,
-                expected_lifecycle=key if key in {"access.agent_off", "agent.paused", "agent.retired", "agent.deleted"} else None,
+                expected_lifecycle=key if key in {"access.agent_off", "agent.paused", "agent.deleted"} else None,
             )
             render_key, paused = key, channel.link.acts_paused_since is not None
             if key == "link.conflict_over":
                 render_key += {"lead_agent": ".chat", "instance": ".agent", "custom_agent": ".custom_agent"}[link.agent_kind] if paused else ".plain"
             button = await self._settings_button(link) if key == "link.conflict" or key == "link.conflict_over" and paused else None
             values = {"product": product_name(self._app_config)}
-            if key in {"access.agent_off", "agent.paused", "agent.retired", "agent.deleted"}:
+            if key in {"access.agent_off", "agent.paused", "agent.deleted"}:
                 state, identity = await self.authority.instance_lifecycle(link)
                 if state != key:
                     return
-                values["name"] = identity.name
-                if key == "access.agent_off":
-                    from app.telegram_bots.authority import get_local_provider
-
-                    person = await await_drained(get_local_provider().get_user(identity.supervisor.subject_id))
-                    values["supervisor"] = person.email if person is not None else None
-                elif key == "agent.paused":
+                if key != "access.agent_off":
+                    values["name"] = identity.name
+                if key == "agent.paused":
                     from app.telegram_bots.presentation import page_permissions
 
                     access = await await_drained(page_permissions(self.authority, link))
                     address = await await_drained(asyncio.to_thread(page_address, "web.agentSettings", link, **access))
                     button = ("label.open_agent_settings", address) if address else None
-                if file_input and key in {"agent.paused", "agent.retired"}:
+                if file_input and key == "agent.paused":
                     render_key, button = "file.not_active", None
             if expected_policy is not None:
                 values["name"] = (await self.authority.instance_identity(link)).name
@@ -1517,7 +1524,7 @@ class TelegramSupervisor:
                         from app.telegram_bots.authority import ceilings
 
                         rights = await ceilings(link.owner_user_id)
-                        address = await await_drained(asyncio.to_thread(page_address, key, link, permissions=view.permissions, ceilings=rights))
+                        address = await await_drained(asyncio.to_thread(page_address, key, link, permissions=view.access, ceilings=rights))
                         button = ("label.open_agent_web", address) if address else None
                     except Exception:
                         button = None
@@ -1622,7 +1629,8 @@ class TelegramSupervisor:
                             detail = {"agent_kind": "instance", "agent_ref": identity.id, "agent_name": identity.name, "bot_username": link.bot_username}
                             await self.remove(link.id, actor_id="host", action="agent_removed", last_text="agent.deleted", detail=detail)
                             continue
-                        if await self.links.owe_instance_profile(link, name=identity.name, custody=identity.custody):
+                        # A person without access is not told the synth's new name.
+                        if state != "access.agent_off" and await self.links.owe_instance_profile(link, name=identity.name):
                             renamed_links.add(link.id)
                     target = await self.authority.target(link)
                 except AccessOff:

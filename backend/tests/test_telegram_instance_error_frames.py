@@ -7,7 +7,6 @@ from types import SimpleNamespace
 import httpx
 import pytest
 from _telegram_repository_test_support import db as db
-from sqlalchemy import update
 from test_telegram_instance_publication import publication as publication
 from test_telegram_publication_observation import ACK, output_projection, run_row
 from test_telegram_publication_primary import _primary
@@ -20,7 +19,6 @@ from app.telegram_bots.gateway_client import GatewayClientOwner
 from app.telegram_bots.producer import _item, validate_publication_outcome
 from app.telegram_bots.progress import RunObserver
 from app.telegram_bots.publication import channel_execution_scope, failure_button, fixed_source
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 
 pytestmark = pytest.mark.asyncio
 
@@ -78,7 +76,8 @@ async def bound(e):
         ("ResidentInterrupted", "operator", "refused.interrupted"),
         ("ResidentInterrupted", "container-absent", "refused.interrupted"),
         ("ResidentInterrupted", None, "refused.interrupted"),
-        ("Refusal", "managers-only", "net.blocked_ask"),
+        ("NotOwner", "not-owner", "net.blocked_ask"),
+        ("Ownerless", "ownerless", "net.blocked_ask"),
         ("OtherError", "lifecycle", "error.generic"),
     ],
 )
@@ -125,20 +124,20 @@ async def test_only_structured_error_on_error_status_changes_wording(publication
     assert (result.text_key if result else None) == key
 
 
-@pytest.mark.parametrize("permissions,files", [(1, False), (3, True), (7, True)])
-async def test_recovery_files_link_needs_inspect_without_manage(publication, permissions, files):
+@pytest.mark.parametrize("held", ["shared", "owner"])
+async def test_recovery_files_link_is_for_everyone_with_access(publication, held):
     from app.telegram_bots.render import render_plain
 
     e = publication
     e.live.config.model_extra["telegram_bots"] = {"enabled": True, "public_base_url": "https://app.example"}
     async with e.db.sessions.begin() as writer:
-        await writer.execute(update(AgentInstanceGrantRow).values(permissions=permissions))
+        await e.db.hold_every(writer, e.link.owner_user_id, held)
     host = SimpleNamespace(authority=e.live.authority, product_name="HartMesh", _app_config=e.live.config)
     source = await fixed_source(host, e.link, "refused.interrupted_recovery")
     for locale in ("en", "zh-CN"):
         text = render_plain(source["key"], locale, **source["values"])
         assert (await e.live.authority.instance_view(e.link)).name in text
-    assert bool(await failure_button(host, e.link, source["key"])) is files
+    assert await failure_button(host, e.link, source["key"])
 
 
 async def test_public_provider_identity_is_used_without_private_configuration(publication, tmp_path, monkeypatch):
@@ -178,7 +177,7 @@ async def test_public_provider_identity_is_used_without_private_configuration(pu
         mounted_identity.cache_clear()
 
 
-@pytest.mark.parametrize("name,reason,key", [("ResidentInterrupted", "storage-recovery", "refused.interrupted_recovery"), ("Refusal", "managers-only", "net.blocked_ask")])
+@pytest.mark.parametrize("name,reason,key", [("ResidentInterrupted", "storage-recovery", "refused.interrupted_recovery"), ("NotOwner", "not-owner", "net.blocked_ask")])
 async def test_recovery_reads_original_error_stream_and_plans_once_without_dispatch(publication, name, reason, key):
     e = publication
     record = await bound(e)

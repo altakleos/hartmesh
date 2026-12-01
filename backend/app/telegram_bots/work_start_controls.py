@@ -7,7 +7,7 @@ from app.telegram_bots.callbacks import CallbackRefused, _validate_rows
 from app.telegram_bots.links import prepare_publication_guard
 from app.telegram_bots.work_actions import same_body
 from app.telegram_bots.work_view_origins import acknowledged_view, anchor_signature
-from app.telegram_bots.work_views import work_buttons, work_start_permissions
+from app.telegram_bots.work_views import START_PERMISSIONS, work_buttons
 from deerflow.agent_instances.contract import AgentConflict
 from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramCallbackRow, TelegramOutboxRow
 from deerflow.utils.file_io import await_drained
@@ -94,13 +94,11 @@ class WorkStartAdmissions:
             fresh = await self.plans.reader.detail(link, displayed["id"], **({"ignore_activation": waiting_id} if waiting_id else {}))
             if any(not same_body(fresh.record.get(key), displayed.get(key)) for key in ("id", "objective", "success_criteria", "assignment_revision", "due_at")):
                 raise AgentConflict("Review the current assignment", reason="work-changed")
-            controls = work_buttons(
-                fresh.record, owner_id=link.owner_user_id, permissions=fresh.permissions, held=fresh.held, request=fresh.request, lifecycle_pending=fresh.lifecycle_pending, can_reuse_conversation=fresh.can_reuse_conversation
-            )
+            controls = work_buttons(fresh.record, owner_id=link.owner_user_id, permissions=fresh.permissions, held=fresh.held, request=fresh.request, lifecycle_pending=fresh.lifecycle_pending)
             if not any(item.get("kind") == "work_start" for line in controls for item in line):
                 if fresh.record["status"] == "submitted" and fresh.request is not None and fresh.request["state"] == "pending" and fresh.request["purpose"] == "review":
                     raise AgentConflict("Review the current result", reason="awaiting-review")
-                if not work_start_permissions(fresh.record, can_reuse_conversation=fresh.can_reuse_conversation).issubset(fresh.held):
+                if not START_PERMISSIONS.issubset(fresh.held):
                     raise CeilingRefused()
                 raise CallbackRefused()
             detail_current = await self.plans.reader.prepare_detail(link, fresh, ignore_activation=callback_id)

@@ -20,6 +20,7 @@ const SETTINGS_SECTIONS = new Set<SettingsSectionId>([
   "subagents",
   "skills",
   "notification",
+  "customAgents",
   "about",
 ]);
 

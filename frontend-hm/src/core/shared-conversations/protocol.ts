@@ -1,17 +1,8 @@
 import type { FeaturesResponse } from "@/core/features/api";
 import type { ImportReceipt } from "@/core/threads/conversation-file-import";
 
-export type SharingOperation =
-  | "read"
-  | "publish"
-  | "continue"
-  | "agent_publish";
-const operations: SharingOperation[] = [
-  "read",
-  "publish",
-  "continue",
-  "agent_publish",
-];
+export type SharingOperation = "read" | "publish" | "continue";
+const operations: SharingOperation[] = ["read", "publish", "continue"];
 export function sharedConversationOperations(
   features: Pick<FeaturesResponse, "shared_conversations">,
 ) {
@@ -41,7 +32,7 @@ export interface SnapshotSummary {
 export type Answerer =
   | {
       kind: "assistant";
-      reason?: "no_access" | "paused" | "retired" | "unavailable";
+      reason?: "no_access" | "paused" | "unavailable";
     }
   | { kind: "agent"; id: string; name: string };
 export type ContinueTarget =
@@ -62,7 +53,7 @@ export function validAnswerer(value: unknown): value is Answerer {
   if (value.kind === "assistant")
     return (
       !("reason" in value) ||
-      ["no_access", "paused", "retired", "unavailable"].some(
+      ["no_access", "paused", "unavailable"].some(
         (reason) => reason === value.reason,
       )
     );
@@ -90,47 +81,14 @@ export interface RetiredSnapshot {
   published_at: string;
 }
 export type SnapshotOrigin = NonNullable<Snapshot["with"]>;
-export interface SnapshotAudience {
-  starter: string | null;
-  starter_can_read: boolean;
-  authors: string[];
-  inspect_count: number;
-  chat_count: number;
-}
 
 export interface SnapshotDraft {
-  with?: SnapshotOrigin;
-  audience?: SnapshotAudience;
   title: string;
   snapshot: string;
   message_count: number;
   files: SnapshotFile[];
   already_shared: boolean;
   publication_id: string | null;
-}
-export function reviewedAgentAudience(
-  draft: SnapshotDraft | undefined,
-  instanceId: string,
-) {
-  const a = draft?.audience;
-  if (
-    !a ||
-    draft?.with?.id !== instanceId ||
-    !["assistant", "employee"].includes(draft.with.kind) ||
-    typeof draft.with.name !== "string" ||
-    !draft.with.name.trim() ||
-    !/^[0-9a-f]{64}$/.test(draft.snapshot) ||
-    !(a.starter === null || typeof a.starter === "string") ||
-    typeof a.starter_can_read !== "boolean" ||
-    !Array.isArray(a.authors) ||
-    !a.authors.every((n) => typeof n === "string") ||
-    !Number.isSafeInteger(a.inspect_count) ||
-    a.inspect_count < 0 ||
-    !Number.isSafeInteger(a.chat_count) ||
-    a.chat_count < 0
-  )
-    return null;
-  return a;
 }
 export interface PublishResult {
   publication_id: string;

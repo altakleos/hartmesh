@@ -186,7 +186,7 @@ async def test_changed_eligibility_keeps_binding_role_and_data(account_storage, 
                 event = (await session.scalars(select(SpaceEventRow).where(SpaceEventRow.space_id == row.id, SpaceEventRow.action == "delete"))).one()
                 event.details = {**event.details, "retained_backups": True}
             else:
-                volume.spec.kind = "employee"
+                volume.spec.kind = "synth"
 
     if phase == "preflight":
         await change_facts()

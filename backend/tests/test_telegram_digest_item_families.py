@@ -106,7 +106,7 @@ async def test_digest_review_preview_delivers_exact_files_before_review_controls
         assert await e.sender.tick() == 1
         await e.sender.drain()
     assert not e.dispatch_errors
-    assert e.native_reads == ["outputs/result.txt"]
+    assert e.native_reads == ["library/result.txt"]
     async with e.db.sessions() as reader:
         row = await reader.get(TelegramOutboxRow, identity)
         original = await reader.get(TelegramOutboxRow, member)
@@ -116,37 +116,6 @@ async def test_digest_review_preview_delivers_exact_files_before_review_controls
         controls = list(await reader.scalars(select(TelegramCallbackRow).where(TelegramCallbackRow.group_id == row.parts[-1]["callback_group_id"])))
         assert {row.kind for row in controls} == {"accept_open", "changes_open"}
         assert all(row.message_id == 6302 for row in controls)
-        assert (await reader.get(TelegramCallbackRow, callback)).consumed_at is None
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("protected", [False, True])
-async def test_digest_routing_preview_retains_current_recipient_choices(work_delivery, monkeypatch, protected):
-    from test_telegram_work_routing_event_delivery import routing_event
-
-    from app.telegram_bots.work_digest_items import DigestItems
-    from app.telegram_bots.work_routing_delivery import WorkRoutingSources
-    from app.telegram_bots.work_routing_event_delivery import WorkRoutingEventDelivery
-
-    e = work_delivery
-    if protected:
-        await protect(e)
-    routing, member, _request, _peer = await routing_event(e, monkeypatch)
-    assert await WorkRoutingEventDelivery(routing).materialize(e.link, member)
-    digests, _batch, callback = await one_member_digest(e, member, routing=routing.reader)
-    items = DigestItems(digests=digests, requests=e.plans, routing=routing)
-    e.channel._services.work_routing_sources = WorkRoutingSources(reader=routing.reader, outbox=e.sender.outbox, callbacks=e.plans.callbacks, navigation=items.navigation)
-    identity = await open_item(e, items, callback)
-    message(e.channel.bot.request, identity=6401)
-    e.delivery_clock.advance(2)
-    assert await e.sender.tick() == 1
-    await e.sender.drain()
-    async with e.db.sessions() as reader:
-        row = await reader.get(TelegramOutboxRow, identity)
-        assert row.state == "sent" and row.class_ == "reply", e.dispatch_errors
-        assert row.payload["work_request_basis"]["version"] == 5
-        controls = list(await reader.scalars(select(TelegramCallbackRow).where(TelegramCallbackRow.group_id == row.parts[-1]["callback_group_id"])))
-        assert controls and all(row.kind == "route_to" and row.message_id == 6401 for row in controls)
         assert (await reader.get(TelegramCallbackRow, callback)).consumed_at is None
 
 
@@ -202,7 +171,7 @@ async def test_digest_result_preview_delivers_exact_result_files(work_exports, p
         assert await e.sender.tick() == 1
         await e.sender.drain()
     assert not e.dispatch_errors
-    assert e.native_reads == ["outputs/result.txt"]
+    assert e.native_reads == ["library/result.txt"]
     async with e.db.sessions() as reader:
         row = await reader.get(TelegramOutboxRow, identity)
         assert row.state == "sent" and row.class_ == "reply"
@@ -332,7 +301,7 @@ async def test_result_preview_retry_preserves_acknowledged_media(work_exports):
         assert await e.sender.tick() == 1
         await e.sender.drain()
     assert await open_item(e, items, callback) == identity
-    assert e.native_reads == ["outputs/result.txt"]
+    assert e.native_reads == ["library/result.txt"]
     message(e.channel.bot.request, identity=6802)
     e.delivery_clock.advance(60)
     assert await e.sender.tick() == 1
@@ -399,38 +368,3 @@ async def test_review_file_member_cannot_become_plain_text_preview(work_exports)
     await e.sender.drain()
     calls = [call for call in e.channel.bot.request.calls if call.endpoint == "sendMessage"]
     assert len(calls) == before, "review controls delivered without the original result file family"
-
-
-@pytest.mark.asyncio
-async def test_routing_member_cannot_drop_original_response(work_delivery, monkeypatch):
-    from test_telegram_work_routing_event_delivery import routing_event
-
-    from app.telegram_bots.work_digest_items import DigestItems
-    from app.telegram_bots.work_routing_delivery import WorkRoutingSources
-    from app.telegram_bots.work_routing_event_delivery import WorkRoutingEventDelivery
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
-
-    e = work_delivery
-    routing, member, req, peer = await routing_event(e, monkeypatch, "cannot_provide")
-    async with e.db.sessions.begin() as writer:
-        (await writer.get(AgentInstanceGrantRow, (e.instance.id, peer.subject_id))).permissions = 2
-    assert await WorkRoutingEventDelivery(routing).materialize(e.link, member)
-    digests, _batch, callback = await one_member_digest(e, member, routing=routing.reader)
-    items = DigestItems(digests=digests, requests=e.plans, routing=routing)
-    identity = await open_item(e, items, callback)
-    origin = await items.navigation.read(e.link, callback_id=callback, query_id="family-item")
-    settings = await digests.settings.get(e.link.owner_user_id)
-    value = await routing.reader.read_routing(e.link, req["id"])
-    async with e.db.sessions.begin() as writer:
-        row = await writer.get(TelegramOutboxRow, identity)
-        assert row.payload["work_request_basis"]["routing"]["response_id"]
-        await routing.freeze_routing(writer, e.link, row, value, settings, origin.member.source.public_base_url, navigation_origin=origin.value)
-        assert "response_id" not in row.payload["work_request_basis"]["routing"]
-    e.channel._services.work_routing_sources = WorkRoutingSources(reader=routing.reader, outbox=e.sender.outbox, callbacks=e.plans.callbacks, navigation=items.navigation)
-    before = len([call for call in e.channel.bot.request.calls if call.endpoint == "sendMessage"])
-    message(e.channel.bot.request, identity=6971)
-    e.delivery_clock.advance(2)
-    assert await e.sender.tick() == 1
-    await e.sender.drain()
-    calls = [call for call in e.channel.bot.request.calls if call.endpoint == "sendMessage"]
-    assert len(calls) == before, "routing preview dropped its original canonical refusal explanation: " + calls[-1].parameters["text"]

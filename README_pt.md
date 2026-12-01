@@ -21,6 +21,10 @@ https://github.com/user-attachments/assets/a8bcadc4-e040-4cf2-8fda-dd768b999c18
 Saiba mais e veja **demos reais** no nosso [**site oficial**](https://deerflow.tech).
 Os estudos de caso da landing page abrem como vitrines somente leitura, liberadas por allowlist, sem exigir login.
 
+## Synths no HartMesh
+
+Em **Synths**, crie um synth com seus próprios arquivos e memória. Só o responsável usa um synth privado. Quem é responsável por um synth compartilhado pode convidar colegas. Os participantes podem abrir a conversa e seus arquivos. A biblioteca fica disponível para todas as pessoas com acesso ao synth. [Guia de atualização](deploy/compose/README.md#upgrading-to-synths)
+
 ## Projetos irmãos
 
 <img width="446" height="280" alt="image" align="middle" src="https://github.com/user-attachments/assets/077edef4-d560-41af-bb0d-d0a5f14fcc20" />

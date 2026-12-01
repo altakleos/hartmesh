@@ -7,6 +7,7 @@ from app.telegram_bots.assignment_consent import DelegationConsent, delegate_ori
 from app.telegram_bots.assignment_drafts import snapshot_draft
 from app.telegram_bots.assignment_lineage import DelegateFamily, read_family
 from app.telegram_bots.assignment_sources import assignment_intent
+from app.telegram_bots.errors import ACCESS_REASONS
 from app.telegram_bots.producer import ProductSourceRetired
 from app.telegram_bots.work_actions import same_body, thaw
 from app.telegram_bots.work_continuation_state import continuation_state
@@ -30,7 +31,7 @@ def unattempted_delegation(link, act):
     return (
         act.kind == "delegate"
         and act.state == "refused"
-        and act.reason in {"denied", "ceiling", "grant-required", "not-visible", "agent-not-active"}
+        and act.reason in ACCESS_REASONS
         and act.attempts == 0
         and not act.operation_ids
         and act.work_id is None

@@ -40,6 +40,7 @@ from app.gateway.checkpoint_lineage import (
     resolve_stamp_candidate_versions,
 )
 from app.gateway.deps import get_checkpointer, get_config, get_current_user_from_request, get_run_event_store, get_run_manager, get_run_store
+from app.gateway.hidden_context import hide_context
 from app.gateway.history_seed import reserve_history_seed, write_history_seed
 from app.gateway.internal_auth import get_trusted_internal_owner_user_id
 from app.gateway.services import (
@@ -52,6 +53,7 @@ from app.gateway.services import (
     strip_server_owned_state_metadata,
 )
 from app.gateway.utils import sanitize_log_param
+from deerflow.agent_instances.contract import AgentDenied
 from deerflow.agents.human_input import extract_unanswered_human_input_request
 from deerflow.agents.thread_state import THREAD_STATE_REDUCER_FIELDS
 from deerflow.config.app_config import AppConfig
@@ -499,7 +501,7 @@ class ThreadResponse(_MetadataRedactingResponse):
     metadata: dict[str, Any] = Field(default_factory=dict, description="Thread metadata")
     values: dict[str, Any] = Field(default_factory=dict, description="Current state channel values")
     interrupts: dict[str, Any] = Field(default_factory=dict, description="Pending interrupts")
-    agent_instance: dict[str, Any] | None = Field(default=None, description="The AI assistant or AI employee this conversation belongs to, or null")
+    agent_instance: dict[str, Any] | None = Field(default=None, description="The synth this conversation belongs to, or null")
     unread: bool | None = Field(default=None, description="Thread search only: a server-originated run of the caller changed since the caller last opened the thread; null when unknown")
 
 
@@ -792,9 +794,15 @@ async def delete_thread_data(thread_id: str, request: Request) -> ThreadDeleteRe
     and removes the thread_meta row from the configured ThreadMetaStore
     (sqlite or memory).
     """
-    from app.gateway.agent_conversations import evidence_user_id
+    from app.gateway.agent_conversations import evidence_user_id, require_conversation
 
     operation_user_id = await evidence_user_id(request, thread_id, get_effective_user_id())
+    if await require_conversation(request, thread_id):
+        from app.gateway.conversation_people import require_alone
+        from app.gateway.routers.spaces import _actor
+
+        # Others in it refuse before work in flight does, which they may have started.
+        await require_alone(request.app.state.agent_conversations, thread_id, (await _actor(request)).subject_id)
     run_manager = get_run_manager(request)
     try:
         async with goal_thread_lock(thread_id):
@@ -834,14 +842,13 @@ async def _delete_thread_data_with_reservation(thread_id: str, request: Request)
     from app.gateway.agent_conversations import require_conversation
     from app.gateway.chat_cleanup import prepare_conversation_cleanup
     from app.gateway.chat_files import files_unavailable
-    from deerflow.agent_instances.contract import AgentPermission
     from deerflow.sandbox.lease import run_sync_lifecycle_operation
     from deerflow.sandbox.sandbox_provider import get_sandbox_provider
     from deerflow.spaces.backings import BackingUnavailable
     from deerflow.spaces.contract import InvalidPrincipal
     from deerflow.spaces.filesystem import FilesystemUnavailable, UnsafeSpacePath
 
-    if not await require_conversation(request, thread_id, permission=AgentPermission.MANAGE):
+    if not await require_conversation(request, thread_id):
         try:
             validate_thread_id(thread_id)
         except ValueError:
@@ -871,18 +878,41 @@ async def _delete_thread_data_impl(thread_id: str, request: Request, *, native_r
     # same owner, so they must not resolve their scope independently.
     user_id = cleanup_owner or get_effective_user_id()
     from app.gateway.agent_conversations import require_conversation
-    from deerflow.agent_instances.contract import AgentPermission
+    from app.gateway.refusals import SynthUnavailable
 
-    instance_conversation = await require_conversation(request, thread_id, permission=AgentPermission.MANAGE)
+    instance_conversation = await require_conversation(request, thread_id)
     if instance_conversation:
         # Logical deletion is the authorization linearization point. It locks
         # the instance parent against revocation, retains the binding tombstone,
         # and precedes the trusted cleanup tail in other persistence stores.
+        from app.gateway.conversation_people import people_refusal
+        from app.gateway.routers.spaces import _actor
+        from deerflow.agent_instances.conversation_people import PeopleRefusal, require_alone
+
+        authority = request.app.state.agent_conversations
+        person = (await _actor(request)).subject_id
+
+        async def alone(session):
+            await require_alone(authority, session, thread_id, person)
+
         thread_store = get_thread_store(request)
-        await thread_store.delete(thread_id, user_id=user_id)
+        try:
+            await thread_store.delete(thread_id, user_id=user_id, admission=alone)
+        except PeopleRefusal as error:
+            raise await people_refusal(error, await authority.described(thread_id), person) from None
         if await thread_store.get(thread_id, user_id=None) is not None:
-            raise HTTPException(404, "Agent conversation is unavailable")
-        user_id = None
+            raise SynthUnavailable()
+    return await delete_thread_remains(request, thread_id, user_id=None if instance_conversation else user_id, instance_conversation=instance_conversation, native_response=native_response)
+
+
+async def delete_thread_remains(request: Request, thread_id: str, *, user_id: str | None = None, instance_conversation: bool = True, native_response=None) -> ThreadDeleteResponse:
+    """What a deletion removes beside the row of a synth's conversation.
+
+    Its caller has admitted the deletion and holds the reservation; ``request``
+    needs only its ``app``.
+    """
+    from app.gateway.deps import get_thread_store
+
     run_manager = get_run_manager(request)
     batch_repo = getattr(request.app.state, "subagent_batch_repo", None)
     if batch_repo is not None:
@@ -1000,6 +1030,16 @@ async def _delete_thread_data_impl(thread_id: str, request: Request, *, native_r
     # by thread_id, so leaving one alive after the owner deletes the thread lets
     # a later caller who guesses the id reuse the retained page/cookies.
     if instance_conversation:
+        # Its working folder goes too, still under this delete's reservation; if this
+        # fails, the maintenance pass removes it.
+        agents = getattr(request.app.state, "agent_instances", None)
+        if agents is not None:
+            from deerflow.agent_instances.conversation_folders import remove_for_thread
+
+            try:
+                await remove_for_thread(agents, thread_id, reserved_by_caller=True)
+            except Exception as error:
+                logger.warning("Could not remove the folder of deleted conversation %s yet (%s)", sanitize_log_param(thread_id), type(error).__name__)
         return response
     try:
         from deerflow.community.browser_automation import get_browser_session_manager
@@ -1126,8 +1166,9 @@ async def _create_thread_locked(body: ThreadCreateRequest, request: Request, thr
         # Fail closed: missing, foreign, or archived projects are
         # indistinguishable at the API surface.
         raise HTTPException(status_code=404, detail="Project not found") from None
-    except ThreadOwnershipConflictError:
-        # Do not reveal that a caller-chosen id belongs to another user.
+    except (ThreadOwnershipConflictError, AgentDenied):
+        # Do not reveal that a caller-chosen id belongs to another user, or was
+        # a deleted conversation's.
         raise HTTPException(status_code=404, detail="Thread not found") from None
     except IntegrityError:
         # The idempotency read above and this insert are not atomic: a
@@ -1214,9 +1255,10 @@ async def _branch_thread_with_reservation(
 
     thread_store = get_thread_store(request)
 
-    from app.gateway.agent_conversations import execution_for_run
+    from app.gateway.synth_branch import admit_branch
 
-    source_execution = await execution_for_run(request, thread_id)
+    # A synth's conversation: its gate, before anything of the branch is read or written.
+    synth = await admit_branch(request, thread_id)
 
     source_record = await thread_store.get(thread_id)
     if source_record is None:
@@ -1257,21 +1299,21 @@ async def _branch_thread_with_reservation(
     new_thread_id = str(uuid.uuid4())
     from app.gateway.chat_branch import native_branch_scope
 
-    async with native_branch_scope(request, thread_id, new_thread_id, latest=branch_from_latest_turn, ordinary=source_execution is None) as native_mode:
-        return await _materialize_branch(
-            thread_id,
-            body,
-            request,
-            source_record=source_record,
-            source_accessor=source_accessor,
-            source_execution=source_execution,
-            snapshot=snapshot,
-            parent_checkpoint_id=parent_checkpoint_id,
-            replay_base_tuple=replay_base_tuple,
-            branch_from_latest_turn=branch_from_latest_turn,
-            new_thread_id=new_thread_id,
-            native_mode=native_mode,
-        )
+    options = {
+        "source_record": source_record,
+        "source_accessor": source_accessor,
+        "snapshot": snapshot,
+        "parent_checkpoint_id": parent_checkpoint_id,
+        "replay_base_tuple": replay_base_tuple,
+        "branch_from_latest_turn": branch_from_latest_turn,
+        "new_thread_id": new_thread_id,
+    }
+    if synth is not None:
+        # The branch thread is reserved before anything of it is written, and held until the answer.
+        async with get_run_manager(request).reserve_thread_operation(new_thread_id, kind=ThreadOperationKind.branch, user_id=synth.actor.subject_id):
+            return await _materialize_branch(thread_id, body, request, synth=synth, native_mode=None, **options)
+    async with native_branch_scope(request, thread_id, new_thread_id, latest=branch_from_latest_turn, ordinary=True) as native_mode:
+        return await _materialize_branch(thread_id, body, request, synth=None, native_mode=native_mode, **options)
 
 
 async def _materialize_branch(
@@ -1281,13 +1323,81 @@ async def _materialize_branch(
     *,
     source_record,
     source_accessor,
-    source_execution,
+    synth,
     snapshot,
     parent_checkpoint_id,
     replay_base_tuple,
     branch_from_latest_turn,
     new_thread_id,
     native_mode,
+):
+    if synth is None:
+        return await _materialize_branch_rows(
+            thread_id,
+            body,
+            request,
+            source_record=source_record,
+            source_accessor=source_accessor,
+            synth=None,
+            snapshot=snapshot,
+            parent_checkpoint_id=parent_checkpoint_id,
+            replay_base_tuple=replay_base_tuple,
+            branch_from_latest_turn=branch_from_latest_turn,
+            new_thread_id=new_thread_id,
+            native_mode=native_mode,
+        )
+    created = []
+    try:
+        return await _materialize_branch_rows(
+            thread_id,
+            body,
+            request,
+            source_record=source_record,
+            source_accessor=source_accessor,
+            synth=synth,
+            snapshot=snapshot,
+            parent_checkpoint_id=parent_checkpoint_id,
+            replay_base_tuple=replay_base_tuple,
+            branch_from_latest_turn=branch_from_latest_turn,
+            new_thread_id=new_thread_id,
+            native_mode=native_mode,
+            created=created,
+        )
+    except BaseException:
+        # A refused or failed branch is deleted before the answer, still under its reservation:
+        # thread, checkpoints, events and folder. Its binding stays, as after any Delete.
+        if created:
+            from app.gateway.deps import get_thread_store
+            from app.gateway.refusals import SynthUnavailable
+
+            try:
+                try:
+                    await _delete_thread_data_with_reservation(new_thread_id, request)
+                except SynthUnavailable:
+                    # The person's access ended while the branch was made, so the delete refuses them:
+                    # the host removes what the branch made, which no one else has seen.
+                    await get_thread_store(request).delete(new_thread_id, user_id=None)
+                    await delete_thread_remains(request, new_thread_id)
+            except Exception as error:
+                logger.warning("A failed branch %s stays until it is removed (%s)", sanitize_log_param(new_thread_id), type(error).__name__)
+        raise
+
+
+async def _materialize_branch_rows(
+    thread_id,
+    body,
+    request,
+    *,
+    source_record,
+    source_accessor,
+    synth,
+    snapshot,
+    parent_checkpoint_id,
+    replay_base_tuple,
+    branch_from_latest_turn,
+    new_thread_id,
+    native_mode,
+    created=None,
 ):
     from app.gateway.deps import get_thread_store
 
@@ -1325,19 +1435,15 @@ async def _materialize_branch(
             branch_metadata[_BRANCH_TITLE_SEQUENCE_METADATA_KEY] = title_sequence
     thread_owner_user_id = get_trusted_internal_owner_user_id(request)
     thread_owner_kwargs = {"user_id": thread_owner_user_id} if thread_owner_user_id else {}
-    if source_execution is not None:
-        from deerflow.agent_instances.contract import AgentPermission
+    rewrite = None
+    if synth is not None:
+        from app.gateway.synth_branch import Rewrite
 
-        await source_execution.validate()
-        await source_execution.authority.create(
-            actor=source_execution.requester,
-            instance_id=source_execution.instance.id,
-            thread_id=new_thread_id,
-            metadata=branch_metadata,
-            display_name=display_name,
-            permission=AgentPermission.USE | AgentPermission.MANAGE,
-            source_thread_id=thread_id,
-        )
+        await synth.create(new_thread_id, metadata=branch_metadata, display_name=display_name)
+        created.append(new_thread_id)
+        # The whole working folder, whichever reply was chosen; the copied paths then name it.
+        await synth.copy(new_thread_id)
+        rewrite = Rewrite(thread_id, new_thread_id)
 
     # Copy materialized values with replace semantics: reducer channels must
     # not re-merge an already-aggregated value, so every copied reducer value
@@ -1361,6 +1467,8 @@ async def _materialize_branch(
         for key, value in source_values.items():
             if key in _BRANCH_EXCLUDED_CHANNELS:
                 continue
+            if rewrite is not None:
+                value = rewrite(value)
             if key in branch_reducer_fields:
                 values[key] = Overwrite(list(value) if key == "messages" and isinstance(value, list) else value)
             else:
@@ -1414,7 +1522,7 @@ async def _materialize_branch(
         branch_assistant_id = None
 
     async def _write_branch_row(project_id: str | None) -> dict | None:
-        if source_execution is not None:
+        if synth is not None:
             # The instance authority already wrote this row. Branch history
             # seeding still needs its identity to admit the seed producer.
             return await thread_store.get(new_thread_id, user_id=None)
@@ -1451,8 +1559,9 @@ async def _materialize_branch(
     # visible only through the checkpoint overlay until it is re-branched.
     try:
         async with reserve_history_seed(request, new_thread_id) as reservation:
+            seeded = _checkpoint_messages(snapshot)
             seed_events = build_branch_history_seed_events(
-                _checkpoint_messages(snapshot),
+                rewrite(seeded) if rewrite is not None else seeded,
                 thread_id=new_thread_id,
                 run_id_prefix=f"branch-seed-{new_thread_id}",
                 parent_thread_id=thread_id,
@@ -1468,8 +1577,10 @@ async def _materialize_branch(
         logger.exception("Failed to seed branch history run-events for thread %s", sanitize_log_param(new_thread_id))
         history_seed_mode = "failed"
 
-    if source_execution is not None:
-        workspace_clone_mode = "shared_agent_home"
+    if synth is not None:
+        from app.gateway.synth_branch import WORKSPACE_CLONE_MODE
+
+        workspace_clone_mode = WORKSPACE_CLONE_MODE
     elif native_mode is not None:
         workspace_clone_mode = native_mode
     elif branch_from_latest_turn:
@@ -1494,11 +1605,14 @@ async def search_threads(body: ThreadSearchRequest, request: Request) -> list[Th
     Delegates to the configured ThreadMetaStore implementation
     (SQL-backed for sqlite/postgres, Store-backed for memory mode).
     """
+    from app.gateway.agent_conversations import synth_reads_allowed
     from app.gateway.agent_discovery import thread_bindings
     from app.gateway.deps import get_thread_store
     from deerflow.persistence.thread_meta import InvalidMetadataFilterError
+    from deerflow.persistence.thread_meta.sql import ThreadMetaRepository
 
     repo = get_thread_store(request)
+    visibility = {"include_synths": synth_reads_allowed(request)} if isinstance(repo, ThreadMetaRepository) else {}
     # Three-state project filter: key absent → no filter; explicit null →
     # unassigned threads only; string → members of that project.
     project_filter = body.project_id if "project_id" in body.model_fields_set else PROJECT_FILTER_UNSET
@@ -1511,6 +1625,7 @@ async def search_threads(body: ThreadSearchRequest, request: Request) -> list[Th
             project_id=project_filter,
             limit=body.limit,
             offset=body.offset,
+            **visibility,
         )
     except InvalidMetadataFilterError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -1715,7 +1830,7 @@ async def get_thread(thread_id: ThreadId, request: Request, require_thread_bindi
         created_at=coerce_iso(record.get("created_at", "")),
         updated_at=coerce_iso(record.get("updated_at", "")),
         metadata=record.get("metadata", {}),
-        values=serialize_channel_values_for_api(snapshot.values),
+        values=hide_context(request, thread_id, serialize_channel_values_for_api(snapshot.values)),
         agent_instance=bindings.get(thread_id),
     )
 
@@ -1789,9 +1904,8 @@ async def synthesize_thread_goal_from_chat(thread_id: ThreadId, body: ThreadGoal
     its own existing run path.
     """
     from app.gateway.agent_conversations import require_conversation
-    from deerflow.agent_instances.contract import AgentPermission
 
-    await require_conversation(request, thread_id, permission=AgentPermission.MANAGE)
+    await require_conversation(request, thread_id)
     # Best-effort pre-check: has_inflight reads this worker's registry, so a
     # multi-worker deployment can miss a peer's run. Missing it costs one
     # wasted synthesis; the save-time reservation below still rejects. A
@@ -1844,7 +1958,7 @@ async def synthesize_thread_goal_from_chat(thread_id: ThreadId, body: ThreadGoal
     # Checked ahead of the model call, not at save time: a denied profile
     # must never receive the conversation even transiently.
     user = await get_current_user_from_request(request)
-    await require_conversation(request, thread_id, permission=AgentPermission.MANAGE)
+    await require_conversation(request, thread_id)
     await asyncio.to_thread(authorize_model_use, user, None, is_internal=_is_internal_caller(request, user), app_config=app_config)
 
     # The synthesis call runs outside every lock/reservation: a model call can
@@ -1873,7 +1987,7 @@ async def synthesize_thread_goal_from_chat(thread_id: ThreadId, body: ThreadGoal
             # any checkpoint write) that landed during the model call means the
             # objective was composed from a conversation that is no longer
             # current, and saving it would silently clobber the newer state.
-            await require_conversation(request, thread_id, permission=AgentPermission.MANAGE)
+            await require_conversation(request, thread_id)
             await write_thread_goal(checkpointer, thread_id, goal, as_node="goal", expected_checkpoint_id=source_checkpoint_id)
             # Match PUT/DELETE /goal: a new goal supersedes queued subagent-batch
             # continuations that were scheduled under the previous one.
@@ -2009,7 +2123,7 @@ async def get_thread_state(thread_id: ThreadId, request: Request) -> ThreadState
     tasks_raw = snapshot.tasks or ()
     tasks = [{"id": getattr(task, "id", ""), "name": getattr(task, "name", "")} for task in tasks_raw]
 
-    values = serialize_channel_values_for_api(snapshot.values)
+    values = hide_context(request, thread_id, serialize_channel_values_for_api(snapshot.values))
     messages = values.get("messages")
     if isinstance(messages, list) and messages:
         # Same reason as the history endpoint: a client reading the checkpoint
@@ -2019,7 +2133,8 @@ async def get_thread_state(thread_id: ThreadId, request: Request) -> ThreadState
     return ThreadStateResponse(
         values=values,
         next=list(snapshot.next or ()),
-        metadata=metadata,
+        # The writes of a step hold the messages it added, the memory among them.
+        metadata=hide_context(request, thread_id, metadata),
         checkpoint={"id": checkpoint_id, "ts": coerce_iso(created_at)},
         checkpoint_id=checkpoint_id,
         parent_checkpoint_id=parent_checkpoint_id,
@@ -2031,9 +2146,18 @@ async def get_thread_state(thread_id: ThreadId, request: Request) -> ThreadState
 @router.post("/{thread_id}/state", response_model=ThreadStateResponse)
 @require_permission("threads", "write", owner_check=True, require_existing=True)
 async def update_thread_state(thread_id: ThreadId, body: ThreadStateUpdateRequest, request: Request) -> ThreadStateResponse:
-    """Replace selected thread-state fields through the materialized graph."""
+    """Replace selected thread-state fields through the materialized graph.
+
+    Of a synth's conversation, only the title: anything else could change what
+    another person wrote, or what a person added later is shown.
+    """
+    from app.gateway.agent_conversations import require_conversation
     from app.gateway.deps import get_thread_store
 
+    if await require_conversation(request, thread_id):
+        title = (body.values or {}).get("title")
+        if set(body.values or {}) != {"title"} or not isinstance(title, str) or not title.strip() or body.checkpoint_id is not None or body.checkpoint is not None or body.as_node is not None:
+            raise HTTPException(501, "Only the title of a synth's conversation can be changed here")
     thread_store = get_thread_store(request)
     # Validate external roles before materializing a graph or reserving a write.
     values = strip_server_owned_state_metadata(dict(body.values or {}))
@@ -2141,9 +2265,9 @@ async def update_thread_state(thread_id: ThreadId, body: ThreadStateUpdateReques
     tasks = [{"id": getattr(task, "id", ""), "name": getattr(task, "name", "")} for task in tasks_raw]
 
     return ThreadStateResponse(
-        values=serialize_channel_values_for_api(snapshot.values),
+        values=hide_context(request, thread_id, serialize_channel_values_for_api(snapshot.values)),
         next=list(snapshot.next or ()),
-        metadata=metadata,
+        metadata=hide_context(request, thread_id, metadata),
         checkpoint={"id": checkpoint_id, "ts": coerce_iso(created_at)},
         checkpoint_id=checkpoint_id,
         parent_checkpoint_id=parent_checkpoint_id,
@@ -2313,7 +2437,7 @@ async def get_thread_history(
 
                 messages = materialized_values.get("messages")
                 if messages:
-                    serialized_msgs = serialize_channel_values_for_api({"messages": messages}).get("messages", [])
+                    serialized_msgs = hide_context(request, thread_id, serialize_channel_values_for_api({"messages": messages})).get("messages", [])
                     try:
                         from app.gateway.routers.thread_runs import stamp_turn_duration_on_last_ai
 

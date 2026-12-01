@@ -176,9 +176,12 @@ async def bind_conversation_files(*, request, source_ids, reader, destination, r
                 row = await get_thread_store(ctx).get(thread_id, user_id=owner_id)
                 if row and row.get("user_id") == owner_id and _incarnation(row):
                     try:
-                        bound[thread_id] = (_incarnation(row), await conversation_scope(ctx, thread_id))
+                        scope = await conversation_scope(ctx, thread_id)
                     except HTTPException:
                         continue
+                    if scope[0] == "ordinary":
+                        # A synth's conversation is not read into another one.
+                        bound[thread_id] = (_incarnation(row), scope)
     except Exception:
         logger.warning("Cannot bind referenced file access", exc_info=True)
         return reader

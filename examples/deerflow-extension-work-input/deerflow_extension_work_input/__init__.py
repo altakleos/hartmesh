@@ -42,9 +42,9 @@ async def respond(payload, context):
     request = await context.human_input.call("get", {"request_id": payload["request_id"]})
     if request["purpose"] != "information":
         return {"status": "invalid", "message": "This form supplies facts only; use Attention for decisions and reviews"}
-    text = f"Supplier: {payload['supplier']}\nDelivery: {payload['delivery']}\nQuoted total: {payload['currency']} {payload['quoted_total']}\nExample quote form checked field format only; commercial facts await AI employee assessment."
+    text = f"Supplier: {payload['supplier']}\nDelivery: {payload['delivery']}\nQuoted total: {payload['currency']} {payload['quoted_total']}\nExample quote form checked field format only; commercial facts await synth assessment."
     receipt = await context.human_input.call("respond", {"request_id": payload["request_id"], "body": {key: payload[key] for key in ("operation_id", "expected_request_revision", "expected_assignment_revision")} | {"text": text}})
-    return {"status": "supplied", "receipt": receipt, "validation": "Example checked field format only; commercial facts await AI employee assessment."}
+    return {"status": "supplied", "receipt": receipt, "validation": "Example checked field format only; commercial facts await synth assessment."}
 
 
 def contribution(*, enabled=True):

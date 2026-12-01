@@ -7,7 +7,7 @@ With `AgentInstances.residents=None`, instance preparation and completion keep
 their existing path.
 The installation includes durable restoration, exact preparation correlation,
 Work admission/replay, completion, maintenance and shutdown. Compose defaults
-permit one AI assistant per person and ten company AI employees, with managed
+permit five synths per person and ten overall, with managed
 storage enabled even when its seven planning keys are absent.
 There is no database schema change in this integration.
 

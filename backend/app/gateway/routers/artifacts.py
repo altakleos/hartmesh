@@ -377,17 +377,9 @@ async def get_artifact(thread_id: ThreadId, path: str, request: Request, downloa
     if await require_conversation(request, thread_id):
         if raw_transfer:
             raise HTTPException(501, "Metadata and raw streaming are unavailable for this artifact source")
-        from app.gateway.routers.spaces import SpaceFileResponse, _actor, _service
-        from deerflow.agent_instances import agent_access
+        from app.gateway.conversation_file_home import agent_artifact
 
-        prefix = "mnt/user-data/outputs/"
-        if not path.startswith(prefix):
-            raise HTTPException(404, "Only instance home outputs are delivered as artifacts")
-        authority = request.app.state.agent_conversations
-        instance_id = await authority.binding(thread_id)
-        actor = await _actor(request)
-        instance = await authority.instances.get(actor=actor, instance_id=instance_id)
-        return SpaceFileResponse(_service(request), agent_access.area(instance, actor), instance.home_id, "outputs/" + path[len(prefix) :], download)
+        return await agent_artifact(request, thread_id, path, download)
     # Trusted internal callers may act on behalf of a thread's owner via the
     # owner-user-id header (honored only after the internal token validates).
     # The header carries the raw platform owner id, while runs store files

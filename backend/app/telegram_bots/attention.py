@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 
 from app.telegram_bots.attention_authority import current_attention
 from app.telegram_bots.authority import AuthorityUnavailable
+from app.telegram_bots.questions import answerable
 from app.telegram_bots.work_lists import WorkListMethods
 from deerflow.agent_instances.human_input import HumanInput
 from deerflow.agent_instances.paging import utc
@@ -51,10 +52,9 @@ class AttentionReader(WorkListMethods):
         requests = await complete(HumanInput(self.work), view="all", can_write="agents:write" in held)
         if await self._current(link) != basis:
             raise AuthorityUnavailable()
-        pending = [row for row in requests if row["state"] == "pending" and row["recipient_id"] == link.owner_user_id and not row["needs_routing"] and (row["can_respond"] if row["purpose"] == "information" else row["can_manage"])]
-        routing = [row for row in requests if row["state"] != "closed" and row["needs_routing"] and row["can_manage"]]
-        actionable = {row["work_id"] for row in pending + routing}
-        answered = {row["work_id"] for row in requests if row["state"] == "answered" and row["recipient_id"] == link.owner_user_id and not row["needs_routing"]}
+        pending = [row for row in requests if row["state"] == "pending" and answerable(row)]
+        actionable = {row["work_id"] for row in pending}
+        answered = {row["work_id"] for row in requests if row["state"] == "answered" and answerable(row)}
 
         def rank(row):
             attempt = row.get("attempt") or {}
@@ -75,5 +75,4 @@ class AttentionReader(WorkListMethods):
             "work": sorted(records, key=rank),
             "requests": requests,
             "pending": sorted(pending, key=lambda row: (_time(row["created_at"]), row["id"])),
-            "routing": sorted(routing, key=lambda row: (_time(row["created_at"]), row["id"])),
         }

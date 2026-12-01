@@ -198,7 +198,6 @@ async def test_fresh_answer_rejects_coherent_input_changes_after_action_staging(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("damage", ["claim", "grant", "input", "choices"])
 async def test_final_sdk_notice_authority_rejects_late_changes(work_delivery, monkeypatch, damage):
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 
     e = work_delivery
     _, inputs, _, _, _ = await offer(e, deliver=False)
@@ -212,7 +211,7 @@ async def test_final_sdk_notice_authority_rejects_late_changes(work_delivery, mo
                 if damage == "claim":
                     (await writer.get(TelegramOutboxRow, e.identity)).claim_id = "different-owner"
                 elif damage == "grant":
-                    (await writer.get(AgentInstanceGrantRow, (e.link.agent_ref, e.link.owner_user_id))).permissions = 1
+                    await e.db.hold(writer, e.link.agent_ref, e.link.owner_user_id, None)
                 elif damage == "input":
                     (await writer.get(TelegramInboundMarkRow, (e.link.id, 900, e.link.chat_id))).route_complete = True
                 else:

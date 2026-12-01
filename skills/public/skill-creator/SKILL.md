@@ -64,7 +64,7 @@ In DeerFlow, the sandbox filesystem is isolated. Files written with `write_file`
 
 6. **Updating an existing skill**: use `skill_manage(action="edit")` or `skill_manage(action="patch")`. Do NOT copy to `/tmp/` first — `skill_manage` handles the per-user storage directly.
 
-7. **Scripts take their paths as arguments**. The workspace of an AI assistant or AI employee has no `/mnt/user-data/workspace`, `uploads` or `outputs` directory. Those names are translated in commands and file paths, but not inside files. A script with a fixed `/mnt/user-data/...` path fails there with "No such file or directory": pass the path on the command line, or use a path relative to the current directory.
+7. **Scripts take their paths as arguments**. The workspace of a synth has no `/mnt/user-data/workspace`, `uploads` or `outputs` directory. Those names are translated in commands and file paths, but not inside files. A script with a fixed `/mnt/user-data/...` path fails there with "No such file or directory": pass the path on the command line, or use a path relative to the current directory.
 
 ### Workflow in DeerFlow
 

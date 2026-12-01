@@ -246,7 +246,8 @@ async def test_album_send_new_preserves_all_actual_inputs_in_one_publication(wor
                 sent, body = await publish(e, turns, started[-1], monkeypatch, tmp_path)
                 assert sent.files == []
                 files = body["input"]["messages"][0]["additional_kwargs"]["files"]
-                assert len(files) == 2 and {file["path"] for file in files} == {"/mnt/user-data/uploads/statement.pdf", "/mnt/user-data/uploads/part-two.pdf"}
+                folder = f"/mnt/spaces/home/conversations/{files[0]['path'].split('/')[5]}/uploads/"
+                assert len(files) == 2 and {file["path"] for file in files} == {folder + "statement.pdf", folder + "part-two.pdf"}
                 async with e.db.sessions() as reader:
                     selected = await reader.get(TelegramCallbackRow, callback.id)
                     owner = selected.payload["publication_owner"]
@@ -447,7 +448,6 @@ async def test_reopen_cannot_redirect_coherently_changed_group_to_another_reques
                 question="Other question?",
                 reason="Other context",
                 expected_response="A different answer",
-                recipient_id=e.link.owner_user_id,
             ),
         )
         async with e.db.sessions.begin() as writer:
@@ -656,26 +656,9 @@ async def test_reopen_album_after_question_closes_keeps_both_members_for_new_cho
 
 
 @pytest.mark.asyncio
-async def test_album_metadata_recovery_keeps_send_new_after_inspect_is_removed(work_delivery, monkeypatch, tmp_path):
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
-
-    e = work_delivery
-    async with collected_album(e, monkeypatch, tmp_path) as (_request, root, reads):
-        async with e.db.sessions.begin() as writer:
-            (await writer.get(AgentInstanceGrantRow, (e.link.agent_ref, e.link.owner_user_id))).permissions = 1
-        assert await e.channel._services.work_text_inputs.files.albums.submit(e.channel, root)
-        async with e.db.sessions() as reader:
-            mark = await reader.get(TelegramInboundMarkRow, (e.link.id, 900, e.link.chat_id))
-            notice = await reader.get(TelegramOutboxRow, mark.route_basis["work_album_recovery"]["notice_id"])
-            assert [line[0]["kind"] for line in notice.payload["product_keyboard_basis"]] == ["prompt_send_new", "prompt_discard"]
-        assert not reads
-
-
-@pytest.mark.asyncio
 async def test_group_offer_rechecks_use_with_its_final_input_snapshot(work_delivery, monkeypatch, tmp_path):
     from app.telegram_bots.commands import _FixedGuard
     from deerflow.agent_instances.contract import AgentDenied
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 
     e, changed = work_delivery, []
     async with collected_album(e, monkeypatch, tmp_path) as (request, root, reads):
@@ -687,7 +670,7 @@ async def test_group_offer_rechecks_use_with_its_final_input_snapshot(work_deliv
             mark = await writer.get(TelegramInboundMarkRow, (e.link.id, 900, e.link.chat_id))
             if "work_album_recovery" in mark.route_basis and not changed:
                 changed.append(True)
-                (await writer.get(AgentInstanceGrantRow, (e.link.agent_ref, e.link.owner_user_id))).permissions = 2
+                await e.db.hold(writer, e.link.agent_ref, e.link.owner_user_id, None)
                 await writer.flush()
             return result
 

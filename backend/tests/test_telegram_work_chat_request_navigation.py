@@ -72,7 +72,6 @@ async def test_question_preview_rechecks_original_view_and_access_after_provider
     from app.gateway import authz
     from app.telegram_bots import work_request_source as module
     from app.telegram_bots.work_digest_projection import DigestProjection
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 
     e = work_delivery
     owner = await installed_work_runtime(e)
@@ -104,7 +103,7 @@ async def test_question_preview_rechecks_original_view_and_access_after_provider
                     elif change == "changed_target":
                         (await writer.get(TelegramCallbackRow, button.id)).target_id = "f" * 32
                     else:
-                        (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.link.owner_user_id))).permissions = 1
+                        await e.db.hold(writer, e.instance.id, e.link.owner_user_id, None)
                 changed.append(True)
             return held
 

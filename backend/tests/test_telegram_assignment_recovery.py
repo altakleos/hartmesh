@@ -12,7 +12,6 @@ from test_telegram_work_actions import actions as actions
 
 from app.telegram_bots.assign import DraftAssignment
 from app.telegram_bots.callbacks import CallbackRefused
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 
 
 @pytest.mark.asyncio
@@ -51,7 +50,7 @@ async def test_expired_parent_allows_explicit_recovery_of_its_admitted_no_due_ch
     identity = uuid4().hex
     await e.acts.stage_delegate(e.link, source.id, operation_id=identity)
     async with e.db.sessions.begin() as writer:
-        (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.link.owner_user_id))).permissions = 3
+        await e.db.hold(writer, e.instance.id, e.link.owner_user_id, "shared")
     real = e.human.work.delegate
 
     async def defer_child(**kwargs):
@@ -87,7 +86,7 @@ async def test_conclusive_no_due_child_refusal_is_reported_as_unsaved(actions, m
     identity = uuid4().hex
     await e.acts.stage_delegate(e.link, source.id, operation_id=identity)
     async with e.db.sessions.begin() as writer:
-        (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.link.owner_user_id))).permissions = 3
+        await e.db.hold(writer, e.instance.id, e.link.owner_user_id, "shared")
     real = e.human.work.delegate
 
     async def refuse(**kwargs):
@@ -115,7 +114,7 @@ async def test_no_due_fallback_never_truncates_a_full_criterion(actions):
     identity = uuid4().hex
     await e.acts.stage_delegate(e.link, source.id, operation_id=identity)
     async with e.db.sessions.begin() as writer:
-        (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.link.owner_user_id))).permissions = 3
+        await e.db.hold(writer, e.instance.id, e.link.owner_user_id, "shared")
     result = await e.acts.check(identity)
     assert result.state == "refused" and result.reason == "draft-too-long" and not result.operation_ids
     async with e.db.sessions() as reader:

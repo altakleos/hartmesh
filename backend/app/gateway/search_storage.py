@@ -10,7 +10,6 @@ from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import aliased
 
 from app.gateway.agent_conversations import _authority
-from deerflow.agent_instances.contract import AgentPermission
 from deerflow.persistence.agent_instances.model import AgentConversationRow
 from deerflow.persistence.models.run_event import RunEventRow, RunEventThreadSeqRow
 from deerflow.persistence.run.model import RunRow
@@ -40,6 +39,9 @@ async def sql_threads(corpus, *, check_actor):
         bound = aliased(AgentConversationRow)
         stmt = stmt.add_columns(bound.instance_id).outerjoin(bound, bound.thread_id == tm.thread_id)
     stmt = stmt.where(await store._scope(corpus.user_id))
+    marks = store.own_marks(corpus.user_id)
+    if marks is not None:
+        stmt = stmt.add_columns(marks.bound.label("bound"), marks.pinned.label("own_pinned"), marks.archived.label("own_archived")).outerjoin(marks.table, marks.on)
     async with store._sf() as session:
         rows = (await session.execute(stmt)).mappings().all()
     if authority is not None and any(row["instance_id"] is not None for row in rows):
@@ -53,7 +55,10 @@ async def sql_threads(corpus, *, check_actor):
             continue
         if row["project_id"] is not None:
             metadata = {**metadata, "deerflow_project_id": row["project_id"]}
-        yield corpus.project_thread({**row, "created_at": coerce_iso(row["created_at"]), "metadata": metadata})
+        record = {**row, "created_at": coerce_iso(row["created_at"]), "metadata": metadata}
+        if marks is not None:
+            record = store.with_own_marks(record, row["bound"], row["own_pinned"], row["own_archived"])
+        yield corpus.project_thread(record)
 
 
 async def index_heads(corpus, threads, *, session=None):
@@ -133,7 +138,7 @@ async def admit_index_write(corpus, session, thread):
         authority = _authority(corpus.request) if corpus.request is not None else None
         if authority is None or store.instance_authority is not authority or (await _actor(corpus.request)).subject_id != corpus.user_id:
             return False
-        if not await authority.locked_permission(session, thread.thread_id, corpus.user_id, permission=AgentPermission.INSPECT):
+        if not await authority.locked_permission(session, thread.thread_id, corpus.user_id, shared=True):
             return False
     seat = await session.get(UserRow, corpus.user_id, with_for_update={"read": True})
     from app.gateway.auth.repositories.sqlite import SQLiteUserRepository

@@ -110,7 +110,7 @@ async def test_default_supervisor_joins_actual_proposal_consent_worker_report_an
             assert attempt.run_id != first.run_id and attempt.thread_id != first_run.thread_id
             assert (await reader.get(RunRow, attempt.run_id)).thread_id == attempt.thread_id
             binding = await reader.get(AgentConversationRow, attempt.thread_id)
-            assert (binding.instance_id, binding.requester_id, binding.creation_id) == (e.instance.id, e.link.owner_user_id, attempt.activation_id)
+            assert (binding.instance_id, binding.requester_id, binding.kind, binding.work_id) == (e.instance.id, e.link.owner_user_id, "assignment", attempt.work_id)
             event = await reader.scalar(select(AgentWorkEventRow).where(AgentWorkEventRow.operation_id == operation))
             assert event is not None and event.actor_kind == "nonhuman" and event.work_id == attempt.work_id, wire.errors
             assert event.request["statement"] == statement and event.action == "outcome"

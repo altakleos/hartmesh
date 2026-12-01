@@ -74,11 +74,11 @@ async def test_enabled_native_screenshots_without_owning_host_refuse_caller_path
 
 
 @pytest.mark.asyncio
-async def test_ai_employee_execution_never_selects_human_screenshot_storage(monkeypatch):
+async def test_synth_execution_never_selects_human_screenshot_storage(monkeypatch):
     from deerflow_extension_api.storage import StorageUnsupported
 
     from deerflow.spaces import chat_screenshots
 
     monkeypatch.setattr(chat_screenshots, "current_environment", lambda: object())
-    with pytest.raises(StorageUnsupported, match="AI employee"):
+    with pytest.raises(StorageUnsupported, match="synth runs"):
         await chat_screenshots.native_screenshot_writer("chat-a")

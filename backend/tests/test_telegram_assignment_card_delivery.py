@@ -58,7 +58,6 @@ async def test_draft_preview_is_a_durable_reply_and_creates_no_work(work_deliver
 @pytest.mark.asyncio
 @pytest.mark.parametrize("change", ["draft", "input", "inspect"])
 async def test_final_draft_sdk_fence_rejects_changed_source_or_grant(work_delivery, monkeypatch, change):
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
     from deerflow.persistence.telegram_bots.model import TelegramInboundMarkRow
 
     e = work_delivery
@@ -79,7 +78,7 @@ async def test_final_draft_sdk_fence_rejects_changed_source_or_grant(work_delive
                     row = await writer.get(TelegramInboundMarkRow, (inbox.link_id, inbox.message_id, inbox.chat_id))
                     row.sanitized_input = {"command": "help"}
                 else:
-                    (await writer.get(AgentInstanceGrantRow, (e.link.agent_ref, e.link.owner_user_id))).permissions = 1
+                    await e.db.hold(writer, e.link.agent_ref, e.link.owner_user_id, None)
         return result
 
     monkeypatch.setattr(sources.settings, "get", retire)

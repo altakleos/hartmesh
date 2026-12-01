@@ -39,7 +39,7 @@ def answer_data(mark):
     if data["version"] == 2:
         if type(data["original"]) is not dict or data["original"].get("type") != "voice" or type(data["locale"]) is not str:
             raise CallbackRefused()
-        if data["purpose"] not in {"answer", "work_comment", "cannot_provide", "wrong_recipient"} or data["prompt_id"] is not None and (type(data["prompt_id"]) is not str or len(data["prompt_id"]) != 32):
+        if data["purpose"] not in {"answer", "work_comment", "cannot_provide"} or data["prompt_id"] is not None and (type(data["prompt_id"]) is not str or len(data["prompt_id"]) != 32):
             raise CallbackRefused()
     if "resume" in data and (data["version"] != 2 or data["purpose"] != "answer"):
         raise CallbackRefused()
@@ -218,7 +218,7 @@ class _NoticeProjection:
         latest = host.plans.outbox._sending(binding, notice, link_id=link.id, part_id=captured.part["part_id"], claim_owner=captured.claim_owner, claim_id=captured.claim_id, token_revision=captured.token_revision)
         if latest != captured or not same_input(mark, self.origin):
             raise DeliveryClaimRetired()
-        if target.custody == "company" and policy == "protected" and not captured.part.get("protect_content"):
+        if policy == "protected" and not captured.part.get("protect_content"):
             raise DeliveryClaimRetired()
         data = answer_data(mark)
         if mark.route_kind != "work_answer" or mark.route_complete or mark.operation_ids or data.get("notice_id") != notice.id or mark.message_thread_id != notice.message_thread_id or mark.message_thread_id != parent.message_thread_id:
@@ -234,7 +234,7 @@ class _NoticeProjection:
         acknowledged_parts(notice, notice_recipes(notice, data, mark.message_id), sending_part_id=captured.part["part_id"])
         source = acknowledged_source(link, parent)
         answer_source_input(parent, mark, data)
-        if source.request["purpose"] != "information" and not agent_access.manages(permissions, agent_access.MANAGE_WORK):
+        if source.request["purpose"] != "information" and not agent_access.manages(permissions):
             raise ProductSourceRetired()
         if source.request["id"] != data["request_id"] or source.work["id"] != data["work_id"] or not same_body(source.seen, data["seen"]) or parent.payload["presentation_version"] != data["presentation_version"]:
             raise ProductSourceRetired()

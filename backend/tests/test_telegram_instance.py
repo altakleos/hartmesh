@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+from _storage_spaces_test_support import EveryHomeMoved
 from _telegram_repository_test_support import code_of, employee_definition_row
 from _telegram_repository_test_support import db as db
 from sqlalchemy import select, update
@@ -11,8 +12,9 @@ from test_telegram_bot_adapter import build, start
 from test_telegram_threads import close, inbound, origin
 from test_telegram_threads_http import http_environment
 
-from deerflow.agent_instances.contract import AgentDenied, AgentPermission
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentInstanceRow, AgentProtectedContextRow
+from app.gateway.auth.models import User
+from deerflow.agent_instances.contract import AgentDenied
+from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.spaces.model import SpaceRow
 from deerflow.persistence.telegram_bots.model import TelegramOutboxRow
 from deerflow.spaces.contract import PrincipalRef
@@ -22,8 +24,6 @@ pytestmark = pytest.mark.asyncio
 
 async def instance_environment(db, monkeypatch):
     e = await http_environment(db, monkeypatch)
-    async with db.engine.begin() as connection:
-        await connection.run_sync(lambda sync: AgentProtectedContextRow.__table__.create(sync, checkfirst=True))
     instance_id, home = uuid4().hex, uuid4().hex
     owner = e.link.owner_user_id
     async with db.sessions.begin() as writer:
@@ -36,10 +36,10 @@ async def instance_environment(db, monkeypatch):
                 id=instance_id,
                 principal_id="agent:" + instance_id,
                 name="Fixture employee",
-                custody="company",
-                owner_id=None,
+                owner_id=owner,
                 creator_id=owner,
-                supervisor_id=owner,
+                sharing="shared",
+                owner_set_how="created",
                 definition_revision=definition.revision,
                 home_id=home,
                 status="active",
@@ -48,8 +48,6 @@ async def instance_environment(db, monkeypatch):
                 creation_request={},
             )
         )
-        await writer.flush()
-        writer.add(AgentInstanceGrantRow(instance_id=instance_id, user_id=owner, permissions=1))
     await e.channel.stop()
     await db.links.remove(e.link.id, actor_id=owner)
     link = await db.links.add(owner_user_id=owner, agent_kind="instance", agent_ref=instance_id, bot_id=9_000_000_002, bot_username="instance_fixture_bot", encrypted_token="wrapped-fixture", actor_id=owner)
@@ -61,7 +59,7 @@ async def instance_environment(db, monkeypatch):
         username=None,
         code=code_of(await db.links.mint_code(link)),
         start_identity={"update_id": 202, "message_id": 102, "chat_id": 7_000_000_001},
-        hello_parts=[{"source_ref": {"key": "hello.employee", "values": {"agent": "Fixture employee", "email": "fixture@example.test"}}}, {"source_ref": {"key": "hello.privacy", "values": {}}}],
+        hello_parts=[{"source_ref": {"key": "hello.synth", "values": {"name": "Fixture employee", "email": "fixture@example.test"}}}, {"source_ref": {"key": "hello.privacy", "values": {}}}],
     )
     transport = await build(db, connected=False, link=link, construct_off_loop=True)
     transport.services.send_allowed = lambda: e.active[0]
@@ -73,7 +71,7 @@ async def instance_environment(db, monkeypatch):
     async def quota(*, actor, space_id):
         return {"available_bytes": 1 << 30, "available_inodes": 1 << 16}
 
-    agents.files = SimpleNamespace(_operation_id=lambda value: value, quota=quota)
+    agents.files = SimpleNamespace(_operation_id=lambda value: value, quota=quota, moved_homes=EveryHomeMoved())
     e.http_app.state.agent_instances = agents
     e.admissions = []
 
@@ -86,7 +84,7 @@ async def instance_environment(db, monkeypatch):
     from app.gateway import storage_spaces
 
     monkeypatch.setattr(storage_spaces, "require_execution", execution)
-    agents.residents = SimpleNamespace(admit=admit)
+    agents.residents = SimpleNamespace(admit=admit, in_flight=lambda _instance_id: ())
     return e
 
 
@@ -107,11 +105,35 @@ async def test_instance_link_creates_conversation_as_requester_and_reuses_bindin
         await close(e)
 
 
-async def test_use_is_checked_before_execution_or_conversation_creation(db, monkeypatch):
+@pytest.mark.parametrize("held", ["owner", "shared"])
+async def test_a_telegram_conversation_has_its_person_as_its_only_participant_and_no_other_reader(db, monkeypatch, held):
+    from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow, AgentConversationRow, AgentInstanceGrantRow
+
+    e = await instance_environment(db, monkeypatch)
+    try:
+        peer = await e.live.users.create_user(User(email="another-person@example.com"))
+        async with db.sessions.begin() as writer:
+            await db.hold(writer, e.link.agent_ref, e.link.owner_user_id, held)
+            writer.add(AgentInstanceGrantRow(instance_id=e.link.agent_ref, user_id=str(peer.id)))
+        identity = await e.threads.ensure_thread(e.link, inbound(e), origin=await origin(e))
+        async with db.sessions() as reader:
+            assert (await reader.get(AgentConversationRow, identity)).kind == "telegram"
+            people = list(await reader.scalars(select(AgentConversationParticipantRow).where(AgentConversationParticipantRow.thread_id == identity)))
+            assert [(row.user_id, row.left_at) for row in people] == [(e.link.owner_user_id, None)]
+            if held == "owner":
+                assert await reader.get(AgentInstanceGrantRow, (e.link.agent_ref, e.link.owner_user_id)) is None
+        authority = e.http_app.state.agent_conversations
+        assert await authority.allowed(actor=PrincipalRef("human", e.link.owner_user_id), thread_id=identity)
+        assert not await authority.allowed(actor=PrincipalRef("human", str(peer.id)), thread_id=identity)
+    finally:
+        await close(e)
+
+
+async def test_access_is_checked_before_execution_or_conversation_creation(db, monkeypatch):
     e = await instance_environment(db, monkeypatch)
     try:
         async with db.sessions.begin() as writer:
-            await writer.execute(update(AgentInstanceGrantRow).where(AgentInstanceGrantRow.instance_id == e.link.agent_ref).values(permissions=2))
+            await db.hold(writer, e.link.agent_ref, e.link.owner_user_id, None)
         with pytest.raises(AgentDenied):
             await e.threads.ensure_thread(e.link, inbound(e), origin=await origin(e))
         assert e.admissions == []
@@ -121,13 +143,13 @@ async def test_use_is_checked_before_execution_or_conversation_creation(db, monk
         await close(e)
 
 
-@pytest.mark.parametrize("status", ["suspended", "archived"])
+@pytest.mark.parametrize("status", ["suspended", "deleted"])
 async def test_inactive_instance_keeps_link_and_refuses_preparation(db, monkeypatch, status):
     e = await instance_environment(db, monkeypatch)
     try:
         async with db.sessions.begin() as writer:
             await writer.execute(update(AgentInstanceRow).where(AgentInstanceRow.id == e.link.agent_ref).values(status=status))
-        assert await e.live.authority.target(e.link) == "agent_unavailable"
+        assert await e.live.authority.target(e.link) == ("instance_paused" if status == "suspended" else "agent_unavailable")
         with pytest.raises(AgentDenied):
             await e.threads.ensure_thread(e.link, inbound(e), origin=await origin(e))
         assert not e.admissions
@@ -171,9 +193,9 @@ async def test_instance_admission_runs_use_execution_and_resident_checks_in_orde
     e = await instance_environment(db, monkeypatch)
     try:
         view = await e.live.authority.admit_instance(e.link)
-        assert view.permissions == AgentPermission.USE
+        assert view.access == "owner"
         assert e.admissions == [("execution", e.link.agent_ref), ("resident", e.link.agent_ref, False)]
-        assert (await e.http_app.state.agent_instances.get(actor=PrincipalRef("human", e.link.owner_user_id), instance_id=e.link.agent_ref, permission=AgentPermission.USE)).id == view.id
+        assert (await e.http_app.state.agent_instances.get(actor=PrincipalRef("human", e.link.owner_user_id), instance_id=e.link.agent_ref)).id == view.id
     finally:
         await close(e)
 

@@ -17,7 +17,6 @@ class CreateRequest(StrictModel):
     expected_response: Statement
     choices: list[Statement] = Field(default_factory=list, max_length=16)
     sources: list[WorkSource] = Field(default_factory=list, max_length=16)
-    recipient_id: str | None = Field(default=None, min_length=1, max_length=128)
 
     @model_validator(mode="after")
     def unique_choices(self):
@@ -30,7 +29,7 @@ class Respond(StrictModel):
     operation_id: Key
     expected_request_revision: Revision
     expected_assignment_revision: Revision
-    disposition: Literal["supplied", "cannot_provide", "wrong_recipient"] = "supplied"
+    disposition: Literal["supplied", "cannot_provide"] = "supplied"
     text: Statement | None = None
     choice: Statement | None = None
     sources: list[WorkSource] = Field(default_factory=list, max_length=16)
@@ -46,13 +45,12 @@ class RequestCommand(StrictModel):
     operation_id: Key
     expected_revision: Revision
     expected_request_revision: Revision
-    action: Literal["route", "withdraw"]
-    recipient_id: str | None = Field(default=None, min_length=1, max_length=128)
+    action: Literal["withdraw"]
     note: Statement | None = None
     response_ids: list[Key] = Field(default_factory=list, max_length=200)
 
     @model_validator(mode="after")
     def fields_for_action(self):
-        if self.action == "withdraw" and (not self.note or self.recipient_id is not None):
-            raise ValueError("Withdrawal needs a reason and cannot route")
+        if not self.note:
+            raise ValueError("Withdrawal needs a reason")
         return self

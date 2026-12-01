@@ -3,6 +3,7 @@
 from app.telegram_bots.assignment_drafts import AssignmentDraft, draft_identity
 from app.telegram_bots.assignment_origins import CallbackAssignmentInput
 from app.telegram_bots.attention_authority import prepare_attention
+from app.telegram_bots.callbacks import CallbackRefused
 from app.telegram_bots.producer import ProductSourceRetired
 from app.telegram_bots.result_suggestion_source import SuggestionAdmissionProjection, SuggestionOriginProjection, acknowledged_result, fresh_result_projection, result_signature
 from app.telegram_bots.work_outcome_proof import event_facts
@@ -107,4 +108,9 @@ class ResultSuggestionDrafts:
                 return await self.chat.assignment_prompts.plan(link, incoming, purpose="assign_done", draft_id=value.id, guard=guard)
             return value
 
-        return await await_drained(perform())
+        try:
+            return await await_drained(perform())
+        except ProductSourceRetired:
+            # What the card offered has since changed for everyone (the result was accepted, its suggestion
+            # or assignment replaced), and pressing it again cannot bring it back.
+            raise CallbackRefused("stale.not_waiting") from None

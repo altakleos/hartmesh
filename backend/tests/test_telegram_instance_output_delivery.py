@@ -10,7 +10,7 @@ from uuid import uuid4
 import pytest
 import pytest_asyncio
 from _telegram_repository_test_support import db as db
-from sqlalchemy import update
+from sqlalchemy import select, update
 from test_telegram_instance_file_admission import file_admission as file_admission
 from test_telegram_instance_file_exports import exports as exports
 from test_telegram_instance_output_planning import instance_output
@@ -21,8 +21,7 @@ from test_telegram_output_planning import png_header
 from app.telegram_bots.files import FileBytesBudget
 from app.telegram_bots.model_source import ModelSource
 from app.telegram_bots.producer import OutboxSender
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
-from deerflow.persistence.telegram_bots.model import TelegramOutboxRow
+from deerflow.persistence.telegram_bots.model import TelegramCallbackRow, TelegramOutboxRow
 
 pytestmark = pytest.mark.asyncio
 
@@ -35,13 +34,12 @@ async def delivery(exports, monkeypatch, request):
     count, capacity = getattr(request, "param", (0, 50_000_000))
     e.contents = {"result.txt": b"result"}
     if count:
-        from deerflow.agent_instances.contract import AgentPermission
-
-        view = await e.file_service.get(actor=e.actor, instance_id=e.link.agent_ref, permission=AgentPermission.USE)
+        view = await e.file_service.get(actor=e.actor, instance_id=e.link.agent_ref)
         home = await e.files.registry.get(actor=view.principal, space_id=e.home.id)
         e.contents = {f"image-{index}.png": png_header(2, 2) for index in range(count)}
         for name, content in e.contents.items():
-            await e.files.write(actor=view.principal, space_id=home.id, expected_generation=home.generation, operation_id=uuid4().hex, path="outputs/" + name, content=content, create=True)
+            await e.files.write(actor=view.principal, space_id=home.id, expected_generation=home.generation, operation_id=uuid4().hex, path=f"{e.folder}/{name}", content=content, create=True)
+        await e.present(*e.contents)
     # Publication admission remains real; only resident startup is a fixture.
     # Once the record exists, exports must never consult either dependency.
     execution, residents = storage_spaces.require_execution, e.file_service.residents
@@ -54,7 +52,7 @@ async def delivery(exports, monkeypatch, request):
         e.file_service.residents = residents
     guard = (await e.host.capture(e.link, thread_id=e.thread_id, endpoint_id=e.http_client.endpoint_id)).read_guard
     e.record = await e.inbox.bind_publication_run(saved, run_id="managed-primary-run", guard=guard)
-    e.output = instance_output(e.record, paths=tuple("/mnt/user-data/outputs/" + name for name in e.contents))
+    e.output = instance_output(e.record, paths=tuple(f"/mnt/spaces/home/{e.folder}/{name}" for name in e.contents))
     services = e.channel._services
     services.authority = e.live.authority
     from app.telegram_bots.callbacks import CallbackRepository
@@ -141,15 +139,22 @@ async def send(e):
     return await e.channel._services.outbox.get(e.link, e.output_id)
 
 
-async def test_claimed_sender_exports_as_human_and_acks_without_rereading(delivery):
+@pytest.mark.parametrize("paused", [False, True])
+async def test_claimed_sender_exports_as_human_and_acks_without_rereading(delivery, paused):
+    from deerflow.persistence.agent_instances.model import AgentInstanceRow
+
     e = delivery
+    if paused:
+        async with e.db.sessions.begin() as writer:
+            (await writer.get(AgentInstanceRow, e.link.agent_ref)).status = "suspended"
     e.sdk.enqueue("sendDocument", result=message(700))
     item = await send(e)
     assert e.output_state == "sent", (e.failures, item.parts, e.export_calls, e.charges, e.sdk.calls)
     assert item.parts[0]["message_ids"] == [700]
     assert e.charges == [50_000_000]
     assert e.uploads == [[("result.txt", hashlib.sha256(b"result").hexdigest())]]
-    assert e.export_calls == [(e.actor, e.home.id, "outputs/result.txt", 50_000_000)]
+    assert [call[0].subject_id for call in e.export_calls] == [e.actor.subject_id]
+    assert [call[1:] for call in e.export_calls] == [(e.home.id, e.stored, 50_000_000)]
     assert e.channel._services.file_bytes_budget.used == 0
     e.legacy.assert_not_awaited()
     await e.sender._run(e.link.id, e.output_id, e.link.binding_generation, "export-claim")
@@ -157,18 +162,35 @@ async def test_claimed_sender_exports_as_human_and_acks_without_rereading(delive
 
 
 @pytest.mark.parametrize("delivery,groups", [((5, 200_000_000), [4, 1]), ((10, 200_000_000), [4, 4, 2]), ((2, 50_000_000), [1, 1])], indirect=["delivery"])
-async def test_unknown_albums_finish_with_one_atomic_reservation_per_group(delivery, groups):
+@pytest.mark.parametrize("paused", [False, True])
+async def test_unknown_albums_finish_with_one_atomic_reservation_per_group(delivery, groups, paused):
+    from deerflow.persistence.agent_instances.model import AgentInstanceRow
+
     e = delivery
-    e.sdk.enqueue("sendMessage", result=message(700))
+    if paused:
+        async with e.db.sessions.begin() as writer:
+            (await writer.get(AgentInstanceRow, e.link.agent_ref)).status = "suspended"
+    else:
+        e.sdk.enqueue("sendMessage", result=message(700))
     index = 701
     for count in groups:
         e.sdk.enqueue("sendPhoto" if count == 1 else "sendMediaGroup", result=message(index) if count == 1 else [message(index + i) for i in range(count)])
         index += count
     for _ in range(len(groups) + 2):
-        item = await send(e)
+        if paused:
+            e.sender.outbox.clock.__self__.advance(2)
+            assert await e.sender.tick() == 1
+            await e.sender.drain()
+            item = await e.sender.outbox.get(e.link, e.output_id)
+            e.output_state = item.state
+        else:
+            item = await send(e)
         if e.output_state == "sent":
             break
     assert e.output_state == "sent", (e.failures, item.parts)
+    text = [part for part in item.parts if part["kind"] == "text"]
+    assert text and {part["state"] for part in text} == {"retired" if paused else "sent"}
+    assert any(call.endpoint == "sendMessage" for call in e.sdk.calls) is not paused
     assert e.reservations == [(50_000_000,) * count for count in groups]
     assert len(e.export_calls) == len(e.contents)
     assert [member for upload in e.uploads for member in upload] == [(name, hashlib.sha256(data).hexdigest()) for name, data in e.contents.items()]
@@ -176,29 +198,31 @@ async def test_unknown_albums_finish_with_one_atomic_reservation_per_group(deliv
     e.legacy.assert_not_awaited()
 
 
-@pytest.mark.parametrize("change", ["inspect", "export", "protected", "disabled", "claim"])
+@pytest.mark.parametrize("change", ["access", "participant", "protected", "disabled", "claim"])
 async def test_final_sdk_authority_snapshot_refuses_late_changes(delivery, change):
     from datetime import UTC, datetime
 
     from sqlalchemy import event, insert
 
     from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
-    from deerflow.persistence.spaces.model import SpaceGrantRow
+    from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow, AgentInstanceRow
     from deerflow.persistence.telegram_bots.model import TelegramInstancePolicyRow
     from deerflow.persistence.user.access import DisabledIdentityRow
-    from deerflow.spaces.contract import Permission
 
     e = delivery
+    if change == "participant":
+        async with e.db.sessions.begin() as writer:
+            (await writer.get(AgentInstanceRow, e.link.agent_ref)).status = "suspended"
     limiter, changed = e.channel.bot.rate_limiter, []
 
     def withdraw(connection, cursor, statement, parameters, context, many):
-        if "FROM telegram_bot_links JOIN agent_instances" not in statement or "JOIN storage_space_grants" not in statement or changed:
+        if "FROM telegram_bot_links JOIN agent_instances" not in statement or "JOIN storage_spaces " not in statement or changed:
             return
         changed.append(True)
-        if change == "inspect":
-            connection.execute(update(AgentInstanceGrantRow).values(permissions=1))
-        elif change == "export":
-            connection.execute(update(SpaceGrantRow).where(SpaceGrantRow.principal_kind == "human").values(permissions=int(Permission.READ)))
+        if change == "access":
+            connection.execute(e.db.access_lost())
+        elif change == "participant":
+            connection.execute(update(AgentConversationParticipantRow).where(AgentConversationParticipantRow.thread_id == e.thread_id, AgentConversationParticipantRow.user_id == e.link.owner_user_id).values(left_at=datetime.now(UTC)))
         elif change == "disabled":
             connection.execute(insert(DisabledIdentityRow).values(issuer=LOCAL_ACCOUNT_ISSUER, subject=e.link.owner_user_id, disabled_at=datetime.now(UTC)))
         else:
@@ -219,7 +243,7 @@ async def test_final_sdk_authority_snapshot_refuses_late_changes(delivery, chang
     try:
         await send(e)
         assert changed == [True]
-        assert e.native_reads == ["outputs/result.txt"]
+        assert e.native_reads == [e.stored]
         assert not [call for call in e.sdk.calls if call.endpoint == "sendDocument"]
         assert not e.uploads and e.channel._services.file_bytes_budget.used == 0
     finally:
@@ -274,10 +298,14 @@ async def test_claim_replaced_at_volume_boundary_never_reads_bytes(delivery, mon
     assert e.channel._services.file_bytes_budget.used == 0
 
 
+@pytest.mark.parametrize("contention", ["conflict", "resident", "pending"])
 @pytest.mark.parametrize("succeed", [False, True])
-async def test_space_conflicts_keep_one_reservation_and_never_publish_a_new_turn(delivery, monkeypatch, succeed):
+async def test_busy_files_keep_one_reservation_and_never_publish_a_new_turn(delivery, monkeypatch, succeed, contention):
     from app.telegram_bots import outbound
+    from app.telegram_bots.render import render
+    from deerflow.agent_instances.contract import ResidentFilesBusy
     from deerflow.spaces.contract import SpaceConflict
+    from deerflow.spaces.service import SpaceOperationPending
 
     e = delivery
     budget = e.channel._services.file_bytes_budget
@@ -290,7 +318,7 @@ async def test_space_conflicts_keep_one_reservation_and_never_publish_a_new_turn
     async def conflict(**kwargs):
         attempts.append((elapsed[0], budget.used))
         if not succeed or len(attempts) < 3:
-            raise SpaceConflict("File maintenance")
+            raise {"resident": ResidentFilesBusy("Fixture employee"), "pending": SpaceOperationPending("A file change is pending"), "conflict": SpaceConflict("File maintenance")}[contention]
         return await read(**kwargs)
 
     async def sleep(seconds):
@@ -314,8 +342,26 @@ async def test_space_conflicts_keep_one_reservation_and_never_publish_a_new_turn
     assert e.output_state == "sent", (e.failures, item.parts)
     assert attempts == [(0, 50_000_000), (3, 50_000_000), (6, 50_000_000)]
     assert e.reservations == [(50_000_000,)] and budget.used == 0
-    assert e.native_reads == (["outputs/result.txt"] if succeed else [])
+    assert e.native_reads == ([e.stored] if succeed else [])
     assert e.bus.inbound_queue.qsize() == initial_inputs
+    assert bool([call for call in e.sdk.calls if call.endpoint == "sendDocument"]) is succeed
+    if succeed:
+        return
+    # Files that answer storage-busy say they are being changed; any other contention keeps the plain failure.
+    key = "file.out_failed" if contention == "conflict" else "file.out_busy"
+    warning = item.parts[-1]
+    assert warning["source_ref"] == {"key": key, "values": {"file": "result.txt"}}
+    assert warning["file_retry_source"] and warning["callback_group_id"]
+    view = await e.file_service.get(actor=e.actor, instance_id=e.link.agent_ref)
+    notice = [call.parameters for call in e.sdk.calls if call.endpoint == "sendMessage"][-1]
+    assert notice["text"] == render(key, "en-US", name=view.name, file="result.txt", product=e.channel._services.product_name)
+    assert [button["text"] for line in notice["reply_markup"]["inline_keyboard"] for button in line][0] == "Send again"
+    services = e.channel._services
+    async with e.db.sessions() as reader:
+        control = await reader.scalar(select(TelegramCallbackRow).where(TelegramCallbackRow.group_id == warning["callback_group_id"], TelegramCallbackRow.kind == "file_retry"))
+    guard = (await e.host.capture(e.link, thread_id=e.thread_id, endpoint_id=e.http_client.endpoint_id)).read_guard
+    _record, file = await services.outbox.read_file_retry(e.link, control.id, callbacks=services.callbacks, guard=guard)
+    assert file["filename"] == "result.txt"
 
 
 async def test_protected_employee_upload_sets_sdk_content_protection(delivery):
@@ -333,38 +379,28 @@ async def test_protected_employee_upload_sets_sdk_content_protection(delivery):
     assert not [call for call in e.sdk.calls if call.endpoint == "sendMessageDraft"]
 
 
-async def test_use_only_recipient_keeps_answer_and_gets_plain_no_access(delivery):
+async def test_a_person_the_synth_is_shared_with_receives_the_output_file(delivery):
     e = delivery
     async with e.db.sessions.begin() as writer:
-        await writer.execute(update(AgentInstanceGrantRow).values(permissions=1))
-    e.sdk.enqueue("sendMessage", result=message(701))
-    e.sdk.enqueue("sendMessage", result=message(702))
-    for _ in range(4):
-        item = await send(e)
-        if e.output_state == "sent":
-            break
+        await e.db.hold(writer, e.link.agent_ref, e.link.owner_user_id, "shared")
+    e.sdk.enqueue("sendDocument", result=message(700))
+    item = await send(e)
     assert e.output_state == "sent", (e.failures, item.parts, e.export_calls, e.charges, e.sdk.calls)
-    sent = [call for call in e.sdk.calls if call.endpoint == "sendMessage"]
-    assert len(sent) == 2 and "synthetic answer" in sent[0].parameters["text"]
-    assert "Can see all work" in sent[1].parameters["text"]
-    assert not sent[1].parameters.get("reply_markup")
-    assert not e.native_reads and not e.export_calls
+    assert e.uploads == [[("result.txt", hashlib.sha256(b"result").hexdigest())]]
     assert e.channel._services.file_bytes_budget.used == 0
     e.legacy.assert_not_awaited()
 
 
 @pytest.mark.parametrize("failure,key", [("oversize", "file.too_large_out"), ("missing", "file.out_failed")])
 async def test_file_failure_preserves_caption_and_requires_explicit_retry(delivery, failure, key):
-    from deerflow.agent_instances.contract import AgentPermission
-
     e = delivery
     if failure == "oversize":
         e.channel._services.config = e.channel._services.config.model_copy(deep=True)
         e.channel._services.config.files.max_outbound_bytes = 3
     else:
-        view = await e.file_service.get(actor=e.actor, instance_id=e.link.agent_ref, permission=AgentPermission.USE)
+        view = await e.file_service.get(actor=e.actor, instance_id=e.link.agent_ref)
         home = await e.files.registry.get(actor=view.principal, space_id=e.home.id)
-        await e.files.remove(actor=view.principal, space_id=home.id, expected_generation=home.generation, operation_id=uuid4().hex, path="outputs/result.txt")
+        await e.files.remove(actor=view.principal, space_id=home.id, expected_generation=home.generation, operation_id=uuid4().hex, path=e.stored)
     e.sdk.enqueue("sendMessage", result=message(701))
     e.sdk.enqueue("sendMessage", result=message(702))
     for _ in range(4):

@@ -10,11 +10,14 @@ from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 
+# The failures whose file can be sent again from the notice.
+_SEND_AGAIN = {"file.out_failed", "file.out_busy"}
+
 
 def qualify_file_output(record, output):
     from app.gateway.run_output import RunOutputProjectionV2
     from app.telegram_bots.inbox import PublicationOrigin, PublicationRecord, PublicationScope, publication_identity
-    from deerflow.runtime.runs.output_inventory import delivery_items
+    from deerflow.runtime.runs.output_inventory import delivery_items, is_output_path
 
     try:
         if type(record) is not PublicationRecord or type(output) is not RunOutputProjectionV2:
@@ -45,7 +48,7 @@ def qualify_file_output(record, output):
             path = item.path
             parsed = PurePosixPath(path)
             if (
-                not path.startswith("/mnt/user-data/outputs/")
+                not is_output_path(path)
                 or str(parsed) != path
                 or "\\" in path
                 or any(ord(char) < 32 or ord(char) == 127 for char in path)
@@ -286,7 +289,7 @@ def validate_file_parts(item):
                 raise ValueError
         if any(type(value[key]) is not bool for key in ("protect_content", "sent_protect_content", "plain_fallback", "url_button_fallback") if key in value):
             raise ValueError
-        if "file_failure_key" in value and (value["state"] != "unavailable" or value["file_failure_key"] not in {"file.out_failed", "file.too_large_out", "file.no_access"}):
+        if "file_failure_key" in value and (value["state"] != "unavailable" or value["file_failure_key"] not in {"file.out_failed", "file.out_busy", "file.too_large_out", "file.no_access"}):
             raise ValueError
         if value.get("file_failure_key") == "file.no_access" and payload["reply_basis"]["publication"]["scope"]["agent_kind"] != "instance":
             raise ValueError
@@ -381,7 +384,7 @@ def unavailable_parts(parent, basis):
             )
     for file in parent["files"]:
         key = parent.get("file_failure_key", "file.too_large_out" if parent["unavailable"] == "oversize" else "file.out_failed")
-        if key not in {"file.out_failed", "file.too_large_out", "file.no_access"}:
+        if key not in {"file.out_failed", "file.out_busy", "file.too_large_out", "file.no_access"}:
             raise ValueError
         conversation_url = basis["conversation_url"] if key != "file.no_access" else None
         result.append(
@@ -389,9 +392,9 @@ def unavailable_parts(parent, basis):
                 "kind": "text",
                 "source_ref": {"key": key, "values": {"file": file["filename"]}},
                 "reply_to_message_id": parent["reply_to_message_id"],
-                "file_retry_source": {"thread_id": basis["publication"]["scope"]["thread_id"], "path": file["path"]} if key == "file.out_failed" else None,
+                "file_retry_source": {"thread_id": basis["publication"]["scope"]["thread_id"], "path": file["path"]} if key in _SEND_AGAIN else None,
                 "conversation_url": conversation_url,
-                **({"stored_keyboard": True} if key == "file.out_failed" or conversation_url is not None else {}),
+                **({"stored_keyboard": True} if key in _SEND_AGAIN or conversation_url is not None else {}),
             }
         )
     return result
@@ -461,10 +464,10 @@ def file_warning_keyboard(part):
 
     source = part.get("file_retry_source")
     key = part.get("source_ref", {}).get("key")
-    if part.get("stored_keyboard") is not True or key not in {"file.out_failed", "file.too_large_out"}:
+    if part.get("stored_keyboard") is not True or key not in _SEND_AGAIN | {"file.too_large_out"}:
         raise ValueError("publication-source-conflict")
     keyboard = []
-    if key == "file.out_failed":
+    if key in _SEND_AGAIN:
         if type(source) is not dict or set(source) != {"thread_id", "path"}:
             raise ValueError("publication-source-conflict")
         keyboard.append([{"label": "label.send_again", "kind": "file_retry", "target_kind": "thread", "target_id": source["thread_id"], "payload": source}])

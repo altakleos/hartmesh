@@ -13,7 +13,6 @@ from sqlalchemy import func, select
 from test_telegram_work_actions import actions as actions
 
 from deerflow.agent_instances.work import AgentWork
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow, AgentWorkRow
 from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramBotLinkRow, TelegramOutboxRow
 from deerflow.runtime.runs.manager import CancelOutcome
@@ -42,6 +41,32 @@ async def seeded_attempt(e, *, bound=True):
     manager = SimpleNamespace(get=AsyncMock(return_value=record if bound else None), cancel=AsyncMock(return_value=CancelOutcome.requested))
     e.http_app.state.run_manager = manager
     return attempt_id, record, manager
+
+
+@pytest.mark.asyncio
+async def test_work_detail_only_includes_readable_attempt_conversations(actions):
+    from app.telegram_bots.work_details import WorkDetailsReader
+    from deerflow.agent_instances.conversations import AgentConversations
+    from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow
+
+    e = actions
+    attempt_id, run, _manager = await seeded_attempt(e)
+    conversations = AgentConversations(e.human.work.agents)
+    reader = WorkDetailsReader(links=e.db.links, authority=e.live.authority, work=e.human.work)
+    arguments = (e.link, e.work["id"])
+
+    hidden = await reader.detail(*arguments)
+    assert hidden.record["attempt"]["id"] == attempt_id
+    assert hidden.record["attempt"]["thread_id"] is None
+
+    await conversations.create(actor=e.actor, instance_id=e.instance.id, thread_id=run.thread_id)
+    visible = await reader.detail(*arguments)
+    assert visible.record["attempt"]["thread_id"] == run.thread_id
+
+    async with e.db.sessions.begin() as writer:
+        participant = await writer.get(AgentConversationParticipantRow, (run.thread_id, e.actor.subject_id))
+        participant.left_at = datetime.now(UTC)
+    assert (await reader.detail(*arguments)).record["attempt"]["thread_id"] is None
 
 
 @pytest.mark.asyncio
@@ -234,7 +259,7 @@ async def test_manager_loss_after_original_read_refuses_physical_stop(actions, m
         reads.append(True)
         if len(reads) == 2:
             async with e.db.sessions.begin() as writer:
-                (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.link.owner_user_id))).permissions = 3
+                await e.db.hold(writer, e.instance.id, e.link.owner_user_id, "shared")
         return value
 
     monkeypatch.setattr(e.acts.work, "attempt_for_stop", read)

@@ -20,8 +20,9 @@ async def timezone_precondition():
 
 
 @pytest.mark.asyncio
-async def test_export_to_sdk_owns_io(delivery):
-    await exercise_send(delivery)
+@pytest.mark.parametrize("paused", [False, True])
+async def test_export_to_sdk_owns_io(delivery, paused):
+    await exercise_send(delivery, paused=paused)
 
 
 @pytest.mark.asyncio

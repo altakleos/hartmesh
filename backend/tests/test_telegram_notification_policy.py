@@ -482,7 +482,6 @@ async def test_sdk_final_snapshot_rejects_authority_retired_during_settings_read
     from app.telegram_bots.adapter import BoundedRateLimiter
     from app.telegram_bots.supervisor import TelegramSupervisor
     from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
     from deerflow.persistence.user.access import DisabledIdentityRow
 
     e = await instance_environment(db, monkeypatch) if retire == "use" else await ingress(db, monkeypatch=monkeypatch, lead=True)
@@ -490,9 +489,6 @@ async def test_sdk_final_snapshot_rejects_authority_retired_during_settings_read
     services.authority = e.live.authority
     host = SimpleNamespace(_stopping=False, _cause=None, _send_ready=True, human_inputs=None, outbox=services.outbox, authority=e.live.authority)
     services.eligibility = partial(TelegramSupervisor.eligibility, host)
-    if retire == "use":
-        async with db.sessions.begin() as session:
-            await session.execute(update(AgentInstanceGrantRow).values(permissions=3))
     async with db.sessions.begin() as session:
         for row in await session.scalars(select(TelegramOutboxRow)):
             row.state = "sent"
@@ -508,7 +504,7 @@ async def test_sdk_final_snapshot_rejects_authority_retired_during_settings_read
                 if retire == "account":
                     session.add(DisabledIdentityRow(issuer=LOCAL_ACCOUNT_ISSUER, subject=e.link.owner_user_id, disabled_at=datetime.now(UTC)))
                 elif retire == "use":
-                    await session.execute(update(AgentInstanceGrantRow).values(permissions=2))
+                    await session.execute(db.access_lost())
                 else:
                     await session.execute(update(TelegramOutboxRow).where(TelegramOutboxRow.class_ == "question").values(claim_id="foreign-claim"))
             changed.append(True)
@@ -565,7 +561,7 @@ async def test_proactive_source_specific_plans_wait_for_their_final_authority_in
         elif unsupported == "work_plan":
             row.payload = {**row.payload, "work_request_basis": {"version": 1}}
         elif unsupported == "role":
-            row.parts = [{**row.parts[0], "source_ref": {"key": "hello.employee", "values": {"role": "private role"}}}]
+            row.parts = [{**row.parts[0], "source_ref": {"key": "hello.synth", "values": {"role": "private role"}}}]
         elif unsupported == "files_link":
             row.parts = [{**row.parts[0], "url_button": {"page": "web.files"}}]
         elif unsupported == "list":

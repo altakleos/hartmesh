@@ -1,74 +1,14 @@
-"""Work callback recovery retains known refusals and current routing choices."""
+"""Work callback recovery retains known refusals."""
 
 import pytest
 from _telegram_repository_test_support import db as db
 from sqlalchemy import select
 from test_telegram_work_callback_dispatch import install_dispatch, press_work
 from test_telegram_work_control_admission import admissions
-from test_telegram_work_routing_recovery import send, setup
 from test_telegram_work_source_delivery import work_delivery as work_delivery
 from test_work_attention_pages import work_pages as work_pages
 
-from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramCallbackRow, TelegramOutboxRow, TelegramPersonSettingsRow
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("after_admission", [False, True])
-@pytest.mark.parametrize("protected", [False, True])
-async def test_actual_general_routing_refreshes_a_withdrawn_recipient(work_delivery, monkeypatch, after_admission, protected):
-    from app.telegram_bots.work_outcome_delivery import WorkOutcomePlans
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
-
-    e = work_delivery
-    routing = await setup(e, monkeypatch, protected=protected)
-    await send(e)
-    if protected:
-        from test_telegram_work_interaction_delivery import guard_for
-
-        async with e.db.sessions() as reader:
-            parent = await reader.get(TelegramOutboxRow, e.identity)
-            show = await reader.scalar(select(TelegramCallbackRow).where(TelegramCallbackRow.group_id == parent.parts[-1]["callback_group_id"]))
-        await e.recovery.reveal(e.link, show.id, chat_id=e.link.chat_id, message_id=971, message_thread_id=None, guard=await guard_for(e))
-        await send(e, endpoint="editMessageText")
-    plans = WorkOutcomePlans(e.plans, admissions(e).acts, routing=routing)
-    dispatcher = install_dispatch(e, plans)
-    async with e.db.sessions() as reader:
-        parent = await reader.get(TelegramOutboxRow, e.identity)
-        callback = await reader.scalar(select(TelegramCallbackRow).where(TelegramCallbackRow.group_id == parent.parts[-1]["callback_group_id"]))
-
-    async def withdraw():
-        async with e.db.sessions.begin() as writer:
-            (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.recipient_id))).permissions = 1
-
-    if after_admission:
-        original = dispatcher.routing.stage
-
-        async def stage(*args, **kwargs):
-            saved = await original(*args, **kwargs)
-            await withdraw()
-            return saved
-
-        monkeypatch.setattr(dispatcher.routing, "stage", stage)
-    else:
-        await withdraw()
-    async with e.db.sessions.begin() as writer:
-        (await writer.get(TelegramPersonSettingsRow, e.link.owner_user_id)).notify = "none"
-    e.sender.proactive = False
-    await press_work(e, callback, message_id=971)
-    async with e.db.sessions() as reader:
-        parent = await reader.get(TelegramOutboxRow, e.identity)
-        assert parent.state == "pending"
-        assert parent.payload["work_request_basis"]["routing"]["recipients"] == []
-        assert (await reader.get(TelegramCallbackRow, callback.id)).consumed_at is not None
-        saved = await reader.get(TelegramActRow, callback.id)
-        if after_admission:
-            assert saved.state == "refused" and saved.reason == "recipient-ineligible" and saved.attempts == 1
-        else:
-            assert saved is None
-    await send(e, endpoint="editMessageText")
-    assert not e.dispatch_errors, e.dispatch_errors
-    call = [call for call in e.channel.bot.request.calls if call.endpoint == "editMessageText"][-1]
-    assert "Nobody else can answer" in call.parameters["text"]
+from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramCallbackRow, TelegramOutboxRow
 
 
 @pytest.mark.asyncio
@@ -108,84 +48,6 @@ async def test_actual_known_refusal_refreshes_changed_review_without_another_com
         assert fresh.state == "sent", (fresh.failed_reason, e.dispatch_errors)
         controls = list(await reader.scalars(select(TelegramCallbackRow).where(TelegramCallbackRow.group_id == fresh.parts[-1]["callback_group_id"])))
         assert controls and all(not row.payload["presentation_pending"] for row in controls)
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("journal", ["pending", "missing"])
-async def test_routing_refresh_cannot_replace_unresolved_or_collected_operation(work_delivery, monkeypatch, journal):
-    from test_telegram_work_interaction_delivery import guard_for
-
-    from app.telegram_bots.callbacks import CallbackRefused
-    from app.telegram_bots.producer import DeliveryRetry
-    from app.telegram_bots.work_actions import same_body
-    from app.telegram_bots.work_outcome_delivery import WorkOutcomePlans
-
-    e = work_delivery
-    routing = await setup(e, monkeypatch)
-    await send(e)
-    plans = WorkOutcomePlans(e.plans, admissions(e).acts, routing=routing)
-    dispatcher = install_dispatch(e, plans)
-    async with e.db.sessions() as reader:
-        parent = await reader.get(TelegramOutboxRow, e.identity)
-        callback = await reader.scalar(select(TelegramCallbackRow).where(TelegramCallbackRow.group_id == parent.parts[-1]["callback_group_id"]))
-    scope = dict(chat_id=e.link.chat_id, message_id=971, message_thread_id=None, guard=await guard_for(e))
-    action = await dispatcher.routing.stage(e.link, callback.id, **scope)
-    if journal == "missing":
-        async with e.db.sessions.begin() as writer:
-            await writer.delete(await writer.get(TelegramActRow, action.id))
-    with pytest.raises((CallbackRefused, DeliveryRetry)):
-        await dispatcher.routing_recovery.refresh_choice(e.link, callback.id, **scope)
-    async with e.db.sessions() as reader:
-        assert (await reader.get(TelegramCallbackRow, callback.id)).consumed_at is None
-        assert (await reader.get(TelegramOutboxRow, e.identity)).state == "sent"
-        saved = await reader.get(TelegramActRow, action.id)
-        if journal == "missing":
-            assert saved is None
-        else:
-            assert saved.state == "pending" and same_body(saved.body, action.body)
-
-
-@pytest.mark.asyncio
-async def test_routing_refresh_rechecks_candidates_after_outer_guard_await(work_delivery, monkeypatch):
-    from test_telegram_work_interaction_delivery import guard_for
-
-    from app.telegram_bots.links import prepare_publication_guard
-    from app.telegram_bots.producer import ProductSourceRetired
-    from app.telegram_bots.work_outcome_delivery import WorkOutcomePlans
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
-
-    e = work_delivery
-    routing = await setup(e, monkeypatch)
-    await send(e)
-    plans = WorkOutcomePlans(e.plans, admissions(e).acts, routing=routing)
-    dispatcher = install_dispatch(e, plans)
-    async with e.db.sessions() as reader:
-        parent = await reader.get(TelegramOutboxRow, e.identity)
-        callback = await reader.scalar(select(TelegramCallbackRow).where(TelegramCallbackRow.group_id == parent.parts[-1]["callback_group_id"]))
-    base = await guard_for(e)
-    reached = []
-
-    class Withdraw:
-        async def prepare(self):
-            await prepare_publication_guard(base)
-
-        def current(self):
-            base.current()
-
-        async def check(self, writer):
-            current = await base.check(writer)
-            (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.recipient_id))).permissions = 1
-            await writer.flush()
-            reached.append(True)
-            return current
-
-    with pytest.raises(ProductSourceRetired):
-        await dispatcher.routing_recovery.refresh_choice(e.link, callback.id, chat_id=e.link.chat_id, message_id=971, message_thread_id=None, guard=Withdraw())
-    assert reached
-    async with e.db.sessions() as reader:
-        assert (await reader.get(TelegramCallbackRow, callback.id)).consumed_at is None
-        assert (await reader.get(TelegramOutboxRow, e.identity)).state == "sent"
-        assert (await reader.get(AgentInstanceGrantRow, (e.instance.id, e.recipient_id))).permissions == 3
 
 
 @pytest.mark.asyncio
@@ -330,75 +192,3 @@ async def test_known_refusal_keeps_typed_decision_and_input_lineage(work_deliver
 
         assert "".join(part["html"] for part in fresh.parts).startswith(render("stale.changed_resend", "en") + "\n\n")
         assert not list(await reader.scalars(select(TelegramOutboxRow).where(TelegramOutboxRow.dedupe_key.startswith("notice:work-refusal-refresh:"))))
-
-
-async def refreshed_choice(e, monkeypatch):
-    from app.telegram_bots.work_outcome_delivery import WorkOutcomePlans
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
-
-    routing = await setup(e, monkeypatch)
-    await send(e)
-    dispatcher = install_dispatch(e, WorkOutcomePlans(e.plans, admissions(e).acts, routing=routing))
-    async with e.db.sessions.begin() as writer:
-        parent = await writer.get(TelegramOutboxRow, e.identity)
-        callback = await writer.scalar(select(TelegramCallbackRow).where(TelegramCallbackRow.group_id == parent.parts[-1]["callback_group_id"]))
-        (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.recipient_id))).permissions = 1
-    await press_work(e, callback, message_id=971)
-    return dispatcher, callback
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("damage", ["consumption", "topic", "ack", "group"])
-async def test_final_sdk_rechecks_consumed_routing_choice_proof(work_delivery, monkeypatch, damage):
-    from copy import deepcopy
-
-    e = work_delivery
-    _dispatcher, callback = await refreshed_choice(e, monkeypatch)
-    sources = e.channel._services.work_routing_sources
-    original, reached = sources.settings.get, []
-
-    async def withdraw(*args, **kwargs):
-        value = await original(*args, **kwargs)
-        if not reached:
-            reached.append(True)
-            async with e.db.sessions.begin() as writer:
-                control = await writer.get(TelegramCallbackRow, callback.id)
-                if damage == "consumption":
-                    control.consumed_at = None
-                elif damage == "topic":
-                    control.message_thread_id = 7
-                elif damage == "group":
-                    control.group_id = "a" * 32
-                else:
-                    row = await writer.get(TelegramOutboxRow, e.identity)
-                    parts = deepcopy(row.parts)
-                    parts[0]["message_ids"] = [True]
-                    row.parts = parts
-        return value
-
-    monkeypatch.setattr(sources.settings, "get", withdraw)
-    e.clock.advance(10)
-    assert await e.sender.tick() == 1
-    await e.sender.drain()
-    assert reached and e.dispatch_errors
-    assert not any(call.endpoint == "editMessageText" for call in e.channel.bot.request.calls)
-
-
-@pytest.mark.asyncio
-async def test_consumed_choice_survives_sweep_and_later_refresh(work_delivery, monkeypatch):
-    from test_telegram_work_interaction_delivery import guard_for
-
-    e = work_delivery
-    dispatcher, callback = await refreshed_choice(e, monkeypatch)
-    await send(e, endpoint="editMessageText")
-    callbacks = e.channel._services.callbacks
-    e.clock.advance((callbacks.config.callbacks.sweep_after_days + 1) * 86400)
-    await callbacks.sweep(e.clock())
-    async with e.db.sessions() as reader:
-        assert await reader.get(TelegramCallbackRow, callback.id) is not None
-    await dispatcher.routing_recovery.refresh_anchor(e.link, e.identity, expected_version=1, guard=await guard_for(e))
-    await send(e, endpoint="editMessageText")
-    async with e.db.sessions() as reader:
-        row = await reader.get(TelegramOutboxRow, e.identity)
-        assert row.state == "sent" and row.class_ == "reply", (row.failed_reason, e.dispatch_errors)
-        assert row.payload["work_request_basis"]["choice_origin"] == callback.id

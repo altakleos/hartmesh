@@ -88,3 +88,21 @@ def test_legacy_scan_and_opted_in_scan_enumerate_the_same_files(tmp_path, observ
     snapshot = scan_workspace_roots([outputs], include_text=False, observe_roots=observe)
     assert list(snapshot.files) == ["/mnt/user-data/outputs/file.txt"]
     assert bool(snapshot.root_observations) is observe
+
+
+def test_a_synth_runs_own_outputs_give_a_complete_inventory_under_their_real_root(tmp_path):
+    """A conversation's outputs are named by their real path, and their scan is as complete as any."""
+    from deerflow.runtime.runs.output_inventory_capture import inventory_scan
+
+    real = "/mnt/spaces/home/conversations/" + "c" * 32 + "/outputs"
+    outputs = WorkspaceRoot("outputs", tmp_path / "outputs", real)
+    outputs.host_path.mkdir()
+    before = scan_workspace_roots([outputs], include_text=False, observe_roots=True)
+    (outputs.host_path / "report.md").write_text("report", encoding="utf-8")
+    after = scan_workspace_roots([outputs], include_text=False, observe_roots=True)
+    scanned = inventory_scan(before, after)
+    assert scanned["state"] == "complete" and scanned["scope"]["virtual_root"] == real
+    assert scanned["produced_paths"] == [real + "/report.md"]
+    # Two scans of different roots prove nothing.
+    other = scan_workspace_roots([WorkspaceRoot("outputs", tmp_path / "outputs", "/mnt/spaces/home/conversations/" + "d" * 32 + "/outputs")], include_text=False, observe_roots=True)
+    assert inventory_scan(before, other)["state"] == "incomplete"

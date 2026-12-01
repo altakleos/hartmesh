@@ -585,7 +585,7 @@ test("a refused first send with a saved conversation attachment preserves the cu
   await expect(page.locator("form").getByText("From Planning")).toBeVisible();
 });
 
-test("a personal chat can attach a file from an inspectable agent conversation started by a colleague", async ({
+test("a personal chat can attach a file from a conversation with a synth that a colleague started", async ({
   page,
 }) => {
   mockLangGraphAPI(page, { features: { agentInstancesEnabled: true } });
@@ -599,16 +599,12 @@ test("a personal chat can attach a file from an inspectable agent conversation s
     return route.fulfill({
       json: {
         instances: [
-          { id: instanceId, name: "Library", permissions: 3, status: "active" },
-          {
-            id: "c".repeat(32),
-            name: "Chat only",
-            permissions: 1,
-            status: "active",
-          },
+          { id: instanceId, name: "Nova", status: "active" },
+          { id: "c".repeat(32), name: "Unfinished", status: "provisioning" },
         ],
         unfinished: [],
-        ai_assistants: { per_user: 3, allowed: 8, in_use: 0, mine: 0 },
+        synths: { per_user: 3, allowed: 8, in_use: 0, mine: 0 },
+        loaded_at: "2026-01-01T12:00:00Z",
       },
     });
   });
@@ -622,6 +618,8 @@ test("a personal chat can attach a file from an inspectable agent conversation s
             {
               thread_id: "meeting",
               requester_id: "another-person",
+              participant_count: 2,
+              participant_ids: ["another-person", "default"],
               title: "Team minutes",
               updated_at: "2026-01-01T12:00:00Z",
               running: false,
@@ -670,12 +668,12 @@ test("a personal chat can attach a file from an inspectable agent conversation s
     dialog.getByRole("button", { name: "Team minutes" }),
   ).toHaveCount(0);
   const browse = dialog.getByRole("button", {
-    name: "Browse agent conversations",
+    name: "Browse your conversations with synths",
   });
   await expect(browse).toBeVisible();
   expect(requests).toEqual([]);
   await browse.click();
-  await dialog.getByRole("button", { name: "Library" }).click();
+  await dialog.getByRole("button", { name: "Nova" }).click();
   await dialog.getByRole("button", { name: "Team minutes" }).click();
   await dialog.getByRole("button", { name: /minutes.txt/ }).click();
   await expect(

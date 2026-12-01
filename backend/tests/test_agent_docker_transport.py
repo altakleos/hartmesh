@@ -112,7 +112,9 @@ async def prepared_client_kwargs(monkeypatch, paths, httpx):
 async def test_instance_client_uses_configured_bash_capacity(monkeypatch):
     from test_agent_execution_runtime import execution
 
-    captured, _ = await prepared_client_kwargs(monkeypatch, execution().thread_paths, httpx)
+    paths = execution().thread_paths
+    captured, _ = await prepared_client_kwargs(monkeypatch, paths, httpx)
     assert captured["max_bash_sessions"] == 3
-    assert captured["home_dir"] == "/mnt/spaces/home"
+    # A command starts in the conversation's own folder; the Home as a whole stays downloadable.
+    assert captured["home_dir"] == paths["workspace_path"] == "/mnt/spaces/home/conversations/chat"
     assert captured["download_roots"] == ("/mnt/spaces/home",)

@@ -1,587 +1,372 @@
 import { afterEach, beforeEach, expect, test, rs } from "@rstest/core";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 
 const state = rs.hoisted(() => ({
-  user: {
-    id: "reader",
-    email: "reader@example.test",
-    system_role: "admin",
-    permissions: ["agents:read", "agents:write"],
-  },
-  feature: {
-    known: true,
-    enabled: true,
-    isLoading: false,
-    execution: "ready",
-    reason: null as string | null,
-    assistants: { perUser: 1, allowed: 3, inUse: 0, mine: 0 },
-    employees: { allowed: 2, inUse: 0 },
-  },
-  push: rs.fn(),
+  feature: {} as Record<string, unknown>,
+  permissions: ["agents:read", "agents:write"],
+  query: "",
 }));
 rs.mock("next/navigation", () => ({
-  useRouter: () => ({ push: state.push }),
-  useSearchParams: () => new URLSearchParams(),
+  useRouter: () => ({ push: rs.fn() }),
+  usePathname: () => "/workspace/synths",
+  useSearchParams: () => new URLSearchParams(state.query),
 }));
 rs.mock("@/core/auth/AuthProvider", () => ({
-  useAuth: () => ({ user: state.user }),
+  useAuth: () => ({
+    user: {
+      id: "owner-1",
+      system_role: "user",
+      permissions: state.permissions,
+    },
+  }),
 }));
 rs.mock("@/core/features", () => ({
   useAgentInstances: () => state.feature,
-  useBranding: () => ({ providerName: "Provider", supportURL: null }),
+  useBranding: () => ({
+    providerName: "Acme",
+    supportURL: "https://help.example.test/",
+  }),
   useStorage: () => null,
   useDocumentTitle: () => undefined,
 }));
-rs.mock("@/core/agent-instances/api", () => {
-  const actual = rs.requireActual<typeof api>("@/core/agent-instances/api");
-  return {
-    ...actual,
-    listInstanceRoles: rs.fn(),
-    listInstances: rs.fn(),
-    removeUnfinished: rs.fn(),
-    createInstance: rs.fn(),
-    createCompanyCopy: rs.fn(),
-    createInstanceConversation: rs.fn(),
-  };
-});
-rs.mock("@/core/agents/api", { spy: true });
-rs.mock("@/components/workspace/person-name", () => ({
-  usePersonName: (id: string) => (id === "reader" ? "You" : "Colleague"),
-  PersonName: ({ id }: { id: string }) => (
-    <span>{id === "reader" ? "You" : "Colleague"}</span>
-  ),
-}));
 rs.mock("@/components/workspace/workspace-container", () => ({
-  WorkspaceContainer: ({ children }: { children: React.ReactNode }) => (
-    <div>{children}</div>
-  ),
+  WorkspaceContainer: ({ children }: { children: React.ReactNode }) => children,
   WorkspaceHeader: () => null,
-  WorkspaceBody: ({ children }: { children: React.ReactNode }) => (
-    <div>{children}</div>
-  ),
+  WorkspaceBody: ({ children }: { children: React.ReactNode }) => children,
 }));
-import { AgentList } from "@/components/workspace/instances/agent-list";
-import * as api from "@/core/agent-instances/api";
-import {
-  rememberCreation,
-  readCreation,
-} from "@/core/agent-instances/unfinished";
-import { createAgent, deleteAgent } from "@/core/agents/api";
-import { FileActionLifetimeProvider } from "@/core/file-areas/file-action-lifetime";
-import { I18nProvider } from "@/core/i18n/context";
-const clients: QueryClient[] = [];
-const personal = {
-  id: "a".repeat(32),
-  name: "Researcher",
-  custody: "personal",
-  owner_id: "reader",
-  supervisor: { kind: "human", subject_id: "reader" },
-  status: "active",
-  generation: 1,
-  permissions: 7,
-} as api.AgentInstance;
-const unfinished = {
-  id: "c".repeat(32),
-  name: "Not ready",
-  custody: "personal" as const,
-  created_at: "2026-10-15T00:00:00Z",
-};
-function show(kind: api.Custody = "personal") {
-  const client = new QueryClient();
-  clients.push(client);
-  return render(
-    <QueryClientProvider client={client}>
-      <I18nProvider initialLocale="en-US">
-        <FileActionLifetimeProvider>
-          <AgentList kind={kind} />
-        </FileActionLifetimeProvider>
-      </I18nProvider>
-    </QueryClientProvider>,
-  );
+rs.mock("@/components/workspace/person-name", () => ({
+  usePersonName: (id: string) => (id === "kim" ? "Kim" : id ? "Lee" : null),
+  usePersonNames: (ids: string[]) => new Map(ids.map((id) => [id, "Kim"])),
+}));
+rs.mock("@/components/workspace/people-picker", () => ({
+  PeoplePicker: () => null,
+}));
+rs.mock("@/components/workspace/instances/create-agent", () => ({
+  CreateSynthDialog: ({ open }: { open: boolean }) =>
+    open ? <p>Creation dialog</p> : null,
+}));
+rs.mock("@/core/agent-instances/synths", { spy: true });
+
+import { SynthList } from "@/components/workspace/instances/agent-list";
+import * as synths from "@/core/agent-instances/synths";
+import type { SynthView } from "@/core/agent-instances/synths";
+import { rememberCreation } from "@/core/agent-instances/unfinished";
+import { enUS } from "@/core/i18n/locales/en-US";
+
+import { synthView } from "../../../fixtures/synth";
+import { cleanSynth, renderSynth } from "../../helpers/render-synth";
+
+const copy = enUS.synths;
+const DATE = "Nov 2, 2026";
+const id = (letter: string) => letter.repeat(32);
+let mine: SynthView[] = [];
+let shared: SynthView[] = [];
+let unfinished: synths.UnfinishedSynth[] = [];
+let counts: synths.SynthCounts;
+let loaded: { mine: string; shared: string };
+function show() {
+  return renderSynth(<SynthList />);
 }
-function page(
-  instances: api.AgentListEntry[] = [],
-  unfinishedRows: api.UnfinishedCreation[] = [],
-): api.InstanceList {
-  return {
-    instances,
-    ai_assistants: {
-      per_user: 1,
-      allowed: 3,
-      in_use: instances.length,
-      mine:
-        unfinishedRows.length +
-        instances.filter(
-          (row) => api.isFullInstance(row) && row.owner_id === "reader",
-        ).length,
-    },
-    unfinished: unfinishedRows,
-  };
-}
+const section = async (name: string) =>
+  within(await screen.findByRole("region", { name }));
+const card = (name: string) =>
+  within(screen.getByRole("link", { name }).closest("article")!);
+const newButton = () =>
+  screen.getByRole<HTMLButtonElement>("button", { name: copy.list.new });
 beforeEach(() => {
   localStorage.clear();
-  state.user.system_role = "admin";
-  state.user.permissions = ["agents:read", "agents:write"];
-  Object.assign(state.feature, {
+  state.query = "";
+  state.permissions = ["agents:read", "agents:write"];
+  state.feature = {
     known: true,
     enabled: true,
     isLoading: false,
     execution: "ready",
     reason: null,
-    assistants: { perUser: 1, allowed: 3, inUse: 0, mine: 0 },
-    employees: { allowed: 2, inUse: 0 },
-  });
-  state.push.mockReset();
-  rs.mocked(api.listInstanceRoles).mockReset().mockResolvedValue({ roles: [] });
-  rs.mocked(api.listInstances).mockReset().mockResolvedValue(page());
-  rs.mocked(api.removeUnfinished).mockReset().mockResolvedValue();
-  rs.mocked(deleteAgent).mockReset().mockResolvedValue();
-  rs.mocked(api.createInstance).mockReset().mockResolvedValue(personal);
-  rs.mocked(createAgent)
+    synths: { allowed: 10, inUse: 3, perUser: 5, mine: 2 },
+  };
+  mine = [synthView({ name: "Nova" })];
+  shared = [];
+  unfinished = [];
+  counts = { allowed: 10, in_use: 3, per_user: 5, mine: 2 };
+  loaded = { mine: "2026-12-01T10:00:05Z", shared: "2026-12-01T10:00:03Z" };
+  rs.mocked(synths.listSynths)
     .mockReset()
-    .mockImplementation(async (body) => ({
-      ...body,
-      description: body.description ?? "",
-      model: null,
-      skills: null,
-      tool_groups: null,
+    .mockImplementation(async (filter) => ({
+      instances: filter === "mine" ? mine : shared,
+      synths: counts,
+      unfinished: filter === "mine" ? unfinished : [],
+      loaded_at: filter === "mine" ? loaded.mine : loaded.shared,
     }));
-  rs.mocked(api.createInstanceConversation)
+  rs.mocked(synths.markNoticesSeen).mockReset().mockResolvedValue(undefined);
+  rs.mocked(synths.getNotices)
     .mockReset()
-    .mockResolvedValue({ thread_id: "first" });
-});
-afterEach(() => {
-  cleanup();
-  clients.splice(0).forEach((client) => client.clear());
-});
-test("names the assistant at the per-person limit and keeps its detail link", async () => {
-  rs.mocked(api.listInstances).mockResolvedValue(page([personal]));
-  state.feature.assistants.mine = 1;
-  show();
-  await screen.findByRole("link", { name: "Researcher" });
-  expect(
-    screen.getByText(
-      "Researcher is your AI assistant. Each person can have 1.",
-    ),
-  ).toBeDefined();
-  expect(
-    screen.getByText(
-      "You already have an AI assistant, Researcher, and each person can have one. Delete Researcher on Researcher's Settings tab to add another, or ask an administrator for an AI employee.",
-    ),
-  ).toBeDefined();
-  expect(
-    screen.getByRole<HTMLButtonElement>("button", { name: "Add AI assistant" })
-      .disabled,
-  ).toBe(true);
-  expect(rs.mocked(api.listInstances).mock.calls[0]?.slice(0, 2)).toEqual([
-    "personal",
-    0,
-  ]);
-});
-test("company inventory summaries never become a detail link or a grant-bearing card", async () => {
-  rs.mocked(api.listInstances).mockResolvedValue(
-    page([
-      {
-        id: "b".repeat(32),
-        name: "Company researcher",
-        supervisor_name: "Manager",
-        status: "active",
-      },
-    ]),
-  );
-  show("company");
-  await screen.findByText("Company researcher");
-  expect(screen.queryByRole("link", { name: "Company researcher" })).toBeNull();
-  expect(screen.getByText("supervised by Manager")).toBeDefined();
-});
-test("keeps rows readable during an execution hold without suggesting an available allowance", async () => {
-  state.feature.execution = "unavailable";
-  state.feature.reason = "operator-hold";
-  rs.mocked(api.listInstances).mockResolvedValue(page([personal]));
-  show();
-  await screen.findByRole("link", { name: "Researcher" });
-  expect(
-    screen.queryByText(
-      "Researcher is your AI assistant. Each person can have 1.",
-    ),
-  ).toBeNull();
-  expect(
-    screen.getByRole<HTMLButtonElement>("button", { name: "Add AI assistant" })
-      .disabled,
-  ).toBe(true);
-  expect(
-    screen.getAllByText(
-      "AI assistants and AI employees are paused by Provider.",
-    ).length,
-  ).toBeGreaterThan(0);
-});
-test("does not request disabled instance routes", () => {
-  state.feature.enabled = false;
-  show();
-  expect(api.listInstances).not.toHaveBeenCalled();
-  expect(
-    screen.getByText(
-      "AI assistants and AI employees are not available right now.",
-    ),
-  ).toBeDefined();
-});
-test("shows the administrator instruction to a non-administrator on the company list", async () => {
-  state.user.system_role = "user";
-  show("company");
-  await screen.findByText("No AI employees yet.");
-  expect(screen.getByText("Administrators add AI employees.")).toBeDefined();
-  expect(screen.queryByRole("button", { name: "Add AI employee" })).toBeNull();
-});
-test("uses the unfinished name at the limit and removes it with its remembered owned definition", async () => {
-  rs.mocked(api.listInstances).mockResolvedValue(page([], [unfinished]));
-  state.feature.assistants.mine = 1;
-  rememberCreation("reader", {
-    body: {
-      creation_id: "d".repeat(32),
-      name: unfinished.name,
-      custody: "personal",
-      definition_name: "owned",
-    },
-    definition_name: "owned",
-    copy_of: null,
-  });
-  show();
-  await screen.findByText("Setting up Not ready did not finish.");
-  expect(screen.getByText(/counts as one of your AI assistants/)).toBeDefined();
-  fireEvent.click(screen.getByRole("button", { name: "Remove" }));
-  await waitFor(() => expect(api.removeUnfinished).toHaveBeenCalled());
-  await waitFor(() =>
-    expect(deleteAgent).toHaveBeenCalledWith("owned", expect.any(AbortSignal)),
-  );
-  expect(readCreation("reader")).toBeNull();
-});
-test("resumes an unfinished request unchanged then opens its first welcome conversation", async () => {
-  const body = {
-    creation_id: "d".repeat(32),
-    name: unfinished.name,
-    custody: "personal" as const,
-    definition_name: "owned",
-  };
-  rememberCreation("reader", { body, definition_name: "owned", copy_of: null });
-  rs.mocked(api.listInstances).mockResolvedValue(page([], [unfinished]));
-  show();
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Finish setting up" }),
-  );
-  await waitFor(() =>
-    expect(state.push).toHaveBeenCalledWith("/workspace/chats/first?welcome=1"),
-  );
-  expect(api.createInstance).toHaveBeenCalledWith(
-    body,
-    expect.any(AbortSignal),
-  );
-  expect(deleteAgent).not.toHaveBeenCalled();
-});
-test("a concurrent completed setup produces a named message and refreshes instead of claiming removal", async () => {
-  rs.mocked(api.listInstances).mockResolvedValue(page([], [unfinished]));
-  rs.mocked(api.removeUnfinished).mockRejectedValue(
-    new api.InstanceApiError(409, "private", "not-removable"),
-  );
-  show();
-  fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
-  await screen.findByText(
-    "Not ready has been set up in the meantime, so nothing was removed.",
-  );
-  expect(api.listInstances).toHaveBeenCalledTimes(2);
-  expect(deleteAgent).not.toHaveBeenCalled();
-});
-
-test("keeps the creation dialog alive when the post-creation refresh reaches the limit", async () => {
-  rs.mocked(api.listInstances)
-    .mockResolvedValueOnce(page())
-    .mockResolvedValue(page([personal]));
-  let resolve!: (value: { thread_id: string }) => void;
-  rs.mocked(api.createInstanceConversation).mockImplementation(
-    () =>
-      new Promise((done) => {
-        resolve = done;
-      }),
-  );
-  show();
-  await waitFor(() =>
-    expect(
-      screen.getByRole<HTMLButtonElement>("button", {
-        name: "Add AI assistant",
-      }).disabled,
-    ).toBe(false),
-  );
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Add AI assistant" }),
-  );
-  fireEvent.change(screen.getByLabelText("Name"), {
-    target: { value: "Researcher" },
-  });
-  fireEvent.change(screen.getByRole("textbox", { name: /responsible for/ }), {
-    target: { value: "Research carefully" },
-  });
-  fireEvent.click(
-    screen.getByRole("dialog").querySelector('button[data-variant="default"]')!,
-  );
-  await waitFor(() =>
-    expect(api.createInstanceConversation).toHaveBeenCalled(),
-  );
-  await waitFor(() => expect(api.listInstances).toHaveBeenCalledTimes(2));
-  expect(
-    rs.mocked(api.createInstanceConversation).mock.calls[0]![2]?.aborted,
-  ).toBe(false);
-  resolve({ thread_id: "created" });
-  await waitFor(() =>
-    expect(state.push).toHaveBeenCalledWith(
-      "/workspace/chats/created?welcome=1",
-    ),
-  );
-});
-
-test.each(["personal", "company", "copy"] as const)(
-  "visiting the other custody preserves an unanswered %s creation",
-  async (kind) => {
-    const remembered =
-      kind === "copy"
-        ? {
-            body: {
-              creation_id: "d".repeat(32),
-              generation: 1,
-              name: "Pending",
-            },
-            definition_name: null,
-            copy_of: "e".repeat(32),
-          }
-        : {
-            body: {
-              creation_id: "d".repeat(32),
-              name: "Pending",
-              custody: kind,
-              definition_name: "owned",
-            },
-            definition_name: "owned",
-            copy_of: null,
-          };
-    rememberCreation("reader", remembered);
-    show(kind === "personal" ? "company" : "personal");
-    await screen.findByText(
-      kind === "personal" ? "No AI employees yet." : "No AI assistants yet.",
-    );
-    expect(readCreation("reader")).toEqual(remembered);
-  },
-);
-test("an unanswered unfinished resume keeps the exact body and shows its named retry guidance", async () => {
-  const body = {
-    creation_id: "d".repeat(32),
-    name: unfinished.name,
-    custody: "personal" as const,
-    definition_name: "owned",
-  };
-  rememberCreation("reader", { body, definition_name: "owned", copy_of: null });
-  rs.mocked(api.listInstances).mockResolvedValue(page([], [unfinished]));
-  rs.mocked(api.createInstance).mockRejectedValue(new TypeError("private"));
-  show();
-  fireEvent.click(
-    await screen.findByRole("button", { name: "Finish setting up" }),
-  );
-  await screen.findByText(
-    "It is not confirmed that Not ready was added. Press Try again; a second one is not added.",
-  );
-  expect(readCreation("reader")?.body).toEqual(body);
-  expect(deleteAgent).not.toHaveBeenCalled();
-});
-test.each(["ai-assistant-limit", "execution-unavailable"])(
-  "a refused unfinished resume clears its owned request and refreshes for %s",
-  async (reason) => {
-    rememberCreation("reader", {
-      body: {
-        creation_id: "d".repeat(32),
-        name: unfinished.name,
-        custody: "personal",
-        definition_name: "owned",
-      },
-      definition_name: "owned",
-      copy_of: null,
+    .mockResolvedValue({ new_for_me: 0, ownerless: null });
+  rs.mocked(synths.getSharing)
+    .mockReset()
+    .mockResolvedValue({ owner_id: "owner-1", people: [] });
+  rs.mocked(synths.getCompanySynths)
+    .mockReset()
+    .mockResolvedValue({
+      ownerless: [],
+      shared: [],
+      counts: { allowed: 10, in_use: 3, ownerless: 0, per_user: 5, people: [] },
     });
-    rs.mocked(api.listInstances).mockResolvedValue(page([], [unfinished]));
-    rs.mocked(api.createInstance).mockRejectedValue(
-      new api.InstanceApiError(
-        409,
-        "private refusal",
-        reason,
-        "operator-hold",
-        { per_user: 0 },
-      ),
-    );
-    show();
-    fireEvent.click(
-      await screen.findByRole("button", { name: "Finish setting up" }),
-    );
-    await screen.findByText(
-      reason === "ai-assistant-limit"
-        ? "AI assistants are not offered here."
-        : "AI assistants and AI employees are paused by Provider.",
-    );
-    expect(readCreation("reader")).toBeNull();
-    expect(deleteAgent).toHaveBeenCalledTimes(1);
-    expect(api.listInstances).toHaveBeenCalledTimes(2);
-    expect(screen.queryByText("private refusal")).toBeNull();
-  },
-);
+});
+afterEach(cleanSynth);
 
-test.each(["network", "refused"] as const)(
-  "company-copy resumption handles %s without deleting the source definition",
-  async (failure) => {
-    const entry = { ...unfinished, custody: "company" as const };
-    const body = {
-      creation_id: "d".repeat(32),
-      generation: 3,
-      name: entry.name,
-    };
-    const source = "e".repeat(32);
-    rememberCreation("reader", {
-      body,
-      definition_name: null,
-      copy_of: source,
-    });
-    rs.mocked(api.listInstances).mockResolvedValue(page([], [entry]));
-    rs.mocked(api.createCompanyCopy)
-      .mockReset()
-      .mockRejectedValue(
-        failure === "network"
-          ? new TypeError("offline")
-          : new api.InstanceApiError(403, "private"),
-      );
-    show("company");
-    fireEvent.click(
-      await screen.findByRole("button", { name: "Finish setting up" }),
-    );
-    await screen.findByText(
-      failure === "network"
-        ? "It is not confirmed that Not ready was added. Press Try again; a second one is not added."
-        : "Only an administrator can add an AI employee.",
-    );
-    expect(api.createCompanyCopy).toHaveBeenCalledWith(
-      source,
-      body,
-      expect.any(AbortSignal),
-    );
-    expect(deleteAgent).not.toHaveBeenCalled();
-    expect(readCreation("reader") !== null).toBe(failure === "network");
-  },
-);
-
+test("lists Mine and Shared with me, and says on a card of Mine whether it is private or shared", async () => {
+  mine = [
+    synthView({ id: id("a"), name: "Nova", shared_count: 0 }),
+    synthView({ id: id("b"), name: "Orion", sharing: "private" }),
+  ];
+  shared = [
+    synthView({
+      id: id("c"),
+      name: "Vega",
+      access: "shared",
+      owner_id: "kim",
+      shared_by: "kim",
+      shared_at: "2026-11-02T10:00:00Z",
+    }),
+  ];
+  show();
+  await (await section(copy.list.mine)).findByText("Nova");
+  expect(card("Nova").getByText("Shared")).toBeDefined();
+  expect(card("Nova").getByText(copy.company.sharedWithNobody)).toBeDefined();
+  expect(card("Orion").getByText("Private")).toBeDefined();
+  await (await section(copy.list.shared)).findByText("Vega");
+  expect(card("Vega").queryByText("Shared")).toBeNull();
+  expect(card("Vega").getByText(copy.card.owner("Kim"))).toBeDefined();
+  expect(card("Vega").getByText(copy.card.sharedBy("Kim", DATE))).toBeDefined();
+  expect(screen.getByText(copy.list.allowance(2, 5))).toBeDefined();
+  expect(document.body.textContent).not.toMatch(
+    /AI assistant|AI employee|supervised|Retired/,
+  );
+});
 test.each([
-  { kind: "personal", case: "loading", show: true, disabled: true, text: null },
-  {
-    kind: "personal",
-    case: "unknown",
-    show: true,
-    disabled: true,
-    text: "AI assistants and AI employees are not available right now.",
+  [{ owner_set_how: "hand-over", owner_set_by: "kim" }, "handedBy"],
+  [{ owner_set_how: "assigned", owner_set_by: "kim" }, "assignedBy"],
+  [{ owner_set_how: "changed", owner_set_by: "kim" }, "assignedBy"],
+  [{ owner_set_how: "changed", owner_set_by: null }, "provider"],
+  [{ owner_set_how: "created", owner_set_by: "owner-1" }, null],
+  [{ owner_set_how: "upgrade", owner_set_by: null }, null],
+  [{ owner_set_how: "returned", owner_set_by: null }, null],
+] as const)(
+  "a card of Mine says how the person became its owner: %j",
+  async (how, line) => {
+    mine = [
+      synthView({
+        ...how,
+        owner_since: "2026-11-02T10:00:00Z",
+        is_new: !!line,
+      }),
+    ];
+    show();
+    await screen.findByText("Nova");
+    const lines = {
+      handedBy: copy.card.handedBy("Kim", DATE),
+      assignedBy: copy.card.assignedBy("Kim", DATE),
+      provider: copy.card.assignedByProvider(DATE),
+    };
+    for (const [key, text] of Object.entries(lines))
+      expect(card("Nova").queryByText(text) !== null).toBe(key === line);
+    expect(card("Nova").queryByText(copy.card.new) !== null).toBe(!!line);
   },
-  {
-    kind: "personal",
-    case: "zero",
-    show: true,
-    disabled: true,
-    text: "AI assistants are not offered here.",
-  },
-  {
-    kind: "personal",
-    case: "permission",
-    show: false,
-    disabled: true,
-    text: "You do not have permission to add an AI assistant. Ask an administrator.",
-  },
-  {
-    kind: "personal",
-    case: "full",
-    show: true,
-    disabled: true,
-    text: "No AI assistant can be added right now: all the AI assistants allowed here are in use. Ask Provider to allow more.",
-  },
-  {
-    kind: "personal",
-    case: "available",
-    show: true,
-    disabled: false,
-    text: "You can add 1 AI assistant.",
-  },
-  { kind: "company", case: "loading", show: true, disabled: true, text: null },
-  {
-    kind: "company",
-    case: "unknown",
-    show: true,
-    disabled: true,
-    text: "AI assistants and AI employees are not available right now.",
-  },
-  {
-    kind: "company",
-    case: "zero",
-    show: true,
-    disabled: true,
-    text: "AI employees are not offered here.",
-  },
-  {
-    kind: "company",
-    case: "permission",
-    show: false,
-    disabled: true,
-    text: null,
-  },
-  {
-    kind: "company",
-    case: "full",
-    show: true,
-    disabled: true,
-    text: "All 2 AI employees allowed here are taken. Delete one that is no longer needed, or ask Provider to allow more.",
-  },
-  {
-    kind: "company",
-    case: "available",
-    show: true,
-    disabled: false,
-    text: "0 of 2 AI employees",
-  },
-] as const)("the $kind Add priority table handles $case", async (row) => {
-  if (row.case === "loading") {
-    state.feature.known = false;
-    state.feature.isLoading = true;
-  }
-  if (row.case === "unknown") state.feature.known = false;
-  if (row.case === "zero") {
-    if (row.kind === "personal") state.feature.assistants.perUser = 0;
-    else state.feature.employees.allowed = 0;
-  }
-  if (row.case === "permission") state.user.permissions = ["agents:read"];
-  if (row.case === "full") {
-    if (row.kind === "personal") state.feature.assistants.inUse = 3;
-    else state.feature.employees.inUse = 2;
-  }
-  show(row.kind);
-  if (state.feature.known)
-    await screen.findByText(
-      row.kind === "personal"
-        ? "No AI assistants yet."
-        : "No AI employees yet.",
-    );
-  const button = screen.queryByRole<HTMLButtonElement>("button", {
-    name: row.kind === "personal" ? "Add AI assistant" : "Add AI employee",
-  });
-  expect(button !== null).toBe(row.show);
-  if (button) expect(button.disabled).toBe(row.disabled);
-  if (row.text) expect(screen.getByText(row.text)).toBeDefined();
-  if (row.case === "loading")
+);
+test("opening the page marks as seen what its lists had loaded, once, and keeps New on this visit", async () => {
+  shared = [synthView({ access: "shared", owner_id: "kim", is_new: true })];
+  mine = [];
+  const view = show();
+  await screen.findByText(copy.card.new);
+  await waitFor(() => expect(synths.markNoticesSeen).toHaveBeenCalledOnce());
+  // The earlier of the two, so that a share between the two reads stays new.
+  expect(rs.mocked(synths.markNoticesSeen).mock.calls[0]![0]).toBe(
+    loaded.shared,
+  );
+  shared = [synthView({ access: "shared", owner_id: "kim", is_new: false })];
+  await view.client.invalidateQueries({ queryKey: ["agent-instances"] });
+  await waitFor(() => expect(synths.listSynths).toHaveBeenCalledTimes(4));
+  expect(screen.getByText(copy.card.new)).toBeDefined();
+  expect(synths.markNoticesSeen).toHaveBeenCalledOnce();
+});
+test("selects only shared synths of the person and shares the selection", async () => {
+  mine = [
+    synthView({ id: id("a"), name: "Nova" }),
+    synthView({ id: id("b"), name: "Orion", sharing: "private" }),
+    synthView({ id: id("d"), name: "Lyra" }),
+  ];
+  shared = [synthView({ id: id("c"), name: "Vega", access: "shared" })];
+  show();
+  fireEvent.click(await screen.findByLabelText(copy.card.select("Nova")));
+  expect(screen.queryByLabelText(copy.card.select("Orion"))).toBeNull();
+  expect(screen.queryByLabelText(copy.card.select("Vega"))).toBeNull();
+  fireEvent.click(screen.getByLabelText(copy.card.select("Lyra")));
+  expect(screen.getByText(copy.select.count(2))).toBeDefined();
+  fireEvent.click(screen.getByRole("button", { name: copy.select.share }));
+  const dialog = await screen.findByRole("dialog");
+  expect(dialog.textContent).toContain(copy.share.titleMany(2));
+});
+test("explains that there is nothing yet, in both lists", async () => {
+  mine = [];
+  show();
+  await screen.findByText(copy.list.mineEmpty);
+  await screen.findByText(copy.list.sharedEmpty);
+});
+test("a list that cannot be read says so and reads again", async () => {
+  rs.mocked(synths.listSynths).mockRejectedValue(new Error("private"));
+  show();
+  const alerts = await screen.findAllByText(copy.list.failed);
+  expect(alerts).toHaveLength(2);
+  expect(synths.markNoticesSeen).not.toHaveBeenCalled();
+  expect(document.body.textContent).not.toContain("private");
+});
+
+test("everyone who may create opens the dialog, and nobody else has the button", async () => {
+  const view = show();
+  await screen.findByText(copy.list.allowance(2, 5));
+  fireEvent.click(newButton());
+  expect(screen.getByText("Creation dialog")).toBeDefined();
+  view.unmount();
+  state.permissions = ["agents:read"];
+  show();
+  await screen.findByText(copy.list.allowance(2, 5));
+  expect(screen.queryByRole("button", { name: copy.list.new })).toBeNull();
+});
+test.each([
+  [
+    "their own limit",
+    { mine: 5 },
+    () => copy.refusals["synth-owner-limit"].self(5, 5),
+  ],
+  ["more than the limit", { mine: 7 }, () => copy.list.overAllowance(7, 5)],
+  [
+    "a full company, owning one",
+    { in_use: 10 },
+    () => copy.refusals["synth-limit"].owner(10),
+  ],
+  [
+    "a full company, owning none",
+    { in_use: 10, mine: 0 },
+    () => copy.refusals["synth-limit"].notOwner(10),
+  ],
+  [
+    "a company over its number",
+    { in_use: 12 },
+    () => copy.company.over(12, 10),
+  ],
+] as const)(
+  "says why nobody can create with %s",
+  async (_, change, sentence) => {
+    counts = { ...counts, ...change };
+    show();
+    await screen.findByText(sentence());
+    expect(newButton().disabled).toBe(true);
     expect(
-      screen.queryByText(
-        "AI assistants and AI employees are not available right now.",
-      ),
+      screen.queryByText(copy.refusals["synth-limit"].administrator("Acme")),
     ).toBeNull();
+    expect(screen.queryByRole("link", { name: /Acme/ })).toBeNull();
+  },
+);
+test("an administrator of a full company is also told of the owners page and the provider", async () => {
+  state.feature.administrator = true;
+  counts = { ...counts, in_use: 10 };
+  show();
+  await screen.findByText(copy.refusals["synth-limit"].administrator("Acme"));
+  expect(screen.getByRole("link", { name: /Acme/ })).toBeDefined();
+});
+test("a synth that was not finished counts, and is finished or removed under its own heading", async () => {
+  counts = { ...counts, mine: 5 };
+  unfinished = [
+    { id: id("e"), name: "Draco", created_at: "2026-11-30T00:00:00Z" },
+  ];
+  rememberCreation("owner-1", {
+    creation_id: id("f"),
+    name: "Draco",
+    sharing: "private",
+    brief: "",
+  });
+  show();
+  await screen.findByText(copy.list.limitUnfinished("Draco"));
+  expect(screen.getByText(enUS.agentInstances.group.unfinished)).toBeDefined();
+  expect(
+    screen.getByRole("button", { name: enUS.agentInstances.finishSetup }),
+  ).toBeDefined();
+});
+test("an unfinished synth of another browser can only be removed here", async () => {
+  unfinished = [
+    { id: id("e"), name: "Draco", created_at: "2026-11-30T00:00:00Z" },
+  ];
+  show();
+  await screen.findByText(enUS.agentInstances.unfinishedElsewhere("Draco"));
+  expect(
+    screen.queryByRole("button", { name: enUS.agentInstances.finishSetup }),
+  ).toBeNull();
+});
+test("says where synths are not offered, not available or held", async () => {
+  state.feature = { ...state.feature, known: false, enabled: false };
+  let view = show();
+  expect(screen.getByText(enUS.sidebar.synthsUnavailable)).toBeDefined();
+  view.unmount();
+  state.feature = {
+    ...state.feature,
+    known: true,
+    enabled: true,
+    execution: "unavailable",
+    reason: "agents-none",
+  };
+  view = show();
+  await screen.findByText(enUS.sidebar.synthsOff);
+  expect(newButton().disabled).toBe(true);
+  view.unmount();
+  state.feature = { ...state.feature, reason: "operator-hold" };
+  show();
+  await screen.findByText("Synths are paused by Acme.");
+});
+
+test("an administrator finds the owners page at the top while a synth has no owner", async () => {
+  state.feature.administrator = true;
+  rs.mocked(synths.getCompanySynths).mockResolvedValue({
+    ownerless: [],
+    shared: [],
+    counts: { allowed: 10, in_use: 7, ownerless: 3, per_user: 5, people: [] },
+  });
+  const view = show();
+  const line = await screen.findByText(copy.list.companyLink(7, 10, 3));
+  expect(
+    line.compareDocumentPosition(
+      screen.getByRole("region", { name: copy.list.mine }),
+    ) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(
+    screen
+      .getByRole("link", { name: copy.list.companyOpen })
+      .getAttribute("href"),
+  ).toBe("/workspace/synths/company");
+  view.unmount();
+  rs.mocked(synths.getCompanySynths).mockResolvedValue({
+    ownerless: [],
+    shared: [],
+    counts: { allowed: 10, in_use: 7, ownerless: 0, per_user: 5, people: [] },
+  });
+  show();
+  const below = await screen.findByText(copy.list.companyLink(7, 10, 0));
+  expect(
+    below.compareDocumentPosition(
+      screen.getByRole("region", { name: copy.list.mine }),
+    ) & Node.DOCUMENT_POSITION_PRECEDING,
+  ).toBeTruthy();
+});
+test("nobody else is shown the company's numbers, and nothing reads them", async () => {
+  show();
+  await screen.findByText("Nova");
+  expect(synths.getCompanySynths).not.toHaveBeenCalled();
+  expect(
+    screen.queryByRole("link", { name: copy.list.companyOpen }),
+  ).toBeNull();
+});
+test("says that a deleted synth's files are still being cleared", async () => {
+  state.query = "deleted=Nova&clearing=1";
+  show();
+  expect(screen.getByText(copy.list.deletedClearing("Nova"))).toBeDefined();
 });

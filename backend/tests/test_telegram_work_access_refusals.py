@@ -23,7 +23,6 @@ from deerflow.agent_instances.work import AgentWork
 from deerflow.agent_instances.work_contract import DelegateWork
 from deerflow.agent_instances.work_execution import WorkExecution
 from deerflow.agent_instances.work_execution_contract import ActivateWork
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow
 from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramBotLinkRow, TelegramCallbackRow, TelegramOutboxRow, TelegramPersonSettingsRow
 from deerflow.persistence.user.model import UserRow
@@ -31,10 +30,8 @@ from deerflow.spaces.contract import PrincipalRef
 
 ACCESS_CASES = [
     ("work_start", None),
-    ("assign_save", None),
-    ("assign_start", None),
-    ("work_start", "inspect"),
-    ("work_start", "use"),
+    ("work_start", "owns"),
+    ("work_start", "restored"),
     ("work_start", "reserved"),
     ("work_start", "ack"),
     ("work_start", "age"),
@@ -42,10 +39,8 @@ ACCESS_CASES = [
     ("work_start", "quiet"),
     ("work_start", "cap:agents:write"),
     ("work_start", "cap:runs:create"),
-    ("work_start", "cap:threads:write"),
     ("assign_save", "cap:agents:write"),
     ("assign_start", "cap:runs:create"),
-    ("assign_start", "cap:threads:write"),
     ("work_start", "replay-pending"),
     ("work_start", "replay-sent"),
     ("work_start", "closed-before"),
@@ -57,7 +52,7 @@ ACCESS_CASES = [
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("entry,change", ACCESS_CASES)
-async def test_actual_start_press_explains_lost_inspect(capture_environment, monkeypatch, tmp_path, entry, change):
+async def test_actual_start_press_explains_a_lost_capability(capture_environment, monkeypatch, tmp_path, entry, change):
     capability = change is not None and change.startswith("cap:")
 
     def restrict(capability):
@@ -100,12 +95,15 @@ async def test_actual_start_press_explains_lost_inspect(capture_environment, mon
                 control = await reader.scalar(select(TelegramCallbackRow).where(TelegramCallbackRow.kind == entry, TelegramCallbackRow.target_id == draft.id))
                 assert control is not None and control.payload["presentation_pending"] is False
         async with e.e.sf.begin() as writer:
-            (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.link.owner_user_id))).permissions = 3 if capability else 1
+            # A missing account permission reads the same to the synth's owner.
+            await e.hold(writer, e.instance.id, e.link.owner_user_id, "owner" if change == "owns" else "shared")
             if change == "quiet":
                 preferences = await writer.get(TelegramPersonSettingsRow, e.link.owner_user_id)
                 preferences.quiet_enabled, preferences.timezone = False, "UTC"
-        if capability:
-            restrict(change.removeprefix("cap:"))
+        from deerflow.config.app_config import peek_loaded_app_config
+
+        unrestricted = peek_loaded_app_config().authorization
+        restrict(change.removeprefix("cap:") if capability else "agents:write")
         source_errors = []
         source = e.host.work_callback_denials
         actual_read = source.read_part
@@ -117,33 +115,29 @@ async def test_actual_start_press_explains_lost_inspect(capture_environment, mon
                 result = await actual_read(captured, **kwargs)
                 if change is not None and change != "quiet" and not capability and not change.startswith("replay-") and not changed:
                     changed.append(change)
+                    if change == "restored":
+                        monkeypatch.setattr(peek_loaded_app_config(), "authorization", unrestricted)
                     async with e.e.sf.begin() as writer:
-                        if change in {"inspect", "use"}:
-                            (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.link.owner_user_id))).permissions = 3 if change == "inspect" else 2
-                        elif change == "reserved":
+                        if change == "reserved":
                             actual = await writer.get(TelegramCallbackRow, control.id)
                             actual.payload = {**actual.payload, "work_action_id": control.id}
                         elif change == "ack":
                             actual = await writer.get(TelegramOutboxRow, control.payload["anchor_outbox_id"])
                             actual.parts = [{**part, "message_ids": [control.message_id + 1]} if part.get("callback_group_id") == control.group_id else part for part in actual.parts]
                         elif change == "supervisor":
-                            (await writer.get(UserRow, e.instance.supervisor.subject_id)).email = "current-supervisor@example.com"
+                            (await writer.get(UserRow, (await e.owner_account()).id)).email = "current-supervisor@example.com"
                         elif change.startswith("closed-"):
                             for member in await writer.scalars(select(TelegramCallbackRow).where(TelegramCallbackRow.group_id == control.group_id)):
                                 member.consumed_at = captured.item.created_at - timedelta(seconds=1) if change == "closed-before" else e.clock.now()
                                 member.closed_reason = "discarded" if change == "closed-other" else "superseded"
                     if change == "closed-owner":
                         actor = PrincipalRef("human", e.link.owner_user_id)
-                        async with e.e.sf.begin() as writer:
-                            (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.link.owner_user_id))).permissions = 3
                         conversations = e.app.state.agent_conversations
                         conversation = await conversations.create(actor=actor, instance_id=e.instance.id, creation_id=uuid4().hex)
                         execution = await conversations.execution(actor=actor, thread_id=conversation["thread_id"])
                         await WorkExecution(human.work).reserve(
-                            execution=execution, work_id=work["id"], request=ActivateWork(operation_id=control.id, expected_revision=work["revision"], expected_assignment_revision=work["assignment_revision"], thread_id=execution.thread_id)
+                            execution=execution, work_id=work["id"], request=ActivateWork(operation_id=control.id, expected_revision=work["revision"], expected_assignment_revision=work["assignment_revision"])
                         )
-                        async with e.e.sf.begin() as writer:
-                            (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.link.owner_user_id))).permissions = 1
                     if change == "age":
                         e.clock.advance(timedelta(days=e.host.config.callbacks.max_age_days).total_seconds())
                 return result
@@ -199,7 +193,7 @@ async def test_actual_start_press_explains_lost_inspect(capture_environment, mon
                 saved.parts = [{**part, "force_reply": True} for part in saved.parts]
             changed.append(change)
         if change is not None and change.startswith("replay-"):
-            from app.telegram_bots.callbacks import CallbackRefused, _row
+            from app.telegram_bots.callbacks import _row
 
             if change == "replay-sent":
                 await asyncio.wait_for(_delivered(e.e, e.host, e.clock), 30)
@@ -207,12 +201,7 @@ async def test_actual_start_press_explains_lost_inspect(capture_environment, mon
                 saved = await reader.get(TelegramOutboxRow, denial.id)
                 fields = ("payload", "parts", "state", "claim_owner", "claim_id", "claimed_at", "message_id")
                 original_delivery = deepcopy({key: getattr(saved, key) for key in fields})
-            async with e.e.sf.begin() as writer:
-                (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.link.owner_user_id))).permissions = 3
-            restrict("agents:write")
-            with pytest.raises(CallbackRefused) as refused:
-                await source.offer(e.link, _row(control), guard=e.host.notifications.chat.guard(e.channel, e.link), query_id=intent["query_id"])
-            assert refused.value.key is None
+            await source.offer(e.link, _row(control), guard=e.host.notifications.chat.guard(e.channel, e.link), query_id=intent["query_id"])
             async with e.e.sf() as reader:
                 saved = await reader.get(TelegramOutboxRow, denial.id)
                 assert {key: getattr(saved, key) for key in fields} == original_delivery
@@ -231,7 +220,7 @@ async def test_actual_start_press_explains_lost_inspect(capture_environment, mon
         if change == "quiet":
             async with e.e.sf.begin() as writer:
                 (await writer.get(TelegramBotLinkRow, e.link.id)).last_update_at = e.clock.now() - timedelta(seconds=e.host.config.outbox.recent_act_seconds + 1)
-        withheld = change in {"inspect", "use", "reserved", "ack", "age", "replay-pending", "replay-sent", "closed-before", "closed-other", "closed-owner", "force-reply"}
+        withheld = change in {"restored", "reserved", "ack", "age", "replay-sent", "closed-before", "closed-other", "closed-owner", "force-reply"}
         if withheld:
             for _ in range(3):
                 e.clock.advance(5)
@@ -245,22 +234,21 @@ async def test_actual_start_press_explains_lost_inspect(capture_environment, mon
                 if source_errors:
                     raise source_errors[0]
                 raise
-        from app.telegram_bots.authority import get_local_provider
-
-        supervisor = await get_local_provider().get_user(e.instance.supervisor.subject_id)
+        supervisor = await e.owner_account()
         sent = [call.parameters for call in e.normal.calls[before:] if call.endpoint == "sendMessage"]
-        key = "denied.start" if entry == "work_start" else "denied.other" if capability else "assign.no_access"
+        expected = render("denied.start", "en-US", name=e.instance.name, supervisor=supervisor.email)
         if withheld:
-            assert not any("Permission to start" in call["text"] or "To give" in call["text"] for call in sent)
+            assert not any(call["text"] == expected for call in sent)
         else:
-            assert sent and sent[-1]["text"] == render(key, "en-US", name=e.instance.name, supervisor=supervisor.email)
+            assert sent and sent[-1]["text"] == expected
             if change is not None and not capability:
                 assert changed == [change]
             if change == "quiet":
                 assert sent[-1]["disable_notification"] is True
-        assert all(work["objective"] not in call["text"] for call in sent)
+        if change != "age":  # A month later the person is told of the waiting assignment, which they may read.
+            assert all(work["objective"] not in call["text"] for call in sent)
         async with e.e.sf() as reader:
-            if change in {"inspect", "force-reply"}:
+            if change in {"restored", "force-reply"}:
                 retired = await reader.get(TelegramOutboxRow, denial.id)
                 assert retired.state == "skipped", (retired.state, retired.skip_reason)
             assert await reader.get(TelegramActRow, control.id) is None

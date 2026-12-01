@@ -1,12 +1,13 @@
 """Disposable SQL backends for Telegram repository tests; no runtime bootstrap."""
 
 import os
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import event, select, text
+from sqlalchemy import delete, event, func, select, text, update
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
@@ -14,7 +15,7 @@ from app.telegram_bots.config import TelegramBotsConfig
 from app.telegram_bots.links import BotLinkRepository
 from app.telegram_bots.settings import SettingsRepository
 from deerflow.agent_instances.contract import DefinitionSnapshot
-from deerflow.persistence.agent_instances.model import AgentDefinitionRevisionRow
+from deerflow.persistence.agent_instances.model import AgentDefinitionRevisionRow, AgentInstanceGrantRow, AgentInstanceRow
 from deerflow.persistence.base import Base
 from deerflow.persistence.channel_connections.model import ChannelConnectionRow, ChannelConversationRow, ChannelCredentialRow, ChannelOAuthStateRow
 from deerflow.persistence.channel_connections.sql import ChannelConnectionRepository
@@ -75,6 +76,9 @@ async def db(request, tmp_path):
             settings=SettingsRepository(sessions, config),
             links=BotLinkRepository(sessions, connections, config),
             dialect=request.param,
+            hold=hold,
+            hold_every=hold_every,
+            access_lost=access_lost,
         )
     finally:
         await engine.dispose()
@@ -82,6 +86,41 @@ async def db(request, tmp_path):
             async with admin.begin() as connection:
                 await connection.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))
             await admin.dispose()
+
+
+async def hold(session, instance_id, user_id, held, *, next_owner=None):
+    """Give one person ``"owner"``, ``"shared"`` or no access; a synth they stop owning goes to the next owner, if any."""
+    row, shared = await session.get(AgentInstanceRow, instance_id), await session.get(AgentInstanceGrantRow, (instance_id, user_id))
+    if held == "shared" and shared is None:
+        session.add(AgentInstanceGrantRow(instance_id=instance_id, user_id=user_id))
+    elif held != "shared" and shared is not None:
+        await session.delete(shared)
+    if held == "owner":
+        row.owner_id, row.previous_owner_id, row.ownerless_since, row.ownerless_reason = user_id, None, None, None
+    elif row.owner_id == user_id and next_owner is not None:
+        row.owner_id = next_owner
+    elif row.owner_id == user_id:
+        row.owner_id, row.previous_owner_id, row.ownerless_since, row.ownerless_reason = None, user_id, datetime.now(UTC), "account-off"
+    await session.flush()
+
+
+async def unbind(session, thread_id):
+    """Take a conversation's binding to its synth away, with the people in it."""
+    from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow, AgentConversationRow
+
+    await session.execute(delete(AgentConversationParticipantRow).where(AgentConversationParticipantRow.thread_id == thread_id))
+    await session.execute(delete(AgentConversationRow).where(AgentConversationRow.thread_id == thread_id))
+
+
+def access_lost():
+    """The statement that takes every owner's synth away from them."""
+    return update(AgentInstanceRow).values(owner_id=None, previous_owner_id=func.coalesce(AgentInstanceRow.owner_id, AgentInstanceRow.previous_owner_id), ownerless_since=datetime.now(UTC), ownerless_reason="account-off", sharing="shared")
+
+
+async def hold_every(session, user_id, held):
+    """``hold`` for every synth the test has."""
+    for identity in list(await session.scalars(select(AgentInstanceRow.id))):
+        await hold(session, identity, user_id, held)
 
 
 async def add_link(db, *, owner="owner-a", bot=9_000_000_001, target=None, **kwargs):

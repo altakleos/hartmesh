@@ -3,21 +3,45 @@
 import asyncio
 
 import pytest
+import pytest_asyncio
 import sqlalchemy as sa
+from _storage_spaces_test_support import make_storage_fixture
 from alembic import command
 from alembic.operations import Operations
 from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
 from sqlalchemy.ext.asyncio import create_async_engine
 
-from deerflow.persistence.agent_instances.model import AgentDefinitionRevisionRow, AgentInstanceGrantRow, AgentInstanceRow
-from deerflow.persistence.base import Base
+from deerflow.persistence.agent_instances.model import AgentDefinitionRevisionRow
 from deerflow.persistence.bootstrap import _get_alembic_config
 from deerflow.persistence.spaces.model import SpaceRow
 
 REVISION = "0034_agent_instances"
 PREVIOUS = "0033_storage_features"
-TABLES = [row.__table__ for row in (AgentDefinitionRevisionRow, AgentInstanceRow, AgentInstanceGrantRow)]
+TABLES = [sa.table(name) for name in ("agent_definition_revisions", "agent_instances", "agent_instance_grants")]
+
+
+@pytest_asyncio.fixture(params=["sqlite", "postgres"])
+async def engine(tmp_path, request):
+    async for _files, sf, _catalog in make_storage_fixture(tmp_path, request):
+        yield sf.kw["bind"]
+
+
+@pytest.mark.asyncio
+async def test_frozen_migration_rebuilds_the_same_tables_on_both_backends(engine):
+    module = ScriptDirectory.from_config(_get_alembic_config(engine)).get_revision(REVISION).module
+
+    def rebuild(connection):
+        with Operations.context(MigrationContext.configure(connection)):
+            module.upgrade()
+            before = shape(connection)
+            module.upgrade()  # Existing tables of its own shape are accepted.
+            module.downgrade()
+            module.upgrade()
+        assert shape(connection) == before
+
+    async with engine.begin() as connection:
+        await connection.run_sync(rebuild)
 
 
 def shape(connection):
@@ -35,7 +59,7 @@ def shape(connection):
 
 
 @pytest.mark.asyncio
-async def test_release43_upgrade_matches_fresh_orm_and_preserves_ancestry(tmp_path):
+async def test_release43_upgrade_adds_the_frozen_tables_and_preserves_ancestry(tmp_path):
     engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'upgrade.db'}")
     fresh = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'fresh.db'}")
     try:
@@ -54,7 +78,7 @@ async def test_release43_upgrade_matches_fresh_orm_and_preserves_ancestry(tmp_pa
             name: [(c["name"], str(c["type"]), c["nullable"], c["default"]) for c in columns] for name, columns in after.items()
         }
         async with fresh.begin() as connection:
-            await connection.run_sync(Base.metadata.create_all)
+            await connection.run_sync(script.get_revision(REVISION).module._metadata.create_all)
             assert upgraded == await connection.run_sync(shape)
         await asyncio.to_thread(command.downgrade, config, PREVIOUS)
     finally:
@@ -87,7 +111,7 @@ async def test_existing_authority_column_default_is_refused(tmp_path):
         module = ScriptDirectory.from_config(config).get_revision(REVISION).module
         private = sa.MetaData()
         SpaceRow.__table__.to_metadata(private)
-        for table in TABLES:
+        for table in module._tables:
             table.to_metadata(private)
         grants = private.tables["agent_instance_grants"]
         grants.c.permissions.server_default = sa.DefaultClause("7")

@@ -91,8 +91,8 @@ async def test_installed_list_detail_start_uses_original_sdk_controls_and_separa
         async with e.db.sessions() as reader:
             act = await reader.get(TelegramActRow, start.id)
             assert act is not None and act.kind == "activate" and act.state == "done"
-            assert act.body["thread_id"] != chat_thread
-        assert len(e.launches) == 1
+            assert "thread_id" not in act.body
+        assert len(e.launches) == 1 and e.launches[0][0] != chat_thread
         assert not e.dispatch_errors, e.dispatch_errors
     finally:
         await owner.stop()

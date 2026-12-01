@@ -24,8 +24,8 @@ from deerflow.persistence.telegram_bots.model import TelegramActRow
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("permissions", [1, 3, 7])
-async def test_installed_chat_adopts_proposal_and_just_answer_queues_only_the_choice(proposal_cards, monkeypatch, permissions, edge=None):
+@pytest.mark.parametrize("held", ["shared", "owner"])
+async def test_installed_chat_adopts_proposal_and_just_answer_queues_only_the_choice(proposal_cards, monkeypatch, held, edge=None):
     from test_telegram_chat_turns import ControlledView
 
     monkeypatch.setattr("app.telegram_bots.streaming.LivePresentation", ControlledView)
@@ -43,11 +43,8 @@ async def test_installed_chat_adopts_proposal_and_just_answer_queues_only_the_ch
     release, preparing = asyncio.Event(), asyncio.Event()
 
     async def original_thread(*args, **kwargs):
-        from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
-
         async with e.db.sessions.begin() as writer:
-            grant = await writer.get(AgentInstanceGrantRow, (e.link.agent_ref, e.link.owner_user_id))
-            grant.permissions = permissions
+            await e.db.hold(writer, e.link.agent_ref, e.link.owner_user_id, held)
         return e.proposal_record.scope.thread_id
 
     async def no_run(*args, **kwargs):
@@ -146,7 +143,7 @@ async def test_installed_chat_adopts_proposal_and_just_answer_queues_only_the_ch
             "tool_call_id": e.proposal_basis["messages"][-1]["content"]["tool_call_id"],
             "choice": "answer_here",
         }
-        assert message.metadata["human_message_kwargs"]["shows_cards"] == (["assignment_card"] if permissions & 3 == 3 else [])
+        assert message.metadata["human_message_kwargs"]["shows_cards"] == ["assignment_card"]
         assert message.execution_context.scope.thread_id == e.proposal_record.scope.thread_id
         e.channel.bot.request.enqueue("answerCallbackQuery", result=True)
         assert await e.channel.handle_update(press(e, 8811, control.id, message_id=7811))
@@ -202,12 +199,12 @@ async def test_live_observer_adopts_only_verified_proposal_with_installed_owner(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("edge", ["observe_failure", "retire_observation"])
 async def test_committed_just_answer_handoff_owns_presentation_failure_and_retirement(proposal_cards, monkeypatch, edge):
-    await test_installed_chat_adopts_proposal_and_just_answer_queues_only_the_choice(proposal_cards, monkeypatch, 7, edge=edge)
+    await test_installed_chat_adopts_proposal_and_just_answer_queues_only_the_choice(proposal_cards, monkeypatch, "owner", edge=edge)
 
 
 @pytest.mark.asyncio
 async def test_full_queue_retains_just_answer_for_actual_notice_retry(proposal_cards, monkeypatch):
-    await test_installed_chat_adopts_proposal_and_just_answer_queues_only_the_choice(proposal_cards, monkeypatch, 7, edge="full")
+    await test_installed_chat_adopts_proposal_and_just_answer_queues_only_the_choice(proposal_cards, monkeypatch, "owner", edge="full")
 
 
 @pytest.mark.asyncio

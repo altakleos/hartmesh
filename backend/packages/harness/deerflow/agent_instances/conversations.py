@@ -4,21 +4,34 @@ import asyncio
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
+from hashlib import sha256
 from typing import Literal
 from uuid import uuid4
 
-from sqlalchemy import and_, false, or_, select
+from sqlalchemy import and_, false, func, or_, select
 from sqlalchemy.exc import IntegrityError
 
 from deerflow.agent_instances import agent_access
-from deerflow.agent_instances.contract import AgentConflict, AgentDenied, AgentPermission, DefinitionSnapshot, InstanceIdentity
-from deerflow.persistence.agent_instances.model import AgentConversationRow, AgentInstanceRow, AgentProtectedContextRow
-from deerflow.persistence.spaces.model import SpaceGrantRow
+from deerflow.agent_instances.contract import AgentConflict, AgentDenied, DefinitionSnapshot, InstanceIdentity, LeftConversation
+from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow, AgentConversationRow, AgentInstanceRow
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
-from deerflow.spaces.contract import MutationMode, Permission, PrincipalRef
-from deerflow.spaces.registry import _stored_permissions
+from deerflow.spaces.contract import Permission, PrincipalRef
 
 AGENT_EXECUTION_CONTEXT_KEY = "__agent_execution"
+HOME_ROOT = "/mnt/spaces/home"
+READABLE = ("active", "suspended")
+
+
+@dataclass(frozen=True, slots=True)
+class BoundConversation:
+    """What a gate asks about a conversation whose reader it has admitted."""
+
+    instance_id: str
+    name: str
+    owner_id: str | None
+    status: str
+    kind: str
+    work_id: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -38,7 +51,6 @@ class AgentExecution:
     thread_incarnation: str
     owner_loop: object | None = field(default=None, compare=False, repr=False)
     execution_allowed: bool = True
-    memory_audience_allowed: bool = True
     work: object | None = field(default=None, compare=False, repr=False)
     connection_origin: ConnectionOrigin | None = None
     batch_mode: Literal["submit", "results"] | None = None
@@ -46,11 +58,12 @@ class AgentExecution:
 
     item_step_allowed: Callable[[], bool] | None = field(default=None, repr=False, compare=False)
 
-    proposal_submission: bool = False
-    proposal_account: Callable | None = field(default=None, repr=False, compare=False)
+    # How many people the conversation has had in it when the run was admitted, those who left included.
+    # The run is told several people write here when it is more than one, or when its messages name more.
+    participants: int = field(default=1, repr=False, compare=False)
 
     def for_helper(self):
-        return self if self.connection_origin is None and self.batch_mode is None and not self.proposal_submission else replace(self, connection_origin=None, batch_mode=None, proposal_submission=False, proposal_account=None)
+        return self if self.connection_origin is None and self.batch_mode is None else replace(self, connection_origin=None, batch_mode=None)
 
     async def _validate(self, environment=None):
         if self.item_step_allowed is not None and not self.item_step_allowed():
@@ -69,7 +82,17 @@ class AgentExecution:
 
     @property
     def thread_paths(self):
-        return {"workspace_path": "/mnt/spaces/home", "uploads_path": "/mnt/spaces/home/uploads", "outputs_path": "/mnt/spaces/home/outputs"}
+        """The run's own folder: its conversation's, or in an attempt its assignment's; and the library.
+
+        A function of this execution alone, so two runs of one workspace never
+        share a folder that is not the library.
+        """
+        work_id = getattr(self.work, "work_id", None)
+        if work_id is not None:
+            folder = f"{HOME_ROOT}/assignments/{work_id}"
+            return {"workspace_path": folder, "uploads_path": folder, "outputs_path": folder + "/outputs", "library_path": HOME_ROOT + "/library"}
+        folder = f"{HOME_ROOT}/conversations/{self.thread_id}"
+        return {"workspace_path": folder, "uploads_path": folder + "/uploads", "outputs_path": folder + "/outputs", "library_path": HOME_ROOT + "/library"}
 
     async def validate(self, environment=None):
         if self.owner_loop is None or asyncio.get_running_loop() is self.owner_loop:
@@ -99,6 +122,25 @@ class AgentExecution:
             raise AgentDenied("Synchronous instance operations cannot block their authority loop")
         return asyncio.run_coroutine_threadsafe(self._validate(environment), self.owner_loop).result()
 
+    async def _owner_now(self):
+        async with self.authority.instances._sf() as session:
+            return await session.scalar(select(AgentInstanceRow.owner_id).where(AgentInstanceRow.id == self.instance.id, AgentInstanceRow.status != "deleted"))
+
+    def owner_now_sync(self):
+        """Who owns the synth at this moment, read again; the run's own copy may predate a change of owner.
+
+        Without a host loop the run's copy is all there is.
+        """
+        if self.owner_loop is None:
+            return self.instance.owner_id
+        try:
+            current = asyncio.get_running_loop()
+        except RuntimeError:
+            current = None
+        if current is self.owner_loop or not self.owner_loop.is_running():
+            raise AgentDenied("Synchronous instance operations cannot block their authority loop")
+        return asyncio.run_coroutine_threadsafe(self._owner_now(), self.owner_loop).result()
+
 
 class AgentConversations:
     def __init__(self, instances, *, session_factory=None):
@@ -117,120 +159,173 @@ class AgentConversations:
         async with self._sf() as session:
             rows = (
                 await session.execute(
-                    select(AgentConversationRow.thread_id, AgentInstanceRow.id, AgentInstanceRow.name, AgentInstanceRow.custody, AgentInstanceRow.status, AgentConversationRow.requester_id)
+                    select(AgentConversationRow.thread_id, AgentInstanceRow.id, AgentInstanceRow.name, AgentInstanceRow.sharing, AgentInstanceRow.status, AgentConversationRow.requester_id)
                     .select_from(AgentConversationRow)
                     .join(AgentInstanceRow, AgentInstanceRow.id == AgentConversationRow.instance_id)
                     .where(AgentConversationRow.thread_id.in_(thread_ids))
                 )
             ).all()
-        return {thread_id: {"id": identity, "name": name, "custody": custody, "status": status, "requester_id": requester} for thread_id, identity, name, custody, status, requester in rows}
+        return {thread_id: {"id": identity, "name": name, "sharing": sharing, "status": status, "requester_id": requester} for thread_id, identity, name, sharing, status, requester in rows}
 
-    async def clause(self, user_id, *, permission=AgentPermission.INSPECT):
-        """Current grants filter before pagination; creator ownership grants nothing."""
-        bound = select(AgentConversationRow.thread_id).where(AgentConversationRow.thread_id == ThreadMetaRow.thread_id).exists()
+    @staticmethod
+    def _read_rule(user_id):
+        """Who reads a bound thread, for a query on its binding and its synth's row.
+
+        A person who has access, and is in the conversation; everyone with access
+        for an assignment's. Who started it, who owns the synth and the state of
+        the owner's account decide nothing.
+        """
+        row = AgentConversationParticipantRow
+        here = select(row.user_id).where(row.thread_id == AgentConversationRow.thread_id, row.user_id == user_id, row.left_at.is_(None)).correlate(AgentConversationRow).exists()
+        return and_(
+            AgentInstanceRow.status.in_(READABLE),
+            AgentInstanceRow.home_id.is_not(None),
+            agent_access.has_access(user_id),
+            or_(AgentConversationRow.kind == "assignment", here),
+        )
+
+    async def clause(self, user_id, *, assignments=True, include_synths=True):
+        """The read rule, for lists: it filters before pagination.
+
+        ``assignments`` is False for a list of a person's conversations: an
+        assignment's opens from the assignment.
+        """
+        bound = self._bound(ThreadMetaRow.thread_id)
         legacy = and_(~bound, ThreadMetaRow.user_id == user_id)
-        if self.instances is None:
+        if self.instances is None or not include_synths:
             return legacy
-        actor = PrincipalRef("human", user_id)
         try:
-            await self.instances._human(actor)
+            await self.instances._human(PrincipalRef("human", user_id))
         except AgentDenied:
             return false()
-        person = agent_access.people()
+        return or_(legacy, self._readable(user_id, ThreadMetaRow.thread_id, assignments=assignments))
+
+    async def open_to(self, user_id, thread_id):
+        """The read rule, for rows of a person that name a thread, such as the runs they requested.
+
+        A thread no synth has is left to the caller's own filter.
+        """
+        bound = self._bound(thread_id)
+        if self.instances is None:
+            return ~bound
+        try:
+            await self.instances._human(PrincipalRef("human", user_id))
+        except AgentDenied:
+            return ~bound
+        exists = select(ThreadMetaRow.thread_id).where(ThreadMetaRow.thread_id == thread_id).correlate(thread_id.class_).exists()
+        return or_(~bound, and_(exists, self._readable(user_id, thread_id)))
+
+    async def open_threads(self, user_id, thread_ids: Sequence[str]) -> set[str]:
+        """Of these threads, those no synth has and those this person reads."""
         async with self._sf() as session:
-            candidates = (await session.execute(select(AgentInstanceRow).join(person, person.instance_id == AgentInstanceRow.id).where(person.user_id == user_id))).scalars().all()
-        valid = []
-        for row in candidates:
-            try:
-                identity = InstanceIdentity.from_row(row)
-            except (TypeError, ValueError):
-                continue
-            if identity.custody == "personal" and await self.instances.directory.human(PrincipalRef("human", identity.owner_id)) is None:
-                continue
-            valid.append(identity.id)
-        permission_clause = agent_access.at_level(person, permission)
-        if permission == AgentPermission.INSPECT:
-            protected = select(AgentProtectedContextRow.thread_id).where(AgentProtectedContextRow.thread_id == AgentConversationRow.thread_id).exists()
-            permission_clause = or_(permission_clause, and_(~protected, AgentConversationRow.requester_id == user_id, agent_access.at_level(person, AgentPermission.USE)))
-        granted = (
+            bound = set(await session.scalars(select(AgentConversationRow.thread_id).where(AgentConversationRow.thread_id.in_(thread_ids))))
+        if not bound:
+            return set(thread_ids)
+        readable = await self.clause(user_id)
+        async with self._sf() as session:
+            read = set(await session.scalars(select(ThreadMetaRow.thread_id).where(ThreadMetaRow.thread_id.in_(bound), readable)))
+        return (set(thread_ids) - bound) | read
+
+    @staticmethod
+    def _bound(thread_id):
+        return select(AgentConversationRow.thread_id).where(AgentConversationRow.thread_id == thread_id).correlate(thread_id.class_).exists()
+
+    def _readable(self, user_id, thread_id, *, assignments=True):
+        return (
             select(AgentConversationRow.thread_id)
             .join(AgentInstanceRow, AgentInstanceRow.id == AgentConversationRow.instance_id)
-            .join(person, person.instance_id == AgentInstanceRow.id)
             .where(
-                AgentConversationRow.thread_id == ThreadMetaRow.thread_id,
-                AgentInstanceRow.id.in_(valid),
-                person.user_id == user_id,
-                permission_clause,
-                AgentInstanceRow.status.in_(("active", "suspended", "archived")),
+                AgentConversationRow.thread_id == thread_id,
                 AgentInstanceRow.principal_id == "agent:" + AgentInstanceRow.id,
-                AgentInstanceRow.home_id.is_not(None),
+                True if assignments else AgentConversationRow.kind != "assignment",
+                self._read_rule(user_id),
             )
+            .correlate(thread_id.class_)
             .exists()
         )
-        return or_(legacy, granted)
 
-    async def allowed(self, *, actor, thread_id, permission):
+    async def described(self, thread_id) -> BoundConversation | None:
+        """The binding a gate decides by; None for a thread no synth has."""
+        async with self._sf() as session:
+            found = (
+                await session.execute(
+                    select(AgentInstanceRow.id, AgentInstanceRow.name, AgentInstanceRow.owner_id, AgentInstanceRow.status, AgentConversationRow.kind, AgentConversationRow.work_id)
+                    .join(AgentConversationRow, AgentConversationRow.instance_id == AgentInstanceRow.id)
+                    .where(AgentConversationRow.thread_id == thread_id)
+                )
+            ).one_or_none()
+        return BoundConversation(*found) if found is not None else None
+
+    async def allowed(self, *, actor, thread_id):
+        """The read rule, for one thread."""
         if self.instances is None:
             return False
         try:
             await self.instances._human(actor)
         except AgentDenied:
             return False
-        person = agent_access.people()
         async with self._sf() as session:
-            result = (
-                await session.execute(
-                    select(AgentInstanceRow, person.permissions, AgentConversationRow.requester_id)
-                    .join(AgentConversationRow, AgentConversationRow.instance_id == AgentInstanceRow.id)
-                    .join(ThreadMetaRow, ThreadMetaRow.thread_id == AgentConversationRow.thread_id)
-                    .join(person, person.instance_id == AgentInstanceRow.id)
-                    .where(AgentConversationRow.thread_id == thread_id, person.user_id == actor.subject_id)
-                )
-            ).one_or_none()
-        if result is None:
-            return False
-        row, permissions, requester_id = result
+            row = await session.scalar(
+                select(AgentInstanceRow)
+                .join(AgentConversationRow, AgentConversationRow.instance_id == AgentInstanceRow.id)
+                .join(ThreadMetaRow, ThreadMetaRow.thread_id == AgentConversationRow.thread_id)
+                .where(AgentConversationRow.thread_id == thread_id, self._read_rule(actor.subject_id))
+            )
         try:
-            identity = InstanceIdentity.from_row(row)
+            return row is not None and InstanceIdentity.from_row(row) is not None
         except (TypeError, ValueError):
             return False
-        if identity.status not in {"active", "suspended", "archived"}:
-            return False
-        if identity.custody == "personal" and await self.instances.directory.human(PrincipalRef("human", identity.owner_id)) is None:
-            return False
-        if permission == AgentPermission.INSPECT and requester_id == actor.subject_id and agent_access.meets(permissions, AgentPermission.USE):
-            async with self._sf() as session:
-                if await session.get(AgentProtectedContextRow, thread_id) is None:
-                    return True
-        return agent_access.permits(permissions, permission)
+
+    @classmethod
+    def readable_threads(cls, user_id):
+        """SQL projection of readable bound threads. Callers check that the account is on."""
+        sources = select(AgentConversationRow.thread_id).join(AgentInstanceRow, AgentInstanceRow.id == AgentConversationRow.instance_id).join(ThreadMetaRow, ThreadMetaRow.thread_id == AgentConversationRow.thread_id)
+        return sources.where(cls._read_rule(user_id))
+
+    async def readable(self, session, thread_ids, user_id) -> set[str]:
+        """Which of these threads this person reads, by the read rule; callers check that their account is on."""
+        found = self.readable_threads(user_id).where(AgentConversationRow.thread_id.in_(set(thread_ids)))
+        return set(await session.scalars(found))
 
     async def mutation_allowed(self, session, thread_id, user_id):
-        return await self.locked_permission(session, thread_id, user_id, permission=AgentPermission.MANAGE)
+        return await self.locked_permission(session, thread_id, user_id)
 
-    async def locked_permission(self, session, thread_id, user_id, *, permission):
-        """Authorize under the agent parent lock shared by grant and custody changes."""
+    async def locked_permission(self, session, thread_id, user_id, *, shared=False):
+        """The read rule under the synth's row lock, which every change of sharing or of owner takes.
+
+        None for a thread no synth has. ``shared`` is for a reader that changes nothing.
+        """
         binding = await session.get(AgentConversationRow, thread_id)
         if binding is None:
             return None
         if self.instances is None:
             return False
-        # Grant/lifecycle writers also lock this parent. Keep it locked through
-        # the conversation mutation so revocation cannot commit in between.
-        row = (await session.execute(select(AgentInstanceRow).where(AgentInstanceRow.id == binding.instance_id).with_for_update(read=permission == AgentPermission.INSPECT))).scalar_one_or_none()
+        # Keep it locked through the conversation mutation, so that a person whose
+        # access ends cannot commit one afterwards.
+        row = (await session.execute(select(AgentInstanceRow).where(AgentInstanceRow.id == binding.instance_id).with_for_update(read=shared))).scalar_one_or_none()
         try:
-            identity = InstanceIdentity.from_row(row)
+            InstanceIdentity.from_row(row)
             await self.instances._human(PrincipalRef("human", user_id), session=session)
-            if identity.custody == "personal":
-                await self.instances._human(PrincipalRef("human", identity.owner_id), session=session)
         except (AgentDenied, TypeError, ValueError, AttributeError):
             return False
-        if identity.status == "deleted" or (permission == AgentPermission.INSPECT and identity.status not in {"active", "suspended", "archived"}):
-            return False
-        if permission == AgentPermission.INSPECT:
-            return await self._can_read(session, binding, user_id)
-        return await agent_access.access(session, binding.instance_id, user_id, permission) is not None
+        return await self._reads(session, thread_id, user_id)
 
-    async def create(self, *, actor, instance_id, thread_id=None, creation_id=None, metadata=None, display_name=None, permission=AgentPermission.USE, source_thread_id=None):
+    async def _reads(self, session, thread_id, user_id):
+        """The read rule, for callers that already hold the locks."""
+        found = select(AgentConversationRow.thread_id).join(AgentInstanceRow, AgentInstanceRow.id == AgentConversationRow.instance_id).where(AgentConversationRow.thread_id == thread_id, self._read_rule(user_id))
+        return await session.scalar(found) is not None
+
+    async def assignment(self, *, actor, instance_id, work_id):
+        """The one conversation of an assignment. Whoever first starts work on it starts it.
+
+        Everyone with access reads it and nobody is in it, so it has no participant.
+        """
+        creation_id = sha256(("synth-assignment-conversation-v1:" + work_id).encode()).hexdigest()[:32]
+        return await self.create(actor=actor, instance_id=instance_id, kind="assignment", work_id=work_id, creation_id=creation_id)
+
+    async def create(self, *, actor, instance_id, kind="conversation", thread_id=None, creation_id=None, metadata=None, display_name=None, source_thread_id=None, work_id=None):
+        """Start a conversation of one ``kind``; whoever starts it is its first participant."""
+        from deerflow.persistence.agent_instances.work import AgentWorkRow
         from deerflow.persistence.thread_meta.sql import ThreadMetaRepository
 
         # Thread ID syntax remains the runtime's public contract.
@@ -240,7 +335,9 @@ class AgentConversations:
         creation_id = creation_id or uuid4().hex
         validate_thread_id(thread_id)
         self.instances.files._operation_id(creation_id)
-        view = await self.instances.get(actor=actor, instance_id=instance_id, permission=permission)
+        if kind not in {"conversation", "telegram", "assignment"} or (kind == "assignment") != (work_id is not None):
+            raise ValueError("A conversation is started on the web, in Telegram or by work on an assignment")
+        view = await self.instances.get(actor=actor, instance_id=instance_id)
         if view.status != "active":
             raise AgentDenied("Only active instances can start conversations")
 
@@ -250,34 +347,41 @@ class AgentConversations:
                 if source_thread is None:
                     raise AgentDenied("Branch source is unavailable")
             current = (await session.execute(select(AgentInstanceRow).where(AgentInstanceRow.id == instance_id).with_for_update())).scalar_one_or_none()
-            held = await agent_access.access(session, instance_id, actor.subject_id, permission | AgentPermission.USE)
+            held = await agent_access.access(session, instance_id, actor.subject_id)
             if current is None or current.status != "active" or current.generation != view.generation or held is None:
                 raise AgentDenied("Instance conversation admission changed")
             await self.instances._human(actor, session=session)
             if await session.get(AgentConversationRow, thread_id) is not None:
                 raise AgentDenied("Conversation identity cannot be reused")
-            destination = AgentConversationRow(thread_id=thread_id, instance_id=instance_id, requester_id=actor.subject_id, creation_id=creation_id)
-            session.add(destination)
             if source_thread_id is not None:
                 source = await session.get(AgentConversationRow, source_thread_id)
                 if source is None or source.instance_id != instance_id:
                     raise AgentDenied("Branch context must belong to the same instance")
-                if not await self._can_read(session, source, actor.subject_id):
+                if not await self._reads(session, source_thread_id, actor.subject_id):
                     raise AgentDenied("Branch source access changed")
-                await self._copy_audience(session, source, destination)
-                if await session.get(AgentProtectedContextRow, source_thread_id) is not None or source.requester_id != destination.requester_id:
-                    await session.flush()
-                    session.add(AgentProtectedContextRow(thread_id=thread_id))
+                # Only a conversation is branched; Telegram's and an assignment's are not.
+                if source.kind != "conversation":
+                    raise AgentDenied("Branch source is not a conversation")
+            if work_id is not None and await session.scalar(select(AgentWorkRow.id).where(AgentWorkRow.id == work_id, AgentWorkRow.instance_id == instance_id)) is None:
+                raise AgentDenied("Work is unavailable")
+            session.add(AgentConversationRow(thread_id=thread_id, instance_id=instance_id, requester_id=actor.subject_id, creation_id=creation_id, kind=kind, work_id=work_id))
+            await session.flush()
+            if work_id is None:
+                session.add(AgentConversationParticipantRow(thread_id=thread_id, user_id=actor.subject_id, added_at=datetime.now(UTC)))
+
+        created = AgentConversationRow.work_id == work_id if work_id is not None else and_(AgentConversationRow.requester_id == actor.subject_id, AgentConversationRow.creation_id == creation_id)
 
         for attempt in range(3):
             async with self._sf() as session:
-                existing = (await session.execute(select(AgentConversationRow).where(AgentConversationRow.requester_id == actor.subject_id, AgentConversationRow.creation_id == creation_id))).scalar_one_or_none()
+                existing = (await session.execute(select(AgentConversationRow).where(created))).scalar_one_or_none()
                 if existing is not None:
                     if existing.instance_id != instance_id:
                         raise AgentConflict("Conversation creation identity belongs to another instance")
                     row = await session.get(ThreadMetaRow, existing.thread_id)
                     if row is None:
                         raise AgentDenied("Conversation retry cannot recreate a deleted chat")
+                    if not await self._reads(session, existing.thread_id, actor.subject_id):
+                        raise AgentDenied("Conversation retry requires a person who is in it")
                     return ThreadMetaRepository._row_to_dict(row)
             try:
                 return await ThreadMetaRepository(self._sf, instance_authority=self).create(thread_id, user_id=actor.subject_id, assistant_id="lead_agent", metadata=metadata or {}, display_name=display_name, admission=admit)
@@ -287,9 +391,9 @@ class AgentConversations:
 
     async def execution(self, *, actor, thread_id, require_ready=False):
         instance_id = await self.binding(thread_id)
-        if instance_id is None or not await self.allowed(actor=actor, thread_id=thread_id, permission=AgentPermission.USE) or not await self.allowed(actor=actor, thread_id=thread_id, permission=AgentPermission.INSPECT):
+        if instance_id is None or not await self.allowed(actor=actor, thread_id=thread_id):
             raise AgentDenied("Agent conversation is unavailable")
-        view = await self.instances.get(actor=actor, instance_id=instance_id, permission=AgentPermission.USE)
+        view = await self.instances.get(actor=actor, instance_id=instance_id)
         if view.status != "active":
             raise AgentDenied("Agent instance is not active")
         if require_ready and self.instances.execution_probe is not None:
@@ -307,14 +411,16 @@ class AgentConversations:
             thread = await session.get(ThreadMetaRow, thread_id)
             if thread is None or not thread.incarnation:
                 raise AgentDenied("Agent conversation is unavailable")
-            execution = AgentExecution(view, actor, definition, home.generation, self, thread_id, thread.incarnation, asyncio.get_running_loop())
+            # A person who left keeps their row, so what they wrote keeps its name.
+            people = await session.scalar(select(func.count()).select_from(AgentConversationParticipantRow).where(AgentConversationParticipantRow.thread_id == thread_id))
+            execution = AgentExecution(view, actor, definition, home.generation, self, thread_id, thread.incarnation, asyncio.get_running_loop(), participants=int(people or 0))
         from deerflow.agent_instances.runtime import admit_storage
 
-        compatible = await admit_storage(self.instances, view, lambda: self.context_admission(execution))
-        return replace(execution, memory_audience_allowed=compatible)
+        await admit_storage(self.instances, view, lambda: self.context_admission(execution))
+        return execution
 
     async def require_ready(self, execution):
-        """Recheck human grants before deployment state, without touching storage."""
+        """Recheck the person's access before deployment state, without touching storage."""
         await self._validate_authority(execution)
         if self.instances.execution_probe is not None:
             from deerflow.agent_instances.contract import ExecutionUnavailable
@@ -342,9 +448,10 @@ class AgentConversations:
             binding = await session.get(AgentConversationRow, execution.thread_id)
             if thread is None or thread.incarnation != execution.thread_incarnation or binding is None or binding.instance_id != execution.instance.id:
                 raise AgentDenied("Agent conversation authority changed")
-        current = await self.instances.get(actor=execution.requester, instance_id=execution.instance.id, permission=AgentPermission.USE)
-        if not await self.allowed(actor=execution.requester, thread_id=execution.thread_id, permission=AgentPermission.INSPECT):
-            raise AgentDenied("Agent conversation audience changed")
+        current = await self.instances.get(actor=execution.requester, instance_id=execution.instance.id)
+        if not await self.allowed(actor=execution.requester, thread_id=execution.thread_id):
+            # They have access and the conversation exists, so they are out of it.
+            raise LeftConversation() if current.status in READABLE else AgentDenied("Agent conversation audience changed")
         if current.status != "active" or current.generation != execution.instance.generation or current.definition_revision != execution.definition.revision:
             raise AgentDenied("Agent execution authority changed")
         return current
@@ -356,72 +463,20 @@ class AgentConversations:
             raise AgentDenied("Agent storage authority changed")
         await self.context_admission(execution)
 
-    async def destination_audience(self, session, instance, binding, *, memory=False):
-        """Consume resource recipients; enforce the existing source-domain grants."""
-        recipients = (await session.execute(select(SpaceGrantRow).where(SpaceGrantRow.space_id == instance.home_id))).scalars().all()
-        requester_held = await agent_access.access(session, instance.id, binding.requester_id, AgentPermission.USE)
-        compatible = not (
-            requester_held is not None
-            and not agent_access.meets(requester_held, AgentPermission.INSPECT)
-            and await session.get(AgentProtectedContextRow, binding.thread_id) is None
-            and await self.instances.directory.human(PrincipalRef("human", binding.requester_id)) is not None
-        )
-        for recipient in recipients:
-            try:
-                permissions = _stored_permissions(recipient.permissions, MutationMode.NATIVE)
-                reference = PrincipalRef(recipient.principal_kind, recipient.subject_id)
-            except (TypeError, ValueError):
-                raise AgentDenied("The writable Home audience is invalid") from None
-            if not permissions & (Permission.READ | Permission.EXPORT) or reference == instance.principal:
-                continue
-            if reference.kind != "human":
-                raise AgentDenied("The writable Home audience has an unsupported nonhuman recipient")
-            try:
-                await self.instances._human(reference, session=session)
-            except AgentDenied:
-                continue
-            inspected = await agent_access.access(session, instance.id, reference.subject_id, AgentPermission.INSPECT) is not None
-            own_use = await self._can_read(session, binding, reference.subject_id)
-            if not inspected and not own_use:
-                raise AgentDenied("The writable Home audience cannot read this conversation context")
-            if not inspected:
-                compatible = False
-        if memory and not compatible:
-            raise AgentDenied("Instance memory audience is incompatible with writable Home")
-        return compatible
-
-    async def _can_read(self, session, binding, user_id):
-        """The level part of the read rule, for callers that already hold the locks."""
-        held = await agent_access.access(session, binding.instance_id, user_id)
-        if agent_access.meets(held, AgentPermission.INSPECT):
-            return True
-        return binding.requester_id == user_id and agent_access.meets(held, AgentPermission.USE) and await session.get(AgentProtectedContextRow, binding.thread_id) is None
-
-    async def _copy_audience(self, session, source, destination):
-        # Inspect recipients are identical within an instance. The only extra
-        # reader is each unprotected conversation's original Use requester.
-        recipient = destination.requester_id
-        await self.instances._human(PrincipalRef("human", recipient), session=session)
-        if await self._can_read(session, destination, recipient) and not await self._can_read(session, source, recipient):
-            raise AgentDenied("Destination conversation audience cannot read referenced context")
-
-    async def context_admission(self, execution, *, mark_memory=False, mark_work=False, source_thread_id=None):
-        """Resource→thread→instance snapshot/marker; no model or SDK calls."""
+    async def context_admission(self, execution):
+        """Resource→thread→instance snapshot; no model or SDK calls."""
         async with self.instances.files.registry.admitted(actor=execution.instance.principal, requests={execution.instance.home_id: (Permission.READ, execution.home_generation)}) as (session, _):
-            return await self.context_admission_in_session(session, execution, mark_memory=mark_memory, mark_work=mark_work, source_thread_id=source_thread_id)
+            await self.context_admission_in_session(session, execution)
 
-    async def context_admission_in_session(self, session, execution, *, mark_memory=False, mark_work=False, source_thread_id=None):
+    async def context_admission_in_session(self, session, execution):
         """Borrow the already-admitted Home transaction; lock thread then instance."""
-        ids = sorted({execution.thread_id, source_thread_id or execution.thread_id})
-        threads = {row.thread_id: row for row in (await session.execute(select(ThreadMetaRow).where(ThreadMetaRow.thread_id.in_(ids)).order_by(ThreadMetaRow.thread_id).with_for_update())).scalars()}
+        thread = (await session.execute(select(ThreadMetaRow).where(ThreadMetaRow.thread_id == execution.thread_id).with_for_update())).scalar_one_or_none()
         instance = (await session.execute(select(AgentInstanceRow).where(AgentInstanceRow.id == execution.instance.id).with_for_update())).scalar_one_or_none()
         try:
             identity = InstanceIdentity.from_row(instance)
         except (AttributeError, TypeError, ValueError):
             raise AgentDenied("Agent context authority is unavailable") from None
-        held = await agent_access.access(session, identity.id, execution.requester.subject_id)
         binding = await session.get(AgentConversationRow, execution.thread_id)
-        thread = threads.get(execution.thread_id)
         if (
             identity.status != "active"
             or identity.generation != execution.instance.generation
@@ -434,41 +489,15 @@ class AgentConversations:
         ):
             raise AgentDenied("Agent context authority changed")
         await self.instances._human(execution.requester, session=session)
-        if not agent_access.meets(held, AgentPermission.USE) or not await self._can_read(session, binding, execution.requester.subject_id):
-            raise AgentDenied("Agent context access changed")
-        if mark_work and not agent_access.meets(held, AgentPermission.INSPECT):
-            raise AgentDenied("Work context requires current Inspect", reason="grant-required")
-        source = binding
-        if source_thread_id is not None:
-            source = await session.get(AgentConversationRow, source_thread_id)
-            if source is None or source.instance_id != identity.id or source_thread_id not in threads or not await self._can_read(session, source, execution.requester.subject_id):
-                raise AgentDenied("Referenced context is unavailable")
-            await self._copy_audience(session, source, binding)
-        compatible = await self.destination_audience(session, identity, binding)
-        if source_thread_id is not None:
-            await self.destination_audience(session, identity, source)
-        bearing = await session.get(AgentProtectedContextRow, source.thread_id) is not None
-        destination_bearing = await session.get(AgentProtectedContextRow, execution.thread_id) is not None
-        if (bearing or destination_bearing or mark_memory or mark_work) and not compatible:
-            raise AgentDenied("Protected memory context audience is incompatible with writable Home")
-        cross_requester = source.requester_id != binding.requester_id
-        if cross_requester and not agent_access.meets(held, AgentPermission.INSPECT):
-            raise AgentDenied("Copied context requires current Inspect")
-        if (bearing or mark_memory or mark_work or cross_requester) and await session.get(AgentProtectedContextRow, execution.thread_id) is None:
-            session.add(AgentProtectedContextRow(thread_id=execution.thread_id))
-        return compatible
+        if not await self._reads(session, execution.thread_id, execution.requester.subject_id):
+            held = await agent_access.access(session, identity.id, execution.requester.subject_id)
+            raise LeftConversation() if held is not None else AgentDenied("Agent context access changed")
 
-    def mark_memory_context_sync(self, execution):
-        from deerflow.agent_instances.memory import _bridge
-
-        return _bridge(execution.owner_loop, self.context_admission(execution, mark_memory=True))
-
-    async def admit_file_export(self, session, inspection, home_generation, *, manage=False):
+    async def admit_file_export(self, session, inspection, home_generation):
         """Fresh human inspection while the source Home's READ/EXPORT transaction is held."""
         thread = await session.get(ThreadMetaRow, inspection.thread_id, with_for_update=True)
         instance = await session.get(AgentInstanceRow, inspection.instance.id, with_for_update=True)
         binding = await session.get(AgentConversationRow, inspection.thread_id)
-        held = await agent_access.access(session, inspection.instance.id, inspection.requester.subject_id, AgentPermission.INSPECT)
         if (
             inspection.authority is not self
             or thread is None
@@ -477,23 +506,20 @@ class AgentConversations:
             or instance.generation != inspection.instance.generation
             or instance.home_id != inspection.instance.home_id
             or home_generation != inspection.home_generation
-            or instance.status not in {"active", "suspended", "archived"}
+            or instance.status not in READABLE
             or binding is None
             or binding.instance_id != instance.id
-            or held is None
-            or (manage and (not agent_access.manages(held) or instance.name != inspection.instance.name or instance.custody != inspection.instance.custody))
+            or not await self._reads(session, inspection.thread_id, inspection.requester.subject_id)
         ):
             raise AgentDenied("Agent output is unavailable")
         await self.instances._human(inspection.requester, session=session)
-        if instance.custody == "personal":
-            await self.instances._human(PrincipalRef("human", instance.owner_id), session=session)
 
     async def inspection(self, *, actor, thread_id):
         """Adopted graph projection for authorized readers; never a run grant."""
         from deerflow.persistence.spaces.model import SpaceRow
 
         instance_id = await self.binding(thread_id)
-        if instance_id is None or not await self.allowed(actor=actor, thread_id=thread_id, permission=AgentPermission.INSPECT):
+        if instance_id is None or not await self.allowed(actor=actor, thread_id=thread_id):
             raise AgentDenied("Agent conversation is unavailable")
         async with self._sf() as session:
             row = await session.get(AgentInstanceRow, instance_id)
@@ -504,25 +530,28 @@ class AgentConversations:
                 raise AgentDenied("Agent conversation is unavailable")
             return AgentExecution(InstanceIdentity.from_row(row), actor, definition, home.generation, self, thread_id, thread.incarnation, asyncio.get_running_loop(), execution_allowed=False)
 
-    async def update_run_metadata(self, execution, *, status=None, display_name=None):
-        """Host worker bookkeeping under the admitted Use capability, not Manage."""
-        await execution.validate()
+    async def update_run_metadata(self, execution, *, status=None, display_name=None, ended=False):
+        """Host worker bookkeeping for the person the run answers.
+
+        ``ended`` records how a run ended whoever it answered, so that a
+        conversation its person has left does not stay running for the others.
+        """
+        if not ended:
+            await execution.validate()
+        elif display_name is not None:
+            raise ValueError("An ended run records its status only")
         async with self._sf() as session, session.begin():
             await self.instances._reserve_writer(session)
             thread = (await session.execute(select(ThreadMetaRow).where(ThreadMetaRow.thread_id == execution.thread_id).with_for_update())).scalar_one_or_none()
             parent = (await session.execute(select(AgentInstanceRow).where(AgentInstanceRow.id == execution.instance.id).with_for_update())).scalar_one_or_none()
-            held = await agent_access.access(session, execution.instance.id, execution.requester.subject_id, AgentPermission.USE)
             binding = await session.get(AgentConversationRow, execution.thread_id)
-            if (
-                parent is None
-                or parent.status != "active"
+            if parent is None or thread is None or thread.incarnation != execution.thread_incarnation or binding is None or binding.instance_id != parent.id:
+                raise AgentDenied("Agent execution bookkeeping authority changed")
+            if not ended and (
+                parent.status != "active"
                 or parent.generation != execution.instance.generation
                 or parent.definition_revision != execution.definition.revision
-                or held is None
-                or thread is None
-                or thread.incarnation != execution.thread_incarnation
-                or binding is None
-                or binding.instance_id != parent.id
+                or not await self._reads(session, execution.thread_id, execution.requester.subject_id)
             ):
                 raise AgentDenied("Agent execution bookkeeping authority changed")
             if status is not None:

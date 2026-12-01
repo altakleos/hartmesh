@@ -21,7 +21,7 @@ from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramCal
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("work_exports", ["review_suggestion_event"], indirect=True)
-@pytest.mark.parametrize("damage", ["resolved", "rerouted", "revision"])
+@pytest.mark.parametrize("damage", ["resolved", "owner", "revision"])
 async def test_late_review_change_cannot_commit_a_suggestion_draft_after_its_fresh_check(work_exports, monkeypatch, damage):
     from app.telegram_bots import result_suggestion_drafts as module
 
@@ -66,8 +66,8 @@ async def test_late_review_change_cannot_commit_a_suggestion_draft_after_its_fre
                     request = await writer.get(HumanInputRequestRow, e.result["human_input_request_id"])
                     if damage == "resolved":
                         request.state, request.closed_reason = "closed", "withdrawn"
-                    elif damage == "rerouted":
-                        request.recipient_id = None
+                    elif damage == "owner":
+                        await e.db.hold(writer, e.instance.id, e.link.owner_user_id, "shared")
                     else:
                         request.revision += 1
                         (await writer.get(AgentWorkRow, e.result["id"])).revision += 1
@@ -100,8 +100,13 @@ async def test_late_review_change_cannot_commit_a_suggestion_draft_after_its_fre
         assert changed and len(calls) == 1
         async with e.db.sessions() as reader:
             root = await reader.scalar(select(TelegramActRow))
-            assert root.body["version"] == 2 and root.body["request"]["phase"] == "extracting"
-            assert not list(await reader.scalars(select(TelegramOutboxRow).where(TelegramOutboxRow.payload["assignment_intent"]["draft_id"].as_string().is_not(None))))
+            cards = list(await reader.scalars(select(TelegramOutboxRow).where(TelegramOutboxRow.payload["assignment_intent"]["draft_id"].as_string().is_not(None))))
+            if damage == "owner":
+                # Everyone with access may give an assignment, so ceasing to own the synth stops nothing.
+                assert root.body["version"] == 1 and len(cards) == 1
+            else:
+                assert root.body["version"] == 2 and root.body["request"]["phase"] == "extracting"
+                assert not cards
     finally:
         await owner.stop()
 

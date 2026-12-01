@@ -6,6 +6,7 @@ import {
   HOME_ID,
   refreshAccount,
   setupAgents,
+  SHARED,
 } from "../e2e-real-backend/utils/compose-agents";
 
 test("an agent Files URL offers other locations when feature discovery fails", async ({
@@ -20,7 +21,7 @@ test("an agent Files URL offers other locations when feature discovery fails", a
   });
   await expect(
     page.getByRole("paragraph").filter({
-      hasText: "AI assistants and AI employees are not available right now.",
+      hasText: "Synths are not available right now.",
     }),
   ).toBeVisible({ timeout: 15_000 });
   await page
@@ -36,7 +37,7 @@ test("an agent Files URL offers other locations when feature discovery fails", a
   await expect(page.getByRole("button", { name: "Upload" })).toHaveCount(0);
 });
 
-test("discovery pages past inventory-only entries and the selected agent uses versioned reads", async ({
+test("discovery pages past synths whose files do not open and the selected one uses versioned reads", async ({
   page,
 }) => {
   const network: string[] = [];
@@ -50,22 +51,21 @@ test("discovery pages past inventory-only entries and the selected agent uses ve
       agent: ["select", "folder", "content", "text"],
     },
   };
-  const entries = Array.from({ length: 100 }, (_, i) => ({
-    id: String(i).padStart(32, "0"),
-    name: "Inventory " + i,
-    supervisor_name: null,
-    status: "active",
-  }));
+  state.instance = agent(SHARED);
+  const entries = Array.from({ length: 100 }, (_, i) =>
+    agent({
+      id: String(i).padStart(32, "0"),
+      name: "Inventory " + i,
+      status: "provisioning",
+      home_id: null,
+    }),
+  );
   await page.route("**/api/agent-instances?**", (route) => {
     const url = new URL(route.request().url());
     return route.fulfill({
       json: {
         instances:
-          url.searchParams.get("custody") === "company"
-            ? []
-            : url.searchParams.get("offset") === "100"
-              ? [agent()]
-              : entries,
+          url.searchParams.get("offset") === "100" ? [agent(SHARED)] : entries,
         unfinished: [],
       },
     });
@@ -111,9 +111,13 @@ test("discovery pages past inventory-only entries and the selected agent uses ve
   await page.getByRole("button", { name: "Locations" }).click();
   await expect(page.getByRole("link", { name: "Inventory 0" })).toHaveCount(0);
   await page.getByRole("button", { name: /Load more/ }).click();
-  await page.getByRole("link", { name: "Researcher" }).click();
+  const locations = page.getByRole("dialog", { name: "Locations" });
+  await locations.getByText("Researcher", { exact: true }).click();
+  await locations
+    .getByRole("link", { name: "Researcher · Library", exact: true })
+    .click();
   await expect(page).toHaveURL(new RegExp("instance=" + AGENT_ID));
-  await page.getByRole("button", { name: "Outputs", exact: true }).click();
+  await page.getByRole("button", { name: "outputs", exact: true }).click();
   await page.getByRole("button", { name: "nested", exact: true }).click();
   await expect(page).toHaveURL(/folder=outputs%2Fnested/);
   await page.getByRole("button", { name: "answer.txt", exact: true }).click();
@@ -239,7 +243,7 @@ for (const scenario of ["denied", "offline", "retired account"] as const) {
     await expect.poll(() => reads).toEqual(["report.txt"]);
     if (scenario === "retired account") {
       state.user.id = "another-account";
-      state.instance.permissions = 0;
+      state.withdrawn = true;
       await refreshAccount(page);
       await expect(menu).toHaveCount(0);
       release();

@@ -1,5 +1,8 @@
 import { instanceBaseURL, request, write } from "@/core/agent-instances/api";
+import { isAttachedPath } from "@/core/agent-instances/attached-paths";
+import { copyFromLibrary } from "@/core/agent-instances/synth-files";
 import { getBackendBaseURL } from "@/core/config";
+import { readAgentFolder } from "@/core/file-areas/browser-reads";
 import type { FileInMessage } from "@/core/messages/utils";
 import { shouldShowInPrimaryThreadLists } from "@/core/sidecar/thread";
 
@@ -7,13 +10,20 @@ export interface ImportDestination {
   threadId: string;
   instance?: { id: string; name: string };
   newThread?: boolean;
+  /** Who is in the destination, where more than its owner can open the copy. */
+  people?: readonly string[];
 }
 export interface ImportSource {
   thread_id: string;
   title: string | null;
+  instanceId?: string;
   instanceName?: string;
+  /** The folder of the synth's library, where it is not a conversation. */
+  library?: string;
 }
 export interface PresentedFile {
+  /** A folder opens instead of being copied. */
+  folder?: boolean;
   filename: string;
   run_id: string;
   path: string;
@@ -56,7 +66,8 @@ export function importedAttachment(receipt: ImportReceipt): SavedAttachment {
     !filename ||
     /[\\/\p{Cc}]/u.test(filename) ||
     [".", ".."].includes(filename) ||
-    virtual_path !== `/mnt/user-data/uploads/${filename}` ||
+    !isAttachedPath(virtual_path) ||
+    !virtual_path.endsWith(`/uploads/${filename}`) ||
     !Number.isSafeInteger(size) ||
     size < 0 ||
     typeof sha256 !== "string" ||
@@ -94,12 +105,15 @@ export async function recentImportSources(
           row.thread_id !== destination.threadId &&
           shouldShowInPrimaryThreadLists(row) &&
           (row.agent_instance
-            ? !destination.instance && agentSources
+            ? destination.instance
+              ? row.agent_instance.id === destination.instance.id
+              : agentSources
             : row.owner_user_id === account),
       )
       .map((row) => ({
         thread_id: row.thread_id,
         title: row.values?.title ?? null,
+        instanceId: row.agent_instance?.id,
         instanceName: row.agent_instance?.name,
       })),
     next: rows.length === limit ? offset + limit : null,
@@ -110,6 +124,33 @@ export async function presentedImportFiles(
   cursor: PresentedCursor | null,
   signal: AbortSignal,
 ) {
+  if (source.library !== undefined && source.instanceId) {
+    const { files } = await readAgentFolder(
+      source.instanceId,
+      source.library,
+      signal,
+    );
+    return {
+      items: files
+        .filter(
+          (file) =>
+            !file.name.startsWith(".") &&
+            (file.kind === "file" || file.kind === "directory"),
+        )
+        .map(
+          (file): PresentedFile => ({
+            folder: file.kind === "directory",
+            filename: file.name,
+            run_id: "",
+            path: file.path,
+            size: file.kind === "file" ? file.size : null,
+            modified: file.modified,
+            available: file.accessible,
+          }),
+        ),
+      next: null,
+    };
+  }
   const query = new URLSearchParams({ limit: "20" });
   if (cursor) {
     query.set("before_created_at", cursor.before_created_at);
@@ -130,8 +171,19 @@ export async function importConversationFile(
 ) {
   const thread = encodeURIComponent(destination.threadId);
   const home = destination.instance;
-  if (home && source.instanceName)
+  // A file does not go straight from one synth's conversation to another's.
+  if (home && source.instanceName && source.instanceId !== home.id)
     throw new Error("Unsupported file destination");
+  if (home && source.library !== undefined)
+    return importedAttachment(
+      await copyFromLibrary(
+        home.id,
+        destination.threadId,
+        file.path,
+        operation,
+        signal,
+      ),
+    );
   const base = getBackendBaseURL();
   const url = home
     ? `${instanceBaseURL(home.id)}/conversations/${thread}/files/from-conversation?operation_id=${operation}`

@@ -734,11 +734,11 @@ def test_system_prompt_template_contains_file_editing_workflow_rule():
 
 
 def test_system_prompt_template_requires_virtual_paths_for_output_images():
-    template = prompt_module.SYSTEM_PROMPT_TEMPLATE + prompt_module.WORKING_DIRECTORY_TEMPLATE + prompt_module.FILE_EDITING_REMINDER + prompt_module.IMAGE_REMINDER
+    reminder = prompt_module.IMAGE_REMINDER.format(output_path="/mnt/user-data/outputs")
 
-    assert "![Chart](/mnt/user-data/outputs/chart.png)" in template
-    assert "Never use a bare or workspace-relative filename" in template
-    assert "Call `present_files` for the image before referencing it" in template
+    assert "![Chart](/mnt/user-data/outputs/chart.png)" in reminder
+    assert "Never use a bare or workspace-relative filename" in reminder
+    assert "Call `present_files` for the image before referencing it" in reminder
 
 
 def test_system_prompt_language_rule_covers_scheduled_runs_and_stored_text():

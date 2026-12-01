@@ -34,15 +34,9 @@ def source_id(link, intent):
 
 
 def refusal(kind, reason):
-    if kind == "activate":
-        return "denied.start"
     if kind == "stop" and reason == "manage":
         return "stop.not_yours"
-    if kind in {"edit", "cancel"}:
-        return "denied.change" if kind == "edit" else "denied.withdraw"
-    if kind == "delegate" and reason == "inspect":
-        return "assign.no_access"
-    return "work.need_inspect" if reason == "inspect" else "denied.other"
+    return {"edit": "denied.change", "cancel": "denied.withdraw", "activate": "denied.start", "delegate": "denied.start"}.get(kind, "denied.permission")
 
 
 def validate_intent(value):
@@ -53,14 +47,14 @@ def validate_intent(value):
         or value["version"] != 1
         or value["family"] not in FAMILIES
         or value["kind"] not in {"activate", "stop", "delegate", "edit", "cancel"}
-        or value["reason"] not in {"inspect", "manage", "capability"}
+        or value["reason"] not in {"manage", "capability"}
         or value["key"] != refusal(value["kind"], value["reason"])
         or type(value["protected"]) is not bool
         or type(value["query_id"]) is not str
         or not 1 <= len(value["query_id"]) <= 256
         or type(value["required"]) is not list
         or value["required"] != sorted(set(value["required"]))
-        or not set(value["required"]) <= {"agents:write", "runs:create", "runs:cancel", "threads:write"}
+        or not set(value["required"]) <= {"agents:write", "runs:create", "runs:cancel"}
         or any(type(value[key]) is not str or len(value[key]) != size or any(char not in "0123456789abcdef" for char in value[key]) for key, size in (("act_id", 32), ("signature", 64), ("act_signature", 64)))
     ):
         raise ProductSourceRetired()
@@ -100,8 +94,6 @@ def action_requirements(source, act, owner_id, requester_id=None):
     manage = act.kind in {"edit", "cancel"}
     if act.kind == "activate":
         required.add("runs:create")
-        if act.operation_ids or "activation_context" in (act.continuation or {}):
-            required.add("threads:write")
     if act.kind == "stop" or act.kind in {"edit", "cancel"} and act.stop_dispatch is not None:
         required.add("runs:cancel")
     if act.kind == "stop":
@@ -112,8 +104,6 @@ def action_requirements(source, act, owner_id, requester_id=None):
 
 
 def denial_reason(permissions, held, required, manage):
-    if not agent_access.meets(permissions, agent_access.INSPECT):
-        return "inspect"
     if not set(required) <= held:
         return "capability"
     return "manage" if manage and not agent_access.manages(permissions) else None
@@ -245,7 +235,7 @@ class RetryDenialProjection:
             .outerjoin(event, event.operation_id == member.id)
             .outerjoin(original, original.id == self.intent["act_id"])
             .outerjoin(settings, settings.owner_user_id == self.link.owner_user_id)
-            .outerjoin(supervisor, supervisor.id == query.column_descriptions[1]["entity"].supervisor_id)
+            .outerjoin(supervisor, supervisor.id == query.column_descriptions[1]["entity"].owner_id)
             .outerjoin(delivery, delivery.id == self.captured.item.id if self.captured is not None else false())
         )
         remaining = aliased(AgentWorkAttemptRow)
@@ -318,7 +308,7 @@ class RetryDenialProjection:
         reason = denial_reason(permissions, held, required, manage)
         if reason != self.intent["reason"] or self.required != self.intent["required"]:
             raise ProductSourceRetired()
-        policy = "allowed" if rows[0][1].custody == "personal" or rows[0][3] is None else rows[0][3]
+        policy = "allowed" if rows[0][3] is None else rows[0][3]
         if (policy == "protected") is not self.intent["protected"]:
             raise ProductSourceRetired()
         self.owner.chat.host.callbacks._unexpired(callback)
@@ -387,7 +377,7 @@ class WorkRetryDenials(WorkCallbackDenials):
             except (AgentDenied, CeilingRefused, AccessOff):
                 key, _identity = await host.authority.instance_lifecycle(link)
                 notice = getattr(host, "notice_instance_unavailable", None)
-                if key not in {"agent.paused", "agent.retired", "access.agent_off"} or notice is None:
+                if key not in {"agent.paused", "access.agent_off"} or notice is None:
                     raise
                 # This is a new qualified Retry gesture. The existing minimal
                 # status owner repeats current lifecycle/access at the SDK fence;

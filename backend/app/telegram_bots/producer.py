@@ -37,6 +37,7 @@ from app.telegram_bots.sql_readers import reader_session
 from app.telegram_bots.sql_writers import writer_session
 from app.telegram_bots.token_pattern import TOKEN_IN_TEXT
 from deerflow.persistence.telegram_bots.model import TelegramBotLinkRow, TelegramCallbackRow, TelegramOutboxRow
+from deerflow.runtime.runs.output_inventory import is_output_path
 from deerflow.runtime.runs.terminal import failure_chain
 from deerflow.utils.file_io import await_drained
 
@@ -51,10 +52,11 @@ DELIVERY_RETRY_FIRST_SECONDS = 5
 DELIVERY_RETRY_CAP_SECONDS = 300
 _KINDS = frozenset({"text", "document", "photo", "album", "edit", "card", "pin"})
 _FINAL_PARTS = frozenset({"sent", "unavailable", "retired"})
-_STATUS_KEYS = frozenset({"access.agent_off", "agent.paused", "agent.retired", "unavailable.fix", "unavailable.off", "unavailable.paused", "unavailable.moved", "unavailable.files_unchecked", "refused.interrupted", "custom_agent.deleted"})
+_STATUS_KEYS = frozenset({"access.agent_off", "agent.paused", "unavailable.fix", "unavailable.off", "unavailable.paused", "unavailable.moved", "unavailable.files_unchecked", "refused.interrupted", "custom_agent.deleted"})
 _URL_SOURCES = {
     "link.token_rejected_other": ("web.telegram", "label.open_telegram"),
     "file.out_failed": ("web.conversation", "label.open_conversation"),
+    "file.out_busy": ("web.conversation", "label.open_conversation"),
     "file.too_large_out": ("web.conversation", "label.open_conversation"),
     "file.too_large_in": ("web.conversation", "label.open_conversation"),
     "web.memory": ("web.memory", "label.open_memory"),
@@ -64,7 +66,6 @@ _URL_SOURCES = {
     "refused.files_full": ("web.files", "label.open_files"),
     "file.files_full": ("web.files", "label.open_files"),
     "refused.interrupted_recovery": ("web.files", "label.open_files"),
-    "assign.no_work": ("web.agentSettings", "label.open_agent_settings"),
 }
 _TRANSPORT_RECEIPTS = frozenset({"sent_at", "dispatched_at", "unavailable_reason", "invalid_token_verification_pending", "url_button_fallback", "plain_fallback"})
 _PART_IDENTITY = frozenset({"part_id", "presentation_version", "ordinal", "state", "message_ids"})
@@ -534,6 +535,10 @@ class DeliveryEligibility:
         return cls("wait")
 
     @classmethod
+    def retire_part(cls) -> DeliveryEligibility:
+        return cls("retire-part")
+
+    @classmethod
     def skip(cls, reason: str) -> DeliveryEligibility:
         if reason not in _SKIP_REASONS:
             raise ValueError("invalid-delivery-skip")
@@ -577,7 +582,7 @@ class SourceUnavailable(Exception):
     """
 
     def __init__(self, *, source_ref: dict, reason: str = "source-unavailable") -> None:
-        if reason not in {"source-unavailable", "source-changed"} or set(source_ref) != {"key", "values"} or source_ref["key"] not in {"file.out_failed", "file.too_large_out", "file.no_access"} or not isinstance(source_ref["values"], dict):
+        if reason not in {"source-unavailable", "source-changed"} or set(source_ref) != {"key", "values"} or source_ref["key"] not in {"file.out_failed", "file.out_busy", "file.too_large_out"} or not isinstance(source_ref["values"], dict):
             raise ValueError("invalid-unavailable-source-notice")
         if set(source_ref["values"]) - {"file", "product"} or any(not isinstance(value, str) or len(value) > 4096 for value in source_ref["values"].values()):
             raise ValueError("invalid-unavailable-source-notice")
@@ -961,7 +966,7 @@ class Outbox:
                 if part["kind"] not in {"document", "photo", "album"} or type(source["output_files"]) is not list or not source["output_files"]:
                     raise ValueError("invalid-delivery-source")
                 for file in source["output_files"]:
-                    if type(file) is not dict or set(file) != {"path", "sha256"} or type(file["path"]) is not str or not file["path"].startswith("/mnt/user-data/outputs/") or file["sha256"] is not None and not _digest(file["sha256"]):
+                    if type(file) is not dict or set(file) != {"path", "sha256"} or type(file["path"]) is not str or not is_output_path(file["path"]) or file["sha256"] is not None and not _digest(file["sha256"]):
                         raise ValueError("invalid-delivery-source")
             elif "preview_sha256" in source:
                 if set(source) != {"preview_sha256", "thread_id", "run_id", "range", "slice"}:
@@ -2373,7 +2378,12 @@ class OutboxSender:
                 if original is None or original.binding_generation != row.binding_generation or original.state in {"sent", "skipped"}:
                     return DeliveryEligibility.skip("superseded")
         decision = await self.eligibility(binding, row, deepcopy(part))
-        if not isinstance(decision, DeliveryEligibility) or decision.decision not in {"allow", "wait", "skip"} or decision.decision == "skip" and decision.reason not in _SKIP_REASONS:
+        if (
+            not isinstance(decision, DeliveryEligibility)
+            or decision.decision not in {"allow", "wait", "skip", "retire-part"}
+            or (decision.decision == "skip" and decision.reason not in _SKIP_REASONS)
+            or (decision.decision == "retire-part" and part is None)
+        ):
             raise ValueError("invalid-delivery-eligibility")
         if decision.decision != "allow":
             return decision
@@ -2571,7 +2581,7 @@ class OutboxSender:
                 if not self.outbox._fenced(saved, generation=generation, owner=self.run_id, claim=claim):
                     return
                 structural = self._structural(BotLink.from_row(current) if current else None, _item(saved))
-                if structural is not None and (decision.decision == "allow" or structural.decision == "skip"):
+                if structural is not None and (decision.decision in {"allow", "retire-part"} or structural.decision == "skip"):
                     decision = structural
                 if binding is not None and current is not None and binding.token_revision != current.token_revision:
                     return
@@ -2596,6 +2606,12 @@ class OutboxSender:
                 if decision.decision == "wait":
                     self._pending(saved)
                     return
+                if decision.decision == "retire-part":
+                    if _item(saved) != row:
+                        self._pending(saved)
+                        return
+                    saved.parts = [{**value, "state": "retired"} if value["part_id"] == part["part_id"] else value for value in saved.parts]
+                    continue
                 if part is None:
                     await self._complete(session, saved)
                     return
@@ -2844,11 +2860,10 @@ class OutboxSender:
                         self._pending(saved)
                         saved.state, saved.failed_reason, saved.closed_at = "failed", "work-question-refresh-required", self.outbox.clock()
             return
-        routing = row.payload.get("work_request_basis", {}).get("version") in {5, 6}
         result_files = "result_notice_basis" in row.payload or "result_files" in row.payload.get("work_request_basis", {})
         news = "work_news_basis" in row.payload
-        if "work_outcome_basis" in row.payload or routing or result_files or news:
-            # Frozen result and routing recipes need source-aware rematerialization. Never
+        if "work_outcome_basis" in row.payload or result_files or news:
+            # Frozen result recipes need source-aware rematerialization. Never
             # replay their ACKed prefix or silently relocate a result.
             async with self.outbox._writer(binding.id) as (writer, _binding):
                 saved = await writer.get(TelegramOutboxRow, row.id, with_for_update=True)
@@ -2856,7 +2871,7 @@ class OutboxSender:
                     self._pending(saved)
                     saved.state, saved.failed_reason, saved.closed_at = (
                         "failed",
-                        "work-news-refresh-required" if news else "work-result-refresh-required" if result_files else "work-routing-refresh-required" if routing else "work-outcome-refresh-required",
+                        "work-news-refresh-required" if news else "work-result-refresh-required" if result_files else "work-outcome-refresh-required",
                         self.outbox.clock(),
                     )
             return

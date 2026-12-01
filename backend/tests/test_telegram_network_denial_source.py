@@ -7,8 +7,8 @@ from dataclasses import replace
 import pytest
 from _telegram_human_input_test_support import record
 from _telegram_repository_test_support import db as db
+from test_telegram_instance_network_cards import hold
 from test_telegram_instance_network_cards import network as network
-from test_telegram_instance_network_cards import permissions
 from test_telegram_instance_publication import publication as publication
 from test_telegram_network_denials import denial_basis
 
@@ -111,7 +111,7 @@ async def test_real_source_read_and_borrowed_guard_keep_original_instance_scope(
     await qualified._guard.prepare()
     async with e.db.sessions.begin() as writer:
         assert (await qualified._guard.check(writer)).id == e.link.id
-    await permissions(e, 2)
+    await hold(e, None)
     with pytest.raises(ChannelExecutionProtocolError):
         await qualified._guard.prepare()
 

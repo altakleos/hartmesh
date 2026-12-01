@@ -61,7 +61,8 @@ async def test_host_capabilities_outlive_extension_stop_and_close_before_databas
     evidence, mutations = object(), object()
 
     class Host:
-        def __init__(self, *args):
+        def __init__(self, *args, conversations):
+            assert callable(conversations)
             self.bindings = {"example:install": (evidence, mutations)}
 
         async def start(self):

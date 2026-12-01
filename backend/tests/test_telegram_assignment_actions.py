@@ -10,7 +10,6 @@ from test_telegram_assignment_draft_store import draft
 from test_telegram_work_actions import actions as actions
 
 from app.telegram_bots.assign import DraftAssignment
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 from deerflow.persistence.agent_instances.work import AgentWorkEventRow, AgentWorkRow
 from deerflow.persistence.telegram_bots.model import TelegramActRow
 
@@ -78,7 +77,7 @@ async def test_lost_manage_drops_due_under_one_distinct_child(actions):
     staged = await e.acts.stage_delegate(e.link, source.id, operation_id=identity)
     assert "due_at" in staged.body
     async with e.db.sessions.begin() as writer:
-        (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.link.owner_user_id))).permissions = 3
+        await e.db.hold(writer, e.instance.id, e.link.owner_user_id, "shared")
     result = await e.acts.check(identity)
     assert result.state == "done"
     child_id = hashlib.sha256((identity + ":no-due").encode()).hexdigest()[:32]

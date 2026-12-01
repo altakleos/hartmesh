@@ -1,8 +1,4 @@
-import type {
-  AgentInstance,
-  AgentInstanceDetail,
-} from "@/core/agent-instances/api";
-import { USE } from "@/core/agent-instances/presentation";
+import type { SynthDetail, SynthView } from "@/core/agent-instances/synths";
 import type { TelegramFeature } from "@/core/features/api";
 
 import type { Bot, Connect } from "./api";
@@ -19,8 +15,8 @@ export interface RowInput {
   now: number;
   /** The row is the answer to a pasted token of another bot. */
   replaced?: boolean;
-  instance?: AgentInstance | null;
-  execution?: AgentInstanceDetail["execution"];
+  instance?: SynthView | null;
+  execution?: SynthDetail["execution"];
 }
 
 export interface RowLine {
@@ -33,7 +29,7 @@ export interface RowView {
   row: number;
   lines: RowLine[];
   buttons: TelegramKey[];
-  execution?: AgentInstanceDetail["execution"];
+  execution?: SynthDetail["execution"];
 }
 
 const SETTING_UP_MS = 60_000;
@@ -116,18 +112,14 @@ function instanceRow(
 ): RowView | null {
   if (
     bot.agent_kind !== "instance" ||
-    (input.instance === undefined && bot.health !== "agent_unavailable")
+    (input.instance === undefined &&
+      bot.agent_ref !== null &&
+      bot.health !== "agent_unavailable")
   )
     return null;
   const instance = input.instance?.id === bot.agent_ref ? input.instance : null;
-  if (
-    !instance ||
-    !(instance.permissions & USE) ||
-    instance.status === "deleted"
-  )
+  if (!instance || instance.status === "deleted")
     return view(16, ["state.noAccess"], ["action.remove"], values);
-  if (instance.status === "archived")
-    return view(18, ["state.retired"], ["action.remove"], values);
   if (instance.status === "suspended")
     return view(19, ["state.paused"], ["action.open"], values);
   return null;
@@ -283,32 +275,33 @@ export function stopsSetup(row: number): boolean {
 }
 
 export interface TargetRow {
-  target: AgentTarget;
+  target: AgentTarget | null;
   name: string;
   bot: Bot | null;
-  instance?: AgentInstance;
+  instance?: SynthView;
 }
 
 function byName(first: { name: string }, second: { name: string }): number {
   return first.name.localeCompare(second.name);
 }
 
-/** Sidebar order: chat, own/colleague assistants, employees, custom agents, inaccessible targets. */
+/** Sidebar order: chat, own synths, synths shared with the person, custom agents, inaccessible targets. */
 export function targetRowsOf({
   chatName,
   agentNames,
   bots,
   instances = [],
-  ownerId,
 }: {
   chatName: string;
   agentNames: string[];
   bots: Bot[];
-  instances?: AgentInstance[];
-  ownerId?: string;
+  instances?: SynthView[];
 }): TargetRow[] {
   const remaining = new Map(
-    bots.map((bot) => [`${bot.agent_kind}.${bot.agent_ref}`, bot]),
+    bots.map((bot) => [
+      bot.agent_ref === null ? bot.id : `${bot.agent_kind}.${bot.agent_ref}`,
+      bot,
+    ]),
   );
   const claim = (kind: string, reference: string) => {
     const key = `${kind}.${reference}`;
@@ -331,37 +324,32 @@ export function targetRowsOf({
     )
     .sort(byName);
   const visible = instances.filter(
-    (entry) =>
-      (entry.permissions & USE) !== 0 &&
-      entry.status !== "deleted" &&
-      entry.status !== "provisioning" &&
-      entry.status !== "archived",
+    (entry) => entry.status !== "deleted" && entry.status !== "provisioning",
   );
-  const instanceRows = visible.map(
-    (entry): TargetRow => ({
-      target: {
-        kind: "agent",
-        id: entry.id,
+  const synths = visible
+    .map(
+      (entry): TargetRow => ({
+        target: {
+          kind: "agent",
+          id: entry.id,
+          name: entry.name,
+          access: entry.access,
+        },
         name: entry.name,
-        permissions: entry.permissions,
-      },
-      name: entry.name,
-      bot: claim("instance", entry.id),
-      instance: entry,
-    }),
-  );
-  const assistants = instanceRows
-    .filter((row) => row.instance?.custody === "personal")
+        bot: claim("instance", entry.id),
+        instance: entry,
+      }),
+    )
     .sort(
       (a, b) =>
-        Number(b.instance?.owner_id === ownerId) -
-          Number(a.instance?.owner_id === ownerId) || byName(a, b),
+        Number(b.instance?.access === "owner") -
+          Number(a.instance?.access === "owner") || byName(a, b),
     );
-  const employees = instanceRows
-    .filter((row) => row.instance?.custody === "company")
-    .sort(byName);
   const byId = new Map(instances.map((instance) => [instance.id, instance]));
   const gone = Array.from(remaining.values(), (bot): TargetRow => {
+    if (bot.agent_ref === null) {
+      return { target: null, name: `@${bot.bot_username}`, bot };
+    }
     const instance =
       bot.agent_kind === "instance" ? byId.get(bot.agent_ref) : undefined;
     const name =
@@ -373,7 +361,7 @@ export function targetRowsOf({
               kind: "agent",
               id: bot.agent_ref,
               name,
-              permissions: instance?.permissions ?? 0,
+              ...(instance ? { access: instance.access } : {}),
             }
           : { kind: "custom_agent", name: bot.agent_ref },
       name,
@@ -381,7 +369,7 @@ export function targetRowsOf({
       ...(instance ? { instance } : {}),
     };
   }).sort(byName);
-  return [chat, ...assistants, ...employees, ...agents, ...gone];
+  return [chat, ...synths, ...agents, ...gone];
 }
 
 export interface SectionNotice {

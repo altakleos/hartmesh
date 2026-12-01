@@ -16,6 +16,7 @@ from urllib.parse import quote, unquote, urlsplit
 import httpx
 
 from app.channels.execution import BeforeDispatch, ChannelExecutionProtocolError, ChannelHttpError, ChannelJsonResponse, ChannelOperation, ChannelOwnedStream, JsonValue, QueryValue
+from deerflow.runtime.runs.output_inventory import is_output_path
 from deerflow.utils.file_io import await_drained
 from deerflow.utils.thread_id import validate_thread_id
 
@@ -38,7 +39,7 @@ class ArtifactMetadata:
 def _artifact_reference(thread_id, path):
     try:
         validate_thread_id(thread_id)
-        if type(path) is not str or not path.startswith("/mnt/user-data/outputs/") or len(path) > 4096 or any(ord(char) < 32 or ord(char) == 127 or char == "\\" for char in path):
+        if type(path) is not str or not is_output_path(path) or len(path) > 4096 or any(ord(char) < 32 or ord(char) == 127 or char == "\\" for char in path):
             raise ValueError
         parts = path[1:].split("/")
         if any(not part or part in {".", ".."} for part in parts) or ".skill/" in path:
@@ -389,16 +390,9 @@ class GatewayClientOwner:
         """Read storage availability from the separately configured Gateway."""
         return await self._get_gateway_json(owner_user_id, "/api/features", before_dispatch=before_dispatch)
 
-    async def get_agent_instances(self, owner_user_id: str, *, custody: str, before_dispatch) -> dict:
+    async def get_agent_instances(self, owner_user_id: str, *, before_dispatch) -> dict:
         """Read the bound person's largest supported discovery page."""
-        if custody not in {"personal", "company"}:
-            raise ChannelExecutionProtocolError()
-        return await self._get_gateway_json(owner_user_id, "/api/agent-instances", params={"custody": custody, "limit": 500}, before_dispatch=before_dispatch)
-
-    async def get_agent_instance_grants(self, owner_user_id: str, *, instance_id: str, before_dispatch) -> dict:
-        if type(instance_id) is not str or not re.fullmatch(r"[0-9a-f]{32}", instance_id):
-            raise ChannelExecutionProtocolError()
-        return await self._get_gateway_json(owner_user_id, f"/api/agent-instances/{instance_id}/grants", before_dispatch=before_dispatch)
+        return await self._get_gateway_json(owner_user_id, "/api/agent-instances", params={"limit": 500}, before_dispatch=before_dispatch)
 
     async def get_work_capacity(self, owner_user_id: str, *, instance_id: str, before_dispatch) -> dict:
         """Read global capacity through the route's owner-specific redaction."""

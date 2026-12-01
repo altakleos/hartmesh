@@ -28,6 +28,7 @@ from urllib.parse import quote
 from app.gateway.deps import get_run_event_store, get_run_manager
 from app.gateway.services import build_checkpoint_state_accessor
 from app.gateway.thread_feed import feed_messages
+from deerflow.agent_instances.hidden_context import without_hidden_context
 from deerflow.runtime import serialize_channel_values_for_api
 from deerflow.utils.messages import strip_injected_user_message_id_suffix
 from deerflow.utils.time import coerce_iso
@@ -144,7 +145,7 @@ def weave(feed: list[dict[str, Any]], checkpoint: list[dict[str, Any]]) -> list[
     return woven
 
 
-async def read_conversation(scope: Any, thread_id: str, record: dict[str, Any] | None, *, user_id: str | None, visible_runs: set[str] | None = None, visible_human_runs: set[str] | None = None) -> Conversation | None:
+async def read_conversation(scope: Any, thread_id: str, record: dict[str, Any] | None, *, user_id: str | None, visible_runs: set[str] | None = None) -> Conversation | None:
     """The conversation as the page draws it; ``None`` when nothing was recorded.
 
     ``scope`` needs only ``app``. ``record`` is the thread's row: its agent
@@ -153,18 +154,19 @@ async def read_conversation(scope: Any, thread_id: str, record: dict[str, Any] |
 
     def observe(run_id, message):
         if message.get("type") in {"ai", "human"} and is_visible(message) and visible_text(message):
-            if visible_runs is not None:
-                visible_runs.add(run_id)
-            if visible_human_runs is not None and message.get("type") == "human":
-                visible_human_runs.add(run_id)
+            visible_runs.add(run_id)
 
-    feed = await feed_messages(get_run_event_store(scope), get_run_manager(scope), thread_id, user_id=user_id, **({"observe": observe} if visible_runs is not None or visible_human_runs is not None else {}))
+    feed = await feed_messages(get_run_event_store(scope), get_run_manager(scope), thread_id, user_id=user_id, **({"observe": observe} if visible_runs is not None else {}))
     from app.gateway.agent_conversations import inspection_for_read
 
     inspection = await inspection_for_read(scope, thread_id, user_id=user_id)
     accessor, config = build_checkpoint_state_accessor(scope, thread_id=thread_id, assistant_id=(record or {}).get("assistant_id"), **({"agent_inspection": inspection} if inspection is not None else {}))
     snapshot = await accessor.aget(config)
     values = serialize_channel_values_for_api(snapshot.values or {}) if ((snapshot.config or {}).get("configurable") or {}).get("checkpoint_id") else {}
+    if inspection is not None:
+        # A synth's thread: its memory and reminders are the model's, and an export is read by whoever the thread's people give it to.
+        values = without_hidden_context(values)
+        feed = without_hidden_context(feed)
     checkpoint = values.get("messages") if isinstance(values.get("messages"), list) else []
     messages = weave(feed, [message for message in checkpoint if isinstance(message, dict)])
     if not messages:

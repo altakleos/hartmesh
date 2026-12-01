@@ -128,7 +128,6 @@ async def test_card_input_final_writer_rejects_late_drift(work_delivery, monkeyp
     from app.telegram_bots.callbacks import CallbackRefused
     from app.telegram_bots.work_card_inputs import WorkCardInputs
     from deerflow.agent_instances.contract import AgentConflict, AgentDenied
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 
     e = work_delivery
     await card(e, "information")
@@ -149,7 +148,7 @@ async def test_card_input_final_writer_rejects_late_drift(work_delivery, monkeyp
             row = await writer.scalar(select(TelegramCallbackRow).where(TelegramCallbackRow.group_id == captured.route_basis["work_input"]["group_id"]))
             row.closed_reason = "command"
         elif damage == "grant":
-            (await writer.get(AgentInstanceGrantRow, (e.link.agent_ref, e.link.owner_user_id))).permissions = 1
+            await e.db.hold(writer, e.link.agent_ref, e.link.owner_user_id, None)
         elif damage == "source":
             from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow
 

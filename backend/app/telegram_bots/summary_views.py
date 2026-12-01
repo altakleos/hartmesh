@@ -24,7 +24,7 @@ from app.telegram_bots.work_digest_text import _identity
 from app.telegram_bots.work_digest_views import parent_proof
 from app.telegram_bots.work_request_source import require_show
 from app.telegram_bots.work_result_navigation import NavigationOrigin
-from deerflow.agent_instances.contract import AgentPermission
+from deerflow.agent_instances import agent_access
 from deerflow.persistence.telegram_bots.model import TelegramBotLinkRow, TelegramCallbackRow, TelegramOutboxRow
 from deerflow.utils.file_io import await_drained
 
@@ -57,7 +57,7 @@ def recipes(basis, link, identity):
         link_id=link.id,
         time=f"{minute // 60:02d}:{minute % 60:02d}",
         work_controls=summary.get("work_controls") == 1,
-        work_url=page_address("web.work", link, permissions=AgentPermission.INSPECT, public_base_url=summary["public_base_url"]),
+        work_url=page_address("web.work", link, permissions=agent_access.SHARED, public_base_url=summary["public_base_url"]),
     )
     part = {**shown.parts[0], "silent": True, "stored_keyboard": True, "source_ref": {"key": "summary.view", "values": {"outbox_id": identity}}}
     if basis.get("replacement") is None:

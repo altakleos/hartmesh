@@ -1,4 +1,12 @@
-Current head `0058_agent_proposals` follows `0057_run_cancel_actor_kind`.
+Current head `0059_synths` follows `0058_agent_proposals`. It rewrites agent rows
+and schema in one transaction: on SQLite with foreign keys off, the writer taken
+first, frozen-shape rebuilds and `foreign_key_check` before and after. An
+unexpected shape is refused before any change; entering the revision again is a
+no-op, but a SQLite process that raced the first still fails on Alembic's version
+row and starts on restart. Downgrade refuses while `agent_instances` holds a row.
+PostgreSQL takes all locks at once or none. Rebuild referenced tables this way.
+
+Revision `0058_agent_proposals` follows `0057_run_cancel_actor_kind`.
 It adds one instance-owned proposal table. Before rollback disable new
 proposals and decisions, reconcile or explicitly abandon linked lifecycle
 operations, and retain an audit backup. Downgrade retains a used table after confirming its linked intents are terminal.

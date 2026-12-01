@@ -5,8 +5,8 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from dataclasses import dataclass
-from enum import IntFlag
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
 
 from deerflow.config.agents_config import AgentConfig
 from deerflow.spaces.contract import PrincipalRef, validate_generation, validate_name
@@ -18,10 +18,6 @@ class AgentDenied(PermissionError):
     def __init__(self, *args, reason: str | None = None) -> None:
         super().__init__(*args)
         self.reason = reason
-
-
-class CompanyProvisioningDenied(AgentDenied):
-    """A current human lacks host authority to provision company AI employees."""
 
 
 class AgentConflict(RuntimeError):
@@ -52,7 +48,7 @@ class ExecutionUnavailable(Refusal):
     reason = "execution-unavailable"
 
     def __init__(self, execution_reason: str | None):
-        super().__init__("AI assistants and AI employees cannot run on this deployment right now.", execution_reason=execution_reason)
+        super().__init__("Synths cannot run on this deployment right now.", execution_reason=execution_reason)
 
 
 class ResidentUnavailable(Refusal):
@@ -104,16 +100,18 @@ class ResidentFilesBusy(ResidentUnavailable):
     template = "{name}'s files are being changed right now and cannot be used. Try again in a few minutes."
 
 
+class LeftConversation(Refusal, AgentDenied):
+    """The person a run answers is no longer in its conversation."""
+
+    def __init__(self):
+        super().__init__("You are no longer in this conversation, so this reply was stopped.", reason="not-participant")
+
+
 RESIDENT_INTERRUPTED = "ResidentInterrupted"
 
 
-class AgentPermission(IntFlag):
-    USE = 1
-    INSPECT = 2
-    MANAGE = 4
-
-
-ALL_AGENT_PERMISSIONS = AgentPermission.USE | AgentPermission.INSPECT | AgentPermission.MANAGE
+PRIVATE, SHARED = "private", "shared"
+OWNER_SET_HOW = frozenset({"created", "upgrade", "hand-over", "assigned", "changed", "returned"})
 
 
 @dataclass(frozen=True)
@@ -149,19 +147,32 @@ class DefinitionSnapshot:
         return result
 
 
+def _moment(value: datetime | None) -> datetime | None:
+    return value.replace(tzinfo=UTC) if value is not None and value.tzinfo is None else value
+
+
 @dataclass(frozen=True)
 class InstanceIdentity:
+    """One synth as its row says. A change of owner moves no generation and stops
+    no work, so who owns it is not part of the identity two reads compare."""
+
     id: str
     principal: PrincipalRef
     name: str
-    custody: str
-    owner_id: str | None
+    owner_id: str | None = field(compare=False)
     creator_id: str
-    supervisor: PrincipalRef
     definition_revision: str
     home_id: str | None
     status: str
     generation: int
+    sharing: str
+    previous_owner_id: str | None = field(default=None, compare=False)
+    ownerless_since: datetime | None = field(default=None, compare=False)
+    ownerless_reason: str | None = field(default=None, compare=False)
+    owner_since: datetime | None = field(default=None, compare=False)
+    owner_set_by: str | None = field(default=None, compare=False)
+    owner_set_how: str = field(default="created", compare=False)
+    owner_seen_at: datetime | None = field(default=None, compare=False)
 
     def __post_init__(self) -> None:
         if not isinstance(self.id, str) or not re.fullmatch(r"[0-9a-f]{32}", self.id) or self.principal != PrincipalRef("nonhuman", "agent:" + self.id):
@@ -169,17 +180,19 @@ class InstanceIdentity:
         validate_name(self.name)
         validate_generation(self.generation)
         PrincipalRef("human", self.creator_id)
-        if self.supervisor.kind != "human":
-            raise ValueError("An agent supervisor must be human")
-        if self.custody not in {"personal", "company"} or (self.custody == "personal") != (self.owner_id is not None):
-            raise ValueError("Invalid agent custody")
+        if self.sharing not in {PRIVATE, SHARED} or self.owner_set_how not in OWNER_SET_HOW:
+            raise ValueError("Invalid synth sharing or owner record")
         if self.owner_id is not None:
             PrincipalRef("human", self.owner_id)
+        if (self.owner_id is None) != (self.previous_owner_id is not None and self.ownerless_since is not None and self.ownerless_reason in {"account-off", "seat-released"}):
+            raise ValueError("A synth has an owner or a record of why it has none")
+        if self.owner_id is None and self.sharing == PRIVATE and self.status in {"active", "suspended"}:
+            raise ValueError("A private synth always has its owner")
         if not isinstance(self.definition_revision, str) or not re.fullmatch(r"[0-9a-f]{64}", self.definition_revision):
             raise ValueError("Invalid adopted definition revision")
         if self.home_id is not None and not re.fullmatch(r"[0-9a-f]{32}", self.home_id):
             raise ValueError("Invalid persistent home reference")
-        if self.status not in {"provisioning", "active", "suspended", "archived", "deleted"} or (self.status != "provisioning" and self.home_id is None):
+        if self.status not in {"provisioning", "active", "suspended", "deleted"} or (self.status != "provisioning" and self.home_id is None):
             raise ValueError("Invalid persisted agent lifecycle")
 
     @classmethod
@@ -188,22 +201,140 @@ class InstanceIdentity:
             row.id,
             PrincipalRef("nonhuman", row.principal_id),
             row.name,
-            row.custody,
             row.owner_id,
             row.creator_id,
-            PrincipalRef("human", row.supervisor_id),
             row.definition_revision,
             row.home_id,
             row.status,
             row.generation,
+            row.sharing,
+            row.previous_owner_id,
+            _moment(row.ownerless_since),
+            row.ownerless_reason,
+            _moment(row.owner_since),
+            row.owner_set_by,
+            row.owner_set_how,
+            _moment(row.owner_seen_at),
         )
 
 
 @dataclass(frozen=True)
 class AgentInstance(InstanceIdentity):
-    permissions: AgentPermission
+    """A synth as one person with access sees it; ``access`` is their relation to it."""
+
+    access: str = field(kw_only=True)
 
     def __post_init__(self) -> None:
         super().__post_init__()
-        if not isinstance(self.permissions, AgentPermission) or not 1 <= int(self.permissions) <= 7:
-            raise ValueError("Invalid agent access")
+        if self.access not in {"owner", "shared"}:
+            raise ValueError("Invalid access to a synth")
+
+
+class NotOwner(Refusal):
+    """A person with access asked for what only the synth's owner does."""
+
+    reason = "not-owner"
+    status = 403
+
+    sentence = "Only {owner}, who owns {name}, can do this."
+
+    def __init__(self, name: str, owner_id: str, *, owner: str | None = None):
+        super().__init__(self.sentence.format(owner=owner or "the owner", name=name), owner_id=owner_id)
+        self.name = name
+
+    def named(self, owner: str) -> str:
+        """The fallback sentence naming the owner the way the people directory does."""
+        return self.sentence.format(owner=owner, name=self.name)
+
+
+class Ownerless(Refusal):
+    """Nothing about a synth without an owner changes until it has one."""
+
+    reason = "ownerless"
+
+    def __init__(self, name: str):
+        super().__init__(f"{name} has no owner right now, so this cannot be changed. An administrator can assign an owner.")
+
+
+class SynthPrivate(Refusal):
+    """Raised after the owner check, so that only the owner learns a synth is private."""
+
+    reason = "synth-private"
+
+    def __init__(self):
+        super().__init__("A private synth cannot be shared or handed to another person.")
+
+
+class LifecyclePending(Refusal):
+    reason = "lifecycle-pending"
+
+    def __init__(self, name: str, operation_id: str):
+        super().__init__(f"Something else is being done to {name} right now. Try again when it has finished.", operation_id=operation_id)
+
+
+class PersonUnavailable(Refusal):
+    reason = "person-unavailable"
+
+    def __init__(self, person: str, user_id: str):
+        super().__init__(f"{person} cannot be chosen, because their account is turned off or no longer exists.", user_id=user_id)
+
+
+class IsOwner(Refusal):
+    reason = "is-owner"
+
+    def __init__(self, person: str, name: str, user_id: str):
+        super().__init__(f"{person} owns {name}, so this does not apply to them.", user_id=user_id)
+
+
+class SynthOwnerLimit(Refusal):
+    """A person owns as many synths as one person may; ``person`` names them to somebody else."""
+
+    reason = "synth-owner-limit"
+
+    def __init__(self, user_id: str, *, per_user: int, mine: int, person: str | None = None):
+        if person is not None:
+            detail = f"{person} already owns as many synths as one person can own here ({per_user}), so they cannot receive another."
+        else:
+            detail = f"You own {mine} synths, and each person can own at most {per_user}. To create one, first delete synths, or hand over shared ones, until you own fewer than {per_user}."
+        super().__init__(detail, per_user=per_user, mine=mine, user_id=user_id)
+
+
+class SynthLimit(Refusal):
+    """The company has as many synths as it may; ``mine`` and ``administrator`` say what the reader can do about it."""
+
+    reason = "synth-limit"
+
+    def __init__(self, *, allowed: int, in_use: int, mine: int, administrator: bool):
+        super().__init__(
+            f"The company has as many synths as are allowed ({allowed}). One must be deleted by its owner before a new one can be created.",
+            allowed=allowed,
+            in_use=in_use,
+            mine=mine,
+            administrator=administrator,
+        )
+
+
+class SynthNoneFree(Refusal):
+    """The company may have another synth, and no prepared storage is free for it."""
+
+    reason = "synth-none-free"
+
+    def __init__(self, *, allowed: int, in_use: int):
+        super().__init__(
+            "No synth can be created right now: the storage for a new synth is not ready. If a synth was deleted a moment ago, try again in a few minutes. Otherwise ask your provider.",
+            allowed=allowed,
+            in_use=in_use,
+        )
+
+
+class WorkRefused(Refusal, AgentDenied):
+    """An assignment cannot be started, or continued, as things stand now."""
+
+
+class AssignmentConversation(Refusal):
+    """Nobody types into an assignment's conversation, and nobody is added to it."""
+
+    reason = "assignment-conversation"
+
+    def __init__(self, work_id: str):
+        super().__init__("This conversation belongs to an assignment. Use the assignment's actions on the Assignments tab instead.", work_id=work_id)

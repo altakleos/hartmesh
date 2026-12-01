@@ -68,6 +68,30 @@ def test_stale_settlement_time_does_not_turn_active_stop_into_an_ended_notice(st
     assert shown.key == "status.stopping"
 
 
+@pytest.mark.parametrize(
+    "reason,key",
+    [
+        ("ceiling", "denied.start"),
+        ("not-visible", "access.agent_off"),
+        ("unavailable", "access.agent_off"),
+        ("grant-required", "access.agent_off"),
+        # "denied" is what a refusal without a reason of its own is saved as. It
+        # says nothing about permissions, so the current state is read instead.
+        ("denied", "tap.failed"),
+    ],
+)
+def test_only_a_missing_permission_says_permission_is_missing(reason, key):
+    from app.telegram_bots.execution_notices import execution_notice
+
+    assert execution_notice(act(state="refused", reason=reason)).key == key
+
+
+def test_a_stop_the_account_may_not_make_never_names_the_owner():
+    from app.telegram_bots.execution_notices import execution_notice
+
+    assert execution_notice(act(kind="stop", state="refused", reason="ceiling")).key == "denied.permission"
+
+
 @pytest.mark.parametrize("locale", ["en", "zh-CN"])
 def test_execution_notice_catalog_renders_all_current_outcomes(locale):
     from app.telegram_bots.execution_notices import execution_notice

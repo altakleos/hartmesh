@@ -100,9 +100,9 @@ class WorkResultRecovery(WorkRequestRecovery):
             **result_options(self._extras(source)["result_files"]),
         )
 
-    async def _replace(self, writer, link, row, source, settings, *, reveal=None, force_new=False, choice=None, repair=False, navigation_origin=None):
+    async def _replace(self, writer, link, row, source, settings, *, reveal=None, force_new=False, repair=False, navigation_origin=None):
         basis = row.payload.get("work_request_basis", {})
-        if choice is not None or not self._owns_basis(basis) or reveal is not None and not basis.get("concealed"):
+        if not self._owns_basis(basis) or reveal is not None and not basis.get("concealed"):
             raise ProductSourceRetired()
         if source.work.get("result_identity") != row.payload.get("work_result_identity"):
             raise ProductSourceRetired()
@@ -147,8 +147,9 @@ class WorkResultRecovery(WorkRequestRecovery):
 
 
 class _ResultRecoveryProjection(_RecoveryProjection):
-    def __init__(self, source, *, require_manage=True):
-        super().__init__(source, require_manage=require_manage)
+    def __init__(self, source, *, any_owner=False):
+        super().__init__(source)
+        self.any_owner = any_owner
         self.navigation_origin = NavigationOrigin()
         self.suggestion = WorkSuggestionProjection(source.work)
 

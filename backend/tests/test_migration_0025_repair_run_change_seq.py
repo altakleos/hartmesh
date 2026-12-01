@@ -43,7 +43,7 @@ def _seed_database_that_skipped_0023(db_path) -> None:
     sync_engine = sa.create_engine(f"sqlite:///{db_path.as_posix()}")
     try:
         # These later table families are created by their frozen migrations.
-        Base.metadata.create_all(sync_engine, tables=[table for table in Base.metadata.sorted_tables if not table.name.startswith(("agent_work", "human_input_", "storage_", "telegram_"))])
+        Base.metadata.create_all(sync_engine, tables=[table for table in Base.metadata.sorted_tables if not table.name.startswith(("agent_", "human_input_", "storage_", "synth_", "telegram_"))])
         with sync_engine.begin() as conn:
             # 0032 had not run at this stamp; its runs index covers
             # change_seq, so it goes before the column.

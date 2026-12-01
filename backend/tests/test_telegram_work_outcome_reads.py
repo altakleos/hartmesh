@@ -42,7 +42,7 @@ async def test_completed_acceptance_reads_exact_receipt_without_repeating_it(wor
     host = WorkOutcomeReader(e.reader, actions.acts)
     result = await host.read(e.link, done.id)
     assert result.act.id == done.id and result.act.body == done.body
-    assert result.permissions == 7 and not result.attempt_unresolved
+    assert result.permissions == "owner" and not result.attempt_unresolved
     assert result.source.request["state"] == "closed"
     assert result.act.result["review"]["accepted_at"]
     assert (await actions.acts._work_record(done.id)).attempts == done.attempts
@@ -91,7 +91,6 @@ async def test_final_outcome_read_rejects_late_authority_or_receipt_change(work_
     import app.telegram_bots.work_outcome_reads as module
     from app.telegram_bots.producer import DeliveryRetry
     from deerflow.agent_instances.contract import AgentDenied
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
     from deerflow.persistence.agent_instances.work import AgentWorkEventRow
 
     e = work_delivery
@@ -105,7 +104,7 @@ async def test_final_outcome_read_rejects_late_authority_or_receipt_change(work_
     async def mutate(*args, **kwargs):
         async with e.db.sessions.begin() as writer:
             if damage == "grant":
-                (await writer.get(AgentInstanceGrantRow, (e.link.agent_ref, e.link.owner_user_id))).permissions = 1
+                await e.db.hold(writer, e.link.agent_ref, e.link.owner_user_id, None)
             elif damage == "journal":
                 (await writer.get(TelegramActRow, saved.id)).reason = "changed-during-read"
             else:
@@ -165,19 +164,14 @@ async def test_later_attempt_is_ordered_by_work_revision_even_with_older_wall_cl
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("kind", ["respond", "route"])
-async def test_request_actions_match_both_request_and_work_events(work_delivery, kind):
+async def test_request_actions_match_both_request_and_work_events(work_delivery):
     from uuid import uuid4
 
     from app.telegram_bots.work_outcome_reads import WorkOutcomeReader
 
     e = work_delivery
     actions = admissions(e)
-    options = dict(operation_id=uuid4().hex, request_id=e.request["id"], request_revision=1)
-    if kind == "respond":
-        result = await actions.acts.respond(e.link, **options, assignment_revision=1, text="The complete answer")
-    else:
-        result = await actions.acts.route(e.link, **options, recipient_id=e.link.owner_user_id)
+    result = await actions.acts.respond(e.link, operation_id=uuid4().hex, request_id=e.request["id"], request_revision=1, assignment_revision=1, text="The complete answer")
     assert result.state == "done"
     read = await WorkOutcomeReader(e.reader, actions.acts).read(e.link, result.id)
     assert read.receipt["receipt"]["operation_id"] == result.id and not read.continued

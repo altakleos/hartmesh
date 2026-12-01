@@ -612,13 +612,14 @@ async def test_channel_copy_added_capture_uses_the_detached_intent_for_preflight
     from app.gateway.internal_auth import INTERNAL_OWNER_USER_ID_HEADER_NAME, get_internal_user
     from deerflow.agent_instances.conversations import AgentConversations
     from deerflow.persistence.agent_instances.model import AgentConversationRow, AgentDefinitionRevisionRow, AgentInstanceRow
+    from deerflow.persistence.agent_instances.work import AgentWorkRow
     from deerflow.persistence.spaces.model import SpaceRow
 
     e = admission
     async with e.engine.begin() as connection:
         if e.dialect == "sqlite":
             await connection.execute(text("BEGIN"))
-        tables = [AgentDefinitionRevisionRow.__table__, SpaceRow.__table__, AgentInstanceRow.__table__, AgentConversationRow.__table__]
+        tables = [AgentDefinitionRevisionRow.__table__, SpaceRow.__table__, AgentInstanceRow.__table__, AgentWorkRow.__table__, AgentConversationRow.__table__]
         await connection.run_sync(lambda sync: AgentConversationRow.metadata.create_all(sync, tables=tables))
     provider = ControlledProvider(e.owner)
     for module in (deps, services, channel_execution_reads):

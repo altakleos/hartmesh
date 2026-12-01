@@ -6,7 +6,8 @@ its original consent must pass the final borrowed Work transaction.
 
 [Storage and CLI](../../../docs/STORAGE_SPACES.md), [snapshot reads](../../../docs/STORAGE_SPACES.md#workspace-files).
 Startup and periodic storage maintenance may repair a bound Home directory
-under lifecycle exclusion. Keep operator inspection read-only. Resident
+under lifecycle exclusion. After settlement, each pass carries on Homes' moves of
+earlier files (`earlier_files.py`). Keep operator inspection read-only. Resident
 confirmation and idle accounting are covered in [the registry guide](../../docs/RESIDENT_REGISTRY.md).
 Compose startup uses stdlib-only `app.storage_init`; keep its 600s process-group
 owner canonical. Inventory fallback loads only after confirmed containment;
@@ -84,7 +85,7 @@ Channel proof: [input](../../docs/channel-execution.md) and
 [output](../../docs/RUN_OUTPUT_EVIDENCE.md); status alone is insufficient.
 Correlated instance runs retain host `AgentExecution` and normal resident admission.
 Their v1 receipt's custom-agent slot stays null; the durable conversation binding
-owns instance identity. Strict reads refresh current Inspect and exact owner,
+owns instance identity. Strict reads refresh the current read rule and exact owner,
 binding/incarnation after source I/O, including acknowledged misses. Ordinary
 Memory reads need startup's exact-store proof; SQL authority never downgrades to it.
 
@@ -216,7 +217,7 @@ provider resolution or any file effect (`extension_file_scope.py`). Never use a
 legacy shadow root when a qualified storage adapter is unavailable.
 Trials require explicit manual dispatch on `/workspace/scheduled-tasks`; chat tool prose never authorizes execution.
 
-Search (`/api/search`, message `around`) qualifies current instance Inspect after
+Search (`/api/search`, message `around`) qualifies the current read rule after
 history/provider I/O. Rank title candidates within the store scope, then recheck
 returned hits and the pagination boundary. Expose only the IM provider label
 from channel metadata. Features and search use the same ready-provider and

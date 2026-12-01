@@ -19,7 +19,7 @@ from deerflow.agent_instances import agent_access
 from deerflow.agent_instances.human_input import HumanInput
 from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow
 from deerflow.persistence.agent_instances.work import AgentWorkRow
-from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramBotLinkRow, TelegramInboundMarkRow, TelegramOutboxRow
+from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramInboundMarkRow, TelegramOutboxRow
 from deerflow.spaces.contract import PrincipalRef
 from deerflow.utils.file_io import await_drained
 
@@ -116,7 +116,7 @@ class WorkReviewRecovery:
         human, offset, matches = HumanInput(self.plans.reader.work), 0, []
         while True:
             page = await human.list(actor=PrincipalRef("human", link.owner_user_id), view="pending", instance_id=link.agent_ref, work_id=source.work["id"], limit=100, offset=offset)
-            matches.extend(row["id"] for row in page["requests"] if row["purpose"] == "review" and row["id"] != source.request["id"] and row["can_manage"])
+            matches.extend(row["id"] for row in page["requests"] if row["purpose"] == "review" and row["id"] != source.request["id"] and row["can_decide"])
             if not page["has_more"]:
                 break
             if not page["requests"]:
@@ -161,7 +161,7 @@ class _ClosedProjection(_InputProjection):
             .add_columns(candidate)
             .outerjoin(
                 candidate,
-                and_(candidate.work_id == AgentWorkRow.id, candidate.state == "pending", candidate.purpose == "review", candidate.recipient_id == TelegramBotLinkRow.owner_user_id),
+                and_(candidate.work_id == AgentWorkRow.id, candidate.state == "pending", candidate.purpose == "review"),
             )
         )
 
@@ -172,4 +172,4 @@ class _ClosedProjection(_InputProjection):
         if unresolved or request.state != "closed" or request.closed_reason != self.source.request.get("closed_reason"):
             raise ProductSourceRetired()
         self._check_mark(rows, complete=self.complete)
-        self.replacement = agent_access.manages(rows[0][2], agent_access.MANAGE_WORK) and any(row[-1] is not None and HumanInput._source_current(row[-1], work) for row in rows)
+        self.replacement = agent_access.manages(rows[0][2]) and any(row[-1] is not None and HumanInput._source_current(row[-1], work) for row in rows)

@@ -13,15 +13,15 @@ from test_telegram_work_review_event_delivery import queued
 from test_telegram_work_source_delivery import work_delivery as work_delivery
 from test_work_attention_pages import work_pages as work_pages
 
+from app.gateway.auth.models import User
 from app.telegram_bots.work_review_event_delivery import WorkReviewEventDelivery
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramCallbackRow, TelegramOutboxRow
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("work_exports", ["review_suggestion_event"], indirect=True)
-@pytest.mark.parametrize("permissions", [7, 3, 1])
-async def test_actual_review_result_suggestion_drafts_from_its_final_sdk_control(work_exports, monkeypatch, permissions):
+@pytest.mark.parametrize("held", ["owner", "shared", None])
+async def test_actual_review_result_suggestion_drafts_from_its_final_sdk_control(work_exports, monkeypatch, held):
     e, calls = work_exports, []
     owner = await runtime(e)
 
@@ -51,20 +51,34 @@ async def test_actual_review_result_suggestion_drafts_from_its_final_sdk_control
         async with e.db.sessions() as reader:
             control = await reader.get(TelegramCallbackRow, selected.id)
             assert control.message_id == 981
+        # A change of owner names the next one and leaves the former owner a person the synth is shared with.
+        next_owner = str((await e.live.users.create_user(User(email="next-owner@example.com"))).id) if held == "shared" else None
         async with e.db.sessions.begin() as writer:
-            (await writer.get(AgentInstanceGrantRow, (e.link.agent_ref, e.link.owner_user_id))).permissions = permissions
+            await e.db.hold(writer, e.link.agent_ref, e.link.owner_user_id, held, next_owner=next_owner)
+        await owner.events.tick()
+        await owner.worker.tick()
         e.channel.bot.request.enqueue("answerCallbackQuery", result=True)
         assert await e.channel.handle_update(press(e, 982, selected.id, message_id=981))
         await e.channel._drain_ingress()
-        assert len(calls) == int(permissions != 1)
+        # Giving an assignment is for everyone with access, also after the person stopped owning the synth.
+        assert len(calls) == int(held is not None)
         async with e.db.sessions() as reader:
             roots = list(await reader.scalars(select(TelegramActRow)))
-            assert len(roots) == int(permissions != 1)
-            if permissions == 1:
+            assert len(roots) == int(held is not None)
+            if held is None:
+                ack = [call for call in e.channel.bot.request.calls if call.endpoint == "answerCallbackQuery"][-1]
+                assert ack.parameters["text"] == "This synth is not available to you."
                 return
             assert roots[0].body["source"] == "suggestion" and not roots[0].operation_ids
             assert roots[0].body["origin"]["anchor_outbox_id"] == identity
             card = await reader.scalar(select(TelegramOutboxRow).where(TelegramOutboxRow.payload["assignment_intent"]["draft_id"].as_string() == roots[0].id))
             assert card is not None and card.parts
+        message(e.channel.bot.request, identity=983)
+        e.delivery_clock.advance(2)
+        assert await e.sender.tick() == 1
+        await e.sender.drain()
+        assert not e.dispatch_errors, e.dispatch_errors
+        async with e.db.sessions() as reader:
+            assert (await reader.get(TelegramOutboxRow, card.id)).state == "sent"
     finally:
         await owner.stop()

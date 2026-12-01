@@ -96,7 +96,7 @@ class RecoveryAuthority:
         saved = rows[0][self.column]
         if not same_binding(rows[0][0], self.act) or any(getattr(saved, key) != getattr(self.act, key) for key in _ACT_SCOPE) or not same_body(saved.body, self.act.body) or not same_body(saved.continuation, self.act.continuation):
             raise ProductSourceRetired()
-        if self.retry and saved.state != "done" and (not agent_access.manages(rows[0][2], agent_access.MANAGE_WORK) or "agents:write" not in held):
+        if self.retry and saved.state != "done" and (not agent_access.manages(rows[0][2]) or "agents:write" not in held):
             raise AgentDenied("Current management permission is required", reason="denied")
         if self.retry and saved.state != "done" and rows[0][0].acts_paused_since is not None:
             raise AgentDenied("Actions are temporarily paused", reason="actions-paused")

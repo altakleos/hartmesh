@@ -13,7 +13,7 @@ from deerflow.persistence.spaces.model import SpaceEventRow, SpaceGrantRow, Spac
 from deerflow.spaces.contract import Custody, MutationMode, Permission
 
 MOUNTS_DETAIL = "This storage is mounted by chat sandboxes that are not recorded, so it cannot be quiesced; restore the data disk from a snapshot instead."
-OWNED_DETAIL = "This storage belongs to a person, an AI assistant, an AI employee or the company; who may use it, and whether it is kept, is decided in the product"
+OWNED_DETAIL = "This deployment manages access to storage through the product."
 
 
 @pytest.mark.asyncio
@@ -103,7 +103,7 @@ async def test_managed_grants_refuse_every_resource_and_every_mutation(space_fil
     permissions = {"new": 1, "change": int(Permission.READ | Permission.WRITE), "remove": 0}[change]
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=request_app(files)), base_url="http://test") as client:
         response = await client.put(f"/api/spaces/{space.id}/grants", json={"subject_kind": BOB.kind, "subject_id": BOB.subject_id, "permissions": permissions, "generation": space.generation, "acknowledge_existing_data": True})
-    assert response.status_code == 409 and response.json() == {"detail": OWNED_DETAIL, "reason": "owned-space"}
+    assert response.status_code == 409 and response.json() == {"detail": OWNED_DETAIL}
     assert await metadata(sf, space) == before
 
 
@@ -184,7 +184,8 @@ async def test_managed_refusal_keeps_stale_generation_and_works_without_volume_p
         body["generation"] = 1
         response = await getattr(client, method)(f"/api/spaces/{space.id}/{endpoint}", json=body)
         assert response.status_code == 409
-        assert response.json()["reason"] == ("owned-space" if endpoint == "grants" else "mounts-unrecorded")
+        expected = {"detail": OWNED_DETAIL} if endpoint == "grants" else {"detail": MOUNTS_DETAIL, "reason": "mounts-unrecorded"}
+        assert response.json() == expected
         status = await client.get(f"/api/spaces/{space.id}/recovery")
         assert status.status_code == 200 and len(status.json()["operations"]) == 1
     assert await metadata(sf, space) == before

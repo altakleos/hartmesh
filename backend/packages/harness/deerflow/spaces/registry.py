@@ -75,6 +75,16 @@ class SpaceRegistry:
         permissions = await actor.rights(session) if actor.space_id == row.id else Permission(0)
         return SpaceGrantRow(space_id=row.id, principal_kind=actor.kind, subject_id=actor.subject_id, permissions=int(permissions)) if permissions else None
 
+    async def _closed(self, session: AsyncSession, space_ids, actor: PrincipalRef) -> set[str]:
+        """The Spaces no person reaches by a grant: a synth's Home is an unknown Space to them.
+
+        The host acts on a Home for a person under a rule of its own, and only then.
+        """
+        lookup = getattr(self.files, "home_lookup", None)
+        if lookup is None or actor.kind != "human" or isinstance(actor, HostActor):
+            return set()
+        return await lookup(session, list(space_ids))
+
     @asynccontextmanager
     async def admitted(self, *, actor: PrincipalRef, requests: dict[str, tuple[Permission, int | None]], operation_id: tuple[str, str] | None = None, confirmation_pending: set[str] | None = None):
         """Serialize current authority across resources in deterministic order.
@@ -115,7 +125,7 @@ class SpaceRegistry:
             if generation is not None and (type(generation) is not int or generation < 1):
                 raise ValueError("Expected generation must be a positive integer")
             row = (await session.execute(select(SpaceRow).where(SpaceRow.id == space_id).with_for_update().execution_options(populate_existing=True))).scalar_one_or_none()
-            if row is None or row.status not in ("active", "archived"):
+            if row is None or row.status not in ("active", "archived") or await self._closed(session, (space_id,), actor):
                 raise SpaceNotFound("Space is unavailable")
             if isinstance(actor, HostActor):
                 grant = await self._host_grant(session, row, actor)
@@ -143,7 +153,8 @@ class SpaceRegistry:
         await self._actor(actor)
         async with self.host_locked([space_id]) as (session, rows):
             row = rows.get(space_id)
-            grant = await self._grant(session, row, actor) if row is not None else None
+            closed = await self._closed(session, (space_id,), actor)
+            grant = await self._grant(session, row, actor) if row is not None and not closed else None
             if row is None or row.status != "deleted" or grant is None:
                 raise SpaceNotFound("Space is unavailable")
             if not _stored_permissions(grant.permissions, MutationMode(row.mode)) & Permission.ADMIN:
@@ -300,6 +311,8 @@ class SpaceRegistry:
         if expected_generation is not None and (type(expected_generation) is not int or expected_generation < 1):
             raise ValueError("Expected generation must be a positive integer")
         async with self._sf() as session:
+            if await self._closed(session, (space_id,), actor):
+                raise SpaceNotFound("Space is unavailable")
             if isinstance(actor, HostActor):
                 row = await session.scalar(select(SpaceRow).where(SpaceRow.id == space_id, SpaceRow.status.in_(("active", "archived"))))
                 grant = await self._host_grant(session, row, actor) if row is not None else None
@@ -334,7 +347,9 @@ class SpaceRegistry:
                 .limit(limit)
                 .offset(offset)
             )
-            return [self._view(row, permissions) for row, permissions in rows]
+            found = rows.all()
+            closed = await self._closed(session, [row.id for row, _ in found], actor)
+            return [self._view(row, permissions) for row, permissions in found if row.id not in closed]
 
     async def rename(self, *, actor: PrincipalRef, space_id: str, name: str, expected_generation: int) -> Space:
         name = validate_name(name)

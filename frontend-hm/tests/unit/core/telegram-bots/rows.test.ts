@@ -393,6 +393,28 @@ describe("targetRowsOf", () => {
     });
     expect(rows.slice(1).map(({ name }) => name)).toEqual(["older", "The bot"]);
   });
+
+  it("keeps each inaccessible bot without exposing or linking its target", () => {
+    const first = bot({
+      id: "first",
+      agent_kind: "instance",
+      agent_ref: null,
+      agent_name: null,
+      bot_name: null,
+      bot_username: "first_bot",
+    });
+    const second = { ...first, id: "second", bot_username: "second_bot" };
+    const [, ...rows] = targetRowsOf({
+      chatName: "HartMesh",
+      agentNames: [],
+      bots: [first, second],
+    });
+    expect(rows).toEqual([
+      { target: null, name: "@first_bot", bot: first },
+      { target: null, name: "@second_bot", bot: second },
+    ]);
+    expect(rowOf(input({ name: "@first_bot", bot: first })).row).toBe(16);
+  });
 });
 
 describe("sectionNoticeOf", () => {

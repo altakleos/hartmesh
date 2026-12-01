@@ -137,25 +137,6 @@ async def test_digest_review_retains_result_identity_without_reading_files(work_
 
 
 @pytest.mark.asyncio
-async def test_digest_manager_question_qualifies_routing_roster(work_delivery, monkeypatch):
-    from test_telegram_work_routing_event_delivery import routing_event
-
-    from app.telegram_bots.work_digest_members import DigestMembers
-    from app.telegram_bots.work_digest_projection import DigestProjection
-    from app.telegram_bots.work_routing_event_delivery import WorkRoutingEventDelivery
-
-    e = work_delivery
-    plans, identity, _, _ = await routing_event(e, monkeypatch)
-    await WorkRoutingEventDelivery(plans).materialize(e.link, identity)
-    async with e.db.sessions() as reader:
-        item = _item(await reader.get(TelegramOutboxRow, identity))
-    member = await DigestMembers(requests=e.reader, routing=plans.reader).read(e.link, item, locale="en")
-    assert member.entry.kind == "question" and member.entry.objective == "Investigate evidence"
-    admission = await prepare_attention(e.reader, e.link)
-    await admission(projection=DigestProjection(e.link, [member.projection]))
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize("work_exports", ["done_suggestion_event"], indirect=True)
 async def test_digest_result_navigation_requires_current_exact_result(work_exports):
     from test_telegram_result_notice_delivery import prepare

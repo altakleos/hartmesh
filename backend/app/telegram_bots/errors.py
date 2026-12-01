@@ -25,6 +25,9 @@ INSTANCE_RUN_STOP_REASONS: Mapping[str, str] = MappingProxyType(
         "files-full": "refused.files_full",
     }
 )
+# Why a saved action was refused for who the person is. "grant-required" and
+# "not-visible" are the reasons actions saved by earlier releases carry.
+ACCESS_REASONS = frozenset({"denied", "ceiling", "unavailable", "not-owner", "ownerless", "grant-required", "not-visible", "agent-not-active"})
 CAPACITY_KEYS = frozenset({"busy.queued", "busy.thread", "busy.starting_elsewhere", "busy.two_conversations"})
 STORAGE_REFERENCE_WORDS: Mapping[str, str] = MappingProxyType(
     {
@@ -113,7 +116,7 @@ def _classify_run(run: ValidatedRun, scope: ChannelExecutionScope, facts=None) -
         if status == "error" and scope.instance_id is not None and facts is not None:
             if facts["name"] == "ResidentInterrupted":
                 return TurnFailure({"lifecycle": "refused.interrupted_manager", "storage-recovery": "refused.interrupted_recovery"}.get(facts["reason"], "refused.interrupted"))
-            if facts["name"] == "Refusal" and facts["reason"] == "managers-only":
+            if (facts["name"], facts["reason"]) in {("NotOwner", "not-owner"), ("Ownerless", "ownerless")}:
                 return TurnFailure("net.blocked_ask")
         # An externally interrupted run is not evidence of this chat's Stop.
         # Explicit original-turn Stop has its separate owned completion path.
@@ -135,7 +138,7 @@ def classify_creation_refusal(proof: CreationRefusal, scope: ChannelExecutionSco
     return TurnFailure("busy.thread", True)
 
 
-WORK_DENIALS: Mapping[str, str] = MappingProxyType({"respond": "denied.respond", "decide": "denied.decide", "accept": "denied.accept", "changes_requested": "denied.changes", "route": "denied.route"})
+WORK_DENIALS: Mapping[str, str] = MappingProxyType({"respond": "denied.respond", "decide": "denied.decide", "accept": "denied.accept", "changes_requested": "denied.changes"})
 READER_FORMS: Mapping[str, tuple[str, str]] = MappingProxyType(
     {
         "refused.files_full": ("refused.files_full", "refused.files_full_ask"),
@@ -159,13 +162,20 @@ def text_key_for(kind, exc):
     from app.telegram_bots.authority import AccessOff, CeilingRefused
     from deerflow.agent_instances.contract import AgentConflict, AgentDenied, Refusal
 
+    # What the account may do is not who owns the synth: neither of these names the owner.
+    if isinstance(exc, CeilingRefused):
+        return "denied.permission"
+    if isinstance(exc, AccessOff):
+        return "access.agent_off"
     if isinstance(exc, (AgentDenied, AgentConflict, Refusal)):
         reason = exc.reason
         if reason == "actions-paused" and kind in {"decide", "accept"}:
             return "link.limited"
         if reason == "attempt-unresolved":
             return "decide.wait" if kind in {"decide", "accept"} else "tap.failed"
-    if isinstance(exc, (AgentDenied, CeilingRefused, AccessOff)):
+        if reason in {"not-owner", "ownerless"}:
+            return WORK_DENIALS.get(kind, "denied.other")
+    if isinstance(exc, AgentDenied):
         return WORK_DENIALS.get(kind, "denied.other")
     if isinstance(exc, AgentConflict):
         return "stale.changed_resend" if kind in {"respond", "decide", "accept", "changes_requested"} else "tap.failed"

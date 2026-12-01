@@ -6,6 +6,7 @@ from sqlalchemy.orm import aliased
 from app.telegram_bots.acts import _snapshot
 from app.telegram_bots.authority import CeilingRefused
 from app.telegram_bots.callbacks import _validate_rows
+from app.telegram_bots.errors import ACCESS_REASONS
 from app.telegram_bots.producer import ProductSourceRetired
 from app.telegram_bots.work_actions import same_body, thaw
 from app.telegram_bots.work_execution_readiness import readiness_signature
@@ -28,7 +29,7 @@ def refused_command(act):
     scope = act.stop_dispatch
     return (
         act.state == "refused"
-        and act.reason in {"denied", "ceiling", "grant-required", "not-visible", "agent-not-active"}
+        and act.reason in ACCESS_REASONS
         and act.attempts >= 0
         and not act.result
         and not act.operation_ids

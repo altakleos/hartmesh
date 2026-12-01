@@ -38,7 +38,7 @@ class StatusNoticeProjection:
         self.item, self.source, self.clock = item, source, clock
         self.status = StatusProjection(link, item, clock)
         detail = detail_read(source.work["detail"]) if source is not None and "detail" in source.work else detail
-        self.detail = WorkDetailProjection(reader, link, detail.record, detail.request, reusable=detail.can_reuse_conversation, expected=detail) if detail is not None else None
+        self.detail = WorkDetailProjection(reader, link, detail.record, detail.request, expected=detail) if detail is not None else None
 
     def extend(self, query):
         result = self.status.extend(query)

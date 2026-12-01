@@ -23,17 +23,14 @@ test("each reason disables the controls with its sentence and shows no server te
   });
   const executionSentences: Record<(typeof EXECUTION_REASONS)[number], string> =
     {
-      "storage-unavailable":
-        "AI assistants and AI employees are not available right now.",
-      "agents-none": "AI assistants are not offered here.",
-      "operator-hold":
-        "AI assistants and AI employees are paused by Example Provider.",
+      "storage-unavailable": "Synths are not available right now.",
+      "agents-none": "Synths are not offered here.",
+      "operator-hold": "Synths are paused by Example Provider.",
       "host-replaced":
         "Researcher cannot work yet: the service moved to a new server, and Example Provider has to confirm the move. Researcher's files are kept.",
       "space-unverified":
         "Researcher's files did not pass the safety check, so Researcher cannot work. The files are kept. Nothing else is affected.",
-      "space-not-assigned":
-        "AI assistants and AI employees are not available right now.",
+      "space-not-assigned": "Synths are not available right now.",
     };
   const storageSentences: Record<(typeof STORAGE_REASONS)[number], string> = {
     "disk-too-small":
@@ -42,10 +39,9 @@ test("each reason disables the controls with its sentence and shows no server te
       "Files are not available right now: the storage has not been set up. Chats work without files until Example Provider has fixed this.",
     "inventory-unreadable":
       "Files are not available right now: the storage could not be read. Everything in it is kept. Chats work without files until Example Provider has fixed this.",
-    "host-unqualified":
-      "The server is not yet set up to run AI assistants and AI employees safely.",
+    "host-unqualified": "The server is not yet set up to run synths safely.",
     "admission-failed":
-      "AI assistants and AI employees cannot start right now: a safety check on the server failed. Their files are kept.",
+      "Synths cannot start right now: a safety check on the server failed. Their files are kept.",
   };
   const rows = [
     ...EXECUTION_REASONS.map((reason) => ({ reason, storage: null })),
@@ -97,7 +93,7 @@ test("each reason disables the controls with its sentence and shows no server te
         .allTextContents();
       expect(prose.join(" ")).not.toContain(storage);
     }
-    for (const name of ["My assistants", "AI employees"]) {
+    for (const name of ["Synths"]) {
       const entry = page
         .locator('[data-sidebar="sidebar"]')
         .getByRole(reason === "agents-none" ? "button" : "link", {
@@ -111,11 +107,7 @@ test("each reason disables the controls with its sentence and shows no server te
     }
     if (reason === "operator-hold")
       await expect(
-        page
-          .getByText(
-            /AI assistants and AI employees are paused by Example Provider/,
-          )
-          .first(),
+        page.getByText(/Synths are paused by Example Provider/).first(),
       ).toBeVisible();
     if (
       storage ||
@@ -154,6 +146,6 @@ test("each reason disables the controls with its sentence and shows no server te
   await page.getByRole("button", { name: /Review the guide ·/ }).click();
   await refreshAccount(page);
   await expect(
-    page.getByText("Ask an administrator.", { exact: true }).first(),
+    page.getByText("Ask your provider.", { exact: true }).first(),
   ).toBeVisible();
 });

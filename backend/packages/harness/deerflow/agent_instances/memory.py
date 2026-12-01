@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from sqlalchemy import select
 
 from deerflow.agent_instances import agent_access
-from deerflow.agent_instances.contract import AgentDenied, AgentPermission, InstanceIdentity
+from deerflow.agent_instances.contract import AgentDenied, InstanceIdentity
 from deerflow.agent_instances.conversations import AgentExecution
 from deerflow.agents.memory.backends.deermem.deermem.core.storage import (
     MemoryFactRevisionConflict,
@@ -33,7 +33,7 @@ from deerflow.agents.memory.backends.deermem.deermem.core.storage import (
     normalize_memory_data,
     utc_now_iso_z,
 )
-from deerflow.persistence.agent_instances.model import AgentConversationRow, AgentInstanceRow, AgentMemoryRow, AgentProtectedContextRow
+from deerflow.persistence.agent_instances.model import AgentConversationRow, AgentInstanceRow, AgentMemoryRow
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.spaces.contract import Permission, SpaceDenied
 from deerflow.utils.file_io import await_drained
@@ -113,13 +113,12 @@ class InstanceMemory:
         self._closing = False
 
     async def bind(self, *, actor, instance_id, execution=None, management_write=False):
-        needed = AgentPermission.INSPECT | (AgentPermission.MANAGE if management_write else AgentPermission(0))
+        """A run uses the memory for whoever it answers; only the owner reads or changes it."""
         if execution is not None:
             if not isinstance(execution, AgentExecution) or execution.requester != actor or execution.instance.id != instance_id:
                 raise AgentDenied("Memory requires its admitted instance execution")
             await execution.validate()
-            needed |= AgentPermission.USE
-        view = await self.agents.get(actor=actor, instance_id=instance_id, permission=needed)
+        view = await self.agents.get(actor=actor, instance_id=instance_id, owner=execution is None or management_write)
         home = await self.agents.files.registry.get(actor=agent_access.area(view, actor), space_id=view.home_id)
         identity = InstanceIdentity(**{key: getattr(view, key) for key in InstanceIdentity.__dataclass_fields__})
         async with self.agents._sf() as session:
@@ -146,30 +145,22 @@ class InstanceMemory:
                         raise AgentDenied("Memory conversation authority changed")
                 instance = (await session.execute(select(AgentInstanceRow).where(AgentInstanceRow.id == scope.instance.id).with_for_update())).scalar_one_or_none()
                 held = await agent_access.access(session, scope.instance.id, scope.actor.subject_id)
-                needed = AgentPermission.INSPECT
-                if scope.execution is not None:
-                    needed |= AgentPermission.USE
-                elif write:
-                    needed |= AgentPermission.MANAGE
                 try:
                     identity = InstanceIdentity.from_row(instance)
                 except (AttributeError, TypeError, ValueError):
                     raise AgentDenied("Instance memory is unavailable") from None
-                if identity != scope.instance or identity.status not in {"active", "suspended", "archived"}:
+                if identity != scope.instance or identity.status not in {"active", "suspended"}:
                     raise AgentDenied("Instance memory generation changed")
-                if not agent_access.permits(held, needed):
+                if held is None or (scope.execution is None and not agent_access.manages(held)):
                     raise AgentDenied("Instance memory audience changed")
                 await agents._human(scope.actor)
-                if identity.custody == "personal":
-                    await agents._human(type(scope.actor)("human", identity.owner_id))
+                if await agents.directory.owner_gone(identity):
+                    raise AgentDenied("The owner of this instance's memory is not a current person")
                 if scope.execution is not None:
                     if identity.status != "active" or homes[identity.home_id][0].status != "active" or identity.definition_revision != scope.execution.definition.revision:
                         raise AgentDenied("Instance memory execution is inactive")
                     if AgentConfig.model_validate(scope.execution.definition.config).memory_enabled is False:
                         raise AgentDenied("Instance memory is disabled by its definition")
-                    await scope.execution.authority.destination_audience(session, identity, binding, memory=True)
-                    if await session.get(AgentProtectedContextRow, scope.execution.thread_id) is None:
-                        session.add(AgentProtectedContextRow(thread_id=scope.execution.thread_id))
                 elif write and (not scope.management_write or identity.status != "active"):
                     raise AgentDenied("Instance memory mutation requires active management admission")
                 row = await session.get(AgentMemoryRow, identity.id)
@@ -219,7 +210,8 @@ class InstanceMemory:
             return pending.result()
         try:
             storage = _bridge(execution.owner_loop, self.bind(actor=execution.requester, instance_id=execution.instance.id, execution=execution))
-            manager = base.with_storage(storage)
+            # The synth's brief is the one this run was admitted with; a write made after the owner changed it is refused.
+            manager = base.with_storage(storage, synth=True, brief=execution.definition.soul)
             with self._lock:
                 if self._closed:
                     raise AgentDenied("The instance memory service is closed")
@@ -402,10 +394,36 @@ class SqlMemoryStorage(MemoryStorage):
 
         return self._call(write=True, operation=clear)
 
+    def clear_summaries(self):
+        """Empty the summaries an earlier assistant kept of its owner and keep every fact. Only the owner's own routes call it."""
+
+        def clear(row):
+            document = copy.deepcopy(row.document)
+            empty = create_empty_memory()
+            document["user"], document["history"] = empty["user"], empty["history"]
+            document["revision"] += 1
+            document["lastUpdated"] = utc_now_iso_z()
+            row.document = _document(document, self.scope.instance.id, incoming=True)
+            return document
+
+        return self._call(write=True, operation=clear)
+
     def replace_from_import(self, memory_data, *, agent_name, user_id, updater):
-        """Validate/cap through the existing updater, then retire older jobs."""
+        """Validate/cap through the existing updater, then retire older jobs.
+
+        An import brings facts and nothing else: no summary of anyone, and no conversation a fact was learned in.
+        The thread ids of an export (or of anybody's document) are not kept; what the owner imports is the owner's.
+        """
         if len(json.dumps(memory_data, ensure_ascii=False, allow_nan=False).encode("utf-8")) > MAX_DOCUMENT_BYTES:
             raise ValueError("The instance memory import exceeds 4 MiB")
+        if isinstance(memory_data, dict):
+            facts = memory_data.get("facts")
+            memory_data = {
+                **memory_data,
+                "user": {},
+                "history": {},
+                **({"facts": [{**fact, "source": "import"} if isinstance(fact, dict) else fact for fact in facts]} if isinstance(facts, list) else {}),
+            }
         token = _replacement.set(self)
         try:
             return updater.import_memory_data(memory_data, agent_name=agent_name, user_id=user_id, replace_shared_summaries=True)
@@ -496,9 +514,9 @@ def execution_memory_enabled(execution, config):
     from deerflow.agents.memory.backends.deermem.deer_mem import DeerMem
     from deerflow.agents.memory.manager import _resolve_manager_class
 
-    if not isinstance(execution, AgentExecution) or not execution.execution_allowed or not execution.memory_audience_allowed or not config.enabled or execution.definition.config.get("memory_enabled", True) is False:
+    if not isinstance(execution, AgentExecution) or not execution.execution_allowed or not config.enabled or execution.definition.config.get("memory_enabled", True) is False:
         return False
-    if not agent_access.meets(getattr(execution.instance, "permissions", None), AgentPermission.INSPECT):
+    if not agent_access.meets(getattr(execution.instance, "access", None)):
         return False
     if config.backend_config.get("storage_class", "") not in ("", "file", "markdown") or config.backend_config.get("retrieval_adapter", "fts5") not in ("", "fts5"):
         return False

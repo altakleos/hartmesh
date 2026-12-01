@@ -13,7 +13,7 @@ from test_telegram_supervisor import _supervisor_logging as _supervisor_logging
 @pytest.mark.parametrize("kind", ["save", "decision", "voice"])
 async def test_fixed_advice_requires_actual_primary_ack(capture_environment, monkeypatch, tmp_path, kind):
     if kind == "save":
-        await saved_primary(capture_environment, monkeypatch, tmp_path, "inspect", race="primary-ack")
+        await saved_primary(capture_environment, monkeypatch, tmp_path, "capability", race="primary-ack")
     else:
         await request_primary(capture_environment, monkeypatch, tmp_path, kind, "capability", damage_ack=True)
 

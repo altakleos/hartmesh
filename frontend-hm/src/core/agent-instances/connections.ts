@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 
 import { useAuth } from "@/core/auth/AuthProvider";
 
-import { instanceBaseURL, request, type AgentInstance } from "./api";
+import { instanceBaseURL, request } from "./api";
 import { hasCeiling } from "./presentation";
 
 export type ConnectionReason =
@@ -29,7 +29,6 @@ export interface ManagedConnection extends VisibleConnection {
 export type AgentConnection = VisibleConnection | ManagedConnection;
 export interface ConnectionList {
   connections: AgentConnection[];
-  chat_member_count?: number;
 }
 export function isManaged(row: AgentConnection): row is ManagedConnection {
   return "id" in row;
@@ -40,7 +39,7 @@ export function activeConnectionNames(rows: AgentConnection[]) {
     .map((row) => row.name);
 }
 export function useInstanceConnections(
-  instance: Pick<AgentInstance, "id" | "generation" | "permissions">,
+  instance: { id: string; generation: number; access?: string },
   refreshWhileVisible = false,
 ) {
   const { user } = useAuth();
@@ -52,7 +51,7 @@ export function useInstanceConnections(
     instance.id,
     "connections",
     instance.generation,
-    instance.permissions,
+    instance.access,
   ] as const;
   const query = useQuery({
     queryKey: key,

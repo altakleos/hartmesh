@@ -22,12 +22,12 @@ from deerflow.utils.file_io import await_drained
 
 
 class DigestItems:
-    def __init__(self, *, digests, requests, reviews=None, routing=None, news=None, results=None, summaries=None, views=None):
+    def __init__(self, *, digests, requests, reviews=None, news=None, results=None, summaries=None, views=None):
         self.navigation = WorkNavigation(digests, summaries=summaries, requests=requests, reviews=reviews, views=views)
         self.digests, self.requests = digests, requests
         self.outbox, self.callbacks = digests.outbox, digests.callbacks
-        self.reviews, self.routing, self.news, self.results = reviews, routing, news, results
-        if any(owner is not None and (owner.outbox is not self.outbox or owner.callbacks is not self.callbacks) for owner in (requests, reviews, routing, news, results)):
+        self.reviews, self.news, self.results = reviews, news, results
+        if any(owner is not None and (owner.outbox is not self.outbox or owner.callbacks is not self.callbacks) for owner in (requests, reviews, news, results)):
             raise ValueError("digest-items-require-shared-owners")
 
     async def execute_callback(self, channel, row, *, query_id=None, **_options):
@@ -43,7 +43,7 @@ class DigestItems:
 
     def _owner(self, target):
         if target.family == "work_request_basis":
-            owner = self.routing if target.routing else self.reviews if target.review else self.requests
+            owner = self.reviews if target.review else self.requests
         elif target.family == "work_news_basis":
             owner = self.news
         else:
@@ -100,8 +100,6 @@ class DigestItems:
                 await writer.flush()
                 if family != "work_request_basis":
                     await freeze_notice(planner, writer, link, row, source, settings, origin.value, family=family)
-                elif planner is self.routing:
-                    await planner.freeze_routing(writer, link, row, source.value, settings, source.public_base_url, navigation_origin=origin.value)
                 else:
                     await planner._freeze(writer, link, row, source, settings, pending=True, navigation_origin=origin.value)
                 for part in row.parts:

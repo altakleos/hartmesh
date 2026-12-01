@@ -7,9 +7,8 @@ import pytest
 import pytest_asyncio
 from _telegram_repository_test_support import db as db
 from _telegram_work_test_support import work_environment
-from sqlalchemy import false, select
-from sqlalchemy.orm import aliased
-from test_agent_access_answers import ROUTES, _telegram, answers
+from sqlalchemy import false, literal, select
+from test_agent_access_answers import ANSWERS, ROUTES, _telegram, answers
 from test_agent_access_answers import surface as surface
 from test_agent_instances import instances as instances
 from test_telegram_instance_file_admission import file_admission as file_admission
@@ -22,7 +21,6 @@ from app.telegram_bots.authority import AccessOff, AuthorityUnavailable
 from deerflow.agent_instances import agent_access
 from deerflow.agent_instances.contract import AgentDenied
 from deerflow.agent_instances.conversations import AgentConversations
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 from deerflow.spaces.contract import HostActor, Permission, SpaceDenied
 
 THREADS = {
@@ -44,32 +42,37 @@ THREADS = {
 }
 FILES = {"folder", "selection", "text", "content", "download", "home-operation", "save-file", "save-scoped-file", "change-files", "change-scoped-files", "artifact", "artifact-download"}
 MEMORY = {"memory", "memory-export", "clear-memory", "import-memory", "add-fact", "change-fact", "delete-fact"}
-LIFECYCLE = {"pause", "delete", "restore", "grant", "abandon"}
+LIFECYCLE = {"pause", "delete", "restore", "adopt-brief", "abandon"}
 MANAGING = (
-    {"grants", "remove-unfinished", "copy", "give-connection", "remove-connection", "rename", "decline", "adopt", "proposals", "proposal", "command", "ask", "thread-history", "thread-rename", "thread-delete"}
+    {"share", "unshare", "hand-over", "lifecycle", "give-connection", "remove-connection", "rename", "command", "input", "ask"}
     | LIFECYCLE
     | {"save-file", "save-scoped-file", "change-files", "change-scoped-files", "home-operation"}
-    | (MEMORY - {"memory", "memory-export"})
+    | MEMORY
 )
 LISTS = {"attention"}
+# An unfinished setting up is its creator's, who is read from the synth's own row.
+CREATOR = {"remove-unfinished"}
 
 
 def _refuse_access(monkeypatch):
     async def nobody(*_args, **_kwargs):
         return []
 
+    people = agent_access.people
     monkeypatch.setattr(agent_access, "access", AsyncMock(return_value=None))
-    monkeypatch.setattr(agent_access, "people", lambda: aliased(AgentInstanceGrantRow, select(AgentInstanceGrantRow).where(false()).subquery()))
+    monkeypatch.setattr(agent_access, "people", lambda: select(people()).where(false()).subquery())
+    monkeypatch.setattr(agent_access, "has_access", lambda _user_id: false())
+    monkeypatch.setattr(agent_access, "file_rights", lambda *_args: literal(0))
     monkeypatch.setattr(agent_access, "everyone", nobody)
 
 
 def _refuse_owner(monkeypatch):
     monkeypatch.setattr(agent_access, "manages", lambda *_args: False)
-    monkeypatch.setattr(agent_access, "owner", AsyncMock(return_value=None))
+    monkeypatch.setattr(agent_access, "owner", AsyncMock(return_value=False))
 
 
 def _refuse_reading(monkeypatch):
-    for name, answer in (("clause", false()), ("allowed", False), ("locked_permission", False), ("_can_read", False)):
+    for name, answer in (("clause", false()), ("allowed", False), ("locked_permission", False), ("_reads", False)):
         monkeypatch.setattr(AgentConversations, name, AsyncMock(return_value=answer))
 
 
@@ -88,8 +91,8 @@ REFUSALS = {"access": (_refuse_access, set(ROUTES)), "owner": (_refuse_owner, MA
 async def test_a_function_that_refuses_closes_each_route_that_depends_on_it(surface, monkeypatch, function):
     refuse, families = REFUSALS[function]
     refuse(monkeypatch)
-    found = await answers(surface, "all")
-    admitted = {name for name in families - LISTS if not (isinstance(found[name], tuple) and found[name][0] in {403, 404})}
+    found = await answers(surface, "owner-in")
+    admitted = {name for name in families - LISTS - CREATOR if not (isinstance(found[name], tuple) and found[name][0] in {403, 404})}
     assert admitted == set()
 
 
@@ -97,16 +100,16 @@ async def test_a_function_that_refuses_closes_each_route_that_depends_on_it(surf
 async def test_with_every_function_refusing_no_route_admits_anybody(surface, monkeypatch):
     for refuse, _families in REFUSALS.values():
         refuse(monkeypatch)
-    for caller in ("chat-inspect", "all"):
+    for caller in ("shared-in", "owner-in"):
         found = await answers(surface, caller)
-        assert {name for name in ROUTES if name not in LISTS and not (isinstance(found[name], tuple) and found[name][0] in {403, 404})} == set()
+        assert {name for name in ROUTES if name not in LISTS | CREATOR and not (isinstance(found[name], tuple) and found[name][0] in {403, 404})} == set()
 
 
 @pytest.mark.asyncio
 async def test_a_refusal_of_the_owner_function_leaves_reading_open(surface, monkeypatch):
     _refuse_owner(monkeypatch)
-    found = await answers(surface, "all")
-    assert found["read"] == found["folder"] == found["memory"] == found["works"] == found["thread-runs"] == 200
+    found = await answers(surface, "owner-in")
+    assert found["read"] == found["folder"] == found["works"] == found["thread-runs"] == 200
     assert found["delegate"] == found["attach"] == 201
 
 
@@ -114,9 +117,8 @@ async def test_a_refusal_of_the_owner_function_leaves_reading_open(surface, monk
 async def test_telegrams_agent_routes_refuse_with_the_functions(policy_api, monkeypatch):
     _refuse_access(monkeypatch)
     _refuse_owner(monkeypatch)
-    read, write, setup = await _telegram(policy_api, "chat")
-    assert (read[0], read[1]["reason"]) == (write[0], write[1]["reason"]) == (403, "manage-required")
-    assert (setup[0], setup[1]["reason"]) == (404, "agent-not-found")
+    for answer in await _telegram(policy_api, "shared"):
+        assert answer == ANSWERS["gone"]
     body = (await policy_api.client.get("/api/telegram-bots")).json()
     assert body["policies"] == body["read_by_others"] == []
 
@@ -156,7 +158,7 @@ async def test_telegrams_files_refuse_with_the_functions(exports, monkeypatch):
     access = await prepare_file_export(e.live.authority, e.link, current=lambda: e.active[0])
     _refuse_access(monkeypatch)
     with pytest.raises((AgentDenied, SpaceDenied, AccessOff)):
-        await access.read("/mnt/user-data/outputs/result.txt", max_bytes=20)
+        await access.read("/mnt/user-data/outputs/result.txt", thread_id=e.thread_id, max_bytes=20)
     with pytest.raises((AgentDenied, SpaceDenied, AccessOff)):
         await prepare_file_export(e.live.authority, e.link, current=lambda: e.active[0])
     assert not e.native_reads

@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 import pytest_asyncio
 from _telegram_repository_test_support import db as db
-from sqlalchemy import update
+from _telegram_repository_test_support import unbind
 from test_telegram_instance_admission import admission as admission
 from test_telegram_instance_publication import publication as publication
 from test_telegram_publication_primary import _primary
@@ -126,7 +126,6 @@ async def test_rechecked_manual_outcome_is_saved_with_original_publication(busy,
 @pytest.mark.parametrize("change", ["use", "binding", "service", "original"])
 async def test_recheck_refuses_stale_authority_before_readiness(busy, change):
     from app.telegram_bots.instance_refusals import recheck_creation_refusal
-    from deerflow.persistence.agent_instances.model import AgentConversationRow, AgentInstanceGrantRow
 
     e = busy
     called = []
@@ -139,9 +138,9 @@ async def test_recheck_refuses_stale_authority_before_readiness(busy, change):
     if change in {"use", "binding"}:
         async with e.db.sessions.begin() as writer:
             if change == "use":
-                await writer.execute(update(AgentInstanceGrantRow).values(permissions=2))
+                await writer.execute(e.db.access_lost())
             else:
-                await writer.delete(await writer.get(AgentConversationRow, e.thread_id))
+                await unbind(writer, e.thread_id)
     elif change == "service":
         e.http_app.state.agent_conversations = None
     else:

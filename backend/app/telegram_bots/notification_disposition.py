@@ -16,7 +16,7 @@ async def retire_obsolete_question(outbox, link, item, *, available):
         or type(intent) is not dict
         or type(intent.get("version")) is not int
         or intent["version"] != 1
-        or intent.get("key") not in {"ask.info", "ask.decision", "review.ready", "request.unrouted"}
+        or intent.get("key") not in {"ask.info", "ask.decision", "review.ready"}
         or item.class_ != "question"
         or item.dedupe_key != f"event:{item.event_id}:question"
         or item.state != "pending"

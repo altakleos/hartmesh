@@ -274,9 +274,9 @@ class ManagementActionMethods:
     async def _stage_management(self, link, body, *, work_id, current, draft_ref=None, admission=None, non_effect_reason=None, origin=None, confirmation_current=lambda: None):
         from app.telegram_bots.acts import _snapshot
         from app.telegram_bots.work_authority import prepare_work_owner
+        from app.telegram_bots.work_stop_retries import capture_stop_scope
 
         attempt = current.get("attempt")
-        scope = {key: attempt["id"] if key == "attempt_id" else attempt[key] for key in _SCOPE_FIELDS} if attempt is not None and attempt["status"] in UNRESOLVED else None
         owner = await prepare_work_owner(self.authority, link.owner_user_id)
         prepared = await prepare_attention(self, link)
         async with self.outbox._writer(link.id) as (writer, _binding):
@@ -284,7 +284,11 @@ class ManagementActionMethods:
                 await admission(writer, None)
             row = await self._stage_work_act(link, kind=body.action, request_id=None, work_id=work_id, request=body, owner=owner, session=writer)
             saved = await writer.get(TelegramActRow, row.id, populate_existing=True)
-            saved.stop_dispatch = {**scope, "state": "awaiting_command", "attempts": 0, "not_before": None} if scope is not None else None
+            target = None
+            if attempt is not None and attempt["status"] in UNRESOLVED:
+                target = await capture_stop_scope(writer, work_id=work_id, attempt_id=attempt["id"], statuses=UNRESOLVED)
+            scope = {key: target[key] for key in _SCOPE_FIELDS} if target is not None else None
+            saved.stop_dispatch = target
             mode = "callback" if origin is not None else "internal"
             saved.continuation = {"management_source": {"version": 1, "origin_kind": mode, "scope": scope, "draft_ref": draft_ref, "link_id": link.id, "signature": management_signature(saved, scope, mode, draft_ref)}}
             if origin is not None:
@@ -437,7 +441,7 @@ class ManagementProjection:
         saved, work, attempt, control, event = rows[0][self.column : self.column + 5]
         if self.edit is not None:
             self.edit.check(rows)
-        if not agent_access.manages(rows[0][2], agent_access.MANAGE_WORK) or not {"agents:write", *(("runs:cancel",) if self.source["scope"] is not None else ())}.issubset(held):
+        if not agent_access.manages(rows[0][2]) or not {"agents:write", *(("runs:cancel",) if self.source["scope"] is not None else ())}.issubset(held):
             raise CeilingRefused()
         if (
             not self.attempt_current()

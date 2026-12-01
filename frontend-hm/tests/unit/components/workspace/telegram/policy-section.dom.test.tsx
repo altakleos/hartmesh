@@ -31,27 +31,15 @@ rs.mock("sonner", () => ({
 }));
 
 import { TelegramPolicySection } from "@/components/workspace/telegram/policy-section";
-import type { AgentInstance } from "@/core/agent-instances/api";
 import { FileActionLifetimeProvider } from "@/core/file-areas/file-action-lifetime";
 import { createEnUS } from "@/core/i18n/locales/en-US";
 
+import { synthView } from "../../../../fixtures/synth";
+
 import { clearClients, json, queries, renderWithClient } from "./support";
 
-const instance: AgentInstance = {
-  id: "employee-a",
-  name: "Mira",
-  custody: "company",
-  permissions: 7,
-  owner_id: null,
-  creator_id: "person-a",
-  supervisor: { kind: "human", subject_id: "person-a" },
-  principal: { kind: "nonhuman", subject_id: "employee-a" },
-  definition_revision: "revision",
-  home_id: "home",
-  status: "active",
-  generation: 1,
-};
-const path = "/api/telegram-bots/instances/employee-a/policy";
+const instance = synthView({ id: "synth-a", name: "Mira" });
+const path = "/api/telegram-bots/instances/synth-a/policy";
 let stored = { policy: "allowed", people: 3, connected: 2 };
 let calls: { url: string; init?: RequestInit }[];
 let answer: (init?: RequestInit) => Promise<Response>;
@@ -98,11 +86,11 @@ afterEach(() => {
   rs.clearAllMocks();
 });
 
-describe("employee Telegram policy", () => {
+describe("a synth's Telegram setting", () => {
   it("shows the count and three choices with the stored one chosen, even when Telegram is off", async () => {
     renderWithClient(view());
     await screen.findByText(
-      "2 of 3 people who can chat with Mira have connected a Telegram bot.",
+      /2 of 3 people .*Mira.* have connected a Telegram bot\./,
     );
     expect(screen.getAllByRole("radio")).toHaveLength(3);
     expect(
@@ -167,13 +155,13 @@ describe("employee Telegram policy", () => {
       );
     },
   );
-  it("a refusal rereads stored policy and refreshes instance authority on manage-required", async () => {
+  it("a refusal rereads the stored setting and the synth when the person no longer owns it", async () => {
     renderWithClient(view());
     await screen.findByRole("radio", { name: "No" });
     const invalidate = rs.spyOn(queries(), "invalidateQueries");
     answer = async (init) =>
       init?.method === "PUT"
-        ? json({ reason: "manage-required", detail: "private detail" }, 403)
+        ? json({ reason: "not-owner", detail: "private detail" }, 403)
         : json({ ...stored, policy: "protected" });
     choose("No");
     save();
@@ -195,15 +183,13 @@ describe("employee Telegram policy", () => {
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ["agent-instances"] });
     expect(screen.queryByText("private detail")).toBeNull();
   });
-  it("does not read or render for a personal assistant, a non-manager or unknown Telegram", async () => {
-    const tree = renderWithClient(view({ ...instance, custody: "personal" }));
+  it("belongs to private and shared synths alike", async () => {
+    renderWithClient(view({ ...instance, sharing: "private" }));
+    await screen.findByRole("radio", { name: "Yes" });
+  });
+  it("does not read or render for anyone but the owner, or while Telegram is unknown", async () => {
+    const tree = renderWithClient(view({ ...instance, access: "shared" }));
     expect(screen.queryByRole("radio")).toBeNull();
-    expect(calls).toHaveLength(0);
-    tree.rerender(
-      <QueryClientProvider client={queries()}>
-        {view({ ...instance, permissions: 3 })}
-      </QueryClientProvider>,
-    );
     expect(calls).toHaveLength(0);
     state.known = false;
     tree.rerender(
@@ -247,14 +233,14 @@ describe("employee Telegram policy", () => {
       } else if (retirement === "grant")
         tree.rerender(
           <QueryClientProvider client={queries()}>
-            {view({ ...instance, permissions: 3 })}
+            {view({ ...instance, access: "shared" })}
           </QueryClientProvider>,
         );
       else tree.unmount();
       expect(puts()[0]!.init!.signal!.aborted).toBe(true);
       const reads = calls.length;
       await act(async () => {
-        finish(json({ reason: "manage-required" }, 403));
+        finish(json({ reason: "not-owner" }, 403));
       });
       expect(toast.error).not.toHaveBeenCalled();
       expect(toast.success).not.toHaveBeenCalled();

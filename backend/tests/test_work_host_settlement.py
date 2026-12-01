@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from _storage_spaces_test_support import ALICE, home, operation
 from sqlalchemy import select
+from test_agent_instances import host
 from test_agent_instances import instances as instances
 from test_agent_work_records import work as work
 from test_storage_spaces_attachments import ContainedProvider
@@ -153,7 +154,7 @@ async def test_host_settlement_requires_exact_callback_attachment(execution):
 @pytest.mark.asyncio
 async def test_host_settlement_accepts_historical_generation_and_human_reason(execution):
     service, admitted, _row, sf, scope, _record, mounts, attached = await started(execution, ready=True)
-    await mounts.retire(actor=ALICE, space_id=admitted.instance.home_id, expected_generation=admitted.home_generation, reason="storage-recovery")
+    await mounts.retire(actor=host(admitted.instance), space_id=admitted.instance.home_id, expected_generation=admitted.home_generation, reason="storage-recovery")
     async with sf() as session, session.begin():
         (await session.get(AgentInstanceRow, admitted.instance.id)).generation += 1
     assert await service.settle_contained(instance_id=admitted.instance.id, host_id=attached.host_id, reason="idle", attachment_id=attached.id, live_run_ids=frozenset()) == [scope.attempt_id]

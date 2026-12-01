@@ -16,8 +16,7 @@ from deerflow.persistence.telegram_bots.model import TelegramCallbackRow, Telegr
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("work_exports", ["done_event"], indirect=True)
-@pytest.mark.parametrize("change", ["locale", "read"])
+@pytest.mark.parametrize("work_exports,change", [("done_event", "locale"), ("external_done_event", "read")], indirect=["work_exports"])
 async def test_partial_result_refresh_keeps_real_file_ack_and_updates_card(work_exports, change):
     e = work_exports
     _plans, identity = await prepare(e)
@@ -30,7 +29,7 @@ async def test_partial_result_refresh_keeps_real_file_ack_and_updates_card(work_
         if change == "locale":
             (await writer.get(TelegramPersonSettingsRow, e.actor.subject_id)).locale = "zh-CN"
         else:
-            await writer.delete(await writer.get(SpaceGrantRow, (e.home.id, "human", e.actor.subject_id)))
+            await writer.delete(await writer.get(SpaceGrantRow, (e.source_space.id, "human", e.actor.subject_id)))
     e.delivery_clock.advance(2)
     assert await e.sender.tick() == 1
     await e.sender.drain()
@@ -48,7 +47,7 @@ async def test_partial_result_refresh_keeps_real_file_ack_and_updates_card(work_
         assert "已完成" in calls[-1].parameters["text"]
     else:
         assert "result.txt" not in calls[-1].parameters["text"]
-    assert e.native_reads == ["outputs/result.txt"]
+    assert e.native_reads == ["library/result.txt"]
     async with e.db.sessions() as reader:
         assert (await reader.get(TelegramOutboxRow, identity)).state == "sent"
 
@@ -91,7 +90,7 @@ async def test_protection_upgrade_requires_new_show_without_relabeling_old_file(
         assert row.parts[0]["message_ids"] == [1301] and row.parts[0]["protect_content"] is False
         assert row.parts[-1]["message_ids"] == [1303] and row.parts[-1]["protect_content"] is True
     assert len([call for call in sdk.calls if call.endpoint == "sendDocument"]) == 1
-    assert e.native_reads == ["outputs/result.txt"]
+    assert e.native_reads == ["library/result.txt"]
 
 
 @pytest.mark.asyncio
@@ -102,7 +101,6 @@ async def test_explicit_repair_preserves_uploaded_file_and_replaces_only_card(wo
 
     from app.telegram_bots.producer import ProductSourceRetired
     from deerflow.agent_instances.contract import AgentDenied
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
     from deerflow.persistence.agent_instances.work import AgentWorkRow
 
     e = work_exports
@@ -138,7 +136,7 @@ async def test_explicit_repair_preserves_uploaded_file_and_replaces_only_card(wo
                 field = "claim_id" if refusal == "claim" else refusal
                 setattr(await writer.get(TelegramOutboxRow, identity), field, e.delivery_clock.now() if refusal == "claimed_at" else "unreconciled-claim")
             else:
-                (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.actor.subject_id))).permissions = 1
+                await e.db.hold(writer, e.instance.id, e.actor.subject_id, None)
     elif refusal == "outcome":
         original = recovery.reader.read
 
@@ -178,7 +176,7 @@ async def test_explicit_repair_preserves_uploaded_file_and_replaces_only_card(wo
         assert row.state == "sent", (row.state, row.failed_reason, e.dispatch_errors)
         assert row.parts[0]["message_ids"] == [1501] and row.parts[-1]["message_ids"] == [1502]
     assert len([call for call in sdk.calls if call.endpoint == "sendDocument"]) == 1
-    assert e.native_reads == ["outputs/result.txt"]
+    assert e.native_reads == ["library/result.txt"]
 
 
 @pytest.mark.asyncio
@@ -206,16 +204,15 @@ async def test_partial_album_refresh_survives_restart_and_keeps_unsent_hash(work
         e.delivery_clock.advance(2)
     async with e.db.sessions.begin() as writer:
         (await writer.get(AgentWorkRow, e.result["id"])).revision += 1
-        if change in {"read", "pending_read"}:
-            space_id = e.home.id if change == "read" else e.source_space.id
-            (await writer.get(SpaceGrantRow, (space_id, "human", e.actor.subject_id))).permissions = int(Permission.EXPORT)
+        if change == "pending_read":
+            (await writer.get(SpaceGrantRow, (e.source_space.id, "human", e.actor.subject_id))).permissions = int(Permission.EXPORT)
     if change == "bytes":
         await e.files.write(
             actor=e.actor,
             space_id=e.source_space.id,
             expected_generation=e.source_space.generation,
             operation_id=uuid4().hex,
-            path="outputs/picture.png",
+            path="library/picture.png",
             content=png_header(3, 3),
             expected_sha256=hashlib.sha256(png_header(2, 2)).hexdigest(),
         )
@@ -241,7 +238,8 @@ async def test_partial_album_refresh_survives_restart_and_keeps_unsent_hash(work
             assert any(part.get("result_file_warning", {}).get("key") == "file.out_failed" for part in fresh)
         elif change == "pending_read":
             warning = next(part["result_file_warning"] for part in fresh if "result_file_warning" in part)
-            assert warning["key"] == "file.no_access"
+            # Nobody who can open the chat lacks a permission to name, so a file that cannot be read failed.
+            assert warning["key"] == "file.out_failed"
             assert warning["file"]["source"] is None and warning["file"]["filename"] == "File"
     assert len([call for call in sdk.calls if call.endpoint == "sendDocument"]) == (2 if change == "read" else 1)
     assert e.export_calls[-1][1] == (e.home.id if change == "pending_read" else e.source_space.id)
@@ -286,4 +284,4 @@ async def test_changed_event_or_historical_media_cannot_authorize_refreshed_card
         assert await e.sender.tick() == 1
         await e.sender.drain()
     assert not [call for call in sdk.calls if call.endpoint == "sendMessage"]
-    assert e.native_reads == ["outputs/result.txt"]
+    assert e.native_reads == ["library/result.txt"]

@@ -31,7 +31,7 @@ async def second_wait(e, offers):
     async with e.db.sessions.begin() as writer:
         writer.add(UserRow(id=owner, email="second-capacity-owner@example.com", password_hash="fixture-unusable", system_role="user"))
         await writer.flush()
-        writer.add(AgentInstanceGrantRow(instance_id=e.instance.id, user_id=owner, permissions=7))
+        writer.add(AgentInstanceGrantRow(instance_id=e.instance.id, user_id=owner))
     await e.db.settings.ensure(owner, timezone="America/New_York", locale="en-US")
     link = await e.db.links.add(owner_user_id=owner, agent_kind="instance", agent_ref=e.instance.id, bot_id=9000000010, bot_username="second_capacity_fixture_bot", encrypted_token="wrapped-fixture", actor_id=owner)
     link = await e.db.links.bind(
@@ -42,7 +42,7 @@ async def second_wait(e, offers):
         username=None,
         code=code_of(await e.db.links.mint_code(link)),
         start_identity={"update_id": 4200, "message_id": 4200, "chat_id": 7000000010},
-        hello_parts=[{"source_ref": {"key": "hello.employee", "values": {"agent": "Fixture employee", "email": "second-capacity-owner@example.com"}}}, {"source_ref": {"key": "hello.privacy", "values": {}}}],
+        hello_parts=[{"source_ref": {"key": "hello.synth", "values": {"name": "Fixture employee", "email": "second-capacity-owner@example.com"}}}, {"source_ref": {"key": "hello.privacy", "values": {}}}],
     )
     transport = await build(e.db, connected=False, link=link, clock=e.clock, construct_off_loop=True)
     await start(transport)

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Protocol
 
 from deerflow.utils.file_io import await_drained
@@ -16,6 +16,10 @@ if TYPE_CHECKING:
     from app.telegram_bots.producer import DeliveryEligibility, OutboxItem
     from deerflow.config.app_config import AppConfig
     from deerflow.persistence.channel_connections.sql import ChannelConnectionRepository
+
+
+# What a person without access is given in place of the synth's name.
+WITHHELD_NAME = "Synth"
 
 
 class AccessOff(Exception):
@@ -156,19 +160,26 @@ class TelegramAuthority:
         self.connections = connections
         self.app = app
 
-    async def instance_identity(self, link: BotLink):
-        """Host lifecycle metadata; this does not grant access to private data."""
+    async def _instance_read(self, link: BotLink):
+        """The synth's row and what this person holds of it. A deleted synth keeps the relations it had."""
+        from deerflow.agent_instances import agent_access
         from deerflow.agent_instances.contract import InstanceIdentity
         from deerflow.persistence.agent_instances.model import AgentInstanceRow
 
-        async def read():
-            async with self.links.session_factory() as session:
-                row = await session.get(AgentInstanceRow, link.agent_ref)
-                if row is None:
-                    raise AuthorityUnavailable
-                return InstanceIdentity.from_row(row)
+        async with self.links.session_factory() as session:
+            row = await session.get(AgentInstanceRow, link.agent_ref)
+            if row is None:
+                raise AuthorityUnavailable
+            return InstanceIdentity.from_row(row), await agent_access.access(session, row.id, link.owner_user_id, deleted=True)
 
-        return await await_drained(read())
+    async def instance_identity(self, link: BotLink):
+        """Host lifecycle metadata. The name is given only to a person who has access to the synth.
+
+        What a person without access reads here is as generic as what the bot tells them: the synth's
+        current name never reaches a notice, a profile or a list through this.
+        """
+        identity, held = await await_drained(self._instance_read(link))
+        return identity if held is not None else replace(identity, name=WITHHELD_NAME)
 
     async def instance_policy(self, link: BotLink) -> str:
         from app.telegram_bots.policy import InstancePolicy
@@ -176,7 +187,7 @@ class TelegramAuthority:
         if link.agent_kind != "instance":
             return "allowed"
         identity = await self.instance_identity(link)
-        return await InstancePolicy(self.links.session_factory).get(identity.id) if identity.custody == "company" else "allowed"
+        return await InstancePolicy(self.links.session_factory).get(identity.id)
 
     async def instance_lifecycle(self, link: BotLink):
         """Own every lifecycle SQL read through repeated cancellation."""
@@ -190,9 +201,12 @@ class TelegramAuthority:
         agents = getattr(getattr(self.app, "state", None), "agent_instances", None)
         if type(agents) is not AgentInstances or agents.directory.session_factory.kw.get("bind") is not self.links.session_factory.kw.get("bind"):
             raise AuthorityUnavailable
-        identity = await self.instance_identity(link)
+        identity, held = await self._instance_read(link)
         if getattr(self.app.state, "agent_instances", None) is not agents:
             raise AuthorityUnavailable
+        # Access settles first: a person without it is told the generic text, whatever became of the synth.
+        if held is None:
+            return "access.agent_off", replace(identity, name=WITHHELD_NAME)
         if identity.status == "deleted":
             return "agent.deleted", identity
         try:
@@ -200,23 +214,33 @@ class TelegramAuthority:
         except (AgentDenied, CeilingRefused):
             if getattr(self.app.state, "agent_instances", None) is not agents:
                 raise AuthorityUnavailable
-            return "access.agent_off", identity
+            return "access.agent_off", replace(identity, name=WITHHELD_NAME)
         if getattr(self.app.state, "agent_instances", None) is not agents:
             raise AuthorityUnavailable
-        return {"suspended": "agent.paused", "archived": "agent.retired"}.get(view.status), view
+        return {"suspended": "agent.paused"}.get(view.status), view
 
     async def instance_view(self, link: BotLink):
-        from deerflow.agent_instances.contract import AgentPermission
         from deerflow.spaces.contract import PrincipalRef
 
         await require(link.owner_user_id, "agents:read")
         agents = getattr(getattr(self.app, "state", None), "agent_instances", None)
         if agents is None:
             raise AuthorityUnavailable
-        return await agents.get(actor=PrincipalRef("human", link.owner_user_id), instance_id=link.agent_ref, permission=AgentPermission.USE)
+        return await agents.get(actor=PrincipalRef("human", link.owner_user_id), instance_id=link.agent_ref)
 
     async def instance_send_policy(
-        self, link: BotLink, *, require_use: bool, bound: bool = True, require_inspect: bool = False, require_manage: bool = False, expected_lifecycle: str | None = None, projection=None, before_snapshot=None
+        self,
+        link: BotLink,
+        *,
+        require_use: bool,
+        bound: bool = True,
+        require_inspect: bool = False,
+        require_manage: bool = False,
+        require_access: bool = False,
+        read_paused: bool = False,
+        expected_lifecycle: str | None = None,
+        projection=None,
+        before_snapshot=None,
     ) -> str:
         """Final point-in-time grant, target, policy and discard decision.
 
@@ -230,6 +254,7 @@ class TelegramAuthority:
         from app.telegram_bots.policy import POLICIES, pending_discard
         from deerflow.agent_instances import agent_access
         from deerflow.agent_instances.contract import AgentDenied
+        from deerflow.agent_instances.conversations import READABLE
         from deerflow.persistence.agent_instances.model import AgentInstanceRow
         from deerflow.persistence.telegram_bots.model import TelegramBotLinkRow, TelegramInstancePolicyRow
         from deerflow.persistence.user.access import RoleLimitRow
@@ -259,41 +284,39 @@ class TelegramAuthority:
             async with self.links.session_factory() as session:
                 bot, instance, grant, policy = TelegramBotLinkRow, AgentInstanceRow, agent_access.people(), TelegramInstancePolicyRow
                 query = (
-                    select(bot, instance.custody, instance.status, grant.permissions, policy.policy)
+                    select(bot, instance.status, grant.c.access, policy.policy)
                     .join(instance, instance.id == bot.agent_ref)
-                    .outerjoin(grant, and_(grant.instance_id == instance.id, grant.user_id == bot.owner_user_id))
+                    .outerjoin(grant, and_(grant.c.instance_id == instance.id, grant.c.user_id == bot.owner_user_id))
                     .outerjoin(policy, policy.instance_id == instance.id)
                     .where(bot.id == link.id)
                 )
                 if lifecycle_decision is not None:
                     query = query.add_columns(UserRow, RoleLimitRow).join(UserRow, UserRow.id == bot.owner_user_id).outerjoin(RoleLimitRow, RoleLimitRow.subject == UserRow.oauth_id)
                 facts = (await session.execute(projection.extend(query) if projection is not None else query)).all()
-                if not facts or any(tuple(row[:5]) != tuple(facts[0][:5]) for row in facts):
+                if not facts or any(tuple(row[:4]) != tuple(facts[0][:4]) for row in facts):
                     raise AuthorityUnavailable
                 if lifecycle_decision is not None:
-                    lifecycle_decision.check_snapshot(facts[0][5], [row[6] for row in facts])
-                current, custody, status, permissions, value = facts[0][:5]
+                    lifecycle_decision.check_snapshot(facts[0][4], [row[5] for row in facts])
+                current, status, permissions, value = facts[0][:4]
                 basis = ("owner_user_id", "agent_kind", "agent_ref", "bot_id", "token_revision", "binding_generation", "connection_id", "chat_id", "telegram_user_id")
-                if any(getattr(current, key) != getattr(link, key) for key in basis) or custody not in {"personal", "company"} or bound and current.state != "connected":
+                if any(getattr(current, key) != getattr(link, key) for key in basis) or bound and current.state != "connected":
                     raise AuthorityUnavailable
-                value = "allowed" if custody == "personal" or value is None else value
+                value = "allowed" if value is None else value
                 if value not in POLICIES:
                     raise AuthorityUnavailable
-                if require_use and (not agent_access.meets(permissions, agent_access.USE) or status != "active" or pending_discard(current) is not None):
+                allowed_statuses = READABLE if read_paused else ("active",)
+                if require_use and (not agent_access.meets(permissions) or status not in allowed_statuses or pending_discard(current) is not None):
                     raise AgentDenied("The current Telegram send is unavailable")
                 if expected_lifecycle is not None:
-                    actual = (
-                        "agent.deleted"
-                        if status == "deleted"
-                        else "access.agent_off"
-                        if not lifecycle_ceiling or not agent_access.meets(permissions, agent_access.USE)
-                        else {"suspended": "agent.paused", "archived": "agent.retired"}.get(status)
-                    )
+                    # The same order as `instance_lifecycle`: access, then deletion, then the account's ceiling.
+                    actual = "access.agent_off" if not agent_access.meets(permissions) else "agent.deleted" if status == "deleted" else "access.agent_off" if not lifecycle_ceiling else {"suspended": "agent.paused"}.get(status)
                     if actual != expected_lifecycle or getattr(getattr(self.app, "state", None), "agent_instances", None) is not agents:
                         raise AuthorityUnavailable
+                if require_access and not agent_access.meets(permissions):
+                    raise AgentDenied("The current Telegram notice is unavailable")
                 if require_manage and not agent_access.manages(permissions):
                     raise AgentDenied("The current Telegram manager action is unavailable")
-                if require_inspect and not agent_access.meets(permissions, agent_access.INSPECT):
+                if require_inspect and not agent_access.meets(permissions):
                     raise AgentDenied("The current Telegram presentation is unavailable")
                 if require_use and getattr(getattr(self.app, "state", None), "agent_instances", None) is not agents:
                     raise AuthorityUnavailable
@@ -390,6 +413,8 @@ class TelegramAuthority:
 
             if pending_discard(link) is not None:
                 return "policy_restoring"
+            if view.status == "suspended":
+                return "instance_paused"
             return "ok" if view.status == "active" else "agent_unavailable"
         return "unsupported"
 
@@ -433,8 +458,8 @@ class TelegramAuthority:
             if policy == "off":
                 return DeliveryEligibility.skip("policy-off")
 
-            async def allowed():
-                role_visible = any(value.get("source_ref", {}).get("key") in {"hello.assistant", "hello.employee", "help.agent"} and value.get("source_ref", {}).get("values", {}).get("role") for value in selected)
+            async def allowed(*, read_paused=False):
+                role_visible = any(value.get("source_ref", {}).get("key") in {"hello.synth", "help.agent"} and value.get("source_ref", {}).get("values", {}).get("role") for value in selected)
                 files_replies = [value for value in selected if value.get("source_ref", {}).get("key") in {"refused.files_full", "refused.interrupted_recovery", "file.files_full", "file.too_large_in"}]
                 files_link = any(value.get("url_button", {}).get("page") == "web.files" for value in files_replies)
                 manager_text = any(
@@ -448,7 +473,11 @@ class TelegramAuthority:
                     from app.telegram_bots.network import is_network_card
 
                     manager_text = manager_text or is_network_card(item, part)
-                value = await self.instance_send_policy(current, require_use=target == "ok", require_inspect=bool(role_visible) or files_link, require_manage=manager_text) if current.agent_kind == "instance" else "allowed"
+                value = (
+                    await self.instance_send_policy(current, require_use=target == "ok" or read_paused, require_inspect=bool(role_visible) or files_link, require_manage=manager_text, read_paused=read_paused)
+                    if current.agent_kind == "instance"
+                    else "allowed"
+                )
                 if value == "off":
                     return DeliveryEligibility.skip("policy-off")
                 if value == "restoring":
@@ -477,6 +506,20 @@ class TelegramAuthority:
                     return DeliveryEligibility.wait()
                 await require(link.owner_user_id, "threads:read", "runs:read")
                 target = await self._supported_target(current)
+                if target == "instance_paused" and proof.kind in {"file_outputs", "human_input_files"}:
+                    media_kinds = {"document", "photo", "album"}
+                    version = item.payload.get("presentation_version", 0)
+                    cleanup = item.payload.get("caption_cleanup", {})
+                    cleanup_id = cleanup.get("part_id") if cleanup.get("state") == "pending" else None
+                    media = (value for value in item.parts if value["kind"] in media_kinds and value["presentation_version"] == version)
+                    pending_media = any(value["state"] in {"pending", "sending"} or value["part_id"] == cleanup_id for value in media)
+                    if (part is None and pending_media) or (part is not None and part["kind"] in media_kinds):
+                        return await allowed(read_paused=True)
+                    file_warning = part is not None and "file_retry_source" in part
+                    if part is not None and pending_media and part["kind"] in {"text", "edit"} and (proof.kind == "file_outputs" or file_warning):
+                        # A preceding answer or file warning must not block the retained files that follow.
+                        verdict = await allowed(read_paused=True)
+                        return DeliveryEligibility.retire_part() if verdict.decision == "allow" else verdict
                 if target != "ok":
                     return DeliveryEligibility.wait()
                 return await allowed()
@@ -491,7 +534,7 @@ class TelegramAuthority:
                     return DeliveryEligibility.wait()
             target = await self._supported_target(current)
             # The producer validates the reserved status allowlist and shape.
-            if target == "agent_unavailable" and item.payload.get("delivery_kind") == "status_notice":
+            if target in {"agent_unavailable", "instance_paused"} and item.payload.get("delivery_kind") == "status_notice":
                 return await allowed()
             if target != "ok":
                 return DeliveryEligibility.wait()
@@ -524,7 +567,10 @@ class TelegramAuthority:
         if link.agent_kind != "instance":
             return False
         try:
-            policy = await self.instance_send_policy(link, require_use=context.purpose == "bound_message", bound=context.purpose == "bound_message", expected_lifecycle=context.expected_lifecycle)
+            # A notice about the synth's setting is sent only to a person who still has access to it.
+            policy = await self.instance_send_policy(
+                link, require_use=context.purpose == "bound_message", bound=context.purpose == "bound_message", require_access=context.expected_policy is not None, expected_lifecycle=context.expected_lifecycle
+            )
             if context.expected_policy is not None and policy != context.expected_policy:
                 raise DeliveryClaimRetired
             if context.purpose == "bound_message" and policy in {"off", "restoring"}:
@@ -544,20 +590,3 @@ async def is_administrator(owner_user_id: str) -> bool:
     except Exception:
         # Missing or unreadable accounts confer no administrator presentation.
         return False
-
-
-async def read_by_others(owner_user_id: str, view, *, session_factory) -> bool:
-    """Privacy presentation from a current authorized view, never a new grant."""
-    from sqlalchemy import select
-
-    from deerflow.agent_instances import agent_access
-
-    if not agent_access.manages(view.permissions):
-        return True
-
-    async def read():
-        async with session_factory() as session:
-            person = agent_access.people()
-            return bool(await session.scalar(select(select(person.user_id).where(person.instance_id == view.id, person.user_id != owner_user_id, agent_access.at_level(person, agent_access.INSPECT)).exists())))
-
-    return await await_drained(read())

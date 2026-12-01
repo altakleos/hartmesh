@@ -44,11 +44,11 @@ async def delivery(e, monkeypatch, *, size=4, too_big=False, text=""):
     return source, file, request, reads
 
 
-async def test_sdk_file_is_saved_directly_without_resident_or_conversation(file_admission, monkeypatch):
+async def test_sdk_file_is_saved_into_its_conversation_without_a_resident_or_a_run(file_admission, monkeypatch):
     e = file_admission
     source, file, request, reads = await delivery(e, monkeypatch)
     saved = await e.channel.put_instance_file(e.link, source, file)
-    assert saved.state == "done" and saved.result["path"] == "uploads/input.txt"
+    assert saved.state == "done" and saved.result["path"] == f"conversations/{e.thread_id}/uploads/input.txt"
     assert reads == [(4, 20_000_000)] and e.channel._services.file_bytes_budget.used == 0
     assert [call.endpoint for call in request.calls].count("getFile") == 1
     drafts = [call.parameters for call in request.calls if call.endpoint == "sendMessageDraft"]
@@ -162,11 +162,9 @@ async def test_cancelled_adapter_operation_drains_write_and_releases_budget(file
 
 @pytest.mark.parametrize("change", ["use", "lifetime"])
 async def test_limiter_rechecks_file_authority_before_any_sdk_effect(file_admission, monkeypatch, change):
-    from sqlalchemy import update
 
     from app.telegram_bots.authority import AuthorityUnavailable
     from deerflow.agent_instances.contract import AgentDenied
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 
     e = file_admission
     source, file, request, reads = await delivery(e, monkeypatch)
@@ -176,7 +174,7 @@ async def test_limiter_rechecks_file_authority_before_any_sdk_effect(file_admiss
         limiter._short_hold_until = 0
         if change == "use":
             async with e.db.sessions.begin() as writer:
-                await writer.execute(update(AgentInstanceGrantRow).values(permissions=2))
+                await writer.execute(e.db.access_lost())
         else:
             e.active[0] = False
 

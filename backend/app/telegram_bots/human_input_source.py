@@ -11,7 +11,7 @@ from pathlib import PurePosixPath
 
 from app.telegram_bots.terminal_source import MAX_SOURCE_MESSAGES, plain_source
 from app.telegram_bots.terminal_source import MAX_SOURCE_PAGES as MAX_SOURCE_PAGES
-from deerflow.runtime.runs.output_inventory import content_items
+from deerflow.runtime.runs.output_inventory import content_items, is_output_path
 from deerflow.utils.file_io import await_drained
 
 _ISSUER = object()
@@ -233,7 +233,7 @@ def _mixed_paths(items):
         path = item.path
         parsed = PurePosixPath(path)
         if (
-            not path.startswith("/mnt/user-data/outputs/")
+            not is_output_path(path)
             or str(parsed) != path
             or "\\" in path
             or any(ord(char) < 32 or ord(char) == 127 for char in path)

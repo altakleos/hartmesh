@@ -49,7 +49,6 @@ async def test_missing_news_anchor_repair_keeps_show_proof_and_refuses_live_clai
     from test_telegram_work_news_delivery import test_protected_colleague_show_edits_actual_teaser_without_starting_work
 
     from app.telegram_bots.producer import ProductSourceRetired
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
     from deerflow.persistence.agent_instances.work import AgentWorkEventRow
 
     e = work_delivery
@@ -65,7 +64,7 @@ async def test_missing_news_anchor_repair_keeps_show_proof_and_refuses_live_clai
         elif refusal == "event":
             (await writer.get(AgentWorkEventRow, row.event_id)).actor_id = "changed-actor"
         elif refusal == "permission":
-            (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.link.owner_user_id))).permissions = 1
+            await e.db.hold(writer, e.instance.id, e.link.owner_user_id, None)
     owner = await e.live.authority.prepare_live_owner(e.link.owner_user_id)
     guard = e.db.links.publication_guard(e.link, check_live_owner=owner, check_attempt_current=lambda: True)
     recovery = e.channel._services.work_news_sources.recovery

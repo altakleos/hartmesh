@@ -8,7 +8,7 @@ from _storage_spaces_test_support import operation
 from deerflow_extension_api import ExtensionRuntimeDeps
 from fastapi import Request
 from sqlalchemy import text
-from test_agent_conversations import conversations
+from test_agent_conversations import conversations, join
 from test_agent_kind_release import agents
 from test_compose_user_assignment import account_storage as account_storage
 from test_compose_user_assignment import seated_accounts as seated_accounts
@@ -16,8 +16,8 @@ from test_compose_user_assignment import seated_accounts as seated_accounts
 from app.gateway.auth.accounts import AccountsCommand
 from app.gateway.auth.models import User
 from app.gateway.search_corpus import GatewaySearchCorpus
-from deerflow.agent_instances.contract import AgentPermission
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
+from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentInstanceRow
+from deerflow.persistence.agent_instances.work import AgentWorkRow
 from deerflow.persistence.models.run_event import RunEventRow, RunEventThreadSeqRow
 from deerflow.persistence.run.model import RunRow
 from deerflow.runtime.events.store.db import DbRunEventStore
@@ -36,22 +36,25 @@ async def pending_search(index, reader, selected, query):
 
 
 @pytest.mark.asyncio
-async def test_release_removes_personal_custody_atomically_and_the_employee_remains_searchable(account_storage, monkeypatch):  # noqa: F811 (shared fixture)
+async def test_release_removes_a_private_synth_atomically_and_the_shared_one_remains_searchable(account_storage, monkeypatch):  # noqa: F811 (shared fixture)
     app, repo, sf, files, catalog, _ = account_storage
     owner, create = await agents(account_storage, monkeypatch)
     colleague = await repo.create_user(User(email="colleague@example.com", password_hash="fixture"))
     actor = PrincipalRef("human", str(owner.id))
     peer = PrincipalRef("human", str(colleague.id))
     assistant, employee = await create(), await create("company")
+    async with sf.kw["bind"].begin() as connection:
+        await connection.run_sync(lambda c: AgentWorkRow.__table__.create(c, checkfirst=True))
     _, authority, threads, _ = await conversations((app.state.agent_instances, files, sf, catalog))
     app.state.agent_conversations = authority
     async with sf.begin() as session:
-        for resource in (assistant, employee):
-            session.add(AgentInstanceGrantRow(instance_id=resource.id, user_id=peer.subject_id, permissions=int(AgentPermission.USE | AgentPermission.INSPECT)))
+        (await session.get(AgentInstanceRow, assistant.id)).sharing = "private"
+        session.add(AgentInstanceGrantRow(instance_id=employee.id, user_id=peer.subject_id))
     common = (await authority.create(actor=actor, instance_id=employee.id, creation_id=operation()))["thread_id"]
+    await join(sf, {"thread_id": common}, peer)
     private = (await threads.create(operation(), user_id=actor.subject_id))["thread_id"]
     first = (await authority.create(actor=actor, instance_id=assistant.id, creation_id=operation()))["thread_id"]
-    second = (await authority.create(actor=peer, instance_id=assistant.id, creation_id=operation()))["thread_id"]
+    second = (await authority.create(actor=actor, instance_id=assistant.id, creation_id=operation()))["thread_id"]
     ids = {common, private, first, second}
     async with sf.kw["bind"].begin() as conn:
         for model in (RunRow, RunEventRow, RunEventThreadSeqRow):
@@ -67,7 +70,7 @@ async def test_release_removes_personal_custody_atomically_and_the_employee_rema
     snapshots = {t.thread_id: t for t in await primary.threads()}
     assert set(snapshots) == ids
     for thread_id in ids:
-        token = set_current_user(colleague if thread_id == second else owner)
+        token = set_current_user(owner)
         try:
             await events.put(thread_id=thread_id, run_id=operation(), category="message", event_type="message", content={"type": "human", "id": "note", "content": "Visible report"}, metadata={"caller": "lead_agent"})
         finally:
@@ -134,7 +137,7 @@ async def test_release_removes_personal_custody_atomically_and_the_employee_rema
 
     try:
         result = await command.run("release-seat", account_id=actor.subject_id)
-        assert result["returncode"] == 0 and result["assistants"] == 1
+        assert result["returncode"] == 0 and result["synths"]["deleted"] == 1
     finally:
         resume.set()
     if stale_task is not None:

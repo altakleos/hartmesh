@@ -283,6 +283,13 @@ class RunEventStore(abc.ABC):
         as :meth:`list_messages`.
         """
 
+    async def list_thread_events(self, thread_id: str, event_type: str) -> list[dict]:
+        """Every event of one type in a thread, whichever run wrote it, ordered by seq.
+
+        Meant for a type each run writes once. The caller has already checked who may read the thread.
+        """
+        raise NotImplementedError
+
     @abc.abstractmethod
     async def list_messages_by_run(
         self,

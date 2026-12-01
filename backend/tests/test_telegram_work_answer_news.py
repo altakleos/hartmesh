@@ -4,6 +4,7 @@ from uuid import uuid4
 
 import pytest
 from _telegram_repository_test_support import db as db
+from _telegram_work_test_support import previous_owner
 from sqlalchemy import select
 from test_telegram_work_source_delivery import work_delivery as work_delivery
 from test_work_attention_pages import work_pages as work_pages
@@ -15,25 +16,22 @@ from deerflow.persistence.telegram_bots.model import TelegramOutboxRow
 async def answered(e):
     from test_telegram_work_event_intents import activate, setup
 
-    from deerflow.agent_instances.human_input_contract import RequestCommand, Respond
+    from deerflow.agent_instances.human_input_contract import Respond
     from deerflow.agent_instances.work_execution_contract import ReportWork
 
     peer, worker = await setup(e)
     work, execution, scope, run = await activate(e)
-    e.answer_execution = execution
+    e.answer_execution, e.answerer = execution, peer
     current = (await scope.context(execution))["work"]
     blocked = await scope.report(
         execution, ReportWork(operation_id=uuid4().hex, expected_revision=current["revision"], action="request_input", statement="Which guide?", purpose="information", reason="Need a source", expected_response="A reference")
     )
     await scope.finish(execution, run, settled=True)
     req = await e.human.get(actor=e.actor, request_id=blocked["human_input_request_id"])
-    await e.human.command(
-        actor=e.actor, request_id=req["id"], request=RequestCommand(operation_id=uuid4().hex, action="route", expected_revision=req["revision"], expected_request_revision=req["request_revision"], recipient_id=peer.subject_id)
-    )
-    req = await e.human.get(actor=peer, request_id=req["id"])
-    await e.human.respond(
-        actor=peer, request_id=req["id"], request=Respond(operation_id=uuid4().hex, expected_request_revision=req["request_revision"], expected_assignment_revision=req["assignment_revision"], text="Use the published guide.")
-    )
+    async with previous_owner(e, peer):
+        await e.human.respond(
+            actor=peer, request_id=req["id"], request=Respond(operation_id=uuid4().hex, expected_request_revision=req["request_revision"], expected_assignment_revision=req["assignment_revision"], text="Use the published guide.")
+        )
     await worker.tick()
     async with e.db.sessions() as reader:
         row = await reader.scalar(select(TelegramOutboxRow).where(TelegramOutboxRow.work_id == work["id"], TelegramOutboxRow.payload["work_event_intent"]["key"].as_string() == "request.answered"))

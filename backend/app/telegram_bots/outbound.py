@@ -15,9 +15,10 @@ from app.telegram_bots.files import OutputBatch, classify_output_part, classify_
 from app.telegram_bots.outbound_upload import _forget_exception
 from app.telegram_bots.producer import DeliveryClaimRetired, DeliveryEligibility, DeliveryRetry, PermanentDeliveryError, SourceUnavailable
 from app.telegram_bots.settings import silent_now
-from deerflow.agent_instances.contract import AgentDenied
+from deerflow.agent_instances.contract import AgentDenied, Refusal
 from deerflow.spaces.contract import SpaceConflict, SpaceDenied
 from deerflow.spaces.filesystem import FileTooLarge
+from deerflow.spaces.service import SpaceOperationPending
 from deerflow.utils.file_io import await_drained
 
 logger = logging.getLogger(__name__)
@@ -39,9 +40,14 @@ def _hash_files(files):
         files = data = None
 
 
-def _unavailable(prepared, *, reason="source-unavailable", oversize=False, no_access=False):
+def _unavailable(prepared, *, reason="source-unavailable", oversize=False, busy=False):
     name = ", ".join(member["filename"] for member in prepared.files)[:4096]
-    return SourceUnavailable(source_ref={"key": "file.no_access" if no_access else "file.too_large_out" if oversize else "file.out_failed", "values": {"file": name}}, reason=reason)
+    return SourceUnavailable(source_ref={"key": "file.too_large_out" if oversize else "file.out_busy" if busy else "file.out_failed", "values": {"file": name}}, reason=reason)
+
+
+def files_busy(error) -> bool:
+    """Whether this is the files answering ``storage-busy``: they are being changed."""
+    return isinstance(error, SpaceOperationPending) or isinstance(error, Refusal) and error.reason == "storage-busy"
 
 
 async def retry_export(read, *, current, retry_seconds, retry_max_seconds, clock=monotonic, sleep=asyncio.sleep):
@@ -51,8 +57,8 @@ async def retry_export(read, *, current, retry_seconds, retry_max_seconds, clock
         await current()
         try:
             return await read()
-        except SpaceConflict:
-            if clock() + retry_seconds > deadline:
+        except (SpaceConflict, Refusal) as busy:
+            if isinstance(busy, Refusal) and busy.reason != "storage-busy" or clock() + retry_seconds > deadline:
                 raise
             await sleep(retry_seconds)
             if clock() > deadline:
@@ -111,7 +117,7 @@ async def send_file_part(channel, saved, capture) -> list[int]:
         if instance:
             if export is None:
                 raise DeliveryClaimRetired()
-            await export.authorize(check_delivery=claimed, protect_content=bool(part.get("protect_content", False)))
+            await export.authorize(thread_id=prepared.record.scope.thread_id, check_delivery=claimed, protect_content=bool(part.get("protect_content", False)))
             if not channel._callback_current(original_link):
                 raise DeliveryClaimRetired()
             return
@@ -168,7 +174,7 @@ async def send_file_part(channel, saved, capture) -> list[int]:
                     try:
                         if instance:
                             data = await retry_export(
-                                lambda: export.read(member.path, max_bytes=member.size, check_delivery=claimed),
+                                lambda: export.read(member.path, thread_id=prepared.record.scope.thread_id, max_bytes=member.size, check_delivery=claimed),
                                 current=current,
                                 retry_seconds=services.config.files.retry_seconds,
                                 retry_max_seconds=services.config.files.retry_max_seconds,
@@ -238,7 +244,7 @@ async def send_file_part(channel, saved, capture) -> list[int]:
         raise
     except (SpaceDenied, AgentDenied) as error:
         _forget_exception(error)
-        failure = "no-access" if instance else "source-unavailable"
+        failure = "source-unavailable"
     except FileTooLarge as error:
         _forget_exception(error)
         failure = "oversize"
@@ -246,7 +252,7 @@ async def send_file_part(channel, saved, capture) -> list[int]:
         # Artifact 403/404 and transport failures are file-source outcomes;
         # they must never masquerade as Telegram blocking or token rejection.
         _forget_exception(error)
-        failure = "upload-ambiguous" if upload_started else "source-unavailable"
+        failure = "upload-ambiguous" if upload_started else "busy" if instance and files_busy(error) else "source-unavailable"
     finally:
         data = buffers = hash_inputs = None
         if batch is not None:
@@ -257,7 +263,7 @@ async def send_file_part(channel, saved, capture) -> list[int]:
         raise DeliveryClaimRetired()
     if failure == "upload-ambiguous":
         raise NetworkError("File acknowledgement unavailable")
-    if failure is not None and failure != "no-access" and part["kind"] == "album":
+    if failure is not None and part["kind"] == "album":
         # A member's unavailable bytes must not suppress its healthy siblings.
         # Keep original order/hashes and retry each member independently through
         # the same source door; already-ACKed parts remain untouched.
@@ -267,7 +273,7 @@ async def send_file_part(channel, saved, capture) -> list[int]:
         await services.outbox.replace_output_parts(expected, replacements, reason="photo-classification")
         raise DeliveryClaimRetired()
     if failure is not None:
-        raise _unavailable(prepared, reason="source-changed" if failure == "source-changed" else "source-unavailable", oversize=failure == "oversize", no_access=failure == "no-access")
+        raise _unavailable(prepared, reason="source-changed" if failure == "source-changed" else "source-unavailable", oversize=failure == "oversize", busy=failure == "busy")
     if outcome is None:
         raise PermanentDeliveryError("invalid-output-upload")
     if outcome.failure is None:

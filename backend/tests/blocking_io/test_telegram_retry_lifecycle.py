@@ -16,7 +16,7 @@ from test_telegram_supervisor import _supervisor_logging as _supervisor_logging
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("change", ["paused", "retired", "use", "read-capability"])
+@pytest.mark.parametrize("change", ["paused", "use", "read-capability"])
 async def test_current_lifecycle(capture_environment, monkeypatch, tmp_path, change):
     await management(capture_environment, monkeypatch, tmp_path, change)
 

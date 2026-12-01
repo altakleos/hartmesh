@@ -91,7 +91,7 @@ async def test_maintenance_reloads_the_bound_home_under_lifecycle_exclusion(inst
     if case == "held-lock":
         held = acquire({instance.home_id: volume})
     if case == "wrong-kind":
-        volume.spec.kind = "employee" if instance.custody == "personal" else "assistant"
+        volume.spec.kind = "user"
     if case == "wrong-custodian":
         async with sf.begin() as session:
             row = await session.get(SpaceRow, instance.home_id)

@@ -6,43 +6,30 @@ rs.mock("@/core/agent-instances/api", { spy: true });
 rs.mock("@/core/auth/AuthProvider", () => ({
   useAuth: () => ({ user: { id: "reader" } }),
 }));
-rs.mock("@/components/workspace/person-name", () => ({
-  usePersonNames: (ids: string[]) =>
-    new Map(ids.map((id) => [id, id === "owner" ? "Alex" : "Pat"])),
-}));
 
 import { ConversationAgentHeader } from "@/components/workspace/chats/conversation-agent-header";
-import { request, type AgentInstanceDetail } from "@/core/agent-instances/api";
+import { request } from "@/core/agent-instances/api";
+import type { SynthDetail } from "@/core/agent-instances/synths";
 import { I18nProvider } from "@/core/i18n/context";
+
+import { synthDetail } from "../../../fixtures/synth";
+
 const binding = {
   id: "a".repeat(32),
   name: "Researcher",
-  custody: "personal" as const,
   status: "active" as const,
   requester_id: "reader",
 };
-function show(
-  detail: Partial<AgentInstanceDetail> | null,
-  kind: "personal" | "company" = "personal",
-  showConnections = false,
-) {
+function show(detail: SynthDetail | null, showConnections = false) {
   const client = new QueryClient();
   return render(
     <QueryClientProvider client={client}>
       <I18nProvider initialLocale="en-US">
         <ConversationAgentHeader
-          binding={{ ...binding, custody: kind }}
-          detail={
-            detail
-              ? ({
-                  ...binding,
-                  owner_id: "reader",
-                  supervisor: { kind: "human", subject_id: "supervisor" },
-                  ...detail,
-                } as AgentInstanceDetail)
-              : null
-          }
+          binding={binding}
+          detail={detail}
           title={<span>My conversation</span>}
+          people={<button type="button">Kim</button>}
           alsoWorking
           showConnections={showConnections}
         />
@@ -51,54 +38,46 @@ function show(
   );
 }
 afterEach(cleanup);
-test("owner sees an AI-qualified avatar, linked name, conversation title and personal identity", () => {
-  show({});
-  expect(screen.getByRole("img", { name: "AI assistant" })).toBeDefined();
+test("shows the synth, the conversation's title, its people and that other work is going on", () => {
+  show(synthDetail({ name: "Researcher" }));
+  expect(screen.getByRole("img", { name: "Synth" })).toBeDefined();
   expect(
     screen.getByRole("link", { name: "Researcher" }).getAttribute("href"),
   ).toBe(`/workspace/instances?instance=${binding.id}`);
   expect(screen.getByText("My conversation")).toBeDefined();
-  expect(screen.getByText("Your AI assistant")).toBeDefined();
-  expect(
-    screen.getByText("Also working in another conversation"),
-  ).toBeDefined();
+  expect(screen.getByRole("button", { name: "Kim" })).toBeDefined();
+  expect(screen.getByText("Also working on something else")).toBeDefined();
 });
-test("a colleague sees the human owner's resolved name", () => {
-  show({ owner_id: "owner" });
-  expect(screen.getByText("Alex's AI assistant")).toBeDefined();
-});
-test("an AI employee names its human supervisor", () => {
-  show({}, "company");
-  expect(screen.getByText("AI employee · supervised by Pat")).toBeDefined();
-});
-test("failed or loading detail falls back only to the kind carried by the thread row", () => {
-  show(null, "company");
-  expect(screen.getByText("AI employee")).toBeDefined();
-  expect(screen.queryByText(/supervised by/)).toBeNull();
+test("never names another conversation, also while the synth's details are unknown", () => {
+  show(null);
+  expect(screen.getByText("Researcher")).toBeDefined();
+  expect(document.body.textContent).not.toContain("another conversation");
 });
 
-test("a chat-only member sees usable names and sharing details from the current view", async () => {
+test("a person it is shared with sees the connections in use and what may be sent", async () => {
   rs.mocked(request)
     .mockReset()
     .mockResolvedValue({
       connections: [{ name: "Weekly notes", host: "notes.example.test" }],
     });
-  show({ permissions: 1, generation: 1 }, "company", true);
+  show(synthDetail({ name: "Researcher", access: "shared" }), true);
   const control = await screen.findByRole("button", {
-    name: /Researcher can use: Weekly notes/,
+    name: "When you send a message here, Researcher can use: Weekly notes. What you write or attach can be sent there.",
   });
   fireEvent.click(control);
-  expect(screen.getByRole("dialog").textContent).toContain(
-    "anything in Researcher",
+  const dialog = screen.getByRole("dialog").textContent;
+  expect(dialog).toContain(
+    "Researcher uses these connections without asking anyone first. Anything in Researcher's library may be sent through them too.",
   );
+  expect(dialog).not.toContain("When you send a message here");
   expect(screen.queryByText("notes.example.test")).toBeNull();
   expect(screen.queryByRole("switch")).toBeNull();
 });
-test("an unavailable feature or dormant agent does not read connection details", () => {
+test("an unavailable feature or paused synth does not read connection details", () => {
   rs.mocked(request).mockReset();
-  const off = show({ permissions: 1, generation: 1 }, "company", false);
+  const off = show(synthDetail({ access: "shared" }), false);
   off.unmount();
-  show({ permissions: 1, generation: 1, status: "archived" }, "company", true);
+  show(synthDetail({ access: "shared", status: "suspended" }), true);
   expect(rs.mocked(request)).not.toHaveBeenCalled();
   expect(screen.queryByRole("button", { name: /can use:/ })).toBeNull();
 });

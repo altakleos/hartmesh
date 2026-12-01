@@ -3,14 +3,14 @@
 import pytest
 import pytest_asyncio
 from _storage_spaces_test_support import ALICE, BOB, operation
-from test_agent_instances import create, definition
+from test_agent_instances import create, definition, owned_by
 from test_agent_instances import instances as instances
 
-from deerflow.agent_instances.contract import AgentConflict, AgentDenied, DefinitionSnapshot
+from deerflow.agent_instances.contract import AgentConflict, AgentDenied, DefinitionSnapshot, NotOwner
 from deerflow.agent_instances.work import AgentWork
 from deerflow.agent_instances.work_contract import DelegateWork, WorkCommand
 from deerflow.persistence.agent_instances.human_input import HumanInputEventRow, HumanInputReadRow, HumanInputRequestRow, HumanInputResponseRow
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
+from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow, AgentConversationRow, AgentInstanceGrantRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow, AgentWorkRow
 
 
@@ -18,13 +18,13 @@ from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, Agent
 async def work(instances):
     agents, files, sf, catalog = instances
     async with sf.kw["bind"].begin() as connection:
-        await connection.run_sync(lambda c: AgentWorkRow.__table__.create(c))
+        await connection.run_sync(lambda c: AgentWorkRow.__table__.create(c, checkfirst=True))
         await connection.run_sync(lambda c: AgentWorkAttemptRow.__table__.create(c))
         await connection.run_sync(lambda c: AgentWorkEventRow.__table__.create(c))
         for model in (HumanInputRequestRow, HumanInputResponseRow, HumanInputEventRow, HumanInputReadRow):
             await connection.run_sync(model.__table__.create)
     snapshot = DefinitionSnapshot.capture(owner_id="alice", config={"name": "analyst", "work_policy": {"enabled": True}}, soul="Maintain useful technical documentation.")
-    instance = await create(agents, custody="company", supervisor=BOB, snapshot=snapshot)
+    instance = await create(agents, custody="company", shared_with=BOB, snapshot=snapshot)
     return AgentWork(agents), instance, sf
 
 
@@ -77,7 +77,7 @@ async def test_current_grants_filter_work_before_pagination_and_retry(work):
     service, instance, sf = work
     first = await delegate(service, instance)
     async with sf() as session, session.begin():
-        (await session.get(AgentInstanceGrantRow, (instance.id, "bob"))).permissions = 1
+        await session.delete(await session.get(AgentInstanceGrantRow, (instance.id, "bob")))
     assert await service.list(actor=BOB, limit=1) == []
     with pytest.raises(AgentDenied):
         await service.get(actor=BOB, instance_id=instance.id, work_id=first["id"])
@@ -90,21 +90,22 @@ async def test_assignment_and_row_revisions_fence_edits_and_exact_retries(work):
     service, instance, sf = work
     first = await delegate(service, instance)
     edit = command(first, "edit", objective="Review the revised deployment guide")
-    changed = await service.command(actor=BOB, instance_id=instance.id, work_id=first["id"], request=edit)
+    changed = await service.command(actor=ALICE, instance_id=instance.id, work_id=first["id"], request=edit)
     assert changed["assignment_revision"] == changed["revision"] == 2
-    assert await service.command(actor=BOB, instance_id=instance.id, work_id=first["id"], request=edit) == changed
+    assert await service.command(actor=ALICE, instance_id=instance.id, work_id=first["id"], request=edit) == changed
     with pytest.raises(AgentConflict):
-        await service.command(actor=BOB, instance_id=instance.id, work_id=first["id"], request=command(first, "cancel"))
-    cancelled = await service.command(actor=BOB, instance_id=instance.id, work_id=first["id"], request=command(changed, "cancel"))
+        await service.command(actor=ALICE, instance_id=instance.id, work_id=first["id"], request=command(first, "cancel"))
+    cancelled = await service.command(actor=ALICE, instance_id=instance.id, work_id=first["id"], request=command(changed, "cancel"))
     assert cancelled["status"] == "cancelled"
     with pytest.raises(AgentConflict):
-        await service.command(actor=BOB, instance_id=instance.id, work_id=first["id"], request=command(cancelled, "edit", objective="Changed behind completion"))
-    reopened = await service.command(actor=BOB, instance_id=instance.id, work_id=first["id"], request=command(cancelled, "reopen", note="Continue after review"))
+        await service.command(actor=ALICE, instance_id=instance.id, work_id=first["id"], request=command(cancelled, "edit", objective="Changed behind completion"))
+    reopened = await service.command(actor=ALICE, instance_id=instance.id, work_id=first["id"], request=command(cancelled, "reopen", note="Continue after review"))
     assert reopened["status"] == "open" and reopened["assignment_revision"] == 4
 
 
 @pytest.mark.asyncio
-async def test_disabled_policy_preserves_inspect_history_and_management(work):
+async def test_a_brief_without_any_rules_for_assignments_takes_one_by_the_defaults(work):
+    """There is no switch: a synth whose brief says nothing about assignments, or once switched them off, has them."""
     from deerflow.persistence.agent_instances.model import AgentDefinitionRevisionRow, AgentInstanceRow
 
     service, instance, sf = work
@@ -114,11 +115,17 @@ async def test_disabled_policy_preserves_inspect_history_and_management(work):
         session.add(AgentDefinitionRevisionRow(revision=disabled.revision, owner_id=disabled.owner_id, config=disabled.config, soul=disabled.soul))
         await session.flush()
         (await session.get(AgentInstanceRow, instance.id)).definition_revision = disabled.revision
-    with pytest.raises(AgentConflict):
-        await delegate(service, instance)
+    given = await delegate(service, instance)
+    assert (given["priority"], given["review_required"], given["definition_revision"]) == ("normal", True, disabled.revision)
+    switched_off = DefinitionSnapshot.capture(owner_id="alice", config={"name": "analyst", "work_policy": {"enabled": False, "default_priority": "high"}}, soul="Help.")
+    async with sf() as session, session.begin():
+        session.add(AgentDefinitionRevisionRow(revision=switched_off.revision, owner_id="alice", config=switched_off.config, soul=switched_off.soul))
+        await session.flush()
+        (await session.get(AgentInstanceRow, instance.id)).definition_revision = switched_off.revision
+    assert (await delegate(service, instance))["priority"] == "high"
     current = await service.get(actor=BOB, instance_id=instance.id, work_id=first["id"])
     assert current["needs_mandate_reconciliation"] is True
-    changed = await service.command(actor=BOB, instance_id=instance.id, work_id=first["id"], request=command(current, "cancel"))
+    changed = await service.command(actor=ALICE, instance_id=instance.id, work_id=first["id"], request=command(current, "cancel"))
     assert changed["status"] == "cancelled"
     assert len(await service.history(actor=BOB, instance_id=instance.id, work_id=first["id"])) == 2
 
@@ -126,7 +133,7 @@ async def test_disabled_policy_preserves_inspect_history_and_management(work):
 @pytest.mark.asyncio
 async def test_sources_require_shared_audience_and_are_redacted_after_revocation(work):
     from deerflow.agent_instances.work_contract import WorkSource
-    from deerflow.persistence.spaces.model import SpaceGrantRow
+    from deerflow.persistence.spaces.model import SpaceRow
     from deerflow.spaces.contract import Custody, MutationMode
 
     service, instance, sf = work
@@ -134,13 +141,14 @@ async def test_sources_require_shared_audience_and_are_redacted_after_revocation
     with pytest.raises(AgentDenied) as caught:
         await delegate(service, instance, sources=[WorkSource(space_id=private.id, path="private.txt")])
     assert caught.value.reason == "source-not-shared"
-    assert str(caught.value) == "The Work audience cannot inspect this source; no content or locator was copied"
-    ref = WorkSource(space_id=instance.home_id, path="docs/guide.txt")
+    ref = WorkSource(space_id=instance.home_id, path="library/guide.txt")
     request = DelegateWork(operation_id=operation(), objective="Review guide", success_criteria="List gaps", sources=[ref])
     first = await service.delegate(actor=ALICE, instance_id=instance.id, request=request)
     assert first["sources"][0]["current_contents"] == "not_checked"
+    # Everyone with access to the synth reads its Home without any right on the Space.
+    assert (await service.get(actor=BOB, instance_id=instance.id, work_id=first["id"]))["sources"] == first["sources"]
     async with sf() as session, session.begin():
-        await session.delete(await session.get(SpaceGrantRow, (instance.home_id, "human", "alice")))
+        (await session.get(SpaceRow, instance.home_id)).status = "deleted"
     retry = await service.delegate(actor=ALICE, instance_id=instance.id, request=request)
     assert retry["id"] == first["id"] and retry["sources"] == [{"kind": "unavailable", "current_contents": "not_checked"}]
     history = await service.history(actor=ALICE, instance_id=instance.id, work_id=first["id"])
@@ -152,19 +160,17 @@ async def test_sources_require_shared_audience_and_are_redacted_after_revocation
 @pytest.mark.asyncio
 async def test_defaults_and_current_authority_hold_on_retry(work):
     service, instance, sf = work
-    async with sf() as session, session.begin():
-        (await session.get(AgentInstanceGrantRow, (instance.id, "bob"))).permissions = 3
     body = DelegateWork(operation_id=operation(), objective="Colleague request", success_criteria="Explain result")
     first = await service.delegate(actor=BOB, instance_id=instance.id, request=body)
-    with pytest.raises(AgentDenied):
+    with pytest.raises(NotOwner):
         await service.delegate(actor=BOB, instance_id=instance.id, request=body.model_copy(update={"operation_id": operation(), "priority": "urgent"}))
-    with pytest.raises(AgentDenied):
+    with pytest.raises(NotOwner):
         await service.command(actor=BOB, instance_id=instance.id, work_id=first["id"], request=command(first, "cancel"))
+    assert (await service.get(actor=BOB, instance_id=instance.id, work_id=first["id"]))["id"] == first["id"]
     async with sf() as session, session.begin():
-        (await session.get(AgentInstanceGrantRow, (instance.id, "bob"))).permissions = 2
+        await session.delete(await session.get(AgentInstanceGrantRow, (instance.id, "bob")))
     with pytest.raises(AgentDenied):
         await service.delegate(actor=BOB, instance_id=instance.id, request=body)
-    assert (await service.get(actor=BOB, instance_id=instance.id, work_id=first["id"]))["id"] == first["id"]
 
 
 @pytest.mark.asyncio
@@ -178,7 +184,7 @@ async def test_concurrent_delegation_and_edits_have_one_effect(work):
     one, two = await asyncio.gather(*(service.delegate(actor=ALICE, instance_id=instance.id, request=body) for _ in range(2)))
     assert one == two
     changes = [command(one, "edit", objective=value) for value in ("First change", "Second change")]
-    results = await asyncio.gather(*(service.command(actor=BOB, instance_id=instance.id, work_id=one["id"], request=c) for c in changes), return_exceptions=True)
+    results = await asyncio.gather(*(service.command(actor=ALICE, instance_id=instance.id, work_id=one["id"], request=c) for c in changes), return_exceptions=True)
     assert sum(isinstance(r, AgentConflict) for r in results) == 1
     async with sf() as session:
         assert await session.scalar(select(func.count()).select_from(AgentWorkRow)) == 1
@@ -211,16 +217,16 @@ async def test_acceptance_binds_exact_outcome_and_remains_statement_only(work):
     first = await delegate(service, instance)
     outcome = await submit_fixture(sf, first)
     with pytest.raises(AgentConflict):
-        await service.command(actor=BOB, instance_id=instance.id, work_id=first["id"], request=command(first, "edit", objective="Change submitted assignment"))
+        await service.command(actor=ALICE, instance_id=instance.id, work_id=first["id"], request=command(first, "edit", objective="Change submitted assignment"))
     for wrong in ({"outcome_id": operation()}, {"evidence_revision": 2}):
         args = {"outcome_id": outcome, "evidence_revision": 1, "basis": "outcome_statement", "acknowledge_unchecked_sources": True, **wrong}
         with pytest.raises(AgentConflict):
-            await service.command(actor=BOB, instance_id=instance.id, work_id=first["id"], request=command(first, "accept", **args))
-    accepted = await service.command(actor=BOB, instance_id=instance.id, work_id=first["id"], request=command(first, "accept", outcome_id=outcome, evidence_revision=1, basis="outcome_statement", acknowledge_unchecked_sources=True))
-    assert accepted["status"] == "completed" and accepted["review"]["actor_id"] == "bob"
+            await service.command(actor=ALICE, instance_id=instance.id, work_id=first["id"], request=command(first, "accept", **args))
+    accepted = await service.command(actor=ALICE, instance_id=instance.id, work_id=first["id"], request=command(first, "accept", outcome_id=outcome, evidence_revision=1, basis="outcome_statement", acknowledge_unchecked_sources=True))
+    assert accepted["status"] == "completed" and accepted["review"]["actor_id"] == "alice"
     assert accepted["review"]["assignment_revision"] == 1
     assert accepted["review"]["current_contents"] == "not_checked"
-    reopened = await service.command(actor=BOB, instance_id=instance.id, work_id=first["id"], request=command(accepted, "reopen", note="Recheck the guide"))
+    reopened = await service.command(actor=ALICE, instance_id=instance.id, work_id=first["id"], request=command(accepted, "reopen", note="Recheck the guide"))
     assert reopened["outcome"] is None and reopened["review"] is None
     history = await service.history(actor=BOB, instance_id=instance.id, work_id=first["id"])
     assert history[1]["record"]["review"]["outcome_id"] == outcome
@@ -235,11 +241,12 @@ async def test_factual_input_does_not_become_decision_or_clear_blocker(work):
         row = await session.get(AgentWorkRow, first["id"])
         row.status = "blocked"
         row.blocker = {"id": blocker_id, "revision": 1, "assignment_revision": 1, "kind": "decision", "question": "Which document is the priority?", "sources": []}
-        (await session.get(AgentInstanceGrantRow, (instance.id, "bob"))).permissions = 3
     args = {"blocker_id": blocker_id, "blocker_revision": 1, "note": "The guide was updated."}
-    given = await service.command(actor=BOB, instance_id=instance.id, work_id=first["id"], request=command(first, "input", **args))
+    with pytest.raises(NotOwner):
+        await service.command(actor=BOB, instance_id=instance.id, work_id=first["id"], request=command(first, "input", **args))
+    given = await service.command(actor=ALICE, instance_id=instance.id, work_id=first["id"], request=command(first, "input", **args))
     assert given["status"] == "blocked" and given["assignment_revision"] == 1 and given["revision"] == 2
-    with pytest.raises(AgentDenied):
+    with pytest.raises(NotOwner):
         await service.command(actor=BOB, instance_id=instance.id, work_id=first["id"], request=command(given, "decide", **args))
     with pytest.raises(AgentConflict):
         await service.command(actor=ALICE, instance_id=instance.id, work_id=first["id"], request=command(given, "decide", **{**args, "blocker_revision": 2}))
@@ -290,7 +297,7 @@ async def test_database_rejects_invalid_review_pairs_and_unresolved_attempts(wor
             session.add(attempt())
             await session.flush()
     with pytest.raises(AgentConflict):
-        await service.command(actor=BOB, instance_id=instance.id, work_id=first["id"], request=command(first, "reopen", note="Cannot replace unresolved execution"))
+        await service.command(actor=ALICE, instance_id=instance.id, work_id=first["id"], request=command(first, "reopen", note="Cannot replace unresolved execution"))
 
 
 @pytest.mark.asyncio
@@ -324,7 +331,7 @@ async def test_work_migration_rebuild_and_used_downgrade_guard(work):
             operation_indexes.downgrade()
             importlib.import_module("deerflow.persistence.migrations.versions.0041_storage_host_replacements").downgrade()
             importlib.import_module("deerflow.persistence.migrations.versions.0040_work_execution").downgrade()
-        for row in (HumanInputReadRow, HumanInputEventRow, HumanInputResponseRow, HumanInputRequestRow):
+        for row in (HumanInputReadRow, HumanInputEventRow, HumanInputResponseRow, HumanInputRequestRow, AgentConversationParticipantRow, AgentConversationRow):
             row.__table__.drop(connection)
         with Operations.context(MigrationContext.configure(connection)):
             module.upgrade()
@@ -410,10 +417,10 @@ async def test_assignment_edits_supersede_exact_blockers_and_keep_history(work):
             )
         )
     current = await service.get(actor=BOB, instance_id=instance.id, work_id=first["id"])
-    changed = await service.command(actor=BOB, instance_id=instance.id, work_id=first["id"], request=command(current, "edit", objective="A different objective"))
+    changed = await service.command(actor=ALICE, instance_id=instance.id, work_id=first["id"], request=command(current, "edit", objective="A different objective"))
     assert changed["status"] == "open" and changed["blocker"] is None and changed["assignment_revision"] == 2
     with pytest.raises(AgentConflict):
-        await service.command(actor=BOB, instance_id=instance.id, work_id=first["id"], request=command(changed, "input", blocker_id=blocker_id, blocker_revision=1, note="Old question reply"))
+        await service.command(actor=ALICE, instance_id=instance.id, work_id=first["id"], request=command(changed, "input", blocker_id=blocker_id, blocker_revision=1, note="Old question reply"))
     history = await service.history(actor=BOB, instance_id=instance.id, work_id=first["id"])
     assert history[1]["record"]["blocker"]["question"] == "Which guide?"
 
@@ -435,7 +442,7 @@ async def test_malformed_outcome_bindings_cannot_be_reviewed_and_history_has_no_
         async with sf() as session, session.begin():
             (await session.get(AgentWorkRow, first["id"])).outcome = {**original, **invalid}
         with pytest.raises(AgentConflict):
-            await service.command(actor=BOB, instance_id=instance.id, work_id=first["id"], request=command(first, "accept", outcome_id=outcome_id, evidence_revision=1, basis="outcome_statement", acknowledge_unchecked_sources=True))
+            await service.command(actor=ALICE, instance_id=instance.id, work_id=first["id"], request=command(first, "accept", outcome_id=outcome_id, evidence_revision=1, basis="outcome_statement", acknowledge_unchecked_sources=True))
     async with sf() as session, session.begin():
         (await session.get(AgentWorkRow, first["id"])).outcome = original
 
@@ -443,8 +450,6 @@ async def test_malformed_outcome_bindings_cannot_be_reviewed_and_history_has_no_
 @pytest.mark.asyncio
 async def test_decision_locks_persisted_sources_before_instance_and_rechecks_revocation(work, monkeypatch):
     import asyncio
-
-    from deerflow.spaces.contract import Permission
 
     service, instance, sf = work
     first = await delegate(service, instance)
@@ -464,19 +469,18 @@ async def test_decision_locks_persisted_sources_before_instance_and_rechecks_rev
         await original(session, sources)
 
     monkeypatch.setattr(service, "_lock_sources", paused)
-    action = asyncio.create_task(service.command(actor=BOB, instance_id=instance.id, work_id=first["id"], request=command(first, "decide", blocker_id=blocker_id, blocker_revision=1, note="Use the guide")))
+    action = asyncio.create_task(service.command(actor=ALICE, instance_id=instance.id, work_id=first["id"], request=command(first, "decide", blocker_id=blocker_id, blocker_revision=1, note="Use the guide")))
     try:
-        # SQLite reserves its writer before resource locks, so revoke through
-        # the real registry before starting command admission on that backend.
+        # SQLite reserves its writer before resource locks, so nothing can be
+        # revoked while a command is being admitted on that backend.
         await asyncio.wait_for(captured.wait(), timeout=5)
         if sf.kw["bind"].dialect.name == "sqlite":
             resume.set()
             await action
         else:
-            home = await service.agents.files.registry.get(actor=ALICE, space_id=instance.home_id)
-            await service.agents.files.registry.set_grant(actor=ALICE, space_id=home.id, expected_generation=home.generation, subject=BOB, permissions=Permission(0))
+            await owned_by(service.agents, instance, BOB)
             resume.set()
-            with pytest.raises(AgentDenied):
+            with pytest.raises(NotOwner):
                 await action
     finally:
         resume.set()

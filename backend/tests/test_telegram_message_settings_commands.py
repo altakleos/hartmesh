@@ -72,7 +72,7 @@ async def test_message_settings_navigation_and_choice_use_one_atomic_receipt(db,
         assert len(edits) == 2
         if field == "notify":
             visible = unescape(edits[-1].parameters["text"])
-            assert "Questions wait in /work in the relevant AI assistant's or AI employee's chat" in visible
+            assert "Questions wait in /work in the relevant synth's chat" in visible
             assert "on the web" in visible
         else:
             assert "/work" not in edits[-1].parameters["text"]

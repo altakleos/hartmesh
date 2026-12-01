@@ -10,7 +10,7 @@ from deerflow.persistence.telegram_bots.model import TelegramOutboxRow
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("recovery", ["known_refusal", "conflict", "retained_note", "routing", "direct_note", "direct_closed", "direct_replaced", "direct_closed_failed"])
+@pytest.mark.parametrize("recovery", ["known_refusal", "conflict", "retained_note", "direct_note", "direct_closed", "direct_replaced", "direct_closed_failed"])
 async def test_observer_preserves_newer_complete_preview(work_delivery, monkeypatch, recovery):
     from test_telegram_work_callback_recovery import (
         test_actual_changed_confirmation_shows_complete_current_review,
@@ -25,10 +25,6 @@ async def test_observer_preserves_newer_complete_preview(work_delivery, monkeypa
         await test_actual_known_refusal_refreshes_changed_review_without_another_command(e, monkeypatch)
     elif recovery == "conflict":
         await test_actual_changed_confirmation_shows_complete_current_review(e, monkeypatch, True)
-    elif recovery == "routing":
-        from test_telegram_work_callback_recovery import test_actual_general_routing_refreshes_a_withdrawn_recipient
-
-        await test_actual_general_routing_refreshes_a_withdrawn_recipient(e, monkeypatch, True, False)
     elif recovery in {"direct_note", "direct_closed", "direct_replaced", "direct_closed_failed"}:
         from test_telegram_inbox import incoming
         from test_telegram_work_input_capture import prompt
@@ -243,43 +239,6 @@ async def test_queued_conflict_yields_to_fresh_preview_before_sdk(work_delivery,
         fresh = await reader.get(TelegramOutboxRow, refreshed[0])
         assert old.state == "skipped" and old.skip_reason == "superseded"
         assert fresh.state == "pending" and "revised source" in "".join(part["html"] for part in fresh.parts)
-
-
-@pytest.mark.asyncio
-async def test_canonical_receipt_wins_after_presentation_transfer(work_delivery, monkeypatch):
-    from test_telegram_work_callback_recovery import test_actual_general_routing_refreshes_a_withdrawn_recipient
-    from test_telegram_work_interaction_delivery import guard_for
-
-    from app.telegram_bots.work_actions import request_for
-    from app.telegram_bots.work_outcome_recovery import WorkOutcomeRecovery
-    from deerflow.agent_instances.contract import PrincipalRef
-    from deerflow.agent_instances.human_input import HumanInput
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
-    from deerflow.persistence.telegram_bots.model import TelegramActRow
-
-    e = work_delivery
-    await test_actual_general_routing_refreshes_a_withdrawn_recipient(e, monkeypatch, True, False)
-    plans = e.channel._services.work_callbacks.outcomes
-    async with e.db.sessions.begin() as writer:
-        (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.recipient_id))).permissions = 3
-        saved = await writer.scalar(select(TelegramActRow))
-        identity, body, request_id = saved.id, saved.body, saved.request_id
-        assert saved.state == "refused"
-    # Actual canonical success becomes visible independently of the old journal.
-    await HumanInput(plans.acts.work).command(actor=PrincipalRef("human", e.link.owner_user_id), request_id=request_id, request=request_for("route", body, identity=identity))
-
-    async def forbidden(*args, **kwargs):
-        pytest.fail("Receipt observation must not execute a command")
-
-    monkeypatch.setattr(HumanInput, "command", forbidden)
-    observer = WorkOutcomeRecovery(plans)
-    try:
-        await observer.tick(e.link, guard=await guard_for(e))
-    finally:
-        await observer.stop()
-    async with e.db.sessions() as reader:
-        current = await reader.get(TelegramActRow, identity)
-        assert current.state == "done" and current.body == body
 
 
 @pytest.mark.asyncio

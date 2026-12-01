@@ -6,7 +6,6 @@ from types import MappingProxyType
 
 import pytest
 from _telegram_repository_test_support import db as db
-from sqlalchemy import update
 from test_telegram_instance_publication import publication as publication
 from test_telegram_manager_sentences import scoped_run
 from test_telegram_publication_observation import run_row
@@ -17,7 +16,6 @@ from app.gateway.channel_execution import receipt_from_run_kwargs
 from app.telegram_bots.callbacks import CallbackRepository
 from app.telegram_bots.errors import classify_run
 from app.telegram_bots.producer import _item, validate_publication_outcome
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 
 
 @pytest.mark.parametrize(
@@ -64,8 +62,8 @@ async def test_instance_run_outcome_roundtrips_actual_sql_and_keeps_original_bin
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("permissions,manager", [(1, False), (3, False), (7, True)])
-async def test_full_files_presentation_and_link_follow_current_manager_grant(publication, permissions, manager):
+@pytest.mark.parametrize("held,manager", [("shared", False), ("owner", True)])
+async def test_full_files_presentation_and_link_follow_the_current_owner(publication, held, manager):
     from types import SimpleNamespace
 
     from app.telegram_bots.publication import failure_button, fixed_source
@@ -74,11 +72,12 @@ async def test_full_files_presentation_and_link_follow_current_manager_grant(pub
     e = publication
     e.live.config.model_extra["telegram_bots"] = {"enabled": True, "public_base_url": "https://app.example"}
     async with e.db.sessions.begin() as writer:
-        await writer.execute(update(AgentInstanceGrantRow).values(permissions=permissions))
+        await e.db.hold_every(writer, e.link.owner_user_id, held)
     host = SimpleNamespace(authority=e.live.authority, product_name="HartMesh")
     source = await fixed_source(host, e.link, "refused.files_full")
     text = render_plain(source["key"], "en", **source["values"])
-    assert "Delete files on the web" in text if manager else "Ask " in text and " to delete files" in text
+    assert ("delete files on Fixture employee's Files tab" in text) is manager
+    assert ("Delete this conversation's files or a conversation only you are in." in text) is not manager
     assert bool(await failure_button(host, e.link, "refused.files_full")) is manager
 
 
@@ -105,14 +104,14 @@ async def test_instance_creation_refusal_cannot_omit_its_binding(publication):
 @pytest.mark.parametrize(
     "recovery,url_rejected,withdraw,remaining",
     [
-        (False, False, None, 7),
-        (True, False, None, 7),
-        (False, True, None, 7),
-        (True, True, None, 7),
-        (False, False, "before", 3),
-        (False, False, "limiter", 3),
-        (False, False, "before", 5),
-        (False, False, "limiter", 5),
+        (False, False, None, "owner"),
+        (True, False, None, "owner"),
+        (False, True, None, "owner"),
+        (True, True, None, "owner"),
+        (False, False, "before", "shared"),
+        (False, False, "limiter", "shared"),
+        (False, False, "before", None),
+        (False, False, "limiter", None),
     ],
 )
 @pytest.mark.parametrize("outcome", ["full", "recovery"])
@@ -128,8 +127,6 @@ async def test_manager_full_files_sdk_keeps_files_and_retry_controls(publication
     e = publication
     await e.db.links.end_pending(e.link.id, skip_reason="superseded")
     e.live.config.model_extra["telegram_bots"] = {"enabled": True, "public_base_url": "https://app.example"}
-    async with e.db.sessions.begin() as writer:
-        await writer.execute(update(AgentInstanceGrantRow).values(permissions=7))
     record = await e.coordinator.dispatch(e.link, [e.origin], thread_id=e.thread_id)
     attempt = await e.host.capture(e.link, thread_id=e.thread_id, endpoint_id=e.http_client.endpoint_id)
     record = await e.inbox.bind_publication_run(record, run_id="files-full-run", guard=attempt.read_guard)
@@ -143,11 +140,11 @@ async def test_manager_full_files_sdk_keeps_files_and_retry_controls(publication
         run = await observed_error(e, record, {"name": "ResidentInterrupted", "reason": "storage-recovery"})
         attempt = await e.host.capture(e.link, thread_id=e.thread_id, endpoint_id=e.http_client.endpoint_id)
         key = "refused.interrupted_recovery"
-        # Recovery links are valid for Inspect readers without Manage.
+        # Recovery links are valid for people the synth is shared with.
         async with e.db.sessions.begin() as writer:
-            await writer.execute(update(AgentInstanceGrantRow).values(permissions=3))
+            await e.db.hold_every(writer, e.link.owner_user_id, "shared")
         if withdraw:
-            remaining = 1
+            remaining = None
     services = e.channel._services
     services.authority = e.live.authority
     services.eligibility = e.live.authority.delivery
@@ -174,7 +171,7 @@ async def test_manager_full_files_sdk_keeps_files_and_retry_controls(publication
 
     async def revoke(delay=0):
         async with e.db.sessions.begin() as writer:
-            await writer.execute(update(AgentInstanceGrantRow).values(permissions=remaining))
+            await e.db.hold_every(writer, e.link.owner_user_id, remaining)
         e.channel.bot.rate_limiter._short_hold_until = 0
 
     if withdraw == "before":

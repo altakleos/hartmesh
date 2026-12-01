@@ -5,9 +5,10 @@ from __future__ import annotations
 import logging
 import uuid
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from typing import Any
 
-from sqlalchemy import case, column, select, table, text, update
+from sqlalchemy import and_, case, column, select, table, text, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm.attributes import flag_modified
 
@@ -25,10 +26,50 @@ class ThreadMetaRepository(ThreadMetaStore):
         self._sf = session_factory
         self.instance_authority = instance_authority
 
-    async def _scope(self, user_id):
+    async def _scope(self, user_id, *, assignments=True, include_synths=True):
         if self.instance_authority is not None:
-            return await self.instance_authority.clause(user_id)
+            return await self.instance_authority.clause(user_id, assignments=assignments, include_synths=include_synths)
         return ThreadMetaRow.user_id == user_id
+
+    def own_marks(self, user_id):
+        """Pin and archive of a synth's thread are each person's own, on their participant row.
+
+        For a query of ``threads_meta``: whether the thread is a synth's, the
+        caller's ``pinned`` and ``archived``, and the outer join that reads them;
+        None when nobody's own marks apply. The thread's stored keys are not
+        read for a synth's thread.
+        """
+        if user_id is None or getattr(self.instance_authority, "instances", None) is None:
+            return None
+        from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow, AgentConversationRow
+
+        mine = AgentConversationParticipantRow
+        bound = select(AgentConversationRow.thread_id).where(AgentConversationRow.thread_id == ThreadMetaRow.thread_id).correlate(ThreadMetaRow).exists()
+        return SimpleNamespace(bound=bound, pinned=mine.pinned, archived=mine.archived, table=mine, on=and_(mine.thread_id == ThreadMetaRow.thread_id, mine.user_id == user_id))
+
+    @staticmethod
+    def with_own_marks(record, bound, pinned, archived):
+        """The record as the caller sees it: a synth's thread carries their own two values."""
+        if bound:
+            record["metadata"] = {**record.get("metadata", {}), THREAD_PINNED_METADATA_KEY: pinned is True or pinned == 1, THREAD_ARCHIVED_METADATA_KEY: archived is True or archived == 1}
+        return record
+
+    def _flag(self, marks, key, own):
+        stored = json_match(ThreadMetaRow.metadata_json, key, True)
+        if marks is None:
+            return case((stored, 1), else_=0)
+        return case((and_(marks.bound, own.is_(True)), 1), (and_(~marks.bound, stored), 1), else_=0)
+
+    async def _own(self, session, thread_id, user_id):
+        """The caller's own (pinned, archived) of a synth's thread; None for any other thread."""
+        if self.own_marks(user_id) is None:
+            return None
+        from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow, AgentConversationRow
+
+        if await session.get(AgentConversationRow, thread_id) is None:
+            return None
+        row = await session.get(AgentConversationParticipantRow, (thread_id, user_id), populate_existing=True)
+        return (row is not None and row.pinned is True, row is not None and row.archived is True)
 
     @staticmethod
     def _row_to_dict(row: ThreadMetaRow) -> dict[str, Any]:
@@ -198,7 +239,8 @@ class ThreadMetaRepository(ThreadMetaStore):
             # Enforce owner filter unless explicitly bypassed (user_id=None).
             if not await self._check_ownership(session, thread_id, resolved_user_id):
                 return None
-            return self._row_to_dict(row)
+            own = await self._own(session, thread_id, resolved_user_id)
+            return self.with_own_marks(self._row_to_dict(row), own is not None, *(own or (None, None)))
 
     async def check_access(self, thread_id: str, user_id: str, *, require_existing: bool = False) -> bool:
         """Check if ``user_id`` has access to ``thread_id``.
@@ -223,10 +265,9 @@ class ThreadMetaRepository(ThreadMetaStore):
           made every other user appear to "own" it.
         """
         if self.instance_authority is not None and await self.instance_authority.binding(thread_id) is not None:
-            from deerflow.agent_instances.contract import AgentPermission
             from deerflow.spaces.contract import PrincipalRef
 
-            return await self.instance_authority.allowed(actor=PrincipalRef("human", user_id), thread_id=thread_id, permission=AgentPermission.INSPECT)
+            return await self.instance_authority.allowed(actor=PrincipalRef("human", user_id), thread_id=thread_id)
         async with self._sf() as session:
             row = await session.get(ThreadMetaRow, thread_id)
             if row is None:
@@ -246,6 +287,7 @@ class ThreadMetaRepository(ThreadMetaStore):
         limit: int = 100,
         offset: int = 0,
         user_id: str | None | _AutoSentinel = AUTO,
+        include_synths: bool = True,
     ) -> list[dict[str, Any]]:
         """Search threads with optional metadata and status filters.
 
@@ -253,17 +295,25 @@ class ThreadMetaRepository(ThreadMetaStore):
         context. Pass ``user_id=None`` to bypass (migration/CLI).
         """
         resolved_user_id = resolve_user_id(user_id, method_name="ThreadMetaRepository.search")
-        pinned_order = case(
-            (json_match(ThreadMetaRow.metadata_json, THREAD_PINNED_METADATA_KEY, True), 1),
-            else_=0,
-        )
-        stmt = select(ThreadMetaRow).order_by(
+        marks = self.own_marks(resolved_user_id) if include_synths else None
+        pinned_order = self._flag(marks, THREAD_PINNED_METADATA_KEY, marks and marks.pinned)
+        if marks is None:
+            stmt = select(ThreadMetaRow)
+        else:
+            stmt = select(ThreadMetaRow, marks.bound.label("bound"), marks.pinned, marks.archived).outerjoin(marks.table, marks.on)
+        stmt = stmt.order_by(
             pinned_order.desc(),
             ThreadMetaRow.updated_at.desc(),
             ThreadMetaRow.thread_id.desc(),
         )
+
+        def answer(found):
+            return self.with_own_marks(self._row_to_dict(found[0]), *found[1:]) if marks is not None else self._row_to_dict(found[0])
+
+        needle = query.strip().casefold() if query else ""
         if resolved_user_id is not None:
-            stmt = stmt.where(await self._scope(resolved_user_id))
+            # An assignment's conversation is found by its title, and is on no list.
+            stmt = stmt.where(await self._scope(resolved_user_id, assignments=bool(needle), include_synths=include_synths))
         if status:
             stmt = stmt.where(ThreadMetaRow.status == status)
 
@@ -285,7 +335,7 @@ class ThreadMetaRepository(ThreadMetaStore):
         if archived is not None:
             # CASE handles missing/JSON-null keys and non-boolean legacy values
             # identically on SQLite and Postgres, including for the active view.
-            archive_flag = case((json_match(ThreadMetaRow.metadata_json, THREAD_ARCHIVED_METADATA_KEY, True), 1), else_=0)
+            archive_flag = self._flag(marks, THREAD_ARCHIVED_METADATA_KEY, marks and marks.archived)
             stmt = stmt.where(archive_flag == int(archived))
         if not isinstance(project_id, _ProjectFilterUnset):
             if project_id is None:
@@ -293,25 +343,24 @@ class ThreadMetaRepository(ThreadMetaStore):
             else:
                 stmt = stmt.where(ThreadMetaRow.project_id == project_id)
 
-        needle = query.strip().casefold() if query else ""
         async with self._sf() as session:
             if not needle:
                 result = await session.execute(stmt.limit(limit).offset(offset))
-                return [self._row_to_dict(r) for r in result.scalars()]
+                return [answer(r) for r in result.all()]
             # Casefold is dialect-independent (including ß -> ss). Scan bounded
             # metadata batches and stop as soon as the requested page is full.
             matches = []
             scanned, skipped = 0, 0
             while len(matches) < limit:
                 result = await session.execute(stmt.limit(200).offset(scanned))
-                batch = list(result.scalars())
+                batch = list(result.all())
                 for row in batch:
-                    if needle not in (row.display_name or "").casefold():
+                    if needle not in (row[0].display_name or "").casefold():
                         continue
                     if skipped < offset:
                         skipped += 1
                     else:
-                        matches.append(self._row_to_dict(row))
+                        matches.append(answer(row))
                         if len(matches) == limit:
                             break
                 if len(batch) < 200:
@@ -412,6 +461,23 @@ class ThreadMetaRepository(ThreadMetaStore):
                 return
             if not await self._check_ownership(session, thread_id, resolved_user_id, mutation=True):
                 return
+            if await self._own(session, thread_id, resolved_user_id) is not None:
+                # On a synth's thread the two keys are the caller's own, never the thread's.
+                metadata = dict(metadata)
+                own = {key: metadata.pop(key) for key in (THREAD_PINNED_METADATA_KEY, THREAD_ARCHIVED_METADATA_KEY) if key in metadata}
+                if own:
+                    from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow
+
+                    mine = await session.get(AgentConversationParticipantRow, (thread_id, resolved_user_id), with_for_update=True, populate_existing=True)
+                    if mine is None or mine.left_at is not None:
+                        return
+                    if THREAD_PINNED_METADATA_KEY in own:
+                        mine.pinned = own[THREAD_PINNED_METADATA_KEY] is True
+                    if THREAD_ARCHIVED_METADATA_KEY in own:
+                        mine.archived = own[THREAD_ARCHIVED_METADATA_KEY] is True
+                if not metadata:
+                    await session.commit()
+                    return
             merged = dict(row.metadata_json or {})
             merged.update(metadata)
             row.metadata_json = merged
@@ -453,7 +519,9 @@ class ThreadMetaRepository(ThreadMetaStore):
         thread_id: str,
         *,
         user_id: str | None | _AutoSentinel = AUTO,
+        admission=None,
     ) -> None:
+        """Remove the row; ``admission`` may still refuse, under the locks of the deletion."""
         resolved_user_id = resolve_user_id(user_id, method_name="ThreadMetaRepository.delete")
         async with self._sf() as session:
             if session.get_bind().dialect.name == "sqlite":
@@ -463,5 +531,7 @@ class ThreadMetaRepository(ThreadMetaStore):
                 row = (await session.execute(select(ThreadMetaRow).where(ThreadMetaRow.thread_id == thread_id).with_for_update())).scalar_one_or_none()
             if row is None or not await self._check_ownership(session, thread_id, resolved_user_id, mutation=True):
                 return
+            if admission is not None:
+                await admission(session)
             await session.delete(row)
             await session.commit()

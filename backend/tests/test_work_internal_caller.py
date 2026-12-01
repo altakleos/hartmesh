@@ -10,26 +10,28 @@ from fastapi import HTTPException
 from fastapi.encoders import jsonable_encoder
 from sqlalchemy import func, select
 from test_agent_instances import instances as instances
-from test_agent_instances import request_app
+from test_agent_instances import request_app, set_access
 from test_agent_work_records import command, submit_fixture
 from test_agent_work_records import work as work
 from test_resident_registry import registry as registry
 from test_work_execution import activation
 from test_work_execution import execution as execution
 
+from app.gateway.refusals import refusal_handler
 from app.gateway.routers import agent_instances as routes
 from app.gateway.routers.agent_work import router
 from app.gateway.routers.human_input import router as input_router
 from app.gateway.routers.spaces import _actor
-from deerflow.agent_instances.contract import AgentConflict, AgentDenied
+from app.telegram_bots.work_start_contract import StartWork
+from deerflow.agent_instances.contract import AgentConflict, AgentDenied, NotOwner, Refusal
 from deerflow.agent_instances.human_input import HumanInput
 from deerflow.agent_instances.human_input_contract import CreateRequest, Respond
 from deerflow.agent_instances.work import AgentWork
 from deerflow.agent_instances.work_contract import DelegateWork
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow
 from deerflow.runtime.runs.manager import RunManager
 from deerflow.runtime.runs.store.memory import MemoryRunStore
+from deerflow.spaces.contract import PrincipalRef
 
 
 def app_for(execution, monkeypatch, *, permissions=("agents:read", "agents:write", "runs:create")):
@@ -37,6 +39,7 @@ def app_for(execution, monkeypatch, *, permissions=("agents:read", "agents:write
     monkeypatch.setattr(routes, "get_agents_api_config", lambda: SimpleNamespace(enabled=True))
     app = request_app(service.agents, permissions=permissions)
     app.state.agent_conversations = admitted.authority
+    app.add_exception_handler(Refusal, refusal_handler)
     app.include_router(router)
     app.include_router(input_router)
     return app
@@ -108,7 +111,7 @@ async def test_inprocess_actor_same_results(execution, monkeypatch, kind, first)
             path = f"/api/human-input/{question['id']}/responses"
 
             async def perform():
-                return await inputs.respond(actor=actor, request_id=question["id"], request=body)
+                return inputs.public(await inputs.respond(actor=actor, request_id=question["id"], request=body))
         else:
             current = await work.get(actor=actor, instance_id=admitted.instance.id, work_id=row["id"])
             fields = (
@@ -162,15 +165,15 @@ async def test_identical_activation_returns_same_attempt_and_run(execution, monk
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("kind", ["decide", "accept", "activate"])
-async def test_use_only_person_cannot_decide_or_activate(execution, monkeypatch, kind):
+async def test_a_person_without_access_cannot_decide_or_activate_and_a_shared_one_cannot_decide(execution, monkeypatch, kind):
     from app.gateway.work_execution import activate_work
     from app.telegram_bots.authority import internal_request
 
     service, admitted, row, sf = execution
     app = app_for(execution, monkeypatch)
     _manager, calls = install_launcher(monkeypatch)
-    async with sf() as session, session.begin():
-        (await session.get(AgentInstanceGrantRow, (admitted.instance.id, "alice"))).permissions = 1
+    await set_access(sf, admitted.instance.id, PrincipalRef("human", "alice"), None if kind == "activate" else "shared")
+    async with sf() as session:
         before = await session.scalar(select(func.count()).select_from(AgentWorkEventRow))
     body = (
         activation(admitted, row)
@@ -183,8 +186,8 @@ async def test_use_only_person_cannot_decide_or_activate(execution, monkeypatch,
     )
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
         response = await client.post(f"/api/agent-instances/{admitted.instance.id}/work/{row['id']}/" + ("activate" if kind == "activate" else "commands"), json=body.model_dump(mode="json", exclude_unset=True))
-        assert response.status_code == 404
-    with pytest.raises((AgentDenied, HTTPException)):
+        assert (response.status_code, response.json()["reason"]) == ((404, "unavailable") if kind == "activate" else (403, "not-owner"))
+    with pytest.raises((AgentDenied, HTTPException, NotOwner)):
         if kind == "activate":
             await activate_work(internal_request(app, "alice"), instance_id=admitted.instance.id, work_id=row["id"], body=body)
         else:
@@ -286,7 +289,7 @@ async def test_owner_activation_requires_the_exact_instance_conversation(executi
     _manager, calls = install_launcher(monkeypatch)
     body = activation(admitted, row)
     if wrong == "thread":
-        body = body.model_copy(update={"thread_id": operation()})
+        body = StartWork(**body.model_dump(), thread_id=operation())
     with pytest.raises(AgentDenied):
         await activate_work(internal_request(app, "alice"), instance_id=operation() if wrong == "instance" else admitted.instance.id, work_id=row["id"], body=body)
     assert not calls

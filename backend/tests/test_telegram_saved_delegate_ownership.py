@@ -18,7 +18,6 @@ from test_telegram_supervisor import _supervisor_logging as _supervisor_logging
 
 from app.telegram_bots.assign import DraftAssignment
 from app.telegram_bots.assignment_drafts import AssignmentDrafts
-from app.telegram_bots.authority import get_local_provider
 from app.telegram_bots.render import render
 from app.telegram_bots.work_actions import request_for, thaw
 from app.telegram_bots.work_continuation_state import activation_child_id
@@ -28,7 +27,7 @@ from deerflow.agent_instances.work import AgentWork
 from deerflow.agent_instances.work_contract import DelegateWork
 from deerflow.agent_instances.work_execution import WorkExecution
 from deerflow.agent_instances.work_execution_contract import ActivateWork
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentInstanceRow
+from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow
 from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramCallbackRow, TelegramOutboxRow
 from deerflow.spaces.contract import PrincipalRef
@@ -58,7 +57,7 @@ async def test_saved_delegate_keeps_late_owners(capture_environment, monkeypatch
             # the actual current permission checks, not seeded journal rows.
             async with e.e.sf.begin() as writer:
                 (await writer.get(AgentInstanceRow, e.instance.id)).status = "active"
-                (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.link.owner_user_id))).permissions = 3
+                await e.hold(writer, e.instance.id, e.link.owner_user_id, "shared")
             saved = await actual_check(control.id)
             assert saved.state == "done" and saved.result["delegate_child_id"] == no_due_id(control.id)
             async with e.e.sf.begin() as writer:
@@ -108,7 +107,7 @@ async def test_saved_delegate_keeps_late_owners(capture_environment, monkeypatch
                         await WorkExecution(human.work).reserve(
                             execution=execution,
                             work_id=work["id"],
-                            request=ActivateWork(operation_id=activation_child_id(control.id), expected_revision=work["revision"], expected_assignment_revision=work["assignment_revision"], thread_id=execution.thread_id),
+                            request=ActivateWork(operation_id=activation_child_id(control.id), expected_revision=work["revision"], expected_assignment_revision=work["assignment_revision"]),
                         )
                     async with e.e.sf.begin() as writer:
                         (await writer.get(AgentInstanceRow, e.instance.id)).status = "suspended"
@@ -138,7 +137,7 @@ async def test_saved_delegate_keeps_late_owners(capture_environment, monkeypatch
             await e.host.sender.tick()
             await e.host.sender.drain()
         assert changed == [change]
-        supervisor = await get_local_provider().get_user(e.instance.supervisor.subject_id)
+        supervisor = await e.owner_account()
         expected = render("agent.paused", "en-US", name=e.instance.name, supervisor=str(supervisor.email), product=e.host.product_name)
         sent = [call.parameters["text"] for call in e.normal.calls[before:] if call.endpoint == "sendMessage"]
         assert expected not in sent, sent

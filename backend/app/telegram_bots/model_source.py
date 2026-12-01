@@ -382,10 +382,23 @@ def _prepare_part(captured):
 
 
 class ModelSource:
-    def __init__(self, *, read_output: ReadPublicationOutput, human_input_source=None, assignment_proposal_source=None, outbox=None, http_owner=None, file_capacity=64 * 1024 * 1024, file_max_bytes=50_000_000, file_output_active=None):
+    def __init__(
+        self,
+        *,
+        read_output: ReadPublicationOutput,
+        read_file_output: ReadPublicationOutput | None = None,
+        human_input_source=None,
+        assignment_proposal_source=None,
+        outbox=None,
+        http_owner=None,
+        file_capacity=64 * 1024 * 1024,
+        file_max_bytes=50_000_000,
+        file_output_active=None,
+    ):
         if not callable(read_output):
             raise TypeError("Model source requires its publication reader") from None
         self._read_output = read_output
+        self._read_file_output = read_file_output
         self._human_input_source = human_input_source
         self._assignment_proposal_source = assignment_proposal_source
         self._outbox, self._http_owner = outbox, http_owner
@@ -420,7 +433,7 @@ class ModelSource:
             private, proof = await _saved_part(captured)
             if proof.kind not in {"file_outputs", "human_input_files"} or private.part["kind"] not in {"document", "photo", "album"}:
                 raise SourceGone
-            fresh = await self._read_output(proof.record, private.link)
+            fresh = await (self._read_file_output or self._read_output)(proof.record, private.link)
             if fresh is None or _canonical_primary(fresh.model_dump(mode="json")) != _canonical_primary(proof.output.model_dump(mode="json")):
                 raise SourceGone
             return PreparedFilePart(proof.record, tuple(deepcopy(private.part["files"])), private.part.get("caption_html"), private.part.get("caption_text"), private.part["unavailable"])
@@ -457,7 +470,7 @@ class ModelSource:
                 if (
                     fresh is None
                     or _canonical_primary(fresh.model_dump(mode="json")) != _canonical_primary(proof.output.model_dump(mode="json"))
-                    or private.part["source_ref"].get("key") not in {"file.out_failed", "file.too_large_out", "file.no_access"}
+                    or private.part["source_ref"].get("key") not in {"file.out_failed", "file.out_busy", "file.too_large_out", "file.no_access"}
                 ):
                     raise SourceGone
                 return None

@@ -212,7 +212,7 @@ test("raw captured frame metadata wins over the SDK's stripped error", async () 
   expect(toasts.error).not.toHaveBeenCalled();
   expect(takeRefusal("thread")).toBeNull();
 });
-test("an admitted network answer retains only its request identity for a managers-only card refusal", async () => {
+test("an admitted network answer retains only its request identity for an owner-only card refusal", async () => {
   const { result } = start();
   let sending!: Promise<void>;
   act(() => {
@@ -239,7 +239,7 @@ test("an admitted network answer retains only its request identity for a manager
   await act(async () => {
     rememberRefusal("thread", {
       name: "Refusal",
-      reason: "managers-only",
+      reason: "not-owner",
       extra: {},
     });
     fail({ name: "Refusal", message: "private" }, 0, {
@@ -249,7 +249,7 @@ test("an admitted network answer retains only its request identity for a manager
   });
   expect(result.current.agentRunRefusal).toMatchObject({
     requestId: "request",
-    refusal: { reason: "managers-only" },
+    refusal: { reason: "not-owner" },
   });
   expect(result.current.agentRunRefusal?.restore).toBeUndefined();
   expect(toasts.error).not.toHaveBeenCalled();

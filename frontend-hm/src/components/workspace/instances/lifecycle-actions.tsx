@@ -18,14 +18,19 @@ import {
   DialogFooter,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { usePersonNames } from "@/components/workspace/person-name";
 import * as api from "@/core/agent-instances/api";
 import {
   agentBlock,
   hasCeiling,
-  INSPECT,
-  MANAGE,
+  lifecycleAllowed,
 } from "@/core/agent-instances/presentation";
+import { synthRefusal } from "@/core/agent-instances/refusals";
+import {
+  getSynth,
+  isOwner,
+  type RunningAssignment,
+  type SynthDetail,
+} from "@/core/agent-instances/synths";
 import { awaitAbortable } from "@/core/api/abort";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useAgentInstances } from "@/core/features";
@@ -43,14 +48,17 @@ type Outcome =
   | "refused"
   | "interrupted";
 type Phase = "sending" | "pending" | "unconfirmed" | "interruption" | "waiting";
+/** What the person changed, where the request itself does not tell it apart. */
+type Purpose = "brief" | "memory";
 type Receipt = {
   body: api.LifecycleChange;
   phase: Phase;
-  running?: api.AgentInstanceDetail["activity"]["running"];
+  purpose?: Purpose;
+  running?: RunningAssignment[];
 };
 type Result = Awaited<ReturnType<typeof api.changeInstanceLifecycle>>;
 interface Actions {
-  instance: api.AgentInstanceDetail;
+  instance: SynthDetail;
   operations: api.LifecycleOperation[];
   busy: boolean;
   pending: boolean;
@@ -61,8 +69,9 @@ interface Actions {
     body: api.LifecycleChange;
     result: Result;
     unverified: boolean;
+    purpose?: Purpose;
   } | null;
-  change: (input: ChangeInput) => Promise<Outcome>;
+  change: (input: ChangeInput, purpose?: Purpose) => Promise<Outcome>;
   retry: () => Promise<Outcome>;
   wait: () => void;
   now: () => void;
@@ -79,7 +88,7 @@ interface Actions {
 }
 const Context = createContext<Actions | null>(null);
 type Props = {
-  instance: api.AgentInstanceDetail;
+  instance: SynthDetail;
   operations: api.LifecycleOperation[];
   refresh: () => void | Promise<void>;
   observationEpoch?: number;
@@ -90,7 +99,7 @@ export function LifecycleActionsProvider(props: Props) {
   const { user } = useAuth();
   return (
     <Coordinator
-      key={`${user?.id}:${user?.system_role}:${user?.permissions?.join(",")}:${props.instance.id}:${props.instance.permissions}`}
+      key={`${user?.id}:${user?.system_role}:${user?.permissions?.join(",")}:${props.instance.id}:${props.instance.access}`}
       {...props}
     />
   );
@@ -122,7 +131,7 @@ function Coordinator({
   const canManage =
     !authorityRetired &&
     !!user &&
-    (instance.permissions & (INSPECT | MANAGE)) === (INSPECT | MANAGE) &&
+    isOwner(instance) &&
     hasCeiling(user?.permissions, "agents:write");
   const [receipt, setReceipt] = useState<Receipt | null>(null);
   const captured = useRef<Receipt | null>(null);
@@ -139,8 +148,8 @@ function Coordinator({
   admission.current = { feature, canManage, observationEpoch };
   const observed = useRef<{
     epoch?: number;
-    baseline: api.AgentInstanceDetail;
-    detail: api.AgentInstanceDetail;
+    baseline: SynthDetail;
+    detail: SynthDetail;
   } | null>(null);
   const completionReads = useRef(new Set<string>());
   const deletePending = receipt?.body.action === "delete";
@@ -156,14 +165,10 @@ function Coordinator({
         ? observed.current.detail
         : current.current,
     ) => {
-      if (
-        !admission.current.canManage ||
-        (detail.permissions & (INSPECT | MANAGE)) !== (INSPECT | MANAGE)
-      )
-        return false;
-      const block = agentBlock(detail, admission.current.feature);
       return (
-        !block || (block.reason === "space-unverified" && action === "delete")
+        admission.current.canManage &&
+        isOwner(detail) &&
+        lifecycleAllowed(detail, admission.current.feature, action)
       );
     },
     [],
@@ -198,6 +203,7 @@ function Coordinator({
       setLastApplied({
         body: held.body,
         unverified: deleteContexts.current.get(held.body.operation_id) === true,
+        ...(held.purpose ? { purpose: held.purpose } : {}),
         result: {
           instance: current.current,
           complete: true,
@@ -224,8 +230,12 @@ function Coordinator({
     body: api.LifecycleChange,
     waiting = false,
     emptyRetry = true,
+    purpose = captured.current?.body.operation_id === body.operation_id
+      ? captured.current.purpose
+      : undefined,
   ): Promise<Outcome> {
     if (busyRef.current || !canApply(body.action)) return "refused";
+    const about = purpose ? { purpose } : {};
     if (
       body.action === "delete" &&
       !deleteContexts.current.has(body.operation_id)
@@ -238,7 +248,7 @@ function Coordinator({
     busyRef.current = true;
     setBusy(true);
     setFailure(undefined);
-    remember({ body, phase: "sending" });
+    remember({ body, phase: "sending", ...about });
     try {
       const result = await awaitAbortable(
         api.changeInstanceLifecycle(instance.id, body, owner),
@@ -251,8 +261,9 @@ function Coordinator({
           body,
           result,
           unverified: deleteContexts.current.get(body.operation_id) === true,
+          ...about,
         });
-      } else remember({ body, phase: "pending" });
+      } else remember({ body, phase: "pending", ...about });
       await safeRefresh();
       owner.throwIfAborted();
       return result.complete ? "complete" : "pending";
@@ -262,25 +273,16 @@ function Coordinator({
         error instanceof api.InstanceApiError &&
         error.reason === "work-in-flight"
       ) {
-        const runIDs = Array.isArray(error.extra.run_ids)
-          ? error.extra.run_ids.filter(
-              (id): id is string => typeof id === "string",
-            )
-          : [];
-        let latest: api.AgentInstanceDetail | undefined;
+        const inFlight =
+          Array.isArray(error.extra.run_ids) && error.extra.run_ids.length > 0;
+        let latest: SynthDetail | undefined;
         try {
-          latest = await awaitAbortable(
-            api.getInstance(instance.id, owner),
-            owner,
-          );
+          latest = await awaitAbortable(getSynth(instance.id, owner), owner);
         } catch {
           if (owner.aborted) return "refused";
         }
         if (owner.aborted) return "refused";
-        if (
-          latest &&
-          (latest.permissions & (INSPECT | MANAGE)) !== (INSPECT | MANAGE)
-        ) {
+        if (latest && !isOwner(latest)) {
           setAuthorityRetired(true);
           remember(null);
           setFailure(error);
@@ -308,17 +310,16 @@ function Coordinator({
             return "refused";
           }
         }
-        if (!runIDs.length && !waiting && emptyRetry) {
+        if (!inFlight && !waiting && emptyRetry) {
           busyRef.current = false;
-          return await execute(body, false, false);
+          return await execute(body, false, false, purpose);
         }
+        // Assignments are everyone's to see; a reply never says for whom it is.
         remember({
           body,
           phase: waiting ? "waiting" : "interruption",
-          running:
-            latest?.activity.running.filter((run) =>
-              runIDs.includes(run.run_id),
-            ) ?? [],
+          ...about,
+          running: latest?.activity.assignments ?? [],
         });
         return "interrupted";
       }
@@ -328,7 +329,7 @@ function Coordinator({
         await safeRefresh();
         return "refused";
       }
-      remember({ body, phase: "unconfirmed" });
+      remember({ body, phase: "unconfirmed", ...about });
       return "unconfirmed";
     } finally {
       if (!owner.aborted) {
@@ -368,14 +369,11 @@ function Coordinator({
       void (async () => {
         try {
           const latest = await awaitAbortable(
-            api.getInstance(instance.id, owner),
+            getSynth(instance.id, owner),
             owner,
           );
           owner.throwIfAborted();
-          if (
-            (latest.permissions & (INSPECT | MANAGE)) !==
-            (INSPECT | MANAGE)
-          ) {
+          if (!isOwner(latest)) {
             setAuthorityRetired(true);
             remember(null);
             void safeRefresh();
@@ -386,7 +384,7 @@ function Coordinator({
             void safeRefresh();
             return;
           }
-          if (latest.activity.running_runs === 0)
+          if (!latest.working)
             void executeCurrent.current(
               { ...receipt.body, only_if_idle: true },
               true,
@@ -458,14 +456,19 @@ function Coordinator({
         failure,
         abandonFailure,
         lastApplied,
-        change: (input) =>
+        change: (input, purpose) =>
           captured.current || serverPending || busyRef.current
             ? Promise.resolve("refused")
-            : execute({
-                ...input,
-                generation: current.current.generation,
-                operation_id: api.operationID(),
-              }),
+            : execute(
+                {
+                  ...input,
+                  generation: current.current.generation,
+                  operation_id: api.operationID(),
+                },
+                false,
+                true,
+                purpose,
+              ),
         retry,
         wait,
         now,
@@ -505,7 +508,15 @@ export function LifecycleFailure({ error }: { error: unknown }) {
       }}
     />
   ) : (
-    <p role="alert">{t.agentInstances.operationError}</p>
+    <p role="alert">
+      {(error instanceof api.InstanceApiError
+        ? synthRefusal(t, error.reason, {
+            name: instance.name,
+            isOwner: isOwner(instance),
+            owner: instance.owner_id === null ? null : t.people.you,
+          })
+        : null) ?? t.agentInstances.operationError}
+    </p>
   );
 }
 
@@ -634,13 +645,8 @@ function InterruptionDialog({ open }: { open: boolean }) {
   const { t } = useI18n();
   const copy = t.agentInstances.interrupt;
   const name = actions.instance.name;
-  const kind = actions.receipt?.body.action;
   const change =
-    kind === "grant"
-      ? copy.grant
-      : kind === "supervise"
-        ? copy.supervise
-        : copy.adopt;
+    actions.receipt?.purpose === "memory" ? copy.memory : copy.adopt;
   const running = actions.receipt?.running ?? [];
   return (
     <Dialog
@@ -652,7 +658,13 @@ function InterruptionDialog({ open }: { open: boolean }) {
       <DialogContent aria-describedby={undefined}>
         <DialogTitle>{copy.title(name)}</DialogTitle>
         {running.length ? (
-          <InterruptionBody change={change} name={name} running={running} />
+          <p>
+            {copy.body(
+              change,
+              name,
+              running.map((run) => copy.work(run.objective)).join(", "),
+            )}
+          </p>
         ) : (
           <p>{copy.bodyUnknown(change, name)}</p>
         )}
@@ -687,28 +699,5 @@ function InterruptionDialog({ open }: { open: boolean }) {
         </DialogFooter>
       </DialogContent>
     </Dialog>
-  );
-}
-function InterruptionBody({
-  change,
-  name,
-  running,
-}: {
-  change: string;
-  name: string;
-  running: api.AgentInstanceDetail["activity"]["running"];
-}) {
-  const { t } = useI18n();
-  const people = usePersonNames(
-    running.filter((run) => !run.work_id).map((run) => run.requester_id),
-    true,
-  );
-  const entries = running.map((run) =>
-    run.work_id
-      ? t.agentInstances.interrupt.work(run.objective ?? "…")
-      : t.agentInstances.interrupt.reply(people.get(run.requester_id) ?? "…"),
-  );
-  return (
-    <p>{t.agentInstances.interrupt.body(change, name, entries.join(", "))}</p>
   );
 }

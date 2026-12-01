@@ -99,26 +99,27 @@ async def test_start_marker_without_its_original_journal_cannot_reconstruct_inte
 
 
 @pytest.mark.asyncio
-async def test_start_retired_during_conversation_preparation_rolls_back_journal(work_delivery, monkeypatch):
+async def test_start_retired_during_preparation_rolls_back_journal(work_delivery, monkeypatch):
     from app.telegram_bots.callbacks import CallbackRefused
+    from deerflow.persistence.agent_instances.model import AgentConversationRow
 
     e = work_delivery
     _plans, controller, button = await start_control(e, monkeypatch)
-    conversations = e.http_app.state.agent_conversations
-    real = conversations.create
+    real = controller.acts.work.get
 
     async def retire(*args, **kwargs):
-        conversation = await real(*args, **kwargs)
+        record = await real(*args, **kwargs)
         async with e.db.sessions.begin() as writer:
             callback = await writer.get(TelegramCallbackRow, button.id)
             callback.consumed_at, callback.closed_reason = e.clock.now(), "superseded"
-        return conversation
+        return record
 
-    monkeypatch.setattr(conversations, "create", retire)
+    monkeypatch.setattr(controller.acts.work, "get", retire)
     with pytest.raises(CallbackRefused):
         await stage(e, controller, button)
     async with e.db.sessions() as reader:
         assert await reader.get(TelegramActRow, button.id) is None
+        assert await reader.scalar(select(AgentConversationRow).where(AgentConversationRow.kind == "assignment")) is None
     assert not e.launches
 
 

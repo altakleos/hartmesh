@@ -89,5 +89,5 @@ async def test_saved_pages_keep_original_slots_and_empty_pages_keep_navigation(w
         await writer.execute(delete(AgentWorkRow).where(AgentWorkRow.id.in_(original)))
     empty = await reader.read_page(e.link, first.frame["next"])
     assert empty.frame["pages"] == 2 and empty.frame["previous"] == token and not empty.frame["work"]
-    view = present_work_page(empty.frame, link=e.link, owner_id=e.link.owner_user_id, name=empty.name, locale="en-US")
+    view = present_work_page(empty.frame, link=e.link, name=empty.name, locale="en-US")
     assert any(button.get("kind") == "work_list_page" for line in view.keyboard for button in line)

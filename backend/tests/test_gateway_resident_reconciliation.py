@@ -191,19 +191,16 @@ async def test_only_the_confirming_call_can_pass_a_pending_home(execution, fixtu
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("action", ["backup", "restore", "delete"])
+@pytest.mark.parametrize("action", ["backup", "archive", "delete"])
 async def test_confirmation_can_overlap_a_home_lifecycle_operation(execution, fixture, monkeypatch, action):
-    from _storage_spaces_test_support import ALICE
+    from test_agent_instances import host
 
     from deerflow.persistence.spaces.files import SpaceFileOperationRow
     from deerflow.spaces.recovery import SpaceRecovery
 
     service, admitted, _, sessions = execution
     files = service.agents.files
-    options = dict(actor=ALICE, space_id=admitted.instance.home_id, expected_generation=admitted.home_generation)
-    if action == "restore":
-        backup = await SpaceRecovery(files).backup(**options, operation_id=operation())
-        options["backup_id"] = backup.id
+    options = dict(actor=host(admitted.instance), space_id=admitted.instance.home_id, expected_generation=admitted.home_generation)
     module, app, _, mounts, adapter, claim = await build(execution, fixture, monkeypatch)
     recovery = SpaceRecovery(files, attachments=mounts)
     quiesce, confirm = recovery._quiesce, mounts.confirm_resident

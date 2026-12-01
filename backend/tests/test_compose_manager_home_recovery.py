@@ -15,7 +15,6 @@ if os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("HARTMESH_REQUIR
 
 from test_compose_instance_acceptance import (
     activate,
-    artifact,
     await_attempt,
     await_execution_ready,
     container_absent,
@@ -25,6 +24,7 @@ from test_compose_instance_acceptance import (
     read_workspace_attachment,
     required,
     sql,
+    synth_artifact,
     work_path,
     workspace,
 )
@@ -41,7 +41,7 @@ def pending_copy(compose, session, home):
         "INSERT INTO storage_space_file_operations(space_id,operation_id,actor_kind,actor_id,generation,phase,request,created_at) "
         f"SELECT h.id,{sql(operation)},'human',{sql(session.user['id'])},h.generation,'pending',"
         "json_build_object('action','copy','source_id',s.id,'source_generation',s.generation,'source_path','input.txt',"
-        "'destination_id',h.id,'destination_path','uploads/recovery-example.txt','acknowledge_disclosure',true),now() - interval '6 minutes' "
+        "'destination_id',h.id,'destination_path','library/recovery-example.txt','acknowledge_disclosure',true),now() - interval '6 minutes' "
         f"FROM storage_spaces h, storage_spaces s WHERE h.id={sql(home)} AND s.id={sql(source)}"
     )
     return operation
@@ -79,9 +79,9 @@ def streamed_answer(payload, marker):
 @pytest.mark.parametrize("workload", ["idle", "chat", "assignment"])
 def test_manager_accepts_files_with_a_retained_workspace(compose, session, workload):
     await_execution_ready(session)
-    agent = json.loads(compose.psql(f"SELECT json_build_object('id',id,'home_id',home_id) FROM agent_instances WHERE status='active' AND custody='personal' AND owner_id={sql(session.user['id'])} AND name='Qualification AI assistant'"))
+    agent = json.loads(compose.psql(f"SELECT json_build_object('id',id,'home_id',home_id) FROM agent_instances WHERE status='active' AND owner_id={sql(session.user['id'])} AND name='Qualification synth'"))
     home = agent["home_id"]
-    generation = session.request("GET", f"/api/spaces/{home}").json()["generation"]
+    generation = int(compose.psql("SELECT generation FROM storage_spaces WHERE id=" + sql(home)))
     context = new_conversation(session, {"instance": agent})
     session.run(context["thread_id"])
     original, _ = workspace(compose, context)
@@ -110,7 +110,7 @@ def test_manager_accepts_files_with_a_retained_workspace(compose, session, workl
                     )
                 else:
                     work = delegate(session, context, "acceptance:work:final:" + token)
-                    activate(session, context, work)
+                    thread = context["thread_id"] = activate(session, context, work)["thread_id"]
                 eventually(waiting.is_file, timeout=45, interval=0.1)
                 assert workspace(compose, context)[0] == original
                 live = json.loads(
@@ -126,15 +126,13 @@ def test_manager_accepts_files_with_a_retained_workspace(compose, session, workl
                 stream = clients.submit(stream_run, session, path, joined)
                 assert joined.wait(10)
             operation = pending_copy(compose, session, home)
+            # The owner sees the change on the synth's Files tab and accepts the files as they are.
+            (listed,) = [row for row in session.request("GET", f"/api/agent-instances/{agent['id']}/files/recovery").json()["operations"] if row["operation_id"] == operation]
+            assert (listed["action"], listed["place"]) == ("copy", "library")
             session.request(
                 "POST",
-                f"/api/spaces/{home}/recovery",
-                json={
-                    "generation": generation,
-                    "operation_id": operation,
-                    "acknowledge_uncertain_outcome": True,
-                    "file_change_only": True,
-                },
+                f"/api/agent-instances/{agent['id']}/files/recovery",
+                json={"generation": generation, "operation_id": operation, "acknowledge_uncertain_outcome": True},
             )
             predicate = f"space_id={sql(home)} AND operation_id={sql(operation)} AND generation={generation}"
             outcome = compose.psql("SELECT phase,result->>'resolution',result->>'actor_kind',result->>'actor_id' FROM storage_space_file_operations WHERE " + predicate)
@@ -193,7 +191,7 @@ def test_manager_accepts_files_with_a_retained_workspace(compose, session, workl
         (directory / ("run-" + answer["run_id"] + ".sse")).read_bytes(),
         "Acceptance complete. Your synthetic artifact is ready.",
     )
-    artifact(session, fresh["thread_id"])
+    synth_artifact(session, fresh["thread_id"])
     replacement, _ = workspace(compose, fresh)
     assert replacement["attachment_id"] != original["attachment_id"]
     assert replacement["container_id"] != original["container_id"]

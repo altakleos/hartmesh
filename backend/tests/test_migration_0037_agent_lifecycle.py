@@ -45,10 +45,20 @@ async def test_0037_existing_shape_and_used_downgrade_refusal_on_both_sql_backen
     revision = ScriptDirectory.from_config(_get_alembic_config(sf.kw["bind"])).get_revision("0037_agent_lifecycle").module
 
     def check(connection):
+        table = AgentLifecycleRow.__table__
+        used = [dict(row._mapping) for row in connection.execute(sa.select(table))]
+        assert used
+        # The models have narrowed this table's constraints since this revision
+        # published it, so the table it finds must be the one it creates itself.
+        table.drop(connection)
         with Operations.context(MigrationContext.configure(connection)):
+            revision.upgrade()
+            connection.execute(sa.insert(table), used)
+            # A table already in the published shape, now holding used intents.
             revision.upgrade()
             with pytest.raises(RuntimeError, match="Refusing to erase"):
                 revision.downgrade()
+        assert connection.execute(sa.select(sa.func.count()).select_from(table)).scalar_one() == len(used)
 
     async with sf.kw["bind"].begin() as connection:
         await connection.run_sync(check)

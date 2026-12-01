@@ -1,6 +1,6 @@
 import type { Message, Thread } from "@langchain/langgraph-sdk";
 
-import type { AgentInstance } from "../agent-instances/api";
+import type { SynthView } from "../agent-instances/synths";
 import type { Todo } from "../todos";
 
 export interface GoalState {
@@ -54,7 +54,7 @@ export interface AgentThread extends Thread<AgentThreadState> {
   owner_user_id?: string | null;
   context?: AgentThreadContext;
   agent_instance?:
-    | (Pick<AgentInstance, "id" | "name" | "status" | "custody"> & {
+    | (Pick<SynthView, "id" | "name" | "status"> & {
         requester_id: string;
       })
     | null;

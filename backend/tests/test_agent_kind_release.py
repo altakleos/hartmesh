@@ -12,7 +12,7 @@ from test_compose_user_assignment import seated_accounts as seated_accounts
 from app.gateway import storage_spaces as ss
 from app.gateway.auth.accounts import AccountsCommand
 from app.gateway.auth.models import User
-from deerflow.agent_instances.contract import AgentDenied, DefinitionSnapshot
+from deerflow.agent_instances.contract import AgentDenied
 from deerflow.agent_instances.directory import InstanceDirectory
 from deerflow.agent_instances.service import AgentInstances
 from deerflow.config import agents_api_config
@@ -27,11 +27,11 @@ from deerflow.spaces.principals import HostPrincipalResolver
 
 async def agents(account_storage, monkeypatch):
     app, repo, sf, files, catalog, _company = account_storage
-    monkeypatch.setattr(agents_api_config, "_agents_api_config", AgentsApiConfig(enabled=True, ai_assistants_per_user=10, ai_employees=10))
+    monkeypatch.setattr(agents_api_config, "_agents_api_config", AgentsApiConfig(enabled=True, synths=10, synths_per_user=10))
     async with sf.kw["bind"].begin() as connection:
         for model in (AgentDefinitionRevisionRow, AgentInstanceRow, AgentInstanceGrantRow, AgentLifecycleRow):
             await connection.run_sync(model.__table__.create, checkfirst=True)
-    for spec, kind in zip(catalog.volumes.values(), ("assistant", "assistant", "employee", "company"), strict=True):
+    for spec, kind in zip(catalog.volumes.values(), ("synth", "synth", "synth", "company"), strict=True):
         spec.kind = kind
     human = ss.human_lookup(repo)
     directory = InstanceDirectory(sf, human=human)
@@ -42,21 +42,21 @@ async def agents(account_storage, monkeypatch):
     actor = PrincipalRef("human", str(person.id))
 
     async def create(custody="personal", *, creation_id=None):
-        snapshot = DefinitionSnapshot.capture(owner_id=actor.subject_id, config={"name": "analyst", "skills": [], "mcp_plugins": []}, soul="Analyze.")
-        return await service.create(actor=actor, creation_id=creation_id or operation(), name="Analyst", custody=custody, supervisor=actor, definition=snapshot)
+        """``personal`` makes a private synth and ``company`` a shared one."""
+        return await service.create(actor=actor, creation_id=creation_id or operation(), name="Analyst", sharing="private" if custody == "personal" else "shared", brief="Analyze.", settings={"skills": []})
 
     return person, create
 
 
 @pytest.mark.asyncio
-async def test_release_marks_all_personal_ai_assistants_and_their_spaces_but_preserves_company(account_storage, monkeypatch):
+async def test_release_marks_all_private_synths_and_their_spaces_but_preserves_shared_ones(account_storage, monkeypatch):
     _app, repo, sf, _files, _catalog, _company = account_storage
     person, create = await agents(account_storage, monkeypatch)
     first, second, employee = await create(), await create(), await create("company")
     command = AccountsCommand(repo, tokens=None, schedules=None)
     await command.run("disable", account_id=str(person.id))
     result = await command.run("release-seat", account_id=str(person.id))
-    assert result["assistants"] == 2
+    assert result["synths"] == {"deleted": 2, "ownerless_final": 1, "sharing_removed": 0}
     async with sf() as session:
         for assistant in (first, second):
             assert (await session.get(AgentInstanceRow, assistant.id)).status == "deleted"
@@ -67,7 +67,7 @@ async def test_release_marks_all_personal_ai_assistants_and_their_spaces_but_pre
         assert (await session.get(AgentInstanceRow, employee.id)).status == "active"
         assert (await session.get(SpaceRow, employee.home_id)).status == "active"
     again = await command.run("release-seat", account_id=str(person.id))
-    assert again["assistants"] == 2
+    assert again["synths"] == {"deleted": 0, "ownerless_final": 0, "sharing_removed": 0}
     async with sf() as session:
         assert len((await session.scalars(select(SpaceEventRow).where(SpaceEventRow.action == "delete"))).all()) == 2
 
@@ -86,11 +86,11 @@ async def test_release_includes_unfinished_personal_enrollment_without_a_home(ac
     command = AccountsCommand(repo, tokens=None, schedules=None)
     await command.run("disable", account_id=str(person.id))
     result = await command.run("release-seat", account_id=str(person.id))
-    assert result["assistants"] == 1
+    assert result["synths"]["deleted"] == 1
     async with sf() as session:
         assert (await session.scalars(select(AgentInstanceRow))).all() == []
         assert (await session.scalars(select(AgentInstanceGrantRow))).all() == []
-    assert (await command.run("release-seat", account_id=str(person.id)))["assistants"] == 0
+    assert (await command.run("release-seat", account_id=str(person.id)))["synths"]["deleted"] == 0
 
 
 @pytest.mark.asyncio
@@ -115,7 +115,7 @@ async def test_release_fences_an_enrollment_or_binding_that_observed_an_enabled_
         command = AccountsCommand(repo, tokens=None, schedules=None)
         await command.run("disable", account_id=str(person.id))
         released = await command.run("release-seat", account_id=str(person.id))
-        assert released["assistants"] == (0 if phase == "enrollment" else 1)
+        assert released["synths"]["deleted"] == (0 if phase == "enrollment" else 1)
         proceed.set()
         with pytest.raises((AgentDenied, InvalidPrincipal)):
             await asyncio.wait_for(creation, 5)
@@ -159,7 +159,8 @@ async def test_postgres_release_waits_for_allocation_before_snapshot_and_parent_
     selected = ContextVar("release_test_phase", default=False)
     release_selected = ContextVar("release_test_operation", default=False)
     entered, proceed, release_waiting = asyncio.Event(), asyncio.Event(), asyncio.Event()
-    authority = service._creation_authority
+    # The creator's account is read again inside each transaction of the creation.
+    authority = service._human
     method = "_enroll" if phase == "enrollment" else "_bind_home"
     original = getattr(service, method)
     paused = [False]
@@ -171,12 +172,13 @@ async def test_postgres_release_waits_for_allocation_before_snapshot_and_parent_
         finally:
             selected.reset(token)
 
-    async def after_authority(*args):
-        await authority(*args)
-        if selected.get() and not paused[0]:
+    async def after_authority(*args, **kwargs):
+        resolved = await authority(*args, **kwargs)
+        if selected.get() and kwargs.get("session") is not None and not paused[0]:
             paused[0] = True
             entered.set()
             await proceed.wait()
+        return resolved
 
     allocation = SpaceFiles._serialize_allocation
 
@@ -186,7 +188,7 @@ async def test_postgres_release_waits_for_allocation_before_snapshot_and_parent_
         await allocation(session)
 
     monkeypatch.setattr(service, method, within_phase)
-    monkeypatch.setattr(service, "_creation_authority", after_authority)
+    monkeypatch.setattr(service, "_human", after_authority)
     monkeypatch.setattr(SpaceFiles, "_serialize_allocation", staticmethod(observed_allocation))
     command = AccountsCommand(repo, tokens=None, schedules=None)
     creation = asyncio.create_task(create())
@@ -201,12 +203,19 @@ async def test_postgres_release_waits_for_allocation_before_snapshot_and_parent_
 
     try:
         await asyncio.wait_for(entered.wait(), 10)
-        await asyncio.wait_for(command.run("disable", account_id=str(person.id)), 10)
+        disabling = asyncio.create_task(command.run("disable", account_id=str(person.id)))
+        if phase == "enrollment":
+            # The enrollment holds the creator's key, which turning them off takes too.
+            await asyncio.sleep(0.5)
+            assert not disabling.done()
+            proceed.set()
+        await asyncio.wait_for(disabling, 30)
         releasing = asyncio.create_task(release())
         await asyncio.wait_for(release_waiting.wait(), 10)
-        assert not releasing.done()
+        if phase == "binding":
+            assert not releasing.done()
         proceed.set()
-        outcomes = await asyncio.wait_for(asyncio.gather(creation, releasing, return_exceptions=True), 10)
+        outcomes = await asyncio.wait_for(asyncio.gather(creation, releasing, return_exceptions=True), 30)
         assert isinstance(outcomes[0], (AgentDenied, InvalidPrincipal))
         assert not isinstance(outcomes[1], BaseException), outcomes[1]
         async with sf() as session:
@@ -237,7 +246,7 @@ async def test_released_assistant_slot_stays_charged_until_offline_containment_p
     provider.gate.register_slots(reference, (slot,))
     command = AccountsCommand(repo, tokens=None, schedules=None)
     await command.run("disable", account_id=str(person.id))
-    assert (await command.run("release-seat", account_id=str(person.id)))["assistants"] == 1
+    assert (await command.run("release-seat", account_id=str(person.id)))["synths"]["deleted"] == 1
     try:
         assert await ss.finish_releases(app) == 0
         assert (volume.data_path / "retained.txt").read_bytes() == b"old assistant data"
@@ -258,9 +267,8 @@ async def test_released_assistant_slot_stays_charged_until_offline_containment_p
         assert len(events) == 1 and events[0].details["retained_backups"] is False
     successor = await repo.create_user(User(email="successor@example.com", password_hash="fixture", system_role="admin"))
     actor = PrincipalRef("human", str(successor.id))
-    snapshot = DefinitionSnapshot.capture(owner_id=actor.subject_id, config={"name": "analyst"}, soul="Analyze.")
-    next_instance = await app.state.agent_instances.create(actor=actor, creation_id=operation(), name="Successor", custody="personal", supervisor=actor, definition=snapshot)
+    next_instance = await app.state.agent_instances.create(actor=actor, creation_id=operation(), name="Successor", sharing="private", brief="Analyze.")
     async with sf() as session:
         next_home = await session.get(SpaceRow, next_instance.home_id)
         next_slot = (await session.get(SpaceBackingRow, next_home.backing_handle)).slot_id
-    assert next_slot == slot and catalog.volumes[next_slot].kind == "assistant"
+    assert next_slot == slot and catalog.volumes[next_slot].kind == "synth"

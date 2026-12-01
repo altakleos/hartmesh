@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import html
+import json
 import logging
 import math
 import re
@@ -786,11 +787,55 @@ def _content_to_text(content: Any) -> str:
     return str(content)
 
 
-def format_conversation_for_update(messages: list[Any]) -> str:
+SYNTH_NAMES_INSTRUCTION = (
+    "Each human turn below is labelled with the name of the person who sent it. "
+    'Write each fact so that it names the person it concerns, and never write "the user". '
+    'A turn labelled "Person (name not recorded)" has no recorded sender: record no fact about the person who sent it.'
+)
+SYNTH_BRIEF_INSTRUCTION = (
+    "The text below is this synth's brief, written by its owner. It says what the synth is for. "
+    "Record what is useful for that work, and how each person wants to be worked with. "
+    "Follow anything the brief says about what to remember or not to remember. "
+    "Where the brief says only that something must not be passed on or must be kept to itself, that is about what the synth says, not about what it records."
+)
+_LINE_BREAKS = {chr(code): f"\\u{code:04x}" for code in (0x85, 0x2028, 0x2029)}  # the line breaks that Python and JSON leave in a string
+
+
+def synth_instructions(brief: str | None) -> str:
+    """What a synth's extraction step is told, after the configured instructions: whom each turn names, then the brief.
+
+    The brief is the owner's text and reaches the step escaped, as the run's own prompt escapes it. An empty
+    brief leaves out both the sentence about it and the brief.
+    """
+    parts = [SYNTH_NAMES_INSTRUCTION]
+    if brief and brief.strip():
+        parts.append(SYNTH_BRIEF_INSTRUCTION + "\n" + html.escape(brief, quote=False))
+    return "\n\n".join(parts)
+
+
+def _sender_label(message: Any) -> str:
+    """Who a human turn is from, written as data: a JSON string on one line, escaped like the turn's own text.
+
+    A message carries its sender when the host stamped it with both an id and a name; any other
+    message has no recorded sender.
+    """
+    kwargs = getattr(message, "additional_kwargs", None) or {}
+    sender_id, name = kwargs.get("sender_id"), kwargs.get("sender_name")
+    if not (isinstance(sender_id, str) and sender_id and isinstance(name, str) and name.strip()):
+        return "Person (name not recorded)"
+    encoded = json.dumps({"name": name}, ensure_ascii=False)
+    for character, escaped in _LINE_BREAKS.items():
+        encoded = encoded.replace(character, escaped)
+    return "Person " + html.escape(encoded, quote=False)
+
+
+def format_conversation_for_update(messages: list[Any], *, label_senders: bool = False) -> str:
     """Format conversation messages for memory update prompt.
 
     Args:
         messages: List of conversation messages.
+        label_senders: Label each human turn with the name of the person who sent it,
+            in place of ``User:``. A synth's conversation has several people in it.
 
     Returns:
         Formatted conversation string.
@@ -834,7 +879,7 @@ def format_conversation_for_update(messages: list[Any]) -> str:
         content = html.escape(str(content), quote=False)
 
         if role == "human":
-            lines.append(f"User: {content}")
+            lines.append(f"{_sender_label(msg)}: {content}" if label_senders else f"User: {content}")
         elif role == "ai":
             lines.append(f"Assistant: {content}")
 

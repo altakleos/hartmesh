@@ -6,7 +6,7 @@ from _run_output_capture_test_support import capture_environment as capture_envi
 from _run_output_capture_test_support import output_store as output_store
 from test_telegram_supervisor import _supervisor_logging as _supervisor_logging
 from test_telegram_work_access_refusals import ACCESS_CASES
-from test_telegram_work_access_refusals import test_actual_start_press_explains_lost_inspect as access_press
+from test_telegram_work_access_refusals import test_actual_start_press_explains_a_lost_capability as access_press
 
 
 @pytest.mark.asyncio

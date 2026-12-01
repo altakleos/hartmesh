@@ -28,16 +28,14 @@ const processing = (...messages: Message[]): MessageGroup => ({
 const answer: MessageGroup = { id: "a", type: "assistant", messages: [text] };
 
 describe("extractWebPageKey", () => {
-  it("reads each of the twelve page keys and refuses any other", () => {
+  it("reads each of the ten page keys and refuses any other", () => {
     for (const key of [
-      "access",
       "files",
       "memory",
       "conversations",
       "work",
       "agentSettings",
-      "addAssistant",
-      "addEmployee",
+      "addSynth",
       "telegram",
       "scheduled",
       "account",
@@ -45,7 +43,8 @@ describe("extractWebPageKey", () => {
     ]) {
       expect(extractWebPageKey(offer(key))).toBe(key);
     }
-    expect(extractWebPageKey(offer("elsewhere"))).toBeNull();
+    for (const key of ["access", "addAssistant", "addEmployee", "elsewhere"])
+      expect(extractWebPageKey(offer(key))).toBeNull();
     expect(extractWebPageKey(offer("account", { version: 2 }))).toBeNull();
     expect(extractWebPageKey(offer("account", { kind: "page" }))).toBeNull();
     expect(extractWebPageKey(text)).toBeNull();
@@ -127,7 +126,12 @@ describe("extractAssignmentCard", () => {
       success_criteria: "Report verified gaps",
       due_text: null,
       due_at: null,
+      files: [],
     });
+    const named = ["/mnt/spaces/home/conversations/thread/outputs/a.txt"];
+    expect(extractAssignmentCard(proposal({ files: named }))?.files).toEqual(
+      named,
+    );
     expect(
       extractAssignmentCard(
         proposal({ due_text: "Friday", due_at: "2026-12-04T18:00:00-05:00" }),

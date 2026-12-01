@@ -11,6 +11,7 @@ from dataclasses import dataclass
 
 from app.channels.execution import ChannelUploadRefused
 from app.channels.inbound_leases import InboundFileLease
+from deerflow.runtime.runs.output_inventory import is_output_path
 from deerflow.utils.file_io import await_drained
 
 logger = logging.getLogger(__name__)
@@ -302,8 +303,7 @@ def _output_metadata(descriptors):
             raise ValueError("invalid-output-metadata") from None
         path, name, size = item["path"], item["filename"], item["size"]
         if (
-            not path.startswith("/mnt/user-data/outputs/")
-            or any(piece in {"", ".", ".."} for piece in path[len("/mnt/user-data/outputs/") :].split("/"))
+            not is_output_path(path)
             or "\\" in path
             or path in paths
             or name in {".", ".."}

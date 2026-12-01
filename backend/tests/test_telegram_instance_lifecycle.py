@@ -13,7 +13,7 @@ from test_telegram_supervisor import _supervisor_logging as _supervisor_logging
 from test_telegram_supervisor import build
 from test_telegram_threads import close
 
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentInstanceRow
+from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.agent_instances.work import AgentWorkRow
 from deerflow.persistence.telegram_bots.model import TelegramBotLinkEventRow
 
@@ -50,7 +50,7 @@ async def lifecycle(db, monkeypatch):
 
 
 @pytest.mark.parametrize("content", ["Can you answer?", "/settings", "/help"])
-@pytest.mark.parametrize("status,key", [("suspended", "agent.paused"), ("archived", "agent.retired")])
+@pytest.mark.parametrize("status,key", [("suspended", "agent.paused")])
 async def test_inactive_instance_keeps_polling_and_answers_fixed_status(lifecycle, status, key, content):
     from app.telegram_bots.render import render
 
@@ -60,7 +60,7 @@ async def test_inactive_instance_keeps_polling_and_answers_fixed_status(lifecycl
         await writer.execute(update(AgentInstanceRow).where(AgentInstanceRow.id == e.link.agent_ref).values(status=status))
     await e.supervisor.reconcile()
     assert e.supervisor.poll_task(e.link.id) is poll
-    assert (await e.db.links.get(e.link.id)).health == "agent_unavailable"
+    assert (await e.db.links.get(e.link.id)).health == "ok"
     sent_message(e.runtime.normal)
     assert await e.channel.handle_update(message(e, 2100, content=content))
     await asyncio.gather(*tuple(e.channel._ingress_tasks))
@@ -136,7 +136,7 @@ async def test_missing_or_failing_instance_service_never_means_deletion(lifecycl
         async def failed(*args):
             raise RuntimeError("Synthetic service read failure")
 
-        monkeypatch.setattr(e.live.authority, "instance_identity", failed)
+        monkeypatch.setattr(e.live.authority, "_instance_read", failed)
     await e.supervisor.reconcile()
     assert await e.db.links.get(e.link.id) is not None
     assert not await e.db.links.removed_for_owner(e.link.owner_user_id)
@@ -147,7 +147,7 @@ async def test_lost_use_keeps_polling_and_replies_at_most_once_an_hour(lifecycle
     e = lifecycle
     poll = e.supervisor.poll_task(e.link.id)
     async with e.db.sessions.begin() as writer:
-        await writer.execute(update(AgentInstanceGrantRow).where(AgentInstanceGrantRow.instance_id == e.link.agent_ref).values(permissions=2))
+        await writer.execute(e.db.access_lost())
     await e.supervisor.reconcile()
     assert e.supervisor.poll_task(e.link.id) is poll
     sent_message(e.runtime.normal)
@@ -155,7 +155,7 @@ async def test_lost_use_keeps_polling_and_replies_at_most_once_an_hour(lifecycle
         assert await e.channel.handle_update(message(e, identity, content="Can you answer?"))
         await asyncio.gather(*tuple(e.channel._ingress_tasks))
     texts = [call.parameters["text"] for call in e.runtime.normal.calls if call.endpoint == "sendMessage"]
-    assert len(texts) == 1 and "You no longer have access" in texts[0]
+    assert texts == ["This synth is not available to you."]
     assert e.runtime.service.bus.inbound_queue.empty()
     e.runtime.clock.advance(3600)
     sent_message(e.runtime.normal, identity=502)
@@ -164,11 +164,42 @@ async def test_lost_use_keeps_polling_and_replies_at_most_once_an_hour(lifecycle
     assert len([call for call in e.runtime.normal.calls if call.endpoint == "sendMessage"]) == 2
 
 
+@pytest.mark.parametrize("command", ["Can you answer?", "/work", "/help", "/privacy", "/settings"])
+async def test_a_removed_persons_chat_names_neither_the_synth_nor_its_owner_and_works_again_when_shared_again(lifecycle, command):
+    from uuid import uuid4
+
+    from deerflow.persistence.user.model import UserRow
+
+    e, owner = lifecycle, str(uuid4())
+    async with e.db.sessions.begin() as writer:
+        writer.add(UserRow(id=owner, email="new-owner@example.com", system_role="user"))
+        await e.db.hold(writer, e.link.agent_ref, e.link.owner_user_id, None, next_owner=owner)
+    await e.supervisor.reconcile()
+    assert (await e.db.links.get(e.link.id)).health == "agent_unavailable"
+    sent_message(e.runtime.normal)
+    assert await e.channel.handle_update(message(e, 2111, content=command))
+    await asyncio.gather(*tuple(e.channel._ingress_tasks))
+    texts = [call.parameters["text"] for call in e.runtime.normal.calls if call.endpoint == "sendMessage"]
+    assert texts == ["This synth is not available to you."]
+    assert not any(name in str(call.parameters) for call in e.runtime.normal.calls for name in ("Fixture employee", "new-owner@example.com"))
+    async with e.db.sessions.begin() as writer:
+        await e.db.hold(writer, e.link.agent_ref, e.link.owner_user_id, "shared")
+    await e.supervisor.reconcile()
+    link = await e.db.links.get(e.link.id)
+    assert link is not None and link.health == "ok"
+    assert await e.live.authority.target(link) == "ok"
+    e.runtime.clock.advance(3600)
+    assert await e.channel.handle_update(message(e, 2112, content="Can you answer now?"))
+    await asyncio.gather(*tuple(e.channel._ingress_tasks))
+    texts = [call.parameters["text"] for call in e.runtime.normal.calls if call.endpoint == "sendMessage"]
+    assert texts == ["This synth is not available to you."], "nothing is refused any more"
+
+
 async def test_reconcile_marks_renamed_profile_owed_and_schedules_owner_push(lifecycle):
     from datetime import UTC, datetime
 
     e = lifecycle
-    await e.db.links.finish_profile(e.link.id, token_revision=e.link.token_revision, version=1, bot_name="Fixture employee", locale="en-US", at=datetime.now(UTC), target={"name": "Fixture employee", "custody": "company"})
+    await e.db.links.finish_profile(e.link.id, token_revision=e.link.token_revision, version=1, bot_name="Fixture employee", locale="en-US", at=datetime.now(UTC), target={"name": "Fixture employee"})
     async with e.db.sessions.begin() as writer:
         await writer.execute(update(AgentInstanceRow).where(AgentInstanceRow.id == e.link.agent_ref).values(name="Renamed employee"))
     attempt = e.supervisor.profile_sync._attempt
@@ -187,7 +218,7 @@ async def test_reconcile_marks_renamed_profile_owed_and_schedules_owner_push(lif
     assert any(call.args[0].id == e.link.id for call in attempt.await_args_list)
 
 
-async def test_deleted_personal_instance_removes_owner_and_colleague_links(lifecycle):
+async def test_deleted_synth_removes_owner_and_colleague_links(lifecycle):
     from datetime import UTC, datetime
     from uuid import uuid4
 
@@ -200,8 +231,7 @@ async def test_deleted_personal_instance_removes_owner_and_colleague_links(lifec
     colleague = str(uuid4())
     async with e.db.sessions.begin() as writer:
         writer.add(UserRow(id=colleague, email="colleague@example.com", system_role="user"))
-        writer.add(AgentInstanceGrantRow(instance_id=e.link.agent_ref, user_id=colleague, permissions=1))
-        await writer.execute(update(AgentInstanceRow).where(AgentInstanceRow.id == e.link.agent_ref).values(custody="personal", owner_id=e.link.owner_user_id))
+        await e.db.hold(writer, e.link.agent_ref, colleague, "shared")
     await e.db.settings.ensure(colleague, timezone="UTC", locale="en-US")
     other = await e.db.links.add(owner_user_id=colleague, agent_kind="instance", agent_ref=e.link.agent_ref, bot_id=9_000_000_004, bot_username="colleague_fixture_bot", encrypted_token="wrapped-fixture", actor_id=colleague)
     other = await e.db.links.bind(
@@ -212,7 +242,7 @@ async def test_deleted_personal_instance_removes_owner_and_colleague_links(lifec
         username=None,
         code=code_of(await e.db.links.mint_code(other)),
         start_identity={"update_id": 2201, "message_id": 2201, "chat_id": 7_000_000_004},
-        hello_parts=[{"source_ref": {"key": "hello.assistant", "values": {"email": "colleague@example.com", "name": "Fixture employee", "product": "HartMesh", "role": None}}}, {"source_ref": {"key": "hello.privacy", "values": {}}}],
+        hello_parts=[{"source_ref": {"key": "hello.synth", "values": {"email": "colleague@example.com", "name": "Fixture employee", "product": "HartMesh", "role": None}}}, {"source_ref": {"key": "hello.privacy", "values": {}}}],
     )
     await e.db.links.end_pending(other.id, skip_reason="superseded")
     normal, updates = RecordingRequest(), RecordingRequest()
@@ -239,19 +269,19 @@ async def test_deleted_personal_instance_removes_owner_and_colleague_links(lifec
 
 
 @pytest.mark.parametrize("at_refresh", [False, True])
-@pytest.mark.parametrize("key", ["access.agent_off", "agent.paused", "agent.retired"])
+@pytest.mark.parametrize("key", ["access.agent_off", "agent.paused"])
 async def test_lifecycle_notice_is_retired_when_state_recovers_in_sdk_limiter(lifecycle, monkeypatch, key, at_refresh):
     e = lifecycle
     async with e.db.sessions.begin() as writer:
         if key == "access.agent_off":
-            await writer.execute(update(AgentInstanceGrantRow).values(permissions=2))
+            await writer.execute(e.db.access_lost())
         else:
-            await writer.execute(update(AgentInstanceRow).values(status="suspended" if key == "agent.paused" else "archived"))
+            await writer.execute(update(AgentInstanceRow).values(status="suspended"))
     limiter = e.channel.bot.rate_limiter
 
     async def recovered(delay):
         async with e.db.sessions.begin() as writer:
-            await writer.execute(update(AgentInstanceGrantRow).values(permissions=7))
+            await e.db.hold_every(writer, e.link.owner_user_id, "owner")
             await writer.execute(update(AgentInstanceRow).values(status="active"))
         limiter._short_hold_until = 0
 
@@ -304,7 +334,7 @@ async def test_automatic_rename_push_preserves_other_bots_expired_retry_window(l
     e.supervisor._channels[other.id] = second.channel
     sync = e.supervisor.profile_sync
     sync._failing_since[other.id] = datetime.now(UTC) - timedelta(hours=e.supervisor.config.profile.retry_hours + 1)
-    await e.db.links.finish_profile(e.link.id, token_revision=e.link.token_revision, version=1, bot_name="Fixture employee", locale="en-US", at=datetime.now(UTC), target={"name": "Fixture employee", "custody": "company"})
+    await e.db.links.finish_profile(e.link.id, token_revision=e.link.token_revision, version=1, bot_name="Fixture employee", locale="en-US", at=datetime.now(UTC), target={"name": "Fixture employee"})
     async with e.db.sessions.begin() as writer:
         await writer.execute(update(AgentInstanceRow).values(name="Renamed employee"))
     sync._attempt.reset_mock()
@@ -336,7 +366,7 @@ async def test_lifecycle_grant_read_drains_repeated_cancellation(lifecycle):
     completed = []
 
     def pause(connection, cursor, statement, parameters, context, many):
-        if "FROM agent_instances JOIN agent_instance_grants" in statement:
+        if "FROM agent_instance_grants JOIN agent_instances" in statement:
             entered.set()
             await_only(release.wait())
             completed.append(True)
@@ -353,7 +383,8 @@ async def test_lifecycle_grant_read_drains_repeated_cancellation(lifecycle):
         release.set()
         with pytest.raises(asyncio.CancelledError):
             await task
-        assert completed == [True]
+        # The lifecycle reads the grant twice (access to the synth, then its view); each completes.
+        assert completed and set(completed) == {True}
     finally:
         release.set()
         await asyncio.gather(task, return_exceptions=True)

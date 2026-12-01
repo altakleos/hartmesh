@@ -40,7 +40,7 @@ async def test_active_count_uses_durable_unresolved_attempts_beyond_a_page(work)
             )
     assert await service.count_active(actor=BOB, instance_id=instance.id) == 84
     async with sf() as session, session.begin():
-        (await session.get(AgentInstanceGrantRow, (instance.id, "bob"))).permissions = 1
+        await session.delete(await session.get(AgentInstanceGrantRow, (instance.id, "bob")))
     with pytest.raises(AgentDenied):
         await service.count_active(actor=BOB, instance_id=instance.id)
 

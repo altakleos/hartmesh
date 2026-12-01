@@ -22,7 +22,7 @@ async def queued(e):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("work_exports", ["done_event"], indirect=True)
+@pytest.mark.parametrize("work_exports", ["external_done_event"], indirect=True)
 async def test_done_source_retains_exact_event_attempt_and_recipient_redaction(work_exports):
     from deerflow.persistence.spaces.model import SpaceGrantRow
 
@@ -34,7 +34,7 @@ async def test_done_source_retains_exact_event_attempt_and_recipient_redaction(w
     assert source.key == "result.done" and source.person is None
     assert source.name == e.instance.name
     async with e.db.sessions.begin() as writer:
-        await writer.delete(await writer.get(SpaceGrantRow, (e.home.id, "human", e.actor.subject_id)))
+        await writer.delete(await writer.get(SpaceGrantRow, (e.source_space.id, "human", e.actor.subject_id)))
     redacted = await reader.read(e.link, item)
     assert redacted.work["outcome"]["sources"] == [{"kind": "unavailable", "current_contents": "not_checked"}]
     assert redacted.identity == source.identity
@@ -105,7 +105,10 @@ async def test_waiting_result_is_for_requester_and_names_current_reviewer(work_e
     assert source.key == "result.waiting_review" and source.person == e.reviewer.email
     assert item.silent is True
     async with e.db.sessions.begin() as writer:
-        (await writer.get(HumanInputRequestRow, item.request_id)).recipient_id = e.actor.subject_id
+        (await writer.get(HumanInputRequestRow, item.request_id)).recipient_id = None
+    assert (await reader.read(e.link, item)).person == e.reviewer.email
+    async with e.db.sessions.begin() as writer:
+        await e.db.hold(writer, e.instance.id, e.actor.subject_id, "owner")
     with pytest.raises(ProductSourceRetired):
         await reader.read(e.link, item)
 

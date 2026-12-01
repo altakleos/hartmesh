@@ -532,7 +532,9 @@ class CallbackRepository:
 
             try:
                 validate_media_reply_basis(_item(parent))
-                file_keyboard = any(value.get("stored_keyboard") and value.get("source_ref", {}).get("key") in {"file.out_failed", "file.too_large_out"} and file_warning_keyboard(value) == descriptors for value in parent.parts)
+                file_keyboard = any(
+                    value.get("stored_keyboard") and value.get("source_ref", {}).get("key") in {"file.out_failed", "file.out_busy", "file.too_large_out"} and file_warning_keyboard(value) == descriptors for value in parent.parts
+                )
             except ValueError:
                 raise CallbackRefused() from None
         if (
@@ -1061,18 +1063,6 @@ class CallbackRepository:
                         except ProductSourceRetired:
                             continue
                         show_proofs.add(saved.proof_id)
-                from app.telegram_bots.work_routing_origin import require_choice
-
-                choice_id = parent.payload["work_request_basis"]["choice_origin"].as_string()
-                for saved in await session.scalars(select(parent).where(choice_id.is_not(None))):
-                    identity = saved.payload["work_request_basis"]["choice_origin"]
-                    if type(identity) is not str:
-                        continue
-                    try:
-                        require_choice(by_id.get(identity), saved)
-                    except ProductSourceRetired:
-                        continue
-                    show_proofs.add(identity)
                 # A completed Stop is still part of the immutable group used by
                 # the remaining summary item controls; keep proof, never renew age.
                 live_groups = {row.group_id for row in rows if row.consumed_at is None}
@@ -1387,8 +1377,9 @@ class Prompts:
 
 
 class CallbackHandler:
-    def __init__(self, repository, *, execute):
-        self.repository, self.execute = repository, execute
+    def __init__(self, repository, *, execute, refusal=None):
+        # ``refusal(link, row)`` names why this person cannot use this button, ahead of the general answers.
+        self.repository, self.execute, self.refusal = repository, execute, refusal
 
     async def press(self, channel, query, *, captured_link=None):
         loop = asyncio.get_running_loop()
@@ -1419,6 +1410,13 @@ class CallbackHandler:
                 raise CallbackRefused() from None
             if row is None or row.link_id != captured.id or row.binding_generation != captured.binding_generation or row.chat_id != captured.chat_id or row.message_thread_id != _topic(getattr(message, "message_thread_id", None)):
                 raise CallbackRefused()
+            # Asked before adoption, which itself refuses once the bot is marked unavailable.
+            if self.refusal is not None and link is not None and link.state == "connected":
+                key = await self.refusal(link, row)
+                if not current():
+                    raise CallbackRefused() from None
+                if key is not None:
+                    raise CallbackRefused(key)
             if row.message_id is None or row.message_id == message.message_id:
                 if not current() or not await self.repository.adopt(
                     captured,

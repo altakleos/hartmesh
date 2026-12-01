@@ -8,10 +8,12 @@ from dataclasses import dataclass
 from sqlalchemy import and_, or_, select
 
 from app.telegram_bots.authority import AuthorityUnavailable, require
+from app.telegram_bots.instance_conversation import conversation_for
 from app.telegram_bots.links import BotLink
 from app.telegram_bots.policy import POLICIES, pending_discard
 from deerflow.agent_instances import agent_access
 from deerflow.agent_instances.agent_files import AgentFileRefusal, AgentFiles
+from deerflow.agent_instances.areas import CONVERSATION, root_of
 from deerflow.agent_instances.contract import AgentDenied
 from deerflow.agent_instances.service import AgentInstances
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
@@ -69,9 +71,9 @@ class _FileWrite:
     async def _check_snapshot(self, writer):
         bot, instance, grant, policy = TelegramBotLinkRow, AgentInstanceRow, agent_access.people(), TelegramInstancePolicyRow
         query = (
-            select(bot, instance, grant.permissions, policy.policy, SpaceRow.generation, UserRow, DisabledIdentityRow)
+            select(bot, instance, grant.c.access, policy.policy, SpaceRow.generation, UserRow, DisabledIdentityRow)
             .join(instance, instance.id == bot.agent_ref)
-            .join(grant, and_(grant.instance_id == instance.id, grant.user_id == bot.owner_user_id))
+            .join(grant, and_(grant.c.instance_id == instance.id, grant.c.user_id == bot.owner_user_id))
             .join(SpaceRow, SpaceRow.id == instance.home_id)
             .join(UserRow, UserRow.id == bot.owner_user_id)
             .outerjoin(policy, policy.instance_id == instance.id)
@@ -86,17 +88,16 @@ class _FileWrite:
             raise AgentDenied("The file input is no longer available")
         actual, target, permissions, policy_value, home_generation, user, _ = facts[0][:7]
         self.live_owner.check_snapshot(user, [row[6] for row in facts])
-        policy_value = "allowed" if target.custody == "personal" or policy_value is None else policy_value
+        policy_value = "allowed" if policy_value is None else policy_value
         if (
             any(getattr(actual, key) != getattr(self.link, key) for key in _SCOPE)
             or actual.state != "connected"
             or actual.health != "ok"
             or target.status != "active"
-            or target.custody not in {"personal", "company"}
             or (target.id, target.principal_id, target.home_id, target.generation, target.definition_revision)
             != (self.instance.id, self.instance.principal.subject_id, self.instance.home_id, self.instance.generation, self.instance.definition_revision)
             or home_generation != self.home_generation
-            or not agent_access.meets(permissions, agent_access.USE)
+            or not agent_access.meets(permissions)
             or policy_value not in POLICIES
             or policy_value == "off"
             or pending_discard(actual) is not None
@@ -107,7 +108,25 @@ class _FileWrite:
         # No await follows the joined grant/policy/account decision.
         self._current()
 
-    async def apply(self, *, operation_id, name, content, size):
+    async def conversation(self, topic=None):
+        """The conversation this file is given in. Its place is fixed before the file is written."""
+        self._current()
+        thread = await conversation_for(self.authority, self.link, topic)
+        self._current()
+        return thread
+
+    def _in_conversation(self, thread):
+        conversations = self.authority.app.state.agent_conversations
+
+        async def admit(writer, admitted):
+            await self._admit(writer, admitted)
+            if not await conversations._reads(writer, thread, self.link.owner_user_id):
+                raise AgentDenied("The file input is no longer available")
+            self._current()
+
+        return admit
+
+    async def apply(self, *, operation_id, name, content, size, thread=None):
         """Own the direct attributed write, including its buffer users, to settlement."""
 
         async def perform():
@@ -122,15 +141,16 @@ class _FileWrite:
             self._current()
             if type(name) is not str or not name or "/" in name or "\\" in name:
                 raise AgentFileRefusal("invalid-name")
+            target = thread or await self.conversation()
             return await self.writer.apply(
                 instance=self.instance,
                 requester=PrincipalRef("human", self.link.owner_user_id),
                 operation_id=operation_id,
                 action="put",
-                path="uploads/" + name,
+                path=f"{root_of(CONVERSATION, target)}/uploads/{name}",
                 content=content,
                 size=size,
-                admission=self._admit,
+                admission=self._in_conversation(target),
             )
 
         return await await_drained(perform())
@@ -153,7 +173,7 @@ async def prepare_file_write(authority, link, *, current):
         instance = await authority.instance_view(link)
         check()
         if instance.status != "active":
-            raise AgentFileRefusal("agent-not-active", name=instance.name)
+            raise AgentFileRefusal("synth-paused", name=instance.name)
         await require(link.owner_user_id, "agents:read", "threads:read", "threads:write", "runs:create")
         check()
         from app.gateway.storage_spaces import require_execution

@@ -14,10 +14,29 @@ class UnprintableDenied(AgentDenied):
         raise AssertionError("exception wording must not be inspected")
 
 
-@pytest.mark.parametrize("kind,key", [("respond", "denied.respond"), ("decide", "denied.decide"), ("accept", "denied.accept"), ("changes_requested", "denied.changes"), ("route", "denied.route"), ("other", "denied.other")])
+@pytest.mark.parametrize("kind,key", [("respond", "denied.respond"), ("decide", "denied.decide"), ("accept", "denied.accept"), ("changes_requested", "denied.changes"), ("route", "denied.other"), ("other", "denied.other")])
 def test_denial_uses_kind_and_class_without_exception_wording(kind, key):
     assert errors.text_key_for(kind, UnprintableDenied("private words")) == key
-    assert errors.text_key_for(kind, CeilingRefused()) == key
+
+
+@pytest.mark.parametrize("kind", ["respond", "decide", "accept", "changes_requested", "stop", "other"])
+def test_a_missing_account_permission_never_names_the_owner(kind):
+    """What the account may do is not who owns the synth, so no action gives an owner-only sentence for it."""
+    assert errors.text_key_for(kind, CeilingRefused()) == "denied.permission"
+    assert errors.text_key_for(kind, UnprintableDenied("private words", reason="not-owner")) != "denied.permission"
+
+
+@pytest.mark.parametrize("kind", ["respond", "decide", "accept", "changes_requested", "stop", "other"])
+def test_an_account_without_access_says_the_synth_is_not_available(kind):
+    from app.telegram_bots.authority import AccessOff
+
+    assert errors.text_key_for(kind, AccessOff()) == "access.agent_off"
+
+
+@pytest.mark.parametrize("kind,key", [("respond", "denied.respond"), ("decide", "denied.decide"), ("accept", "denied.accept"), ("changes_requested", "denied.changes")])
+@pytest.mark.parametrize("reason", ["not-owner", "ownerless"])
+def test_the_owner_only_sentences_stay_for_what_only_the_owner_may_do(kind, key, reason):
+    assert errors.text_key_for(kind, AgentDenied("private words", reason=reason)) == key
 
 
 @pytest.mark.parametrize("kind", ["decide", "accept"])
@@ -35,22 +54,20 @@ def act(kind="respond", state="done", reason=None, **body):
     return SimpleNamespace(kind=kind, state=state, reason=reason, body=body)
 
 
-@pytest.mark.parametrize("permissions,expected", [(3, "ask.cant_saved"), (7, "ask.cant_saved_manager")])
-def test_cannot_reason_uses_manager_wording_but_wrong_recipient_does_not(permissions, expected):
+@pytest.mark.parametrize("permissions,expected", [("shared", "ask.cant_saved"), ("owner", "ask.cant_saved_manager")])
+@pytest.mark.parametrize("disposition", ["cannot_provide", "wrong_recipient"])
+def test_cannot_reason_uses_the_owners_wording_whatever_was_saved(permissions, expected, disposition):
     from app.telegram_bots.work_outcomes import outcome_text
 
-    cannot = outcome_text(act(disposition="cannot_provide"), purpose="information", permissions=permissions, attempt_status=None)
-    assert cannot.key == expected and cannot.open_assignment == (permissions == 7)
-    wrong = outcome_text(act(disposition="wrong_recipient"), purpose="information", permissions=permissions, attempt_status=None)
-    assert wrong.key == "ask.cant_saved" and not wrong.open_assignment
-    assert wrong.route_question == (permissions == 7)
+    cannot = outcome_text(act(disposition=disposition), purpose="information", permissions=permissions, attempt_status=None)
+    assert cannot.key == expected and cannot.open_assignment == (permissions == "owner")
 
 
 @pytest.mark.parametrize("running", [True, False])
 def test_supplied_answer_distinguishes_running_from_saved_for_later(running):
     from app.telegram_bots.work_outcomes import outcome_text
 
-    shown = outcome_text(act(disposition="supplied", text="Exact <answer>"), purpose="information", permissions=3, attempt_status="running" if running else None)
+    shown = outcome_text(act(disposition="supplied", text="Exact <answer>"), purpose="information", permissions="shared", attempt_status="running" if running else None)
     assert shown.key == ("ask.saved_running" if running else "ask.saved_next")
     assert shown.open_assignment != running and shown.echo == "Exact <answer>"
 
@@ -59,14 +76,14 @@ def test_supplied_answer_distinguishes_running_from_saved_for_later(running):
 def test_plain_reply_to_management_request_is_only_a_comment(purpose):
     from app.telegram_bots.work_outcomes import outcome_text
 
-    shown = outcome_text(act(disposition="supplied", text="A comment"), purpose=purpose, permissions=7, attempt_status=None)
+    shown = outcome_text(act(disposition="supplied", text="A comment"), purpose=purpose, permissions="owner", attempt_status=None)
     assert shown.key == "decide.comment_saved" and not shown.open_assignment and shown.echo is None
 
 
 def test_unknown_pending_keeps_waiting_and_uncertain_offers_exact_action_retry():
     from app.telegram_bots.work_outcomes import outcome_text
 
-    options = dict(purpose="information", permissions=7, attempt_status=None)
+    options = dict(purpose="information", permissions="owner", attempt_status=None)
     assert outcome_text(act(state="pending"), **options) is None
     uncertain = outcome_text(act(state="uncertain"), **options)
     assert uncertain.key == "act.unconfirmed" and uncertain.retry_action and not uncertain.open_assignment
@@ -74,32 +91,31 @@ def test_unknown_pending_keeps_waiting_and_uncertain_offers_exact_action_retry()
     assert waiting.key == "decide.wait" and not waiting.retry_action
 
 
-def test_route_conflict_requires_current_basis_to_select_refresh():
-    from app.telegram_bots.work_outcomes import outcome_text
-
-    options = dict(purpose="information", permissions=7, attempt_status=None)
-    assert outcome_text(act("route", state="conflict"), **options).key == "tap.failed"
-    shown = outcome_text(act("route", state="conflict"), request_changed=True, **options)
-    assert shown.key == "stale.changed_resend" and shown.refresh_request
-
-
 @pytest.mark.parametrize("locale", ["en", "zh-CN"])
 def test_outcome_previews_escape_full_typed_content_and_keep_navigation_web_only(locale):
     from app.telegram_bots.work_outcomes import present_outcome
 
     note = "<unsafe & complete> " * 100 + "😀" * 2000
-    result = present_outcome(act("changes_requested", note=note), purpose="review", permissions=7, attempt_status=None, locale=locale, values={"name": "Taylor"})
+    result = present_outcome(act("changes_requested", note=note), purpose="review", permissions="owner", attempt_status=None, locale=locale, values={"name": "Taylor"})
     assert len(result.parts) > 1
     assert "".join(part["visible_text"] for part in result.parts).count("<unsafe & complete>") == 100
     assert all("<unsafe" not in part["html"] for part in result.parts)
     assert result.text.open_assignment and not result.text.retry_action
 
 
-@pytest.mark.parametrize("kind,key", [("decide", "decide.saved_next"), ("accept", "review.done_line"), ("changes_requested", "review.changes_saved"), ("route", "request.routed")])
+@pytest.mark.parametrize("kind", ["respond", "decide", "accept", "changes_requested"])
+@pytest.mark.parametrize("reason,key", [("ceiling", "denied.permission"), ("access-off", "access.agent_off")])
+def test_an_action_refused_for_the_account_says_so(kind, reason, key):
+    from app.telegram_bots.work_outcomes import outcome_text
+
+    assert outcome_text(act(kind, state="refused", reason=reason), purpose="review", permissions="owner", attempt_status=None).key == key
+
+
+@pytest.mark.parametrize("kind,key", [("decide", "decide.saved_next"), ("accept", "review.done_line"), ("changes_requested", "review.changes_saved")])
 def test_success_kind_selects_fixed_outcome(kind, key):
     from app.telegram_bots.work_outcomes import present_outcome
 
-    shown = present_outcome(act(kind, note="Preserved request"), purpose="review", permissions=7, attempt_status=None, locale="en", values={"name": "Taylor", "time": "10:20", "person": "Casey"})
+    shown = present_outcome(act(kind, note="Preserved request"), purpose="review", permissions="owner", attempt_status=None, locale="en", values={"name": "Taylor", "time": "10:20", "person": "Casey"})
     assert shown.text.key == key
     assert shown.parts
 
@@ -108,7 +124,7 @@ def test_success_kind_selects_fixed_outcome(kind, key):
 def test_unsettled_attempt_does_not_promise_that_the_answer_will_be_read(status):
     from app.telegram_bots.work_outcomes import present_outcome
 
-    shown = present_outcome(act(disposition="supplied", text="Answer"), purpose="information", permissions=3, attempt_status=status, locale="en", values={"name": "Taylor"})
+    shown = present_outcome(act(disposition="supplied", text="Answer"), purpose="information", permissions="shared", attempt_status=status, locale="en", values={"name": "Taylor"})
     assert shown.text.key == "ask.saved_waiting" and not shown.text.open_assignment
     assert "will read" not in "".join(part["visible_text"] for part in shown.parts)
 
@@ -117,6 +133,6 @@ def test_unsettled_attempt_does_not_promise_that_the_answer_will_be_read(status)
 def test_later_web_activation_uses_only_confirmed_saved_effect_wording(kind, key):
     from app.telegram_bots.work_outcomes import present_outcome
 
-    shown = present_outcome(act(kind, disposition="supplied", text="Answer", note="Note"), purpose="information", permissions=7, attempt_status="running", continued=True, locale="en", values={"name": "Taylor"})
+    shown = present_outcome(act(kind, disposition="supplied", text="Answer", note="Note"), purpose="information", permissions="owner", attempt_status="running", continued=True, locale="en", values={"name": "Taylor"})
     assert shown.text.key == key
     assert "has not" not in "".join(part["visible_text"] for part in shown.parts)

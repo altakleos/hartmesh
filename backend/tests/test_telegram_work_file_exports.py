@@ -1,6 +1,7 @@
 """Work result files use canonical outcome sources and current human grants."""
 
 from dataclasses import replace
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
@@ -14,23 +15,24 @@ from test_work_execution import activation, run_record
 from deerflow.agent_instances.work_contract import DelegateWork, WorkSource
 from deerflow.agent_instances.work_execution import WorkExecution
 from deerflow.agent_instances.work_execution_contract import ReportWork
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 from deerflow.persistence.agent_instances.work import AgentWorkRow
-from deerflow.persistence.spaces.model import SpaceGrantRow
-from deerflow.spaces.contract import Permission, SpaceDenied
+from deerflow.spaces.contract import SpaceDenied
 
 
 @pytest_asyncio.fixture
 async def work_exports(work_delivery, tmp_path, monkeypatch, request):
     e = await prepare_file_home(work_delivery, tmp_path, monkeypatch)
     mode = getattr(request, "param", None)
+    # A result whose file is in a Space that is no synth's Home.
+    external = mode is not None and mode.startswith("external_")
+    mode = mode.removeprefix("external_") if external else mode
     album = mode == "done_album_event"
     if album:
         mode = "done_event"
     long_suggestion = mode == "done_long_suggestion_event"
-    suggestion = mode in {"done_suggestion_event", "done_long_suggestion_event", "review_suggestion_event"}
-    if mode == "review_suggestion_event":
-        mode = "review_event"
+    suggestion = mode in {"done_suggestion_event", "done_long_suggestion_event", "review_suggestion_event", "waiting_suggestion_event"}
+    if mode in {"review_suggestion_event", "waiting_suggestion_event"}:
+        mode = mode.replace("_suggestion", "")
     elif suggestion:
         mode = "done_event"
     if mode in {"review_event", "review_empty_event", "done_event", "waiting_event", "unrouted_event"}:
@@ -54,41 +56,26 @@ async def work_exports(work_delivery, tmp_path, monkeypatch, request):
     e.http_app.state.storage_spaces = e.files
     e.instance = await e.file_service.get(actor=e.actor, instance_id=e.link.agent_ref)
     e.home = await e.files.registry.get(actor=e.instance.principal, space_id=e.home.id)
-    await e.files.mkdir(actor=e.instance.principal, space_id=e.home.id, expected_generation=e.home.generation, operation_id=uuid4().hex, path="outputs")
-    await e.files.write(actor=e.instance.principal, space_id=e.home.id, expected_generation=e.home.generation, operation_id=uuid4().hex, path="outputs/result.txt", content=b"verified result", create=True)
-    async with e.db.sessions.begin() as writer:
-        writer.add(SpaceGrantRow(space_id=e.home.id, principal_kind="human", subject_id=e.actor.subject_id, permissions=int(Permission.READ | Permission.EXPORT)))
-    if mode == "waiting":
-        from app.gateway.auth.models import User
-        from deerflow.persistence.agent_instances.model import AgentInstanceRow
-
-        e.reviewer = await e.live.users.create_user(User(email="result-reviewer@example.com"))
-        async with e.db.sessions.begin() as writer:
-            writer.add(AgentInstanceGrantRow(instance_id=e.instance.id, user_id=str(e.reviewer.id), permissions=7))
-            writer.add(SpaceGrantRow(space_id=e.home.id, principal_kind="human", subject_id=str(e.reviewer.id), permissions=int(Permission.READ)))
-            (await writer.get(AgentInstanceRow, e.instance.id)).supervisor_id = str(e.reviewer.id)
-    if mode == "unrouted":
-        from deerflow.persistence.agent_instances.model import AgentInstanceRow
-
-        async with e.db.sessions.begin() as writer:
-            (await writer.get(AgentInstanceRow, e.instance.id)).supervisor_id = "missing-reviewer"
+    await e.files.write(actor=e.instance.principal, space_id=e.home.id, expected_generation=e.home.generation, operation_id=uuid4().hex, path="library/result.txt", content=b"verified result", create=True)
     e.source_space = e.home
-    if album or mode in {"external", "review_album"}:
+    if external or album or mode in {"external", "review_album"}:
         from deerflow.spaces.contract import Custody, MutationMode
 
         e.source_space = await e.files.create(actor=e.actor, name="Shared evidence", custody=Custody.personal(e.actor), mode=MutationMode.NATIVE)
-        await e.files.mkdir(actor=e.actor, space_id=e.source_space.id, expected_generation=e.source_space.generation, operation_id=uuid4().hex, path="outputs")
-        await e.files.write(actor=e.actor, space_id=e.source_space.id, expected_generation=e.source_space.generation, operation_id=uuid4().hex, path="outputs/result.txt", content=b"external result", create=True)
-    sources = [WorkSource(space_id=e.source_space.id, path="outputs/result.txt")]
+        await e.files.mkdir(actor=e.actor, space_id=e.source_space.id, expected_generation=e.source_space.generation, operation_id=uuid4().hex, path="library")
+        await e.files.write(actor=e.actor, space_id=e.source_space.id, expected_generation=e.source_space.generation, operation_id=uuid4().hex, path="library/result.txt", content=b"external result", create=True)
+    sources = [WorkSource(space_id=e.source_space.id, path="library/result.txt")]
     if album or mode == "review_album":
         from test_telegram_output_planning import png_header
 
         sources = []
         for space, actor in ((e.home, e.instance.principal), (e.source_space, e.actor)):
-            await e.files.write(actor=actor, space_id=space.id, expected_generation=space.generation, operation_id=uuid4().hex, path="outputs/picture.png", content=png_header(2, 2), create=True)
-            sources.append(WorkSource(space_id=space.id, path="outputs/picture.png"))
+            await e.files.write(actor=actor, space_id=space.id, expected_generation=space.generation, operation_id=uuid4().hex, path="library/picture.png", content=png_header(2, 2), create=True)
+            sources.append(WorkSource(space_id=space.id, path="library/picture.png"))
     if mode == "review_empty":
         sources = []
+    # A result reported before sources were limited to shared places; these tests deliver its files.
+    e.human.work._admit_sources = AsyncMock()
     review = {"review_required": True} if mode in {"review", "review_album", "review_empty", "waiting", "unrouted"} else {"review_required": False} if mode == "done" else {}
     record = await e.human.work.delegate(actor=e.actor, instance_id=e.instance.id, request=DelegateWork(operation_id=uuid4().hex, objective="Report the findings", success_criteria="Provide evidence", **review))
     conversations = e.http_app.state.agent_conversations
@@ -103,6 +90,16 @@ async def work_exports(work_delivery, tmp_path, monkeypatch, request):
     if suggestion:
         await scope.report(execution, ReportWork(operation_id=uuid4().hex, expected_revision=current["revision"], action="suggest", statement="S" * 4096 if long_suggestion else "Review the older evidence next."))
         current = (await scope.context(execution))["work"]
+    if mode in {"waiting", "unrouted"}:
+        from app.gateway.auth.models import User
+
+        # The result waits for the owner: a colleague, or nobody.
+        owner_id = None
+        if mode == "waiting":
+            e.reviewer = await e.live.users.create_user(User(email="result-reviewer@example.com"))
+            owner_id = str(e.reviewer.id)
+        async with e.db.sessions.begin() as writer:
+            await e.db.hold(writer, e.instance.id, e.actor.subject_id, "shared", next_owner=owner_id)
     await scope.report(execution, ReportWork(operation_id=uuid4().hex, expected_revision=current["revision"], action="outcome", statement="The findings are verified.", sources=sources))
     await scope.finish(execution, run, settled=True)
     e.result = await e.human.work.get(actor=e.actor, instance_id=e.instance.id, work_id=record["id"])
@@ -138,12 +135,12 @@ async def test_canonical_result_file_exports_as_recipient_without_workspace(work
     e = work_exports
     access = await prepare(e)
     assert await access.read(max_bytes=50) == b"verified result"
-    assert e.export_calls == [(e.actor, e.home.id, "outputs/result.txt", 50)]
-    assert e.native_reads == ["outputs/result.txt"]
+    assert [(call[0].subject_id, *call[1:]) for call in e.export_calls] == [(e.actor.subject_id, e.home.id, "library/result.txt", 50)]
+    assert e.native_reads == ["library/result.txt"]
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("change", ["outcome", "evidence", "source", "assignment", "instance_grant", "space_grant"])
+@pytest.mark.parametrize("change", ["outcome", "evidence", "source", "assignment", "access"])
 async def test_changed_result_authority_prevents_native_read(work_exports, change):
     from app.telegram_bots.producer import ProductSourceRetired
     from deerflow.agent_instances.contract import AgentDenied
@@ -157,15 +154,13 @@ async def test_changed_result_authority_prevents_native_read(work_exports, chang
         elif change == "evidence":
             row.outcome = {**row.outcome, "evidence_revision": 2}
         elif change == "source":
-            row.outcome = {**row.outcome, "sources": [{"kind": "space_file", "space_id": e.home.id, "path": "outputs/other.txt"}]}
+            row.outcome = {**row.outcome, "sources": [{"kind": "space_file", "space_id": e.home.id, "path": "library/other.txt"}]}
         elif change == "assignment":
             row.assignment_revision += 1
             row.outcome_assignment_revision = row.assignment_revision
             row.outcome = {**row.outcome, "assignment_revision": row.assignment_revision}
-        elif change == "instance_grant":
-            (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.actor.subject_id))).permissions = 1
         else:
-            (await writer.get(SpaceGrantRow, (e.home.id, "human", e.actor.subject_id))).permissions = int(Permission.READ)
+            await e.db.hold(writer, e.instance.id, e.actor.subject_id, None)
     with pytest.raises((ProductSourceRetired, AgentDenied, SpaceDenied)):
         await access.read(max_bytes=50)
     assert not e.native_reads
@@ -215,7 +210,7 @@ async def test_result_proof_is_current_at_native_io_boundaries(work_exports, mon
     with pytest.raises(ProductSourceRetired):
         await access.read(max_bytes=50)
     assert changed
-    assert e.native_reads == (["outputs/result.txt"] if boundary == "after_read" else [])
+    assert e.native_reads == (["library/result.txt"] if boundary == "after_read" else [])
 
 
 @pytest.mark.asyncio
@@ -353,7 +348,32 @@ async def test_retirement_during_real_transaction_exit_drops_export(work_exports
         else:
             await access.authorize()
     assert live[0] is (retire != "lifetime")
-    assert e.native_reads == (["outputs/result.txt"] if operation == "read" else [])
+    assert e.native_reads == (["library/result.txt"] if operation == "read" else [])
+
+
+@pytest.mark.parametrize("path", [".agent-skill-packages/pack.txt", "stray.txt"])
+@pytest.mark.asyncio
+async def test_a_result_source_in_no_area_of_the_synths_home_is_never_sent(work_exports, path):
+    """What lies at the Home's root, such as a skill package, belongs to no area that anyone with access opens."""
+    e = work_exports
+    if "/" in path:
+        await e.files.mkdir(actor=e.instance.principal, space_id=e.home.id, expected_generation=e.home.generation, operation_id=uuid4().hex, path=path.split("/")[0])
+    await e.files.write(actor=e.instance.principal, space_id=e.home.id, expected_generation=e.home.generation, operation_id=uuid4().hex, path=path, content=b"not for the recipient", create=True)
+    async with e.db.sessions.begin() as writer:
+        row = await writer.get(AgentWorkRow, e.result["id"])
+        row.outcome = {**row.outcome, "sources": [{"kind": "space_file", "space_id": e.home.id, "path": path}]}
+    access = await prepare(e)
+    with pytest.raises(SpaceDenied):
+        await access.read(max_bytes=50)
+    assert not e.native_reads
+
+
+def test_only_a_path_in_the_library_or_an_assignment_is_for_everyone():
+    from deerflow.agent_instances.earlier_files import for_everyone
+
+    assert for_everyone("library/plan.txt") and for_everyone("assignments/w/outputs/r.txt")
+    for path in ("conversations/t/outputs/a.txt", "before-upgrade/outputs/a.txt", ".agent-skill-packages/pack.txt", "stray.txt", "../library/a.txt", ""):
+        assert not for_everyone(path), path
 
 
 @pytest.mark.asyncio
@@ -362,5 +382,5 @@ async def test_result_source_outside_agent_home_never_substitutes_home_bytes(wor
     e = work_exports
     access = await prepare(e)
     assert await access.read(max_bytes=50) == b"external result"
-    assert e.export_calls == [(e.actor, e.source_space.id, "outputs/result.txt", 50)]
+    assert e.export_calls == [(e.actor, e.source_space.id, "library/result.txt", 50)]
     assert e.source_space.id != e.instance.home_id

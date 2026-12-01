@@ -27,6 +27,8 @@ from .output_inventory import (
     NoAdmittedOutputView,
     build_event_inventory_evidence,
     inventory_document_to_dict,
+    is_output_path,
+    is_outputs_root,
     output_receipt_digest,
     presentation_fragment_digest,
     validate_inventory_document,
@@ -42,7 +44,7 @@ def _field(value, key, default=None):
 
 
 def _paths(value):
-    if not isinstance(value, (list, tuple)) or any(type(path) is not str or not path.startswith(_ROOT + "/") or any(part in {"", ".", ".."} for part in path[len(_ROOT) + 1 :].split("/")) for path in value):
+    if not isinstance(value, (list, tuple)) or any(type(path) is not str or not is_output_path(path) for path in value):
         raise OutputEvidenceError()
     return tuple(dict.fromkeys(value))
 
@@ -60,13 +62,18 @@ def inventory_scan(before, after):
     """Join positive facts from the same two existing finite output scans."""
     snapshots = (before, after)
     scope = None
-    roots = []
+    observed = []
     for snapshot in snapshots:
         observations = getattr(snapshot, "root_observations", ())
-        roots.append(observations[0].state if len(observations) == 1 and observations[0].name == "outputs" and observations[0].virtual_prefix == _ROOT else None)
+        # One outputs root: the compatibility one, or a synth run's own folder.
+        single = observations[0] if len(observations) == 1 and observations[0].name == "outputs" and is_outputs_root(observations[0].virtual_prefix) else None
+        observed.append((single.virtual_prefix, single.state) if single is not None else (None, None))
+    prefixes = {prefix for prefix, _state in observed}
+    root = prefixes.pop() if len(prefixes) == 1 and None not in prefixes else _ROOT
+    roots = [state if prefix == root else None for prefix, state in observed]
     excluded = getattr(before, "scan_excluded_dir_names", None)
     if excluded is not None and excluded == getattr(after, "scan_excluded_dir_names", None):
-        scope = dict(version=1, kind="managed_outputs_regular_changes", virtual_root=_ROOT, excluded_dir_names=list(excluded))
+        scope = dict(version=1, kind="managed_outputs_regular_changes", virtual_root=root, excluded_dir_names=list(excluded))
     if scope is not None and roots == ["opened", "opened"] and all(snapshot is not None and not snapshot.truncated and snapshot.text_cache_dir is None for snapshot in snapshots):
         return dict(state="complete", source="managed_outputs", scope=scope, before_root="opened", after_root="opened", produced_paths=get_changed_output_paths(before, after))
     reason = "truncated" if any(getattr(snapshot, "truncated", False) for snapshot in snapshots) else "unavailable"

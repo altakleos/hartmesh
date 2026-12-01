@@ -4,7 +4,7 @@ function mount(root, context) {
   const title = document.createElement("h2");
   title.textContent = "Supply quote details";
   const note = document.createElement("p");
-  note.textContent = "Optional field-format check. Commercial facts await AI employee assessment; submitting does not resume Work.";
+  note.textContent = "Optional field-format check. Commercial facts await synth assessment; submitting does not resume Work.";
   const fallback = document.createElement("a");
   fallback.href = "/workspace/attention";
   fallback.textContent = "Open generic Attention controls";

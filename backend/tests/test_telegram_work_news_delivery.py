@@ -48,7 +48,6 @@ async def test_current_colleague_notice_reaches_sdk_without_work_controls(work_d
 @pytest.mark.asyncio
 @pytest.mark.parametrize("change", ["event", "work", "grant", "claim", "preferences"])
 async def test_news_final_sdk_snapshot_refuses_source_or_authority_change(work_delivery, monkeypatch, change):
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
     from deerflow.persistence.agent_instances.work import AgentWorkEventRow, AgentWorkRow
     from deerflow.persistence.telegram_bots.model import TelegramPersonSettingsRow
 
@@ -67,7 +66,7 @@ async def test_news_final_sdk_snapshot_refuses_source_or_authority_change(work_d
                 elif change == "work":
                     (await writer.get(AgentWorkRow, row.work_id)).objective = "Different assignment title"
                 elif change == "grant":
-                    (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.actor.subject_id))).permissions = 1
+                    await e.db.hold(writer, e.instance.id, e.actor.subject_id, None)
                 elif change == "claim":
                     row.claim_id = "different-claim"
                 else:
@@ -144,6 +143,7 @@ async def test_protected_colleague_show_edits_actual_teaser_without_starting_wor
 async def long_review_news(e):
     from uuid import uuid4
 
+    from _telegram_work_test_support import previous_owner
     from test_agent_work_records import command
     from test_telegram_work_event_intents import activate, setup
 
@@ -157,7 +157,8 @@ async def long_review_news(e):
     await scope.finish(execution, run, settled=True)
     await worker.tick()
     current = await e.human.work.get(actor=e.actor, instance_id=e.instance.id, work_id=work["id"])
-    await e.human.work.command(actor=peer, instance_id=e.instance.id, work_id=work["id"], request=command(current, "changes_requested", note="x" * 4070))
+    async with previous_owner(e, peer):
+        await e.human.work.command(actor=peer, instance_id=e.instance.id, work_id=work["id"], request=command(current, "changes_requested", note="x" * 4070))
     await worker.tick()
     async with e.db.sessions() as reader:
         return _item(await reader.scalar(select(TelegramOutboxRow).where(TelegramOutboxRow.work_id == work["id"], TelegramOutboxRow.payload["work_event_intent"]["key"].as_string() == "result.changes")))

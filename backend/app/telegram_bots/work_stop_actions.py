@@ -7,7 +7,7 @@ from sqlalchemy.orm import aliased
 
 from app.telegram_bots.authority import AccessOff, AuthorityUnavailable, CeilingRefused, internal_request, require
 from app.telegram_bots.work_stop_retries import STOP_REPEATS as STOP_REPEATS
-from app.telegram_bots.work_stop_retries import StopRetryMethods
+from app.telegram_bots.work_stop_retries import StopRetryMethods, capture_stop_scope
 from deerflow.agent_instances import agent_access
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied, Refusal
 from deerflow.agent_instances.work_contract import WorkCommand
@@ -67,15 +67,15 @@ class StopActionMethods(StopRetryMethods):
             current = await self.work.get(actor=PrincipalRef("human", link.owner_user_id), instance_id=link.agent_ref, work_id=work_id)
             attempt = current["attempt"]
             body = WorkCommand(operation_id=operation_id, expected_revision=current["revision"], expected_assignment_revision=current["assignment_revision"], action="stop", attempt_id=attempt_id)
-            scope = None
-            if attempt is not None and attempt["id"] == attempt_id and attempt["status"] in {"starting", "running"}:
-                scope = {"attempt_id": attempt_id, "thread_id": attempt["thread_id"], "run_id": attempt["run_id"], "state": "awaiting_command", "attempts": 0, "not_before": None}
             owner = await prepare_work_owner(self.authority, link.owner_user_id)
             async with self.outbox._writer(link.id) as (writer, _current):
                 if admission is not None:
                     await admission(writer, None)
                 await self._stage_work_act(link, kind="stop", request_id=None, work_id=work_id, request=body, owner=owner, session=writer)
                 row = await writer.get(TelegramActRow, operation_id, populate_existing=True)
+                scope = None
+                if attempt is not None and attempt["id"] == attempt_id and attempt["status"] in {"starting", "running"}:
+                    scope = await capture_stop_scope(writer, work_id=work_id, attempt_id=attempt_id)
                 row.stop_dispatch = scope
                 if scope is None:
                     row.state, row.reason = "refused", "no-running-attempt"
@@ -454,7 +454,7 @@ class StopDispatchProjection(StopProjection):
             or saved.cancel_requested_at is not None
             and saved.kind not in {"edit", "cancel"}
             or (attempt.id, attempt.thread_id, attempt.run_id, attempt.status, attempt.requester_id) != (original["id"], original["thread_id"], original["run_id"], original["status"], original["requester_id"])
-            or not agent_access.manages(permissions, agent_access.MANAGE_WORK)
+            or not agent_access.manages(permissions)
             and attempt.requester_id != self.act.owner_user_id
             or (event.action, event.actor_kind, event.actor_id) != (self.act.kind, "human", self.act.owner_user_id)
             or not same_body(event.request, self.act.body)

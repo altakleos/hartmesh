@@ -12,7 +12,8 @@ legacy-channel closure; an absent environment key means on. See
 `deploy/compose/README.md`.
 
 Keep startup out of config loading. Use socket-free fakes and test credentials.
-Recheck Use and connection names before sending greetings or privacy replies.
+Recheck access and connection names for replies, profile writes and notices.
+Hide inaccessible synth IDs. Paused synths allow retained-file reads.
 Use `authority.internal_request` only after live owner ceilings and bot-scope checks.
 
 `work_text_inputs.py` routes plain text for shown Work prompts and,
@@ -68,23 +69,16 @@ runtime installs it. Result notices, events and repair:
 [Work guidance](../../docs/TELEGRAM_WORK.md). Stale callbacks refresh only
 unreserved controls or exact conclusive conflicts; retained input has its own owner. Known
 non-effect confirmation refusals use `work_refusal_recovery.py` before retry.
-Routing refresh preserves unresolved and collected journals. Explicit Retry validates the whole shown
+Explicit Retry validates the whole shown
 outcome and original Act body, then serializes one attempt for that displayed
 attempt count. Delivery ACK and both kinds of shown controls share
 `acknowledged_parts`; keep full typed receipts before any control authority.
-Work outcomes fence controls, receipts, sources and claims. Receipt observation never retries actions. Decision edits follow confirmed callback ancestry and show the Work event time. Routing
-results edit only their command’s exact ACKed selection; missing/incompatible
-anchors rematerialize current receipt content without another command.
-A receipt-owned V3 outcome can carry a manager’s wrong-person routing choices.
-Admission rechecks its canonical response, full ACK and selected person in the
-final writer; replay retains the separate original routing operation. V4 refreshes
-retain a consumed choice as reply ownership and never reopen completed input.
-Source drift holds that refresh for repair; retention preserves its exact evidence.
-Routing V5/V6 has a dedicated recipient/account source and cannot use ordinary
-question recovery. Source-aware routing refresh/Show/repair retain ACK history and
-unresolved actions; fresh controls await full delivery. Recipient-choice admission atomically reserves the original
-operation and group; a missing reserved journal never becomes a fresh action.
-Work effects lock instance → link → Act, recheck authority after providers, and
+Work outcomes fence controls, receipts, sources and claims. Receipt observation never retries actions. Decision edits follow confirmed callback ancestry and show the Work event time.
+A question waits for the synth's owner and is passed to nobody: `questions.py`
+says whose it is, and only the owner's effects commit. `work_passed_on.py` closes
+unfinished actions and unsent notices of earlier releases that passed one on; their
+buttons answer `stale.not_waiting`. Start names no conversation. A saved Start that
+names one is closed as `conversation-changed`, never sent. Work effects lock instance → link → Act, recheck authority after providers, and
 check receipts before fresh admission. Full ACK seals input and continuation.
 Result refresh preserves media ACKs; changed origin events retire delivery.
 Notices, output, question/status updates, pins: [Work guide](../../docs/TELEGRAM_WORK.md).
@@ -108,18 +102,20 @@ locale cache. An already-started SQL unit remains owned through cleanup beyond
 that budget.
 Past the acknowledgement `_tell_press_failed` owns the outcome: a refusal's key or
 `tap.failed`, as a reply. A spent row or a keyless refusal stays silent, having lost
-to a press that worked or is working. `_source_for` reads the thread to tell a deleted
+to a press that worked or is working. `execute_callback` asks
+`press_permissions.permission_denial` first and after any failure: a missing account
+permission is `denied.permission`, never an owner-only text. `_source_for` reads the thread to tell a deleted
 conversation from a failing Gateway. `keyboard_cleanup_row` takes spent buttons off
 their message in the writer that spends them.
 
-`agent_lists.py` projects at most 20 Use-qualified entries from the Gateway’s
+`agent_lists.py` projects at most 20 entries the person has access to from the Gateway’s
 500-entry page. `agent_list_source.py` owns drained HTTP/role/Work reads;
-Inspect gates details and Attention owns recipient eligibility. Semantic lines
+access gates details, and only an owner's questions count as waiting. Semantic lines
 fit both locales and render in the current language. `agent_list_authority.py`
-joins owner/role limits/binding/targets/Open-bots/claim in the final SDK check.
+joins owner/binding/targets/Open-bots/claim in the final SDK check.
 Stale lists retire without blocking later messages. Ordinary bots dispatch
-`/assistants` and `/employees` to `handle_list`; their Work words only point to
-those chats. Instance/custom bots do not acquire these ordinary-chat commands.
+`/synths` to `handle_list`, owned synths first; their Work words only point to
+those chats. Instance/custom bots do not acquire this ordinary-chat command.
 
 Work navigation, result drafts, reviews and refusals:
 [Work delivery guide](../../docs/TELEGRAM_WORK.md). Read before changing
@@ -142,10 +138,10 @@ forms and network cards without a scheduler. Only Telegram input closes a card.
 Before answering, `_waiting_source` checks for a newer run. Closing skips that check.
 Instance site prompts use the publication scope to explain that temporary access
 covers all conversations and assignments. Planning, the SDK limiter and the action
-writer check current Manage. See [network admission](../../docs/TELEGRAM_TURN_EXECUTION.md#instance-network-cards).
+writer check the current owner. See [network admission](../../docs/TELEGRAM_TURN_EXECUTION.md#instance-network-cards).
 `network_denials.py` qualifies dropped denials from exact-run artifacts and complete
 inventory. `network_notices.py` saves button-free V8 trailers with their primary;
-delivery requires its acknowledgement and fresh scope/manager wording checks.
+delivery requires its acknowledgement and fresh scope/owner wording checks.
 Terminal questions separate only pure host-proven denial artifacts; other structured
 content stays accounted for. Their original source guard also owns the V8 writer.
 `human_input_source.py`
@@ -250,7 +246,7 @@ because one refused button would otherwise fail the whole upload.
 
 `pages.page_address` uses only the configured base, stored target and supplied
 identities. Restricted instance tabs need current grants; Memory also needs the
-`memory:read` ceiling, and adding an AI employee needs administrator authority.
+`memory:read` ceiling and the owner.
 Web pages still enforce access. No handover is a sign-in capability.
 
 `voice.resolve_transcriber` rereads configured model entries and never obtains
@@ -631,8 +627,8 @@ survive to the report while exception text stays out of the log.
 connection and supported owner-scoped target. Fixed product/status sources need
 no private-read ceiling; withdrawn execution-only permissions do not suppress a
 saved acknowledgement. Missing/disabled/released/inert accounts refuse delivery;
-unreadable config/provider/target state waits. Instance policy comes from current
-host custody and the stored employee setting; an unreadable policy waits rather
+unreadable config/provider/target state waits. Instance policy comes from the
+setting stored for that agent; an unreadable policy waits rather
 than selecting unprotected delivery. Disposable lifecycle notices have separate current
 context/protection checks so `access.off` can follow account disablement.
 Prepare live config off-loop, pass its mode to `account_refusal`, and call
@@ -653,22 +649,27 @@ profiles, Work-event ingestion and strangers are in [the bot lifecycle](../../do
 Read it before changing `recovery.py`, `recovery_authority.py`, `threads.py`, `polling.py`,
 `supervisor.py`, `profile.py`, `avatar.py`, `strangers.py`, or those paths of `links.py`.
 
-Instance conversation/publication and employee-policy authority use the same
-host binding and current grant. Read [their lifecycle rules](../../docs/TELEGRAM_BOT_LIFECYCLE.md#instance-conversations-and-policy)
+`render._who_reads` composes the privacy line and the memory notice of the first
+and privacy messages from `sharing` and the reader; `_render_source` takes both
+facts at delivery. `access.agent_off` names neither the synth nor its owner and settles first.
+
+Instance conversation/publication and policy authority use the same
+host binding and current access. Read [their lifecycle rules](../../docs/TELEGRAM_BOT_LIFECYCLE.md#instance-conversations-and-policy)
 before changing `publication_authority.py`, `policy.py`, `presentation.py`,
 `roles.py`, or instance delivery.
 Lifecycle deletion requires a confirmed deleted row; missing service authority
 keeps the link. Public profile target evidence lives in `notices.profile_target`.
-Browser setup requires current Use, employee policy and execution readiness
+Every synth has a policy: its owner changes it, everyone with access reads its
+value. Browser setup requires current access, the policy and execution readiness
 before token inspection. It repeats preflight after the token roundtrip, then
 borrows the capacity writer for locked instance/grant and policy checks on the
 same service/engine. Final human/service authority follows every capacity read.
-Same-bot token repair keeps current Use checks but remains available during
+Same-bot token repair keeps current access checks but remains available during
 policy/execution holds or archival; a different-bot replacement uses new-setup
 rules. Exact committed replacement receipts still settle without fresh mutation.
 Suspended instances remain connectable;
 provisioning, deleted and archived instances do not. No readiness/provider read
-opens another session inside that writer. Profile 4 adds Work/Assign to instance
-menus; ordinary and custom scopes stay fixed.
+opens another session inside that writer. Profile 5 gives ordinary bots
+`/synths`; a raised `PROFILE_VERSION` republishes every bot's menu once.
 
 Managed turns run with `recursion_limit` 1000 (`EXECUTION_RUN_CONFIG` in `app/channels/manager.py`), matching web chats and scheduled runs; a configured channel session value overrides it and the Gateway clamps to `max_recursion_limit`.

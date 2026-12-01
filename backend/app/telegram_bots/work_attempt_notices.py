@@ -31,7 +31,7 @@ class AttemptNotice:
         event, attempt = AgentWorkEventRow, AgentWorkAttemptRow
         cause, supervisor = aliased(event), aliased(UserRow)
         intervened = exists(select(cause.id).where(cause.work_id == event.work_id, cause.revision > activation.revision, cause.revision < event.revision, cause.action.in_(("stop", "edit", "cancel"))).correlate(event, activation))
-        result = query.add_columns(RunRow, intervened, supervisor.email).outerjoin(RunRow, RunRow.run_id == attempt.run_id).outerjoin(supervisor, supervisor.id == AgentInstanceRow.supervisor_id)
+        result = query.add_columns(RunRow, intervened, supervisor.email).outerjoin(RunRow, RunRow.run_id == attempt.run_id).outerjoin(supervisor, supervisor.id == AgentInstanceRow.owner_id)
         if self.no_result:
             result = (
                 result.add_columns(AgentConversationRow, ThreadMetaRow, RunEventRow)
@@ -106,9 +106,8 @@ class AttemptNotice:
         values = {
             "name": instance.name,
             "reason": reason,
-            "supervisor": supervisor,
+            "owner": supervisor,
             "reader_is_manager": manager,
-            "reader_is_supervisor": instance.supervisor_id == self.link.owner_user_id,
             "reader_is_administrator": user.system_role == "admin" and not limited,
             "progress": event.result.get("progress", ""),
             "thread_id": thread_id,

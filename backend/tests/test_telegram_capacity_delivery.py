@@ -37,7 +37,6 @@ async def test_capacity_caption_uses_actual_visible_task_and_missing_time(work_d
 @pytest.mark.asyncio
 @pytest.mark.parametrize("change", ["grant", "objective", "person"])
 async def test_capacity_caption_never_sends_foreign_facts_changed_at_final_wait(work_delivery, monkeypatch, change):
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
     from deerflow.persistence.agent_instances.work import AgentWorkRow
     from deerflow.persistence.user.model import UserRow
 
@@ -52,7 +51,7 @@ async def test_capacity_caption_never_sends_foreign_facts_changed_at_final_wait(
             changed.append(True)
             async with e.db.sessions.begin() as writer:
                 if change == "grant":
-                    (await writer.get(AgentInstanceGrantRow, (foreign_id, e.link.owner_user_id))).permissions = 1
+                    await e.db.hold(writer, foreign_id, e.link.owner_user_id, None)
                 elif change == "objective":
                     (await writer.get(AgentWorkRow, work_id)).objective = "Changed after capture"
                 else:

@@ -16,8 +16,7 @@ import {
   ProviderSupportLink,
 } from "@/components/workspace/instances/execution-notice";
 import { usePersonName } from "@/components/workspace/person-name";
-import type { AgentInstance } from "@/core/agent-instances/api";
-import { useAuth } from "@/core/auth/AuthProvider";
+import type { SynthView } from "@/core/agent-instances/synths";
 import type { ExecutionReason } from "@/core/features/api";
 import { useBranding, useStorage } from "@/core/features/hooks";
 import { useI18n } from "@/core/i18n/hooks";
@@ -94,7 +93,7 @@ export function TelegramBotRow({
 
   const run = async (key: TelegramKey) => {
     if (key === "action.connect") {
-      openTelegramSetup(target);
+      if (target) openTelegramSetup(target);
       return;
     }
     if (!bot) {
@@ -149,10 +148,10 @@ export function TelegramBotRow({
     <li
       className="flex flex-wrap items-start gap-3 rounded-lg border p-3 [overflow-wrap:anywhere]"
       data-telegram-row={view.row}
-      data-telegram-target={telegramTargetOf(target)}
+      data-telegram-target={target ? telegramTargetOf(target) : undefined}
       tabIndex={-1}
     >
-      <BotPicture target={target} />
+      {target ? <BotPicture target={target} /> : null}
       <div className="min-w-32 flex-1 space-y-1">
         <div className="font-medium break-words">{name}</div>
         {Array.from(name).length > NAME_MAX ? (
@@ -160,7 +159,7 @@ export function TelegramBotRow({
             {strings.profile.nameCut({ shortened: displayNameOf(name) })}
           </p>
         ) : null}
-        {target.kind === "custom_agent" ? (
+        {target?.kind === "custom_agent" ? (
           <p className="text-muted-foreground text-xs">
             {strings.kind.custom_agent}
           </p>
@@ -175,11 +174,7 @@ export function TelegramBotRow({
           </p>
         ))}
         {view.execution ? (
-          <TelegramExecutionNotice
-            reason={view.execution.reason}
-            name={name}
-            custody={row.instance?.custody}
-          />
+          <TelegramExecutionNotice reason={view.execution.reason} name={name} />
         ) : null}
         {view.row === 13 && view.lines[0]?.values.admin ? (
           <ProviderSupportLink
@@ -262,34 +257,28 @@ export function TelegramBotRow({
   );
 }
 
-function InstanceKind({ instance }: { instance: AgentInstance }) {
+function InstanceKind({ instance }: { instance: SynthView }) {
   const { t } = useI18n();
-  const { user } = useAuth();
+  const copy = t.telegramBots.kind;
+  const owner = usePersonName(
+    instance.access === "owner" ? "" : (instance.owner_id ?? ""),
+  );
   return (
     <p className="text-muted-foreground text-xs">
-      {instance.custody === "company" ? (
-        t.telegramBots.kind.employee
-      ) : instance.owner_id && instance.owner_id !== user?.id ? (
-        <ColleagueKind owner={instance.owner_id} />
-      ) : (
-        t.telegramBots.kind.assistant({})
-      )}
+      {instance.access === "owner"
+        ? copy.synth
+        : instance.owner_id === null
+          ? copy.synthOwnerless
+          : copy.synthOwned({ owner: owner ?? "…" })}
     </p>
   );
-}
-function ColleagueKind({ owner }: { owner: string }) {
-  const { t } = useI18n();
-  const name = usePersonName(owner);
-  return <>{t.telegramBots.kind.assistant({ owner: name ?? "…" })}</>;
 }
 export function TelegramExecutionNotice({
   reason,
   name,
-  custody,
 }: {
   reason: ExecutionReason | null;
   name?: string;
-  custody?: AgentInstance["custody"];
 }) {
   const reader = useTelegramReader();
   const branding = useBranding();
@@ -299,7 +288,6 @@ export function TelegramExecutionNotice({
       area="agent"
       reason={reason}
       name={name}
-      kind={custody}
       administrator={reader.admin}
       provider={branding.providerName}
       supportURL={branding.supportURL}

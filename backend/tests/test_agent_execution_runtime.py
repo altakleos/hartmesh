@@ -12,7 +12,7 @@ from deerflow.spaces.contract import PrincipalRef
 
 def execution():
     definition = DefinitionSnapshot.capture(owner_id="creator", config={"name": "analyst", "skills": [], "mcp_plugins": [], "memory_enabled": True}, soul="ADOPTED INSTANCE INSTRUCTIONS")
-    instance = InstanceIdentity("a" * 32, PrincipalRef("nonhuman", "agent:" + "a" * 32), "Analyst", "company", None, "creator", PrincipalRef("human", "supervisor"), definition.revision, "b" * 32, "active", 2)
+    instance = InstanceIdentity("a" * 32, PrincipalRef("nonhuman", "agent:" + "a" * 32), "Analyst", "owner", "creator", definition.revision, "b" * 32, "active", 2, "shared")
     return AgentExecution(instance, PrincipalRef("human", "requester"), definition, 1, SimpleNamespace(), "chat", "c" * 32)
 
 
@@ -136,18 +136,18 @@ def test_instance_bash_does_not_resolve_requester_integration_credentials(monkey
     assert calls == []
 
 
-def test_instance_presentation_maps_only_its_home_outputs():
+def test_instance_presentation_maps_only_its_own_conversations_folder():
     from deerflow.tools.builtins.present_file_tool import resolve_presented_filepath
 
     runtime = SimpleNamespace(context={"thread_id": "chat", "user_id": "requester", AGENT_EXECUTION_CONTEXT_KEY: execution()}, state={"thread_data": execution().thread_paths})
-    for path in ("/mnt/spaces/home/outputs/result.md", "/mnt/user-data/outputs/result.md"):
+    for path in ("/mnt/spaces/home/conversations/chat/outputs/result.md", "/mnt/user-data/outputs/result.md"):
         virtual, actual = resolve_presented_filepath(runtime, path)
-        assert virtual == "/mnt/user-data/outputs/result.md"
-        assert str(actual) == "/mnt/spaces/home/outputs/result.md"
+        assert virtual == str(actual) == "/mnt/spaces/home/conversations/chat/outputs/result.md"
     import pytest
 
-    with pytest.raises(ValueError):
-        resolve_presented_filepath(runtime, "/mnt/spaces/home/outputs/../private.md")
+    for path in ("/mnt/spaces/home/conversations/chat/outputs/../../other/private.md", "/mnt/spaces/home/outputs/result.md"):
+        with pytest.raises(ValueError):
+            resolve_presented_filepath(runtime, path)
 
 
 def test_runtime_cleanup_handles_legacy_missing_configurable():

@@ -484,9 +484,7 @@ def test_from_chat_revalidates_managed_conversation_before_saving(monkeypatch):
     allowed = True
 
     async def current_management(*_args, **_kwargs):
-        from deerflow.agent_instances.contract import AgentPermission
-
-        if not allowed and _kwargs.get("permission") == AgentPermission.MANAGE:
+        if not allowed:
             raise HTTPException(404, "Agent conversation is unavailable")
         return True
 

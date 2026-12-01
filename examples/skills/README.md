@@ -39,5 +39,5 @@ retry receipts. Their SKILL.md files describe persistence scope and one-output
 overrides. Procedure owns `include_caveats`/`heading`; comparison owns
 `show_delivery`/`project`. They import neither core nor reporting settings code.
 These independent implementations share a tested pattern, not a platform service.
-See [AI employee qualification](../../docs/AI_EMPLOYEE_QUALIFICATION.md) for the
+See [Synth qualification](../../docs/AI_EMPLOYEE_QUALIFICATION.md) for the
 distinct consumer, lifecycle, native, browser and actual-model evidence tiers.

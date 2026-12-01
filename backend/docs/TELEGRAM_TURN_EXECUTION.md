@@ -1,10 +1,13 @@
 # Managed turn execution
 
+Where this guide says Use or Inspect, read access to the agent; where it says Manage,
+read its owner.
+
 A Telegram message to the ordinary chat or a custom agent runs through the existing
 channel manager and sender. `ChatTurns` (`app/telegram_bots/turns.py`) owns it from
 the accepted input to its last delivery, with the queue, Stop and Try again. Files,
 voice notes, questions and slash skills join this path; the module guide covers
-them. AI assistants, AI employees and Work are not on it. Schema stays
+them. Synths and Work are not on it. Schema stays
 `0044_telegram_assistant_ids`, configuration stays 55.
 
 ## Submission and observation
@@ -169,9 +172,10 @@ recovery's to end.
 
 ## Instance file writes
 
-`instance_file_exports.prepare_file_export` separately authorizes outbound files
-as the bound human. Current Use and Inspect precede original Home READ/EXPORT;
-exports never require execution readiness or consult a resident. A final joined
+`instance_file_exports.prepare_file_export` authorizes outbound files as the
+bound human with current access to the conversation. The retained file is
+readable while the synth is paused. The export uses the original Home's
+READ and EXPORT rights and can run without a resident. A final joined
 snapshot under the Space writer checks the binding, instance and Home generations,
 current grants, policy and live account before and after native reads. The same
 authorization can be repeated without reading bytes at the SDK dispatch boundary.
@@ -360,7 +364,11 @@ without this receipt are not automatically republished or upgraded. No extra
 outbox retention pin or schema change is required.
 
 
-## Instance output delivery
+## Synth output delivery
+
+Before opening file bytes and again before dispatch, apply the web read rule to
+the original conversation. Participants can receive previously presented files
+while the synth is paused.
 
 The existing claimed sender consumes instance `export` descriptors by calling
 `SpaceFiles.export_file` through the human-authorized Home bridge. It reserves
@@ -382,7 +390,7 @@ same reservation and original source. A large file produces `file.too_large_out`
 missing/unavailable files produce `file.out_failed` with saved explicit retry.
 Missing Inspect or human READ/EXPORT produces `file.no_access` without controls.
 A failed captioned file restores the independently verified text first. The
-access explanation resolves the current instance name and supervisor as the
+access explanation resolves the current synth name and owner as the
 recipient, and every instance text dispatch keeps its current Use/policy fence.
 
 
@@ -393,7 +401,7 @@ runtime already excludes non-managers and assignment execution from raising it.
 A retained request cannot keep manager authority after a grant changes:
 `HumanInputs` checks current Use/Manage, instance/link/account and policy in its
 borrowed action writer, including before commit. A refused press stages no answer
-and writes no network Act; `net.blocked_ask` uses current instance/supervisor and
+and writes no network Act; `net.blocked_ask` uses current synth and owner and
 support values. Current manager responses retain the existing durable publication
 confirmation and next-run network middleware protocol.
 

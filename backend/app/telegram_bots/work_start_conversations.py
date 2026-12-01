@@ -1,36 +1,32 @@
-"""One conversation recovery child retains the original Start consent and CAS."""
+"""Starts that earlier releases saved with a second, recovered conversation.
+
+Every attempt of an assignment now runs in the assignment's own conversation, so
+nothing is added here: a saved Start and its child are read, shown, closed and
+kept as long as their messages need them.
+"""
 
 import hashlib
 import json
 from collections.abc import Mapping
-from datetime import datetime, timedelta
 
 from sqlalchemy import select
 
 from app.telegram_bots.acts import _snapshot
-from app.telegram_bots.authority import AuthorityUnavailable, require
-from app.telegram_bots.work_actions import _ACT_SCOPE, _SCOPE, same_body, thaw
-from app.telegram_bots.work_authority import prepare_work_owner
-from app.telegram_bots.work_start_actions import link_matches
-from deerflow.agent_instances.contract import AgentDenied
+from app.telegram_bots.work_actions import _ACT_SCOPE, same_body, thaw
+from deerflow.agent_instances.work import UNRESOLVED
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow
 from deerflow.persistence.telegram_bots.model import TelegramActRow
-from deerflow.spaces.contract import PrincipalRef
 
 CONVERSATION_REFUSALS = frozenset({"conversation-changed", "conversation-mismatch", "space-changed"})
-ACTIVATION_KINDS = frozenset({"activate", "activate_context"})
 
 
 def context_child_id(identity):
     return hashlib.sha256((identity + ":conversation").encode()).hexdigest()[:32]
 
 
-def context_deadline(root):
-    deadline = root.first_attempt_at + timedelta(hours=1)
-    marker = (root.continuation or {}).get("activation_parent")
-    if marker is not None:
-        deadline = min(deadline, datetime.fromisoformat(marker["authorized_at"]) + timedelta(hours=1))
-    return deadline
+def names_conversation(act):
+    """Whether this saved Start named the conversation it would run in."""
+    return act.kind in {"activate", "activate_context"} and isinstance(act.body, Mapping) and "thread_id" in act.body
 
 
 def source_signature(root):
@@ -88,10 +84,6 @@ async def operation_absent(session, identity):
     return attempt is None and event is None
 
 
-async def original_absent(session, root):
-    return await operation_absent(session, root.id)
-
-
 async def fence_context_child(writer, root, *, now):
     """The caller's binding writer fences both generations atomically."""
     if not root.operation_ids and "activation_context" not in (root.continuation or {}):
@@ -113,37 +105,6 @@ async def fence_context_child(writer, root, *, now):
     return reserved is not None or child.state == "uncertain"
 
 
-async def context_receipt(acts, root):
-    from app.telegram_bots.work_actions import request_for
-    from deerflow.agent_instances.work_execution import WorkExecution
-
-    marker = context_plan(root)
-    async with acts.session_factory() as reader:
-        child = await reader.get(TelegramActRow, marker["child_id"])
-        if child is None:
-            return None
-        require_context_child(root, _snapshot(child))
-        if not await original_absent(reader, root):
-            raise ValueError("conflicting-activation-context")
-        child = _snapshot(child)
-    receipt = await WorkExecution(acts.work).activation_receipt(actor=PrincipalRef("human", root.owner_user_id), instance_id=root.instance_id, work_id=root.work_id, request=request_for(child.kind, child.body, identity=child.id))
-    if receipt is None:
-        return None
-    async with acts.session_factory() as reader:
-        actual = await reader.get(TelegramActRow, child.id, populate_existing=True)
-        if actual is None:
-            raise ValueError("missing-activation-context-child")
-        child = _snapshot(actual)
-        events = list(await reader.scalars(select(AgentWorkEventRow).where(AgentWorkEventRow.operation_id == child.id)))
-        attempts = list(await reader.scalars(select(AgentWorkAttemptRow).where(AgentWorkAttemptRow.activation_id == child.id)))
-        if len(events) != 1 or len(attempts) != 1:
-            raise ValueError("ambiguous-activation-context-operation")
-        event, attempt = events[0], attempts[0]
-        receipt = thaw(child.result) if child.state == "done" else receipt
-        qualify_context_receipt(root, child, event, attempt, receipt)
-    return {"activation_context_child_id": child.id, "receipt": thaw(receipt)}
-
-
 def qualify_child_operation(child, event, attempt, *, allow_absent=False):
     if allow_absent and event is None and attempt is None:
         return
@@ -158,34 +119,7 @@ def qualify_child_operation(child, event, attempt, *, allow_absent=False):
         raise ValueError("invalid-activation-context-operation")
 
 
-def exact_runless_promise(child, event, attempt, *, deadline):
-    from app.telegram_bots.notifications import aware
-    from deerflow.agent_instances.work import UNRESOLVED
-
-    if event is None and attempt is None:
-        return False
-    qualify_child_operation(child, event, attempt)
-    return attempt.run_id is None and attempt.status in UNRESOLVED and aware(attempt.created_at) < deadline and aware(event.created_at) < deadline
-
-
-async def existing_context_promise(acts, root):
-    marker = context_plan(root)
-    async with acts.session_factory() as reader:
-        child = await reader.get(TelegramActRow, marker["child_id"])
-        if child is None or not await original_absent(reader, root):
-            return False
-        child = _snapshot(child)
-        require_context_child(root, child)
-        events = list(await reader.scalars(select(AgentWorkEventRow).where(AgentWorkEventRow.operation_id == child.id)))
-        attempts = list(await reader.scalars(select(AgentWorkAttemptRow).where(AgentWorkAttemptRow.activation_id == child.id)))
-        if len(events) != 1 or len(attempts) != 1:
-            return False
-        return exact_runless_promise(child, events[0], attempts[0], deadline=context_deadline(root))
-
-
 def qualify_context_receipt(root, child, event, attempt, receipt):
-    from deerflow.agent_instances.work import UNRESOLVED
-
     require_context_child(root, child)
     qualify_child_operation(child, event, attempt)
     if (
@@ -199,165 +133,35 @@ def qualify_context_receipt(root, child, event, attempt, receipt):
         raise ValueError("invalid-activation-context-receipt")
 
 
-async def complete_context_child(acts, root, result):
-    receipt = await context_receipt(acts, root)
-    if (
-        receipt is None
-        or not isinstance(result, Mapping)
-        or result.get("activation_context_child_id") != receipt["activation_context_child_id"]
-        or not same_body(result.get("receipt", {}).get("activation_receipt"), receipt["receipt"]["activation_receipt"])
-    ):
-        raise ValueError("invalid-activation-context-receipt")
-    child = await acts._work_record(receipt["activation_context_child_id"])
-    settled = await acts._complete_activation(child, receipt["receipt"])
-    if settled.state != "done":
-        raise ValueError("unsettled-activation-context-child")
-    return {"activation_context_child_id": child.id, "receipt": thaw(settled.result)}
+async def close_saved_start(acts, act):
+    """Close a Start saved with a conversation, without sending it and without a child.
 
-
-async def end_context(acts, root, *, uncertain=False):
-    async with acts.outbox._writer(root.link_id) as (writer, _link):
-        row = await writer.get(TelegramActRow, root.id, with_for_update=True, populate_existing=True)
-        if row is None or not same_body(row.body, root.body) or not same_body(row.continuation, root.continuation) or row.state == "done":
-            return root if row is None else _snapshot(row)
-        marker = context_plan(_snapshot(row))
-        row.continuation = {**thaw(row.continuation), "activation_context": {**thaw(marker), "phase": "ended"}}
-        row.updated_at = acts.outbox.clock()
-        if uncertain:
-            row.state = "uncertain"
+    While an attempt it was admitted to is unresolved, only the host may settle
+    that attempt, so the Start waits for it and is then closed the same way.
+    """
+    if act.state == "done" or act.state in {"refused", "conflict"} and not _context_open(act):
+        return act
+    async with acts.outbox._writer(act.link_id) as (writer, _link):
+        row = await writer.get(TelegramActRow, act.id, with_for_update=True, populate_existing=True)
+        if row is None or any(getattr(row, key) != getattr(act, key) for key in _ACT_SCOPE) or not same_body(row.body, act.body):
+            raise ValueError("unsupported-work-act")
+        if row.state == "done" or row.state in {"refused", "conflict"} and not _context_open(row):
+            return _snapshot(row)
+        child = await writer.get(TelegramActRow, context_child_id(row.id), with_for_update=True, populate_existing=True) if row.kind == "activate" else None
+        ids = [row.id] + ([child.id] if child is not None else [])
+        waits = await writer.scalar(select(AgentWorkAttemptRow.id).where(AgentWorkAttemptRow.activation_id.in_(ids), AgentWorkAttemptRow.status.in_(UNRESOLVED)).limit(1))
+        now = acts.outbox.clock()
+        for member in (row, child):
+            if member is None or member.state in {"done", "refused", "conflict"}:
+                continue
+            member.state, member.reason, member.updated_at = "uncertain" if waits else "refused", "conversation-changed", now
+        if not waits and _context_open(row):
+            row.continuation = {**thaw(row.continuation), "activation_context": {**thaw(row.continuation["activation_context"]), "phase": "ended"}}
+            row.updated_at = now
         await writer.flush()
         return _snapshot(row)
 
 
-async def plan_context(acts, root, *, reason, attempt_current):
-    """Persist the answered original refusal before preparing any new resource."""
-    if root.kind != "activate" or root.operation_ids or "activation_context" in (root.continuation or {}):
-        return None
-    receipt = await acts.receipt_for(root)
-    if receipt is not None:
-        return await acts._complete_activation(root, receipt)
-    root = await acts._activation_outcome(root, state="refused", reason=reason, answered=True)
-    link = await acts.links.get(root.link_id)
-    if not link_matches(link, root):
-        return root
-    owner = await prepare_work_owner(acts.authority, root.owner_user_id)
-    async with acts.outbox._writer(root.link_id) as (writer, current):
-        row = await writer.get(TelegramActRow, root.id, with_for_update=True, populate_existing=True)
-        if (
-            row is None
-            or any(getattr(row, key) != getattr(root, key) for key in _ACT_SCOPE)
-            or not same_body(row.body, root.body)
-            or not same_body(row.continuation, root.continuation)
-            or row.state != "refused"
-            or row.reason != reason
-            or row.attempts != root.attempts
-            or row.cancel_requested_at is not None
-            or current is None
-            or any(getattr(current, key) != getattr(link, key) for key in _SCOPE)
-            or not await original_absent(writer, root)
-        ):
-            return root
-        row.operation_ids = [context_child_id(root.id)]
-        row.continuation = {
-            **thaw(row.continuation),
-            "activation_context": {
-                "version": 1,
-                "child_id": row.operation_ids[0],
-                "reason": reason,
-                "source_signature": source_signature(root),
-                "answered_attempt": root.attempts,
-                "authorized_at": root.first_attempt_at.isoformat(),
-                "phase": "planning",
-            },
-        }
-        row.updated_at = acts.outbox.clock()
-        await writer.flush()
-        await owner(root.owner_user_id, writer)
-        if not attempt_current() or acts.outbox.clock() >= context_deadline(root):
-            raise AuthorityUnavailable()
-        return _snapshot(row)
-
-
-async def resume_context(acts, root, *, attempt_current, explicit=False, retry_expected=None):
-    """Recover the single deterministic child; never refresh original Work CAS."""
-    marker = context_plan(root)
-    receipt = await context_receipt(acts, root)
-    if receipt is not None:
-        return await acts._complete_activation(root, receipt)
-    if acts.outbox.clock() >= context_deadline(root) and not (explicit and await existing_context_promise(acts, root)):
-        return await end_context(acts, root, uncertain=True)
-    if root.state == "done" or root.cancel_requested_at is not None or not attempt_current():
-        return root
-    link = await acts.links.get(root.link_id)
-    if not link_matches(link, root):
-        raise AgentDenied("The action's binding is no longer current")
-    await acts._work_link(link, kind="activate", writable=True)
-    await require(root.owner_user_id, "agents:read", "agents:write", "runs:create", "threads:write")
-    async with acts.session_factory() as reader:
-        child = await reader.get(TelegramActRow, marker["child_id"])
-        if child is not None:
-            require_context_child(root, _snapshot(child))
-            child = _snapshot(child)
-        free = await original_absent(reader, root)
-    if not free:
-        return await end_context(acts, root, uncertain=True)
-    if child is None:
-        if marker["phase"] != "planning":
-            return await end_context(acts, root, uncertain=True)
-        conversation = await acts.authority.app.state.agent_conversations.create(
-            actor=PrincipalRef("human", root.owner_user_id),
-            instance_id=root.instance_id,
-            creation_id=marker["child_id"],
-            metadata={"channel_source": {"type": "im_channel", "provider": "telegram", "connection_id": link.connection_id}, "work_id": root.work_id},
-        )
-        owner = await prepare_work_owner(acts.authority, root.owner_user_id)
-        async with acts.outbox._writer(root.link_id) as (writer, current):
-            row = await writer.get(TelegramActRow, root.id, with_for_update=True, populate_existing=True)
-            if row is None:
-                return root
-            if not same_body(row.body, root.body) or not same_body(row.continuation, root.continuation) or row.cancel_requested_at is not None or row.state != "refused":
-                return _snapshot(row)
-            context_plan(_snapshot(row))
-            if current is None or any(getattr(current, key) != getattr(link, key) for key in _SCOPE) or current.state != "connected" or current.health != "ok" or not await original_absent(writer, root):
-                raise AuthorityUnavailable()
-            child_row = await writer.get(TelegramActRow, marker["child_id"], with_for_update=True, populate_existing=True)
-            if child_row is None:
-                if not await operation_absent(writer, marker["child_id"]):
-                    row.continuation = {**thaw(row.continuation), "activation_context": {**thaw(marker), "phase": "ended"}}
-                    row.state, row.updated_at = "uncertain", acts.outbox.clock()
-                    await writer.flush()
-                    return _snapshot(row)
-                now = acts.outbox.clock()
-                child_row = TelegramActRow(
-                    id=marker["child_id"],
-                    **{key: getattr(root, key) for key in _ACT_SCOPE if key != "kind"},
-                    kind="activate_context",
-                    body={**thaw(root.body), "operation_id": marker["child_id"], "thread_id": conversation["thread_id"]},
-                    continuation={"version": 1, "activation_context_parent": {"version": 1, "root_id": root.id, "source_signature": marker["source_signature"]}},
-                    state="pending",
-                    operation_ids=[],
-                    attempts=0,
-                    first_attempt_at=root.first_attempt_at,
-                    created_at=now,
-                    updated_at=now,
-                )
-                writer.add(child_row)
-                row.continuation = {**thaw(row.continuation), "activation_context": {**thaw(row.continuation["activation_context"]), "phase": "staged"}}
-                await writer.flush()
-            require_context_child(_snapshot(row), _snapshot(child_row))
-            await owner(root.owner_user_id, writer)
-            if not attempt_current() or acts.outbox.clock() >= context_deadline(root):
-                raise AuthorityUnavailable()
-            child = _snapshot(child_row)
-            root = _snapshot(row)
-    interval = acts.outbox.config.queue.retry_seconds if child.state == "waiting" and child.reason == "busy" else acts.outbox.config.acts.retry_seconds
-    if not explicit and child.attempts and child.state in {"pending", "waiting"} and acts.outbox.clock() - child.updated_at < timedelta(seconds=interval):
-        return await acts._work_record(root.id)
-    async with acts._work_serial(child.id):
-        child = await acts._attempt_activation(child, explicit=explicit, attempt_current=attempt_current, retry_expected=retry_expected)
-    receipt = await context_receipt(acts, await acts._work_record(root.id))
-    if receipt is not None:
-        return await acts._complete_activation(root, receipt)
-    if child.state in {"refused", "conflict"} or child.state == "waiting" and child.reason == "work-limit":
-        return await end_context(acts, await acts._work_record(root.id))
-    return await acts._work_record(root.id)
+def _context_open(act):
+    marker = act.continuation.get("activation_context") if isinstance(act.continuation, Mapping) else None
+    return isinstance(marker, Mapping) and marker.get("phase") in {"planning", "staged"}

@@ -511,11 +511,10 @@ async def test_voice_topic_failure_retries_only_unacknowledged_original_parts(wo
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("purpose", ["cannot_provide", "wrong_recipient"])
-async def test_voice_keeps_original_response_disposition(work_delivery, monkeypatch, purpose):
+async def test_voice_keeps_original_response_disposition(work_delivery, monkeypatch):
     from test_telegram_work_typed_input import question_prompt
 
-    e = work_delivery
+    e, purpose = work_delivery, "cannot_provide"
     request_id = e.request["id"]
     message_id = await question_prompt(e, purpose)
     await prepare_voice(e, monkeypatch)

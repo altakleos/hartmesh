@@ -118,12 +118,12 @@ def test_due_date_preparation_drops_past_or_unmanageable_dates():
     from app.telegram_bots.assign import DraftAssignment, prepare_due_date
 
     draft = DraftAssignment.model_validate(DRAFT)
-    kept, note = prepare_due_date(draft, permissions=7, now=NOW)
+    kept, note = prepare_due_date(draft, permissions="owner", now=NOW)
     assert kept.due_at == draft.due_at and note is False
-    dropped, note = prepare_due_date(draft, permissions=3, now=NOW)
+    dropped, note = prepare_due_date(draft, permissions="shared", now=NOW)
     assert dropped.due_at is None and dropped.due_text == "Friday" and note is True
     assert draft.due_at is not None
-    past, note = prepare_due_date(draft, permissions=7, now=datetime(2027, 1, 1, tzinfo=UTC))
+    past, note = prepare_due_date(draft, permissions="owner", now=datetime(2027, 1, 1, tzinfo=UTC))
     assert past.due_at is None and note is False
 
 

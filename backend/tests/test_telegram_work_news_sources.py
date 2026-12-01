@@ -4,6 +4,7 @@ from uuid import uuid4
 
 import pytest
 from _telegram_repository_test_support import db as db
+from _telegram_work_test_support import previous_owner
 from sqlalchemy import select
 from test_agent_work_records import command
 from test_telegram_work_event_intents import setup
@@ -18,10 +19,11 @@ from deerflow.persistence.telegram_bots.model import TelegramOutboxRow
 async def news(e, action="edit"):
     peer, worker = await setup(e)
     work = await e.human.work.delegate(actor=e.actor, instance_id=e.instance.id, request=DelegateWork(operation_id=uuid4().hex, objective="Original assignment", success_criteria="Check every fact"))
-    if action == "reopen":
-        work = await e.human.work.command(actor=peer, instance_id=e.instance.id, work_id=work["id"], request=command(work, "cancel"))
     extra = {"objective": "Changed assignment"} if action == "edit" else {"note": "Please revisit the findings"} if action == "reopen" else {}
-    result = await e.human.work.command(actor=peer, instance_id=e.instance.id, work_id=work["id"], request=command(work, action, **extra))
+    async with previous_owner(e, peer):
+        if action == "reopen":
+            work = await e.human.work.command(actor=peer, instance_id=e.instance.id, work_id=work["id"], request=command(work, "cancel"))
+        result = await e.human.work.command(actor=peer, instance_id=e.instance.id, work_id=work["id"], request=command(work, action, **extra))
     await worker.tick()
     key = {"edit": "work.changed", "cancel": "work.cancelled", "reopen": "work.reopened"}[action]
     async with e.db.sessions() as reader:
@@ -113,7 +115,8 @@ async def review_news(e, action, key):
     if action in {"accept", "decide"}:
         req = await e.human.get(actor=peer, request_id=current["human_input_request_id"])
         extra["request_basis"] = {"id": req["id"], "revision": req["revision"], "request_revision": req["request_revision"], "response_ids": []}
-    await e.human.work.command(actor=peer, instance_id=e.instance.id, work_id=work["id"], request=command(current, action, **extra))
+    async with previous_owner(e, peer):
+        await e.human.work.command(actor=peer, instance_id=e.instance.id, work_id=work["id"], request=command(current, action, **extra))
     await worker.tick()
     async with e.db.sessions() as reader:
         item = _item(await reader.scalar(select(TelegramOutboxRow).where(TelegramOutboxRow.work_id == work["id"], TelegramOutboxRow.payload["work_event_intent"]["key"].as_string() == key)))

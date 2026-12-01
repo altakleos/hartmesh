@@ -4,6 +4,7 @@ from uuid import uuid4
 
 import pytest
 from _telegram_repository_test_support import db as db
+from _telegram_work_test_support import other_space, previous_owner
 from sqlalchemy import select
 from test_telegram_bot_adapter import message
 from test_telegram_work_event_delivery import queued
@@ -53,18 +54,13 @@ async def changed_question(e, action, *, notify=None, protected=False):
 
             async with e.db.sessions() as reader:
                 actor = PrincipalRef("human", (await reader.get(HumanInputRequestRow, request["id"])).creator_id)
-        await e.human.respond(actor=actor, request_id=request["id"], request=Respond(operation_id=uuid4().hex, expected_request_revision=1, expected_assignment_revision=1, text="Use the maintained guide."))
+        async with previous_owner(e, actor):
+            await e.human.respond(actor=actor, request_id=request["id"], request=Respond(operation_id=uuid4().hex, expected_request_revision=1, expected_assignment_revision=1, text="Use the maintained guide."))
     else:
         await e.human.command(
             actor=e.actor,
             request_id=request["id"],
-            request=RequestCommand(
-                operation_id=uuid4().hex,
-                action="route" if action == "unroute" else action,
-                expected_revision=1,
-                expected_request_revision=1,
-                **({"recipient_id": None} if action == "unroute" else {"recipient_id": e.actor.subject_id} if action == "route" else {"note": "No longer needed."}),
-            ),
+            request=RequestCommand(operation_id=uuid4().hex, action=action, expected_revision=1, expected_request_revision=1, note="No longer needed."),
         )
     projection = WorkEventIntents(links=e.db.links, human=e.human)
     await WorkEventReader(links=e.db.links, project=projection.project).tick()
@@ -88,7 +84,7 @@ async def test_question_cleanup_is_queued_when_notifications_are_off(work_delive
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("action,text", [("answer", "Answered by you on the web"), ("answer_by", "Answered by event-peer@example.com"), ("route", "Passed on to"), ("withdraw", "This question was withdrawn.")])
+@pytest.mark.parametrize("action,text", [("answer", "Answered by you on the web"), ("answer_by", "Answered by event-peer@example.com"), ("withdraw", "This question was withdrawn.")])
 async def test_web_question_change_edits_original_acknowledged_message(work_delivery, action, text):
     from app.telegram_bots.work_question_edits import WorkQuestionEdits
 
@@ -383,18 +379,12 @@ async def test_question_update_rechecks_access_to_original_references(work_deliv
 
     e = work_delivery
     e.human.agents.files.registry = SimpleNamespace(_view=SpaceRegistry._view)
-    async with e.db.sessions.begin() as writer:
-        writer.add(SpaceGrantRow(space_id=e.instance.home_id, principal_kind="human", subject_id=e.link.owner_user_id, permissions=1))
     create = e.human.create
+    spaces = []
 
     async def referenced(**kwargs):
-        from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
-
-        async with e.db.sessions.begin() as writer:
-            for person in await writer.scalars(select(AgentInstanceGrantRow.user_id).where(AgentInstanceGrantRow.instance_id == e.instance.id)):
-                if await writer.get(SpaceGrantRow, (e.instance.home_id, "human", person)) is None:
-                    writer.add(SpaceGrantRow(space_id=e.instance.home_id, principal_kind="human", subject_id=person, permissions=1))
-        kwargs["request"] = kwargs["request"].model_copy(update={"sources": [WorkSource(space_id=e.instance.home_id, path="private-guide.txt")]})
+        spaces.append(await other_space(e, *{e.link.owner_user_id, kwargs["actor"].subject_id}))
+        kwargs["request"] = kwargs["request"].model_copy(update={"sources": [WorkSource(space_id=spaces[-1], path="private-guide.txt")]})
         return await create(**kwargs)
 
     monkeypatch.setattr(e.human, "create", referenced)
@@ -403,7 +393,7 @@ async def test_question_update_rechecks_access_to_original_references(work_deliv
     e.channel._services.work_question_edit_sources = owner
     assert await owner.materialize(e.link, identity)
     async with e.db.sessions.begin() as writer:
-        await writer.delete(await writer.get(SpaceGrantRow, (e.instance.home_id, "human", e.link.owner_user_id)))
+        await writer.delete(await writer.get(SpaceGrantRow, (spaces[-1], "human", e.link.owner_user_id)))
     message(e.channel.bot.request, "editMessageText", identity=3001)
     assert await e.sender.tick() == 1
     await e.sender.drain()
@@ -732,20 +722,3 @@ async def test_full_question_keeps_every_character_when_closure_requires_another
     assert sends[-1].parameters["text"] == ("Nothing is waiting on this any more." if upgrade else "This question was withdrawn.")
     if upgrade:
         assert sends[-1].parameters["protect_content"] is True
-
-
-@pytest.mark.asyncio
-async def test_removing_a_recipient_does_not_claim_the_question_went_to_someone(work_delivery):
-    from app.telegram_bots.work_question_edits import WorkQuestionEdits
-
-    e = work_delivery
-    _parent, identity = await changed_question(e, "unroute")
-    owner = WorkQuestionEdits(e.plans)
-    e.channel._services.work_question_edit_sources = owner
-    assert await owner.materialize(e.link, identity)
-    message(e.channel.bot.request, "editMessageText", identity=3001)
-    assert await e.sender.tick() == 1
-    await e.sender.drain()
-    calls = [call for call in e.channel.bot.request.calls if call.endpoint == "editMessageText"]
-    assert len(calls) == 1 and calls[0].parameters["text"].endswith("Nothing is waiting on this any more.")
-    assert "Passed on to" not in calls[0].parameters["text"]

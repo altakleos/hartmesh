@@ -166,7 +166,6 @@ async def test_summary_work_view_final_sdk_fence_keeps_actual_source_and_access(
     from copy import deepcopy
 
     from app.gateway import authz
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 
     e = work_delivery
     _created, clock, _plans, identity, details, _overflow, views = await summary(e, change in {"show", "ack"})
@@ -187,7 +186,7 @@ async def test_summary_work_view_final_sdk_fence_keeps_actual_source_and_access(
                 if change == "callback":
                     await writer.delete(await writer.get(TelegramCallbackRow, button.id))
                 elif change == "inspect":
-                    (await writer.get(AgentInstanceGrantRow, (e.link.agent_ref, e.link.owner_user_id))).permissions = 1
+                    await e.db.hold(writer, e.link.agent_ref, e.link.owner_user_id, None)
                 else:
                     anchor = await writer.get(TelegramOutboxRow, identity)
                     proof = anchor.payload["summary_view_basis"]

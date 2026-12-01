@@ -119,12 +119,11 @@ const runSentences: Record<string, [string, string]> = {
     "runProgress.residentStartFailed",
     "agentWork.attempt.startFailed",
   ],
-  "files-full": ["agentInstances.fullStart", "agentWork.attempt.full"],
 };
 
 const sentences: Record<string, string> = {
+  unavailable: "synths.refusals.unavailable",
   "storage-busy": "agentInstances.filesBusy",
-  "ai-assistant-none-free": "agentInstances.assistants.noneFree",
   "not-removable": "agentInstances.unfinishedCompleted",
   "no-running-attempt": "agentWork.stopNothing",
   "file-too-large": "agentInstances.files.tooLarge",
@@ -134,13 +133,25 @@ const sentences: Record<string, string> = {
   "name-collision": "agentInstances.files.nameTaken",
   "file-changed": "agentInstances.files.fileChanged",
   "directory-not-empty": "agentInstances.files.folderNotEmpty",
-  "agent-not-active": "agentInstances.files.notActive",
   "not-found": "agentInstances.files.notFound",
-  "owned-space": "storageSpaces.agentFilesOf",
-  "managers-only": "sandboxNetwork.managersOnly",
+  "not-owner": "sandboxNetwork.managersOnly",
   lifecycle: "agentInstances.interruptedByManager",
   "storage-recovery": "agentInstances.interruptedByRecovery",
 };
+
+/** The refusals whose sentence depends on who is reading. */
+const readerSentences: readonly string[] = [
+  "files-full",
+  "synth-paused",
+  "agent-not-active",
+  "ownerless",
+  "unavailable",
+  "assignment-conversation",
+  "telegram-conversation",
+  "not-your-message",
+  "not-participant",
+  "source-not-shared",
+];
 
 export function refusalSentence(
   refusal: Refusal,
@@ -173,19 +184,14 @@ export function refusalSentence(
       : undefined;
     return key
       ? `agentInstances.unavailable.${key}`
-      : "sidebar.agentsUnavailable";
-  }
-  if (reason === "ai-assistant-limit") {
-    return `agentInstances.assistants.${refusal.extra.per_user === 0 ? "notOffered" : "limitReached"}`;
-  }
-  if (reason === "ai-employee-limit") {
-    return `agentInstances.employees.${refusal.extra.allowed === 0 ? "notOffered" : "limitReached"}`;
+      : "sidebar.synthsUnavailable";
   }
   if (reason === "work-limit") {
     return `agentWork.workLimit.${refusal.extra.max === 1 ? "one" : "many"}`;
   }
-  if (reason === "files-full" && place === "files")
-    return "agentInstances.files.full";
+  if (reason === "not-owner" && place !== "conversation")
+    return "synths.refusals.not-owner";
+  if (readerSentences.includes(reason)) return `synths.refusals.${reason}`;
   const run = own(runSentences, reason);
   return (
     run?.[place === "work" ? 1 : 0] ??

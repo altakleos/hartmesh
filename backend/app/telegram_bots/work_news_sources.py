@@ -100,12 +100,12 @@ class WorkNewsProjection:
             self.answer = ResumeReminder(link, item)
         self.proposal = ProposalNews(link, item, activation_id=activation_id if origin is not None else None, historical=historical and origin is not None) if item.payload.get("work_event_intent", {}).get("key") == "work.proposed" else None
         self.notice = AttemptNotice(link, item) if item.payload.get("work_event_intent", {}).get("key") in ATTEMPT_KEYS else None
-        from app.telegram_bots.work_details import WorkDetailProjection, WorkDetailRead
+        from app.telegram_bots.work_details import WorkDetailProjection
+        from app.telegram_bots.work_view_sources import detail_read
 
         if detail is None and source is not None and "detail" in source.work:
-            saved = source.work["detail"]
-            detail = WorkDetailRead(**{**saved, "held": tuple(saved["held"])})
-        self.detail = WorkDetailProjection(reader, link, detail.record, detail.request, reusable=detail.can_reuse_conversation, expected=detail) if detail is not None else None
+            detail = detail_read(source.work["detail"])
+        self.detail = WorkDetailProjection(reader, link, detail.record, detail.request, expected=detail) if detail is not None else None
         self.clock = clock
 
     def extend(self, query):
@@ -148,7 +148,7 @@ class WorkNewsProjection:
             # reserves its own attempt. Current assignment authority is checked
             # separately by the Work operation, never taken from this preview.
             self.work = fields(work, _WORK)
-            self.protected = instance.custody != "personal" and policy == "protected"
+            self.protected = policy == "protected"
         intent = self.item.payload.get("work_event_intent", {})
         key = intent.get("key")
         from app.telegram_bots.work_navigation_sources import delivery_scope
@@ -231,7 +231,7 @@ class WorkNewsProjection:
             or (event.request.get("attempt_id") is not None or activation is not None)
             and attempt is None
             or not same_body(self.work, fields(work, _WORK))
-            or self.protected != (instance.custody != "personal" and policy == "protected")
+            or self.protected != (policy == "protected")
         ):
             raise ProductSourceRetired()
         requester = attempt.requester_id if attempt else None

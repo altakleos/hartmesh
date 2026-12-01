@@ -99,11 +99,37 @@ async function seed(
 }
 async function stored(request: APIRequestContext, name: string) {
   const response = await request.get(
-    `${gateway.origin}/api/spaces/${gateway.home}/text`,
+    `${gateway.origin}/api/file-browser/v1/agents/${gateway.instance}/text`,
     { headers: cookie, params: { path: name } },
   );
   expect(response.ok(), await response.text()).toBeTruthy();
   return response.json() as Promise<{ text: string; sha256: string }>;
+}
+// A conversation's files are in its own folder, apart from the library.
+function conversationFilesURL() {
+  return `${gateway.origin}/api/agent-instances/${gateway.instance}/conversations/${MOCK_THREAD_ID}/files`;
+}
+async function seedInConversation(
+  request: APIRequestContext,
+  name: string,
+  data: string,
+) {
+  const response = await request.post(conversationFilesURL(), {
+    headers: cookie,
+    params: { operation_id: op() },
+    multipart: {
+      file: { name, mimeType: "text/plain", buffer: Buffer.from(data) },
+    },
+  });
+  expect(response.ok(), await response.text()).toBeTruthy();
+}
+async function storedInConversation(request: APIRequestContext, path: string) {
+  const response = await request.get(`${conversationFilesURL()}/content`, {
+    headers: cookie,
+    params: { path },
+  });
+  expect(response.ok(), await response.text()).toBeTruthy();
+  return response.text();
 }
 async function wire(
   page: Page,
@@ -111,11 +137,20 @@ async function wire(
 ) {
   // Only page chrome and chat history use the shared fixture. Every tested
   // file read, write and status response uses the gateway's real SQL and Home.
-  await setupAgents(page, {
+  const state = await setupAgents(page, {
     instance: agent({ id: gateway.instance, home_id: gateway.home }),
   });
+  state.feature.file_browser = {
+    versions: [1],
+    storage_mode: "spaces",
+    operations: {
+      personal: [],
+      shared: [],
+      agent: ["folder", "content", "text"],
+    },
+  };
   page.setDefaultNavigationTimeout(30_000);
-  await page.route("**/api/spaces/**", async (route) => {
+  await page.route("**/api/file-browser/**", async (route) => {
     const url = new URL(route.request().url());
     await route.fulfill({
       response: await route.fetch({
@@ -190,9 +225,9 @@ test("checking an unanswered folder creation leaves current files in place", asy
     .click();
   const row = page.getByRole("dialog");
   await expect(row).toBeVisible();
-  await expect(row.getByRole("button", { name: /Rename|Delete/ })).toHaveCount(
-    0,
-  );
+  // The owner renames and deletes the files of the library.
+  await expect(row.getByRole("button", { name: "Rename" })).toBeVisible();
+  await expect(row.getByRole("button", { name: "Delete" })).toBeVisible();
   await page.keyboard.press("Escape");
   for (const [index, folder] of ["first-folder", "second-folder"].entries()) {
     await page.getByRole("button", { name: "New folder", exact: true }).click();
@@ -248,7 +283,7 @@ test("checks completed chat and Files uploads, folder creation and edits through
   await page.goto(`/workspace/chats/${MOCK_THREAD_ID}`);
   await page.locator('input[type="file"]').first().setInputFiles(upload);
   await expect(
-    page.getByText("Saved in Researcher's files").first(),
+    page.getByText("Saved in this conversation").first(),
   ).toBeVisible();
   await files(page);
   await page.locator('input[type="file"]').first().setInputFiles(upload);
@@ -436,7 +471,7 @@ test("a clean chat refusal supports a deliberate fresh upload; an unconfirmed nu
   const contract = JSON.parse(
     readFileSync("../contracts/agent-file-outcome-v1.json", "utf8"),
   ) as { field: string; clean: string };
-  await seed(request, "uploads/collision.txt", "first");
+  await seedInConversation(request, "collision.txt", "first");
   const writes: string[] = [];
   const reads: string[] = [];
   await wire(page, async (route, url) => {
@@ -478,7 +513,7 @@ test("a clean chat refusal supports a deliberate fresh upload; an unconfirmed nu
     clean.getByText("clean-chat.txt could not be saved. Try again."),
   ).toBeVisible();
   await clean.getByRole("button", { name: "Try again" }).click();
-  await expect(clean.getByText("Saved in Researcher's files")).toBeVisible();
+  await expect(clean.getByText("Saved in this conversation")).toBeVisible();
   expect(new Set(writes).size).toBe(2);
   await clean.getByRole("button", { name: "Remove" }).click();
   await expect(clean).toHaveCount(0);
@@ -498,7 +533,7 @@ test("a clean chat refusal supports a deliberate fresh upload; an unconfirmed nu
   ).toBeVisible();
   await expect(chip.getByRole("button")).toHaveCount(1);
   await expect(chip.getByRole("button", { name: "Remove" })).toBeVisible();
-  expect((await stored(request, "uploads/collision (2).txt")).text).toBe(
+  expect(await storedInConversation(request, "uploads/collision (2).txt")).toBe(
     "next",
   );
   expect(writes).toHaveLength(3);
@@ -555,7 +590,7 @@ test("a chat losing its file permission stops checking and reveals no saved refe
   await expect(page.getByRole("button", { name: "Check again" })).toHaveCount(
     0,
   );
-  await expect(page.getByText("Saved in Researcher's files")).toHaveCount(0);
+  await expect(page.getByText("Saved in this conversation")).toHaveCount(0);
   expect(reads).toBe(1);
   expect(writes).toBe(1);
 });

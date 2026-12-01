@@ -7,7 +7,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 import pytest_asyncio
-from _storage_spaces_test_support import ALICE, operation
+from _storage_spaces_test_support import operation
+from test_agent_instances import host
 from test_resident_home_write_recovery import execution as execution
 from test_resident_home_write_recovery import fixture as fixture
 from test_resident_home_write_recovery import instances as instances
@@ -112,7 +113,7 @@ async def test_two_passes_close_the_retained_workspace_then_settle_the_write(res
     await tick(resident)
     assert await read_state(resident, row) == ("fenced", "outcome-uncertain", "complete")
     assert resident.claim.container_id not in resident.adapter.containers
-    fresh = await resident.turn(resident.original.thread_id)
+    fresh = await resident.turn(resident.ordinary)
     assert fresh.status == RunStatus.success, fresh.error
 
 
@@ -130,12 +131,12 @@ async def test_scheduled_closure_waits_for_a_running_reply(resident, monkeypatch
             yield chunk
 
     monkeypatch.setattr(graph, "astream", held_stream)
-    reply = asyncio.create_task(resident.turn(resident.original.thread_id))
+    reply = asyncio.create_task(resident.turn(resident.ordinary))
     row = pending(resident)
     try:
         await asyncio.wait_for(entered.wait(), 10)
         active = await resident.host.app.state.run_store.list_inflight()
-        assert [run["thread_id"] for run in active] == [resident.original.thread_id]
+        assert [run["thread_id"] for run in active] == [resident.ordinary]
         async with resident.sessions.begin() as session:
             session.add(row)
         await tick(resident)
@@ -211,7 +212,7 @@ async def test_changed_facts_at_containment_admission_preserve_the_current_works
         checked.append(identifier)
         if changed.startswith("replacement"):
             recovery = SpaceRecovery(resident.files, attachments=attachments)
-            await recovery.accept_current_state(actor=ALICE, space_id=row.space_id, expected_generation=row.generation, operation_id=row.operation_id, acknowledge_uncertain_outcome=True)
+            await recovery.accept_current_state(actor=host(resident.original.instance), space_id=row.space_id, expected_generation=row.generation, operation_id=row.operation_id, acknowledge_uncertain_outcome=True)
             current = await attachments.attach(actor=resident.original.instance.principal, incarnation=operation(), resources=(ResourceMount(row.space_id, row.generation, "home", True),))
             async with resident.sessions.begin() as session:
                 session.add(following)

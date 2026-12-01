@@ -13,7 +13,8 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Switch } from "@/components/ui/switch";
-import type { AgentInstance } from "@/core/agent-instances/api";
+import { usePersonName } from "@/components/workspace/person-name";
+import { InstanceApiError } from "@/core/agent-instances/api";
 import {
   activeConnectionNames,
   isManaged,
@@ -21,16 +22,32 @@ import {
   useInstanceConnections,
   type ManagedConnection,
 } from "@/core/agent-instances/connections";
-import { hasCeiling, MANAGE } from "@/core/agent-instances/presentation";
+import { dateText } from "@/core/agent-instances/dates";
+import { hasCeiling } from "@/core/agent-instances/presentation";
+import { synthRefusal } from "@/core/agent-instances/refusals";
+import type { SynthView } from "@/core/agent-instances/synths";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useI18n } from "@/core/i18n/hooks";
 import { usePeople } from "@/core/people/hooks";
 
-type Instance = Pick<
-  AgentInstance,
-  "id" | "name" | "generation" | "permissions" | "status"
+type Synth = Pick<
+  SynthView,
+  | "id"
+  | "name"
+  | "generation"
+  | "access"
+  | "status"
+  | "sharing"
+  | "shared_count"
+  | "owner_id"
 >;
-export function ConnectionDisclosure({ instance }: { instance: Instance }) {
+
+/** What the synth can reach for the person who writes here. */
+export function ConnectionDisclosure({
+  instance,
+}: {
+  instance: { id: string; name: string; generation: number; access?: string };
+}) {
   const { t } = useI18n();
   const { data } = useInstanceConnections(instance, true);
   const names = activeConnectionNames(data?.connections ?? []);
@@ -51,33 +68,41 @@ export function ConnectionDisclosure({ instance }: { instance: Instance }) {
           <DialogHeader>
             <DialogTitle>{copy.heading}</DialogTitle>
             <DialogDescription>
-              {copy.active(instance.name, names.join(", "))}
+              {copy.disclosure(instance.name)}
             </DialogDescription>
           </DialogHeader>
-          <p>{copy.disclosure(instance.name)}</p>
         </DialogContent>
       </Dialog>
     </>
   );
 }
-export function ActiveChatAccessNote({
-  instance,
-  person,
-}: {
-  instance: Instance;
-  person: string;
-}) {
+
+/** One line, for a person the synth is shared with. */
+export function ConnectionsReadOnly({ instance }: { instance: Synth }) {
   const { t } = useI18n();
-  const { data } = useInstanceConnections(instance);
-  return activeConnectionNames(data?.connections ?? []).length
-    ? t.agentInstances.connections.chatOnly(person, instance.name)
-    : null;
+  const copy = t.synths.connections;
+  const { data, query } = useInstanceConnections(instance);
+  const owner = usePersonName(instance.owner_id ?? "", true);
+  if (query.isPending) return <p role="status">{t.common.loading}</p>;
+  if (!data)
+    return <p role="alert">{t.agentInstances.connections.loadFailed}</p>;
+  const names = activeConnectionNames(data.connections).join(", ");
+  return (
+    <p>
+      {!names
+        ? copy.companyNone(instance.name)
+        : instance.owner_id === null
+          ? copy.companyReadOnlyOwnerless(instance.name, names)
+          : copy.companyReadOnly(instance.name, owner ?? "…", names)}
+    </p>
+  );
 }
-export function ManagerConnections({
+
+export function OwnerConnections({
   instance,
   disabled = false,
 }: {
-  instance: Instance;
+  instance: Synth;
   disabled?: boolean;
 }) {
   const access = useInstanceConnections(instance);
@@ -95,7 +120,7 @@ function ConnectionControls({
   disabled,
   access,
 }: {
-  instance: Instance;
+  instance: Synth;
   disabled: boolean;
   access: ReturnType<typeof useInstanceConnections>;
 }) {
@@ -109,37 +134,39 @@ function ConnectionControls({
       given_by && given_by !== user?.id ? [given_by] : [],
     ),
   );
-  const [choice, setChoice] = useState<{
-    row: ManagedConnection;
-    count: number;
-  } | null>(null);
+  const [choice, setChoice] = useState<ManagedConnection | null>(null);
   const [changing, setChanging] = useState<string | null>(null);
-  const [error, setError] = useState(false);
+  const [error, setError] = useState<string>();
   const owner = useRef<AbortController | null>(null);
   useLayoutEffect(() => () => owner.current?.abort(), []);
-  const count = access.data?.chat_member_count;
   const canWrite =
     !disabled &&
-    instance.status !== "deleted" &&
     !!user &&
     hasCeiling(user.permissions, "agents:write") &&
-    !!(instance.permissions & MANAGE);
-  const selected = choice && items.find((row) => row.id === choice.row.id);
+    instance.access === "owner";
+  const selected = choice && items.find((row) => row.id === choice.id);
   const unchanged =
-    !!selected &&
-    JSON.stringify(selected) === JSON.stringify(choice?.row) &&
-    count === choice?.count;
+    !!selected && JSON.stringify(selected) === JSON.stringify(choice);
   async function change(row: ManagedConnection, give: boolean) {
     if (!canWrite || owner.current || (give && (!row.can_give || !unchanged)))
       return;
     const request = new AbortController();
     owner.current = request;
     setChanging(row.id);
-    setError(false);
+    setError(undefined);
     try {
       await setConnection(instance.id, row.id, give, request.signal);
-    } catch {
-      if (!request.signal.aborted) setError(true);
+    } catch (failure) {
+      if (!request.signal.aborted)
+        setError(
+          (failure instanceof InstanceApiError
+            ? synthRefusal(t, failure.reason, {
+                name: instance.name,
+                isOwner: true,
+                owner: t.people.you,
+              })
+            : null) ?? copy.writeFailed,
+        );
     } finally {
       if (!request.signal.aborted) {
         setChoice(null);
@@ -155,8 +182,7 @@ function ConnectionControls({
     }
   }
   return (
-    <section className="space-y-3" aria-label={copy.heading}>
-      <h3 className="text-lg font-semibold">{copy.heading}</h3>
+    <div className="space-y-3">
       <p>{copy.intro(instance.name)}</p>
       {access.query.isPending ? (
         <p role="status">{t.common.loading}</p>
@@ -173,17 +199,11 @@ function ConnectionControls({
         <>
           <p className="text-muted-foreground text-sm">{copy.adminControl}</p>
           {items.some((row) => row.given) && (
-            <p>{copy.exposure(instance.name)}</p>
+            <p>{copy.disclosure(instance.name)}</p>
           )}
           <ul className="space-y-2">
             {items.map((row) => {
-              const date = row.given_at ? new Date(row.given_at) : null;
-              const dateLabel =
-                date && Number.isFinite(date.valueOf())
-                  ? new Intl.DateTimeFormat(locale, {
-                      dateStyle: "medium",
-                    }).format(date)
-                  : null;
+              const date = row.given_at ? dateText(row.given_at, locale) : null;
               const person = row.given_by
                 ? people.get(row.given_by)?.person
                 : null;
@@ -205,16 +225,12 @@ function ConnectionControls({
                       disabled={
                         !canWrite ||
                         changing !== null ||
-                        (!row.given &&
-                          (!row.can_give ||
-                            !Number.isSafeInteger(count) ||
-                            (count ?? -1) < 0))
+                        (!row.given && !row.can_give)
                       }
                       onCheckedChange={(give) => {
-                        setError(false);
-                        if (give && count !== undefined)
-                          setChoice({ row, count });
-                        else if (!give) void change(row, false);
+                        setError(undefined);
+                        if (give) setChoice(row);
+                        else void change(row, false);
                       }}
                     />
                   </div>
@@ -222,12 +238,8 @@ function ConnectionControls({
                     <p className="text-muted-foreground text-xs">{row.host}</p>
                   )}
                   {row.description && <p>{row.description}</p>}
-                  {row.given && dateLabel && (
-                    <p>
-                      {by
-                        ? copy.givenBy(by, dateLabel)
-                        : copy.givenOn(dateLabel)}
-                    </p>
+                  {row.given && date && (
+                    <p>{by ? copy.givenBy(by, date) : copy.givenOn(date)}</p>
                   )}
                   {row.reason && (
                     <p>
@@ -242,7 +254,7 @@ function ConnectionControls({
           </ul>
         </>
       )}
-      {error && <p role="alert">{copy.writeFailed}</p>}
+      {error && <p role="alert">{error}</p>}
       <Dialog
         open={choice !== null}
         onOpenChange={(open) => {
@@ -252,7 +264,7 @@ function ConnectionControls({
         <DialogContent className="max-h-[85dvh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>
-              {copy.giveTitle(instance.name, choice?.row.name ?? "")}
+              {copy.giveTitle(instance.name, choice?.name ?? "")}
             </DialogTitle>
             <DialogDescription>
               {copy.giveScope(instance.name)}
@@ -261,7 +273,9 @@ function ConnectionControls({
           <p>{copy.giveData(instance.name)}</p>
           <p>{copy.giveAccount}</p>
           <p>{copy.brief(instance.name)}</p>
-          {choice && <p>{copy.members(choice.count, instance.name)}</p>}
+          {instance.sharing === "shared" && (
+            <p>{copy.members(instance.shared_count + 1, instance.name)}</p>
+          )}
           {!unchanged && <p role="alert">{copy.changed}</p>}
           <DialogFooter>
             <Button
@@ -282,6 +296,6 @@ function ConnectionControls({
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </section>
+    </div>
   );
 }

@@ -15,9 +15,9 @@ from test_agent_instances import create, definition
 from test_agent_instances import instances as instances
 from test_gateway_channel_execution_admission import PUBLICATION, body, launched
 
-from deerflow.agent_instances.contract import AgentPermission, ExecutionUnavailable
+from deerflow.agent_instances.contract import ExecutionUnavailable
 from deerflow.agent_instances.conversations import AgentExecution
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
+from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.spaces.contract import PrincipalRef, ResolvedPrincipal
 
 
@@ -57,8 +57,8 @@ async def test_instance_channel_run_retains_host_execution_and_human_receipt(ins
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("refused", ["use", "execution"])
-async def test_instance_channel_checks_use_before_execution_readiness(instances, gateway_environment, monkeypatch, refused):
+@pytest.mark.parametrize("refused", ["access", "execution"])
+async def test_instance_channel_checks_access_before_execution_readiness(instances, gateway_environment, monkeypatch, refused):
     e = gateway_environment
     agents, _authority, view, sf = await bind_instance(e, instances, monkeypatch)
     probes = []
@@ -68,9 +68,9 @@ async def test_instance_channel_checks_use_before_execution_readiness(instances,
         return SimpleNamespace(execution="unavailable", reason="operator-hold")
 
     agents.execution_probe = probe
-    if refused == "use":
+    if refused == "access":
         async with sf.begin() as session:
-            (await session.get(AgentInstanceGrantRow, (view.id, e.owner_id))).permissions = int(AgentPermission.INSPECT)
+            (await session.get(AgentInstanceRow, view.id)).owner_id = "bob"
         with pytest.raises(HTTPException) as failure:
             await launched(e, body())
         assert failure.value.status_code == 404 and not probes
@@ -89,17 +89,14 @@ async def test_strict_instance_read_refreshes_authority_after_awaited_source(ins
 
     e = gateway_environment
     _agents, _authority, view, sf = await bind_instance(e, instances, monkeypatch)
-    # Use-only readers retain their own unprotected conversation; no readiness
-    # probe or workspace admission is needed for retained source reads.
-    async with sf.begin() as session:
-        (await session.get(AgentInstanceGrantRow, (view.id, e.owner_id))).permissions = int(AgentPermission.USE)
+    # No readiness probe or workspace admission is needed for retained source reads.
     async with channel_read_scope(e.request, e.thread_id) as owner:
         assert owner == e.owner_id
     with pytest.raises(HTTPException) as failure:
         async with channel_read_scope(e.request, e.thread_id):
             if change == "grant":
                 async with sf.begin() as session:
-                    await session.delete(await session.get(AgentInstanceGrantRow, (view.id, e.owner_id)))
+                    (await session.get(AgentInstanceRow, view.id)).owner_id = "bob"
             else:
                 e.request.app.state.agent_conversations = None
             if outcome == "missing":
@@ -109,13 +106,13 @@ async def test_strict_instance_read_refreshes_authority_after_awaited_source(ins
 
 
 @pytest.mark.asyncio
-async def test_strict_instance_read_does_not_require_use_or_execution_readiness(instances, gateway_environment, monkeypatch):
+async def test_strict_instance_read_does_not_require_execution_readiness(instances, gateway_environment, monkeypatch):
     from app.gateway.channel_execution_reads import channel_read_scope
 
     e = gateway_environment
     agents, _authority, view, sf = await bind_instance(e, instances, monkeypatch)
     async with sf.begin() as session:
-        (await session.get(AgentInstanceGrantRow, (view.id, e.owner_id))).permissions = int(AgentPermission.INSPECT)
+        (await session.get(AgentInstanceRow, view.id)).status = "suspended"
 
     async def cannot_probe(_identity):
         raise AssertionError("Retained reads do not execute")
@@ -192,7 +189,7 @@ async def test_final_thread_read_precedes_current_instance_grant_check(instances
         calls.append(True)
         if len(calls) == 2:
             async with sf.begin() as session:
-                await session.delete(await session.get(AgentInstanceGrantRow, (view.id, e.owner_id)))
+                (await session.get(AgentInstanceRow, view.id)).owner_id = "bob"
         return value
 
     monkeypatch.setattr(store, "get", revoke_after_read)
@@ -226,9 +223,7 @@ async def test_instance_http_reads_never_acknowledge_after_source_time_revocatio
     async def revoke_after_read(*args, **kwargs):
         result = await read(*args, **kwargs)
         async with sf.begin() as session:
-            grant = await session.get(AgentInstanceGrantRow, (view.id, e.owner_id))
-            if grant is not None:
-                await session.delete(grant)
+            (await session.get(AgentInstanceRow, view.id)).owner_id = "bob"
         return result
 
     monkeypatch.setattr(e.manager, method, revoke_after_read)

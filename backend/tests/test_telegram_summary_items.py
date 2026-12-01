@@ -163,7 +163,7 @@ async def test_summary_review_preview_delivers_exact_files_before_controls(work_
         assert await e.sender.tick() == 1
         await e.sender.drain()
     assert not e.dispatch_errors
-    assert e.native_reads == ["outputs/result.txt"]
+    assert e.native_reads == ["library/result.txt"]
     async with e.db.sessions() as reader:
         row = await reader.get(TelegramOutboxRow, identity)
         assert row.state == "sent" and row.class_ == "reply"

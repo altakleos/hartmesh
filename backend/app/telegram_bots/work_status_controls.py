@@ -12,9 +12,7 @@ def present_status_controls(source, basis, link, view):
     if (detail.record.get("attempt") or {}).get("id") != source.work["attempt_id"]:
         return view
     allowed = {"work_start"} if source.key == "status.stopped" else {"stop_attempt"} if source.key in {"status.starting", "status.working", "status.waiting_you", "status.waiting_answer"} else set()
-    controls = work_buttons(
-        detail.record, owner_id=link.owner_user_id, permissions=detail.permissions, held=detail.held, request=detail.request, lifecycle_pending=detail.lifecycle_pending, can_reuse_conversation=detail.can_reuse_conversation
-    )
+    controls = work_buttons(detail.record, owner_id=link.owner_user_id, permissions=detail.permissions, held=detail.held, request=detail.request, lifecycle_pending=detail.lifecycle_pending)
     keyboard = tuple(tuple(button for button in line if button["kind"] in allowed) for line in controls)
     keyboard = tuple(line for line in keyboard if line)
     if not keyboard:
@@ -34,7 +32,6 @@ def present_status_controls(source, basis, link, view):
         due=source.work["detail_dates"]["due"],
         protected=source.protected,
         lifecycle_pending=detail.lifecycle_pending,
-        can_reuse_conversation=detail.can_reuse_conversation,
     )
     from app.telegram_bots.split import split_html, visible_text
 

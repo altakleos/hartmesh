@@ -13,11 +13,16 @@ def seed(areas):
     for kind, (slot, data_inode, folder) in areas.items():
         assert kind in {"personal", "shared", "agent"}
         assert re.fullmatch(r"[a-f0-9]{32}", slot)
-        assert folder == {"personal": "files", "shared": "shared", "agent": "uploads"}[kind]
+        assert folder == {"personal": "files", "shared": "shared", "agent": "library/uploads"}[kind]
         mount = Path("/srv/hartmesh/spaces") / (slot + ".volume")
         data = mount / "data"
         assert os.path.ismount(mount) and data.lstat().st_ino == data_inode
         parent = data / folder
+        if kind == "agent":
+            # A folder of the synth's library, which its owner saves into; it belongs to the Gateway's user.
+            owner = data.lstat()
+            parent.mkdir(mode=0o755)
+            os.chown(parent, owner.st_uid, owner.st_gid)
         assert stat.S_ISDIR(parent.lstat().st_mode)
         area = parent / "Browser library"
         area.mkdir(mode=0o755)

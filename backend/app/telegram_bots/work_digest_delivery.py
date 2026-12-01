@@ -25,7 +25,7 @@ from deerflow.utils.file_io import await_drained
 
 def member_proof(member):
     source = member.source
-    body = {"value": asdict(source.value), "routing": source.routing} if hasattr(source, "value") else asdict(source)
+    body = asdict(source)
     origin = getattr(source, "event_signature", None) or member.item.payload.get("work_event_source")
     return {"id": member.item.id, "origin": digest([origin, member.item.payload.get("work_result_identity")]), "source": digest([body, member.item.silent, [part.get("silent", False) for part in member.item.parts]])}
 

@@ -178,59 +178,6 @@ def linked_report(messages, latest, offered):
     return {"tool_calls": [{"id": f"call_linked_{len(results)}", "type": "function", "function": {"name": name, "arguments": json.dumps(arguments)}}]}
 
 
-def employee_proposal_turn(messages, mode, token, offered):
-    forms = [
-        name
-        for name in offered
-        if isinstance(name, str)
-        and re.fullmatch(
-            r"ext_hm_work_proposals_propose_tracked_work_[a-f0-9]{12}", name
-        )
-    ]
-    if mode == "package-off":
-        if forms:
-            raise ValueError("The disabled proposal form is still offered")
-        return {"content": "The configuration form is unavailable."}
-    if len(forms) != 1:
-        raise ValueError("The installed employee form is unavailable or ambiguous")
-    if mode.startswith("fresh-"):
-        enabled = mode == "fresh-on"
-        if ("propose_assignment" in offered) != enabled:
-            raise ValueError(
-                "The fresh employee run did not use its adopted Work policy"
-            )
-        return {
-            "content": "Tracked assignment proposals are available."
-            if enabled
-            else "Tracked assignment proposals are unavailable."
-        }
-    form = forms[0]
-    call_id = "call_" + token
-    if len(messages) == 1:
-        return {
-            "tool_calls": [
-                {
-                    "id": call_id,
-                    "type": "function",
-                    "function": {
-                        "name": form,
-                        "arguments": json.dumps({"enabled": mode == "enable"}),
-                    },
-                }
-            ]
-        }
-    if len(messages) != 3 or scripted_tool(messages[-2], messages[-1], call_id) != form:
-        raise ValueError(
-            "The employee submission result did not match the issuing call"
-        )
-    if (
-        f"The proposal to {mode} tracked assignments was submitted for review"
-        not in tool_result_content(messages[-1]["content"])
-    ):
-        raise ValueError("The installed form did not confirm a committed submission")
-    return {"content": f"Submitted the {mode} proposal for review."}
-
-
 def reply(body: dict[str, Any]) -> dict[str, Any]:
     messages = body.get("messages", [])
     if not body.get("tools"):
@@ -265,14 +212,6 @@ def reply(body: dict[str, Any]) -> dict[str, Any]:
             latest = previous
             wrap_up = True
     user_text = message_text(messages[latest])
-    proposal = re.search(
-        r"\bacceptance:proposal:(enable|disable|fresh-on|fresh-off|package-off):([a-f0-9]{32})\b",
-        user_text,
-    )
-    if proposal:
-        return employee_proposal_turn(
-            messages[latest:], proposal[1], proposal[2], offered
-        )
     if "Read-only conversation references for this run:" in user_text:
         imported = linked_report(messages, latest, offered)
         if imported is not None:
@@ -304,7 +243,7 @@ def reply(body: dict[str, Any]) -> dict[str, Any]:
                     raise ValueError("Missing confirmed result from the helper")
             if notice_work and tool_index == 3:
                 refused = receipt_text(previous, message, "call_work_3", "notices_read_notice", "error", "exception")
-                notice_revoked = refused == "Error: Tool 'notices_read_notice' failed: A manager took away this connection. Ask a manager if it is needed again."
+                notice_revoked = refused == "Error: Tool 'notices_read_notice' failed: The owner of this synth switched this connection off for it."
             if notice_work and tool_index == 4:
                 notice_report = receipt_text(previous, message, "call_work_4", "report_work", "success", "tool_return")
             if isinstance(content, list) and notice_work and tool_index in (1, 2) and "notices_read_notice" in offered:
@@ -468,7 +407,7 @@ def work_reply(body, turn, *, notice_revoked, notice_report, wrap_up):
                 final_observation(notices[1] + "-revoke")
             elif len(results) == 4:
                 if not notice_revoked:
-                    raise ValueError("The notice call did not confirm the manager’s revocation")
+                    raise ValueError("The notice call did not confirm the owner’s revocation")
                 name, arguments = "report_work", {"report": {
                     "operation_id": hashlib.sha256((work_id + ":" + attempt_id).encode()).hexdigest()[:32], "expected_revision": revision,
                     "action": "outcome", "statement": NOTICE_STATEMENT,

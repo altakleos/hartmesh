@@ -16,7 +16,7 @@ import { useAuth } from "@/core/auth/AuthProvider";
 import { useFileActionLifetime } from "@/core/file-areas/file-action-lifetime";
 import { StorageRequestError } from "@/core/spaces/api";
 
-import { InstanceApiError, type AgentInstanceDetail } from "./api";
+import { InstanceApiError } from "./api";
 import {
   createFileTransfers,
   isFinalTransfer,
@@ -26,7 +26,8 @@ import {
   checkHomeTransferAccess,
   type TransferHome as Home,
 } from "./home-transfer-access";
-import { hasCeiling, INSPECT } from "./presentation";
+import { hasCeiling } from "./presentation";
+import { isOwner, type SynthDetail } from "./synths";
 
 type Queue = ReturnType<typeof createFileTransfers>;
 const emptyRows: AgentTransfer[] = [];
@@ -200,15 +201,11 @@ export function HomeFileTransferProvider({
 
 export function useHomeFileTransfers({
   instance,
-  homeGeneration,
-  homePermissions,
   accessDenied = false,
   folder,
   enabled,
 }: {
-  instance: AgentInstanceDetail;
-  homeGeneration: number | undefined;
-  homePermissions: number | undefined;
+  instance: SynthDetail;
   accessDenied?: boolean;
   folder: string;
   enabled: boolean;
@@ -222,36 +219,21 @@ export function useHomeFileTransfers({
     accessDenied ||
     !userId ||
     instance.status !== "active" ||
-    !(instance.permissions & INSPECT) ||
-    (homePermissions !== undefined && (homePermissions & 3) !== 3) ||
+    !isOwner(instance) ||
     !hasCeiling(user?.permissions, "agents:read") ||
     !hasCeiling(user?.permissions, "agents:write");
   const {
     id: instanceId,
     generation,
     home_id: homeId,
-    home_generation: expected,
+    home_generation: homeGeneration,
   } = instance;
   const home = useMemo<Home | null>(
     () =>
-      !lostAccess &&
-      userId &&
-      homeId &&
-      homePermissions !== undefined &&
-      homeGeneration !== undefined &&
-      (expected == null || homeGeneration === expected)
+      !lostAccess && userId && homeId && homeGeneration != null
         ? { accountId: userId, instanceId, generation, homeId, homeGeneration }
         : null,
-    [
-      lostAccess,
-      userId,
-      instanceId,
-      generation,
-      homeId,
-      homePermissions,
-      homeGeneration,
-      expected,
-    ],
+    [lostAccess, userId, instanceId, generation, homeId, homeGeneration],
   );
   const [admitted, setAdmitted] = useState<Home | null>(null);
   useEffect(() => {

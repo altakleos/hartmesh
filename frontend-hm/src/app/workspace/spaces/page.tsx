@@ -20,14 +20,12 @@ import {
   WorkspaceContainer,
   WorkspaceHeader,
 } from "@/components/workspace/workspace-container";
-import { useAgentHomes } from "@/core/agent-instances/hooks";
 import { useAuth } from "@/core/auth/AuthProvider";
 import {
   useDocumentTitle,
   useStorageSpacesEnabled,
   useSpacesPageVisible,
   useStorage,
-  useAgentInstances,
 } from "@/core/features";
 import { useFileActionLifetime } from "@/core/file-areas/file-action-lifetime";
 import { useI18n } from "@/core/i18n/hooks";
@@ -53,19 +51,11 @@ export default function SpacesPage() {
   const capability = useStorageSpacesEnabled();
   const visible = useSpacesPageVisible();
   const storage = useStorage();
-  const agents = useAgentInstances();
   const search = useSearchParams();
   const router = useRouter();
   const raw = search.get("space");
   const id = raw && /^[0-9a-f]{32}$/.test(raw) ? raw : null;
   const path = search.get("path") ?? "";
-  const discoverAgents =
-    visible &&
-    capability.enabled &&
-    agents.known &&
-    agents.enabled &&
-    id !== null;
-  const homes = useAgentHomes(discoverAgents);
   const spaces = useSpaces(visible && capability.enabled);
   const space = useSpace(id, visible && capability.enabled);
   const lifetime = useFileActionLifetime();
@@ -125,12 +115,7 @@ export default function SpacesPage() {
           ) : !visible ? (
             <div role="status" className="space-y-2">
               <p>{t.storageSpaces.membersHint}</p>
-              <p className="flex gap-4">
-                <Link href="/workspace/assistants">
-                  {t.sidebar.myAssistants}
-                </Link>
-                <Link href="/workspace/employees">{t.sidebar.aiEmployees}</Link>
-              </p>
+              <Link href="/workspace/synths">{t.storageSpaces.openSynths}</Link>
             </div>
           ) : !capability.enabled ? (
             <div role="status">
@@ -196,17 +181,6 @@ export default function SpacesPage() {
                         <SpaceRecoveryPanel
                           key={`${user?.id}:${user?.system_role}:${user?.permissions?.join(",")}:${space.data.id}`}
                           space={space.data}
-                          agent={homes.data?.find(
-                            (agent) => agent.home_id === space.data.id,
-                          )}
-                          discoveryPending={discoverAgents && homes.isPending}
-                          findAgent={async () => {
-                            const result = await homes.refetch();
-                            if (result.error) throw result.error;
-                            return result.data?.find(
-                              (agent) => agent.home_id === space.data.id,
-                            );
-                          }}
                           refresh={() => {
                             void space.refetch();
                             void spaces.refetch();

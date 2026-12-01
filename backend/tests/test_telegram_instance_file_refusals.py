@@ -15,20 +15,20 @@ from test_telegram_instance_publication import publication as publication
 from test_telegram_supervisor import _supervisor_logging as _supervisor_logging
 
 from app.gateway.storage_spaces import ExecutionState, require_execution
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentInstanceRow
+from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramInboundMarkRow, TelegramOutboxRow
 
 pytestmark = pytest.mark.asyncio
 
 
-@pytest.mark.parametrize("status,permissions,key", [("suspended", 7, "file.not_active"), ("archived", 7, "file.not_active"), ("suspended", 2, "access.agent_off")])
-async def test_inactive_file_gate_preserves_use_precedence_and_sends_file_wording(lifecycle, status, permissions, key):
+@pytest.mark.parametrize("status,held,key", [("suspended", "owner", "file.not_active"), ("suspended", None, "access.agent_off")])
+async def test_inactive_file_gate_preserves_access_precedence_and_sends_file_wording(lifecycle, status, held, key):
     from app.telegram_bots.render import render
 
     e = lifecycle
     async with e.db.sessions.begin() as writer:
         await writer.execute(update(AgentInstanceRow).where(AgentInstanceRow.id == e.link.agent_ref).values(status=status))
-        await writer.execute(update(AgentInstanceGrantRow).where(AgentInstanceGrantRow.instance_id == e.link.agent_ref).values(permissions=permissions))
+        await e.db.hold(writer, e.link.agent_ref, e.link.owner_user_id, held)
     payload = message(e, 2301, content="Read this", caption=True).to_dict()
     payload["message"]["document"] = {"file_id": "document", "file_unique_id": "unique", "file_name": "input.txt", "file_size": 4}
     sent_message(e.runtime.normal)
@@ -40,7 +40,7 @@ async def test_inactive_file_gate_preserves_use_precedence_and_sends_file_wordin
         assert calls[0].parameters["text"] == render(key, "en", name="Fixture employee")
         assert "reply_markup" not in calls[0].parameters
     else:
-        assert "You no longer have access" in calls[0].parameters["text"]
+        assert calls[0].parameters["text"] == "This synth is not available to you."
     assert not any(call.endpoint == "getFile" for call in e.runtime.normal.calls)
     assert e.runtime.service.bus.inbound_queue.empty()
 
@@ -107,7 +107,7 @@ async def test_readiness_outcome_rechecks_authority_in_its_final_writer(file_adm
         if await writer.scalar(select(TelegramOutboxRow.id).where(TelegramOutboxRow.dedupe_key.like("notice:chat-input:%"))) and not changed:
             changed.append(True)
             if change == "grant":
-                await writer.execute(update(AgentInstanceGrantRow).values(permissions=2))
+                await writer.execute(e.db.access_lost())
             elif change == "status":
                 await writer.execute(update(AgentInstanceRow).values(status="suspended"))
             else:

@@ -33,8 +33,7 @@ rs.mock("@/core/features/hooks", () => ({
     enabled: true,
     execution: "ready",
     reason: null,
-    assistants: { perUser: 3 },
-    employees: { allowed: 5 },
+    synths: { perUser: 3, allowed: 5 },
   }),
   useBranding: () => ({ providerName: "Acme" }),
   useStorage: () => ({ reason: null }),
@@ -55,33 +54,13 @@ import {
   resetTelegramPageState,
   useTelegramPageState,
 } from "@/components/workspace/telegram/setup-dialog-store";
-import type { AgentInstanceDetail } from "@/core/agent-instances/api";
 import { FileActionLifetimeProvider } from "@/core/file-areas/file-action-lifetime";
 import { createEnUS } from "@/core/i18n/locales/en-US";
 
+import { synthDetail } from "../../../../fixtures/synth";
+
 import { bot, clearClients, json, listOf, renderWithClient } from "./support";
-const instance: AgentInstanceDetail = {
-  id: "agent-a",
-  name: "Mira",
-  custody: "company",
-  owner_id: null,
-  creator_id: "alice",
-  principal: { kind: "nonhuman", subject_id: "agent-a" },
-  supervisor: { kind: "human", subject_id: "alice" },
-  definition_revision: "revision",
-  home_id: "home",
-  status: "active",
-  generation: 1,
-  permissions: 7,
-  activity: {
-    running_runs: 0,
-    running: [],
-    last_active_at: null,
-    open_conversations: 0,
-  },
-  home: { state: "available", workspace: "absent" },
-  execution: { execution: "ready", reason: null },
-};
+const instance = synthDetail({ id: "agent-a", name: "Mira" });
 let bots = listOf([]);
 let connected = 2;
 function Opened() {
@@ -181,7 +160,7 @@ it("opens settings for a bot needing attention and keeps the instance page query
     "/workspace/instances?instance=agent-a&tab=settings&settings=channels&telegram=agent.agent-a",
   );
 });
-it("disables Connect and hides the tip under the employee policy", async () => {
+it("disables Connect and hides the tip while the owner keeps Telegram off", async () => {
   bots = listOf([], {
     policies: [{ instance_id: instance.id, policy: "off" }],
   });
@@ -191,16 +170,14 @@ it("disables Connect and hides the tip under the employee policy", async () => {
       <TelegramInstanceTip instance={instance} />
     </>,
   );
-  await screen.findByText(
-    "Telegram is turned off for Mira by the people who manage Mira.",
-  );
+  await screen.findByText("Telegram is turned off for Mira by Mira's owner.");
   expect(
     screen.getByRole<HTMLButtonElement>("button", { name: "Connect Telegram" })
       .disabled,
   ).toBe(true);
   expect(screen.queryByText("Chat with Mira on Telegram.")).toBeNull();
 });
-it("reads company counts for the rename/delete notes without needing an own bot", async () => {
+it("reads the owner's counts for the rename/delete notes without needing an own bot", async () => {
   render(
     <>
       <TelegramInstanceNote instance={instance} kind="rename" />
@@ -216,23 +193,6 @@ it("reads company counts for the rename/delete notes without needing an own bot"
         ([url]) => typeof url === "string" && url.endsWith("/policy"),
       ),
   ).toHaveLength(1);
-});
-it("uses only the reader's connected personal bot and never calls the company policy route", async () => {
-  bots = listOf([bot({ agent_kind: "instance", agent_ref: instance.id })]);
-  render(
-    <TelegramInstanceNote
-      instance={{ ...instance, custody: "personal", owner_id: "alice" }}
-      kind="delete"
-    />,
-  );
-  await screen.findByText("1 Telegram bot connected to Mira stops answering.");
-  expect(
-    rs
-      .mocked(fetch)
-      .mock.calls.every(
-        ([url]) => typeof url === "string" && !url.endsWith("/policy"),
-      ),
-  ).toBe(true);
 });
 it("does not offer Telegram when feature discovery is unknown", async () => {
   state.known = false;
@@ -262,10 +222,10 @@ it("shows a load failure instead of leaving Connect on a permanent loading hint"
       .disabled,
   ).toBe(true);
 });
-it("omits management notes and policy reads after Manage is withdrawn", async () => {
+it("omits the owner's notes and policy reads for anyone else", async () => {
   render(
     <TelegramInstanceNote
-      instance={{ ...instance, permissions: 3 }}
+      instance={{ ...instance, access: "shared" }}
       kind="rename"
     />,
   );
