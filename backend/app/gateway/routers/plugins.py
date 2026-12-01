@@ -13,7 +13,7 @@ from deerflow_extension_api.storage import StorageConflict, StorageIdentityRequi
 from fastapi import APIRouter, HTTPException, Request, Response
 
 from app.gateway.deps import require_admin_user
-from deerflow.agent_instances.contract import AgentConflict, AgentDenied
+from deerflow.agent_instances.contract import AgentConflict, AgentDenied, Refusal
 from deerflow.extensions import get_runtime_diagnostics
 from deerflow.extensions.browser_assets import LoadedBrowserAssets, valid_asset_path
 from deerflow.extensions.plugin_tools import plugin_settings
@@ -286,6 +286,9 @@ async def invoke_plugin_action(request: Request, namespace: str, action_name: st
         raise
     except AgentRunError as exc:
         raise HTTPException(exc.status_code, str(exc)) from exc
+    except Refusal:
+        # The host's own sentence and reason, as its routes answer them.
+        raise
     except AgentDenied as exc:
         raise HTTPException(404, "Human Work request is unavailable.") from exc
     except AgentConflict as exc:

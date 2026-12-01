@@ -15,7 +15,7 @@ from test_work_execution import _running_stop_attempt, activation, run_record
 from test_work_execution import execution as execution
 
 from app.gateway.authz import AuthContext
-from deerflow.agent_instances.contract import AgentDenied
+from deerflow.agent_instances.contract import AgentDenied, NotOwner, Refusal
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow, AgentWorkRow
 from deerflow.runtime.runs.manager import CancelOutcome
 
@@ -46,7 +46,7 @@ async def test_original_attempt_read_requires_current_stop_authority(execution, 
         assert (result["id"], result["thread_id"], result["run_id"], result["status"], result["requester_id"]) == (scope.attempt_id, admitted.thread_id, record.run_id, "stopping", "alice")
         assert result["settled_at"] is None
     else:
-        with pytest.raises(AgentDenied):
+        with pytest.raises(AgentDenied if held is None else NotOwner):
             await service.work.attempt_for_stop(**options)
     async with sf() as session:
         assert await session.scalar(select(func.count()).select_from(AgentWorkEventRow)) == before
@@ -215,10 +215,11 @@ async def test_local_fences_are_rechecked_after_final_authority_read(execution, 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("surface", ["http", "plugin"])
 @pytest.mark.parametrize("replay", [False, True])
-async def test_factual_input_does_not_dispatch_another_persons_stop(execution, monkeypatch, surface, replay):
+async def test_factual_input_is_the_owners_and_does_not_dispatch_an_earlier_stop(execution, monkeypatch, surface, replay):
     import httpx
     from test_agent_instances import request_app
 
+    from app.gateway.refusals import refusal_handler
     from app.gateway.routers import agent_instances as routes
     from app.gateway.routers.agent_work import router
 
@@ -234,7 +235,7 @@ async def test_factual_input_does_not_dispatch_another_persons_stop(execution, m
     body = command(current, "input", blocker_id=blocker_id, blocker_revision=1, note="The guide was updated.")
     if replay:
         # Known input receipts replay even after a newer attempt becomes live.
-        current = await service.work.command(actor=BOB, instance_id=admitted.instance.id, work_id=row["id"], request=body)
+        current = await service.work.command(actor=ALICE, instance_id=admitted.instance.id, work_id=row["id"], request=body)
         current = await service.work.command(actor=ALICE, instance_id=admitted.instance.id, work_id=row["id"], request=command(current, "decide", blocker_id=blocker_id, blocker_revision=1, note="Use that guide."))
         fresh = await admitted.authority.execution(actor=ALICE, thread_id=admitted.thread_id)
         successor = await service.reserve(execution=fresh, work_id=row["id"], request=activation(fresh, current))
@@ -243,39 +244,46 @@ async def test_factual_input_does_not_dispatch_another_persons_stop(execution, m
         await successor.bind(fresh, later_run, fresh.thread_incarnation)
         current = await service.work.get(actor=ALICE, instance_id=admitted.instance.id, work_id=row["id"])
         await service.work.command(actor=ALICE, instance_id=admitted.instance.id, work_id=row["id"], request=command(current, "stop", attempt_id=successor.attempt_id), can_stop=True)
-    app = request_app(service.agents, actor=BOB, permissions=("agents:read", "agents:write", "runs:cancel"))
-    _request, manager = request_for(record, actor=BOB)
-    app.state.run_manager = manager
-    app.include_router(router)
-    payload = body.model_dump(mode="json", exclude_unset=True)
-    path = f"/api/agent-instances/{admitted.instance.id}/work/{row['id']}/commands"
-    if surface == "plugin":
-        from deerflow_extension_api.auth import EXTENSION_PRINCIPAL_RESOLVER_KEY, ExtensionPrincipal
-        from deerflow_extension_api.plugins import BackendAction, PluginContribution
-
-        from app.gateway.routers.plugins import router as plugin_router
-        from deerflow.extensions.registry import ExtensionRegistry
-
-        async def input_command(payload, context):
-            return await context.human_input.call("work_command", {"instance_id": admitted.instance.id, "work_id": row["id"], "body": payload["command"]})
-
-        plugin = PluginContribution(namespace="example.input", title="Input", enabled=True, api_version=5, human_input_api_version=1, backend=(BackendAction("input", input_command),))
-        registry = ExtensionRegistry()
-        with registry.attributed_to("test:input"):
-            registry.plugin(plugin)
-        app.state.extensions = registry.build()
-        setattr(app.state, EXTENSION_PRINCIPAL_RESOLVER_KEY, lambda _request: ExtensionPrincipal("bob"))
-        app.include_router(plugin_router)
-        payload = {"command": payload}
-        path = "/api/plugins/example.input/actions/input"
-    monkeypatch.setattr(routes, "get_agents_api_config", lambda: SimpleNamespace(enabled=True))
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
-        response = await client.post(path, json=payload)
-    assert response.status_code == 200, response.text
+    answers, (_request, manager) = {}, request_for(record)
+    for person in (BOB, ALICE):
+        app = request_app(service.agents, actor=person, permissions=("agents:read", "agents:write", "runs:cancel"))
+        app.add_exception_handler(Refusal, refusal_handler)
+        app.state.run_manager = manager
+        app.include_router(router)
+        payload = body.model_dump(mode="json", exclude_unset=True)
+        path = f"/api/agent-instances/{admitted.instance.id}/work/{row['id']}/commands"
+        if surface == "plugin":
+            app, path, payload = _input_plugin(app, person, admitted.instance.id, row["id"], payload)
+        monkeypatch.setattr(routes, "get_agents_api_config", lambda: SimpleNamespace(enabled=True))
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            response = await client.post(path, json=payload)
+        answers[person.subject_id] = (response.status_code, response.json().get("reason"))
+    assert answers == {"bob": (403, "not-owner"), "alice": (200, None)}
     manager.get.assert_not_awaited()
     manager.cancel.assert_not_awaited()
     async with sf() as session:
         assert await session.scalar(select(func.count()).select_from(AgentWorkEventRow).where(AgentWorkEventRow.operation_id == body.operation_id)) == 1
+
+
+def _input_plugin(app, person, instance_id, work_id, command_body):
+    """The same command sent by an extension's action, for the same person."""
+    from deerflow_extension_api.auth import EXTENSION_PRINCIPAL_RESOLVER_KEY, ExtensionPrincipal
+    from deerflow_extension_api.plugins import BackendAction, PluginContribution
+
+    from app.gateway.routers.plugins import router as plugin_router
+    from deerflow.extensions.registry import ExtensionRegistry
+
+    async def input_command(payload, context):
+        return await context.human_input.call("work_command", {"instance_id": instance_id, "work_id": work_id, "body": payload["command"]})
+
+    plugin = PluginContribution(namespace="example.input", title="Input", enabled=True, api_version=5, human_input_api_version=1, backend=(BackendAction("input", input_command),))
+    registry = ExtensionRegistry()
+    with registry.attributed_to("test:input"):
+        registry.plugin(plugin)
+    app.state.extensions = registry.build()
+    setattr(app.state, EXTENSION_PRINCIPAL_RESOLVER_KEY, lambda _request: ExtensionPrincipal(person.subject_id))
+    app.include_router(plugin_router)
+    return app, "/api/plugins/example.input/actions/input", {"command": command_body}
 
 
 @pytest.mark.asyncio

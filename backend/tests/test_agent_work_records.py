@@ -246,7 +246,7 @@ async def test_factual_input_does_not_become_decision_or_clear_blocker(work):
         await service.command(actor=BOB, instance_id=instance.id, work_id=first["id"], request=command(first, "input", **args))
     given = await service.command(actor=ALICE, instance_id=instance.id, work_id=first["id"], request=command(first, "input", **args))
     assert given["status"] == "blocked" and given["assignment_revision"] == 1 and given["revision"] == 2
-    with pytest.raises(AgentDenied):
+    with pytest.raises(NotOwner):
         await service.command(actor=BOB, instance_id=instance.id, work_id=first["id"], request=command(given, "decide", **args))
     with pytest.raises(AgentConflict):
         await service.command(actor=ALICE, instance_id=instance.id, work_id=first["id"], request=command(given, "decide", **{**args, "blocker_revision": 2}))
