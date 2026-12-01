@@ -16,7 +16,7 @@ from deerflow.spaces.recovery import SpaceRecovery
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("kind", ["assistant", "employee", "company"])
+@pytest.mark.parametrize("kind", ["synth", "company"])
 async def test_finish_releases_renews_roots_for_each_non_user_kind(space_file_storage, kind, monkeypatch):
     files, sf, catalog = space_file_storage
     for spec in catalog.volumes.values():
@@ -43,8 +43,8 @@ async def test_release_keeps_changed_space_after_lifecycle_scope_await(space_fil
 
     files, sf, catalog = space_file_storage
     for spec in catalog.volumes.values():
-        spec.kind = "employee"
-    async with files.provisioning(actor=ALICE, name="Changed", custody=Custody.personal(ALICE), mode=MutationMode.NATIVE, kind="employee") as (_session, space):
+        spec.kind = "synth"
+    async with files.provisioning(actor=ALICE, name="Changed", custody=Custody.personal(ALICE), mode=MutationMode.NATIVE, kind="synth") as (_session, space):
         pass
     slot = await deleted(sf, space)
     volume = catalog.verified[slot]
@@ -71,8 +71,8 @@ async def test_single_deleted_space_release_uses_containment_and_preserves_uncer
 
     files, sf, catalog = space_file_storage
     for spec in catalog.volumes.values():
-        spec.kind = "assistant"
-    async with files.provisioning(actor=ALICE, name="Deleted", custody=Custody.personal(ALICE), mode=MutationMode.NATIVE, kind="assistant") as (_session, space):
+        spec.kind = "synth"
+    async with files.provisioning(actor=ALICE, name="Deleted", custody=Custody.personal(ALICE), mode=MutationMode.NATIVE, kind="synth") as (_session, space):
         pass
     slot = await deleted(sf, space)
     volume = catalog.verified[slot]
@@ -103,8 +103,8 @@ async def test_single_space_release_replay_calls_kernel_once_without_reacquiring
 
     files, sf, catalog = space_file_storage
     for spec in catalog.volumes.values():
-        spec.kind = "employee"
-    async with files.provisioning(actor=ALICE, name="Deleted", custody=Custody.personal(ALICE), mode=MutationMode.NATIVE, kind="employee") as (_session, space):
+        spec.kind = "synth"
+    async with files.provisioning(actor=ALICE, name="Deleted", custody=Custody.personal(ALICE), mode=MutationMode.NATIVE, kind="synth") as (_session, space):
         pass
     await deleted(sf, space)
     provider = ContainmentFixture(sf)
@@ -130,8 +130,8 @@ async def test_single_space_release_refuses_changed_qualification_after_external
 
     files, sf, catalog = space_file_storage
     for spec in catalog.volumes.values():
-        spec.kind = "assistant"
-    async with files.provisioning(actor=ALICE, name="Deleted", custody=Custody.personal(ALICE), mode=MutationMode.NATIVE, kind="assistant") as (_session, space):
+        spec.kind = "synth"
+    async with files.provisioning(actor=ALICE, name="Deleted", custody=Custody.personal(ALICE), mode=MutationMode.NATIVE, kind="synth") as (_session, space):
         pass
     slot = await deleted(sf, space)
     volume = catalog.verified[slot]

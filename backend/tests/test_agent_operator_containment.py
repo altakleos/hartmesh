@@ -168,7 +168,8 @@ async def test_gateway_preparation_observes_operator_closure_before_replacing_wo
     residents.finish_restore(token, (old,))
     async with residents.entry(instance).lock:
         residents.associate(instance, old, generation=root.generation)
-    execution = SimpleNamespace(instance=instance, home_generation=root.generation, work=None, authority=SimpleNamespace(validate=AsyncMock(), instances=SimpleNamespace(files=files)))
+    # A run's admission names the person it answers, for the room check's refusal.
+    execution = SimpleNamespace(instance=instance, requester=ALICE, home_generation=root.generation, work=None, authority=SimpleNamespace(validate=AsyncMock(), instances=SimpleNamespace(files=files)))
     environment = SimpleNamespace(attachment_id=None)
     try:
         # The operator owns no Gateway callback and leaves its original journal.
