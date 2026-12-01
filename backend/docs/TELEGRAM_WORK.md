@@ -2319,7 +2319,7 @@ unknown Save, Start, Stop, Change or Withdraw journal. The original body, attemp
 counter, Native reservation and receipt retain their owner. Healthy admission
 falls through to existing recovery. A fixed denial requires current Use, then
 Inspect, then route capabilities, then Manage where the original action needs it.
-Context activations additionally require `threads:write`; a foreign Stop names
+Start needs no conversation-creation permission; a foreign Stop names
 its actual requester only under current Inspect. Receipt settlement takes priority
 but first locks and validates the actual complete acknowledged, live Retry group,
 original/effective body and scope, and absence of effects owned by new members.

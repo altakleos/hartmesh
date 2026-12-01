@@ -18,7 +18,8 @@ async def owner_values(view) -> dict:
 async def privacy_values(authority, link) -> dict:
     """Which form of the privacy line and the memory notice this reader gets now."""
     view = await authority.instance_view(link)
-    return {"sharing": view.sharing, **await owner_values(view)}
+    # The name too: a message queued by an earlier release may lack it.
+    return {"name": view.name, "sharing": view.sharing, **await owner_values(view)}
 
 
 async def instance_values(authority, link, *, product: str) -> dict:
