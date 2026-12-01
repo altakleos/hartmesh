@@ -480,7 +480,7 @@ async def test_decision_locks_persisted_sources_before_instance_and_rechecks_rev
         else:
             await owned_by(service.agents, instance, BOB)
             resume.set()
-            with pytest.raises(AgentDenied):
+            with pytest.raises(NotOwner):
                 await action
     finally:
         resume.set()

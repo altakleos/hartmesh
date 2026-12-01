@@ -495,7 +495,7 @@ async def test_stop_replay_rechecks_current_rights_and_cancellation_ceiling(exec
     await set_access(sf, admitted.instance.id, actor, "owner")
     await service.work.command(actor=actor, instance_id=admitted.instance.id, work_id=current["id"], request=body, can_stop=True)
     await set_access(sf, admitted.instance.id, actor, held)
-    with pytest.raises(AgentDenied):
+    with pytest.raises(NotOwner if held == "shared" else AgentDenied):
         await service.work.command(actor=actor, instance_id=admitted.instance.id, work_id=current["id"], request=body, can_stop=can_stop)
 
 
