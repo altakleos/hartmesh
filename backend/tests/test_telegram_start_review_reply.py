@@ -217,20 +217,24 @@ async def test_review_reply_exports_actual_files_before_arming_controls(work_del
     from deerflow.agent_instances.work_contract import WorkSource
     from deerflow.persistence.spaces.model import SpaceGrantRow
     from deerflow.spaces.contract import Permission
-    from deerflow.spaces.filesystem import ConfinedFilesystem
+    from deerflow.spaces.filesystem import ConfinedFilesystem, FileConflict
 
     e = await prepare_file_home(work_delivery, tmp_path, monkeypatch)
     e.http_app.state.storage_spaces = e.files
     _plans, _controller, button = await start_control(e, monkeypatch, topic=topic)
     instance = await e.file_service.get(actor=e.actor, instance_id=e.instance.id)
     home = await e.files.registry.get(actor=instance.principal, space_id=instance.home_id)
-    await e.files.mkdir(actor=instance.principal, space_id=home.id, expected_generation=home.generation, operation_id=uuid4().hex, path="outputs")
-    await e.files.write(actor=instance.principal, space_id=home.id, expected_generation=home.generation, operation_id=uuid4().hex, path="outputs/review.txt", content=b"verified review bytes", create=True)
+    # The library is the Home's place everyone with access reads.
+    try:
+        await e.files.mkdir(actor=instance.principal, space_id=home.id, expected_generation=home.generation, operation_id=uuid4().hex, path="library")
+    except FileConflict:
+        pass  # The Home's layout made it already.
+    await e.files.write(actor=instance.principal, space_id=home.id, expected_generation=home.generation, operation_id=uuid4().hex, path="library/review.txt", content=b"verified review bytes", create=True)
     async with e.db.sessions.begin() as writer:
         writer.add(SpaceGrantRow(space_id=home.id, principal_kind="human", subject_id=e.actor.subject_id, permissions=int(Permission.READ | Permission.EXPORT)))
     # A result reported before sources were limited to shared places.
     e.human.work._admit_sources = AsyncMock()
-    await submit_current_work(e, sources=[WorkSource(space_id=home.id, path="outputs/review.txt")])
+    await submit_current_work(e, sources=[WorkSource(space_id=home.id, path="library/review.txt")])
     reads, read = [], ConfinedFilesystem.read_bytes
 
     def recorded(filesystem, path, **kwargs):
@@ -283,7 +287,7 @@ async def test_review_reply_exports_actual_files_before_arming_controls(work_del
             assert len(e.dispatch_errors) == 1 and isinstance(e.dispatch_errors[0], BadRequest)
         else:
             assert not e.dispatch_errors, e.dispatch_errors
-        assert reads == ["outputs/review.txt"]
+        assert reads == ["library/review.txt"]
         async with e.db.sessions() as reader:
             current = await reader.get(TelegramOutboxRow, identity)
             assert current.state == "sent" and current.message_thread_id == topic

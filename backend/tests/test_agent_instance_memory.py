@@ -158,7 +158,7 @@ async def test_instance_prompt_and_model_dispatch_recheck_whole_memory_audience(
 async def setup_memory(instances):
     agents, authority, threads, sf = await conversations(instances)
     async with sf.kw["bind"].begin() as connection:
-        await connection.run_sync(lambda c: AgentMemoryRow.__table__.create(c))
+        await connection.run_sync(lambda c: AgentMemoryRow.__table__.create(c, checkfirst=True))
     return agents, authority, threads, sf, InstanceMemory(agents)
 
 

@@ -74,7 +74,7 @@ async def synth_with(instances, **create_options):
 
     agents, authority, threads, sf = await conversations(instances)
     async with sf.kw["bind"].begin() as connection:
-        await connection.run_sync(lambda c: AgentMemoryRow.__table__.create(c))
+        await connection.run_sync(lambda c: AgentMemoryRow.__table__.create(c, checkfirst=True))
     from deerflow.agent_instances.memory import InstanceMemory
 
     memory = InstanceMemory(agents)
