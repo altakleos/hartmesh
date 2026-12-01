@@ -262,6 +262,37 @@ async def test_mixed_file_remains_deliverable_after_manage_is_withdrawn(network,
     assert e.services.file_bytes_budget.used == 0
 
 
+async def test_paused_mixed_reply_delivers_remaining_files_after_one_goes_missing(network, exports):
+    from test_telegram_mixed_request_source import mixed_basis
+
+    from app.telegram_bots.files import FileBytesBudget
+    from deerflow.persistence.agent_instances.model import AgentInstanceRow
+
+    e = network
+    assert exports is e
+    await e.present("missing.txt", "result.txt")
+    e.seed = mixed_basis(e.record, paths=(f"/mnt/spaces/home/{e.folder}/missing.txt", e.result), payload=network_request())
+    e.services.file_bytes_budget = FileBytesBudget(50_000_000)
+    e.services.model_source = ModelSource(
+        read_output=e.coordinator.read_output,
+        read_file_output=e.coordinator.read_retained_file_output,
+        human_input_source=e.services.human_inputs.source,
+        outbox=e.services.outbox,
+        http_owner=e.http_client,
+    )
+    item = await offer(e)
+    assert [part["kind"] for part in item.parts] == ["document", "document", "text"]
+    async with e.db.sessions.begin() as writer:
+        (await writer.get(AgentInstanceRow, e.link.agent_ref)).status = "suspended"
+    e.request.enqueue("sendDocument", result=sent(e, identity=701))
+    await drain(e)
+    await drain(e)
+    fresh = await e.services.outbox.get(e.link, item.id)
+    assert [part["state"] for part in fresh.parts] == ["unavailable", "retired", "sent", "pending"]
+    assert [call.endpoint for call in e.request.calls if call.endpoint.startswith("send")] == ["sendDocument"]
+    assert fresh.parts[2]["message_ids"] == [701]
+
+
 @pytest.mark.parametrize("change", ["disabled", "released", "claim", "controls", "manage", "protected", "lifetime"])
 async def test_final_sdk_snapshot_cannot_send_retired_card(network, change):
     from datetime import UTC, datetime

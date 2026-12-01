@@ -80,12 +80,13 @@ class RejectedProjection:
     def __init__(self, link, item):
         self.link, self.item = link, item
         self.origin = NavigationOrigin()
+        self.source_is_synth = item.payload["rejected_basis"]["scope"]["agent_kind"] == "instance"
 
     def extend(self, query):
         self.column = len(query.column_descriptions)
         rejected = aliased(TelegramBotLinkRow)
         query = query.add_columns(rejected).outerjoin(rejected, rejected.id == self.item.payload.get("rejected_link_id"))
-        if self.item.payload["rejected_basis"]["scope"]["agent_kind"] != "instance":
+        if not self.source_is_synth:
             return query
         synth, people = aliased(AgentInstanceRow), agent_access.people()
         query = query.add_columns(synth, people.c.access).outerjoin(synth, synth.id == rejected.agent_ref)

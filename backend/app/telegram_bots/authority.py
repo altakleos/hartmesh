@@ -515,8 +515,9 @@ class TelegramAuthority:
                     pending_media = any(value["state"] in {"pending", "sending"} or value["part_id"] == cleanup_id for value in media)
                     if (part is None and pending_media) or (part is not None and part["kind"] in media_kinds):
                         return await allowed(read_paused=True)
-                    if part is not None and pending_media and proof.kind == "file_outputs" and part["kind"] in {"text", "edit"}:
-                        # The retained files can be delivered on their own. The preceding answer still lives in the conversation.
+                    file_warning = part is not None and "file_retry_source" in part
+                    if part is not None and pending_media and part["kind"] in {"text", "edit"} and (proof.kind == "file_outputs" or file_warning):
+                        # A preceding answer or file warning must not block the retained files that follow.
                         verdict = await allowed(read_paused=True)
                         return DeliveryEligibility.retire_part() if verdict.decision == "allow" else verdict
                 if target != "ok":

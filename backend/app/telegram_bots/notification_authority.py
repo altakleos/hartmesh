@@ -10,18 +10,27 @@ from app.telegram_bots.notifications import aware, preference_skip
 from app.telegram_bots.settings import _snapshot
 from deerflow.persistence.channel_connections.model import ChannelConnectionRow
 from deerflow.persistence.telegram_bots.model import TelegramBotLinkRow, TelegramOutboxRow, TelegramPersonSettingsRow
-from deerflow.persistence.user.access import DisabledIdentityRow
+from deerflow.persistence.user.access import DisabledIdentityRow, RoleLimitRow
 from deerflow.persistence.user.model import UserRow
 from deerflow.utils.file_io import await_drained
 
 
 async def authorize_notification(host, captured, *, silent, now):
     """Prepare external readers first; check mutable SQL facts together last."""
-    from app.telegram_bots.authority import AccessOff
+    from app.telegram_bots.authority import AccessOff, AuthorityUnavailable
     from app.telegram_bots.producer import DeliveryClaimRetired
+    from app.telegram_bots.rejected_notices import RejectedProjection, owns
+    from app.telegram_bots.route_permissions import prepare_routes
 
     async def read():
         owner = await host.authority.prepare_live_owner(captured.link.owner_user_id)
+        rejected = RejectedProjection(captured.link, captured.item) if owns(captured.item) else None
+        source_routes = None
+        if rejected is not None and rejected.source_is_synth:
+            routes = await prepare_routes(host.links.session_factory)
+            source_routes = await routes.evaluate(await routes.users.get_user_by_id(captured.link.owner_user_id))
+            if "agents:read" not in source_routes.held:
+                raise DeliveryClaimRetired()
         preferences = await host.settings.get(captured.link.owner_user_id)
         if preferences is None:
             raise DeliveryClaimRetired()
@@ -53,11 +62,10 @@ async def authorize_notification(host, captured, *, silent, now):
                 .join(person, and_(person.c.instance_id == AgentInstanceRow.id, person.c.user_id == bot.owner_user_id))
                 .outerjoin(TelegramInstancePolicyRow, TelegramInstancePolicyRow.instance_id == AgentInstanceRow.id)
             )
-        from app.telegram_bots.rejected_notices import RejectedProjection, owns
-
-        rejected = RejectedProjection(captured.link, captured.item) if owns(captured.item) else None
         if rejected is not None:
             query = rejected.extend(query)
+        if source_routes is not None:
+            query = query.add_columns(RoleLimitRow).outerjoin(RoleLimitRow, RoleLimitRow.subject == UserRow.oauth_id)
         async with host.links.session_factory() as reader:
             facts = (await reader.execute(query)).all()
         if not facts:
@@ -105,6 +113,11 @@ async def authorize_notification(host, captured, *, silent, now):
             rejected.check(facts)
             if agents is not None and policy == "protected":
                 raise DeliveryClaimRetired()
+        if source_routes is not None:
+            try:
+                source_routes.check_snapshot(user, [fact[-1] for fact in facts])
+            except AuthorityUnavailable:
+                raise DeliveryClaimRetired() from None
         actual = _snapshot(saved_settings)
         if actual.timezone != preferences.timezone or preference_skip(latest.item, actual, now):
             raise DeliveryClaimRetired()

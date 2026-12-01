@@ -104,7 +104,7 @@ async def test_a_new_name_is_not_pushed_to_the_bot_of_a_removed_person(lifecycle
     assert (await e.db.links.get(e.link.id)).bot_name != SECRET
 
 
-@pytest.mark.parametrize("removed", [None, "before-planning", "after-planning", "final-snapshot"])
+@pytest.mark.parametrize("removed", [None, "before-planning", "after-planning", "final-snapshot", "ceiling-snapshot"])
 async def test_the_stop_of_a_removed_persons_bot_is_not_reported_by_name_through_another_bot(lifecycle, removed, monkeypatch):
     """The notice that names the stopped bot goes through the person's other bot, so it must not name a synth they lost."""
     from _telegram_repository_test_support import code_of, welcome
@@ -146,7 +146,7 @@ async def test_the_stop_of_a_removed_persons_bot_is_not_reported_by_name_through
             item = _item(await reader.get(TelegramOutboxRow, planned))
         decision = await e.live.authority.delivery(await e.db.links.get(chat.id), item)
         assert decision.decision == "skip"
-    if removed == "final-snapshot":
+    if removed in {"final-snapshot", "ceiling-snapshot"}:
         chat = await e.db.links.get(chat.id)
         async with e.db.sessions.begin() as writer:
             row = await writer.get(TelegramOutboxRow, planned)
@@ -167,7 +167,14 @@ async def test_the_stop_of_a_removed_persons_bot_is_not_reported_by_name_through
         get_settings = e.supervisor.settings.get
 
         async def revoke_while_loading_preferences(owner):
-            await lose_access(e, reconcile=False)
+            if removed == "final-snapshot":
+                await lose_access(e, reconcile=False)
+            else:
+                from deerflow.config import app_config
+
+                replacement = e.live.config.model_copy(deep=True)
+                replacement.authorization.fail_closed = not replacement.authorization.fail_closed
+                app_config.set_app_config(replacement)
             return await get_settings(owner)
 
         monkeypatch.setattr(e.supervisor.settings, "get", revoke_while_loading_preferences)

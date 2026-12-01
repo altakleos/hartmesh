@@ -172,9 +172,10 @@ recovery's to end.
 
 ## Instance file writes
 
-`instance_file_exports.prepare_file_export` separately authorizes outbound files
-as the bound human. Current Use and Inspect precede original Home READ/EXPORT;
-exports never require execution readiness or consult a resident. A final joined
+`instance_file_exports.prepare_file_export` authorizes outbound files as the
+bound human with current access to the conversation. The retained file is
+readable while the synth is paused. The export uses the original Home's
+READ and EXPORT rights and can run without a resident. A final joined
 snapshot under the Space writer checks the binding, instance and Home generations,
 current grants, policy and live account before and after native reads. The same
 authorization can be repeated without reading bytes at the SDK dispatch boundary.
