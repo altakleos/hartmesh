@@ -74,8 +74,8 @@ async def told(case, monkeypatch, *, kind="conversation"):
 
 # Routes that name a thread or a run and are not under /api/threads/{thread_id},
 # which the middleware gates. Each names how it is kept, and has a test of its own.
-#: Writes a page or client makes with a new chat's id before the host keeps it: run creation, an upload, the workspace prewarm and the goal.
-EXEMPT = {("POST", "runs"), ("POST", "uploads"), ("POST", "workspace"), ("PUT", "goal")}
+#: What a page or client does with a new chat's id before the host keeps it: run creation, an upload, the workspace prewarm, the goal and the upload limits.
+EXEMPT = {("POST", "runs"), ("POST", "uploads"), ("POST", "workspace"), ("PUT", "goal"), ("GET", "uploads")}
 ELSEWHERE = {
     # Asked below, one by one.
     "/api/runs/{run_id}/messages": "read rule",
@@ -143,9 +143,17 @@ async def test_every_route_of_a_thread_answers_a_person_outside_it_as_an_unknown
         for method, template in _named(gateway):
             if method == "WEBSOCKET" or not (template.startswith("/api/threads/{thread_id}") or ELSEWHERE.get(template) == "read rule"):
                 continue
-            if outsider == "unknown" and _may_be_new(method, template.removeprefix("/api/threads/{thread_id}").strip("/").split("/")):
-                continue  # A page makes the id of a new chat, and may write into it before the host has kept it.
             url = _path(template, {"thread_id": chat, "run_id": run_id, "instance_id": case.agent.id})
+            if outsider == "unknown" and _may_be_new(method, template.removeprefix("/api/threads/{thread_id}").strip("/").split("/")):
+                # A page makes the id of a new chat, and uses it before the host has kept it.
+                if method == "GET":
+                    from deerflow.config.app_config import AppConfig
+
+                    config = AppConfig.model_validate({"sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}})
+                    monkeypatch.setattr("app.gateway.deps.get_app_config", lambda: config)
+                    limits = await client.get(url)
+                    assert limits.status_code == 200, (template, limits.text)
+                continue
             options = {"headers": {"X-CSRF-Token": "token"}}
             if template.startswith("/api/agent-instances/"):
                 options |= {"params": {"operation_id": operation(), "filename": "note.txt"}}
