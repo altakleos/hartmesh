@@ -18,6 +18,7 @@ from deerflow.spaces.provision import HOST_WRITE_MARGIN_BYTES, HOST_WRITE_MIN_IN
 from deerflow.spaces.service import MAX_TRANSFER_BYTES, SpaceOperationPending
 from deerflow.utils.file_io import await_drained, run_file_io
 
+from . import agent_access
 from .contract import InstanceIdentity, Refusal, ResidentFilesBusy
 
 AGENT_FILE_REFUSALS = {
@@ -90,7 +91,14 @@ class AgentFiles:
         """Read this writer's durable outcome without admitting a file operation."""
         self.agents.files._operation_id(operation_id)
         principal = instance.principal if conversation is not None else requester
-        required = Permission.READ | Permission.WRITE if conversation is not None else Permission.WRITE
+        if conversation is not None:
+            required = Permission.READ | Permission.WRITE
+            writer, target = SpaceGrantRow, SpaceGrantRow.space_id == SpaceRow.id
+            may_write = (writer.principal_kind == principal.kind, writer.subject_id == principal.subject_id, writer.permissions.op("&")(int(required)) == int(required))
+        else:
+            writer = agent_access.people()
+            target = writer.instance_id == AgentInstanceRow.id
+            may_write = (writer.user_id == requester.subject_id, agent_access.at_level(writer, agent_access.MANAGE_WORK))
         async with self.agents._sf() as session, session.begin():
             await self.agents.files.registry._actor(principal, session=session)
             if conversation is not None:
@@ -99,7 +107,7 @@ class AgentFiles:
                 select(SpaceFileOperationRow)
                 .join(SpaceRow, SpaceRow.id == SpaceFileOperationRow.space_id)
                 .join(AgentInstanceRow, AgentInstanceRow.home_id == SpaceRow.id)
-                .join(SpaceGrantRow, SpaceGrantRow.space_id == SpaceRow.id)
+                .join(writer, target)
                 .where(
                     SpaceFileOperationRow.space_id == instance.home_id,
                     SpaceFileOperationRow.operation_id == operation_id,
@@ -108,9 +116,7 @@ class AgentFiles:
                     AgentInstanceRow.id == instance.id,
                     AgentInstanceRow.generation == instance.generation,
                     AgentInstanceRow.status == "active",
-                    SpaceGrantRow.principal_kind == principal.kind,
-                    SpaceGrantRow.subject_id == principal.subject_id,
-                    SpaceGrantRow.permissions.op("&")(int(required)) == int(required),
+                    *may_write,
                 )
             )
             row = await session.scalar(statement)

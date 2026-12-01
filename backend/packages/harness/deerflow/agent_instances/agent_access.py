@@ -14,8 +14,9 @@ from deerflow.agent_instances.contract import AgentPermission
 from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 from deerflow.spaces.contract import HostActor, Permission
 
-TAKE_PART = AgentPermission.USE | AgentPermission.INSPECT
-MANAGE_WORK = AgentPermission.INSPECT | AgentPermission.MANAGE
+USE, INSPECT, MANAGE = AgentPermission.USE, AgentPermission.INSPECT, AgentPermission.MANAGE
+TAKE_PART = USE | INSPECT
+MANAGE_WORK = INSPECT | MANAGE
 
 
 def meets(held, level) -> bool:
@@ -78,7 +79,7 @@ def home_rights(held) -> Permission:
     """What a level on the agent lets a person do with the agent's files."""
     if not meets(held, AgentPermission.INSPECT):
         return Permission(0)
-    return Permission.READ | Permission.EXPORT | (Permission.WRITE | Permission.ADMIN if meets(held, AgentPermission.MANAGE) else Permission(0))
+    return Permission.READ | Permission.EXPORT | (Permission.WRITE | Permission.ADMIN if manages(held) else Permission(0))
 
 
 def area(instance, actor) -> HostActor:
