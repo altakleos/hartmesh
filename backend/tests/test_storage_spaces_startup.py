@@ -477,11 +477,11 @@ async def test_the_synth_allowance_counts_every_synth_of_the_company_and_old_slo
     count = await ss.allowance(app, "synth")
     assert (count.prepared, count.in_use, count.allowed_key) == (2, 2, 2)
     assert count.allowed == 2 and count.free == 0
-    # The creation path still names the older kinds; each reaches the one allowance.
+    # Creation asks for the one kind; nobody asks for an older one any more.
+    assert await app.state.agent_instances.allowance_of("synth") == count
     for old in ("assistant", "employee"):
-        assert await app.state.agent_instances.allowance_of(old) == count
-    with pytest.raises(ValueError):
-        await ss.allowance(app, "assistant")
+        with pytest.raises(ValueError):
+            await app.state.agent_instances.allowance_of(old)
 
 
 @pytest.mark.asyncio

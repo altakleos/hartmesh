@@ -146,7 +146,7 @@ ANSWERS = {
     "session": (401, {"detail": {"code": "token_invalid", "message": "Token error: malformed"}}),
     "no-file": (404, {"detail": "Resource or file is unavailable"}),
     "no-write": (403, {"detail": "You do not have permission to change these files."}),
-    "set-up": (409, {"detail": "Only an AI assistant or AI employee whose setting up did not finish can be removed this way.", "reason": "not-removable"}),
+    "set-up": (409, {"detail": "Only a synth whose setting up did not finish can be removed this way.", "reason": "not-removable"}),
     "no-conns": (409, {"detail": "Company connections are unavailable.", "reason": "not-available"}),
     "stale": (409, {"detail": "Stale generation or incomplete agent provisioning"}),
     "changed": (409, {"detail": "Agent lifecycle changed; resolve its current intent"}),
