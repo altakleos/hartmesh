@@ -123,7 +123,7 @@ class AssignmentPromptProjection:
         self.facts.check_with_permissions(rows, held)
         if self.reopen is not None:
             self.reopen.check(rows)
-            if "agents:write" not in held or not agent_access.meets(self.facts.permissions, agent_access.INSPECT):
+            if "agents:write" not in held or not agent_access.meets(self.facts.permissions):
                 raise ProductSourceRetired()
         delivery, settings = rows[0][self.delivery_column : self.delivery_column + 2]
         mark = rows[0][self.facts.column + 1]
@@ -181,8 +181,6 @@ class AssignmentPromptProjection:
                 draft_input_basis(mark)
                 values["heard"] = [mark.sanitized_input["text"]]
         identity_values = values if "heard" in values else instance.name
-        self.source = WorkNewsRead(
-            None, "assignment.prompt", values, instance.custody != "personal" and policy == "protected", data, digest([self.link.id, self.link.binding_generation, self.intent]), digest([data, identity_values, permissions])
-        )
+        self.source = WorkNewsRead(None, "assignment.prompt", values, policy == "protected", data, digest([self.link.id, self.link.binding_generation, self.intent]), digest([data, identity_values, permissions]))
         if self.expected is not None and not same_body(asdict(self.source), asdict(self.expected)):
             raise ProductSourceRetired()

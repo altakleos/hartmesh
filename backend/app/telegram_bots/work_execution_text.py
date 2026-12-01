@@ -6,6 +6,7 @@ from app.telegram_bots.render import render, render_plain
 from app.telegram_bots.split import split_html, visible_text
 from app.telegram_bots.work_view_sources import detail_read, present_view
 from app.telegram_bots.work_views import WorkViewPresentation
+from deerflow.agent_instances import agent_access
 
 
 def present_execution(source, basis, link):
@@ -29,7 +30,7 @@ def present_execution(source, basis, link):
         if detail.record["id"] != source.work_id:
             raise ValueError("execution-preview-work-mismatch")
     else:
-        address = page_address("web.work", link, work_id=source.work_id, permissions=3, public_base_url=basis["public_base_url"])
+        address = page_address("web.work", link, work_id=source.work_id, permissions=agent_access.SHARED, public_base_url=basis["public_base_url"])
         if address:
             keyboard.append([{"label": "label.open_assignment", "url": address}])
     parts = tuple(dict(kind="text", html=chunk, visible_text=visible_text(chunk), protect_content=source.protected) for chunk in split_html(html))

@@ -197,7 +197,7 @@ async def test_features_report_one_synth_count_with_only_the_callers_own_synths_
 @pytest.mark.asyncio
 async def test_features_report_the_value_of_the_key_as_allowed_and_count_every_synth_not_deleted(startup):
     """With more synths than the key, `allowed` is the key's value while the allowance itself never falls below use."""
-    from _storage_spaces_test_support import ALICE, operation
+    from _storage_spaces_test_support import ALICE, BOB, operation
     from test_agent_instances import create, definition
 
     from deerflow.persistence.agent_instances.model import AgentInstanceRow
@@ -208,8 +208,9 @@ async def test_features_report_the_value_of_the_key_as_allowed_and_count_every_s
     gone = await create(agents)
     async with sf() as session, session.begin():
         (await session.get(AgentInstanceRow, gone.id)).status = "deleted"
-    for name, custody in (("One", "personal"), ("Two", "personal"), ("Three", "company")):
-        await agents._enroll(ALICE, {"name": name, "custody": custody, "supervisor_id": "alice"}, definition(), operation())
+    # Two are the caller's, one is another person's: it counts for the company and not for the caller.
+    for actor, name in ((ALICE, "One"), (ALICE, "Two"), (BOB, "Three")):
+        await agents._enroll(actor, {"name": name, "custody": "personal", "supervisor_id": actor.subject_id}, definition(actor.subject_id), operation())
     for spec, kind in zip(catalog.volumes.values(), ("company", "user", "synth", "synth"), strict=True):
         spec.kind = kind
     config.plan = config.plan.model_copy(update={"synths": 1})

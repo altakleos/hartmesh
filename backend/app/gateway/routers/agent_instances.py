@@ -1,7 +1,6 @@
 """Persistent instance management; request metadata never authenticates agents."""
 
 import logging
-from dataclasses import asdict
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
@@ -10,7 +9,9 @@ from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from pydantic import Field, model_validator
 
+from app.gateway.agent_discovery import view
 from app.gateway.authz import require_permission
+from app.gateway.refusals import SynthUnavailable, unavailable_response
 from app.gateway.routers.spaces import StrictRequest, _actor, _http_error
 from deerflow.agent_instances import agent_access
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied, CompanyProvisioningDenied, DefinitionSnapshot
@@ -31,8 +32,8 @@ class InstanceRoute(APIRoute):
         async def admitted(request):
             try:
                 return await handler(request)
-            except AgentDenied:
-                raise HTTPException(404, "Agent instance is unavailable") from None
+            except (AgentDenied, SynthUnavailable):
+                return unavailable_response()
             except AgentConflict as exc:
                 if exc.reason:
                     return JSONResponse(status_code=409, content={"detail": str(exc), "reason": exc.reason})
@@ -84,8 +85,8 @@ class CreateInstance(StrictRequest):
     creation_id: str = Field(pattern=r"^[0-9a-f]{32}$")
     name: str = Field(min_length=1, max_length=128)
     definition_name: str = Field(pattern=r"^[a-z0-9-]{1,128}$")
+    # The kind of prepared storage the Home takes, and nothing else.
     custody: Literal["personal", "company"] = "personal"
-    supervisor_id: str | None = Field(default=None, min_length=1, max_length=128)
 
 
 class RenameInstance(StrictRequest):
@@ -101,7 +102,6 @@ class CreateCompanyCopy(StrictRequest):
     creation_id: str = Field(pattern=r"^[0-9a-f]{32}$")
     generation: int = Field(ge=1, le=2**31 - 1)
     name: str = Field(min_length=1, max_length=128)
-    supervisor_id: str | None = Field(default=None, min_length=1, max_length=128)
 
 
 async def _load_definition(request, actor, name):
@@ -130,13 +130,11 @@ async def list_roles(request: Request):
 
 @router.get("")
 @require_permission("agents", "read")
-async def list_instances(request: Request, limit: int = Query(100, ge=1, le=500), offset: int = Query(0, ge=0), include_deleted: bool = False, custody: Literal["personal", "company"] | None = None, include_provisioning: bool = False):
-    from app.gateway.agent_discovery import list_instances as listing
-
+async def list_instances(request: Request, limit: int = Query(100, ge=1, le=500), offset: int = Query(0, ge=0), relation: Literal["mine", "shared"] | None = Query(None, alias="filter"), include_provisioning: bool = False):
     service = await _service(request)
     actor = await _actor(request)
-    instances = await listing(service, actor=actor, custody=custody, limit=limit, offset=offset, include_deleted=include_deleted, include_provisioning=include_provisioning)
-    return {"instances": instances, "ai_assistants": await service.personal_counts(actor=actor), "unfinished": jsonable_encoder(await service.unfinished(actor=actor, custody=custody))}
+    instances = await service.list(actor=actor, relation=relation, limit=limit, offset=offset, include_provisioning=include_provisioning)
+    return {"instances": [view(instance) for instance in instances], "ai_assistants": await service.personal_counts(actor=actor), "unfinished": jsonable_encoder(await service.unfinished(actor=actor))}
 
 
 @router.post("", status_code=201)
@@ -146,9 +144,8 @@ async def create_instance(body: CreateInstance, request: Request):
     service = await _service(request)
     await _require_ready(request, service)
     actor = await _actor(request)
-    supervisor = PrincipalRef("human", body.supervisor_id) if body.supervisor_id is not None else actor
     existing = await service.creation(actor=actor, creation_id=body.creation_id)
-    expected = {"name": body.name, "custody": body.custody, "supervisor_id": supervisor.subject_id, "definition_name": body.definition_name}
+    expected = {"name": body.name, "custody": body.custody, "definition_name": body.definition_name}
     if existing is not None:
         intent, definition = existing
         if intent != expected:
@@ -156,28 +153,20 @@ async def create_instance(body: CreateInstance, request: Request):
     else:
         definition = await _load_definition(request, actor, body.definition_name)
     try:
-        instance = await service.create(actor=actor, creation_id=body.creation_id, name=body.name, custody=body.custody, supervisor=supervisor, definition=definition)
+        instance = await service.create(actor=actor, creation_id=body.creation_id, name=body.name, custody=body.custody, definition=definition)
     except AgentDenied as exc:
         raise HTTPException(403, str(exc)) from None
-    return jsonable_encoder(asdict(instance))
+    return view(instance)
 
 
 @router.get("/{instance_id}")
 @require_permission("agents", "read")
-async def get_instance(instance_id: str, request: Request, include_deleted: bool = False):
+async def get_instance(instance_id: str, request: Request):
     from app.gateway.agent_discovery import detail
-    from deerflow.agent_instances.contract import AgentPermission
 
     service = await _service(request)
     actor = await _actor(request)
-    # Use recipients need the identity/control projection, never adopted content.
-    try:
-        instance = await service.get(actor=actor, instance_id=instance_id, permission=AgentPermission.INSPECT, include_deleted=include_deleted)
-    except AgentDenied:
-        try:
-            instance = await service.get(actor=actor, instance_id=instance_id, permission=AgentPermission.USE, include_deleted=include_deleted)
-        except AgentDenied:
-            instance = await service.get(actor=actor, instance_id=instance_id, permission=AgentPermission.MANAGE, include_deleted=include_deleted)
+    instance = await service.get(actor=actor, instance_id=instance_id)
     return await detail(request.app, service, instance, actor=actor)
 
 
@@ -186,14 +175,10 @@ async def get_instance(instance_id: str, request: Request, include_deleted: bool
 @require_permission("threads", "read")
 async def list_conversations(instance_id: str, request: Request, limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0)):
     from app.gateway.agent_discovery import conversations
-    from deerflow.agent_instances.contract import AgentPermission
 
     service = await _service(request)
     actor = await _actor(request)
-    try:
-        instance = await service.get(actor=actor, instance_id=instance_id, permission=AgentPermission.INSPECT)
-    except AgentDenied:
-        instance = await service.get(actor=actor, instance_id=instance_id, permission=AgentPermission.USE)
+    instance = await service.get(actor=actor, instance_id=instance_id)
     return {"conversations": await conversations(request.app, service, instance, actor=actor, limit=limit, offset=offset)}
 
 
@@ -201,12 +186,11 @@ async def list_conversations(instance_id: str, request: Request, limit: int = Qu
 @require_permission("agents", "write")
 @require_permission("agents", "read")
 async def remove_unfinished_instance(instance_id: str, request: Request):
-    from deerflow.agent_instances.contract import AgentPermission
     from deerflow.spaces.recovery import SpaceRecovery
 
     service = await _service(request)
     actor = await _actor(request)
-    await service.get(actor=actor, instance_id=instance_id, permission=AgentPermission.MANAGE)
+    await service.creator_or_owner(actor=actor, instance_id=instance_id)
     home_id = await service.abandon_creation(instance_id, on_behalf_of=actor.subject_id)
     if home_id is not None:
         try:
@@ -227,35 +211,30 @@ async def create_company_copy(instance_id: str, body: CreateCompanyCopy, request
     service = await _service(request)
     await _require_ready(request, service)
     actor = await _actor(request)
-    supervisor = PrincipalRef("human", body.supervisor_id) if body.supervisor_id is not None else actor
     existing = await service.creation(actor=actor, creation_id=body.creation_id)
     if existing is not None:
         intent, snapshot = existing
-        expected = {"name": body.name, "custody": "company", "supervisor_id": supervisor.subject_id, "definition_name": snapshot.config["name"], "copy_from": instance_id, "copy_generation": body.generation}
+        expected = {"name": body.name, "custody": "company", "definition_name": snapshot.config["name"], "copy_from": instance_id, "copy_generation": body.generation}
         if intent != expected:
             raise AgentConflict("Company-copy identity belongs to another request")
     else:
         async with service._sf() as session, session.begin():
             await service._reserve_writer(session)
             row = (await session.execute(select(AgentInstanceRow).where(AgentInstanceRow.id == instance_id).with_for_update())).scalar_one_or_none()
-            held = await agent_access.access(session, instance_id, actor.subject_id)
-            if row is None or held is None:
-                raise AgentDenied("Personal source is unavailable")
-            view = service._view(row, held)
-            if view.custody != "personal" or view.owner_id != actor.subject_id or view.status in {"deleted", "provisioning"} or not agent_access.manages(view.permissions, agent_access.MANAGE_WORK):
-                raise AgentDenied("Company copying requires the current personal custodian with Inspect and Manage")
+            if row is None or row.owner_id != actor.subject_id or row.creation_request.get("custody") != "personal" or row.status in {"deleted", "provisioning"}:
+                raise AgentDenied("Company copying requires the current owner of a personal agent")
             await service._human(actor, session=session)
-            if view.generation != body.generation:
+            if row.generation != body.generation:
                 raise AgentConflict("Personal source changed; review it before copying")
-            captured = await service._stored_definition(session, view.definition_revision)
+            captured = await service._stored_definition(session, row.definition_revision)
             # Explicit business-data copy under the consenting custodian's namespace.
             # This grants no old owner identity, credentials or storage membership.
             snapshot = DefinitionSnapshot.capture(owner_id=actor.subject_id, config=captured.config, soul=captured.soul)
     try:
-        instance = await service.create(actor=actor, creation_id=body.creation_id, name=body.name, custody="company", supervisor=supervisor, definition=snapshot, copy_from=instance_id, copy_generation=body.generation)
+        instance = await service.create(actor=actor, creation_id=body.creation_id, name=body.name, custody="company", definition=snapshot, copy_from=instance_id, copy_generation=body.generation)
     except CompanyProvisioningDenied as exc:
         raise HTTPException(403, str(exc)) from None
-    return jsonable_encoder(asdict(instance))
+    return view(instance)
 
 
 @router.get("/{instance_id}/definition")
@@ -265,28 +244,15 @@ async def adopted_definition(instance_id: str, request: Request):
     return {"revision": snapshot.revision, "config": snapshot.config, "soul": snapshot.soul}
 
 
-async def _connection_reader(service, actor, instance_id):
-    from deerflow.agent_instances.contract import AgentPermission
-
-    for permission in (AgentPermission.USE, AgentPermission.INSPECT, AgentPermission.MANAGE):
-        try:
-            return await service.get(actor=actor, instance_id=instance_id, permission=permission)
-        except AgentDenied:
-            continue
-    raise AgentDenied("Agent instance is unavailable")
-
-
 @router.get("/{instance_id}/connections")
 @require_permission("agents", "read")
 async def instance_connections(instance_id: str, request: Request):
     from deerflow.agent_instances.connections import list_connections
-    from deerflow.agent_instances.contract import AgentPermission
     from deerflow.config.app_config import agent_connections_enabled
 
     service = await _service(request)
     actor = await _actor(request)
-    view = await _connection_reader(service, actor, instance_id)
-    manager = agent_access.manages(view.permissions)
+    manager = agent_access.manages((await service.get(actor=actor, instance_id=instance_id)).access)
     if not await run_file_io(agent_connections_enabled):
         return {"connections": []}
     rows = await run_file_io(list_connections, instance_id, manager=manager)
@@ -294,7 +260,7 @@ async def instance_connections(instance_id: str, request: Request):
         former = set()
         for member_id in {row["given_by"] for row in rows if row["given_by"]}:
             try:
-                await service.get(actor=PrincipalRef("human", member_id), instance_id=instance_id, permission=AgentPermission.MANAGE)
+                await service.get(actor=PrincipalRef("human", member_id), instance_id=instance_id, owner=True)
             except AgentDenied:
                 former.add(member_id)
         for row in rows:
@@ -302,15 +268,15 @@ async def instance_connections(instance_id: str, request: Request):
                 row["given_by"] = None
         async with service._sf() as session:
             count = 0
-            for user_id, _held in await agent_access.everyone(session, instance_id, AgentPermission.USE):
+            for user_id, _held in await agent_access.everyone(session, instance_id):
                 try:
                     await service._human(PrincipalRef("human", user_id), session=session)
                 except AgentDenied:
                     continue
                 count += 1
-        await service.get(actor=actor, instance_id=instance_id, permission=AgentPermission.MANAGE)
+        await service.get(actor=actor, instance_id=instance_id, owner=True)
         return {"connections": rows, "chat_member_count": count}
-    await _connection_reader(service, actor, instance_id)
+    await service.get(actor=actor, instance_id=instance_id)
     return {"connections": rows}
 
 
@@ -323,9 +289,7 @@ async def _change_instance_connection(request, instance_id, connection_id, *, gi
     actor = await _actor(request)
     async with service._sf() as session, session.begin():
         await service._reserve_writer(session)
-        parent, _, _ = await InstanceLifecycle(service)._parent(session, actor, instance_id)
-        if parent.status == "deleted":
-            raise AgentDenied("Agent instance is unavailable")
+        await InstanceLifecycle(service)._parent(session, actor, instance_id)
         if not await run_file_io(agent_connections_enabled):
             raise AgentConflict("Company connections are unavailable.", reason="not-available")
         await await_drained(run_file_io(change_grant, instance_id, connection_id, actor.subject_id, give=give))
@@ -347,30 +311,26 @@ async def remove_instance_connection(instance_id: str, connection_id: str, reque
 @router.get("/{instance_id}/grants")
 @require_permission("agents", "read")
 async def instance_grants(instance_id: str, request: Request):
-    from deerflow.agent_instances.contract import AgentPermission
-
     service = await _service(request)
-    await service.get(actor=await _actor(request), instance_id=instance_id, permission=AgentPermission.MANAGE, include_deleted=True)
+    await service.get(actor=await _actor(request), instance_id=instance_id, owner=True)
     async with service._sf() as session:
-        return {"grants": [{"user_id": user_id, "permissions": held} for user_id, held in await agent_access.everyone(session, instance_id)]}
+        return {"grants": [{"user_id": user_id, "access": held} for user_id, held in await agent_access.everyone(session, instance_id)]}
 
 
 @router.patch("/{instance_id}")
 @require_permission("agents", "write")
 async def rename_instance(instance_id: str, body: RenameInstance, request: Request):
     instance = await (await _service(request)).rename(actor=await _actor(request), instance_id=instance_id, expected_generation=body.generation, name=body.name)
-    return jsonable_encoder(asdict(instance))
+    return view(instance)
 
 
 @router.post("/{instance_id}/conversations", status_code=201)
 @require_permission("threads", "write")
 @require_permission("agents", "read")
 async def create_conversation(instance_id: str, body: CreateConversation, request: Request):
-    from deerflow.agent_instances.contract import AgentPermission
-
     service = await _service(request)
     actor = await _actor(request)
-    await service.get(actor=actor, instance_id=instance_id, permission=AgentPermission.USE)
+    await service.get(actor=actor, instance_id=instance_id)
     await _require_ready(request, service, instance_id)
     authority = getattr(request.app.state, "agent_conversations", None)
     if authority is None:
@@ -382,15 +342,13 @@ async def create_conversation(instance_id: str, body: CreateConversation, reques
 @require_permission("agents", "read")
 @require_permission("threads", "read")
 async def conversation_instance(thread_id: ThreadId, request: Request):
-    from deerflow.agent_instances.contract import AgentPermission
-
     await _service(request)
     authority = getattr(request.app.state, "agent_conversations", None)
     actor = await _actor(request)
     instance_id = await authority.binding(thread_id) if authority is not None else None
     if instance_id is None:
         return {"instance": None}
-    if not await authority.allowed(actor=actor, thread_id=thread_id, permission=AgentPermission.INSPECT):
+    if not await authority.allowed(actor=actor, thread_id=thread_id):
         raise AgentDenied("Conversation is unavailable")
     return {"instance": await get_instance(instance_id, request)}
 
@@ -398,16 +356,16 @@ async def conversation_instance(thread_id: ThreadId, request: Request):
 class LifecycleChange(StrictRequest):
     operation_id: str = Field(pattern=r"^[0-9a-f]{32}$")
     generation: int = Field(ge=1, lt=2**31 - 1)
-    action: Literal["suspend", "archive", "delete", "restore", "adopt", "supervise", "grant"]
+    action: Literal["suspend", "delete", "restore", "adopt", "grant"]
     definition_name: str | None = Field(default=None, pattern=r"^[a-z0-9-]{1,128}$")
-    supervisor_id: str | None = Field(default=None, min_length=1, max_length=128)
     member_id: str | None = Field(default=None, min_length=1, max_length=128)
+    # 0 ends the person's access and any other number gives it.
     permissions: int | None = Field(default=None, ge=0, le=7)
     only_if_idle: bool = False
 
     @model_validator(mode="after")
     def fields_match_action(self):
-        if (self.action == "adopt") != (self.definition_name is not None) or (self.action == "supervise") != (self.supervisor_id is not None):
+        if (self.action == "adopt") != (self.definition_name is not None):
             raise ValueError("Lifecycle action fields do not match")
         if self.action == "grant":
             if self.member_id is None or self.permissions is None:
@@ -429,19 +387,18 @@ async def lifecycle_status(instance_id: str, request: Request):
 @require_permission("agents", "write")
 @require_permission("agents", "read")
 async def change_lifecycle(instance_id: str, body: LifecycleChange, request: Request, response: Response):
-    from deerflow.agent_instances.contract import AgentPermission
     from deerflow.agent_instances.lifecycle import InstanceLifecycle
     from deerflow.persistence.agent_instances.model import AgentLifecycleRow
 
     service = await _service(request)
     actor = await _actor(request)
-    view = await service.get(actor=actor, instance_id=instance_id, permission=AgentPermission.MANAGE, include_deleted=True)
+    await service.get(actor=actor, instance_id=instance_id, owner=True, include_deleted=True)
     await _lifecycle_ready(service, instance_id, allow_unverified=body.action == "delete")
     definition = None
     if body.definition_name is not None:
         async with service._sf() as session:
             intent = await session.get(AgentLifecycleRow, (instance_id, body.operation_id))
-            if intent is not None and (intent.actor_id == actor.subject_id or view.custody == "company") and intent.request.get("definition_revision"):
+            if intent is not None and intent.request.get("definition_revision"):
                 definition = await service._stored_definition(session, intent.request["definition_revision"])
                 if definition.config["name"].lower() != body.definition_name:
                     raise AgentConflict("Lifecycle definition retry changed")
@@ -453,7 +410,6 @@ async def change_lifecycle(instance_id: str, body: LifecycleChange, request: Req
         operation_id=body.operation_id,
         action=body.action,
         definition=definition,
-        supervisor=PrincipalRef("human", body.supervisor_id) if body.supervisor_id is not None else None,
         member=PrincipalRef("human", body.member_id) if body.member_id is not None else None,
         permissions=body.permissions,
         only_if_idle=body.only_if_idle,
@@ -465,7 +421,7 @@ async def change_lifecycle(instance_id: str, body: LifecycleChange, request: Req
 
         release = await release_deleted_space(request.app, result["instance"].home_id)
         result["space_released"] = release.get("complete") is True and release.get("slot_released") is True
-    return {**result, "instance": jsonable_encoder(asdict(result["instance"]))}
+    return {**result, "instance": view(result["instance"])}
 
 
 class AbandonLifecycle(StrictRequest):
@@ -477,15 +433,14 @@ class AbandonLifecycle(StrictRequest):
 @require_permission("agents", "write")
 @require_permission("agents", "read")
 async def abandon_lifecycle(instance_id: str, body: AbandonLifecycle, request: Request):
-    from deerflow.agent_instances.contract import AgentPermission
     from deerflow.agent_instances.lifecycle import InstanceLifecycle
 
     service = await _service(request)
     actor = await _actor(request)
-    await service.get(actor=actor, instance_id=instance_id, permission=AgentPermission.MANAGE, include_deleted=True)
+    await service.get(actor=actor, instance_id=instance_id, owner=True, include_deleted=True)
     await _lifecycle_ready(service, instance_id, allow_unverified=True)
     result = await InstanceLifecycle(service, proposal_admission=_proposal_admission(request, actor, write=True)).abandon(actor=actor, instance_id=instance_id, expected_generation=body.generation, operation_id=body.operation_id)
-    return {**result, "instance": jsonable_encoder(asdict(result["instance"]))}
+    return {**result, "instance": view(result["instance"])}
 
 
 class CreateMemoryFact(StrictRequest):
@@ -505,7 +460,6 @@ class ImportMemory(StrictRequest):
 
 
 async def _memory_manager(request, instance_id, *, write=False):
-    from deerflow.agent_instances.contract import AgentPermission
     from deerflow.agent_instances.memory import instance_memory_service
     from deerflow.agents.memory.backends.deermem.deer_mem import DeerMem
     from deerflow.agents.memory.manager import _resolve_manager_class
@@ -513,7 +467,7 @@ async def _memory_manager(request, instance_id, *, write=False):
 
     agents = await _service(request)
     actor = await _actor(request)
-    await agents.get(actor=actor, instance_id=instance_id, permission=AgentPermission.INSPECT | (AgentPermission.MANAGE if write else AgentPermission(0)))
+    await agents.get(actor=actor, instance_id=instance_id, owner=True)
     config = await run_file_io(get_memory_config)
     supported = await run_file_io(_resolve_manager_class, config.manager_class)
     if supported is not DeerMem or config.backend_config.get("storage_class", "") not in ("", "file", "markdown") or config.backend_config.get("retrieval_adapter", "fts5") not in ("", "fts5"):

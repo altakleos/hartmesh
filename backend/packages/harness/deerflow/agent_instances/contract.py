@@ -5,8 +5,8 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from dataclasses import dataclass
-from enum import IntFlag
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
 
 from deerflow.config.agents_config import AgentConfig
 from deerflow.spaces.contract import PrincipalRef, validate_generation, validate_name
@@ -107,13 +107,8 @@ class ResidentFilesBusy(ResidentUnavailable):
 RESIDENT_INTERRUPTED = "ResidentInterrupted"
 
 
-class AgentPermission(IntFlag):
-    USE = 1
-    INSPECT = 2
-    MANAGE = 4
-
-
-ALL_AGENT_PERMISSIONS = AgentPermission.USE | AgentPermission.INSPECT | AgentPermission.MANAGE
+PRIVATE, SHARED = "private", "shared"
+OWNER_SET_HOW = frozenset({"created", "upgrade", "hand-over", "assigned", "changed", "returned"})
 
 
 @dataclass(frozen=True)
@@ -149,19 +144,32 @@ class DefinitionSnapshot:
         return result
 
 
+def _moment(value: datetime | None) -> datetime | None:
+    return value.replace(tzinfo=UTC) if value is not None and value.tzinfo is None else value
+
+
 @dataclass(frozen=True)
 class InstanceIdentity:
+    """One synth as its row says. A change of owner moves no generation and stops
+    no work, so who owns it is not part of the identity two reads compare."""
+
     id: str
     principal: PrincipalRef
     name: str
-    custody: str
-    owner_id: str | None
+    owner_id: str | None = field(compare=False)
     creator_id: str
-    supervisor: PrincipalRef
     definition_revision: str
     home_id: str | None
     status: str
     generation: int
+    sharing: str
+    previous_owner_id: str | None = field(default=None, compare=False)
+    ownerless_since: datetime | None = field(default=None, compare=False)
+    ownerless_reason: str | None = field(default=None, compare=False)
+    owner_since: datetime | None = field(default=None, compare=False)
+    owner_set_by: str | None = field(default=None, compare=False)
+    owner_set_how: str = field(default="created", compare=False)
+    owner_seen_at: datetime | None = field(default=None, compare=False)
 
     def __post_init__(self) -> None:
         if not isinstance(self.id, str) or not re.fullmatch(r"[0-9a-f]{32}", self.id) or self.principal != PrincipalRef("nonhuman", "agent:" + self.id):
@@ -169,17 +177,19 @@ class InstanceIdentity:
         validate_name(self.name)
         validate_generation(self.generation)
         PrincipalRef("human", self.creator_id)
-        if self.supervisor.kind != "human":
-            raise ValueError("An agent supervisor must be human")
-        if self.custody not in {"personal", "company"} or (self.custody == "personal") != (self.owner_id is not None):
-            raise ValueError("Invalid agent custody")
+        if self.sharing not in {PRIVATE, SHARED} or self.owner_set_how not in OWNER_SET_HOW:
+            raise ValueError("Invalid synth sharing or owner record")
         if self.owner_id is not None:
             PrincipalRef("human", self.owner_id)
+        if (self.owner_id is None) != (self.previous_owner_id is not None and self.ownerless_since is not None and self.ownerless_reason in {"account-off", "seat-released"}):
+            raise ValueError("A synth has an owner or a record of why it has none")
+        if self.owner_id is None and self.sharing == PRIVATE and self.status in {"active", "suspended"}:
+            raise ValueError("A private synth always has its owner")
         if not isinstance(self.definition_revision, str) or not re.fullmatch(r"[0-9a-f]{64}", self.definition_revision):
             raise ValueError("Invalid adopted definition revision")
         if self.home_id is not None and not re.fullmatch(r"[0-9a-f]{32}", self.home_id):
             raise ValueError("Invalid persistent home reference")
-        if self.status not in {"provisioning", "active", "suspended", "archived", "deleted"} or (self.status != "provisioning" and self.home_id is None):
+        if self.status not in {"provisioning", "active", "suspended", "deleted"} or (self.status != "provisioning" and self.home_id is None):
             raise ValueError("Invalid persisted agent lifecycle")
 
     @classmethod
@@ -188,22 +198,30 @@ class InstanceIdentity:
             row.id,
             PrincipalRef("nonhuman", row.principal_id),
             row.name,
-            row.custody,
             row.owner_id,
             row.creator_id,
-            PrincipalRef("human", row.supervisor_id),
             row.definition_revision,
             row.home_id,
             row.status,
             row.generation,
+            row.sharing,
+            row.previous_owner_id,
+            _moment(row.ownerless_since),
+            row.ownerless_reason,
+            _moment(row.owner_since),
+            row.owner_set_by,
+            row.owner_set_how,
+            _moment(row.owner_seen_at),
         )
 
 
 @dataclass(frozen=True)
 class AgentInstance(InstanceIdentity):
-    permissions: AgentPermission
+    """A synth as one person with access sees it; ``access`` is their relation to it."""
+
+    access: str = field(kw_only=True)
 
     def __post_init__(self) -> None:
         super().__post_init__()
-        if not isinstance(self.permissions, AgentPermission) or not 1 <= int(self.permissions) <= 7:
-            raise ValueError("Invalid agent access")
+        if self.access not in {"owner", "shared"}:
+            raise ValueError("Invalid access to a synth")

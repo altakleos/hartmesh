@@ -14,12 +14,11 @@ from test_work_attention_pages import work_pages as work_pages
 from app.telegram_bots.callbacks import _row
 from app.telegram_bots.producer import ProductSourceRetired
 from app.telegram_bots.render import render
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 from deerflow.persistence.agent_instances.work import AgentWorkRow
 from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramCallbackRow, TelegramOutboxRow
 
 MANAGEMENT_KINDS = [("work_change", "denied.change"), ("work_withdraw", "denied.withdraw")]
-MANAGEMENT_LOSSES = ["manage", "inspect", "capability"]
+MANAGEMENT_LOSSES = ["manage", "capability"]
 
 
 @pytest.mark.asyncio
@@ -32,7 +31,7 @@ async def test_management_press_reports_lost_manage(work_delivery, monkeypatch, 
         await open_detail(e)
         button = await selected(e, kind)
         async with e.db.sessions.begin() as writer:
-            (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.link.owner_user_id))).permissions = 3 if loss == "manage" else 1 if loss == "inspect" else 7
+            await e.db.hold(writer, e.instance.id, e.link.owner_user_id, "shared" if loss == "manage" else "owner")
             revision = (await writer.get(AgentWorkRow, e.work["id"])).revision
         if loss == "capability":
             from deerflow.config.authorization_config import AuthorizationConfig
@@ -79,7 +78,7 @@ async def test_management_denial_preserves_each_real_opening_owner(work_delivery
                 await writer.delete(gesture)
             if surviving != "draft":
                 await writer.delete(draft)
-            (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.link.owner_user_id))).permissions = 3
+            await e.db.hold(writer, e.instance.id, e.link.owner_user_id, "shared")
         async with e.db.sessions() as reader:
             actual = _row(await reader.get(TelegramCallbackRow, button.id))
         with pytest.raises(ProductSourceRetired):

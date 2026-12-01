@@ -122,6 +122,11 @@ export function createZhCN(product: string): Translations {
       note: (name) =>
         `此提议来自与 ${name} 的 Telegram 对话，请在那里确认或放弃。此消息没有保存或启动任务。已确认的任务会显示在“工作”页签。`,
     },
+    synths: {
+      refusals: {
+        unavailable: "你无法使用此 Synth。",
+      },
+    },
     agentWork: {
       stopPending: (name) => `正在停止${name}的工作，可能需要一分钟。`,
       stopNothing: (name) => `没有需要停止的工作：${name}已经停止处理此任务。`,

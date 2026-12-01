@@ -123,7 +123,6 @@ async def test_late_admission_change_rolls_back_choice_and_journal(work_delivery
     from app.telegram_bots.callbacks import CallbackRefused
     from app.telegram_bots.producer import DeliveryRetry
     from deerflow.agent_instances.contract import AgentDenied
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
     from deerflow.persistence.agent_instances.work import AgentWorkRow
     from deerflow.persistence.telegram_bots.model import TelegramBotLinkRow
 
@@ -139,7 +138,7 @@ async def test_late_admission_change_rolls_back_choice_and_journal(work_delivery
         if change == "revision":
             (await writer.get(AgentWorkRow, record["id"])).revision += 1
         elif change == "grant":
-            (await writer.get(AgentInstanceGrantRow, (e.link.agent_ref, e.link.owner_user_id))).permissions = 3
+            await e.db.hold(writer, e.link.agent_ref, e.link.owner_user_id, "shared")
         else:
             (await writer.get(TelegramBotLinkRow, e.link.id)).acts_paused_since = datetime.now(UTC)
         await writer.flush()

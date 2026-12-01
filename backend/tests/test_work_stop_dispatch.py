@@ -8,6 +8,7 @@ import pytest
 from _storage_spaces_test_support import ALICE, BOB, operation
 from sqlalchemy import func, select
 from test_agent_instances import instances as instances
+from test_agent_instances import set_access
 from test_agent_work_records import command, delegate
 from test_agent_work_records import work as work
 from test_work_execution import _running_stop_attempt, activation, run_record
@@ -15,7 +16,6 @@ from test_work_execution import execution as execution
 
 from app.gateway.authz import AuthContext
 from deerflow.agent_instances.contract import AgentDenied
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow, AgentWorkRow
 from deerflow.runtime.runs.manager import CancelOutcome
 
@@ -34,11 +34,11 @@ async def stopped(execution):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("actor,permissions,allowed", [(ALICE, 3, True), (ALICE, 2, False), (ALICE, 1, False), (BOB, 3, False), (BOB, 6, True), (BOB, 7, True), (BOB, 2, False)])
-async def test_original_attempt_read_requires_current_stop_authority(execution, actor, permissions, allowed):
+@pytest.mark.parametrize("actor,held,allowed", [(ALICE, "owner", True), (ALICE, "shared", True), (ALICE, None, False), (BOB, "owner", True), (BOB, "shared", False), (BOB, None, False)])
+async def test_original_attempt_read_requires_current_stop_authority(execution, actor, held, allowed):
     service, admitted, row, sf, scope, record = await stopped(execution)
-    async with sf() as session, session.begin():
-        (await session.get(AgentInstanceGrantRow, (admitted.instance.id, actor.subject_id))).permissions = permissions
+    await set_access(sf, admitted.instance.id, actor, held)
+    async with sf() as session:
         before = await session.scalar(select(func.count()).select_from(AgentWorkEventRow))
     options = dict(actor=actor, instance_id=admitted.instance.id, work_id=row["id"], attempt_id=scope.attempt_id)
     if allowed:
@@ -174,12 +174,11 @@ async def test_cancellation_rechecks_authority_after_host_read(execution, change
     async def read(*_args, **_kwargs):
         if changed == "ceiling":
             request.state.auth.permissions = []
+        elif changed == "grant":
+            await set_access(sf, admitted.instance.id, ALICE, None)
         else:
             async with sf() as session, session.begin():
-                if changed == "grant":
-                    (await session.get(AgentInstanceGrantRow, (admitted.instance.id, "alice"))).permissions = 2
-                else:
-                    (await session.get(AgentWorkAttemptRow, scope.attempt_id)).run_id = operation()
+                (await session.get(AgentWorkAttemptRow, scope.attempt_id)).run_id = operation()
         return record
 
     manager.get.side_effect = read
@@ -231,7 +230,6 @@ async def test_factual_input_does_not_dispatch_another_persons_stop(execution, m
         work_row = await session.get(AgentWorkRow, row["id"])
         work_row.status = "blocked"
         work_row.blocker = {"id": blocker_id, "revision": 1, "assignment_revision": work_row.assignment_revision, "kind": "decision", "question": "Which guide?", "sources": []}
-        (await session.get(AgentInstanceGrantRow, (admitted.instance.id, "bob"))).permissions = 3
     current = await service.work.get(actor=BOB, instance_id=admitted.instance.id, work_id=row["id"])
     body = command(current, "input", blocker_id=blocker_id, blocker_revision=1, note="The guide was updated.")
     if replay:

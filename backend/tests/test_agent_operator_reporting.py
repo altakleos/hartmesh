@@ -8,6 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 import pytest_asyncio
+from test_agent_instances import host
 from test_agent_operator_commands import create
 from test_agent_operator_commands import operator as operator
 from test_native_create_bridge import fixture as fixture
@@ -40,7 +41,7 @@ async def workspace(operator, fixture, monkeypatch):
         ),
         fixture,
         space_id=agent.home_id,
-        actor=PrincipalRef("human", str(operator.fixture.owner.id)),
+        actor=host(agent, PrincipalRef("human", str(operator.fixture.owner.id))),
     )
     provider._operator_only = True
     evidence = NativeEvidenceReader(fixture[0].pool, daemon_id=provider.host_id)
@@ -99,7 +100,7 @@ async def test_delete_late_owner_reactivation_preserves_reason_and_reports_prior
         return result
 
     monkeypatch.setattr(command, "_close", reactivated)
-    with pytest.raises(CommandRefused, match="owner's account is active") as failure:
+    with pytest.raises(CommandRefused, match="has an owner who can sign in") as failure:
         await command.run("delete", instance_id=agent.id, end_running_work=False, wait_seconds=0)
     assert note(failure.value) == "failed; run the verb again"
     assert failure.value.fields == {"reason": "owner-active"}
@@ -200,7 +201,7 @@ async def test_delete_rechecks_owner_after_held_native_proof_before_any_closure_
         async with command.fixture.sf() as session, session.begin():
             (await session.get(UserRow, str(command.fixture.owner.id))).released_at = None
         release.set()
-        with pytest.raises(CommandRefused, match="owner's account is active") as failure:
+        with pytest.raises(CommandRefused, match="has an owner who can sign in") as failure:
             await task
         assert note(failure.value) == "refused; nothing was changed"
         assert failure.value.fields == {"reason": "owner-active"}

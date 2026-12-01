@@ -1,39 +1,56 @@
 """What every route that names an agent answers to somebody who may not use or manage it."""
 
+import json
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import httpx
 import pytest
 import pytest_asyncio
+from _agent_access_recorded_answers import RECORDED
 from _storage_spaces_test_support import ALICE, BOB, operation
 from _telegram_repository_test_support import db as db
 from fastapi.routing import APIRoute
 from sqlalchemy import update
 from test_agent_conversation_http import app_for
+from test_agent_conversations import join
 from test_agent_instance_memory import backend, setup_memory
-from test_agent_instances import create, definition
+from test_agent_instances import create, definition, set_access
 from test_agent_instances import instances as instances
 from test_agent_lifecycle import ContainedProvider
 from test_telegram_policy import policy_api as policy_api
 from test_telegram_router import api as api
 
+from app.gateway.auth.config import AuthConfig
 from deerflow.agent_instances.contract import DefinitionSnapshot, Refusal
 from deerflow.agent_instances.work import AgentWork
 from deerflow.agent_instances.work_contract import DelegateWork
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentInstanceRow
+from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentInstanceRow, AgentLifecycleRow
 from deerflow.persistence.base import Base
-from deerflow.persistence.spaces.model import SpaceGrantRow, SpaceRow
+from deerflow.persistence.spaces.model import SpaceRow
 from deerflow.spaces.attachments import SpaceAttachments
 
 PERMISSIONS = ["agents:read", "agents:write", "threads:read", "threads:write", "threads:delete", "runs:read", "runs:create", "runs:cancel", "memory:read", "memory:write"]
 STALE, WORK, PROPOSAL, OPERATION, CREATION = 999, "w" * 32, "e" * 32, "0" * 32, "1" * 32
 
-# Every caller is the same person. The level is the number their row holds
-# today: 1 may chat, 2 may see all work, 4 may manage.
-CALLERS = {"none": None, "chat": 1, "inspect": 2, "manage": 4, "chat-inspect": 3, "all": 7}
-TARGETS = ("unknown", "deleted", "deleted-reader", "deleted-manager", *CALLERS)
-FILE_RIGHTS = (0, 0, 17, 17, 0, 0, 27, 27)
+# Every caller is the same person: what they hold, and whether they are in the conversation.
+CALLERS = {"none": (None, False), "shared": ("shared", False), "shared-in": ("shared", True), "owner": ("owner", False), "owner-in": ("owner", True)}
+# These answers may not differ from one another: nothing tells a person which of them it is.
+GONE = ("unknown", "deleted", "deleted-shared", "deleted-owner", "none")
+TARGETS = (*GONE[:4], *CALLERS)
+
+# More targets: what the caller in the conversation holds, and what is different about the agent or the caller.
+STATES = {
+    "paused": ("owner", "suspended"),
+    "paused-shared": ("shared", "suspended"),
+    "ownerless": ("shared", "ownerless"),
+    "account-off": ("owner", "account-off"),
+    "account-off-shared": ("shared", "account-off"),
+    "pending": ("owner", "pending"),
+    "pending-shared": ("shared", "pending"),
+}
+PENDING = "3" * 32
 
 AGENT = "/api/agent-instances/{instance_id}"
 CONVERSATION = AGENT + "/conversations/{thread_id}/files"
@@ -119,9 +136,8 @@ ROUTES = {
 }
 
 ANSWERS = {
-    "gone": (404, {"detail": "Agent instance is unavailable"}),
+    "gone": (404, {"detail": "This synth is not available.", "reason": "unavailable"}),
     "session": (401, {"detail": {"code": "token_invalid", "message": "Token error: malformed"}}),
-    "no-home": (404, {"detail": "Agent Home is unavailable"}),
     "no-file": (404, {"detail": "Resource or file is unavailable"}),
     "no-write": (403, {"detail": "You do not have permission to change these files."}),
     "set-up": (409, {"detail": "Only an AI assistant or AI employee whose setting up did not finish can be removed this way.", "reason": "not-removable"}),
@@ -140,78 +156,12 @@ ANSWERS = {
     "admitted": (503, {"detail": "Checkpointer not available"}),
     "no-thread": (404, {"detail": "Thread {thread_id} not found"}),
     "streaming": (503, {"detail": "Stream bridge not available"}),
+    "off": (401, {"detail": "A current host identity is required"}),
+    "ask-inactive": (409, {"detail": "New requests require an active reconciled Work policy"}),
+    "paused": (409, {"detail": "Analyst is paused or retired, so Analyst's files cannot be changed.", "reason": "agent-not-active"}),
+    "not-granted": (403, {"detail": "Space operation is not granted"}),
     "home-only": (501, {"detail": "Use the agent's Home Space for instance resources"}),
 }
-
-# One column for each of TARGETS.
-RECORDED = {
-    "read": "gone gone gone gone gone 200 200 200 200 200",
-    "read-deleted": "gone gone 200 200 gone 200 200 200 200 200",
-    "conversations": "gone gone gone gone gone 200 200 gone 200 200",
-    "definition": "gone gone gone gone gone gone 200 gone 200 200",
-    "connections": "gone gone gone gone gone 200 200 200 200 200",
-    "grants": "gone gone gone 200 gone gone gone 200 gone 200",
-    "lifecycle": "gone gone 200 200 gone gone 200 200 200 200",
-    "memory": "gone gone gone gone gone gone 200 gone 200 200",
-    "memory-export": "gone gone gone gone gone gone 200 gone 200 200",
-    "proposals": "gone gone gone gone gone gone gone gone gone session",
-    "proposal": "gone gone gone gone gone gone gone gone gone session",
-    "works": "gone gone 200 200 gone gone 200 gone 200 200",
-    "work": "gone gone gone gone gone gone 200 gone 200 200",
-    "work-history": "gone gone gone gone gone gone 200 gone 200 200",
-    "attention": "200 200 200 200 200 200 200 200 200 200",
-    "folder": "no-home no-home no-home no-home no-home no-home 200 no-home 200 200",
-    "selection": "no-home no-home no-home no-home no-home no-home 200 no-home 200 200",
-    "text": "no-home no-home no-home no-home no-home no-home 200 no-home 200 200",
-    "content": "no-home no-home no-home no-home no-home no-home 200 no-home 200 200",
-    "download": "no-home no-home no-home no-home no-home no-home 200 no-home 200 200",
-    "home-operation": "no-file no-file no-file no-file no-file no-file no-write no-file no-write 200",
-    "chat": "gone gone gone gone gone 201 gone gone 201 201",
-    "remove-unfinished": "gone gone gone gone gone gone gone set-up gone set-up",
-    "copy": "gone gone gone gone gone gone gone gone gone gone",
-    "give-connection": "gone gone gone gone gone gone gone no-conns gone no-conns",
-    "remove-connection": "gone gone gone gone gone gone gone no-conns gone no-conns",
-    "rename": "gone gone gone gone gone gone gone stale gone stale",
-    "pause": "gone gone gone no-file gone gone gone no-file gone changed",
-    "delete": "gone gone gone no-file gone gone gone no-file gone changed",
-    "restore": "gone gone gone no-file gone gone gone no-file gone changed",
-    "grant": "gone gone gone no-file gone gone gone no-file gone changed",
-    "abandon": "gone gone gone no-file gone gone gone no-file gone no-intent",
-    "clear-memory": "gone gone gone gone gone gone gone gone gone 200",
-    "import-memory": "gone gone gone gone gone gone gone gone gone no-facts",
-    "add-fact": "gone gone gone gone gone gone gone gone gone 201",
-    "change-fact": "gone gone gone gone gone gone gone gone gone no-fact",
-    "delete-fact": "gone gone gone gone gone gone gone gone gone no-fact",
-    "decline": "gone gone gone gone gone gone gone gone gone session",
-    "adopt": "gone gone gone gone gone gone gone gone gone session",
-    "delegate": "gone gone inactive inactive gone gone gone gone 201 201",
-    "command": "gone gone gone gone gone gone gone gone gone work",
-    "input": "gone gone gone gone gone gone gone gone work work",
-    "activate": "gone gone gone gone gone gone gone gone gone gone",
-    "ask": "gone gone gone gone gone gone gone gone gone work-ask",
-    "save-file": "no-file no-file no-file no-file no-file no-file no-write no-file no-write 200",
-    "save-scoped-file": "no-file no-file no-file no-file no-file no-file no-write no-file no-write 200",
-    "change-files": "no-file no-file no-file no-file no-file no-file no-write no-file no-write conflict",
-    "change-scoped-files": "no-file no-file no-file no-file no-file no-file no-write no-file no-write conflict",
-    "attach": "no-chat no-chat no-chat no-chat no-chat no-chat no-chat no-chat 201 201",
-    "attach-scoped": "no-chat no-chat no-chat no-chat no-chat no-chat no-chat no-chat 201 201",
-    "attach-operation": "no-chat gone gone gone gone gone gone gone 200 200",
-    "attach-copy": "no-chat no-chat no-chat no-chat no-chat no-chat no-chat no-chat no-source no-source",
-    "conversation-agent": "gone gone gone gone gone gone 200 gone 200 200",
-    "thread": "no-chat no-chat no-chat no-chat no-chat no-chat admitted no-chat admitted admitted",
-    "thread-state": "no-chat no-chat no-chat no-chat no-chat no-chat admitted no-chat admitted admitted",
-    "thread-history": "no-chat no-chat no-chat no-chat no-chat no-chat no-chat no-thread no-chat admitted",
-    "thread-rename": "no-chat no-chat no-chat no-chat no-chat no-chat no-chat no-thread no-chat 200",
-    "thread-run": "no-chat no-chat no-chat no-chat no-chat no-chat no-chat no-chat streaming streaming",
-    "thread-runs": "no-chat no-chat no-chat no-chat no-chat no-chat 200 no-chat 200 200",
-    "thread-uploads": "no-chat no-chat no-chat no-chat no-chat no-chat home-only no-chat home-only home-only",
-    "artifact": "no-chat no-chat no-chat no-chat no-chat no-chat 200 no-chat 200 200",
-    "artifact-download": "no-chat no-chat no-chat no-chat no-chat no-chat 200 no-chat 200 200",
-    "thread-delete": "no-chat no-chat no-chat no-chat no-chat no-chat no-chat no-thread no-chat 200",
-}
-
-BOT_GONE = (404, {"detail": "That custom agent, AI assistant or AI employee is not available to you.", "reason": "agent-not-found"})
-POLICY_GONE = (403, {"detail": "You must manage this AI employee and be able to see all its work.", "reason": "manage-required"})
 
 
 def _application(agents, authority, threads, monkeypatch):
@@ -241,6 +191,8 @@ async def surface(instances, tmp_path, monkeypatch):
     from app.gateway.routers import agent_instances as routes
     from deerflow.agent_instances import proposal_tools
 
+    # A conversation's file receipt is named with the deployment's signing key.
+    monkeypatch.setattr("app.gateway.auth.config._auth_config", AuthConfig(jwt_secret="s" * 48))
     agents, authority, threads, sf, memory = await setup_memory(instances)
     await _tables(sf)
     agents.memory_service = memory
@@ -253,9 +205,9 @@ async def surface(instances, tmp_path, monkeypatch):
     snapshot = DefinitionSnapshot.capture(owner_id="alice", config={"name": "analyst", "work_policy": {"enabled": True}}, soul="Help.")
     agent = await create(agents, custody="company", snapshot=snapshot)
     removed = await create(agents, custody="company", snapshot=definition())
-    home = await agents.files.registry.get(actor=ALICE, space_id=agent.home_id)
+    home = await agents.files.registry.get(actor=agent.principal, space_id=agent.home_id)
     for path in ("note.txt", "outputs/note.txt"):
-        await agents.files.write(actor=ALICE, space_id=home.id, expected_generation=home.generation, operation_id=operation(), path=path, content=b"note", create=True)
+        await agents.files.write(actor=agent.principal, space_id=home.id, expected_generation=home.generation, operation_id=operation(), path=path, content=b"note", create=True)
     chat = await authority.create(actor=ALICE, instance_id=agent.id, creation_id=operation())
     removed_chat = await authority.create(actor=ALICE, instance_id=removed.id, creation_id=operation())
     work = await AgentWork(agents).delegate(actor=ALICE, instance_id=agent.id, request=DelegateWork(operation_id=operation(), objective="Review", success_criteria="Reviewed"))
@@ -266,18 +218,11 @@ async def surface(instances, tmp_path, monkeypatch):
     return SimpleNamespace(agents=agents, authority=authority, sf=sf, agent=agent, removed=removed, chat=chat["thread_id"], removed_chat=removed_chat["thread_id"], work=work["id"], app=app)
 
 
-async def _let(sf, agent, level):
-    """Give the caller one level, with the file rights the sharing action writes for it."""
-    rights = FILE_RIGHTS[level or 0]
-    async with sf() as session, session.begin():
-        for row in (await session.get(AgentInstanceGrantRow, (agent.id, "bob")), await session.get(SpaceGrantRow, (agent.home_id, "human", "bob"))):
-            if row is not None:
-                await session.delete(row)
-        await session.flush()
-        if level:
-            session.add(AgentInstanceGrantRow(instance_id=agent.id, user_id="bob", permissions=level))
-        if rights:
-            session.add(SpaceGrantRow(space_id=agent.home_id, principal_kind="human", subject_id="bob", permissions=rights))
+async def _let(sf, agent, thread_id, held, *, joined):
+    """Give the caller what they hold, and put them in the conversation or not."""
+    await set_access(sf, agent.id, BOB, held)
+    if joined:
+        await join(sf, {"thread_id": thread_id}, BOB)
 
 
 async def _target(surface, target):
@@ -285,9 +230,42 @@ async def _target(surface, target):
     if target == "unknown":
         return "f" * 32, surface.chat
     if target.startswith("deleted"):
-        await _let(surface.sf, surface.removed, {"deleted": None, "deleted-reader": 3, "deleted-manager": 7}[target])
+        held = {"deleted": None, "deleted-shared": "shared", "deleted-owner": "owner"}[target]
+        await _let(surface.sf, surface.removed, surface.removed_chat, held, joined=held is not None)
         return surface.removed.id, surface.removed_chat
-    await _let(surface.sf, surface.agent, CALLERS[target])
+    (held, joined), state = CALLERS.get(target) or (STATES[target][0], True), STATES.get(target, (None, "active"))[1]
+    await _let(surface.sf, surface.agent, surface.chat, held, joined=joined)
+    if state == "account-off":
+        directory, resolver = surface.agents.directory, surface.agents.files.registry._resolver
+        lookup = directory.human
+
+        async def current(reference):
+            return None if reference == BOB else await lookup(reference)
+
+        directory.human = resolver._human = current
+    elif state != "active":
+        async with surface.sf() as session, session.begin():
+            row = await session.get(AgentInstanceRow, surface.agent.id)
+            if state == "pending":
+                session.add(
+                    AgentLifecycleRow(
+                        instance_id=row.id,
+                        operation_id=PENDING,
+                        actor_id="alice",
+                        generation=row.generation,
+                        home_generation=1,
+                        home_id=row.home_id,
+                        request={"action": "suspend"},
+                        attachment_ids=[],
+                        phase="pending",
+                        prior_status="active",
+                    )
+                )
+                row.generation += 1
+            if state == "ownerless":
+                row.owner_id, row.previous_owner_id, row.ownerless_reason, row.ownerless_since = None, "alice", "account-off", datetime.now(UTC)
+            else:
+                row.status = "suspended"
     return surface.agent.id, surface.chat
 
 
@@ -309,7 +287,7 @@ async def answers(surface, target):
 
 
 def _expected(name, target, thread):
-    answer = RECORDED[name].split()[TARGETS.index(target)]
+    answer = RECORDED[name].split()[(*TARGETS, *STATES).index(target)]
     if answer.isdigit():
         return int(answer)
     status, body = ANSWERS[answer]
@@ -317,7 +295,7 @@ def _expected(name, target, thread):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("target", TARGETS)
+@pytest.mark.parametrize("target", [*TARGETS, *STATES])
 async def test_each_agent_route_gives_its_recorded_answer(surface, target):
     found = await answers(surface, target)
     thread = surface.removed_chat if target.startswith("deleted") else surface.chat
@@ -325,7 +303,48 @@ async def test_each_agent_route_gives_its_recorded_answer(surface, target):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("target", ["none", "chat", "deleted", "deleted-manager"])
+@pytest.mark.parametrize("target", GONE)
+async def test_an_unknown_synth_a_deleted_one_and_one_the_caller_may_not_see_answer_byte_for_byte_alike(surface, target):
+    identifier, thread = await _target(surface, target)
+    expected = json.dumps({"detail": "This synth is not available.", "reason": "unavailable"}, separators=(",", ":")).encode()
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=surface.app, raise_app_exceptions=False), base_url="http://test", cookies={"access_token": "fixture"}) as client:
+        for name, (method, path, options) in ROUTES.items():
+            answer = await client.request(method, path.replace("{instance_id}", identifier).replace("{thread_id}", thread).replace(WORK, surface.work), **options)
+            if name == "attention":
+                assert (answer.status_code, answer.json()["requests"]) == (200, [])
+            else:
+                assert (name, answer.status_code, answer.content) == (name, 404, expected)
+                assert set(answer.headers) == {"content-length", "content-type"} or answer.headers["cache-control"] in {"no-store", "private, no-store"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", ["folder", "selection", "text", "content", "download"])
+@pytest.mark.parametrize("change,detail", [("shared", "This agent Home changed; refresh the conversation or Files tab"), ("row", "The agent's files require access to the agent")])
+async def test_a_person_removed_between_opening_the_files_and_reading_them_reads_nothing(surface, monkeypatch, name, change, detail):
+    from app.gateway.routers import file_browser
+    from deerflow.agent_instances.lifecycle import InstanceLifecycle
+
+    await _let(surface.sf, surface.agent, surface.chat, "shared", joined=False)
+    opened = file_browser._agent_home
+
+    async def removed(request, instance_id):
+        result = await opened(request, instance_id)
+        if change == "shared":
+            done = await InstanceLifecycle(surface.agents).change(actor=ALICE, instance_id=surface.agent.id, expected_generation=surface.agent.generation, operation_id=PENDING, action="grant", member=BOB, permissions=0)
+            assert done["complete"]
+        else:
+            await set_access(surface.sf, surface.agent.id, BOB, None)
+        return result
+
+    monkeypatch.setattr(file_browser, "_agent_home", removed)
+    method, path, options = ROUTES[name]
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=surface.app, raise_app_exceptions=False), base_url="http://test", cookies={"access_token": "fixture"}) as client:
+        found = await client.request(method, path.replace("{instance_id}", surface.agent.id), **options)
+    assert _recorded(found) == (403, {"detail": detail})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("target", ["none", "shared", "owner", "deleted", "deleted-owner"])
 async def test_lists_hold_only_the_agents_and_conversations_of_the_caller(surface, target):
     identifier, _thread = await _target(surface, target)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=surface.app), base_url="http://test", cookies={"access_token": "fixture"}) as client:
@@ -333,24 +352,22 @@ async def test_lists_hold_only_the_agents_and_conversations_of_the_caller(surfac
         with_deleted = [row["id"] for row in (await client.get("/api/agent-instances", params={"include_deleted": True})).json()["instances"]]
         attention = (await client.get("/api/human-input", params={"instance_id": identifier, "view": "all"})).json()
         threads = (await client.post("/api/threads/search", json={})).json()
-    assert listed == ([identifier] if target == "chat" else [])
-    assert with_deleted == ([identifier] if target in {"chat", "deleted-manager"} else [])
+    assert listed == with_deleted == ([identifier] if target in {"shared", "owner"} else [])
     assert attention["requests"] == [] and threads == []
 
 
-OWN_CONVERSATION = {name: RECORDED[name].split()[TARGETS.index("chat-inspect")] for name in ("conversation-agent", "thread", "thread-state", "thread-history", "thread-rename", "thread-run", "thread-runs", "thread-uploads", "thread-delete")}
-
-
 @pytest.mark.asyncio
-async def test_a_person_who_can_only_chat_reads_their_own_conversation_and_manages_nothing_in_it(surface):
-    await _target(surface, "chat")
+@pytest.mark.parametrize("held", ["shared", "owner"])
+async def test_a_person_reads_and_writes_their_own_conversation_whatever_they_hold(surface, held):
+    await _let(surface.sf, surface.agent, surface.chat, held, joined=False)
     own = await surface.authority.create(actor=BOB, instance_id=surface.agent.id, creation_id=operation())
+    names = ("conversation-agent", "thread", "thread-state", "thread-history", "thread-rename", "thread-run", "thread-runs", "thread-uploads", "thread-delete")
     found = {}
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=surface.app), base_url="http://test", cookies={"access_token": "fixture"}) as client:
-        for name in OWN_CONVERSATION:
+        for name in names:
             method, path, options = ROUTES[name]
             found[name] = _recorded(await client.request(method, path.replace("{thread_id}", own["thread_id"]), **options))
-    assert found == {name: int(answer) if answer.isdigit() else ANSWERS[answer] for name, answer in OWN_CONVERSATION.items()}
+    assert found == {name: _expected(name, held + "-in", own["thread_id"]) for name in names}
 
 
 def test_every_route_that_names_an_agent_is_recorded(surface):
@@ -362,19 +379,19 @@ def test_every_route_that_names_an_agent_is_recorded(surface):
     assert named <= recorded
 
 
-TELEGRAM_CASES = {"unknown": (None, None), "deleted": ("deleted", 7), "none": ("active", None), "chat": ("active", 1), "inspect": ("active", 2), "manage": ("active", 4)}
+TELEGRAM_CASES = {"unknown": (None, None), "deleted": ("deleted", "owner"), "none": ("active", None), "shared": ("active", "shared")}
 
 
 async def _telegram(api, case):
     from app.gateway.storage_spaces import ExecutionState
 
     api.app.state.agent_instances.execution_probe = AsyncMock(return_value=ExecutionState(True, "ready"))
-    status, level = TELEGRAM_CASES[case]
+    status, held = TELEGRAM_CASES[case]
     async with api.db.sessions.begin() as session:
-        if level is None:
-            await session.delete(await session.get(AgentInstanceGrantRow, (api.instance_id, api.state.owner)))
-        else:
-            await session.execute(update(AgentInstanceGrantRow).values(permissions=level))
+        if held != "owner":
+            await session.execute(update(AgentInstanceRow).values(owner_id="another-person"))
+        if held == "shared":
+            session.add(AgentInstanceGrantRow(instance_id=api.instance_id, user_id=api.state.owner))
         if status is not None:
             await session.execute(update(AgentInstanceRow).values(status=status))
     if status is None:
@@ -388,9 +405,9 @@ async def _telegram(api, case):
 @pytest.mark.parametrize("case", TELEGRAM_CASES)
 async def test_each_telegram_agent_route_gives_its_recorded_answer(policy_api, case):
     read, write, setup = await _telegram(policy_api, case)
-    assert read == write == POLICY_GONE
-    if case == "chat":
-        # Chatting is what a bot needs, so this refusal is about the token.
-        assert setup[1]["reason"] != "agent-not-found"
+    if case == "shared":
+        assert (read[0], read[1]["reason"]) == (write[0], write[1]["reason"]) == (403, "manage-required")
+        # Being shared with is what a bot needs, so this refusal is about the token.
+        assert setup[1]["reason"] != "unavailable"
     else:
-        assert setup == BOT_GONE
+        assert read == write == setup == ANSWERS["gone"]

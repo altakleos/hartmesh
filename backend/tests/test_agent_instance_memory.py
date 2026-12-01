@@ -9,17 +9,17 @@ from types import SimpleNamespace
 import pytest
 from _storage_spaces_test_support import ALICE, BOB, operation
 from test_agent_conversations import conversations
-from test_agent_instances import create
+from test_agent_instances import create, owned_by
 from test_agent_instances import instances as instances
 
-from deerflow.agent_instances.contract import AgentDenied, AgentPermission
+from deerflow.agent_instances.contract import AgentDenied
 from deerflow.agent_instances.memory import InstanceMemory
 from deerflow.agents.memory.backends.deermem.deer_mem import DeerMem
 from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentInstanceRow, AgentMemoryRow
 
 
 @pytest.mark.asyncio
-async def test_actual_memory_tools_ignore_forged_requester_scope_and_use_only_is_disabled(instances, tmp_path, monkeypatch):
+async def test_actual_memory_tools_ignore_forged_requester_scope_and_work_for_everyone_with_access(instances, tmp_path, monkeypatch):
     from deerflow.agent_instances.conversations import AGENT_EXECUTION_CONTEXT_KEY
     from deerflow.agent_instances.memory import execution_memory_enabled
     from deerflow.agents.memory import manager as manager_module
@@ -28,7 +28,7 @@ async def test_actual_memory_tools_ignore_forged_requester_scope_and_use_only_is
 
     agents, authority, threads, sf, memory = await setup_memory(instances)
     agents.memory_service = memory
-    agent = await create(agents, custody="company", supervisor=BOB)
+    agent = await create(agents, custody="company", shared_with=BOB)
     chat = await authority.create(actor=BOB, instance_id=agent.id, creation_id=operation())
     execution = await authority.execution(actor=BOB, thread_id=chat["thread_id"])
     base = backend(tmp_path)
@@ -39,12 +39,10 @@ async def test_actual_memory_tools_ignore_forged_requester_scope_and_use_only_is
     assert result["status"] == "added", result
     assert json.loads(await asyncio.to_thread(memory_search_tool.func, runtime, "Shared"))["count"] == 1
     assert {str(path): path.read_bytes() for path in (tmp_path / "private").rglob("*") if path.is_file()} == legacy_before
+    assert execution.instance.access == "shared" and execution_memory_enabled(execution, MemoryConfig())
     async with sf() as session, session.begin():
-        (await session.get(AgentInstanceGrantRow, (agent.id, "bob"))).permissions = 1
-    current = replace(execution, instance=await agents.get(actor=BOB, instance_id=agent.id, permission=AgentPermission.USE))
-    assert not execution_memory_enabled(current, MemoryConfig())
-    denied = SimpleNamespace(context={AGENT_EXECUTION_CONTEXT_KEY: current})
-    assert "error" in json.loads(await asyncio.to_thread(memory_add_tool.func, denied, "Forbidden"))
+        await session.delete(await session.get(AgentInstanceGrantRow, (agent.id, "bob")))
+    assert "error" in json.loads(await asyncio.to_thread(memory_add_tool.func, runtime, "Forbidden"))
     assert not execution_memory_enabled(execution, MemoryConfig(enabled=False))
     assert not execution_memory_enabled(execution, MemoryConfig(manager_class="noop"))
 
@@ -100,9 +98,9 @@ async def test_http_memory_management_and_provider_ceiling(instances, tmp_path, 
 
     agents, authority, threads, sf, memory = await setup_memory(instances)
     agents.memory_service = memory
-    agent = await create(agents, custody="company", supervisor=BOB)
+    agent = await create(agents, custody="company", shared_with=BOB)
     monkeypatch.setattr(routes, "_get_host_memory_manager", lambda: backend(tmp_path), raising=False)
-    app = app_for(agents, authority, threads, monkeypatch, permissions=["agents:read", "agents:write", "memory:read", "memory:write"])
+    app = app_for(agents, authority, threads, monkeypatch, actor=ALICE, permissions=["agents:read", "agents:write", "memory:read", "memory:write"])
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test", cookies={"access_token": "fixture"}) as client:
         endpoint = f"/api/agent-instances/{agent.id}/memory"
         first = await client.get(endpoint)
@@ -112,7 +110,10 @@ async def test_http_memory_management_and_provider_ceiling(instances, tmp_path, 
         exported = await client.get(endpoint + "/export")
         assert exported.status_code == 200 and exported.json()["facts"][0]["content"] == "HTTP instance fact"
         assert (await client.delete(endpoint)).status_code == 200
-    limited = app_for(agents, authority, threads, monkeypatch, permissions=["agents:read"])
+    shared = app_for(agents, authority, threads, monkeypatch, permissions=["agents:read", "agents:write", "memory:read", "memory:write"])
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=shared), base_url="http://test", cookies={"access_token": "fixture"}) as client:
+        assert [(await client.request(method, endpoint)).status_code for method in ("GET", "DELETE")] == [404, 404]
+    limited = app_for(agents, authority, threads, monkeypatch, actor=ALICE, permissions=["agents:read"])
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=limited), base_url="http://test", cookies={"access_token": "fixture"}) as client:
         assert (await client.get(endpoint)).status_code == 403
 
@@ -128,12 +129,12 @@ async def test_instance_prompt_and_model_dispatch_recheck_whole_memory_audience(
 
     agents, authority, threads, sf, memory = await setup_memory(instances)
     agents.memory_service = memory
-    agent = await create(agents, custody="company", supervisor=BOB)
+    agent = await create(agents, custody="company", shared_with=BOB)
     chat = await authority.create(actor=BOB, instance_id=agent.id, creation_id=operation())
     execution = await authority.execution(actor=BOB, thread_id=chat["thread_id"])
     base = backend(tmp_path)
-    manual = base.with_storage(await memory.bind(actor=BOB, instance_id=agent.id, management_write=True))
-    await asyncio.to_thread(manual.create_fact, "Instance-only injection", agent_name="analyst", user_id="bob")
+    manual = base.with_storage(await memory.bind(actor=ALICE, instance_id=agent.id, management_write=True))
+    await asyncio.to_thread(manual.create_fact, "Instance-only injection", agent_name="analyst", user_id="alice")
     monkeypatch.setattr(manager_module, "_get_host_memory_manager", lambda: base)
     config = AppConfig.model_validate({"sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}})
     with memory_execution_scope(execution):
@@ -143,7 +144,7 @@ async def test_instance_prompt_and_model_dispatch_recheck_whole_memory_audience(
     runtime = SimpleNamespace(context={AGENT_EXECUTION_CONTEXT_KEY: execution})
     await middleware.abefore_model({}, runtime)
     async with sf() as session, session.begin():
-        (await session.get(AgentInstanceGrantRow, (agent.id, "bob"))).permissions = 1
+        await session.delete(await session.get(AgentInstanceGrantRow, (agent.id, "bob")))
     with pytest.raises(AgentDenied):
         await middleware.abefore_model({}, runtime)
 
@@ -162,8 +163,8 @@ def backend(tmp_path):
 @pytest.mark.asyncio
 async def test_distinct_instances_share_neither_facts_nor_summaries_and_new_chats_retain_them(instances, tmp_path):
     agents, authority, threads, sf, memory = await setup_memory(instances)
-    one = await create(agents, custody="company", supervisor=BOB)
-    two = await create(agents, custody="company", supervisor=BOB)
+    one = await create(agents, custody="company", shared_with=BOB)
+    two = await create(agents, custody="company", shared_with=BOB)
     base = backend(tmp_path)
     private = base._storage.load(user_id="alice")
     private["user"]["workContext"]["summary"] = "Creator's personal secret"
@@ -179,9 +180,11 @@ async def test_distinct_instances_share_neither_facts_nor_summaries_and_new_chat
         retained = base.with_storage(await memory.bind(actor=actor, instance_id=one.id, execution=execution))
         content = await asyncio.to_thread(retained.get_context, actor.subject_id, agent_name="analyst")
         assert "Company summary" in content and "Company preference" in content and "personal secret" not in content
-    empty = base.with_storage(await memory.bind(actor=BOB, instance_id=two.id))
-    assert (await asyncio.to_thread(empty.get_memory, agent_name="analyst", user_id="bob"))["facts"] == []
-    assert "Company summary" not in await asyncio.to_thread(empty.get_context, "bob", agent_name="analyst")
+    with pytest.raises(AgentDenied):
+        await memory.bind(actor=BOB, instance_id=two.id)
+    empty = base.with_storage(await memory.bind(actor=ALICE, instance_id=two.id))
+    assert (await asyncio.to_thread(empty.get_memory, agent_name="analyst", user_id="alice"))["facts"] == []
+    assert "Company summary" not in await asyncio.to_thread(empty.get_context, "alice", agent_name="analyst")
     assert "personal secret" in base._storage.load(user_id="alice")["user"]["workContext"]["summary"]
 
 
@@ -210,18 +213,18 @@ async def test_clear_and_import_fence_queued_epoch_without_refresh_on_reload(ins
 @pytest.mark.asyncio
 async def test_current_grants_generation_and_deleted_conversation_fence_memory(instances, tmp_path):
     agents, authority, threads, sf, memory = await setup_memory(instances)
-    agent = await create(agents, custody="company", supervisor=BOB)
+    agent = await create(agents, custody="company", shared_with=BOB)
     chat = await authority.create(actor=BOB, instance_id=agent.id, creation_id=operation())
     execution = await authority.execution(actor=BOB, thread_id=chat["thread_id"])
     scoped = backend(tmp_path).with_storage(await memory.bind(actor=BOB, instance_id=agent.id, execution=execution))
     async with sf() as session, session.begin():
-        (await session.get(AgentInstanceGrantRow, (agent.id, "bob"))).permissions = int(AgentPermission.USE)
+        await session.delete(await session.get(AgentInstanceGrantRow, (agent.id, "bob")))
     with pytest.raises(AgentDenied):
         await asyncio.to_thread(scoped.get_memory, agent_name="analyst", user_id="bob")
     with pytest.raises(AgentDenied):
         await memory.bind(actor=BOB, instance_id=agent.id, execution=execution)
     async with sf() as session, session.begin():
-        (await session.get(AgentInstanceGrantRow, (agent.id, "bob"))).permissions = 7
+        session.add(AgentInstanceGrantRow(instance_id=agent.id, user_id="bob"))
         row = await session.get(AgentInstanceRow, agent.id)
         row.status = "deleted"
         row.generation += 1
@@ -278,13 +281,13 @@ async def test_passive_capture_and_compaction_flush_use_instance_storage(instanc
 
 
 @pytest.mark.asyncio
-async def test_concurrent_duplicate_fact_and_company_creator_departure(instances, tmp_path, monkeypatch):
+async def test_concurrent_duplicate_fact_and_the_next_owner_keeps_the_memory(instances, tmp_path, monkeypatch):
     agents, authority, threads, sf, memory = await setup_memory(instances)
-    agent = await create(agents, custody="company", supervisor=BOB)
+    agent = await create(agents, custody="company", shared_with=BOB)
     base = backend(tmp_path)
-    one = base.with_storage(await memory.bind(actor=BOB, instance_id=agent.id, management_write=True))
+    one = base.with_storage(await memory.bind(actor=ALICE, instance_id=agent.id, management_write=True))
     two = base.with_storage(await memory.bind(actor=ALICE, instance_id=agent.id, management_write=True))
-    results = await asyncio.gather(asyncio.to_thread(one.create_fact, "same fact", agent_name="analyst", user_id="bob"), asyncio.to_thread(two.create_fact, "same fact", agent_name="analyst", user_id="alice"), return_exceptions=True)
+    results = await asyncio.gather(asyncio.to_thread(one.create_fact, "same fact", agent_name="analyst", user_id="alice"), asyncio.to_thread(two.create_fact, "same fact", agent_name="analyst", user_id="alice"), return_exceptions=True)
     assert sum(isinstance(r, tuple) for r in results) == 1
     assert any(isinstance(r, ValueError) and "Duplicate" in str(r) for r in results)
     human = agents.directory.human
@@ -294,6 +297,9 @@ async def test_concurrent_duplicate_fact_and_company_creator_departure(instances
 
     agents.directory.human = remaining
     agents.files.registry._resolver._human = remaining
+    with pytest.raises(AgentDenied):
+        await memory.bind(actor=BOB, instance_id=agent.id)
+    await owned_by(agents, agent, BOB)
     retained = base.with_storage(await memory.bind(actor=BOB, instance_id=agent.id))
     assert len((await asyncio.to_thread(retained.get_memory, agent_name="analyst", user_id="bob"))["facts"]) == 1
 
@@ -345,7 +351,7 @@ async def test_manager_construction_does_not_hold_mutex_while_waiting_for_host_l
             await finishing
 
 
-@pytest.mark.parametrize("capability", ["enabled", "use-only", "disabled", "unsupported"])
+@pytest.mark.parametrize("capability", ["enabled", "shared", "disabled", "unsupported"])
 def test_real_lead_tool_mode_assembly_exposes_only_qualified_instance_memory(capability, monkeypatch):
     from test_agent_assembly_descriptor import TestLeadAgentAssembly
     from test_agent_execution_runtime import execution
@@ -358,12 +364,12 @@ def test_real_lead_tool_mode_assembly_exposes_only_qualified_instance_memory(cap
     config = TestLeadAgentAssembly._isolate_from_the_ambient_config(monkeypatch)
     config.memory = MemoryConfig(enabled=capability != "disabled", mode="tool", injection_enabled=False, manager_class="noop" if capability == "unsupported" else "deermem")
     bound = execution()
-    identity = AgentInstance(**vars(bound.instance), permissions=AgentPermission.USE if capability == "use-only" else AgentPermission(7))
+    identity = AgentInstance(**vars(bound.instance), access="shared" if capability == "shared" else "owner")
     bound = replace(bound, instance=identity)
     assembly = lead.assemble_lead_agent({"context": {AGENT_EXECUTION_CONTEXT_KEY: bound}, "configurable": {"thread_id": "chat"}}, app_config=config)
     names = {tool.name for tool in assembly.graph["tools"]}
     memory_tools = {"memory_search", "memory_add", "memory_update", "memory_delete"}
-    assert (names & memory_tools) == (memory_tools if capability == "enabled" else set())
+    assert (names & memory_tools) == (memory_tools if capability in {"enabled", "shared"} else set())
 
 
 @pytest.mark.asyncio

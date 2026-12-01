@@ -28,7 +28,7 @@ async def routing(e, monkeypatch, *, protected=False):
     e.recipient_id = str(person.id)
     async with e.db.sessions.begin() as writer:
         (await writer.get(TelegramOutboxRow, e.identity)).state = "sent"
-        writer.add(AgentInstanceGrantRow(instance_id=e.instance.id, user_id=e.recipient_id, permissions=3))
+        writer.add(AgentInstanceGrantRow(instance_id=e.instance.id, user_id=e.recipient_id))
         if protected:
             policy = await writer.get(TelegramInstancePolicyRow, e.instance.id)
             if policy is None:
@@ -72,7 +72,6 @@ async def test_final_routing_snapshot_retires_changed_facts(work_delivery, monke
 
     from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
     from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
     from deerflow.persistence.user.access import DisabledIdentityRow
     from deerflow.persistence.user.model import UserRow
 
@@ -88,7 +87,7 @@ async def test_final_routing_snapshot_retires_changed_facts(work_delivery, monke
             async with e.db.sessions.begin() as writer:
                 if change in {"grant", "manager"}:
                     identity = e.recipient_id if change == "grant" else e.actor.subject_id
-                    (await writer.get(AgentInstanceGrantRow, (e.instance.id, identity))).permissions = 1
+                    await e.db.hold(writer, e.instance.id, identity, None)
                 elif change == "disabled":
                     writer.add(DisabledIdentityRow(issuer=LOCAL_ACCOUNT_ISSUER, subject=e.recipient_id, disabled_at=datetime.now(UTC)))
                 elif change == "rename":
@@ -226,7 +225,6 @@ async def test_generic_question_reveal_cannot_replace_routing_choices(work_deliv
 async def test_restored_excluded_recipient_retires_unrouted_card_at_final_snapshot(work_delivery, monkeypatch):
     from deerflow.agent_instances.human_input_contract import Respond
     from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
     from deerflow.spaces.contract import PrincipalRef
 
     e = work_delivery
@@ -239,14 +237,14 @@ async def test_restored_excluded_recipient_retires_unrouted_card_at_final_snapsh
     async with e.db.sessions.begin() as writer:
         (await writer.get(TelegramOutboxRow, e.identity)).state = "skipped"
         (await writer.get(HumanInputRequestRow, e.request["id"])).recipient_id = e.recipient_id
-        (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.recipient_id))).permissions = 1
+        await e.db.hold(writer, e.instance.id, e.recipient_id, None)
     e.identity = await plans.plan(e.link, request_id=e.request["id"], dedupe_key="restored-recipient")
     original = sources.settings.get
 
     async def restore(*args, **kwargs):
         result = await original(*args, **kwargs)
         async with e.db.sessions.begin() as writer:
-            (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.recipient_id))).permissions = 3
+            await e.db.hold(writer, e.instance.id, e.recipient_id, "shared")
         return result
 
     monkeypatch.setattr(sources.settings, "get", restore)
@@ -267,11 +265,11 @@ async def test_routing_navigation_never_loads_configuration_in_rendering(work_de
     plans, _ = await routing(e, monkeypatch)
     async with e.db.sessions.begin() as writer:
         (await writer.get(TelegramOutboxRow, e.identity)).state = "skipped"
-        (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.recipient_id))).permissions = 1
+        await e.db.hold(writer, e.instance.id, e.recipient_id, None)
     for index in range(count):
         user = await e.live.users.create_user(User(email=f"routing{index}@example.com"))
         async with e.db.sessions.begin() as writer:
-            writer.add(AgentInstanceGrantRow(instance_id=e.instance.id, user_id=str(user.id), permissions=3))
+            writer.add(AgentInstanceGrantRow(instance_id=e.instance.id, user_id=str(user.id)))
     e.live.config.model_extra["telegram_bots"] = {**(e.live.config.model_extra.get("telegram_bots") or {}), "public_base_url": "https://product.example"}
 
     def forbidden():

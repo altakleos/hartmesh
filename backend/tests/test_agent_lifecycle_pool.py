@@ -8,7 +8,6 @@ from test_agent_instances import instances as instances
 from test_agent_lifecycle import lifecycle_fixture
 
 from deerflow.agent_instances.contract import AgentConflict
-from deerflow.persistence.spaces.model import SpaceGrantRow
 
 
 @pytest.fixture(autouse=True)
@@ -48,7 +47,7 @@ async def test_lifecycle_sequence_never_checks_out_a_second_connection_for_human
     agents, _authority, sf, lifecycle, _attachments, _provider, _memory = await lifecycle_fixture(instances)
     agent = await create(agents)
     borrowed = install_human_reads(agents, sf, monkeypatch)
-    actions = [("suspend", {}), ("restore", {}), ("grant", {"member": BOB, "permissions": 2}), ("grant", {"member": BOB, "permissions": 0}), ("supervise", {"supervisor": BOB}), ("adopt", {"definition": definition(soul="Revised")})]
+    actions = [("suspend", {}), ("restore", {}), ("grant", {"member": BOB, "permissions": 2}), ("grant", {"member": BOB, "permissions": 0}), ("adopt", {"definition": definition(soul="Revised")})]
     for action, fields in actions:
         answer = await lifecycle.change(actor=ALICE, instance_id=agent.id, expected_generation=agent.generation, operation_id=operation(), action=action, **fields)
         assert answer["complete"]
@@ -63,10 +62,12 @@ async def test_pending_grant_abandon_and_terminal_replay_borrow_one_connection(i
     install_human_reads(agents, sf, monkeypatch)
     key = operation()
     original = lifecycle._grant_ready
+    calls = 0
 
     async def stop(session, *args):
-        grant = await session.get(SpaceGrantRow, (agent.home_id, "human", "bob"))
-        if grant is not None and grant.permissions == 17:
+        nonlocal calls
+        calls += 1
+        if calls == 2:
             raise AgentConflict("injected finalize refusal")
         await original(session, *args)
 

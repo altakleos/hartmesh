@@ -25,6 +25,7 @@ from app.gateway.routers.thread_activity import thread_activity_available
 from app.gateway.run_models import MAX_CONVERSATION_REFERENCES
 from app.gateway.search_corpus import available_message_search_provider
 from app.telegram_bots.router import telegram_feature
+from deerflow.agent_instances.service import NOT_DELETED
 from deerflow.config.app_config import AppConfig
 from deerflow.config.tenant_bundle import MAX_COMPANY_NAME_CHARS, MAX_SUPPORT_URL_CHARS, TenantBundle, configured_tenant_bundle
 from deerflow.config.ui_config import MAX_ABOUT_MARKDOWN_CHARS, MAX_STARTER_PROMPT_CHARS, MAX_STARTER_TITLE_CHARS, MAX_STARTERS, UiConfig
@@ -407,7 +408,7 @@ async def _storage_features(request, config):
         if owner is not None:
             async with files.registry._sf() as session:
                 # The synths this person owns that are not deleted; ownerless synths count toward nobody.
-                mine = await session.scalar(select(func.count()).select_from(AgentInstanceRow).where(AgentInstanceRow.owner_id == owner, AgentInstanceRow.status != "deleted"))
+                mine = await session.scalar(select(func.count()).select_from(AgentInstanceRow).where(AgentInstanceRow.owner_id == owner, AgentInstanceRow.status.in_(NOT_DELETED)))
                 link = await session.get(StorageFeatureLinkRow, ("hm.user-space", "human:" + owner))
                 space_id = link.space_id if link is not None else None
             if state.state not in ("off", "unavailable"):

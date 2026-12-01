@@ -4,8 +4,7 @@ from datetime import UTC, datetime
 
 from sqlalchemy import select
 
-from deerflow.agent_instances import agent_access
-from deerflow.agent_instances.contract import AgentConflict, AgentDenied, AgentPermission, Refusal
+from deerflow.agent_instances.contract import PRIVATE, AgentConflict, AgentDenied, Refusal
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.spaces.contract import PrincipalRef
 from deerflow.spaces.recovery import SpaceRecovery
@@ -20,14 +19,10 @@ async def human(agents, reference, session):
 async def require_orphaned(agents, session, row):
     if row is None:
         raise AgentDenied("Agent instance is unavailable")
-    if row.custody == "personal":
-        if await human(agents, PrincipalRef("human", row.owner_id), session) is not None:
-            raise Refusal(f"{row.id} is an AI assistant and its owner's account is active: the owner deletes it in the product", reason="owner-active")
-    else:
-        managers = {row.supervisor_id} | {user_id for user_id, _held in await agent_access.everyone(session, row.id, AgentPermission.MANAGE)}
-        for identifier in sorted(managers):
-            if await human(agents, PrincipalRef("human", identifier), session) is not None:
-                raise Refusal(f"{row.id} is an AI employee with a manager who can sign in: a manager deletes it in the product", reason="managers-active")
+    # The host deletes a synth nobody in the company can: one without an owner, or a
+    # private one whose owner's account is turned off.
+    if row.owner_id is not None and (row.sharing != PRIVATE or not await agents.directory.owner_gone(row, session)):
+        raise Refusal(f"{row.id} has an owner who can sign in: its owner deletes it in the product", reason="owner-active")
 
 
 async def host_delete(agents, instance_id, *, host_id, dry_run):
@@ -62,7 +57,7 @@ async def host_delete(agents, instance_id, *, host_id, dry_run):
             await SpaceRecovery._require_fenced(session, home_id)
             if max(row.generation, home.generation) >= 2**31 - 1:
                 raise AgentConflict("The generation is exhausted; the agent cannot be deleted")
-            actor = PrincipalRef("human", row.owner_id if row.custody == "personal" else row.supervisor_id)
+            actor = PrincipalRef("human", row.owner_id or row.previous_owner_id)
             SpaceRecovery._advance(session, home, actor, "delete", {"retained_backups": False, "retained_binding": True, "by": "host", "cause": "operator-deleted", "operator_host_id": host_id})
             home.status = row.status = "deleted"
             row.generation += 1

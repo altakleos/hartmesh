@@ -454,7 +454,7 @@ class StopDispatchProjection(StopProjection):
             or saved.cancel_requested_at is not None
             and saved.kind not in {"edit", "cancel"}
             or (attempt.id, attempt.thread_id, attempt.run_id, attempt.status, attempt.requester_id) != (original["id"], original["thread_id"], original["run_id"], original["status"], original["requester_id"])
-            or not agent_access.manages(permissions, agent_access.MANAGE_WORK)
+            or not agent_access.manages(permissions)
             and attempt.requester_id != self.act.owner_user_id
             or (event.action, event.actor_kind, event.actor_id) != (self.act.kind, "human", self.act.owner_user_id)
             or not same_body(event.request, self.act.body)

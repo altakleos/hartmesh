@@ -51,7 +51,7 @@ it("publishes both complete paginated lists through the authenticated API client
     rs.fn(async (url: string) => {
       const p = new URL(url, "http://app.test").searchParams;
       const instances =
-        p.get("custody") === "company"
+        p.get("filter") === "shared"
           ? [{ id: "company", name: "Employee", permissions: 1 }]
           : p.get("offset") === "0"
             ? Array.from({ length: 100 }, (_, i) => ({

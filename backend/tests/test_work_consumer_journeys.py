@@ -22,6 +22,7 @@ from langchain_core.messages import AIMessage
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from test_agent_instances import instances as instances
+from test_agent_instances import set_access
 from test_agent_work_records import command
 from test_agent_work_records import work as work
 from test_work_execution import activation
@@ -130,7 +131,7 @@ async def gateway_process(fixture, tmp_path):
             pass_fds=(listener.fileno(),),
             stdout=log,
             stderr=log,
-            env={**os.environ, "PYTHONPATH": str(ROOT / "backend"), "DEER_FLOW_HOME": str(tmp_path / "gateway-home")},
+            env={**os.environ, "PYTHONPATH": os.pathsep.join(filter(None, (str(ROOT / "backend"), os.environ.get("PYTHONPATH")))), "DEER_FLOW_HOME": str(tmp_path / "gateway-home")},
         )
         async with httpx.AsyncClient(base_url=address, timeout=2) as client:
             for _ in range(100):
@@ -188,6 +189,8 @@ async def test_consumer_work_survives_new_conversation_and_reopened_services(exe
         for library in ("docx", "pypdf", "jinja2", "matplotlib"):
             pytest.importorskip(library)
     objective, criteria, question, answer = CASES[case]
+    await set_access(sf, admitted.instance.id, BOB, "owner")
+    await set_access(sf, admitted.instance.id, ALICE, "shared")
     row = await service.work.command(actor=BOB, instance_id=admitted.instance.id, work_id=row["id"], request=command(row, "edit", objective=objective, success_criteria=criteria))
     async with sf.kw["bind"].begin() as conn:
         for model in (RunRow, RunChangeClockRow):
@@ -310,14 +313,10 @@ async def test_consumer_work_survives_new_conversation_and_reopened_services(exe
         history = await service.work.history(actor=ALICE, instance_id=admitted.instance.id, work_id=row["id"])
         assert any(e["actor_kind"] == "nonhuman" and e["action"] == "progress" for e in history)
         assert any(e["actor_kind"] == "human" and e["actor_id"] == "bob" and e["action"] == "accept" for e in history)
-        # Inspect of Work does not grant current read access to its output evidence.
-        from deerflow.spaces.contract import Permission
-
-        resource = await service.work.agents.files.registry.get(actor=ALICE, space_id=admitted.instance.home_id)
-        await service.work.agents.files.registry.set_grant(actor=ALICE, space_id=resource.id, subject=BOB, permissions=Permission(0), expected_generation=resource.generation)
-        redacted = await service.work.get(actor=BOB, instance_id=admitted.instance.id, work_id=row["id"])
-        assert redacted["status"] == "completed"
-        assert redacted["outcome"]["sources"] == [{"kind": "unavailable", "current_contents": "not_checked"}]
+        # Access to the synth is enough to read its output evidence.
+        shown = await service.work.get(actor=BOB, instance_id=admitted.instance.id, work_id=row["id"])
+        assert shown["status"] == "completed"
+        assert [source["kind"] for source in shown["outcome"]["sources"]] == ["space_file"] * len(shown["outcome"]["sources"])
 
     finally:
         await sf.kw["bind"].dispose()

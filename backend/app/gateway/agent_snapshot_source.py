@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 
 from fastapi import HTTPException
+from sqlalchemy import select
 
 from app.gateway.agent_conversations import _authority, inspection_for_read
 from app.gateway.auth_disabled import AUTH_SOURCE_SESSION
@@ -10,10 +11,10 @@ from app.gateway.conversation_file_home import export_presented_output
 from app.gateway.deps import get_user_repo
 from app.gateway.snapshot_manifest import SnapshotAgent
 from deerflow.agent_instances import agent_access
-from deerflow.agent_instances.contract import AgentDenied, AgentPermission
+from deerflow.agent_instances.contract import PRIVATE, AgentDenied
 from deerflow.agent_instances.conversations import AgentConversations, AgentExecution
 from deerflow.agent_instances.host_operations import human
-from deerflow.persistence.agent_instances.model import AgentConversationRow
+from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow, AgentConversationRow
 from deerflow.spaces.contract import Permission, PrincipalRef, SpaceDenied
 
 _READ_EXPORT = Permission.READ | Permission.EXPORT
@@ -54,20 +55,24 @@ class AgentSnapshotSource:
         return self.inspection.requester
 
     @property
+    def host(self):
+        """The host on this Home for the reader, whose ownership it asks each time."""
+        return agent_access.area(self.inspection.instance, self.actor)
+
+    @property
     def files(self):
         return self.inspection.authority.instances.files
 
     @property
     def requests(self):
         i = self.inspection
-        # The Home supplies bytes only. ADMIN is a required human grant,
-        # not a request to mutate the Home or exclude a running resident.
+        # The Home supplies bytes only.
         return {i.instance.home_id: (_READ_EXPORT, i.home_generation)}
 
     @property
     def agent(self):
         instance = self.inspection.instance
-        return SnapshotAgent(kind="assistant" if instance.custody == "personal" else "employee", id=instance.id, name=instance.name)
+        return SnapshotAgent(kind="assistant" if instance.sharing == PRIVATE else "employee", id=instance.id, name=instance.name)
 
     async def guard(self, session, rows):
         i = self.inspection
@@ -84,27 +89,29 @@ class AgentSnapshotSource:
             raise SpaceDenied("Source conversation is unavailable") from exc
 
     async def read(self, path, maximum_bytes):
-        return await export_presented_output(self.inspection, path, maximum_bytes, self.guard, actor=self.actor)
+        return await export_presented_output(self.inspection, path, maximum_bytes, self.guard, actor=self.host)
 
     async def recheck(self):
         try:
-            async with self.files.registry.admitted(actor=self.actor, requests=self.requests) as (session, rows):
+            async with self.files.registry.admitted(actor=self.host, requests=self.requests) as (session, rows):
                 await self.guard(session, rows)
         except (SpaceDenied, AgentDenied):
             raise unavailable() from None
 
     async def audience(self, authors):
         i = self.inspection
-        async with self.files.registry.admitted(actor=self.actor, requests=self.requests) as (session, rows):
+        async with self.files.registry.admitted(actor=self.host, requests=self.requests) as (session, rows):
             await self.guard(session, rows)
             binding = await session.get(AgentConversationRow, i.thread_id)
             starter_id = binding.requester_id
+            present = AgentConversationParticipantRow
+            here = set(await session.scalars(select(present.user_id).where(present.thread_id == i.thread_id, present.left_at.is_(None))))
             chat = inspect = 0
-            for user_id, held in await agent_access.everyone(session, i.instance.id):
+            for user_id, _held in await agent_access.everyone(session, i.instance.id):
                 if await human(i.authority.instances, PrincipalRef("human", user_id), session) is not None:
-                    chat += agent_access.meets(held, AgentPermission.USE)
-                    inspect += agent_access.meets(held, AgentPermission.INSPECT)
-        starter_can_read = await i.authority.allowed(actor=PrincipalRef("human", starter_id), thread_id=i.thread_id, permission=AgentPermission.INSPECT)
+                    chat += 1
+                    inspect += user_id in here
+        starter_can_read = await i.authority.allowed(actor=PrincipalRef("human", starter_id), thread_id=i.thread_id)
         repo = get_user_repo()
         names = {}
         if repo is not None:
@@ -131,7 +138,7 @@ class AgentSnapshotSource:
         if descriptor.name != name:
             raise unavailable()
         try:
-            async with self.files.registry.admitted(actor=actor, requests=self.requests) as (session, rows):
+            async with self.files.registry.admitted(actor=self.host, requests=self.requests) as (session, rows):
                 await self.guard(session, rows)
                 volume = await self.files._volume(session, rows[self.inspection.instance.home_id][0])
         except (SpaceDenied, AgentDenied):
@@ -150,9 +157,12 @@ class AgentSnapshotFiles:
 
     @property
     def requests(self):
-        return self.source.requests
+        # The person holds no right on the Home, so the workflow that admits their
+        # own Spaces cannot admit it. The guard admits it, as the host, instead.
+        return {}
 
     async def guard(self, session, rows):
+        rows = await self.files.registry.admit_in_session(session, actor=self.source.host, requests=self.source.requests)
         await self.source.guard(session, rows)
 
     def verify_source(self):

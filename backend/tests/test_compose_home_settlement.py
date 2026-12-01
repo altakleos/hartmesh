@@ -109,7 +109,7 @@ def interrupt_during_chat(compose, session, context, identity, space, generation
 @pytest.mark.parametrize("workload", ["idle", "assignment", "chat", "restart"])
 def test_idle_workspace_releases_interrupted_write(compose, session, workload):
     await_execution_ready(session)
-    agent = json.loads(compose.psql(f"SELECT json_build_object('id',id,'home_id',home_id) FROM agent_instances WHERE status='active' AND custody='personal' AND owner_id={sql(session.user['id'])} AND name='Qualification AI assistant'"))
+    agent = json.loads(compose.psql(f"SELECT json_build_object('id',id,'home_id',home_id) FROM agent_instances WHERE status='active' AND owner_id={sql(session.user['id'])} AND name='Qualification AI assistant'"))
     context = new_conversation(session, {"instance": agent})
     session.run(context["thread_id"])
     identity, _ = workspace(compose, context)
@@ -118,7 +118,7 @@ def test_idle_workspace_releases_interrupted_write(compose, session, workload):
         held, active = held_attempt(compose, session, context)
         assert active == identity
     space = agent["home_id"]
-    generation = session.request("GET", f"/api/spaces/{space}").json()["generation"]
+    generation = int(compose.psql("SELECT generation FROM storage_spaces WHERE id=" + sql(space)))
     chat = None
     if workload == "chat":
         operation, predicate, cutoff, eligible, chat = interrupt_during_chat(compose, session, context, identity, space, generation)

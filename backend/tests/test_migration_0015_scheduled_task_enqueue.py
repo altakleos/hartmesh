@@ -18,7 +18,7 @@ async def test_migration_interrupts_legacy_queue_and_adds_claim_fields(tmp_path:
     sync = sa.create_engine(f"sqlite:///{db_path}")
     try:
         # These later table families are created by their frozen migrations.
-        Base.metadata.create_all(sync, tables=[table for table in Base.metadata.sorted_tables if not table.name.startswith(("agent_work", "human_input_", "storage_", "telegram_"))])
+        Base.metadata.create_all(sync, tables=[table for table in Base.metadata.sorted_tables if not table.name.startswith(("agent_", "human_input_", "storage_", "synth_", "telegram_"))])
         with sync.begin() as conn:
             conn.execute(sa.text("DROP INDEX uq_scheduled_task_run_active"))
             conn.execute(sa.text("ALTER TABLE scheduled_task_runs DROP COLUMN attempt_count"))

@@ -7,7 +7,6 @@ from urllib.parse import quote, urlencode, urlsplit, urlunsplit
 
 from app.telegram_bots.config import load_config
 from deerflow.agent_instances import agent_access
-from deerflow.agent_instances.contract import AgentPermission
 from deerflow.config.app_config import get_app_config
 
 if TYPE_CHECKING:
@@ -15,7 +14,7 @@ if TYPE_CHECKING:
 
 _KINDS = {"lead_agent", "custom_agent", "instance"}
 _TABS = {"web.access": "access", "web.files": "files", "web.memory": "memory", "web.conversations": "conversations", "web.work": "work", "web.agentSettings": "settings"}
-_MANAGE = {"web.access", "web.agentSettings"}
+_OWNER = {"web.access", "web.agentSettings", "web.memory"}
 WEB_PAGE_BUTTONS_MAX = 3
 _CONFIGURED_BASE = object()
 _PAGE_BUTTONS = {
@@ -32,7 +31,7 @@ _PAGE_BUTTONS = {
     "scheduled": ("web.scheduled", "label.open_scheduled"),
     "account": ("web.account", "label.open_product"),
 }
-_INSPECT = {"web.files", "web.work", "web.memory"}
+_ACCESS = {"web.files", "web.work"}
 
 
 def _base_url() -> str | None:
@@ -68,7 +67,7 @@ def page_address(
     work_id: str | None = None,
     request_id: str | None = None,
     target: tuple[str, str] | None = None,
-    permissions: AgentPermission | None = None,
+    permissions: str | None = None,
     ceilings: frozenset[str] | None = None,
     reader_is_administrator: bool = False,
     public_base_url=_CONFIGURED_BASE,
@@ -98,7 +97,7 @@ def page_address(
     if key == "web.conversation" or key == "web.resultTooLarge":
         return conversation()
     if key == "web.fileTooLarge":
-        if link.agent_kind == "instance" and agent_access.manages(permissions, agent_access.MANAGE_WORK):
+        if link.agent_kind == "instance" and agent_access.manages(permissions):
             return workspace("/instances", instance=link.agent_ref, tab="files")
         return conversation()
     if key == "web.addAssistant":
@@ -126,8 +125,7 @@ def page_address(
         return workspace("/instances", instance=link.agent_ref)
     if key not in _TABS:
         return None
-    required = AgentPermission.MANAGE if key in _MANAGE else AgentPermission.INSPECT if key in _INSPECT else AgentPermission(0)
-    if required and not agent_access.permits(permissions, required):
+    if key in _OWNER and not agent_access.manages(permissions) or key in _ACCESS and not agent_access.meets(permissions):
         return None
     if key == "web.memory" and (ceilings is None or "memory:read" not in ceilings):
         return None
@@ -136,7 +134,7 @@ def page_address(
     return workspace("/instances", instance=link.agent_ref, tab=_TABS[key])
 
 
-def page_buttons(keys: tuple[str, ...], link: BotLink, *, reader_is_administrator: bool = False, permissions: AgentPermission | None = None, ceilings: frozenset[str] | None = None) -> list[tuple[str, str]]:
+def page_buttons(keys: tuple[str, ...], link: BotLink, *, reader_is_administrator: bool = False, permissions: str | None = None, ceilings: frozenset[str] | None = None) -> list[tuple[str, str]]:
     """(label, address) for a turn's first offers. The model only ever names a key."""
     buttons = []
     for key in keys[:WEB_PAGE_BUTTONS_MAX]:

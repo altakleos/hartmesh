@@ -15,7 +15,6 @@ from app.telegram_bots.authority import AccessOff
 from deerflow.agent_instances.contract import AgentDenied
 from deerflow.agent_instances.human_input_contract import CreateRequest
 from deerflow.agent_instances.work_contract import DelegateWork
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 from deerflow.persistence.telegram_bots.model import TelegramCallbackRow
 
 
@@ -77,7 +76,7 @@ async def test_work_page_rechecks_current_assignment_and_inspect(work_pages):
     await e.human.work.command(actor=e.actor, instance_id=e.instance.id, work_id=current["id"], request=command(current, "edit", objective="Updated after opening the list"))
     assert (await source.page(e.link, cursor))["work"][0]["objective"] == "Updated after opening the list"
     async with e.db.sessions.begin() as writer:
-        (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.actor.subject_id))).permissions = 1
+        await e.db.hold(writer, e.instance.id, e.actor.subject_id, None)
     with pytest.raises(AgentDenied):
         await source.page(e.link, cursor)
 

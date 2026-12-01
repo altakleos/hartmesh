@@ -217,7 +217,7 @@ def requester_can_manage(context: Mapping[str, object] | None) -> bool | None:
     execution = context.get(AGENT_EXECUTION_CONTEXT_KEY) if isinstance(context, Mapping) else None
     if not isinstance(execution, AgentExecution):
         return None
-    return agent_access.manages(getattr(execution.instance, "permissions", None))
+    return agent_access.manages(getattr(execution.instance, "access", None))
 
 
 def network_card_allowed(context: Mapping[str, object] | None) -> bool | None:

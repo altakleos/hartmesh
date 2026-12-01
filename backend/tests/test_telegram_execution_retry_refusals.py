@@ -18,7 +18,6 @@ from test_telegram_retained_management_refusals import button, tap
 from test_telegram_supervisor import _supervisor_logging as _supervisor_logging
 
 from app.telegram_bots.acts import ActsWorker
-from app.telegram_bots.authority import get_local_provider
 from app.telegram_bots.producer import DeliveryClaimRetired, ProductSourceRetired
 from app.telegram_bots.render import render
 from app.telegram_bots.work_retry_denials import source_id
@@ -28,7 +27,6 @@ from deerflow.agent_instances.work_execution import WorkExecution
 from deerflow.agent_instances.work_execution_contract import ActivateWork
 from deerflow.config.app_config import peek_loaded_app_config
 from deerflow.config.authorization_config import AuthorizationConfig
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow
 from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramCallbackRow, TelegramOutboxRow
 from deerflow.spaces.contract import PrincipalRef
@@ -98,7 +96,7 @@ async def denial_for(e, retry, act_id, query_id):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("kind", ["activate", "stop"])
-@pytest.mark.parametrize("change", ["inspect", "capability"])
+@pytest.mark.parametrize("change", ["access", "capability"])
 async def test_current_execution_retry_preserves_actual_native(capture_environment, monkeypatch, tmp_path, kind, change, *, context=False, foreign=False, carrier=False, known_stop=False, contend=False, observer_race=False):
     await asyncio.to_thread(render_compose_config, tmp_path, monkeypatch, keys={"OPENAI_API_KEY": "sk-synthetic"})
     async with installed_worker(capture_environment, monkeypatch, tmp_path) as e, AsyncExitStack() as phase:
@@ -281,7 +279,7 @@ async def test_current_execution_retry_preserves_actual_native(capture_environme
             native_id = native.id
         if foreign:
             async with e.e.sf.begin() as writer:
-                (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.link.owner_user_id))).permissions = 3
+                await e.hold(writer, e.instance.id, e.link.owner_user_id, "shared")
         if known_stop:
             from app.telegram_bots.work_actions import thaw
             from deerflow.agent_instances.work_contract import WorkCommand
@@ -298,9 +296,9 @@ async def test_current_execution_retry_preserves_actual_native(capture_environme
 
             async with e.e.sf.begin() as writer:
                 (await writer.get(AgentInstanceRow, e.instance.id)).status = "suspended"
-        elif change == "inspect":
+        elif change == "access":
             async with e.e.sf.begin() as writer:
-                (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.link.owner_user_id))).permissions = 1
+                await e.hold(writer, e.instance.id, e.link.owner_user_id, None)
         elif change != "manage":
             policy = {"routes": {"allow": "*", "deny": ["threads:write" if context else "runs:create" if kind == "activate" else "runs:cancel"]}}
             monkeypatch.setattr(
@@ -313,21 +311,22 @@ async def test_current_execution_retry_preserves_actual_native(capture_environme
                 return 0
 
             monkeypatch.setattr(e.host.sender, "tick", paused_tick)
-        supervisor = await get_local_provider().get_user(e.instance.supervisor.subject_id)
-        key = "agent.paused" if change == "paused" else "denied.start" if kind == "activate" else "work.need_inspect" if change == "inspect" else "stop.not_yours" if change == "manage" else "denied.other"
-        expected = render(key, "en-US", name=e.instance.name, supervisor=str(supervisor.email), person="colleague@example.com" if foreign else "")
+        supervisor = await e.owner_account()
+        inline = change in {"paused", "access"}
+        key = "agent.paused" if change == "paused" else "access.agent_off" if change == "access" else "denied.start" if kind == "activate" else "stop.not_yours" if change == "manage" else "denied.other"
+        expected = render(key, "en-US", name=e.instance.name, product=e.host.product_name, supervisor=str(supervisor.email), person="colleague@example.com" if foreign else "")
         before = len(e.normal.calls)
         await tap(e, retry, 7113)
-        if change != "paused":
+        if not inline:
             denial_id = await denial_for(e, retry, original.id, "query-7113")
         if carrier:
             async with e.e.sf.begin() as writer:
                 fixed = await writer.get(TelegramOutboxRow, denial_id)
                 assert fixed is not None and fixed.state == "pending" and all(not part["message_ids"] for part in fixed.parts)
                 fixed.payload = {key: value for key, value in fixed.payload.items() if key != "work_retry_denial"}
-                (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.link.owner_user_id))).permissions = 7
+                await e.hold(writer, e.instance.id, e.link.owner_user_id, "owner")
             monkeypatch.setattr(e.host.sender, "tick", tick)
-        if change != "paused":
+        if not inline:
             await settle_denial(e, denial_id, retired=carrier or observer_race)
         if observer_race:
             assert e.denial_observed and e.denial_retirements
@@ -379,7 +378,7 @@ async def test_foreign_stop_retry_uses_capability_before_manage(capture_environm
 
 @pytest.mark.asyncio
 async def test_retry_denial_cannot_fall_back_without_its_origin(capture_environment, monkeypatch, tmp_path):
-    await test_current_execution_retry_preserves_actual_native(capture_environment, monkeypatch, tmp_path, "stop", "inspect", carrier=True)
+    await test_current_execution_retry_preserves_actual_native(capture_environment, monkeypatch, tmp_path, "stop", "capability", carrier=True)
 
 
 @pytest.mark.asyncio

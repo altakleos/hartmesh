@@ -125,7 +125,6 @@ async def test_captured_answer_or_reason_is_applied_once_while_actions_paused(wo
 @pytest.mark.asyncio
 async def test_late_permission_change_rolls_back_only_action_admission(work_delivery, monkeypatch):
     from deerflow.agent_instances.contract import AgentDenied
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 
     e = work_delivery
     _request, prompt_id, _seen = await prompt(e)
@@ -138,7 +137,7 @@ async def test_late_permission_change_rolls_back_only_action_admission(work_deli
     async def withdraw(*args, **kwargs):
         result = await original(*args, **kwargs)
         writer = kwargs["session"]
-        (await writer.get(AgentInstanceGrantRow, (e.link.agent_ref, e.link.owner_user_id))).permissions = 3
+        await e.db.hold(writer, e.link.agent_ref, e.link.owner_user_id, "shared")
         await writer.flush()
         changed.append(True)
         return result

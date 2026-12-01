@@ -200,10 +200,8 @@ class BatchContinuations:
             self.app.state.agent_runs_host.capture_batch_authority(authority, user_id=user_id)
             async with authority._request("runs:cancel", thread_id) as request:
                 from app.gateway.agent_conversations import require_conversation
-                from deerflow.agent_instances.contract import AgentPermission
 
-                if await require_conversation(request, thread_id, permission=AgentPermission.USE):
-                    await require_conversation(request, thread_id, permission=AgentPermission.INSPECT)
+                await require_conversation(request, thread_id)
                 if authorize_only:
                     return
         elif authorize_only:

@@ -4,6 +4,7 @@ from uuid import uuid4
 
 import pytest
 from _telegram_repository_test_support import db as db
+from _telegram_work_test_support import other_space
 from sqlalchemy import select
 from test_telegram_bot_adapter import message
 from test_telegram_work_event_delivery import queued
@@ -383,18 +384,12 @@ async def test_question_update_rechecks_access_to_original_references(work_deliv
 
     e = work_delivery
     e.human.agents.files.registry = SimpleNamespace(_view=SpaceRegistry._view)
-    async with e.db.sessions.begin() as writer:
-        writer.add(SpaceGrantRow(space_id=e.instance.home_id, principal_kind="human", subject_id=e.link.owner_user_id, permissions=1))
     create = e.human.create
+    spaces = []
 
     async def referenced(**kwargs):
-        from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
-
-        async with e.db.sessions.begin() as writer:
-            for person in await writer.scalars(select(AgentInstanceGrantRow.user_id).where(AgentInstanceGrantRow.instance_id == e.instance.id)):
-                if await writer.get(SpaceGrantRow, (e.instance.home_id, "human", person)) is None:
-                    writer.add(SpaceGrantRow(space_id=e.instance.home_id, principal_kind="human", subject_id=person, permissions=1))
-        kwargs["request"] = kwargs["request"].model_copy(update={"sources": [WorkSource(space_id=e.instance.home_id, path="private-guide.txt")]})
+        spaces.append(await other_space(e, *{e.link.owner_user_id, kwargs["actor"].subject_id}))
+        kwargs["request"] = kwargs["request"].model_copy(update={"sources": [WorkSource(space_id=spaces[-1], path="private-guide.txt")]})
         return await create(**kwargs)
 
     monkeypatch.setattr(e.human, "create", referenced)
@@ -403,7 +398,7 @@ async def test_question_update_rechecks_access_to_original_references(work_deliv
     e.channel._services.work_question_edit_sources = owner
     assert await owner.materialize(e.link, identity)
     async with e.db.sessions.begin() as writer:
-        await writer.delete(await writer.get(SpaceGrantRow, (e.instance.home_id, "human", e.link.owner_user_id)))
+        await writer.delete(await writer.get(SpaceGrantRow, (spaces[-1], "human", e.link.owner_user_id)))
     message(e.channel.bot.request, "editMessageText", identity=3001)
     assert await e.sender.tick() == 1
     await e.sender.drain()

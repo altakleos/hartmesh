@@ -1,6 +1,6 @@
 import type { AgentThread } from "@/core/threads/types";
 
-import type { AgentInstanceDetail } from "./api";
+import { readInstance, type AgentInstanceDetail } from "./api";
 import {
   agentBlock,
   canManageInstance,
@@ -25,7 +25,8 @@ export function conversationIdentity({
   row?: Pick<AgentThread, "agent_instance"> | null;
   rowKnown: boolean;
 }) {
-  const agent = rowKnown && row ? (row.agent_instance ?? null) : null;
+  const bound = rowKnown && row ? (row.agent_instance ?? null) : null;
+  const agent = bound && readInstance(bound);
   return {
     agent,
     legacyCapabilities:

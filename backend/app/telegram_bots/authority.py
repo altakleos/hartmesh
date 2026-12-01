@@ -176,7 +176,7 @@ class TelegramAuthority:
         if link.agent_kind != "instance":
             return "allowed"
         identity = await self.instance_identity(link)
-        return await InstancePolicy(self.links.session_factory).get(identity.id) if identity.custody == "company" else "allowed"
+        return await InstancePolicy(self.links.session_factory).get(identity.id)
 
     async def instance_lifecycle(self, link: BotLink):
         """Own every lifecycle SQL read through repeated cancellation."""
@@ -203,17 +203,16 @@ class TelegramAuthority:
             return "access.agent_off", identity
         if getattr(self.app.state, "agent_instances", None) is not agents:
             raise AuthorityUnavailable
-        return {"suspended": "agent.paused", "archived": "agent.retired"}.get(view.status), view
+        return {"suspended": "agent.paused"}.get(view.status), view
 
     async def instance_view(self, link: BotLink):
-        from deerflow.agent_instances.contract import AgentPermission
         from deerflow.spaces.contract import PrincipalRef
 
         await require(link.owner_user_id, "agents:read")
         agents = getattr(getattr(self.app, "state", None), "agent_instances", None)
         if agents is None:
             raise AuthorityUnavailable
-        return await agents.get(actor=PrincipalRef("human", link.owner_user_id), instance_id=link.agent_ref, permission=AgentPermission.USE)
+        return await agents.get(actor=PrincipalRef("human", link.owner_user_id), instance_id=link.agent_ref)
 
     async def instance_send_policy(
         self, link: BotLink, *, require_use: bool, bound: bool = True, require_inspect: bool = False, require_manage: bool = False, expected_lifecycle: str | None = None, projection=None, before_snapshot=None
@@ -259,41 +258,35 @@ class TelegramAuthority:
             async with self.links.session_factory() as session:
                 bot, instance, grant, policy = TelegramBotLinkRow, AgentInstanceRow, agent_access.people(), TelegramInstancePolicyRow
                 query = (
-                    select(bot, instance.custody, instance.status, grant.permissions, policy.policy)
+                    select(bot, instance.status, grant.c.access, policy.policy)
                     .join(instance, instance.id == bot.agent_ref)
-                    .outerjoin(grant, and_(grant.instance_id == instance.id, grant.user_id == bot.owner_user_id))
+                    .outerjoin(grant, and_(grant.c.instance_id == instance.id, grant.c.user_id == bot.owner_user_id))
                     .outerjoin(policy, policy.instance_id == instance.id)
                     .where(bot.id == link.id)
                 )
                 if lifecycle_decision is not None:
                     query = query.add_columns(UserRow, RoleLimitRow).join(UserRow, UserRow.id == bot.owner_user_id).outerjoin(RoleLimitRow, RoleLimitRow.subject == UserRow.oauth_id)
                 facts = (await session.execute(projection.extend(query) if projection is not None else query)).all()
-                if not facts or any(tuple(row[:5]) != tuple(facts[0][:5]) for row in facts):
+                if not facts or any(tuple(row[:4]) != tuple(facts[0][:4]) for row in facts):
                     raise AuthorityUnavailable
                 if lifecycle_decision is not None:
-                    lifecycle_decision.check_snapshot(facts[0][5], [row[6] for row in facts])
-                current, custody, status, permissions, value = facts[0][:5]
+                    lifecycle_decision.check_snapshot(facts[0][4], [row[5] for row in facts])
+                current, status, permissions, value = facts[0][:4]
                 basis = ("owner_user_id", "agent_kind", "agent_ref", "bot_id", "token_revision", "binding_generation", "connection_id", "chat_id", "telegram_user_id")
-                if any(getattr(current, key) != getattr(link, key) for key in basis) or custody not in {"personal", "company"} or bound and current.state != "connected":
+                if any(getattr(current, key) != getattr(link, key) for key in basis) or bound and current.state != "connected":
                     raise AuthorityUnavailable
-                value = "allowed" if custody == "personal" or value is None else value
+                value = "allowed" if value is None else value
                 if value not in POLICIES:
                     raise AuthorityUnavailable
-                if require_use and (not agent_access.meets(permissions, agent_access.USE) or status != "active" or pending_discard(current) is not None):
+                if require_use and (not agent_access.meets(permissions) or status != "active" or pending_discard(current) is not None):
                     raise AgentDenied("The current Telegram send is unavailable")
                 if expected_lifecycle is not None:
-                    actual = (
-                        "agent.deleted"
-                        if status == "deleted"
-                        else "access.agent_off"
-                        if not lifecycle_ceiling or not agent_access.meets(permissions, agent_access.USE)
-                        else {"suspended": "agent.paused", "archived": "agent.retired"}.get(status)
-                    )
+                    actual = "agent.deleted" if status == "deleted" else "access.agent_off" if not lifecycle_ceiling or not agent_access.meets(permissions) else {"suspended": "agent.paused"}.get(status)
                     if actual != expected_lifecycle or getattr(getattr(self.app, "state", None), "agent_instances", None) is not agents:
                         raise AuthorityUnavailable
                 if require_manage and not agent_access.manages(permissions):
                     raise AgentDenied("The current Telegram manager action is unavailable")
-                if require_inspect and not agent_access.meets(permissions, agent_access.INSPECT):
+                if require_inspect and not agent_access.meets(permissions):
                     raise AgentDenied("The current Telegram presentation is unavailable")
                 if require_use and getattr(getattr(self.app, "state", None), "agent_instances", None) is not agents:
                     raise AuthorityUnavailable
@@ -544,20 +537,3 @@ async def is_administrator(owner_user_id: str) -> bool:
     except Exception:
         # Missing or unreadable accounts confer no administrator presentation.
         return False
-
-
-async def read_by_others(owner_user_id: str, view, *, session_factory) -> bool:
-    """Privacy presentation from a current authorized view, never a new grant."""
-    from sqlalchemy import select
-
-    from deerflow.agent_instances import agent_access
-
-    if not agent_access.manages(view.permissions):
-        return True
-
-    async def read():
-        async with session_factory() as session:
-            person = agent_access.people()
-            return bool(await session.scalar(select(select(person.user_id).where(person.instance_id == view.id, person.user_id != owner_user_id, agent_access.at_level(person, agent_access.INSPECT)).exists())))
-
-    return await await_drained(read())

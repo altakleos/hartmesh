@@ -79,9 +79,9 @@ def streamed_answer(payload, marker):
 @pytest.mark.parametrize("workload", ["idle", "chat", "assignment"])
 def test_manager_accepts_files_with_a_retained_workspace(compose, session, workload):
     await_execution_ready(session)
-    agent = json.loads(compose.psql(f"SELECT json_build_object('id',id,'home_id',home_id) FROM agent_instances WHERE status='active' AND custody='personal' AND owner_id={sql(session.user['id'])} AND name='Qualification AI assistant'"))
+    agent = json.loads(compose.psql(f"SELECT json_build_object('id',id,'home_id',home_id) FROM agent_instances WHERE status='active' AND owner_id={sql(session.user['id'])} AND name='Qualification AI assistant'"))
     home = agent["home_id"]
-    generation = session.request("GET", f"/api/spaces/{home}").json()["generation"]
+    generation = int(compose.psql("SELECT generation FROM storage_spaces WHERE id=" + sql(home)))
     context = new_conversation(session, {"instance": agent})
     session.run(context["thread_id"])
     original, _ = workspace(compose, context)

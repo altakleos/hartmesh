@@ -69,9 +69,9 @@ class _FileWrite:
     async def _check_snapshot(self, writer):
         bot, instance, grant, policy = TelegramBotLinkRow, AgentInstanceRow, agent_access.people(), TelegramInstancePolicyRow
         query = (
-            select(bot, instance, grant.permissions, policy.policy, SpaceRow.generation, UserRow, DisabledIdentityRow)
+            select(bot, instance, grant.c.access, policy.policy, SpaceRow.generation, UserRow, DisabledIdentityRow)
             .join(instance, instance.id == bot.agent_ref)
-            .join(grant, and_(grant.instance_id == instance.id, grant.user_id == bot.owner_user_id))
+            .join(grant, and_(grant.c.instance_id == instance.id, grant.c.user_id == bot.owner_user_id))
             .join(SpaceRow, SpaceRow.id == instance.home_id)
             .join(UserRow, UserRow.id == bot.owner_user_id)
             .outerjoin(policy, policy.instance_id == instance.id)
@@ -86,17 +86,16 @@ class _FileWrite:
             raise AgentDenied("The file input is no longer available")
         actual, target, permissions, policy_value, home_generation, user, _ = facts[0][:7]
         self.live_owner.check_snapshot(user, [row[6] for row in facts])
-        policy_value = "allowed" if target.custody == "personal" or policy_value is None else policy_value
+        policy_value = "allowed" if policy_value is None else policy_value
         if (
             any(getattr(actual, key) != getattr(self.link, key) for key in _SCOPE)
             or actual.state != "connected"
             or actual.health != "ok"
             or target.status != "active"
-            or target.custody not in {"personal", "company"}
             or (target.id, target.principal_id, target.home_id, target.generation, target.definition_revision)
             != (self.instance.id, self.instance.principal.subject_id, self.instance.home_id, self.instance.generation, self.instance.definition_revision)
             or home_generation != self.home_generation
-            or not agent_access.meets(permissions, agent_access.USE)
+            or not agent_access.meets(permissions)
             or policy_value not in POLICIES
             or policy_value == "off"
             or pending_discard(actual) is not None

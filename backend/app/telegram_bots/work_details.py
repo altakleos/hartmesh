@@ -14,13 +14,13 @@ from app.telegram_bots.work_actions import same_body
 from app.telegram_bots.work_result_identity import digest
 from app.telegram_bots.work_start_retention import closed_start
 from deerflow.agent_instances import agent_access
-from deerflow.agent_instances.contract import AgentPermission, DefinitionSnapshot
+from deerflow.agent_instances.contract import DefinitionSnapshot
 from deerflow.agent_instances.conversations import AgentConversations
 from deerflow.agent_instances.human_input import HumanInput
 from deerflow.agent_instances.work import _date
 from deerflow.config.agents_config import AgentConfig
 from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow
-from deerflow.persistence.agent_instances.model import AgentConversationRow, AgentDefinitionRevisionRow, AgentInstanceRow, AgentLifecycleRow
+from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow, AgentConversationRow, AgentDefinitionRevisionRow, AgentInstanceRow, AgentLifecycleRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkRow
 from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramBotLinkRow, TelegramCallbackRow
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
@@ -47,7 +47,7 @@ class WorkDetailRead:
     request: dict | None
     person: str | None
     recipient: str | None
-    permissions: int
+    permissions: str
     held: tuple[str, ...]
     protected: bool
     lifecycle_pending: bool
@@ -63,7 +63,7 @@ class WorkDetailsReader(AttentionReader):
             record = await self.work.get(actor=actor, instance_id=link.agent_ref, work_id=work_id)
             request = await HumanInput(self.work).get(actor=actor, request_id=record["human_input_request_id"], can_write="agents:write" in basis[0]) if record["human_input_request_id"] else None
             thread_id = (record.get("attempt") or {}).get("thread_id")
-            reusable = await AgentConversations(self.work.agents).allowed(actor=actor, thread_id=thread_id, permission=AgentPermission.USE | AgentPermission.INSPECT) if thread_id else False
+            reusable = await AgentConversations(self.work.agents).allowed(actor=actor, thread_id=thread_id) if thread_id else False
             projection = WorkDetailProjection(self, link, record, request, reusable=reusable, ignore_activation=ignore_activation)
             await current_attention(self, link, projection=projection)
             return projection.source
@@ -110,7 +110,7 @@ class WorkDetailProjection:
             aliased(ThreadMetaRow),
         )
         current_attempt = select(latest.id).where(latest.work_id == work.id).order_by(latest.created_at.desc(), latest.id.desc()).limit(1).correlate(work).scalar_subquery()
-        custodian, custodian_disabled = aliased(UserRow), aliased(DisabledIdentityRow)
+        present = aliased(AgentConversationParticipantRow)
         action, binding = aliased(TelegramActRow), aliased(TelegramBotLinkRow)
         waiting = (
             select(action.id)
@@ -147,13 +147,12 @@ class WorkDetailProjection:
                 definition,
                 creator.email,
                 person,
-                grant.permissions,
+                grant.c.access,
                 disabled,
                 conversation,
                 thread.thread_id,
                 pending,
-                custodian,
-                custodian_disabled,
+                present.user_id,
                 waiting,
                 marker,
                 journal,
@@ -170,12 +169,11 @@ class WorkDetailProjection:
             .join(definition, definition.revision == instance_entity.definition_revision)
             .outerjoin(creator, creator.id == work.creator_id)
             .outerjoin(person, person.id == request.recipient_id)
-            .outerjoin(grant, and_(grant.instance_id == work.instance_id, grant.user_id == person.id))
+            .outerjoin(grant, and_(grant.c.instance_id == work.instance_id, grant.c.user_id == person.id))
             .outerjoin(disabled, or_(disabled.subject == person.id, disabled.subject == person.oauth_id))
             .outerjoin(conversation, and_(conversation.thread_id == attempt.thread_id, conversation.instance_id == work.instance_id))
             .outerjoin(thread, thread.thread_id == conversation.thread_id)
-            .outerjoin(custodian, custodian.id == instance_entity.owner_id)
-            .outerjoin(custodian_disabled, or_(custodian_disabled.subject == custodian.id, custodian_disabled.subject == custodian.oauth_id))
+            .outerjoin(present, and_(present.thread_id == conversation.thread_id, present.user_id == self.link.owner_user_id, present.left_at.is_(None)))
             .outerjoin(marker_binding, and_(marker_binding.owner_user_id == self.link.owner_user_id, marker_binding.agent_ref == work.instance_id))
             .outerjoin(
                 marker,
@@ -205,7 +203,7 @@ class WorkDetailProjection:
 
         if peek_loaded_app_config() is not self.config:
             raise AuthorityUnavailable()
-        work, attempt, request, definition, creator, person, recipient_grant, _disabled, conversation, thread_id, pending = rows[0][self.column : self.column + 11]
+        work, attempt, request, definition, creator, person, recipient_grant, _disabled, conversation, thread_id, pending, present = rows[0][self.column : self.column + 12]
         if _fields(work, _WORK) != _fields(self.record, _WORK) or _fields(attempt, _ATTEMPT) != _fields(self.record.get("attempt"), _ATTEMPT) or _fields(request, _REQUEST) != _fields(self.request, _REQUEST):
             raise AuthorityUnavailable()
         recipient_live = False
@@ -219,10 +217,10 @@ class WorkDetailProjection:
         if captured_definition.revision != instance.definition_revision:
             raise AuthorityUnavailable()
         policy_config = AgentConfig.model_validate(definition.config).work_policy
-        pending_activation = rows[0][self.column + 13]
+        pending_activation = rows[0][self.column + 12]
         for row in rows:
-            marker, journal, binding, original_attempt = row[self.column + 14 : self.column + 18]
-            context = row[self.column + 18 : self.column + 22]
+            marker, journal, binding, original_attempt = row[self.column + 13 : self.column + 17]
+            context = row[self.column + 17 : self.column + 21]
             if marker is not None and journal is not None and marker.id == journal.id == self.ignore_activation:
                 continue
             if marker is not None and journal is not None and context[0] is not None and context[0].id == self.ignore_activation:
@@ -248,27 +246,18 @@ class WorkDetailProjection:
         )
         current_request = None
         if request is not None and HumanInput._source_current(request, work):
-            required = agent_access.TAKE_PART if request.purpose == "information" else agent_access.MANAGE_WORK
-            eligible = recipient_live and agent_access.permits(recipient_grant, required)
+            eligible = recipient_live and agent_access.may_answer(recipient_grant, request.purpose)
             current_request = {
                 **_fields(request, _REQUEST),
-                "can_respond": "agents:write" in held and agent_access.meets(permissions, agent_access.TAKE_PART),
-                "can_manage": "agents:write" in held and agent_access.manages(permissions, agent_access.MANAGE_WORK),
+                "can_respond": "agents:write" in held and agent_access.meets(permissions),
+                "can_manage": "agents:write" in held and agent_access.manages(permissions),
                 "needs_routing": not eligible,
             }
-        custodian_live = instance.custody == "company"
-        if instance.custody == "personal":
-            custodian = rows[0][self.column + 11]
-            owner = _PreparedLiveOwner(instance.owner_id, "", self.config.auth.local.enabled is False, self.users, self.reader.links.session_factory.kw["bind"].sync_engine)
-            try:
-                owner.check_snapshot(custodian, [row[self.column + 12] for row in rows])
-                custodian_live = True
-            except AccessOff:
-                pass
-        can_reuse = conversation is not None and thread_id is not None and custodian_live
+        # The read rule of the conversation, which never asks about the owner's account.
+        can_reuse = conversation is not None and thread_id is not None and present is not None and agent_access.meets(permissions)
         if can_reuse != self.reusable:
             raise AuthorityUnavailable()
-        source = WorkDetailRead(record, current_request, creator, person.email if person else None, permissions, tuple(sorted(held)), instance.custody != "personal" and policy == "protected", pending, can_reuse, "")
+        source = WorkDetailRead(record, current_request, creator, person.email if person else None, permissions, tuple(sorted(held)), policy == "protected", pending, can_reuse, "")
         self.source = WorkDetailRead(**{**asdict(source), "signature": digest(asdict(source))})
         if self.expected is not None and not same_body(asdict(self.source), asdict(self.expected)):
             raise AuthorityUnavailable()

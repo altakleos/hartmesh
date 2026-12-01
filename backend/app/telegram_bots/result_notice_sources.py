@@ -121,7 +121,7 @@ class ResultNoticeProjection:
             or digest(event.result.get("outcome")) != digest(work.outcome)
             or digest({name: value for name, value in self.work["outcome"].items() if name != "sources"}) != digest({name: value for name, value in work.outcome.items() if name != "sources"})
             or any(self.work.get(name) != getattr(work, name) for name in _WORK_FIELDS)
-            or self.protected != (instance.custody != "personal" and policy == "protected")
+            or self.protected != (policy == "protected")
         ):
             raise ProductSourceRetired()
         if key == "result.done":

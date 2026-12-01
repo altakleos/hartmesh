@@ -5,48 +5,48 @@ from unittest.mock import AsyncMock
 
 import pytest
 from sqlalchemy import select
-from test_agent_conversations import conversations
+from test_agent_conversations import conversations, join
 from test_agent_instances import create, definition
 from test_compose_native_file_sources import native_request
 from test_storage_feature_routes import feature_app as feature_app
 
 from app.gateway import snapshot_publication
 from app.gateway.routers import shared_conversations
-from deerflow.agent_instances.contract import AgentPermission
 from deerflow.agent_instances.directory import InstanceDirectory
 from deerflow.agent_instances.service import AgentInstances
 from deerflow.features.resources import StorageFeatureLinkRow
-from deerflow.persistence.agent_instances.model import AgentDefinitionRevisionRow, AgentInstanceGrantRow, AgentInstanceRow, AgentLifecycleRow, AgentProtectedContextRow
+from deerflow.persistence.agent_instances.model import AgentDefinitionRevisionRow, AgentInstanceGrantRow, AgentInstanceRow, AgentLifecycleRow
+from deerflow.persistence.agent_instances.work import AgentWorkRow
 from deerflow.persistence.base import Base
 from deerflow.persistence.spaces.files import SpaceBackingRow
-from deerflow.persistence.spaces.model import SpaceGrantRow
 from deerflow.runtime.events.store.memory import MemoryRunEventStore
 from deerflow.runtime.runs.manager import RunManager
 from deerflow.runtime.runs.store.memory import MemoryRunStore
 from deerflow.runtime.user_context import bind_authenticated_user
-from deerflow.spaces.contract import Permission, PrincipalRef
+from deerflow.spaces.contract import PrincipalRef
 from deerflow.spaces.principals import HostPrincipalResolver
 
 PATH = "/mnt/user-data/outputs/sample.txt"
 API = "/api/shared-conversations"
 
 
-async def employee_case(feature_app, monkeypatch, *, custody="company", started_by_manager=False):
+async def employee_case(feature_app, monkeypatch, *, sharing="shared"):
     client, app, files, catalog, _, alice, bob, current = feature_app
     native_request(app)
     sf = files.registry._sf
     async with sf.kw["bind"].begin() as conn:
-        await conn.run_sync(Base.metadata.create_all, tables=[r.__table__ for r in (AgentDefinitionRevisionRow, AgentInstanceRow, AgentInstanceGrantRow, AgentLifecycleRow)])
+        await conn.run_sync(Base.metadata.create_all, tables=[r.__table__ for r in (AgentDefinitionRevisionRow, AgentInstanceRow, AgentInstanceGrantRow, AgentLifecycleRow, AgentWorkRow)])
     human = files.registry._resolver._human
     directory = InstanceDirectory(sf, human=human)
     files.registry._resolver = HostPrincipalResolver(human=human, nonhuman=directory.lookup, nonhuman_in_session=directory.lookup_in_session)
     agents = AgentInstances(files, directory)
     _, authority, threads, _ = await conversations((agents, files, sf, catalog))
     manager, starter = (PrincipalRef("human", str(u.id)) for u in (alice, bob))
-    agent = await create(agents, actor=manager, supervisor=manager, custody=custody, snapshot=definition(manager.subject_id))
+    agent = await create(agents, actor=manager, custody="company", snapshot=definition(manager.subject_id), shared_with=starter if sharing == "shared" else None)
     async with sf.begin() as s:
-        s.add(AgentInstanceGrantRow(instance_id=agent.id, user_id=starter.subject_id, permissions=int(AgentPermission.USE)))
-    row = await authority.create(actor=manager if started_by_manager else starter, instance_id=agent.id, thread_id="meeting")
+        (await s.get(AgentInstanceRow, agent.id)).sharing = sharing
+    row = await authority.create(actor=starter if sharing == "shared" else manager, instance_id=agent.id, thread_id="meeting")
+    await join(sf, row, manager)
     app.state.agent_conversations, app.state.agent_instances, app.state.thread_store = authority, agents, threads
     app.state.run_store = MemoryRunStore()
     app.state.run_manager = RunManager(store=app.state.run_store)
@@ -75,14 +75,14 @@ async def employee_case(feature_app, monkeypatch, *, custody="company", started_
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("custody,kind", [("company", "employee"), ("personal", "assistant")])
-async def test_manager_shares_another_speakers_presented_home_bytes_only(feature_app, monkeypatch, custody, kind):
-    client, app, sf, agent, manager, starter, current, home = await employee_case(feature_app, monkeypatch, custody=custody)
+@pytest.mark.parametrize("sharing,kind,people", [("shared", "employee", 2), ("private", "assistant", 1)])
+async def test_owner_shares_another_speakers_presented_home_bytes_only(feature_app, monkeypatch, sharing, kind, people):
+    client, app, sf, agent, manager, starter, current, home = await employee_case(feature_app, monkeypatch, sharing=sharing)
     response = await client.get(API + "/draft", params={"thread_id": "meeting"})
     assert response.status_code == 200, response.text
     d = response.json()
     assert d["with"] == {"kind": kind, "id": agent.id, "name": "Analyst"}
-    assert (d["audience"]["chat_count"], d["audience"]["inspect_count"]) == (2, 1)
+    assert (d["audience"]["chat_count"], d["audience"]["inspect_count"]) == (people, people)
     assert [f["path"] for f in d["files"]] == ["files/sample.txt"]
     body = {"thread_id": "meeting", "snapshot": d["snapshot"]}
     for ack in ({}, {"acknowledge": {"audience": "company", "snapshot": "f" * 64}}):
@@ -145,7 +145,7 @@ async def test_each_publication_requires_the_current_manager_home_and_interactiv
 
     monkeypatch.setattr(agent_snapshot_source, "get_user_repo", lambda: SimpleNamespace(get_user_by_id=profile))
     original = (await client.get(API + "/draft", params={"thread_id": "meeting"})).json()
-    assert original["audience"] == {"authors": [starter.email], "starter": starter.email, "starter_can_read": True, "inspect_count": 1, "chat_count": 2}
+    assert original["audience"] == {"authors": [starter.email], "starter": starter.email, "starter_can_read": True, "inspect_count": 2, "chat_count": 2}
     body = {"thread_id": "meeting", "snapshot": original["snapshot"], "acknowledge": {"snapshot": original["snapshot"], "audience": "company"}}
 
     async def rejected():
@@ -157,18 +157,20 @@ async def test_each_publication_requires_the_current_manager_home_and_interactiv
     current[0] = starter
     await rejected()
     current[0] = manager
-    for bit in [AgentPermission.MANAGE, AgentPermission.INSPECT, AgentPermission.USE]:
+    owner = PrincipalRef("human", str(manager.id))
+    for held in ("shared", None):
         async with sf.begin() as s:
-            (await s.get(AgentInstanceGrantRow, (agent.id, str(manager.id)))).permissions = int(bit)
+            (await s.get(AgentInstanceRow, agent.id)).owner_id = "another-person"
+            if held:
+                s.add(AgentInstanceGrantRow(instance_id=agent.id, user_id=owner.subject_id))
         await rejected()
-    async with sf.begin() as s:
-        (await s.get(AgentInstanceGrantRow, (agent.id, str(manager.id)))).permissions = 7
-        grant = await s.get(SpaceGrantRow, (agent.home_id, "human", str(manager.id)))
-        original_home = grant.permissions
-        grant.permissions = original_home & ~int(Permission.ADMIN)
+        async with sf.begin() as s:
+            (await s.get(AgentInstanceRow, agent.id)).owner_id = owner.subject_id
+            if held:
+                await s.delete(await s.get(AgentInstanceGrantRow, (agent.id, owner.subject_id)))
+    await join(sf, {"thread_id": "meeting"}, owner, left=True)
     await rejected()
-    async with sf.begin() as s:
-        (await s.get(SpaceGrantRow, (agent.home_id, "human", str(manager.id)))).permissions = original_home
+    await join(sf, {"thread_id": "meeting"}, owner)
     # The route and its live bindings are the product handlers. Substitute only
     # the credential already resolved by Gateway authentication middleware.
     original_admission = agent_snapshot_source.AgentSnapshotSource.for_thread.__func__
@@ -199,7 +201,8 @@ async def test_source_manager_is_rechecked_inside_the_shared_writer_before_any_p
 
     async def after_capture(**kwargs):
         async with sf.begin() as s:
-            (await s.get(AgentInstanceGrantRow, (agent.id, str(manager.id)))).permissions = int(AgentPermission.INSPECT)
+            (await s.get(AgentInstanceRow, agent.id)).owner_id = "another-person"
+            s.add(AgentInstanceGrantRow(instance_id=agent.id, user_id=str(manager.id)))
         return await writer(**kwargs)
 
     monkeypatch.setattr(snapshot_publication, "publish_snapshot_file", after_capture)
@@ -210,7 +213,7 @@ async def test_source_manager_is_rechecked_inside_the_shared_writer_before_any_p
 
 
 @pytest.mark.asyncio
-async def test_starter_current_inspection_and_distinct_active_grants(feature_app, monkeypatch):
+async def test_audience_counts_the_people_in_the_conversation_and_those_with_access(feature_app, monkeypatch):
     client, app, sf, agent, manager, starter, current, home = await employee_case(feature_app, monkeypatch)
 
     async def audience():
@@ -220,14 +223,11 @@ async def test_starter_current_inspection_and_distinct_active_grants(feature_app
         return data["starter_can_read"], data["inspect_count"], data["chat_count"]
 
     async with sf.begin() as session:
-        session.add(AgentInstanceGrantRow(instance_id=agent.id, user_id="removed-account", permissions=7))
-    assert await audience() == (True, 1, 2)
-    async with sf.begin() as session:
-        session.add(AgentProtectedContextRow(thread_id="meeting"))
-    assert await audience() == (False, 1, 2)
-    async with sf.begin() as session:
-        (await session.get(AgentInstanceGrantRow, (agent.id, str(starter.id)))).permissions = int(AgentPermission.INSPECT | AgentPermission.USE)
+        session.add(AgentInstanceGrantRow(instance_id=agent.id, user_id="removed-account"))
     assert await audience() == (True, 2, 2)
+    await join(sf, {"thread_id": "meeting"}, PrincipalRef("human", str(starter.id)), left=True)
+    assert await audience() == (False, 1, 2)
+    await join(sf, {"thread_id": "meeting"}, PrincipalRef("human", str(starter.id)))
     async with sf.begin() as session:
         await session.delete(await session.get(AgentInstanceGrantRow, (agent.id, str(starter.id))))
     assert await audience() == (False, 1, 1)
@@ -294,14 +294,15 @@ async def test_manager_copy_uses_standard_attributed_settlement_and_stable_retry
 
 
 @pytest.mark.asyncio
-async def test_a_manager_who_can_read_as_the_starter_still_needs_explicit_inspect_to_share(feature_app, monkeypatch):
-    client, app, sf, agent, manager, *_ = await employee_case(feature_app, monkeypatch, started_by_manager=True)
+async def test_a_participant_who_does_not_own_the_synth_shares_nothing_of_it(feature_app, monkeypatch):
+    client, app, sf, agent, manager, *_ = await employee_case(feature_app, monkeypatch)
     draft = await client.get(API + "/draft", params={"thread_id": "meeting"})
     assert draft.status_code == 200, draft.text
     digest = draft.json()["snapshot"]
     async with sf.begin() as session:
-        (await session.get(AgentInstanceGrantRow, (agent.id, str(manager.id)))).permissions = int(AgentPermission.MANAGE | AgentPermission.USE)
-    assert await app.state.agent_conversations.allowed(actor=PrincipalRef("human", str(manager.id)), thread_id="meeting", permission=AgentPermission.INSPECT)
+        (await session.get(AgentInstanceRow, agent.id)).owner_id = "another-person"
+        session.add(AgentInstanceGrantRow(instance_id=agent.id, user_id=str(manager.id)))
+    assert await app.state.agent_conversations.allowed(actor=PrincipalRef("human", str(manager.id)), thread_id="meeting")
     denied = await client.get(API + "/draft", params={"thread_id": "meeting"})
     assert denied.status_code == 404, denied.text
     denied = await client.post(API, json={"thread_id": "meeting", "snapshot": digest, "acknowledge": {"snapshot": digest, "audience": "company"}})

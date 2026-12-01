@@ -97,8 +97,8 @@ class AgentFiles:
             may_write = (writer.principal_kind == principal.kind, writer.subject_id == principal.subject_id, writer.permissions.op("&")(int(required)) == int(required))
         else:
             writer = agent_access.people()
-            target = writer.instance_id == AgentInstanceRow.id
-            may_write = (writer.user_id == requester.subject_id, agent_access.at_level(writer, agent_access.MANAGE_WORK))
+            target = writer.c.instance_id == AgentInstanceRow.id
+            may_write = (writer.c.user_id == requester.subject_id, writer.c.access == agent_access.OWNER)
         async with self.agents._sf() as session, session.begin():
             await self.agents.files.registry._actor(principal, session=session)
             if conversation is not None:

@@ -42,7 +42,7 @@ async def test_completed_acceptance_reads_exact_receipt_without_repeating_it(wor
     host = WorkOutcomeReader(e.reader, actions.acts)
     result = await host.read(e.link, done.id)
     assert result.act.id == done.id and result.act.body == done.body
-    assert result.permissions == 7 and not result.attempt_unresolved
+    assert result.permissions == "owner" and not result.attempt_unresolved
     assert result.source.request["state"] == "closed"
     assert result.act.result["review"]["accepted_at"]
     assert (await actions.acts._work_record(done.id)).attempts == done.attempts
@@ -91,7 +91,6 @@ async def test_final_outcome_read_rejects_late_authority_or_receipt_change(work_
     import app.telegram_bots.work_outcome_reads as module
     from app.telegram_bots.producer import DeliveryRetry
     from deerflow.agent_instances.contract import AgentDenied
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
     from deerflow.persistence.agent_instances.work import AgentWorkEventRow
 
     e = work_delivery
@@ -105,7 +104,7 @@ async def test_final_outcome_read_rejects_late_authority_or_receipt_change(work_
     async def mutate(*args, **kwargs):
         async with e.db.sessions.begin() as writer:
             if damage == "grant":
-                (await writer.get(AgentInstanceGrantRow, (e.link.agent_ref, e.link.owner_user_id))).permissions = 1
+                await e.db.hold(writer, e.link.agent_ref, e.link.owner_user_id, None)
             elif damage == "journal":
                 (await writer.get(TelegramActRow, saved.id)).reason = "changed-during-read"
             else:

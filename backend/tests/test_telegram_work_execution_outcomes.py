@@ -96,7 +96,6 @@ async def test_busy_start_reply_is_durable_and_has_original_cancel_control(work_
 @pytest.mark.asyncio
 @pytest.mark.parametrize("change", ["marker", "body", "inspect"])
 async def test_execution_final_sdk_fence_rejects_late_source_changes(work_delivery, monkeypatch, change):
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
     from deerflow.persistence.telegram_bots.model import TelegramActRow
 
     e = work_delivery
@@ -116,7 +115,7 @@ async def test_execution_final_sdk_fence_rejects_late_source_changes(work_delive
                     row = await writer.get(TelegramActRow, act.id)
                     row.body = {**row.body, "expected_assignment_revision": row.body["expected_assignment_revision"] + 1}
                 else:
-                    (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.link.owner_user_id))).permissions = 1
+                    await e.db.hold(writer, e.instance.id, e.link.owner_user_id, None)
         return result
 
     monkeypatch.setattr(sources.settings, "get", retire)
@@ -488,7 +487,7 @@ async def test_denied_start_names_the_current_supervisor(work_delivery, monkeypa
     e.identity = await plans.observe(e.link, act.id)
     async with e.db.sessions() as reader:
         instance = await reader.get(AgentInstanceRow, e.instance.id)
-        name = await reader.scalar(select(UserRow.email).where(UserRow.id == instance.supervisor_id))
+        name = await reader.scalar(select(UserRow.email).where(UserRow.id == instance.owner_id))
         assert name
     await dispatch(e, 3960)
     messages = [call.parameters["text"] for call in e.channel.bot.request.calls if call.endpoint == "sendMessage"]

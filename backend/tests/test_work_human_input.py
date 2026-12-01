@@ -6,19 +6,21 @@ import pytest
 import pytest_asyncio
 from _storage_spaces_test_support import ALICE, BOB, operation
 from test_agent_instances import instances as instances
+from test_agent_instances import set_access
 from test_agent_work_records import command, delegate
 from test_agent_work_records import work as work
 
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied
 from deerflow.agent_instances.human_input import HumanInput
 from deerflow.agent_instances.human_input_contract import CreateRequest, RequestCommand, Respond
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 
 
 @pytest_asyncio.fixture
 async def attention(work):
     service, instance, sf = work
     record = await delegate(service, instance)
+    await set_access(sf, instance.id, BOB, "owner")
+    await set_access(sf, instance.id, ALICE, "shared")
     return HumanInput(service), instance, record, sf
 
 
@@ -34,7 +36,7 @@ async def ask(fixture, **changes):
         expected_response="A file reference or explanation",
         **changes,
     )
-    return await service.create(actor=ALICE, instance_id=instance.id, work_id=work["id"], request=body)
+    return await service.create(actor=BOB, instance_id=instance.id, work_id=work["id"], request=body)
 
 
 def reply(request, **changes):
@@ -67,10 +69,9 @@ async def test_addressed_discovery_and_concurrent_attributed_replies(attention):
 async def test_revocation_routes_without_leaking_or_silently_reassigning(attention):
     service, instance, work, sf = attention
     request = await ask(attention)
-    async with sf() as s, s.begin():
-        (await s.get(AgentInstanceGrantRow, (instance.id, "bob"))).permissions = 2
+    await set_access(sf, instance.id, BOB, None)
     assert (await service.list(actor=BOB))["counts"]["pending"] == 0
-    assert (await service.get(actor=BOB, request_id=request["id"]))["needs_routing"] is True
+    assert (await service.get(actor=ALICE, request_id=request["id"]))["needs_routing"] is True
     with pytest.raises(AgentDenied):
         await service.respond(actor=BOB, request_id=request["id"], request=reply(request))
     assert (await service.list(actor=ALICE, view="routing"))["counts"]["routing"] == 1
@@ -78,8 +79,6 @@ async def test_revocation_routes_without_leaking_or_silently_reassigning(attenti
     assert routed["request_revision"] == 2
     with pytest.raises(AgentConflict):
         await service.respond(actor=ALICE, request_id=request["id"], request=reply(request))
-    async with sf() as s, s.begin():
-        (await s.get(AgentInstanceGrantRow, (instance.id, "bob"))).permissions = 1
     with pytest.raises(AgentDenied):
         await service.get(actor=BOB, request_id=request["id"])
     assert not (await service.list(actor=BOB, view="all"))["requests"]
@@ -102,7 +101,7 @@ async def test_work_scope_change_atomically_supersedes_and_rejects_late_reply(at
     service, instance, work, _ = attention
     request = await ask(attention)
     current = await service.work.get(actor=ALICE, instance_id=instance.id, work_id=work["id"])
-    await service.work.command(actor=ALICE, instance_id=instance.id, work_id=work["id"], request=command(current, "edit", objective="Changed scope"))
+    await service.work.command(actor=BOB, instance_id=instance.id, work_id=work["id"], request=command(current, "edit", objective="Changed scope"))
     closed = await service.get(actor=BOB, request_id=request["id"])
     assert closed["state"] == "closed" and closed["closed_reason"] == "superseded"
     with pytest.raises(AgentConflict):
@@ -113,7 +112,7 @@ async def test_work_scope_change_atomically_supersedes_and_rejects_late_reply(at
 async def test_decision_requires_canonical_command_with_exact_response_set(attention):
     service, instance, work, _ = attention
     body = CreateRequest(operation_id=operation(), expected_work_revision=1, expected_assignment_revision=1, purpose="decision", question="Select the scope", reason="A scope decision is needed", expected_response="An explicit decision")
-    req = await service.create(actor=ALICE, instance_id=instance.id, work_id=work["id"], request=body)
+    req = await service.create(actor=BOB, instance_id=instance.id, work_id=work["id"], request=body)
     response = await service.respond(actor=BOB, request_id=req["id"], request=reply(req).model_copy(update={"text": "approved"}))
     assert response["state"] == "pending"
     current = await service.work.get(actor=BOB, instance_id=instance.id, work_id=work["id"])
@@ -137,7 +136,7 @@ async def test_review_context_is_not_acceptance_and_exact_outcome_is_required(at
     service, instance, work, sf = attention
     await submit_fixture(sf, work)
     body = CreateRequest(operation_id=operation(), expected_work_revision=1, expected_assignment_revision=1, purpose="review", question="Review the result", reason="Required review", expected_response="Review the outcome statement")
-    req = await service.create(actor=ALICE, instance_id=instance.id, work_id=work["id"], request=body)
+    req = await service.create(actor=BOB, instance_id=instance.id, work_id=work["id"], request=body)
     responded = await service.respond(actor=BOB, request_id=req["id"], request=reply(req))
     assert responded["state"] == "pending"
     current = await service.work.get(actor=BOB, instance_id=instance.id, work_id=work["id"])
@@ -170,24 +169,24 @@ async def test_withdrawal_fences_unseen_replies_and_keeps_attribution(attention)
         operation_id=operation(), action="withdraw", note="The scope no longer needs this source", expected_revision=second["revision"], expected_request_revision=req["request_revision"], response_ids=[answer["receipt"]["response_id"]]
     )
     with pytest.raises(AgentConflict):
-        await service.command(actor=ALICE, request_id=req["id"], request=body)
+        await service.command(actor=BOB, request_id=req["id"], request=body)
     body = body.model_copy(update={"response_ids": [answer["receipt"]["response_id"], second["receipt"]["response_id"]]})
-    closed = await service.command(actor=ALICE, request_id=req["id"], request=body)
+    closed = await service.command(actor=BOB, request_id=req["id"], request=body)
     assert closed["closed_reason"] == "withdrawn"
     assert len((await service.responses(actor=ALICE, request_id=req["id"]))["responses"]) == 2
-    assert (await service.history(actor=ALICE, request_id=req["id"]))["events"][0]["actor_id"] == "alice"
+    assert (await service.history(actor=ALICE, request_id=req["id"]))["events"][0]["actor_id"] == "bob"
 
 
 @pytest.mark.asyncio
-async def test_archived_lifecycle_removes_response_controls_and_admission(attention):
+async def test_a_deleted_synth_removes_the_request_and_its_admission(attention):
     from deerflow.persistence.agent_instances.model import AgentInstanceRow
 
     service, instance, _, sf = attention
     req = await ask(attention)
     async with sf() as session, session.begin():
-        (await session.get(AgentInstanceRow, instance.id)).status = "archived"
-    shown = await service.get(actor=BOB, request_id=req["id"])
-    assert not shown["can_respond"] and shown["needs_routing"]
+        (await session.get(AgentInstanceRow, instance.id)).status = "deleted"
+    with pytest.raises(AgentDenied):
+        await service.get(actor=BOB, request_id=req["id"])
     with pytest.raises(AgentDenied):
         await service.respond(actor=BOB, request_id=req["id"], request=reply(req))
 
@@ -195,22 +194,22 @@ async def test_archived_lifecycle_removes_response_controls_and_admission(attent
 @pytest.mark.asyncio
 async def test_decision_rechecks_source_references_in_human_replies(attention):
     from deerflow.agent_instances.work_contract import WorkSource
-    from deerflow.persistence.spaces.model import SpaceGrantRow
+    from deerflow.persistence.spaces.model import SpaceRow
 
     service, instance, work, sf = attention
     req = await service.create(
-        actor=ALICE,
+        actor=BOB,
         instance_id=instance.id,
         work_id=work["id"],
         request=CreateRequest(operation_id=operation(), expected_work_revision=1, expected_assignment_revision=1, purpose="decision", question="Select a source", reason="Need authority", expected_response="A decision"),
     )
     response = await service.respond(actor=BOB, request_id=req["id"], request=reply(req, sources=[WorkSource(space_id=instance.home_id, path="guide.txt")]))
     async with sf() as session, session.begin():
-        await session.delete(await session.get(SpaceGrantRow, (instance.home_id, "human", "alice")))
+        (await session.get(SpaceRow, instance.home_id)).status = "deleted"
     current = await service.work.get(actor=ALICE, instance_id=instance.id, work_id=work["id"])
     with pytest.raises(AgentDenied):
         await service.work.command(
-            actor=ALICE,
+            actor=BOB,
             instance_id=instance.id,
             work_id=work["id"],
             request=command(
@@ -286,18 +285,13 @@ async def test_http_request_permissions_discovery_and_no_execution(attention, mo
 
 
 @pytest.mark.asyncio
-async def test_grant_restoration_preserves_recorded_recipient_and_supervisor_change_does_not_route(attention):
-    from deerflow.persistence.agent_instances.model import AgentInstanceRow
-
+async def test_access_restoration_preserves_recorded_recipient_and_owner_change_does_not_route(attention):
     service, instance, _, sf = attention
     req = await ask(attention)
-    async with sf() as s, s.begin():
-        (await s.get(AgentInstanceGrantRow, (instance.id, "bob"))).permissions = 2
-        (await s.get(AgentInstanceRow, instance.id)).supervisor_id = "alice"
+    await set_access(sf, instance.id, BOB, None)
     assert (await service.get(actor=ALICE, request_id=req["id"]))["recipient_id"] == "bob"
     assert (await service.list(actor=ALICE, view="routing"))["counts"]["routing"] == 1
-    async with sf() as s, s.begin():
-        (await s.get(AgentInstanceGrantRow, (instance.id, "bob"))).permissions = 7
+    await set_access(sf, instance.id, BOB, "shared")
     assert (await service.list(actor=BOB))["counts"]["pending"] == 1
     assert (await service.list(actor=ALICE))["counts"]["pending"] == 0
 
@@ -307,7 +301,7 @@ async def test_closed_history_is_excluded_from_action_poll_and_receipt_recovery_
     service, instance, work, sf = attention
     req = await ask(attention)
     body = RequestCommand(operation_id=operation(), action="withdraw", note="The scope changed", expected_revision=1, expected_request_revision=1)
-    closed = await service.command(actor=ALICE, request_id=req["id"], request=body)
+    closed = await service.command(actor=BOB, request_id=req["id"], request=body)
     assert not closed["can_manage"] and closed["can_recover_management"]
     original = service._project
 
@@ -318,13 +312,12 @@ async def test_closed_history_is_excluded_from_action_poll_and_receipt_recovery_
     monkeypatch.setattr(service, "_project", project)
     assert (await service.list(actor=BOB))["counts"] == dict(pending=0, routing=0, answered=0)
     monkeypatch.setattr(service, "_project", original)
-    assert (await service.command(actor=ALICE, request_id=req["id"], request=body))["receipt"] == closed["receipt"]
-    async with sf() as s, s.begin():
-        (await s.get(AgentInstanceGrantRow, (instance.id, "alice"))).permissions = 2
-    shown = await service.get(actor=ALICE, request_id=req["id"])
-    assert not shown["can_recover_management"] and not shown["can_recover_response"]
+    assert (await service.command(actor=BOB, request_id=req["id"], request=body))["receipt"] == closed["receipt"]
+    await set_access(sf, instance.id, BOB, "shared")
+    shown = await service.get(actor=BOB, request_id=req["id"])
+    assert not shown["can_recover_management"]
     with pytest.raises(AgentDenied):
-        await service.command(actor=ALICE, request_id=req["id"], request=body)
+        await service.command(actor=BOB, request_id=req["id"], request=body)
 
 
 @pytest.mark.asyncio
@@ -334,7 +327,7 @@ async def test_failed_canonical_acceptance_rolls_back_request_closure(attention)
     service, instance, work, sf = attention
     await submit_fixture(sf, work)
     req = await service.create(
-        actor=ALICE,
+        actor=BOB,
         instance_id=instance.id,
         work_id=work["id"],
         request=CreateRequest(operation_id=operation(), expected_work_revision=1, expected_assignment_revision=1, purpose="review", question="Review outcome", reason="Required review", expected_response="Acceptance or changes"),
@@ -342,7 +335,7 @@ async def test_failed_canonical_acceptance_rolls_back_request_closure(attention)
     current = await service.work.get(actor=ALICE, instance_id=instance.id, work_id=work["id"])
     with pytest.raises(AgentConflict):
         await service.work.command(
-            actor=ALICE,
+            actor=BOB,
             instance_id=instance.id,
             work_id=work["id"],
             request=command(

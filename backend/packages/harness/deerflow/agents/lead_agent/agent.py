@@ -1265,11 +1265,6 @@ def _assemble_lead_agent_body(config: RunnableConfig, *, app_config: AppConfig) 
         from deerflow.agent_instances.memory import execution_memory_enabled
 
         memory_enabled = execution_memory_enabled(instance_execution, resolved_app_config.memory)
-        if memory_enabled:
-            from deerflow.agent_instances.conversations import AgentConversations
-
-            if isinstance(instance_execution.authority, AgentConversations):
-                instance_execution.authority.mark_memory_context_sync(instance_execution)
     # Keep compatibility with lightweight AgentConfig-shaped objects used by
     # integrations that predate caller-level subagent restrictions.
     allowed_subagents = getattr(agent_config, "allowed_subagents", None) if agent_config is not None else None
@@ -1417,7 +1412,6 @@ def _assemble_lead_agent_body(config: RunnableConfig, *, app_config: AppConfig) 
                 "agent_instance_id": instance_execution.instance.id,
                 "agent_principal_id": instance_execution.instance.principal.subject_id,
                 "agent_definition_revision": instance_execution.definition.revision,
-                "agent_custody": instance_execution.instance.custody,
                 "requester_id": instance_execution.requester.subject_id,
             }
         )
@@ -1802,7 +1796,6 @@ def _assemble_lead_agent_body(config: RunnableConfig, *, app_config: AppConfig) 
                     "agent_instance": {
                         "id": instance_execution.instance.id,
                         "principal_id": instance_execution.instance.principal.subject_id,
-                        "custody": instance_execution.instance.custody,
                         "definition_revision": instance_execution.definition.revision,
                         "home_id": instance_execution.instance.home_id,
                     }

@@ -128,6 +128,11 @@ export function createEnUS(product: string): Translations {
       note: (name) =>
         `This proposal was made in the Telegram chat with ${name} and is confirmed or discarded there. This message saved and started nothing. A confirmed assignment is on the Work tab.`,
     },
+    synths: {
+      refusals: {
+        unavailable: "This synth is not available to you.",
+      },
+    },
     agentWork: {
       stopPending: (name) => `Stopping ${name}. This can take up to a minute.`,
       stopNothing: (name) =>

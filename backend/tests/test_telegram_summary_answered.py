@@ -10,7 +10,6 @@ from test_work_attention_pages import work_pages as work_pages
 
 from app.telegram_bots.attention import AttentionReader
 from app.telegram_bots.summary import sections
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 
 
 @pytest.mark.asyncio
@@ -21,7 +20,7 @@ async def test_summary_includes_own_blocked_work_answered_by_colleague(work_deli
     if withdraw_recipient:
         req = await e.human.get(actor=e.actor, request_id=item.request_id)
         async with e.db.sessions.begin() as writer:
-            (await writer.get(AgentInstanceGrantRow, (e.instance.id, req["recipient_id"]))).permissions = 2
+            await e.db.hold(writer, e.instance.id, req["recipient_id"], None)
     now = datetime.now(UTC) + timedelta(seconds=1)
     attention = await AttentionReader(work=e.human.work, authority=e.live.authority, links=e.db.links).collect(e.link, as_of=now)
     work = next(row for row in attention["work"] if row["id"] == item.work_id)

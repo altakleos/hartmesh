@@ -103,9 +103,9 @@ class _PlanProjection(RejectedProjection):
         self.target_column = len(query.column_descriptions)
         instance, grant, policy = aliased(AgentInstanceRow), agent_access.people(), aliased(TelegramInstancePolicyRow)
         return (
-            query.add_columns(instance, grant.permissions, policy.policy)
+            query.add_columns(instance, grant.c.access, policy.policy)
             .outerjoin(instance, instance.id == self.link.agent_ref)
-            .outerjoin(grant, and_(grant.instance_id == instance.id, grant.user_id == self.link.owner_user_id))
+            .outerjoin(grant, and_(grant.c.instance_id == instance.id, grant.c.user_id == self.link.owner_user_id))
             .outerjoin(policy, policy.instance_id == instance.id)
         )
 
@@ -118,8 +118,8 @@ class _PlanProjection(RejectedProjection):
             require_source(self.link, _item(delivery), rows[0][self.column])
         if self.link.agent_kind == "instance":
             instance, permission, policy = rows[0][self.target_column : self.target_column + 3]
-            policy = "allowed" if instance is not None and instance.custody == "personal" or policy is None else policy
-            if instance is None or instance.status != "active" or not agent_access.meets(permission, agent_access.USE) or policy != "allowed":
+            policy = "allowed" if policy is None else policy
+            if instance is None or instance.status != "active" or not agent_access.meets(permission) or policy != "allowed":
                 raise DeliveryClaimRetired()
 
 

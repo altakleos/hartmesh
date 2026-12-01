@@ -160,9 +160,9 @@ class _RoutingActionProjection(_RecoveryProjection):
         query = super().extend(query)
         user, grant, disabled = aliased(UserRow), agent_access.people(), aliased(DisabledIdentityRow)
         result = (
-            query.add_columns(user, grant.permissions, disabled)
+            query.add_columns(user, grant.c.access, disabled)
             .outerjoin(user, user.id == self.recipient["user_id"])
-            .outerjoin(grant, and_(grant.instance_id == TelegramBotLinkRow.agent_ref, grant.user_id == user.id))
+            .outerjoin(grant, and_(grant.c.instance_id == TelegramBotLinkRow.agent_ref, grant.c.user_id == user.id))
             .outerjoin(disabled, or_(disabled.subject == user.id, disabled.subject == user.oauth_id))
         )
 
@@ -171,16 +171,15 @@ class _RoutingActionProjection(_RecoveryProjection):
     def check(self, rows):
         from deerflow.config.app_config import peek_loaded_app_config
 
-        bot, target, permissions, policy = rows[0][:4]
+        bot, _target, permissions, policy = rows[0][:4]
         work, request, unresolved, user, grant = rows[0][8:13]
-        if not agent_access.manages(permissions, agent_access.MANAGE_WORK) or request.state == "closed":
+        if not agent_access.manages(permissions) or request.state == "closed":
             raise AgentDenied("Routing is unavailable")
-        if work.revision != self.source.seen["work_revision"] or request.revision != self.source.seen["revision"] or (target.custody == "company" and policy == "protected") != self.source.protected:
+        if work.revision != self.source.seen["work_revision"] or request.revision != self.source.seen["revision"] or (policy == "protected") != self.source.protected:
             raise AgentConflict("The request changed")
         if unresolved:
             raise CallbackRefused(None)
-        required = agent_access.TAKE_PART if self.source.request["purpose"] == "information" else agent_access.MANAGE_WORK
-        if user is None or not agent_access.permits(grant, required) or user.email != self.recipient["name"]:
+        if user is None or not agent_access.may_answer(grant, self.source.request["purpose"]) or user.email != self.recipient["name"]:
             raise AgentDenied("The recipient can no longer answer", reason="recipient-ineligible")
         try:
             self.recipient_owner.check_snapshot(user, [row[13] for row in rows])

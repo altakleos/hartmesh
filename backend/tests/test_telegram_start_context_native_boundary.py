@@ -67,7 +67,6 @@ async def test_late_other_instance_operation_is_refused_at_actual_child_native_e
         creation_id=uuid4().hex,
         name="Other documentation assistant",
         custody="personal",
-        supervisor=e.actor,
         definition=DefinitionSnapshot.capture(owner_id=e.actor.subject_id, config={"name": "analyst", "work_policy": {"enabled": True}}, soul="Review another guide."),
     )
     other_work = await e.human.work.delegate(actor=e.actor, instance_id=other.id, request=DelegateWork(operation_id=uuid4().hex, objective="Review another guide", success_criteria="Report its verified gaps"))

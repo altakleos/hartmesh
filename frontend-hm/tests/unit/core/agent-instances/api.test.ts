@@ -176,7 +176,9 @@ it.each(["personal", "company"] as const)(
       "https://test.invalid",
     );
     expect(url.pathname).toBe("/backend/api/agent-instances");
-    expect(url.searchParams.get("custody")).toBe(custody);
+    expect(url.searchParams.get("filter")).toBe(
+      custody === "personal" ? "mine" : "shared",
+    );
     expect(url.searchParams.get("offset")).toBe("7");
     expect(url.searchParams.get("limit")).toBe("100");
     expect(url.searchParams.has("include_deleted")).toBe(false);
@@ -184,6 +186,53 @@ it.each(["personal", "company"] as const)(
     expect(mocked).toHaveBeenCalledTimes(1);
   },
 );
+
+it.each([
+  ["private", "owner", "owner", "personal", 7, "owner"],
+  ["shared", "owner", "owner", "company", 7, "owner"],
+  ["shared", "shared", "colleague", "company", 3, "colleague"],
+  ["shared", "shared", null, "company", 3, "creator"],
+] as const)(
+  "fills in the older fields of a %s synth for somebody with %s access",
+  async (sharing, access, owner_id, custody, permissions, subject_id) => {
+    const row = {
+      id: INSTANCE,
+      name: "Researcher",
+      sharing,
+      access,
+      owner_id,
+      creator_id: "creator",
+    };
+    mocked.mockResolvedValueOnce(Response.json(row));
+    expect(await api.getInstance(INSTANCE)).toEqual({
+      ...row,
+      custody,
+      permissions,
+      supervisor: { kind: "human", subject_id },
+    });
+  },
+);
+
+it("describes a synth's Home from the synth itself", async () => {
+  const row = {
+    id: INSTANCE,
+    name: "Researcher",
+    sharing: "shared",
+    access: "shared",
+    owner_id: "colleague",
+    home_id: "b".repeat(32),
+    home_generation: 3,
+  };
+  mocked.mockResolvedValueOnce(Response.json(row));
+  expect(await api.getInstanceHome(INSTANCE)).toMatchObject({
+    id: "b".repeat(32),
+    generation: 3,
+    permissions: 17,
+  });
+  expect(mocked.mock.calls[0]![0]).toBe(
+    `/backend/api/agent-instances/${INSTANCE}`,
+  );
+});
 
 it("removes an unfinished creation without reading the empty204 body", async () => {
   const response = new Response(null, { status: 204 });

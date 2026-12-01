@@ -27,7 +27,7 @@ async def test_resident_limit_refuses_before_checkpoint_or_durable_run(instances
     from deerflow.agent_instances.contract import ResidentRunLimit
 
     agents, authority, threads, _sf = await conversations(instances)
-    agent = await create(agents, custody="company", supervisor=BOB)
+    agent = await create(agents, custody="company", shared_with=BOB)
     chat = await authority.create(actor=BOB, instance_id=agent.id, creation_id=operation())
     request, run_store, _threads = _make_start_run_persistence_context()
     request.app.state.thread_store = threads
@@ -66,17 +66,13 @@ async def test_resident_limit_refuses_before_checkpoint_or_durable_run(instances
 async def test_real_admission_and_worker_keep_requester_attribution_and_instance_scope(instances, monkeypatch):
     from app.gateway import services
     from deerflow.agent_instances import runtime
-    from deerflow.agent_instances.contract import AgentPermission
     from deerflow.agent_instances.conversations import AGENT_EXECUTION_CONTEXT_KEY
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
     from deerflow.runtime.runs import worker
     from deerflow.sandbox.sandbox_provider import get_sandbox_provider
     from deerflow.spaces.facade import _current_actor
 
     agents, authority, threads, sf = await conversations(instances)
-    agent = await create(agents, custody="company", supervisor=BOB)
-    async with sf() as session, session.begin():
-        (await session.get(AgentInstanceGrantRow, (agent.id, "bob"))).permissions = int(AgentPermission.USE)
+    agent = await create(agents, custody="company", shared_with=BOB)
     chat = await authority.create(actor=BOB, instance_id=agent.id, creation_id=operation())
     request, _, _ = _make_start_run_persistence_context()
     state = request.app.state

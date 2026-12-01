@@ -13,6 +13,7 @@ from app.gateway.conversation_file_import import ConversationSource, SharedPubli
 from app.gateway.conversation_file_upload import import_into_chat
 from app.gateway.routers import conversation_files
 from deerflow.persistence.agent_instances.model import AgentConversationRow, AgentDefinitionRevisionRow, AgentInstanceRow
+from deerflow.persistence.agent_instances.work import AgentWorkRow
 from deerflow.persistence.shared_publications.model import SharedPublicationRow
 from deerflow.persistence.spaces.files import SpaceBackingRow
 from deerflow.persistence.spaces.model import SpaceGrantRow
@@ -63,7 +64,7 @@ async def test_native_import_captures_the_assigned_source_and_rechecks_in_the_ho
         await app.state.shared_publications_repo.record_publication(publication_id="published", path="notes.txt", size=len(data), sha256=sha, published_by=owner, from_thread_id=None, from_path=None)
     # Use the actual SQL tables checked inside the borrowed Home writer.
     async with sf().bind.begin() as conn:
-        for model in (ThreadMetaRow, AgentDefinitionRevisionRow, AgentInstanceRow, AgentConversationRow):
+        for model in (ThreadMetaRow, AgentDefinitionRevisionRow, AgentInstanceRow, AgentWorkRow, AgentConversationRow):
             await conn.run_sync(lambda sync, m=model: m.__table__.create(sync, checkfirst=True))
     async with sf() as session, session.begin():
         session.add(ThreadMetaRow(thread_id="earlier", user_id=owner, incarnation="earlier"))

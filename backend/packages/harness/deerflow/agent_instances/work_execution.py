@@ -13,7 +13,7 @@ from sqlalchemy import func, select
 
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied
 from deerflow.agent_instances.human_input import HumanInput
-from deerflow.agent_instances.work import DELEGATE, UNRESOLVED, AgentWork, _date
+from deerflow.agent_instances.work import UNRESOLVED, AgentWork, _date
 from deerflow.agent_instances.work_contract import WorkSource
 from deerflow.agent_instances.work_execution_contract import ActivateWork, ReportWork
 from deerflow.persistence.agent_instances.human_input import HumanInputEventRow, HumanInputRequestRow, HumanInputResponseRow
@@ -105,7 +105,7 @@ class WorkExecution:
         for space_id in sorted({execution.instance.home_id} | {s["space_id"] for s in sources} | {s.space_id for s in extra_sources}):
             await session.execute(select(SpaceRow).where(SpaceRow.id == space_id).with_for_update())
         thread = (await session.execute(select(ThreadMetaRow).where(ThreadMetaRow.thread_id == execution.thread_id).with_for_update())).scalar_one_or_none()
-        parent, _ = await self.work._parent(session, execution.requester, execution.instance.id, DELEGATE, lock=True)
+        parent, _ = await self.work._parent(session, execution.requester, execution.instance.id, lock=True)
         row = (await session.execute(select(AgentWorkRow).where(AgentWorkRow.id == work_id, AgentWorkRow.instance_id == parent.id).with_for_update().execution_options(populate_existing=True))).scalar_one_or_none()
         binding = await session.get(AgentConversationRow, execution.thread_id)
         if row is None or thread is None or thread.incarnation != execution.thread_incarnation or binding is None or binding.instance_id != parent.id:
@@ -113,7 +113,6 @@ class WorkExecution:
         home = await session.get(SpaceRow, execution.instance.home_id)
         if home is None or home.status != "active" or home.generation != execution.home_generation:
             raise AgentDenied("Work Home changed", reason="space-changed")
-        await execution.authority.destination_audience(session, execution.instance, binding, memory=True)
         if sources != await self._sources(session, row):
             raise AgentConflict("Work sources changed; reload before acting", reason="sources-changed")
         return parent, row
@@ -149,8 +148,6 @@ class WorkExecution:
         if request.thread_id != execution.thread_id or not execution.execution_allowed:
             raise AgentDenied("Activation requires the admitted conversation", reason="conversation-mismatch")
         await execution.authority.validate(execution)
-        # Shared Work remains protected after memory is disabled, restart or branching.
-        await execution.authority.context_admission(execution, mark_work=True)
 
         async def perform():
             async with self._sf() as session, _activation_transaction(session, on_rollback):
@@ -234,11 +231,11 @@ class WorkExecution:
 
         A reservation event alone cannot settle a caller's activation journal:
         its original starting attempt may still need the host launch recovery.
-        Current Inspect and the original actor/body remain mandatory.
+        Current access and the original actor/body remain mandatory.
         """
         request = ActivateWork.model_validate(request.model_dump())
         async with self._sf() as session:
-            parent, _ = await self.work._parent(session, actor, instance_id, DELEGATE)
+            parent, _ = await self.work._parent(session, actor, instance_id)
             receipt = await self.work._receipt(session, actor, parent, request, work_id)
             if receipt is None:
                 return None
@@ -538,11 +535,9 @@ class WorkExecution:
             row.blocker = {"id": basis_id, "revision": 1, "assignment_revision": row.assignment_revision, "kind": purpose, "question": question, "sources": sources, "resolution": None}
             row.status = "blocked"
             row.next_action = "Await an authorized human response, then explicitly resume."
-        recipient = parent.supervisor_id
+        recipient = parent.owner_id
         human_input = HumanInput(self.work)
-        from deerflow.agent_instances.work import MANAGE
-
-        if not await human_input._eligible(session, parent, recipient, DELEGATE if purpose == "information" else MANAGE):
+        if not await human_input._eligible(session, parent, recipient, owner=True):
             recipient = None
         req = HumanInputRequestRow(
             id=uuid4().hex,
@@ -689,7 +684,7 @@ class WorkExecution:
                     if promote:
                         try:
                             # Terminal bookkeeping survives revoked rights; publishing does not.
-                            await self.work._parent(session, execution.requester, parent.id, DELEGATE)
+                            await self.work._parent(session, execution.requester, parent.id)
                             home = await session.get(SpaceRow, execution.instance.home_id)
                             binding = await session.get(AgentConversationRow, execution.thread_id)
                             if (
@@ -702,7 +697,6 @@ class WorkExecution:
                                 or binding.instance_id != parent.id
                             ):
                                 raise AgentDenied("Work destination changed")
-                            await execution.authority.destination_audience(session, execution.instance, binding, memory=True)
                             # Include the candidate explicitly: this attempt is now terminal.
                             if sources != list(row.sources) + (row.blocker or {}).get("sources", []) + await HumanInput.decision_sources(session, row) + (attempt.candidate or {}).get("sources", []):
                                 raise AgentConflict("Work sources changed")

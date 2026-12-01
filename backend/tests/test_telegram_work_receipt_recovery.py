@@ -208,7 +208,6 @@ async def test_delivered_phase_is_not_observed_again(work_delivery, monkeypatch)
 @pytest.mark.parametrize("change", ["generation", "grant"])
 async def test_receipt_reconciliation_still_requires_current_reader(work_delivery, monkeypatch, change):
     from deerflow.agent_instances.contract import AgentDenied
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
     from deerflow.persistence.telegram_bots.model import TelegramBotLinkRow
 
     e = work_delivery
@@ -217,8 +216,7 @@ async def test_receipt_reconciliation_still_requires_current_reader(work_deliver
         if change == "generation":
             (await writer.get(TelegramBotLinkRow, e.link.id)).binding_generation += 1
         else:
-            grant = await writer.scalar(select(AgentInstanceGrantRow).where(AgentInstanceGrantRow.instance_id == e.link.agent_ref, AgentInstanceGrantRow.user_id == e.link.owner_user_id))
-            grant.permissions = 1
+            await e.db.hold(writer, e.link.agent_ref, e.link.owner_user_id, None)
     with pytest.raises(AgentDenied):
         await acts.reconcile_receipt(identity)
     assert (await acts._work_record(identity)).state == "uncertain"

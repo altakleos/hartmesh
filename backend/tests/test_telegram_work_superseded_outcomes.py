@@ -254,14 +254,13 @@ async def test_canonical_receipt_wins_after_presentation_transfer(work_delivery,
     from app.telegram_bots.work_outcome_recovery import WorkOutcomeRecovery
     from deerflow.agent_instances.contract import PrincipalRef
     from deerflow.agent_instances.human_input import HumanInput
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
     from deerflow.persistence.telegram_bots.model import TelegramActRow
 
     e = work_delivery
     await test_actual_general_routing_refreshes_a_withdrawn_recipient(e, monkeypatch, True, False)
     plans = e.channel._services.work_callbacks.outcomes
     async with e.db.sessions.begin() as writer:
-        (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.recipient_id))).permissions = 3
+        await e.db.hold(writer, e.instance.id, e.recipient_id, "shared")
         saved = await writer.scalar(select(TelegramActRow))
         identity, body, request_id = saved.id, saved.body, saved.request_id
         assert saved.state == "refused"

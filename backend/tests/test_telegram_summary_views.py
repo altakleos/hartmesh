@@ -101,7 +101,6 @@ async def test_pending_summary_show_retains_expired_origin_without_rearming_it(w
 @pytest.mark.parametrize("change", ["parent", "callback", "claim", "grant", "source"])
 async def test_summary_show_final_provider_snapshot_prevents_stale_edit(work_delivery, monkeypatch, change):
     from app.gateway import authz
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
     from deerflow.persistence.agent_instances.work import AgentWorkRow
 
     e = work_delivery
@@ -125,7 +124,7 @@ async def test_summary_show_final_provider_snapshot_prevents_stale_edit(work_del
                 elif change == "claim":
                     (await writer.get(TelegramOutboxRow, identity)).claim_id = "foreign"
                 elif change == "grant":
-                    (await writer.get(AgentInstanceGrantRow, (e.link.agent_ref, e.link.owner_user_id))).permissions = 1
+                    await e.db.hold(writer, e.link.agent_ref, e.link.owner_user_id, None)
                 else:
                     (await writer.get(AgentWorkRow, e.work["id"])).objective = "Changed during Show admission"
             changed.append(True)

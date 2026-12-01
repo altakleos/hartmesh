@@ -158,7 +158,7 @@ function start({
     [LIST]: () => json(list()),
     ...(target.kind === "agent"
       ? {
-          [`GET /api/agent-instances/${target.id}?include_deleted=true`]: () =>
+          [`GET /api/agent-instances/${target.id}`]: () =>
             json(instance({ id: target.id, name: target.name })),
         }
       : {}),
@@ -926,8 +926,8 @@ it("shows current access refusal instead of success for a connected instance bot
         }),
       ]),
     routes: {
-      "GET /api/agent-instances/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa?include_deleted=true":
-        () => json(instance({ permissions: 2 })),
+      "GET /api/agent-instances/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": () =>
+        json(instance({ permissions: 2 })),
     },
   });
   await screen.findByText(
@@ -989,12 +989,11 @@ it("offers a currently connectable instance after finishing the ordinary bot", a
           telegram: { enabled: true, bots: "ready", reason: null },
           agent_instances: INSTANCE_FEATURE,
         }),
-      "GET /api/agent-instances?limit=100&offset=0&custody=personal": () =>
+      "GET /api/agent-instances?limit=100&offset=0&filter=mine": () =>
         json({ instances: [] }),
-      "GET /api/agent-instances?limit=100&offset=0&custody=company": () =>
+      "GET /api/agent-instances?limit=100&offset=0&filter=shared": () =>
         json({ instances: [instance()] }),
-      [`GET /api/agent-instances/${"a".repeat(32)}?include_deleted=true`]: () =>
-        json(instance()),
+      [`GET /api/agent-instances/${"a".repeat(32)}`]: () => json(instance()),
     },
   });
   await screen.findByRole("button", { name: /Mira/ });
@@ -1006,7 +1005,7 @@ it("retires a submitted token when current Use disappears and drops its late ans
   const { calls } = start({
     target: { kind: "agent", id: "a".repeat(32), name: "Mira" },
     routes: {
-      [`GET /api/agent-instances/${"a".repeat(32)}?include_deleted=true`]: () =>
+      [`GET /api/agent-instances/${"a".repeat(32)}`]: () =>
         json(instance({ permissions })),
       "POST /api/telegram-bots": () =>
         new Promise((resolve) => {
@@ -1052,11 +1051,11 @@ it("skips a next instance whose current Use was withdrawn", async () => {
           telegram: { enabled: true, bots: "ready", reason: null },
           agent_instances: INSTANCE_FEATURE,
         }),
-      "GET /api/agent-instances?limit=100&offset=0&custody=personal": () =>
+      "GET /api/agent-instances?limit=100&offset=0&filter=mine": () =>
         json({ instances: [] }),
-      "GET /api/agent-instances?limit=100&offset=0&custody=company": () =>
+      "GET /api/agent-instances?limit=100&offset=0&filter=shared": () =>
         json({ instances: [instance()] }),
-      [`GET /api/agent-instances/${"a".repeat(32)}?include_deleted=true`]: () =>
+      [`GET /api/agent-instances/${"a".repeat(32)}`]: () =>
         json(instance({ permissions: 2 })),
     },
   });
@@ -1080,8 +1079,7 @@ it("names an instance that disappeared before setup without offering a token", a
   start({
     target: { kind: "agent", id: "a".repeat(32), name: "Mira" },
     routes: {
-      [`GET /api/agent-instances/${"a".repeat(32)}?include_deleted=true`]: () =>
-        json({}, 404),
+      [`GET /api/agent-instances/${"a".repeat(32)}`]: () => json({}, 404),
     },
   });
   await screen.findByText(

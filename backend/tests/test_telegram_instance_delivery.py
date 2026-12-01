@@ -6,14 +6,13 @@ from datetime import UTC, datetime
 import pytest
 import pytest_asyncio
 from _telegram_repository_test_support import db as db
-from sqlalchemy import select, update
+from sqlalchemy import select
 from test_telegram_bot_adapter import message
 from test_telegram_instance import instance_environment
 from test_telegram_threads import close
 
 from app.telegram_bots.adapter import SendContext
 from app.telegram_bots.producer import OutboxItem, OutboxSender
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 from deerflow.persistence.telegram_bots.model import TelegramInstancePolicyRow, TelegramOutboxRow
 
 pytestmark = pytest.mark.asyncio
@@ -100,7 +99,7 @@ async def test_live_preview_requires_current_use_but_lifecycle_notice_does_not(i
     e = instance
     await policy(e, "protected")
     async with e.db.sessions.begin() as session:
-        await session.execute(update(AgentInstanceGrantRow).values(permissions=2))
+        await session.execute(e.db.access_lost())
     request = e.channel.bot.request
     request.enqueue("sendMessageDraft", result=True)
     assert await e.channel.live_request(e.link, "send_message_draft", is_current=lambda: True, protected=True, draft_id=123, text="Private preview") is None
@@ -230,7 +229,7 @@ async def test_live_preview_revocation_during_final_limiter_refresh_is_refused(i
         result = await refresh()
         if calls == 4:  # second check, inside the real SDK rate limiter
             async with e.db.sessions.begin() as session:
-                await session.execute(update(AgentInstanceGrantRow).values(permissions=2))
+                await session.execute(e.db.access_lost())
         return result
 
     monkeypatch.setattr(e.channel, "refresh_link", withdraw)

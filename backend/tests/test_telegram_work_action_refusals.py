@@ -25,7 +25,7 @@ from deerflow.agent_instances.work import AgentWork
 from deerflow.agent_instances.work_contract import DelegateWork
 from deerflow.agent_instances.work_execution import WorkExecution
 from deerflow.agent_instances.work_execution_contract import ActivateWork
-from deerflow.persistence.agent_instances.model import AgentConversationRow, AgentInstanceGrantRow, AgentInstanceRow
+from deerflow.persistence.agent_instances.model import AgentConversationRow, AgentInstanceRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow
 from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramCallbackRow
 from deerflow.spaces.contract import PrincipalRef
@@ -33,17 +33,16 @@ from deerflow.spaces.contract import PrincipalRef
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "status,permissions,key,entry",
+    "status,held,key,entry",
     [
-        ("suspended", 7, "agent.paused", "work_start"),
-        ("archived", 7, "agent.retired", "work_start"),
-        ("suspended", 2, "access.agent_off", "work_start"),
-        ("owned", 7, None, "work_start"),
-        ("suspended", 7, "agent.paused", "assign_save"),
-        ("suspended", 7, "agent.paused", "assign_start"),
+        ("suspended", "owner", "agent.paused", "work_start"),
+        ("suspended", None, "access.agent_off", "work_start"),
+        ("owned", "owner", None, "work_start"),
+        ("suspended", "owner", "agent.paused", "assign_save"),
+        ("suspended", "owner", "agent.paused", "assign_start"),
     ],
 )
-async def test_actual_start_press_tells_current_lifecycle_without_admission(capture_environment, monkeypatch, tmp_path, status, permissions, key, entry):
+async def test_actual_start_press_tells_current_lifecycle_without_admission(capture_environment, monkeypatch, tmp_path, status, held, key, entry):
     await asyncio.to_thread(render_compose_config, tmp_path, monkeypatch, keys={"OPENAI_API_KEY": "sk-synthetic"})
     async with installed_worker(capture_environment, monkeypatch, tmp_path) as e:
         human = HumanInput(AgentWork(e.app.state.agent_instances))
@@ -93,15 +92,13 @@ async def test_actual_start_press_tells_current_lifecycle_without_admission(capt
             return
         async with e.e.sf.begin() as writer:
             (await writer.get(AgentInstanceRow, e.instance.id)).status = status
-            (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.link.owner_user_id))).permissions = permissions
+            await e.hold(writer, e.instance.id, e.link.owner_user_id, held)
         before = len(e.normal.calls)
         pressed = press(e, 6702, control.id, message_id=control.message_id)
         assert await e.channel.handle_update(pressed)
         await e.channel._drain_ingress()
         sent = [call.parameters for call in e.normal.calls[before:] if call.endpoint == "sendMessage"]
-        from app.telegram_bots.authority import get_local_provider
-
-        supervisor = await get_local_provider().get_user(e.instance.supervisor.subject_id)
+        supervisor = await e.owner_account()
         assert sent and sent[-1]["text"] == render(key, "en-US", name=e.instance.name, product=e.host.product_name, supervisor=supervisor.email)
         async with e.e.sf() as reader:
             assert await reader.get(TelegramActRow, control.id) is None

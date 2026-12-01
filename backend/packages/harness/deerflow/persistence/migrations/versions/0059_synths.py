@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 from collections import Counter
 from datetime import UTC, datetime
 
@@ -36,6 +37,9 @@ logger = logging.getLogger("deerflow.persistence.migrations")
 
 _ACTOR = "host:0059_synths"
 _LOCAL_ACCOUNT_ISSUER = "urn:hartmesh:local-account"
+# The one identity of an installation that runs with authentication off. It
+# owns agents there without an account, and is neither released nor turned off.
+_ACCOUNTLESS_USER = "default"
 _GENERATION_MAX = 2147483647
 
 _NEW_INSTANCE_COLUMNS = ("sharing", "previous_owner_id", "ownerless_since", "ownerless_reason", "owner_since", "owner_set_by", "owner_set_how", "owner_seen_at")
@@ -273,8 +277,8 @@ _question_rows = sa.table("human_input_requests", sa.column("recipient_id"), sa.
 # --- schema ---------------------------------------------------------------
 
 
-def _incompatible(name: str) -> RuntimeError:
-    return RuntimeError(f"Incompatible agent schema for {name}; preserve data and reconcile its shape before upgrading")
+def _incompatible(name: str, *differences: str) -> RuntimeError:
+    return RuntimeError(f"Incompatible agent schema for {name}: {'; '.join(differences)}; preserve data and reconcile its shape before upgrading")
 
 
 def _require_shape(bind, table: sa.Table) -> None:
@@ -285,36 +289,81 @@ def _require_shape(bind, table: sa.Table) -> None:
     """
     inspector = sa.inspect(bind)
     dialect = bind.dialect
-    columns = {c["name"]: (c["type"].compile(dialect=dialect), c["nullable"], c["default"]) for c in inspector.get_columns(table.name)}
-    expected = {c.name: (c.type.compile(dialect=dialect), c.nullable, None) for c in table.columns}
-    names = {c["name"] for c in inspector.get_check_constraints(table.name)}
-    expected_names = {c.name for c in table.constraints if isinstance(c, sa.CheckConstraint)}
-    uniques = {(u["name"], tuple(u["column_names"])) for u in inspector.get_unique_constraints(table.name)}
-    expected_uniques = {(c.name, tuple(column.name for column in c.columns)) for c in table.constraints if isinstance(c, sa.UniqueConstraint)}
-    foreign = {(tuple(f["constrained_columns"]), f["referred_table"], tuple(f["referred_columns"]), f["options"].get("ondelete") or "NO ACTION") for f in inspector.get_foreign_keys(table.name)}
-    expected_foreign = {(tuple(c.parent.name for c in f.elements), f.elements[0].column.table.name, tuple(c.column.name for c in f.elements), f.ondelete or "NO ACTION") for f in table.foreign_key_constraints}
-    primary = inspector.get_pk_constraint(table.name)["constrained_columns"]
-    if columns != expected or names != expected_names or uniques != expected_uniques or foreign != expected_foreign or primary != [c.name for c in table.primary_key]:
-        raise _incompatible(table.name)
+
+    def column(name, type_, nullable, default=None) -> str:
+        return f"{name} {type_.compile(dialect=dialect)}{'' if nullable else ' NOT NULL'}{'' if default is None else f' DEFAULT {default}'}"
+
+    def key(columns, referred, referred_columns, ondelete) -> str:
+        return f"({', '.join(columns)}) -> {referred} ({', '.join(referred_columns)}) ON DELETE {ondelete or 'NO ACTION'}"
+
+    compared = [
+        ("column", {column(c["name"], c["type"], c["nullable"], c["default"]) for c in inspector.get_columns(table.name)}, {column(c.name, c.type, c.nullable) for c in table.columns}),
+        ("check", {str(c["name"]) for c in inspector.get_check_constraints(table.name)}, {c.name for c in table.constraints if isinstance(c, sa.CheckConstraint)}),
+        (
+            "unique constraint",
+            {f"{u['name']} ({', '.join(u['column_names'])})" for u in inspector.get_unique_constraints(table.name)},
+            {f"{c.name} ({', '.join(c.columns.keys())})" for c in table.constraints if isinstance(c, sa.UniqueConstraint)},
+        ),
+        (
+            "foreign key",
+            {key(f["constrained_columns"], f["referred_table"], f["referred_columns"], f["options"].get("ondelete")) for f in inspector.get_foreign_keys(table.name)},
+            {key(f.column_keys, f.elements[0].column.table.name, [e.column.name for e in f.elements], f.ondelete) for f in table.foreign_key_constraints},
+        ),
+        ("primary key", {", ".join(inspector.get_pk_constraint(table.name)["constrained_columns"])}, {", ".join(table.primary_key.columns.keys())}),
+    ]
     if dialect.name == "sqlite":
         # A rebuild carries over only what is listed here.
-        attached = set(bind.scalars(sa.text("SELECT name FROM sqlite_master WHERE tbl_name = :name AND type IN ('index', 'trigger') AND sql IS NOT NULL"), {"name": table.name}))
-        if attached != {index.name for index in table.indexes}:
-            raise _incompatible(table.name)
+        attached = bind.scalars(sa.text("SELECT name FROM sqlite_master WHERE tbl_name = :name AND type IN ('index', 'trigger') AND sql IS NOT NULL"), {"name": table.name})
+        compared.append(("index or trigger", set(attached), {index.name for index in table.indexes}))
+    differences = []
+    for what, actual, expected in compared:
+        differences += [f"missing {what} {name}" for name in sorted(expected - actual)]
+        differences += [f"unexpected {what} {name}" for name in sorted(actual - expected)]
+    if differences:
+        raise _incompatible(table.name, *differences)
+
+
+# Every table the revision rebuilds, references anew or writes, and those whose
+# rows say who is turned off or released. Plain reads stay possible on the latter.
+_LOCKED = (
+    ("EXCLUSIVE", ("storage_spaces", "storage_space_grants", "storage_space_events", "storage_space_file_operations")),
+    ("ACCESS EXCLUSIVE", ("agent_instances", "agent_instance_grants", "agent_conversations", "agent_lifecycle_operations", "agent_protected_contexts")),
+    ("EXCLUSIVE", ("agent_work", "human_input_requests", "users", "disabled_identities")),
+)
+_LOCK_ATTEMPTS = 150
+_LOCK_PAUSE_SECONDS = 0.2
+
+
+def _lock_tables(bind) -> None:
+    """PostgreSQL: take every lock at once or none, so an operator command in flight can finish.
+
+    Waiting for one lock while holding another would deadlock with a command
+    that takes them in another order: releasing a seat reads the agents, then
+    locks Spaces, agents and the account. Only after a while does the revision
+    wait in line; a deadlock then rolls it back whole.
+    """
+    existing = set(sa.inspect(bind).get_table_names())
+    tables = [(mode, name) for mode, names in _LOCKED for name in names if name in existing]
+    for attempt in range(_LOCK_ATTEMPTS):
+        try:
+            with bind.begin_nested():
+                for mode, name in tables:
+                    bind.exec_driver_sql(f"LOCK TABLE {name} IN {mode} MODE NOWAIT")
+            return
+        except sa.exc.DBAPIError as error:
+            if getattr(error.orig, "sqlstate", None) != "55P03":  # lock_not_available
+                raise
+        if attempt == 0:
+            logger.info("%s: waiting for other database sessions to finish", revision)
+        time.sleep(_LOCK_PAUSE_SECONDS)
+    for mode, name in tables:
+        bind.exec_driver_sql(f"LOCK TABLE {name} IN {mode} MODE")
 
 
 def _take_writer(bind) -> None:
     """Hold everything this revision decides on or rebuilds until it commits."""
     if bind.dialect.name == "postgresql":
-        # Accounts, Spaces, then agents: the order the product locks their rows
-        # in. This mode waits for row locks too, so an operator command that
-        # holds a Space is let finish before the agents it asks for next are taken.
-        for name in ("users", "disabled_identities", "storage_spaces"):
-            bind.exec_driver_sql(f"LOCK TABLE {name} IN EXCLUSIVE MODE")
-        existing = set(sa.inspect(bind).get_table_names())
-        for name in ("agent_instances", "agent_instance_grants", "agent_conversations", "agent_lifecycle_operations", "agent_protected_contexts"):
-            if name in existing:
-                bind.exec_driver_sql(f"LOCK TABLE {name} IN ACCESS EXCLUSIVE MODE")
+        _lock_tables(bind)
         return
     if bind.dialect.name != "sqlite":
         raise RuntimeError("The synth migration supports only SQLite and PostgreSQL")
@@ -362,7 +411,7 @@ def _state(bind) -> str:
     inspector = sa.inspect(bind)
     existing = set(inspector.get_table_names())
     if "agent_instances" not in existing:
-        raise _incompatible("agent_instances")
+        raise _incompatible("agent_instances", "missing table")
     columns = {c["name"] for c in inspector.get_columns("agent_instances")}
     stage = "after" if "custody" not in columns and "sharing" in columns else "before"
     for build in (_instances, _grants, _conversations, _lifecycle):
@@ -371,11 +420,11 @@ def _state(bind) -> str:
         if table.name in existing:
             _require_shape(bind, table)
             if stage == "before" and bind.execute(sa.select(sa.literal(1)).select_from(table).limit(1)).first() is not None:
-                raise _incompatible(table.name)
+                raise _incompatible(table.name, "unexpected rows")
         elif stage == "after":
-            raise _incompatible(table.name)
+            raise _incompatible(table.name, "missing table")
     if ("agent_protected_contexts" in existing) != (stage == "before"):
-        raise _incompatible("agent_protected_contexts")
+        raise _incompatible("agent_protected_contexts", "missing table" if stage == "before" else "unexpected table")
     return stage
 
 
@@ -393,12 +442,14 @@ class _People:
         self._provider_subjects = {subject for issuer, subject in self._disabled if issuer != _LOCAL_ACCOUNT_ISSUER}
 
     def released(self, user_id) -> bool:
+        if user_id == _ACCOUNTLESS_USER:
+            return False
         row = self._users.get(user_id)
         return row is None or bool(row[4])
 
     def off(self, user_id) -> bool:
         row = self._users.get(user_id)
-        if row is None:
+        if user_id == _ACCOUNTLESS_USER or row is None:
             return False
         _id, provider, subject, issuer, _released = row
         if not (provider and subject):
@@ -697,6 +748,21 @@ def _report(bind, pending) -> str:
     )
 
 
+def _log_at_commit(bind, line: str) -> None:
+    """Say it once, when the transaction commits: a failing version stamp must not announce an upgrade."""
+    lines = [line]
+
+    def commit(_connection):
+        while lines:
+            logger.info("%s", lines.pop())
+
+    def rollback(_connection):
+        lines.clear()
+
+    sa.event.listen(bind, "commit", commit)
+    sa.event.listen(bind, "rollback", rollback)
+
+
 def upgrade() -> None:
     bind = op.get_bind()
     _take_writer(bind)
@@ -726,7 +792,7 @@ def upgrade() -> None:
         _drop_protected_marks()
     _clear_recipients(bind)
     _require_no_new_violations(bind, violations)
-    logger.info("%s", _report(bind, pending))
+    _log_at_commit(bind, _report(bind, pending))
 
 
 def downgrade() -> None:

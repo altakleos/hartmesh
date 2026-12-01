@@ -7,6 +7,7 @@ from app.telegram_bots.render import render
 from app.telegram_bots.split import split_html, visible_text
 from app.telegram_bots.work_view_sources import present_view
 from app.telegram_bots.work_views import WorkViewPresentation
+from deerflow.agent_instances import agent_access
 
 MANAGEMENT_KEYS = frozenset({"management.edit", "management.withdraw"})
 
@@ -43,7 +44,7 @@ def present_management(source, basis, link):
         html = render("work.withdrawn", locale, objective_full=data["objective"])
         from app.telegram_bots.pages import page_address
 
-        address = page_address("web.work", link, work_id=source.work_id, permissions=3, public_base_url=basis["public_base_url"])
+        address = page_address("web.work", link, work_id=source.work_id, permissions=agent_access.SHARED, public_base_url=basis["public_base_url"])
         if address:
             keyboard = [[{"label": "label.open_assignment", "url": address}]]
     elif phase in {"saved", "changed", "back"}:

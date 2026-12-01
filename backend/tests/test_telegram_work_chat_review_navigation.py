@@ -96,7 +96,6 @@ async def test_installed_work_detail_review_requires_a_fresh_complete_preview(wo
 @pytest.mark.asyncio
 @pytest.mark.parametrize("change", ["origin", "target", "inspect"])
 async def test_review_preview_refuses_late_view_or_access_changes(work_delivery, monkeypatch, change):
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 
     e = work_delivery
     owner = await installed_work_runtime(e)
@@ -122,7 +121,7 @@ async def test_review_preview_refuses_late_view_or_access_changes(work_delivery,
             if not changed:
                 async with e.db.sessions.begin() as writer:
                     if change == "inspect":
-                        (await writer.get(AgentInstanceGrantRow, (e.link.agent_ref, e.link.owner_user_id))).permissions = 1
+                        await e.db.hold(writer, e.link.agent_ref, e.link.owner_user_id, None)
                     else:
                         control = await writer.get(TelegramCallbackRow, button.id)
                         if change == "origin":

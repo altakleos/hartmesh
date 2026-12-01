@@ -148,7 +148,7 @@ class WorkNewsProjection:
             # reserves its own attempt. Current assignment authority is checked
             # separately by the Work operation, never taken from this preview.
             self.work = fields(work, _WORK)
-            self.protected = instance.custody != "personal" and policy == "protected"
+            self.protected = policy == "protected"
         intent = self.item.payload.get("work_event_intent", {})
         key = intent.get("key")
         from app.telegram_bots.work_navigation_sources import delivery_scope
@@ -231,7 +231,7 @@ class WorkNewsProjection:
             or (event.request.get("attempt_id") is not None or activation is not None)
             and attempt is None
             or not same_body(self.work, fields(work, _WORK))
-            or self.protected != (instance.custody != "personal" and policy == "protected")
+            or self.protected != (policy == "protected")
         ):
             raise ProductSourceRetired()
         requester = attempt.requester_id if attempt else None

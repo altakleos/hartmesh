@@ -7,7 +7,6 @@ from app.telegram_bots.agent_lists import AgentList, AgentListDetails, select_ag
 from app.telegram_bots.authority import AuthorityUnavailable, ceilings, is_administrator
 from app.telegram_bots.roles import role_of
 from deerflow.agent_instances import agent_access
-from deerflow.agent_instances.contract import AgentPermission
 from deerflow.agent_instances.human_input import HumanInput
 from deerflow.agent_instances.work import AgentWork
 from deerflow.spaces.contract import PrincipalRef
@@ -23,8 +22,8 @@ class AgentListRead:
     administrator: bool
 
 
-def _fact(view, *, required):
-    return {"id": view.id, "owner_id": view.owner_id, "name": view.name, "custody": view.custody, "status": view.status, "generation": view.generation, "definition_revision": view.definition_revision, "permissions": int(required)}
+def _fact(view):
+    return {"id": view.id, "owner_id": view.owner_id, "name": view.name, "status": view.status, "generation": view.generation, "definition_revision": view.definition_revision}
 
 
 async def read_list(host, link, *, custody, before_read) -> AgentListRead:
@@ -54,25 +53,22 @@ async def _read_list(host, link, *, custody, before_read) -> AgentListRead:
     work, details, facts = AgentWork(agents), {}, []
     for entry in snapshot.entries:
         await check()
-        required = AgentPermission.USE | (AgentPermission.INSPECT if agent_access.meets(entry.permissions, agent_access.INSPECT) else AgentPermission(0))
-        view = await await_drained(agents.get(actor=actor, instance_id=entry.id, permission=required))
-        if view.name != entry.name or view.custody != custody or view.status == "provisioning" or (view.owner_id == link.owner_user_id) != entry.own:
+        view = await await_drained(agents.get(actor=actor, instance_id=entry.id))
+        if view.name != entry.name or view.status == "provisioning" or agent_access.manages(view.access) != entry.own:
             raise ChannelExecutionProtocolError()
-        fact = _fact(view, required=required)
-        if required & AgentPermission.INSPECT:
-            role = await role_of(app, actor, entry.id)
-            await check()
-            working = await await_drained(work.count_active(actor=actor, instance_id=entry.id))
-            await check()
-            attention = await await_drained(HumanInput(work).list(actor=actor, instance_id=entry.id, view="pending", limit=1, can_write="agents:write" in permissions))
-            details[entry.id] = AgentListDetails(role["name"] if role else None, working, attention["counts"]["pending"])
-        facts.append(fact)
+        role = await role_of(app, actor, entry.id)
+        await check()
+        working = await await_drained(work.count_active(actor=actor, instance_id=entry.id))
+        await check()
+        attention = await await_drained(HumanInput(work).list(actor=actor, instance_id=entry.id, view="pending", limit=1, can_write="agents:write" in permissions))
+        details[entry.id] = AgentListDetails(role["name"] if role else None, working, attention["counts"]["pending"])
+        facts.append(_fact(view))
     bots = tuple(await await_drained(host.links.list_for_owner(link.owner_user_id)))
     administrator = await is_administrator(link.owner_user_id)
     for fact in facts:
         await check()
-        current = await await_drained(agents.get(actor=actor, instance_id=fact["id"], permission=AgentPermission(fact["permissions"])))
-        if _fact(current, required=fact["permissions"]) != fact:
+        current = await await_drained(agents.get(actor=actor, instance_id=fact["id"]))
+        if _fact(current) != fact:
             raise ChannelExecutionProtocolError()
     current_permissions = await ceilings(link.owner_user_id)
     if "agents:read" not in current_permissions or ("agents:write" in permissions) != ("agents:write" in current_permissions):

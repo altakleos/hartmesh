@@ -42,7 +42,7 @@ async def test_stop_reports_foreign_requester_after_manage_loss(capture_environm
         account = await SQLiteUserRepository(e.e.sf).create_user(User(email="other-requester@example.com", password_hash="unusable-fixture", system_role="user"))
         other = PrincipalRef("human", str(account.id))
         async with e.e.sf.begin() as writer:
-            writer.add(AgentInstanceGrantRow(instance_id=e.instance.id, user_id=other.subject_id, permissions=3))
+            writer.add(AgentInstanceGrantRow(instance_id=e.instance.id, user_id=other.subject_id))
         conversations = e.app.state.agent_conversations
         requester = PrincipalRef("human", e.link.owner_user_id) if change == "own-capability" else other
         conversation = await conversations.create(actor=requester, instance_id=e.instance.id, creation_id=uuid4().hex)
@@ -53,7 +53,7 @@ async def test_stop_reports_foreign_requester_after_manage_loss(capture_environm
         )
         if change == "own-capability":
             async with e.e.sf.begin() as writer:
-                (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.link.owner_user_id))).permissions = 3
+                await e.hold(writer, e.instance.id, e.link.owner_user_id, "shared")
         assert await e.channel.handle_update(Update.de_json(update_payload(6980, message_id=6980, account=PERSON, text="/work"), e.channel.bot))
         await e.channel._drain_ingress()
         await asyncio.wait_for(_delivered(e.e, e.host, e.clock), 30)
@@ -65,7 +65,7 @@ async def test_stop_reports_foreign_requester_after_manage_loss(capture_environm
         async with e.e.sf.begin() as writer:
             stop = await writer.scalar(select(TelegramCallbackRow).where(TelegramCallbackRow.kind == "stop_attempt", TelegramCallbackRow.target_id == original.attempt_id))
             assert stop is not None and stop.payload["presentation_pending"] is False
-            (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.link.owner_user_id))).permissions = 3
+            await e.hold(writer, e.instance.id, e.link.owner_user_id, "shared")
             revision = (await writer.get(AgentWorkRow, work["id"])).revision
         if change == "own-capability":
             from deerflow.config.app_config import peek_loaded_app_config
@@ -84,7 +84,7 @@ async def test_stop_reports_foreign_requester_after_manage_loss(capture_environm
                 changed.append(change)
                 async with e.e.sf.begin() as writer:
                     if change == "restore":
-                        (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.link.owner_user_id))).permissions = 7
+                        await e.hold(writer, e.instance.id, e.link.owner_user_id, "owner")
                     elif change == "requester":
                         (await writer.get(AgentWorkAttemptRow, original.attempt_id)).requester_id = e.link.owner_user_id
                     else:
@@ -103,9 +103,7 @@ async def test_stop_reports_foreign_requester_after_manage_loss(capture_environm
         if change in {"restore", "requester"}:
             assert changed == [change] and not any("can stop it" in text for text in sent)
         elif change == "own-capability":
-            from app.telegram_bots.authority import get_local_provider
-
-            supervisor = await get_local_provider().get_user(e.instance.supervisor.subject_id)
+            supervisor = await e.owner_account()
             assert render("denied.other", "en-US", name=e.instance.name, supervisor=str(supervisor.email)) in sent
         else:
             person = "current-requester@example.com" if change == "person" else str(account.email)

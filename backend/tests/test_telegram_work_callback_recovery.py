@@ -17,7 +17,6 @@ from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramCal
 @pytest.mark.parametrize("protected", [False, True])
 async def test_actual_general_routing_refreshes_a_withdrawn_recipient(work_delivery, monkeypatch, after_admission, protected):
     from app.telegram_bots.work_outcome_delivery import WorkOutcomePlans
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 
     e = work_delivery
     routing = await setup(e, monkeypatch, protected=protected)
@@ -38,7 +37,7 @@ async def test_actual_general_routing_refreshes_a_withdrawn_recipient(work_deliv
 
     async def withdraw():
         async with e.db.sessions.begin() as writer:
-            (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.recipient_id))).permissions = 1
+            await e.db.hold(writer, e.instance.id, e.recipient_id, None)
 
     if after_admission:
         original = dispatcher.routing.stage
@@ -174,7 +173,7 @@ async def test_routing_refresh_rechecks_candidates_after_outer_guard_await(work_
 
         async def check(self, writer):
             current = await base.check(writer)
-            (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.recipient_id))).permissions = 1
+            await e.db.hold(writer, e.instance.id, e.recipient_id, None)
             await writer.flush()
             reached.append(True)
             return current
@@ -185,7 +184,7 @@ async def test_routing_refresh_rechecks_candidates_after_outer_guard_await(work_
     async with e.db.sessions() as reader:
         assert (await reader.get(TelegramCallbackRow, callback.id)).consumed_at is None
         assert (await reader.get(TelegramOutboxRow, e.identity)).state == "sent"
-        assert (await reader.get(AgentInstanceGrantRow, (e.instance.id, e.recipient_id))).permissions == 3
+        assert await reader.get(AgentInstanceGrantRow, (e.instance.id, e.recipient_id)) is not None
 
 
 @pytest.mark.asyncio
@@ -334,7 +333,6 @@ async def test_known_refusal_keeps_typed_decision_and_input_lineage(work_deliver
 
 async def refreshed_choice(e, monkeypatch):
     from app.telegram_bots.work_outcome_delivery import WorkOutcomePlans
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 
     routing = await setup(e, monkeypatch)
     await send(e)
@@ -342,7 +340,7 @@ async def refreshed_choice(e, monkeypatch):
     async with e.db.sessions.begin() as writer:
         parent = await writer.get(TelegramOutboxRow, e.identity)
         callback = await writer.scalar(select(TelegramCallbackRow).where(TelegramCallbackRow.group_id == parent.parts[-1]["callback_group_id"]))
-        (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.recipient_id))).permissions = 1
+        await e.db.hold(writer, e.instance.id, e.recipient_id, None)
     await press_work(e, callback, message_id=971)
     return dispatcher, callback
 

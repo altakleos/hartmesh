@@ -26,7 +26,6 @@ from deerflow.agent_instances.work_execution import WorkExecution
 from deerflow.agent_instances.work_execution_contract import ActivateWork
 from deerflow.config.app_config import peek_loaded_app_config
 from deerflow.config.authorization_config import AuthorizationConfig
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow
 from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramCallbackRow, TelegramInboundMarkRow, TelegramOutboxRow
 from deerflow.spaces.contract import PrincipalRef
@@ -92,7 +91,7 @@ async def test_stop_all_waits_for_each_actual_refusal_delivery(capture_environme
             mark = await writer.get(TelegramInboundMarkRow, (e.link.id, 7050, e.link.chat_id))
             assert mark.route_complete and mark.state == "reply_pending" and len(mark.operation_ids) == 2
             original_deliveries = list(mark.delivery_ids)
-            (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.link.owner_user_id))).permissions = 1
+            await e.hold(writer, e.instance.id, e.link.owner_user_id, None)
         plans, guard = e.host.notifications.chat.executions, e.host.notifications.chat.guard(e.channel, e.link)
         await plans.observe(e.link, recorded[0][0], guard=guard)
         with suppress(ProductSourceRetired, AgentDenied):
@@ -127,7 +126,7 @@ async def test_stop_all_waits_for_each_actual_refusal_delivery(capture_environme
         # Restore current Inspect so that real owner can deliver; a fixed reply
         # must not replace its entered/ambiguous transport history.
         async with e.e.sf.begin() as writer:
-            (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.link.owner_user_id))).permissions = 3
+            await e.hold(writer, e.instance.id, e.link.owner_user_id, "shared")
         await plans.observe(e.link, recorded[1][0], guard=guard)
         await asyncio.wait_for(delivered(), 30)
         async with e.e.sf() as reader:

@@ -97,7 +97,7 @@ class OperatorActions:
         async with self.files.registry._sf() as session:
             row = await session.get(AgentInstanceRow, instance_id)
         if row is None:
-            raise CommandRefused(f"no AI assistant or AI employee has id {instance_id}")
+            raise CommandRefused(f"no synth has id {instance_id}")
         return row
 
     async def _open_workspace(self, instance):
@@ -277,8 +277,8 @@ class OperatorActions:
             original = await session.scalar(select(SpaceBackingRow).where(SpaceBackingRow.space_id == instance.home_id))
         slot = original.slot_id if original else None
         owner = await self.repository.get_user_by_id(instance.owner_id) if instance.owner_id else None
-        owner_document = {"id": instance.owner_id, "email": owner.email if owner else None} if instance.custody == "personal" else None
-        kind = "assistant" if instance.custody == "personal" else "employee"
+        owner_document = {"id": instance.owner_id, "email": owner.email if owner else None} if instance.owner_id else None
+        kind = "synth"
 
         async def admission(session):
             current = await session.scalar(select(AgentInstanceRow).where(AgentInstanceRow.id == instance_id).with_for_update().execution_options(populate_existing=True))
@@ -335,7 +335,7 @@ class OperatorActions:
                 slots, _allowances = await self._slots(snapshot)
                 use = next((row["use"] for row in slots if row["slot_id"] == slot), "unclaimed")
             code = 2 if not released or use == "unclaimed" else 0
-            note = f"AI {kind} {instance_id} deleted"
+            note = f"synth {instance_id} deleted"
             if not released:
                 note += f"; the Gateway had not freed slot {slot} after {wait_seconds:g} s; agent_instances list shows when it has"
             elif use == "unclaimed":

@@ -63,9 +63,8 @@ def _attention(facts, *, owner_user_id, permissions, can_write):
     pending = []
     for row in values["request"].values():
         work = works.get(row["work_id"])
-        required = agent_access.TAKE_PART if row["purpose"] == "information" else agent_access.MANAGE_WORK
         addressed = row["recipient_id"] == owner_user_id
-        eligible = addressed and agent_access.permits(permissions, required)
+        eligible = addressed and agent_access.may_answer(permissions, row["purpose"])
         row["needs_routing"] = row["state"] != "closed" and not eligible
         if work is not None and addressed and eligible and can_write and row["state"] == "pending" and HumanInput._source_current(SimpleNamespace(**row), SimpleNamespace(**work)):
             pending.append(row)
@@ -135,8 +134,8 @@ class SummaryProjection:
         return query.add_columns(facts.c.kind, facts.c.body).outerjoin(facts, true())
 
     def check_with_permissions(self, rows, held):
-        _bot, instance, permissions, policy = rows[0][:4]
-        if (instance.custody == "company" and policy == "protected") != self.source.protected:
+        _bot, _instance, permissions, policy = rows[0][:4]
+        if (policy == "protected") != self.source.protected:
             raise ProductSourceRetired()
         attention = _attention([row[self.column : self.column + 2] for row in rows], owner_user_id=self.source.link.owner_user_id, permissions=permissions, can_write="agents:write" in held)
         current = sections(attention, owner_user_id=self.source.link.owner_user_id, since=self.source.since)

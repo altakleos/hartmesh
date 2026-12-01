@@ -12,7 +12,7 @@ from sqlalchemy import select
 from app.telegram_bots.notifications import aware
 from app.telegram_bots.work_actions import same_body
 from app.telegram_bots.work_event_facts import event_attempt, event_request, event_response
-from deerflow.agent_instances.work import DELEGATE, INSPECT, MANAGE, UNRESOLVED
+from deerflow.agent_instances.work import UNRESOLVED
 from deerflow.persistence.agent_instances.human_input import HumanInputEventRow
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow
@@ -55,7 +55,7 @@ class WorkEventIntents:
         parent = await writer.get(AgentInstanceRow, event.instance_id)
         if parent is None or link.agent_ref != event.instance_id:
             raise ValueError("work-event-instance-scope")
-        if not await self.human._eligible(writer, parent, link.owner_user_id, INSPECT):
+        if not await self.human._eligible(writer, parent, link.owner_user_id):
             return
         settings = await writer.get(TelegramPersonSettingsRow, link.owner_user_id)
         if settings is None:
@@ -74,8 +74,8 @@ class _Projection:
         self.requester = attempt.requester_id if attempt else None
         self.creator = event.result.get("creator_id")
 
-    async def eligible(self, person, permission):
-        return await self.owner.human._eligible(self.writer, self.parent, person, permission)
+    async def eligible(self, person, *, owner=False):
+        return await self.owner.human._eligible(self.writer, self.parent, person, owner=owner)
 
     def request_revision(self):
         if self.receipt is not None:
@@ -215,9 +215,9 @@ class _Projection:
         )
         if later_route is not None:
             return
-        can_answer = await self.eligible(req.recipient_id, DELEGATE if req.purpose == "information" else MANAGE)
+        can_answer = await self.eligible(req.recipient_id, owner=req.purpose != "information")
         if response is not None or not can_answer:
-            if await self.eligible(self.person, MANAGE):
+            if await self.eligible(self.person, owner=True):
                 await self.save("request.unrouted", "question", recipient=self.person, response=response, hold=True)
         elif req.purpose != "review" or self.event.action == "attempt_settled" or routed:
             key = {"information": "ask.info", "decision": "ask.decision", "review": "review.ready"}[req.purpose]
@@ -280,7 +280,7 @@ class _Projection:
             await self.question_edit("request.answered_elsewhere" if self.event.actor_id == self.person else "request.answered_by")
         await self.save("request.answered", "info", recipient=self.requester, response=response)
         unresolved = await self.writer.scalar(select(AgentWorkAttemptRow.id).where(AgentWorkAttemptRow.work_id == self.event.work_id, AgentWorkAttemptRow.status.in_(UNRESOLVED)).limit(1))
-        if unresolved is None and await self.eligible(response.actor_id, DELEGATE):
+        if unresolved is None and await self.eligible(response.actor_id):
             await self.save("remind.ready_to_resume", "reminder", recipient=response.actor_id, actor=True, response=response)
 
     async def settled(self):

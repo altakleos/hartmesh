@@ -10,7 +10,6 @@ from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import aliased
 
 from app.gateway.agent_conversations import _authority
-from deerflow.agent_instances.contract import AgentPermission
 from deerflow.persistence.agent_instances.model import AgentConversationRow
 from deerflow.persistence.models.run_event import RunEventRow, RunEventThreadSeqRow
 from deerflow.persistence.run.model import RunRow
@@ -133,7 +132,7 @@ async def admit_index_write(corpus, session, thread):
         authority = _authority(corpus.request) if corpus.request is not None else None
         if authority is None or store.instance_authority is not authority or (await _actor(corpus.request)).subject_id != corpus.user_id:
             return False
-        if not await authority.locked_permission(session, thread.thread_id, corpus.user_id, permission=AgentPermission.INSPECT):
+        if not await authority.locked_permission(session, thread.thread_id, corpus.user_id, shared=True):
             return False
     seat = await session.get(UserRow, corpus.user_id, with_for_update={"read": True})
     from app.gateway.auth.repositories.sqlite import SQLiteUserRepository

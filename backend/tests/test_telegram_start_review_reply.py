@@ -555,7 +555,7 @@ async def test_last_review_reply_fence_rechecks_actual_owners(work_delivery, mon
                 if change == "recipient":
                     colleague = await e.live.users.create_user(User(email="current-reviewer@example.test"))
                     async with e.db.sessions.begin() as writer:
-                        writer.add(AgentInstanceGrantRow(instance_id=e.instance.id, user_id=str(colleague.id), permissions=7))
+                        writer.add(AgentInstanceGrantRow(instance_id=e.instance.id, user_id=str(colleague.id)))
                     source = await owner.requests.reader.read_request(e.link, result["human_input_request_id"])
                     await e.human.command(
                         actor=e.actor,
@@ -585,7 +585,7 @@ async def test_last_review_reply_fence_rechecks_actual_owners(work_delivery, mon
                         elif change == "origin":
                             await writer.delete(await writer.get(TelegramCallbackRow, button.id))
                         else:
-                            (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.link.owner_user_id))).permissions = 1 if change == "inspect" else 3
+                            await e.db.hold(writer, e.instance.id, e.link.owner_user_id, None if change == "inspect" else "shared")
             return settings
 
         monkeypatch.setattr(sources.settings, "get", retire)

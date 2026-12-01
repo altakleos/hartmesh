@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { useId, useState } from "react";
+import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -71,10 +71,6 @@ function AccessControls() {
   const copy = t.agentInstances.access;
   const [adding, setAdding] = useState(false);
   const [chosen, setChosen] = useState<Person | null>(null);
-  const [supervising, setSupervising] = useState(false);
-  useLifecycleModal(supervising);
-  const [supervisor, setSupervisor] = useState(instance.supervisor.subject_id);
-  const id = useId();
   const grants = useQuery({
     queryKey: [
       "agent-instances",
@@ -104,7 +100,6 @@ function AccessControls() {
     actions.busy ||
     !!block ||
     !entries;
-  const latest = actions.lastApplied;
   function personName(person: string) {
     return names.get(person) ?? "…";
   }
@@ -117,21 +112,6 @@ function AccessControls() {
           {t.agentInstances.supervisor}:{" "}
           {personName(instance.supervisor.subject_id)}
         </h3>
-        <p>{copy.supervisorNote(instance.name)}</p>
-        <Button
-          type="button"
-          variant="outline"
-          disabled={disabled}
-          onClick={() => {
-            setSupervisor(instance.supervisor.subject_id);
-            setSupervising(true);
-          }}
-        >
-          {t.agentInstances.supervise}
-        </Button>
-        {latest?.body.action === "supervise" && (
-          <p role="status">{copy.saved}</p>
-        )}
       </div>
       <div className="text-muted-foreground space-y-1 text-sm">
         <p>
@@ -206,64 +186,6 @@ function AccessControls() {
           lastManager={false}
         />
       )}
-      <Dialog
-        open={supervising}
-        onOpenChange={(open) => {
-          if (!actions.busy) setSupervising(open);
-        }}
-      >
-        <DialogContent>
-          <DialogTitle>{t.agentInstances.supervise}</DialogTitle>
-          {!!actions.failure && <LifecycleFailure error={actions.failure} />}
-          <DialogDescription>
-            {copy.supervisorHint(instance.name)}
-          </DialogDescription>
-          <label htmlFor={id}>{t.agentInstances.supervisor}</label>
-          <select
-            id={id}
-            value={supervisor}
-            disabled={disabled}
-            onChange={(event) => setSupervisor(event.target.value)}
-          >
-            {managers.map((grant) => (
-              <option key={grant.user_id} value={grant.user_id}>
-                {personName(grant.user_id)}
-              </option>
-            ))}
-          </select>
-          <DialogFooter>
-            <Button
-              type="button"
-              variant="outline"
-              disabled={actions.busy}
-              onClick={() => setSupervising(false)}
-            >
-              {t.common.cancel}
-            </Button>
-            <Button
-              type="button"
-              disabled={
-                disabled ||
-                !managers.some((grant) => grant.user_id === supervisor) ||
-                supervisor === instance.supervisor.subject_id
-              }
-              onClick={() => {
-                void actions
-                  .change({
-                    action: "supervise",
-                    supervisor_id: supervisor,
-                    only_if_idle: true,
-                  })
-                  .then((outcome) => {
-                    if (outcome !== "refused") setSupervising(false);
-                  });
-              }}
-            >
-              {t.common.save}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
     </section>
   );
 }

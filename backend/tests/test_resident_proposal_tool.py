@@ -62,6 +62,7 @@ async def test_installed_form_accepts_only_a_live_employee_model_issuance(instan
     from deerflow.extensions.plugin_tools import build_plugin_tools
     from deerflow.runtime.runs.manager import RunRecord
     from deerflow.runtime.runs.schemas import DisconnectMode, RunStatus
+    from deerflow.spaces.contract import PrincipalRef
 
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "extensions/sources/hartmesh-work-proposals"))
     from hartmesh_work_proposals import install
@@ -108,7 +109,8 @@ async def test_installed_form_accepts_only_a_live_employee_model_issuance(instan
         assert result.status == "success"
         receipt = result.artifact["configuration_proposal"]
         assert receipt["field"] == "work_policy.enabled" and receipt["proposed_value"] is True
-        review = await service.detail(execution.requester, execution.instance.id, receipt["id"], source)
+        owner = PrincipalRef("human", execution.instance.owner_id)
+        review = await service.detail(owner, execution.instance.id, receipt["id"], source)
         assert review["status"] == "open" and not review["current_value"]
         state.id = None
         middleware._observe_response(state, SimpleNamespace(execution_info=SimpleNamespace(task_id="host-model-task")))
@@ -118,7 +120,7 @@ async def test_installed_form_accepts_only_a_live_employee_model_issuance(instan
         wrong = AIMessage(content="", tool_calls=[{"id": "bad", "name": broken.name, "args": {"enabled": False}}])
         middleware._observe_response(wrong, SimpleNamespace(execution_info=SimpleNamespace(task_id="wrong-package")))
         assert (await invoke(wrong, runtime)).status == "error"
-        rows = (await service.list(execution.requester, execution.instance.id, source))["proposals"]
+        rows = (await service.list(owner, execution.instance.id, source))["proposals"]
         assert len(rows) == 2
         environment.run_record.abort_event.set()
         assert (await invoke(state, runtime)).status == "error"

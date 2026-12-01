@@ -27,6 +27,21 @@ class InstanceDirectory:
         finally:
             _provisioning.reset(token)
 
+    async def owner_gone(self, instance, session=None) -> bool:
+        """Whether this synth's owner has an account that is turned off or released.
+
+        A synth without an owner works for the people it is shared with. So does one
+        whose owner's account is on but cannot sign in yet (inert).
+        """
+        if instance.owner_id is None:
+            return False
+        owner = PrincipalRef("human", instance.owner_id)
+        departed = getattr(self.human, "departed", None)
+        if callable(departed):
+            return await departed(owner, session=session)
+        borrowed = getattr(self.human, "in_session", None)
+        return (await borrowed(owner, session) if session is not None and callable(borrowed) else await self.human(owner)) is None
+
     async def lookup(self, reference: PrincipalRef) -> ResolvedPrincipal | None:
         async with self.session_factory() as session, session.begin():
             return await self.lookup_in_session(reference, session)
@@ -48,15 +63,7 @@ class InstanceDirectory:
         allowed_pending = row.status == "provisioning" and _provisioning.get() == (self, reference)
         if row.status != "active" and not allowed_pending:
             return None
-        if row.custody == "personal":
-            if row.owner_id is None:
-                return None
-            owner = PrincipalRef("human", row.owner_id)
-            borrowed = getattr(self.human, "in_session", None)
-            resolved = await borrowed(owner, session) if callable(borrowed) else await self.human(owner)
-            if resolved is None:
-                return None
-        elif row.custody != "company" or row.owner_id is not None:
+        if await self.owner_gone(identity, session):
             return None
         # Provisioning company resources belongs to the authenticated human,
         # never the resident principal or the creator's historical admin role.

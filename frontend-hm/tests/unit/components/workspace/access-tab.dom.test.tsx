@@ -273,14 +273,12 @@ test("execution hold retains readable grants and disables saves", async () => {
   ).toBe(true);
   expect(api.changeInstanceLifecycle).not.toHaveBeenCalled();
 });
-test("supervisor choices are confined to existing managers and never grant access", async () => {
+test("another supervisor cannot be chosen", async () => {
   show();
   await screen.findByText("colleague@example.test");
-  fireEvent.click(screen.getByRole("button", { name: "Change supervisor" }));
-  const options = within(screen.getByRole("dialog")).getByRole("combobox");
-  expect(within(options).queryByRole("option", { name: "Alex" })).toBeNull();
-  expect(within(options).getByRole("option", { name: "You" })).toBeDefined();
-  expect(api.changeInstanceLifecycle).not.toHaveBeenCalled();
+  expect(
+    screen.queryByRole("button", { name: "Change supervisor" }),
+  ).toBeNull();
 });
 
 test.each([

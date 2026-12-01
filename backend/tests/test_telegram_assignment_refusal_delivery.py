@@ -11,7 +11,7 @@ from test_telegram_work_source_delivery import work_delivery as work_delivery
 from test_work_attention_pages import work_pages as work_pages
 
 from deerflow.agent_instances.contract import DefinitionSnapshot
-from deerflow.persistence.agent_instances.model import AgentDefinitionRevisionRow, AgentInstanceGrantRow, AgentInstanceRow
+from deerflow.persistence.agent_instances.model import AgentDefinitionRevisionRow, AgentInstanceRow
 from deerflow.persistence.agent_instances.work import AgentWorkEventRow, AgentWorkRow
 from deerflow.persistence.telegram_bots.model import TelegramOutboxRow
 
@@ -37,7 +37,7 @@ async def test_saved_work_off_refusal_is_delivered_and_can_retry_same_operation(
     _button, admitted = await save_card(e, plans)
     async with e.db.sessions.begin() as writer:
         if not manager:
-            (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.link.owner_user_id))).permissions = 3
+            await e.db.hold(writer, e.instance.id, e.link.owner_user_id, "shared")
     await set_work_policy(e, False)
     refused = await e.acts.check(admitted.id)
     assert (refused.state, refused.reason) == ("conflict", "work-off")
@@ -110,7 +110,7 @@ async def test_refusal_last_sdk_fence_rechecks_grants_and_actual_receipt(work_de
                 changed.append(saved.state)
             else:
                 async with e.db.sessions.begin() as writer:
-                    (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.link.owner_user_id))).permissions = 3 if change == "manager" else 1
+                    await e.db.hold(writer, e.instance.id, e.link.owner_user_id, "shared" if change == "manager" else None)
         return settings
 
     monkeypatch.setattr(sources.settings, "get", retire)

@@ -189,13 +189,12 @@ async def test_newly_eligible_replacement_prevents_final_closed_notice(work_deli
 
     from app.telegram_bots.producer import DeliveryRetry
     from app.telegram_bots.work_review_recovery import WorkReviewRecovery
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 
     e = work_delivery
     request, _inbox, origin = await draft(e, monkeypatch)
     await close_review(e, request, replacement=True)
     async with e.db.sessions.begin() as writer:
-        (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.link.owner_user_id))).permissions = 3
+        await e.db.hold(writer, e.instance.id, e.link.owner_user_id, "shared")
     base = await guard_for(e)
     changed = []
 
@@ -212,7 +211,7 @@ async def test_newly_eligible_replacement_prevents_final_closed_notice(work_deli
             mark = await writer.get(TelegramInboundMarkRow, (origin.link_id, origin.message_id, origin.chat_id))
             if mark.route_complete and not changed:
                 changed.append(True)
-                (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.link.owner_user_id))).permissions = 7
+                await e.db.hold(writer, e.instance.id, e.link.owner_user_id, "owner")
                 await writer.flush()
             return current
 

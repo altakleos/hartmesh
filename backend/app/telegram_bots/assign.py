@@ -93,5 +93,5 @@ def prepare_due_date(draft: DraftAssignment, *, permissions: int, now: datetime)
     if draft.due_at is None:
         return draft, False
     future = draft.due_at > now
-    manages = agent_access.manages(permissions, agent_access.MANAGE_WORK)
+    manages = agent_access.manages(permissions)
     return (draft, False) if future and manages else (draft.model_copy(update={"due_at": None}), future and not manages)

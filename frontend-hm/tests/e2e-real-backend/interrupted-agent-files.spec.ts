@@ -99,7 +99,7 @@ async function seed(
 }
 async function stored(request: APIRequestContext, name: string) {
   const response = await request.get(
-    `${gateway.origin}/api/spaces/${gateway.home}/text`,
+    `${gateway.origin}/api/file-browser/v1/agents/${gateway.instance}/text`,
     { headers: cookie, params: { path: name } },
   );
   expect(response.ok(), await response.text()).toBeTruthy();
@@ -111,11 +111,20 @@ async function wire(
 ) {
   // Only page chrome and chat history use the shared fixture. Every tested
   // file read, write and status response uses the gateway's real SQL and Home.
-  await setupAgents(page, {
+  const state = await setupAgents(page, {
     instance: agent({ id: gateway.instance, home_id: gateway.home }),
   });
+  state.feature.file_browser = {
+    versions: [1],
+    storage_mode: "spaces",
+    operations: {
+      personal: [],
+      shared: [],
+      agent: ["folder", "content", "text"],
+    },
+  };
   page.setDefaultNavigationTimeout(30_000);
-  await page.route("**/api/spaces/**", async (route) => {
+  await page.route("**/api/file-browser/**", async (route) => {
     const url = new URL(route.request().url());
     await route.fulfill({
       response: await route.fetch({

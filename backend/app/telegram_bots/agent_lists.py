@@ -19,7 +19,6 @@ class AgentListEntry:
     id: str
     name: str
     own: bool
-    permissions: int
 
 
 @dataclass(frozen=True)
@@ -50,7 +49,7 @@ class AgentListPresentation:
 
 
 def select_agents(body, *, owner_user_id: str, custody: str) -> AgentList:
-    """Filter Use before the display cap; retain no unneeded discovery fields."""
+    """One of the two lists, the person's own or those shared with them; no unneeded discovery fields."""
     if custody not in {"personal", "company"} or type(owner_user_id) is not str or not owner_user_id or type(body) is not dict:
         raise ChannelExecutionProtocolError()
     rows = body.get("instances")
@@ -62,21 +61,17 @@ def select_agents(body, *, owner_user_id: str, custody: str) -> AgentList:
         if type(row) is not dict or type(row.get("id")) is not str or not row["id"] or row["id"] in seen:
             raise ChannelExecutionProtocolError()
         seen.add(row["id"])
-        permissions = row.get("permissions")
-        if permissions is None:
-            # Administrator inventory alone does not confer permission to chat.
-            continue
-        if type(permissions) is not int or not 1 <= permissions <= 7:
+        held = row.get("access")
+        if not agent_access.meets(held):
             raise ChannelExecutionProtocolError()
-        if not agent_access.meets(permissions, agent_access.USE) or row.get("status") in {"provisioning", "deleted"} or row.get("custody") != custody:
+        own = agent_access.manages(held)
+        if row.get("status") in {"provisioning", "deleted"} or own != (custody == "personal"):
             continue
         try:
             validate_name(row.get("name"))
         except ValueError:
             raise ChannelExecutionProtocolError() from None
-        entries.append(AgentListEntry(row["id"], row["name"], row.get("owner_id") == owner_user_id, permissions))
-    if custody == "personal":
-        entries.sort(key=lambda entry: not entry.own)
+        entries.append(AgentListEntry(row["id"], row["name"], own))
     return AgentList(owner_user_id, custody, tuple(entries[:AGENT_LIST_LINES]), len(entries) > AGENT_LIST_LINES or len(rows) == AGENT_LIST_FETCH_LIMIT, counts["per_user"] > counts["mine"])
 
 
@@ -87,7 +82,7 @@ def present_list(snapshot: AgentList, *, link, bots, details: dict[str, AgentLis
     own, shared, lines, keyboard = [], [], [], []
     owned_bots = {bot.agent_ref: bot for bot in bots if bot.owner_user_id == snapshot.owner_user_id and bot.agent_kind == "instance"}
     for entry in snapshot.entries:
-        info = details.get(entry.id) if agent_access.meets(entry.permissions, agent_access.INSPECT) else None
+        info = details.get(entry.id)
         key = "agents.line_plain" if info is None else "agents.line_work" if info.working or info.waiting else "agents.line_idle"
         line = {"key": key, "values": {"name": entry.name, "role": info.role if info else None, "working": info.working if info else 0, "waiting": info.waiting if info else 0}}
         (own if entry.own else shared).append(line)

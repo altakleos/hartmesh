@@ -39,23 +39,23 @@ async def repair_home_directories(app):
     if not slots:
         return
     homes = (
-        select(AgentInstanceRow.id, AgentInstanceRow.generation, AgentInstanceRow.custody, SpaceRow.id, SpaceRow.generation, SpaceBackingRow.backing_handle, SpaceBackingRow.slot_id)
+        select(AgentInstanceRow.id, AgentInstanceRow.generation, SpaceRow.id, SpaceRow.generation, SpaceBackingRow.backing_handle, SpaceBackingRow.slot_id)
         .join(SpaceRow, SpaceRow.id == AgentInstanceRow.home_id)
         .join(SpaceBackingRow, (SpaceBackingRow.space_id == SpaceRow.id) & (SpaceBackingRow.backing_handle == SpaceRow.backing_handle))
         .where(
             AgentInstanceRow.status.in_(("active", "suspended")),
             SpaceRow.mode == "native",
             SpaceRow.status == "active",
-            SpaceRow.custody_kind == AgentInstanceRow.custody,
-            SpaceRow.custodian_id.is_not_distinct_from(AgentInstanceRow.owner_id),
-            (SpaceRow.custodian_kind.is_(None) | (SpaceRow.custodian_kind == "human")),
+            SpaceRow.custody_kind == "company",
+            SpaceRow.custodian_id.is_(None),
+            SpaceRow.custodian_kind.is_(None),
             SpaceBackingRow.slot_id.in_(slots),
         )
     )
     async with files.registry._sf() as session:
         candidates = (await session.execute(homes)).all()
     for candidate in candidates:
-        instance_id, _, _custody, home, _, handle, slot = candidate
+        instance_id, _, home, _, handle, slot = candidate
         try:
             # Use the same parent and allocation locks as release and reassignment.
             async with files.registry.host_locked([home], _before_lock=files._serialize_allocation) as (session, rows):

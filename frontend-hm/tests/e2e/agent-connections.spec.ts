@@ -73,7 +73,7 @@ async function exerciseManagerAccess(
     await page.route(
       (url) =>
         url.pathname === "/api/agent-instances" &&
-        url.searchParams.get("custody") === "personal",
+        url.searchParams.get("filter") === "mine",
       (route) =>
         route.fulfill({ json: { instances: [agent], unfinished: [] } }),
     );

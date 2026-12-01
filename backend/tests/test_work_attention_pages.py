@@ -11,7 +11,7 @@ from sqlalchemy import select
 from test_telegram_threads import close
 
 from deerflow.agent_instances.contract import AgentDenied
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
+from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentInstanceRow
 from deerflow.persistence.agent_instances.work import AgentWorkRow
 
 
@@ -65,8 +65,7 @@ async def test_cursor_cannot_change_instance_actor_or_horizon_and_revocation_is_
         with pytest.raises(ValueError):
             await e.human.work.list_page(**{**dict(actor=e.actor, instance_id=e.instance.id, cursor=page["next_cursor"], as_of=horizon), **overrides})
     async with e.db.sessions.begin() as session:
-        grant = await session.get(AgentInstanceGrantRow, (e.instance.id, e.actor.subject_id))
-        grant.permissions = 1
+        (await session.get(AgentInstanceRow, e.instance.id)).owner_id = "another-person"
     with pytest.raises(AgentDenied):
         await e.human.work.list_page(actor=e.actor, instance_id=e.instance.id, cursor=page["next_cursor"], as_of=horizon)
 
@@ -238,7 +237,8 @@ async def test_attention_final_snapshot_rejects_changes_during_provider_evaluati
                 if withdraw == "account":
                     (await writer.get(UserRow, e.actor.subject_id)).released_at = datetime.now(UTC)
                 elif withdraw == "manage":
-                    (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.actor.subject_id))).permissions = 3
+                    (await writer.get(AgentInstanceRow, e.instance.id)).owner_id = "another-person"
+                    writer.add(AgentInstanceGrantRow(instance_id=e.instance.id, user_id=e.actor.subject_id))
                 else:
                     (await writer.get(TelegramBotLinkRow, e.link.id)).binding_generation += 1
         return held

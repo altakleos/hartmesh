@@ -20,7 +20,7 @@ async def fixture_timezone():
 
 @pytest.mark.asyncio
 async def test_just_answer_and_current_card_marks_keep_loop_clear(proposal_cards, monkeypatch):
-    await answer(proposal_cards, monkeypatch, 3)
+    await answer(proposal_cards, monkeypatch, "shared")
 
 
 @pytest.mark.asyncio

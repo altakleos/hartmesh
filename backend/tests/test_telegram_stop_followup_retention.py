@@ -12,7 +12,6 @@ from test_telegram_activation import seeded_attempt
 from test_telegram_work_actions import actions as actions
 
 from app.telegram_bots.retention import sweep_rows
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow
 from deerflow.persistence.telegram_bots.model import TelegramActRow
 
@@ -27,7 +26,7 @@ async def test_ended_followup_history_needs_authoritative_original_settlement(ac
     async def withdraw_authority(*args, **kwargs):
         result = await finish(*args, **kwargs)
         async with e.db.sessions.begin() as writer:
-            (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.link.owner_user_id))).permissions = 2
+            await e.db.hold(writer, e.instance.id, e.link.owner_user_id, None)
         return result
 
     monkeypatch.setattr(e.acts, "_finish_stop", withdraw_authority)

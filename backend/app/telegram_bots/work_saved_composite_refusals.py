@@ -104,7 +104,7 @@ class SavedCompositeProof(SavedStartProof):
             view = await owner.host.authority.instance_view(link)
         except (AgentDenied, CeilingRefused, AccessOff):
             view = None
-        if view is not None and view.status == "active" and agent_access.meets(view.permissions, agent_access.TAKE_PART):
+        if view is not None and view.status == "active" and agent_access.meets(view.access):
             try:
                 detail = await owner.chat.views.reader.detail(link, proof.state["work_id"])
             except (AgentDenied, CeilingRefused, AccessOff):

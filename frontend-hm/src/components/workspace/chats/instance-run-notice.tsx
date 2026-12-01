@@ -96,6 +96,9 @@ export function InstanceRunNotice({
     case "agentInstances.interrupted":
       sentence = t.agentInstances.interrupted(name);
       break;
+    case "synths.refusals.unavailable":
+      sentence = t.synths.refusals.unavailable;
+      break;
     default:
       sentence = t.agentInstances.operationError;
   }

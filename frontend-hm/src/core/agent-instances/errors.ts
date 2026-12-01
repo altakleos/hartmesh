@@ -123,6 +123,7 @@ const runSentences: Record<string, [string, string]> = {
 };
 
 const sentences: Record<string, string> = {
+  unavailable: "synths.refusals.unavailable",
   "storage-busy": "agentInstances.filesBusy",
   "ai-assistant-none-free": "agentInstances.assistants.noneFree",
   "not-removable": "agentInstances.unfinishedCompleted",

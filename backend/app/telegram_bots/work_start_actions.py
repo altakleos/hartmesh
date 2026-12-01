@@ -9,7 +9,7 @@ from datetime import timedelta
 from sqlalchemy import select
 
 from app.telegram_bots.authority import AccessOff, AuthorityUnavailable, CeilingRefused, internal_request, require
-from deerflow.agent_instances.contract import AgentConflict, AgentDenied, AgentPermission, Refusal
+from deerflow.agent_instances.contract import AgentConflict, AgentDenied, Refusal
 from deerflow.agent_instances.work import UNRESOLVED
 from deerflow.agent_instances.work_execution import WorkExecution
 from deerflow.agent_instances.work_execution_contract import ActivateWork
@@ -84,11 +84,12 @@ class ActivationActionMethods:
             _startable(record)
             conversations = self.authority.app.state.agent_conversations
             thread_id = (record.get("attempt") or {}).get("thread_id")
-            if thread_id is None or not all([await conversations.allowed(actor=actor, thread_id=thread_id, permission=permission) for permission in (AgentPermission.USE, AgentPermission.INSPECT)]):
+            if thread_id is None or not await conversations.allowed(actor=actor, thread_id=thread_id):
                 await require(link.owner_user_id, "threads:write")
                 conversation = await conversations.create(
                     actor=actor,
                     instance_id=link.agent_ref,
+                    kind="telegram",
                     creation_id=operation_id,
                     display_name=record["objective"][:80],
                     metadata={"channel_source": {"type": "im_channel", "provider": "telegram", "connection_id": link.connection_id}, "work_id": work_id},

@@ -38,6 +38,7 @@ from app.telegram_bots.links import BotLink, BotLinkRepository
 from app.telegram_bots.log_filter import install_token_log_filter
 from app.telegram_bots.pages import page_address
 from app.telegram_bots.polling import CONFLICT_GRACE_SECONDS, TASK_DEATHS_BEFORE_STOP, TASK_DEATHS_WINDOW_SECONDS, TASK_RESTART_SECONDS, PollRecord, PollTask
+from app.telegram_bots.presentation import kind_words
 from app.telegram_bots.producer import DeliveryClaimRetired, DeliveryEligibility, Outbox, OutboxSender
 from app.telegram_bots.profile import ProfileSync
 from app.telegram_bots.render import render_plain
@@ -1133,7 +1134,7 @@ class TelegramSupervisor:
 
         if link.agent_kind == "instance":
             identity = await self.authority.instance_identity(link)
-            return {"product": product_name(self._app_config), "name": identity.name, "agent": identity.name, "custody": identity.custody, "memory_url": None}
+            return {"product": product_name(self._app_config), "name": identity.name, "agent": identity.name, "custody": kind_words(identity), "memory_url": None}
 
         def prepare():
             product = product_name(self._app_config)
@@ -1499,7 +1500,7 @@ class TelegramSupervisor:
                 if key == "access.agent_off":
                     from app.telegram_bots.authority import get_local_provider
 
-                    person = await await_drained(get_local_provider().get_user(identity.supervisor.subject_id))
+                    person = await await_drained(get_local_provider().get_user(identity.owner_id)) if identity.owner_id is not None else None
                     values["supervisor"] = person.email if person is not None else None
                 elif key == "agent.paused":
                     from app.telegram_bots.presentation import page_permissions
@@ -1517,7 +1518,7 @@ class TelegramSupervisor:
                         from app.telegram_bots.authority import ceilings
 
                         rights = await ceilings(link.owner_user_id)
-                        address = await await_drained(asyncio.to_thread(page_address, key, link, permissions=view.permissions, ceilings=rights))
+                        address = await await_drained(asyncio.to_thread(page_address, key, link, permissions=view.access, ceilings=rights))
                         button = ("label.open_agent_web", address) if address else None
                     except Exception:
                         button = None
@@ -1622,7 +1623,7 @@ class TelegramSupervisor:
                             detail = {"agent_kind": "instance", "agent_ref": identity.id, "agent_name": identity.name, "bot_username": link.bot_username}
                             await self.remove(link.id, actor_id="host", action="agent_removed", last_text="agent.deleted", detail=detail)
                             continue
-                        if await self.links.owe_instance_profile(link, name=identity.name, custody=identity.custody):
+                        if await self.links.owe_instance_profile(link, name=identity.name, custody=kind_words(identity)):
                             renamed_links.add(link.id)
                     target = await self.authority.target(link)
                 except AccessOff:

@@ -19,13 +19,13 @@ from app.gateway.agent_conversations import execution_for_run
 from app.gateway.auth.config import existing_signing_key, get_auth_config
 from app.gateway.authz import require_permission
 from app.gateway.conversation_file_import import PresentedFileSelection, SharedPublicationSource, capture_source
+from app.gateway.refusals import SynthUnavailable, unavailable_response
 from app.gateway.routers.agent_instances import _service
 from app.gateway.routers.spaces import StrictRequest, _actor
 from app.gateway.storage_spaces import require_execution
 from deerflow.agent_instances import agent_access
 from deerflow.agent_instances.agent_files import AgentFileRefusal
-from deerflow.agent_instances.contract import AgentConflict, AgentDenied, InstanceIdentity
-from deerflow.persistence.agent_instances.model import AgentInstanceRow
+from deerflow.agent_instances.contract import AgentConflict, AgentDenied
 from deerflow.spaces.contract import InvalidPrincipal, Permission, SpaceConflict, SpaceDenied, SpaceNotFound
 from deerflow.spaces.file_import import FileImport
 from deerflow.spaces.filesystem import FilesystemUnavailable
@@ -41,8 +41,8 @@ class AgentHomeRoute(APIRoute):
         async def admitted(request):
             try:
                 return await handler(request)
-            except AgentDenied:
-                raise HTTPException(404, "Agent instance is unavailable") from None
+            except (AgentDenied, SynthUnavailable):
+                return unavailable_response()
             except SpaceNotFound:
                 raise HTTPException(404, "Resource or file is unavailable") from None
             except InvalidPrincipal:
@@ -189,17 +189,15 @@ async def _body(request, *, multipart=False):
 async def _conversation(request, instance_id, thread_id):
     execution = await execution_for_run(request, thread_id)
     if execution is None or execution.instance.id != instance_id:
-        raise HTTPException(404, "Agent conversation is unavailable")
+        raise SynthUnavailable()
     return execution
 
 
 async def _home(request, service, instance_id):
     actor = await _actor(request)
-    async with service._sf() as session:
-        row = await session.get(AgentInstanceRow, instance_id)
-        instance = InstanceIdentity.from_row(row) if row is not None else None
-    if instance is None or instance.home_id is None:
-        raise HTTPException(404, "Resource or file is unavailable")
+    instance = await service.get(actor=actor, instance_id=instance_id)
+    if instance.home_id is None:
+        raise SynthUnavailable()
     home = await service.files.registry.get(actor=agent_access.area(instance, actor), space_id=instance.home_id, permission=Permission.WRITE)
     return instance, actor, home.generation
 
@@ -304,11 +302,11 @@ async def conversation_file_operation(instance_id: str, thread_id: ThreadId, fil
     actor = await _actor(request)
     authority = getattr(request.app.state, "agent_conversations", None)
     if authority is None or await authority.binding(thread_id) != instance_id:
-        raise HTTPException(404, "Agent conversation is unavailable")
+        raise SynthUnavailable()
     conversation = await authority.inspection(actor=actor, thread_id=thread_id)
     instance = conversation.instance
     if instance.id != instance_id:
-        raise HTTPException(404, "Agent conversation is unavailable")
+        raise SynthUnavailable()
     if instance.status != "active" or _filename(filename) != filename:
         return {"status": "unknown"}
     receipt_id = await _receipt_id(instance, actor, operation_id, conversation=conversation, read_only=True)

@@ -141,17 +141,16 @@ async def test_personal_batch_tool_uses_the_target_access_mode(scoped):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("status", "expected"), [("active", "access-lost"), ("suspended", "agent-paused"), ("archived", "agent-archived")])
+@pytest.mark.parametrize(("status", "expected"), [("active", "access-lost"), ("suspended", "agent-paused")])
 async def test_refusal_explains_lifecycle_only_with_current_conversation_access(runtime, status, expected):
     from app.subagent_batches.agent_jobs import access_loss_reason
-    from deerflow.agent_instances.contract import AgentPermission
 
     runs, state, _, _, _ = runtime
     thread = await runs.create_thread(thread_id="lifecycle")
     view = SimpleNamespace(status=status)
     authority = SimpleNamespace(binding=AsyncMock(return_value="employee"), allowed=AsyncMock(return_value=True), instances=SimpleNamespace(get=AsyncMock(return_value=view)))
     assert await access_loss_reason(runs, authority, thread, "employee") == expected
-    assert {c.kwargs["permission"] for c in authority.allowed.await_args_list} == {AgentPermission.USE, AgentPermission.INSPECT}
+    authority.allowed.assert_awaited_once()
     authority.allowed.return_value = False
     authority.instances.get.reset_mock()
     assert await access_loss_reason(runs, authority, thread, "employee") == "access-lost"

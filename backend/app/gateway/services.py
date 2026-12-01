@@ -2497,7 +2497,6 @@ async def _channel_execution_preflight(body, thread_id, request, normalized_inpu
 
 
 async def _require_channel_thread(request, run_ctx, thread_id, owner):
-    from deerflow.agent_instances.contract import AgentPermission
     from deerflow.agent_instances.conversations import AgentConversations
     from deerflow.spaces.contract import PrincipalRef
 
@@ -2513,7 +2512,7 @@ async def _require_channel_thread(request, run_ctx, thread_id, owner):
         raise HTTPException(404, "Thread not found")
     if binding is not None:
         try:
-            allowed = await authority.allowed(actor=PrincipalRef("human", owner), thread_id=thread_id, permission=AgentPermission.USE)
+            allowed = await authority.allowed(actor=PrincipalRef("human", owner), thread_id=thread_id)
         except Exception:
             raise channel_lookup_unavailable() from None
         if not allowed:
@@ -2741,14 +2740,7 @@ async def _start_run(
             elif work_attempt is None and scheduled_task_runtime is None and publication is None and origin is None and connection_origin is not None and connection_origin.kind == "message":
                 batch_mode = "submit"
         proposal_submission = (
-            instance_execution.instance.custody == "company"
-            and work_attempt is None
-            and scheduled_task_runtime is None
-            and publication is None
-            and origin is None
-            and connection_origin is not None
-            and connection_origin.kind == "message"
-            and interactive_proposal_turn(request, body)
+            work_attempt is None and scheduled_task_runtime is None and publication is None and origin is None and connection_origin is not None and connection_origin.kind == "message" and interactive_proposal_turn(request, body)
         )
         instance_execution = replace(
             instance_execution, connection_origin=connection_origin, batch_mode=batch_mode, proposal_submission=proposal_submission, proposal_account=proposal_account_admission(user) if proposal_submission else None
@@ -2756,9 +2748,8 @@ async def _start_run(
         run_ctx = replace(run_ctx, agent_execution=instance_execution, mcp_task_repo=None, on_run_completed=None)
         if body.multitask_strategy != "reject":
             from app.gateway.agent_conversations import require_conversation
-            from deerflow.agent_instances.contract import AgentPermission
 
-            await require_conversation(request, thread_id, permission=AgentPermission.MANAGE)
+            await require_conversation(request, thread_id)
 
     async def thread_access_allowed() -> bool:
         if publication is not None:
@@ -2882,7 +2873,6 @@ async def _start_run(
                     "agent_instance_id": instance_execution.instance.id,
                     "agent_principal_id": instance_execution.instance.principal.subject_id,
                     "agent_definition_revision": instance_execution.definition.revision,
-                    "agent_custody": instance_execution.instance.custody,
                     "requester_id": instance_execution.requester.subject_id,
                 }
             )

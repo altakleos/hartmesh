@@ -6,14 +6,12 @@ import threading
 import pytest
 import pytest_asyncio
 from _telegram_repository_test_support import db as db
-from sqlalchemy import delete, update
+from sqlalchemy import update
 from test_telegram_instance_file_admission import file_admission as file_admission
 from test_telegram_instance_publication import publication as publication
 
-from deerflow.agent_instances.contract import AgentDenied, AgentPermission
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
-from deerflow.persistence.spaces.model import SpaceGrantRow
-from deerflow.spaces.contract import Permission, SpaceDenied
+from deerflow.agent_instances.contract import AgentDenied
+from deerflow.spaces.contract import SpaceDenied, SpaceNotFound
 from deerflow.spaces.filesystem import ConfinedFilesystem, FileTooLarge
 
 pytestmark = pytest.mark.asyncio
@@ -25,15 +23,10 @@ async def exports(file_admission, monkeypatch):
 
     e = file_admission
     e.http_app.state.storage_spaces = e.files
-    view = await e.file_service.get(actor=e.actor, instance_id=e.link.agent_ref, permission=AgentPermission.USE)
+    view = await e.file_service.get(actor=e.actor, instance_id=e.link.agent_ref)
     home = await e.files.registry.get(actor=view.principal, space_id=e.home.id)
     await e.files.mkdir(actor=view.principal, space_id=home.id, expected_generation=home.generation, operation_id=uuid4().hex, path="outputs")
     await e.files.write(actor=view.principal, space_id=home.id, expected_generation=home.generation, operation_id=uuid4().hex, path="outputs/result.txt", content=b"result", create=True)
-    # Seed the derived human grant, then exercise the real mandatory Space
-    # admission. The instance grant API has separate membership tests.
-    async with e.db.sessions.begin() as writer:
-        await writer.execute(update(AgentInstanceGrantRow).where(AgentInstanceGrantRow.instance_id == view.id).values(permissions=3))
-        writer.add(SpaceGrantRow(space_id=home.id, principal_kind="human", subject_id=e.actor.subject_id, permissions=int(Permission.READ | Permission.EXPORT)))
     e.export_calls, e.native_reads = [], []
     original, read = e.files.export_file, ConfinedFilesystem.read_bytes
 
@@ -60,23 +53,23 @@ async def test_exports_as_the_human_without_execution_or_workspace(exports):
     e = exports
     access = await prepare_file_export(e.live.authority, e.link, current=lambda: e.active[0])
     assert await access.read("/mnt/user-data/outputs/result.txt", max_bytes=20) == b"result"
-    assert e.export_calls == [(e.actor, e.home.id, "outputs/result.txt", 20)]
+    assert [(call[0].subject_id, *call[1:]) for call in e.export_calls] == [(e.actor.subject_id, e.home.id, "outputs/result.txt", 20)]
+    assert e.export_calls[0][0].space_id == e.home.id
     assert e.native_reads == ["outputs/result.txt"]
 
 
-@pytest.mark.parametrize("change", ["use_only", "no_use", "no_space_grant", "no_export"])
-async def test_missing_instance_or_space_grant_never_reads_bytes(exports, change):
+@pytest.mark.parametrize("change", ["access", "home"])
+async def test_missing_access_or_closed_home_never_reads_bytes(exports, change):
     from app.telegram_bots.instance_file_exports import prepare_file_export
+    from deerflow.persistence.spaces.model import SpaceRow
 
     e = exports
     async with e.db.sessions.begin() as writer:
-        if change in {"use_only", "no_use"}:
-            await writer.execute(update(AgentInstanceGrantRow).values(permissions=1 if change == "use_only" else 2))
-        elif change == "no_space_grant":
-            await writer.execute(delete(SpaceGrantRow).where(SpaceGrantRow.principal_kind == "human"))
+        if change == "access":
+            await writer.execute(e.db.access_lost())
         else:
-            await writer.execute(update(SpaceGrantRow).where(SpaceGrantRow.principal_kind == "human").values(permissions=int(Permission.READ)))
-    with pytest.raises((AgentDenied, SpaceDenied)):
+            (await writer.get(SpaceRow, e.home.id)).status = "deleted"
+    with pytest.raises((AgentDenied, SpaceDenied, SpaceNotFound)):
         access = await prepare_file_export(e.live.authority, e.link, current=lambda: e.active[0])
         await access.read("/mnt/user-data/outputs/result.txt", max_bytes=20)
     assert not e.native_reads
@@ -89,7 +82,7 @@ async def test_actual_confined_read_enforces_export_ceiling(exports):
     access = await prepare_file_export(e.live.authority, e.link, current=lambda: e.active[0])
     with pytest.raises(FileTooLarge):
         await access.read("/mnt/user-data/outputs/result.txt", max_bytes=3)
-    assert e.export_calls == [(e.actor, e.home.id, "outputs/result.txt", 3)]
+    assert [call[1:] for call in e.export_calls] == [(e.home.id, "outputs/result.txt", 3)]
 
 
 async def test_inspect_lost_after_volume_validation_prevents_native_read(exports, monkeypatch):
@@ -101,11 +94,11 @@ async def test_inspect_lost_after_volume_validation_prevents_native_read(exports
 
     async def validated(session, row):
         result = await volume(session, row)
-        await session.execute(update(AgentInstanceGrantRow).values(permissions=1))
+        await session.execute(e.db.access_lost())
         return result
 
     monkeypatch.setattr(e.files, "_volume", validated)
-    with pytest.raises(AgentDenied):
+    with pytest.raises((AgentDenied, SpaceDenied)):
         await access.read("/mnt/user-data/outputs/result.txt", max_bytes=20)
     assert not e.native_reads
 
@@ -126,17 +119,17 @@ async def test_inspect_lost_after_native_read_discards_result(exports, monkeypat
     async def reading(call, *args, **kwargs):
         result = await original(call, *args, **kwargs)
         if call == e.files._io:
-            await snapshots[-1].execute(update(AgentInstanceGrantRow).values(permissions=1))
+            await snapshots[-1].execute(e.db.access_lost())
         return result
 
     monkeypatch.setattr(type(access), "_admit", lambda self, writer, rows: observed(writer, rows))
     monkeypatch.setattr(service, "run_file_io", reading)
-    with pytest.raises(AgentDenied):
+    with pytest.raises((AgentDenied, SpaceDenied)):
         await access.read("/mnt/user-data/outputs/result.txt", max_bytes=20)
     assert e.native_reads == ["outputs/result.txt"]
 
 
-@pytest.mark.parametrize("change", ["inspect", "export", "binding", "disabled", "home_generation"])
+@pytest.mark.parametrize("change", ["access", "binding", "disabled", "home_generation"])
 async def test_final_authorization_uses_one_current_joined_snapshot(exports, change):
     from datetime import UTC, datetime
 
@@ -157,10 +150,8 @@ async def test_final_authorization_uses_one_current_joined_snapshot(exports, cha
         if "FROM telegram_bot_links JOIN agent_instances" not in statement or changed:
             return
         changed.append(True)
-        if change == "inspect":
-            connection.execute(update(AgentInstanceGrantRow).values(permissions=1))
-        elif change == "export":
-            connection.execute(update(SpaceGrantRow).where(SpaceGrantRow.principal_kind == "human").values(permissions=int(Permission.READ)))
+        if change == "access":
+            connection.execute(e.db.access_lost())
         elif change == "binding":
             connection.execute(update(TelegramBotLinkRow).values(binding_generation=TelegramBotLinkRow.binding_generation + 1))
         elif change == "disabled":

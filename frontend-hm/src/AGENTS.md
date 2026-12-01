@@ -150,7 +150,10 @@ AI assistant/AI employee conversations never prewarm.
 `selectAgentInstances` fails closed. `readRefusal` alone decodes run/HTTP refusals;
 remember a stream’s thread refusal before the SDK sees it. Unknown canonical
 `agent_instance` bindings keep file/legacy controls inert. Agent file requests
-require current Inspect (“Can see all work”); Use may attach input. Render a card
+require current access. `core/agent-instances/api.ts` reads a synth's `access`,
+`owner_id` and `sharing` into the `permissions`, `custody` and `supervisor` the
+screens still use: the owner has every bit, anyone else with access Use and Inspect,
+and `private` reads as personal. Render a card
 for every tool message carrying a validated human-input request. Disabled
 controls retain their localized explanation.
 
@@ -195,7 +198,7 @@ Edit-and-rerun is deliberately latest-turn-only. `core/messages/utils.ts::getLat
 
 ### Employee Settings and Work
 
-Employee configuration proposals use the installed feature flag and current Inspect + Manage.
+Employee configuration proposals use the installed feature flag and are the owner's.
 Show the captured diff beside the current revision. Adopt sends the reviewed digest and
 generation. After a lost response, read the submitted proposal once under the same
 action scope. An uncertain decision can be refreshed manually.

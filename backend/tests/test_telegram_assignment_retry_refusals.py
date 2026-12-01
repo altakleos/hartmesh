@@ -19,18 +19,16 @@ from test_telegram_supervisor import _supervisor_logging as _supervisor_logging
 from app.telegram_bots.acts import ActsWorker
 from app.telegram_bots.assign import DraftAssignment
 from app.telegram_bots.assignment_drafts import AssignmentDrafts
-from app.telegram_bots.authority import get_local_provider
 from app.telegram_bots.producer import ProductSourceRetired
 from app.telegram_bots.render import render
 from deerflow.config.app_config import peek_loaded_app_config
 from deerflow.config.authorization_config import AuthorizationConfig
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 from deerflow.persistence.agent_instances.work import AgentWorkEventRow
 from deerflow.persistence.telegram_bots.model import TelegramActRow
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("change", ["inspect", "capability"])
+@pytest.mark.parametrize("change", ["access", "capability"])
 async def test_current_save_retry_preserves_unknown_delegation(capture_environment, monkeypatch, tmp_path, change, *, no_due=False):
     await asyncio.to_thread(render_compose_config, tmp_path, monkeypatch, keys={"OPENAI_API_KEY": "sk-synthetic"})
     async with installed_worker(capture_environment, monkeypatch, tmp_path) as e, AsyncExitStack() as phase:
@@ -61,7 +59,7 @@ async def test_current_save_retry_preserves_unknown_delegation(capture_environme
             calls.append(request.model_dump(mode="json", exclude_unset=True))
             if no_due and request.due_at is not None:
                 async with e.e.sf.begin() as writer:
-                    (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.link.owner_user_id))).permissions = 3
+                    await e.hold(writer, e.instance.id, e.link.owner_user_id, "shared")
                 return await actual_delegate(**kwargs)
             raise ConnectionError("Save response unavailable")
 
@@ -125,9 +123,9 @@ async def test_current_save_retry_preserves_unknown_delegation(capture_environme
 
             async with e.e.sf.begin() as writer:
                 (await writer.get(AgentInstanceRow, e.instance.id)).status = "suspended"
-        elif change == "inspect":
+        elif change == "access":
             async with e.e.sf.begin() as writer:
-                (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.link.owner_user_id))).permissions = 1
+                await e.hold(writer, e.instance.id, e.link.owner_user_id, None)
         else:
             policy = {"routes": {"allow": "*", "deny": ["agents:write"]}}
             monkeypatch.setattr(
@@ -147,12 +145,12 @@ async def test_current_save_retry_preserves_unknown_delegation(capture_environme
         monkeypatch.setattr(e.host.notifications.chat.retry_denials, "offer", traced)
         before = len(e.normal.calls)
         await tap(e, retry, 7122)
-        if change != "paused":
+        if change == "capability":
             identity = await denial_for(e, retry, original.id, "query-7122")
             await settle_denial(e, identity, retired=False)
-        key = "agent.paused" if change == "paused" else "assign.no_access" if change == "inspect" else "denied.other"
-        supervisor = await get_local_provider().get_user(e.instance.supervisor.subject_id)
-        assert render(key, "en-US", name=e.instance.name, supervisor=str(supervisor.email)) in [call.parameters.get("text") for call in e.normal.calls[before:] if call.endpoint == "sendMessage"]
+        key = "agent.paused" if change == "paused" else "access.agent_off" if change == "access" else "denied.other"
+        supervisor = await e.owner_account()
+        assert render(key, "en-US", name=e.instance.name, product=e.host.product_name, supervisor=str(supervisor.email)) in [call.parameters.get("text") for call in e.normal.calls[before:] if call.endpoint == "sendMessage"]
         if no_due:
             current, settled_child = await e.host.acts._work_record(original.id), await e.host.acts._work_record(child.id)
             assert current.state == settled_child.state == "done" and current.body == original.body and current.attempts == original.attempts

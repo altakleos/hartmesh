@@ -67,7 +67,6 @@ async def test_result_notice_delivers_files_before_complete_card_without_review_
 @pytest.mark.parametrize("work_exports", ["done_event"], indirect=True)
 @pytest.mark.parametrize("change", ["event", "outcome", "grant", "claim", "preferences"])
 async def test_result_upload_final_snapshot_refuses_changes_after_settings_read(work_exports, monkeypatch, change):
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
     from deerflow.persistence.agent_instances.work import AgentWorkEventRow, AgentWorkRow
     from deerflow.persistence.telegram_bots.model import TelegramPersonSettingsRow
 
@@ -87,7 +86,7 @@ async def test_result_upload_final_snapshot_refuses_changes_after_settings_read(
                     work = await writer.get(AgentWorkRow, row.work_id)
                     work.outcome = {**work.outcome, "statement": "Changed result"}
                 elif change == "grant":
-                    (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.actor.subject_id))).permissions = 1
+                    await e.db.hold(writer, e.instance.id, e.actor.subject_id, None)
                 elif change == "claim":
                     row.claim_id = "different-claim"
                 else:
@@ -107,7 +106,6 @@ async def test_result_upload_final_snapshot_refuses_changes_after_settings_read(
 @pytest.mark.parametrize("work_exports", ["done_event"], indirect=True)
 async def test_result_notice_needs_read_and_export_but_no_review_write_ceiling(work_exports, monkeypatch):
     import app.gateway.authz as authz
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 
     e = work_exports
     original = authz.resolve_route_permissions
@@ -117,13 +115,12 @@ async def test_result_notice_needs_read_and_export_but_no_review_write_ceiling(w
 
     monkeypatch.setattr(authz, "resolve_route_permissions", read_only)
     async with e.db.sessions.begin() as writer:
-        (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.actor.subject_id))).permissions = 3
+        await e.db.hold(writer, e.instance.id, e.actor.subject_id, "shared")
     await test_result_notice_delivers_files_before_complete_card_without_review_controls(e)
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("work_exports", ["done_event"], indirect=True)
-@pytest.mark.parametrize("failure", ["no_access", "too_large"])
+@pytest.mark.parametrize("work_exports,failure", [("external_done_event", "no_access"), ("done_event", "too_large")], indirect=["work_exports"])
 async def test_result_notice_file_warning_precedes_card_with_qualified_navigation(work_exports, failure):
     from app.telegram_bots.producer import SourceUnavailable
     from deerflow.persistence.spaces.model import SpaceGrantRow
@@ -133,7 +130,7 @@ async def test_result_notice_file_warning_precedes_card_with_qualified_navigatio
     _plans, identity = await prepare(e)
     if failure == "no_access":
         async with e.db.sessions.begin() as writer:
-            (await writer.get(SpaceGrantRow, (e.home.id, "human", e.actor.subject_id))).permissions = 1
+            (await writer.get(SpaceGrantRow, (e.source_space.id, "human", e.actor.subject_id))).permissions = 1
     else:
         e.channel._services.config.files.max_outbound_bytes = 3
     assert await e.sender.tick() == 1

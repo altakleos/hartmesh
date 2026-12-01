@@ -156,9 +156,8 @@ async def test_agent_browse_and_open_admit_visible_entries_at_access(instances, 
 
 
 @pytest.mark.asyncio
-async def test_agent_open_rechecks_inspection_after_route_resolution(instances, monkeypatch):
-    from deerflow.agent_instances.contract import AgentPermission
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
+async def test_agent_open_rechecks_access_after_route_resolution(instances, monkeypatch):
+    from deerflow.persistence.agent_instances.model import AgentInstanceRow
 
     service, _, session_factory, catalog = instances
     monkeypatch.setattr("app.gateway.routers.agent_instances.get_agents_api_config", lambda: type("Config", (), {"enabled": True})())
@@ -170,10 +169,8 @@ async def test_agent_open_rechecks_inspection_after_route_resolution(instances, 
     original = file_browser.AgentBrowserFileResponse._prepare_owned
 
     async def admission_changed(response):
-        # The person retains the storage grant while their instance permission changes.
         async with session_factory.begin() as session:
-            grant = await session.get(AgentInstanceGrantRow, (agent.id, "alice"))
-            grant.permissions = int(AgentPermission.USE)
+            (await session.get(AgentInstanceRow, agent.id)).owner_id = "bob"
         await original(response)
 
     monkeypatch.setattr(file_browser.AgentBrowserFileResponse, "_prepare_owned", admission_changed)

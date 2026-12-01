@@ -112,7 +112,7 @@ def action_requirements(source, act, owner_id, requester_id=None):
 
 
 def denial_reason(permissions, held, required, manage):
-    if not agent_access.meets(permissions, agent_access.INSPECT):
+    if not agent_access.meets(permissions):
         return "inspect"
     if not set(required) <= held:
         return "capability"
@@ -245,7 +245,7 @@ class RetryDenialProjection:
             .outerjoin(event, event.operation_id == member.id)
             .outerjoin(original, original.id == self.intent["act_id"])
             .outerjoin(settings, settings.owner_user_id == self.link.owner_user_id)
-            .outerjoin(supervisor, supervisor.id == query.column_descriptions[1]["entity"].supervisor_id)
+            .outerjoin(supervisor, supervisor.id == query.column_descriptions[1]["entity"].owner_id)
             .outerjoin(delivery, delivery.id == self.captured.item.id if self.captured is not None else false())
         )
         remaining = aliased(AgentWorkAttemptRow)
@@ -318,7 +318,7 @@ class RetryDenialProjection:
         reason = denial_reason(permissions, held, required, manage)
         if reason != self.intent["reason"] or self.required != self.intent["required"]:
             raise ProductSourceRetired()
-        policy = "allowed" if rows[0][1].custody == "personal" or rows[0][3] is None else rows[0][3]
+        policy = "allowed" if rows[0][3] is None else rows[0][3]
         if (policy == "protected") is not self.intent["protected"]:
             raise ProductSourceRetired()
         self.owner.chat.host.callbacks._unexpired(callback)

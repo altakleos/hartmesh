@@ -21,14 +21,13 @@ from test_telegram_callback_commands import press
 from test_telegram_supervisor import _supervisor_logging as _supervisor_logging
 
 from app.gateway.storage_spaces import ExecutionState
-from app.telegram_bots.authority import get_local_provider
 from app.telegram_bots.render import render
 from deerflow.agent_instances.human_input import HumanInput
 from deerflow.agent_instances.work import AgentWork
 from deerflow.agent_instances.work_contract import DelegateWork
 from deerflow.agent_instances.work_execution import WorkExecution
 from deerflow.agent_instances.work_execution_contract import ActivateWork
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentInstanceRow
+from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow
 from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramBotLinkRow, TelegramCallbackRow, TelegramOutboxRow, TelegramPersonSettingsRow
 from deerflow.persistence.user.model import UserRow
@@ -36,10 +35,8 @@ from deerflow.spaces.contract import PrincipalRef
 
 SAVED_CASES = [
     ("suspended", "agent.paused", None),
-    ("archived", "agent.retired", None),
     ("unavailable", "unavailable.paused", None),
     ("restored", "tap.failed", None),
-    ("inspect", "denied.start", None),
     ("suspended", "agent.paused", "native"),
     ("suspended", "agent.paused", "restore"),
     ("suspended", "agent.paused", "quiet"),
@@ -88,9 +85,7 @@ async def test_saved_start_reports_current_lifecycle(capture_environment, monkey
                     journal = await writer.get(TelegramActRow, identity)
                     assert journal is not None and journal.state == "pending"
                     changed.append(journal.id)
-                    if status == "inspect":
-                        (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.link.owner_user_id))).permissions = 1
-                    elif status != "unavailable":
+                    if status != "unavailable":
                         (await writer.get(AgentInstanceRow, e.instance.id)).status = "suspended" if status == "restored" else status
                 if status == "unavailable":
 
@@ -240,8 +235,8 @@ async def test_saved_start_reports_current_lifecycle(capture_environment, monkey
             if event is not None:
                 assert event.work_id == work["id"]
             saved = (journal.state, journal.reason, journal.attempts, journal.continuation)
-        supervisor = await get_local_provider().get_user(e.instance.supervisor.subject_id)
-        expected = render(key, "en-US", name=e.instance.name, product=e.host.product_name, custody=e.instance.custody, reader_is_administrator=False, supervisor=supervisor.email)
+        supervisor = await e.owner_account()
+        expected = render(key, "en-US", name=e.instance.name, product=e.host.product_name, custody="company", reader_is_administrator=False, supervisor=supervisor.email)
         if change in {"native", "restore", "receipt", "role", "force-reply", "reply-target"}:
             assert not any(expected in call["text"] for call in sent), (saved, observation_errors)
             if change != "receipt":
@@ -256,7 +251,7 @@ async def test_saved_start_reports_current_lifecycle(capture_environment, monkey
                     e.clock.advance(5)
                     await e.host.sender.tick()
                     await e.host.sender.drain()
-                supervisor = await get_local_provider().get_user(e.instance.supervisor.subject_id)
+                supervisor = await e.owner_account()
                 current = render("access.agent_off", "en-US", name=e.instance.name, supervisor=supervisor.email, product=e.host.product_name)
                 delivered = any(call.endpoint == "sendMessage" and call.parameters["text"] == current for call in e.normal.calls[before:])
                 if not delivered:
@@ -278,6 +273,4 @@ async def test_saved_start_reports_current_lifecycle(capture_environment, monkey
                 async with e.e.sf() as reader:
                     restored = await reader.get(TelegramOutboxRow, fixed_id)
                     assert restored.state == "sent" and len(restored.parts[0]["message_ids"]) == 1
-            if status == "inspect":
-                assert all(work["objective"] not in call["text"] for call in sent)
         assert journal.attempts == (1 if status == "unavailable" else 0)

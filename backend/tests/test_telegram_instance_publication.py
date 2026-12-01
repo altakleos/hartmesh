@@ -3,6 +3,7 @@
 import pytest
 import pytest_asyncio
 from _telegram_repository_test_support import db as db
+from _telegram_repository_test_support import unbind
 from sqlalchemy import update
 from test_telegram_bot_handlers import message
 from test_telegram_instance import instance_environment
@@ -11,7 +12,6 @@ from test_telegram_threads import close, inbound
 from app.channels.message_bus import MessageBus
 from app.telegram_bots.publication import PublicationCoordinator, PublicationRefused
 from app.telegram_bots.publication_authority import PublicationAttemptAuthority
-from deerflow.persistence.agent_instances.model import AgentConversationRow, AgentInstanceGrantRow
 
 pytestmark = pytest.mark.asyncio
 
@@ -61,10 +61,10 @@ async def test_instance_publication_refuses_changed_authority_without_bus_handof
     e = publication
     if change == "use":
         async with e.db.sessions.begin() as session:
-            await session.execute(update(AgentInstanceGrantRow).values(permissions=2))
+            await session.execute(e.db.access_lost())
     elif change == "binding":
         async with e.db.sessions.begin() as session:
-            await session.delete(await session.get(AgentConversationRow, e.thread_id))
+            await unbind(session, e.thread_id)
             from deerflow.persistence.thread_meta.model import ThreadMetaRow
 
             await session.execute(update(ThreadMetaRow).where(ThreadMetaRow.thread_id == e.thread_id).values(metadata_json={"agent_instance_id": e.link.agent_ref}))
@@ -92,16 +92,15 @@ async def test_retained_instance_reads_require_current_use_without_execution_rea
     async with e.db.sessions.begin() as writer:
         assert (await attempt.read_guard.check(writer)).id == e.link.id
     async with e.db.sessions.begin() as writer:
-        await writer.execute(update(AgentInstanceGrantRow).values(permissions=2))
+        await writer.execute(e.db.access_lost())
     with pytest.raises(ChannelExecutionProtocolError):
         await attempt.admission.authorize("source_read")
 
 
-@pytest.mark.parametrize("change", ["use", "off", "discard", "binding", "protected"])
-async def test_instance_writer_rechecks_grant_policy_binding_and_protected_provenance(publication, change):
+@pytest.mark.parametrize("change", ["use", "off", "discard", "binding"])
+async def test_instance_writer_rechecks_access_policy_and_binding(publication, change):
     from app.channels.execution import ChannelExecutionProtocolError
     from app.telegram_bots.policy import InstancePolicy
-    from deerflow.persistence.agent_instances.model import AgentProtectedContextRow
 
     e = publication
     attempt = await e.host.capture(e.link, thread_id=e.thread_id, endpoint_id=e.http_client.endpoint_id)
@@ -118,11 +117,9 @@ async def test_instance_writer_rechecks_grant_policy_binding_and_protected_prove
     else:
         async with e.db.sessions.begin() as writer:
             if change == "use":
-                await writer.execute(update(AgentInstanceGrantRow).values(permissions=2))
-            elif change == "binding":
-                await writer.delete(await writer.get(AgentConversationRow, e.thread_id))
+                await writer.execute(e.db.access_lost())
             else:
-                writer.add(AgentProtectedContextRow(thread_id=e.thread_id))
+                await unbind(writer, e.thread_id)
     async with e.db.sessions.begin() as writer:
         with pytest.raises(ChannelExecutionProtocolError):
             await attempt.create_guard.check(writer)
@@ -189,7 +186,7 @@ async def test_instance_authority_snapshot_drains_repeated_cancellation(publicat
         event.remove(e.db.engine.sync_engine, "before_cursor_execute", pause)
 
 
-@pytest.mark.parametrize("status", ["suspended", "archived"])
+@pytest.mark.parametrize("status", ["suspended", "deleted"])
 async def test_inactive_instance_cannot_publish_model_content_through_retained_read(publication, status):
     from app.channels.execution import ChannelExecutionProtocolError
     from deerflow.persistence.agent_instances.model import AgentInstanceRow

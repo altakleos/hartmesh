@@ -190,7 +190,7 @@ class DenialProjection:
             .outerjoin(event, event.operation_id == member.id)
             .outerjoin(root, and_(callback.kind.in_(["assign_start", "assign_save"]), root.id == callback.target_id))
             .outerjoin(settings, settings.owner_user_id == self.link.owner_user_id)
-            .outerjoin(supervisor, supervisor.id == query.column_descriptions[1]["entity"].supervisor_id)
+            .outerjoin(supervisor, supervisor.id == query.column_descriptions[1]["entity"].owner_id)
         )
         opening, gesture, draft = aliased(TelegramOutboxRow), aliased(TelegramCallbackRow), aliased(TelegramActRow)
         management_key = "notice:work-management:" + digest([self.link.id, self.link.binding_generation, self.intent["callback"]["id"], self.intent["query_id"]])
@@ -232,7 +232,7 @@ class DenialProjection:
             raise ProductSourceRetired()
         if (callback.link_id, callback.binding_generation, callback.chat_id) != (self.link.id, self.link.binding_generation, self.link.chat_id):
             raise ProductSourceRetired()
-        sees = agent_access.meets(rows[0][2], agent_access.INSPECT)
+        sees = agent_access.meets(rows[0][2])
         if self.intent["reason"] == "inspect":
             if sees:
                 raise ProductSourceRetired()
@@ -250,7 +250,7 @@ class DenialProjection:
                 required = assignment_permissions(start=callback.kind == "assign_start")
             if sorted(required) != self.intent["required"] or required.issubset(held):
                 raise ProductSourceRetired()
-        policy = "allowed" if rows[0][1].custody == "personal" or rows[0][3] is None else rows[0][3]
+        policy = "allowed" if rows[0][3] is None else rows[0][3]
         if (policy == "protected") is not self.intent["protected"]:
             raise ProductSourceRetired()
         members = {row[self.column + 2].id: row[self.column + 2] for row in rows if row[self.column + 2] is not None}
@@ -328,7 +328,7 @@ class WorkCallbackDenials:
             current = await prepare_attention(self.chat.views.reader, link, require_inspect=False)
             host = self.chat.host
             held, basis = await current()
-            sees = agent_access.meets(basis[0], agent_access.INSPECT)
+            sees = agent_access.meets(basis[0])
             reason = "inspect" if not sees else "manage" if row.kind in _MANAGEMENT | {"stop_attempt"} and not agent_access.manages(basis[0]) else "capability"
             if row.kind == "stop_attempt" and sees and not permissions_for(row.kind, None).issubset(held):
                 reason = "capability"

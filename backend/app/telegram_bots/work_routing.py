@@ -9,7 +9,7 @@ from app.telegram_bots.render import render
 from app.telegram_bots.split import split_html, visible_text
 from app.telegram_bots.work_requests import WorkRequestPresentation, WorkRequestRead, WorkRequestReader, present_request
 from deerflow.agent_instances import agent_access
-from deerflow.agent_instances.contract import AgentDenied, AgentPermission
+from deerflow.agent_instances.contract import AgentDenied
 from deerflow.utils.file_io import await_drained
 
 ROUTE_BUTTONS_MAX = 6
@@ -49,7 +49,6 @@ class WorkRoutingReader(WorkRequestReader):
         rows = body.get("grants") if type(body) is dict else None
         if type(rows) is not list:
             raise ChannelExecutionProtocolError()
-        required = agent_access.TAKE_PART if source.request["purpose"] == "information" else agent_access.MANAGE_WORK
         latest = max((row for row in source.responses if row["disposition"] == "wrong_recipient"), key=lambda row: (row["created_at"], row["id"]), default=None)
         excluded = latest["actor_id"] if latest else None
         users = bind_user_repo(self.links.session_factory)
@@ -59,17 +58,17 @@ class WorkRoutingReader(WorkRequestReader):
         mode = config.auth.local.enabled is False
         recipients, seen = [], set()
         for row in rows:
-            if type(row) is not dict or type(row.get("user_id")) is not str or not row["user_id"] or row["user_id"] in seen or type(row.get("permissions")) is not int or not 1 <= row["permissions"] <= 7:
+            if type(row) is not dict or type(row.get("user_id")) is not str or not row["user_id"] or row["user_id"] in seen or not agent_access.meets(row.get("access")):
                 raise ChannelExecutionProtocolError()
             identity = row["user_id"]
             seen.add(identity)
-            if identity == excluded or not agent_access.permits(row["permissions"], required):
+            if identity == excluded or not agent_access.may_answer(row["access"], source.request["purpose"]):
                 continue
             user = await users.get_user_by_id(identity)
             if user is None or account_refusal(user, sign_on_only_mode=mode) is not None:
                 continue
             name = getattr(user, "name", None) or user.email
-            recipients.append({"user_id": identity, "name": name, "permissions": row["permissions"]})
+            recipients.append({"user_id": identity, "name": name, "permissions": row["access"]})
         current = await self.read_request(link, request_id)
         await check()
         from app.telegram_bots.work_request_source import same_displayed_basis
@@ -129,7 +128,7 @@ def present_routing(value, *, locale, link, public_base_url, product="HartMesh",
         for row in recipients[:ROUTE_BUTTONS_MAX]
     ]
     if not recipients or len(recipients) > ROUTE_BUTTONS_MAX:
-        address = page_address("web.access" if not recipients else "web.request", link, request_id=request["id"], work_id=source.work["id"], permissions=AgentPermission.MANAGE | AgentPermission.INSPECT, public_base_url=public_base_url)
+        address = page_address("web.access" if not recipients else "web.request", link, request_id=request["id"], work_id=source.work["id"], permissions=agent_access.OWNER, public_base_url=public_base_url)
         if address:
             keyboard.append([{"label": "label.open_access" if not recipients else "label.choose_answerer", "url": address}])
     return WorkRequestPresentation(tuple({"kind": "text", "html": chunk, "visible_text": visible_text(chunk), "protect_content": source.protected} for chunk in split_html(html)), tuple(tuple(row) for row in canonical_keyboard(keyboard)))

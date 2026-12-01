@@ -24,6 +24,7 @@ from app.telegram_bots.work_news_sources import WorkNewsProjection, WorkNewsRead
 from app.telegram_bots.work_request_source import cleanup_ready, require_show
 from app.telegram_bots.work_result_navigation import NavigationOrigin
 from app.telegram_bots.work_stop_news import NewsClock
+from deerflow.agent_instances import agent_access
 from deerflow.persistence.telegram_bots.model import TelegramBotLinkRow, TelegramCallbackRow, TelegramOutboxRow, TelegramPersonSettingsRow
 from deerflow.utils.file_io import await_drained
 
@@ -86,7 +87,7 @@ def recipes(source, basis, identity, link):
         label = _clip(render_plain("summary.button.resume", basis["locale"], objective=" ".join(source.values["objective"].split())), 32)
         keyboard.append([{"label": "label.choice", "label_values": {"label": label}, "kind": "work_details", "target_kind": "work", "target_id": source.work_id, "payload": {"work_id": source.work_id}}])
     if not basis["concealed"] and source.key in ATTEMPT_KEYS and source.values.get("open_files"):
-        address = page_address("web.files", link, permissions=3, public_base_url=basis["public_base_url"])
+        address = page_address("web.files", link, permissions=agent_access.SHARED, public_base_url=basis["public_base_url"])
         if address:
             keyboard.append([{"label": "label.open_files", "url": address}])
     native_start = any(button.get("kind") == "work_start" for line in keyboard for button in line)
@@ -102,7 +103,7 @@ def recipes(source, basis, identity, link):
             and source.values.get("open_assignment") is True
         )
     ):
-        address = page_address("web.work", link, work_id=source.work_id, permissions=3, public_base_url=basis["public_base_url"])
+        address = page_address("web.work", link, work_id=source.work_id, permissions=agent_access.SHARED, public_base_url=basis["public_base_url"])
         if address:
             keyboard.append([{"label": "label.open_assignment", "url": address}])
     if not basis["concealed"] and source.key == "work.proposed":

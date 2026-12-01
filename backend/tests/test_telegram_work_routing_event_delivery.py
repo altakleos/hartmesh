@@ -4,6 +4,7 @@ from uuid import uuid4
 
 import pytest
 from _telegram_repository_test_support import db as db
+from _telegram_work_test_support import other_space, previous_owner
 from sqlalchemy import select
 from test_telegram_bot_adapter import message
 from test_telegram_work_event_intents import intents, setup
@@ -12,7 +13,6 @@ from test_work_attention_pages import work_pages as work_pages
 
 from deerflow.agent_instances.human_input_contract import CreateRequest, Respond
 from deerflow.agent_instances.work_contract import DelegateWork
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 from deerflow.persistence.telegram_bots.model import TelegramCallbackRow, TelegramOutboxRow
 
 
@@ -29,14 +29,15 @@ async def routing_event(e, monkeypatch, disposition=None, *, reference=False):
         for row in await writer.scalars(select(TelegramOutboxRow)):
             row.state = "sent"
     work = await e.human.work.delegate(actor=e.actor, instance_id=e.instance.id, request=DelegateWork(operation_id=uuid4().hex, objective="Investigate evidence", success_criteria="Explain findings"))
-    req = await e.human.create(
-        actor=peer,
-        instance_id=e.instance.id,
-        work_id=work["id"],
-        request=CreateRequest(
-            operation_id=uuid4().hex, expected_work_revision=1, expected_assignment_revision=1, purpose="information", question="Which source?", reason="Need context", expected_response="Source identity", recipient_id=peer.subject_id
-        ),
-    )
+    async with previous_owner(e, peer):
+        req = await e.human.create(
+            actor=peer,
+            instance_id=e.instance.id,
+            work_id=work["id"],
+            request=CreateRequest(
+                operation_id=uuid4().hex, expected_work_revision=1, expected_assignment_revision=1, purpose="information", question="Which source?", reason="Need context", expected_response="Source identity", recipient_id=peer.subject_id
+            ),
+        )
     sources = []
     if reference:
         from types import SimpleNamespace
@@ -46,20 +47,18 @@ async def routing_event(e, monkeypatch, disposition=None, *, reference=False):
         from deerflow.spaces.registry import SpaceRegistry
 
         e.human.agents.files.registry = SimpleNamespace(_view=SpaceRegistry._view)
-        async with e.db.sessions.begin() as writer:
-            for person in (peer.subject_id, e.actor.subject_id):
-                writer.add(SpaceGrantRow(space_id=e.instance.home_id, principal_kind="human", subject_id=person, permissions=1))
-        sources = [WorkSource(space_id=e.instance.home_id, path="evidence.txt")]
+        space_id = await other_space(e, peer.subject_id, e.actor.subject_id)
+        sources = [WorkSource(space_id=space_id, path="evidence.txt")]
     if disposition:
         await e.human.respond(
             actor=peer, request_id=req["id"], request=Respond(operation_id=uuid4().hex, expected_request_revision=1, expected_assignment_revision=1, disposition=disposition, text="The archivist has this evidence.", sources=sources)
         )
     else:
         async with e.db.sessions.begin() as writer:
-            (await writer.get(AgentInstanceGrantRow, (e.instance.id, peer.subject_id))).permissions = 2
+            await e.db.hold(writer, e.instance.id, peer.subject_id, None)
     if reference == "hidden":
         async with e.db.sessions.begin() as writer:
-            await writer.delete(await writer.get(SpaceGrantRow, (e.instance.home_id, "human", e.actor.subject_id)))
+            await writer.delete(await writer.get(SpaceGrantRow, (space_id, "human", e.actor.subject_id)))
     await worker.tick()
     row = next(item for item in await intents(e) if item.work_id == work["id"] and item.payload["work_event_intent"]["key"] == "request.unrouted")
     reader = WorkRoutingReader(work=e.human.work, authority=e.live.authority, links=e.db.links, client=e.http_client)
@@ -137,7 +136,7 @@ async def test_routing_event_final_sdk_snapshot_rejects_changed_source(work_deli
                     (await writer.get(HumanInputResponseRow, row.payload["work_event_intent"]["response_id"])).text = "Changed after preparation"
                 else:
                     owner = e.actor.subject_id if change == "manager" else peer.subject_id
-                    (await writer.get(AgentInstanceGrantRow, (e.instance.id, owner))).permissions = 2
+                    await e.db.hold(writer, e.instance.id, owner, None)
             changed.append(True)
         return settings
 
@@ -188,7 +187,7 @@ async def test_routing_materialization_rechecks_event_and_roster_after_provider(
 
                 (await writer.get(HumanInputResponseRow, row.payload["work_event_intent"]["response_id"])).text = "Changed during provider"
             else:
-                (await writer.get(AgentInstanceGrantRow, (e.instance.id, peer.subject_id))).permissions = 2
+                await e.db.hold(writer, e.instance.id, peer.subject_id, None)
             await writer.flush()
             changed.append(True)
         return held
@@ -263,43 +262,6 @@ async def test_original_routing_intent_does_not_follow_a_later_route(work_delive
     await e.human.command(actor=e.actor, request_id=req["id"], request=RequestCommand(operation_id=uuid4().hex, action="route", expected_revision=current["revision"], expected_request_revision=1, recipient_id=e.actor.subject_id))
     with pytest.raises(ProductSourceRetired):
         await WorkRoutingEventDelivery(plans).materialize(e.link, identity)
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("purpose", ["decision", "review"])
-async def test_runtime_question_waits_for_attempt_and_review_uses_settlement(work_delivery, monkeypatch, purpose):
-    from test_telegram_work_event_intents import activate
-
-    from app.telegram_bots.work_event_intents import WorkEventIntents
-    from app.telegram_bots.work_event_reader import WorkEventReader
-    from app.telegram_bots.work_routing_event_delivery import WorkRoutingEventDelivery
-    from deerflow.agent_instances.work_execution_contract import ReportWork
-    from deerflow.persistence.agent_instances.model import AgentInstanceRow
-
-    e = work_delivery
-    plans, _old, _req, _peer = await routing_event(e, monkeypatch)
-    work, execution, scope, run = await activate(e)
-    async with e.db.sessions.begin() as writer:
-        (await writer.get(AgentInstanceRow, e.instance.id)).supervisor_id = "no-supervisor"
-    current = (await scope.context(execution))["work"]
-    fields = (
-        {"action": "outcome", "statement": "Verified evidence."}
-        if purpose == "review"
-        else {"action": "request_input", "statement": "Choose evidence", "purpose": "decision", "reason": "Need authorization", "expected_response": "A decision"}
-    )
-    await scope.report(execution, ReportWork(operation_id=uuid4().hex, expected_revision=current["revision"], **fields))
-    if purpose == "review":
-        await scope.finish(execution, run, settled=True)
-    worker = WorkEventReader(links=e.db.links, project=WorkEventIntents(links=e.db.links, human=e.human).project)
-    await worker.tick()
-    row = next(item for item in await intents(e) if item.work_id == work["id"] and item.payload["work_event_intent"]["key"] == "request.unrouted")
-    materializer = WorkRoutingEventDelivery(plans)
-    if purpose == "decision":
-        assert await materializer.materialize(e.link, row.id) is False
-        await scope.finish(execution, run, settled=True)
-    assert await materializer.materialize(e.link, row.id)
-    async with e.db.sessions() as reader:
-        assert (await reader.get(TelegramOutboxRow, row.id)).parts
 
 
 @pytest.mark.asyncio

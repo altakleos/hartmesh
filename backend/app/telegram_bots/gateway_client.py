@@ -393,7 +393,7 @@ class GatewayClientOwner:
         """Read the bound person's largest supported discovery page."""
         if custody not in {"personal", "company"}:
             raise ChannelExecutionProtocolError()
-        return await self._get_gateway_json(owner_user_id, "/api/agent-instances", params={"custody": custody, "limit": 500}, before_dispatch=before_dispatch)
+        return await self._get_gateway_json(owner_user_id, "/api/agent-instances", params={"filter": "mine" if custody == "personal" else "shared", "limit": 500}, before_dispatch=before_dispatch)
 
     async def get_agent_instance_grants(self, owner_user_id: str, *, instance_id: str, before_dispatch) -> dict:
         if type(instance_id) is not str or not re.fullmatch(r"[0-9a-f]{32}", instance_id):

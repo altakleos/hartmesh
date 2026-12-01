@@ -28,7 +28,7 @@ async def test_route_effect_rolls_back_changes_during_final_provider_await(actio
     recipient = await e.live.users.create_user(User(email="effect-recipient@example.com"))
     recipient_id, operation_id = str(recipient.id), uuid4().hex
     async with e.db.sessions.begin() as writer:
-        writer.add(AgentInstanceGrantRow(instance_id=e.instance.id, user_id=recipient_id, permissions=3))
+        writer.add(AgentInstanceGrantRow(instance_id=e.instance.id, user_id=recipient_id))
     current_writer = ContextVar("effect_test_writer", default=None)
     original = HumanInput._project
     changed = []
@@ -51,7 +51,7 @@ async def test_route_effect_rolls_back_changes_during_final_provider_await(actio
                 now = datetime.now(UTC)
                 if change in {"recipient_grant", "manager"}:
                     identity = recipient_id if change == "recipient_grant" else e.actor.subject_id
-                    (await writer.get(AgentInstanceGrantRow, (e.instance.id, identity))).permissions = 1 if change == "recipient_grant" else 3
+                    await e.db.hold(writer, e.instance.id, identity, None if change == "recipient_grant" else "shared")
                 elif change == "recipient_disabled":
                     writer.add(DisabledIdentityRow(issuer=LOCAL_ACCOUNT_ISSUER, subject=recipient_id, disabled_at=now))
                 elif change == "binding":
@@ -87,7 +87,7 @@ async def test_route_effect_rolls_back_changes_during_final_provider_await(actio
         assert await reader.scalar(select(func.count()).select_from(HumanInputEventRow).where(HumanInputEventRow.operation_id == operation_id)) == 0
         request = await reader.get(HumanInputRequestRow, e.request["id"])
         assert request.recipient_id == e.actor.subject_id and request.request_revision == 1
-        assert (await reader.get(AgentInstanceGrantRow, (e.instance.id, recipient_id))).permissions == 3
+        assert await reader.get(AgentInstanceGrantRow, (e.instance.id, recipient_id)) is not None
 
 
 @pytest.mark.asyncio
@@ -163,14 +163,14 @@ async def test_receipt_recovery_ignores_withdrawn_fresh_route_authority(actions,
     user = await e.live.users.create_user(User(email="receipt-recipient@example.com"))
     recipient_id = str(user.id)
     async with e.db.sessions.begin() as writer:
-        writer.add(AgentInstanceGrantRow(instance_id=e.instance.id, user_id=recipient_id, permissions=3))
+        writer.add(AgentInstanceGrantRow(instance_id=e.instance.id, user_id=recipient_id))
     completed = await e.acts.route(e.link, operation_id=operation_id, request_id=e.request["id"], request_revision=1, recipient_id=recipient_id)
     assert completed.state == "done"
     async with e.db.sessions.begin() as writer:
         row = await writer.get(TelegramActRow, operation_id)
         row.state, row.result = "uncertain", None
-        (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.actor.subject_id))).permissions = 3
-        (await writer.get(AgentInstanceGrantRow, (e.instance.id, recipient_id))).permissions = 1
+        await e.db.hold(writer, e.instance.id, e.actor.subject_id, "shared")
+        await e.db.hold(writer, e.instance.id, recipient_id, None)
         writer.add(DisabledIdentityRow(issuer=LOCAL_ACCOUNT_ISSUER, subject=recipient_id, disabled_at=datetime.now(UTC)))
         (await writer.get(TelegramBotLinkRow, e.link.id)).acts_paused_since = datetime.now(UTC)
 

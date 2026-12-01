@@ -361,8 +361,8 @@ def employee(compose, session):
     root = compose.state["inventory"][slot]["mount_path"] + "/data"
     # The pre-run Space WRITE route is available now; composer transfers are
     # stage-four qualification and must not be claimed by this setup.
-    space = session.request("GET", f"/api/spaces/{instance['home_id']}").json()
-    session.request("PUT", f"/api/spaces/{instance['home_id']}/content", params={"path": "uploads/input.txt", "generation": space["generation"], "operation_id": uuid.uuid4().hex, "create": True}, content=MARKER)
+    session.request("GET", f"/api/spaces/{instance['home_id']}", expected=404)
+    session.request("PUT", f"/api/agent-instances/{instance['id']}/home/content", params={"path": "uploads/input.txt", "operation_id": uuid.uuid4().hex}, content=MARKER)
     return {"instance": instance, "thread_id": thread["thread_id"], "slot": slot, "root": root, "definition": definition["name"]}
 
 
@@ -384,7 +384,7 @@ def read_workspace_attachment(compose, attachment_id, *, timeout):
         "'attachment_id',a.id,'incarnation',a.incarnation,'actor_kind',a.actor_kind,'actor_id',a.actor_id,"
         "'host_id',a.host_id,'container_id',a.container_id,'phase',a.phase,"
         "'fenced_by_kind',a.fenced_by_kind,'fenced_by_id',a.fenced_by_id,'fence_reason',a.fence_reason,'fenced_at',a.fenced_at,"
-        "'instance_id',i.id,'instance_owner_id',i.owner_id,'instance_generation',i.generation,'instance_status',i.status,'instance_custody',i.custody,"
+        "'instance_id',i.id,'instance_owner_id',i.owner_id,'instance_generation',i.generation,'instance_status',i.status,'instance_sharing',i.sharing,"
         "'home_id',h.id,'home_generation',h.generation,'home_status',h.status,'home_custody_kind',h.custody_kind,"
         "'home_custodian_kind',h.custodian_kind,'home_custodian_id',h.custodian_id,"
         "'mount_space_id',m.space_id,'mount_generation',m.generation,'mount_alias',m.alias,'mount_writable',m.writable"
@@ -1570,7 +1570,7 @@ def test_creation_past_the_count_is_refused_for_each_kind(compose, session, empl
         previous_in_use = company_count["in_use"]
         last = create_agent(session, employee, "company", "Counted AI employee " + uuid.uuid4().hex)
         listed = listed_agent(compose, last["id"])
-        assert listed["kind"] == "employee" and compose.state["inventory"][listed["space"]["slot_id"]]["kind"] == "synth"
+        assert listed["owner_id"] == session.user["id"] and compose.state["inventory"][listed["space"]["slot_id"]]["kind"] == "synth"
         company_count = session.request("GET", "/api/features").json()["agent_instances"]["synths"]
         assert company_count["in_use"] == previous_in_use + 1
     assert last is not None
@@ -1598,7 +1598,7 @@ def test_deleted_agents_slot_is_reused_by_the_same_kind_at_once(compose, session
         assert eventually(lambda: listed_agent(compose, previous["id"], all=True)["space"]["release"] == "done", timeout=180, interval=15)
     replacement = create_agent(session, employee, "company", "Replacement AI employee")
     listed = listed_agent(compose, replacement["id"])
-    assert listed["space"]["slot_id"] == slot and listed["kind"] == "employee"
+    assert listed["space"]["slot_id"] == slot and listed["sharing"] == "shared"
     assert compose.state["inventory"][slot]["kind"] == "synth"
     assert synth_slots(compose) == compose.state["synth_slots_in_use"]
     session.request("POST", f"/api/agent-instances/{previous['id']}/lifecycle", json={"operation_id": uuid.uuid4().hex, "generation": removed["instance"]["generation"], "action": "restore"}, expected=404)
@@ -1634,8 +1634,7 @@ def test_a_question_in_an_assignment_blocks_it_and_reaches_the_supervisor(compos
     assert settled["status"] == "blocked" and settled["human_input_request_id"]
     request = session.request("GET", "/api/human-input/" + settled["human_input_request_id"]).json()
     assert request["question"] == "Which input should I use for this assignment?"
-    assert employee["instance"]["supervisor"]["kind"] == "human"
-    assert request["recipient_id"] == employee["instance"]["supervisor"]["subject_id"] == session.user["id"] and not request["needs_routing"]
+    assert request["recipient_id"] == employee["instance"]["owner_id"] == session.user["id"] and not request["needs_routing"]
     stored = messages(session, context)
     assert not any(
         message.get("name") == "ask_clarification"

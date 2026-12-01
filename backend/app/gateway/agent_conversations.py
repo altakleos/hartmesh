@@ -5,9 +5,10 @@ from contextlib import asynccontextmanager
 
 from fastapi import HTTPException
 
+from app.gateway.refusals import SynthUnavailable
 from app.gateway.request_path import get_request_route_path
 from app.gateway.routers.spaces import _actor
-from deerflow.agent_instances.contract import AgentDenied, AgentPermission
+from deerflow.agent_instances.contract import AgentDenied
 from deerflow.agent_instances.conversations import AgentConversations
 
 
@@ -19,13 +20,14 @@ def _authority(request):
     return getattr(getattr(app, "state", None), "agent_conversations", None)
 
 
-async def require_conversation(request, thread_id, *, permission=AgentPermission.INSPECT):
+async def require_conversation(request, thread_id):
+    """The read rule for a synth's thread; False for a thread no synth has."""
     authority = _authority(request)
     if not isinstance(authority, AgentConversations) or await authority.binding(thread_id) is None:
         return False
     actor = await _actor(request)
-    if not await authority.allowed(actor=actor, thread_id=thread_id, permission=permission):
-        raise HTTPException(404, "Agent conversation is unavailable")
+    if not await authority.allowed(actor=actor, thread_id=thread_id):
+        raise SynthUnavailable()
     request.state.agent_conversation_thread_id = thread_id
     return True
 
@@ -39,18 +41,9 @@ async def admit_request(request):
     if len(parts) < 3 or parts[:2] != ["api", "threads"] or parts[2] in {"search", "count"}:
         return
     thread_id = parts[2]
-    permission = AgentPermission.INSPECT if request.method in {"GET", "HEAD"} else AgentPermission.MANAGE
     suffix = parts[3:]
-    if request.method == "POST" and suffix in (["runs"], ["runs", "stream"], ["runs", "wait"]):
-        permission = AgentPermission.USE
-    if request.method == "POST" and len(suffix) == 3 and suffix[0] == "subagent-batches" and suffix[2] == "cancel":
-        permission = AgentPermission.USE
-    if (request.method == "POST" and len(suffix) == 3 and suffix[0] == "runs" and suffix[2] == "cancel") or (len(suffix) == 3 and suffix[0] == "runs" and suffix[2] == "stream"):
-        permission = AgentPermission.INSPECT
-    if not await require_conversation(request, thread_id, permission=permission):
+    if not await require_conversation(request, thread_id):
         return
-    if permission == AgentPermission.USE:
-        await require_conversation(request, thread_id)
     # These legacy paths resolve requester-owned directories, browser sessions,
     # external publications or scheduler identities. They are not instance views.
     if suffix and suffix[0] in {"files", "uploads", "workspace", "browser", "share", "publish", "publications", "scheduled-tasks"}:
@@ -62,10 +55,7 @@ async def admit_request(request):
 async def require_run_cancellation(request, record):
     if not await require_conversation(request, record.thread_id):
         return
-    actor = await _actor(request)
-    permission = AgentPermission.USE if record.user_id == actor.subject_id else AgentPermission.MANAGE
-    await require_conversation(request, record.thread_id, permission=permission)
-    return actor.subject_id
+    return (await _actor(request)).subject_id
 
 
 def guard_response(request, response):
@@ -98,7 +88,7 @@ async def execution_for_run(request, thread_id, *, require_ready=False):
     try:
         return await authority.execution(actor=await _actor(request), thread_id=thread_id, require_ready=require_ready)
     except AgentDenied:
-        raise HTTPException(404, "Agent conversation is unavailable") from None
+        raise SynthUnavailable() from None
 
 
 @asynccontextmanager
@@ -147,7 +137,7 @@ async def inspection_for_read(request, thread_id, *, user_id=None):
     try:
         return await authority.inspection(actor=actor, thread_id=thread_id)
     except AgentDenied:
-        raise HTTPException(404, "Agent conversation is unavailable") from None
+        raise SynthUnavailable() from None
 
 
 async def reject_legacy_binding(request, thread_id):

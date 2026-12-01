@@ -67,7 +67,8 @@ _REFUSALS = {
     "token-same": (409, "This is the token this bot already has."),
     "limit-person": (409, "You have as many Telegram bots as one person may have here."),
     "limit-deployment": (409, "This deployment has as many Telegram bots as it allows."),
-    "agent-not-found": (404, "That custom agent, AI assistant or AI employee is not available to you."),
+    "agent-not-found": (404, "That custom agent is not available to you."),
+    "unavailable": (404, "This synth is not available."),
     "not-found": (404, "That bot is not one of yours."),
     "already-connected": (409, "This bot is already connected to a Telegram account."),
     "not-connected": (409, "This bot is not connected to a Telegram account."),
@@ -76,7 +77,6 @@ _REFUSALS = {
     "manage-required": (403, "You must manage this AI employee and be able to see all its work."),
     "policy-off": (409, "A manager turned Telegram off for this AI employee."),
     "execution-unavailable": (409, "AI assistants and AI employees cannot run on this deployment right now."),
-    "agent-personal": (409, "An AI assistant's owner controls who can reach it through its access settings."),
 }
 
 
@@ -208,7 +208,7 @@ async def _agent_name(request: Request, link) -> str | None:
 
 
 async def _instance_view(request, link):
-    from deerflow.agent_instances.contract import AgentDenied, AgentPermission
+    from deerflow.agent_instances.contract import AgentDenied
     from deerflow.spaces.contract import PrincipalRef
 
     agents = getattr(request.app.state, "agent_instances", None)
@@ -216,7 +216,7 @@ async def _instance_view(request, link):
         return None
     try:
         await _require(request, "agents:read")
-        return await await_drained(agents.get(actor=PrincipalRef("human", link.owner_user_id), instance_id=link.agent_ref, permission=AgentPermission.USE))
+        return await await_drained(agents.get(actor=PrincipalRef("human", link.owner_user_id), instance_id=link.agent_ref))
     except (AgentDenied, Refusal):
         return None
 
@@ -257,7 +257,7 @@ async def _bot(request: Request, link) -> dict:
         "delivery_failed": failed,
         "webhook_host": link.webhook_host,
         "topics_enabled": link.topics_enabled,
-        "policy": await InstancePolicy(links.session_factory).get(instance.id) if instance is not None and instance.custody == "company" else None,
+        "policy": await InstancePolicy(links.session_factory).get(instance.id) if instance is not None else None,
         "last_update_at": link.last_update_at,
         "created_at": link.created_at,
     }
@@ -382,11 +382,11 @@ async def _target(request: Request, owner: str, kind, ref, *, writer=None, expec
 
 
 async def _instance_target(request, owner, ref, *, writer=None, expected_service=None, creating=True):
-    """Use precedes policy/readiness; the final writer borrows current grant authority."""
+    """Access precedes policy/readiness; the final writer asks for it again under the synth's row."""
     from app.gateway.storage_spaces import require_execution
     from app.telegram_bots.policy import POLICIES, InstancePolicy
     from deerflow.agent_instances import agent_access
-    from deerflow.agent_instances.contract import AgentDenied, AgentPermission, ExecutionUnavailable
+    from deerflow.agent_instances.contract import AgentDenied, ExecutionUnavailable
     from deerflow.agent_instances.service import AgentInstances
     from deerflow.persistence.agent_instances.model import AgentInstanceRow
     from deerflow.persistence.telegram_bots.model import TelegramInstancePolicyRow
@@ -395,27 +395,27 @@ async def _instance_target(request, owner, ref, *, writer=None, expected_service
     await _require(request, "agents:read")
     agents = getattr(request.app.state, "agent_instances", None)
     if type(agents) is not AgentInstances or expected_service is not None and agents is not expected_service:
-        raise Refusal("agent-not-found")
+        raise Refusal("unavailable")
     if agents.directory.session_factory.kw.get("bind") is not _links(request).session_factory.kw.get("bind"):
-        raise Refusal("agent-not-found")
+        raise Refusal("unavailable")
     actor = PrincipalRef("human", owner)
     try:
         if writer is None:
-            view = await agents.get(actor=actor, instance_id=ref, permission=AgentPermission.USE)
+            view = await agents.get(actor=actor, instance_id=ref)
         else:
             # The instance lock is also the policy writer's first lock. Reading
             # an absent policy here cannot race an off upsert past this commit.
             view = await writer.scalar(select(AgentInstanceRow).where(AgentInstanceRow.id == ref).with_for_update())
-            held = await agent_access.access(writer, ref, owner, AgentPermission.USE, lock=True)
+            held = await agent_access.access(writer, ref, owner)
             if not callable(getattr(agents.directory.human, "in_session", None)):
-                raise Refusal("agent-not-found")
+                raise Refusal("unavailable")
             if held is None:
-                raise Refusal("agent-not-found")
+                raise Refusal("unavailable")
     except AgentDenied:
-        raise Refusal("agent-not-found") from None
-    if view is None or view.status not in ({"active", "suspended"} if creating else {"active", "suspended", "archived"}):
-        raise Refusal("agent-not-found")
-    if creating and view.custody == "company":
+        raise Refusal("unavailable") from None
+    if view is None or view.status not in {"active", "suspended"}:
+        raise Refusal("unavailable")
+    if creating:
         if writer is None:
             policy = await InstancePolicy(_links(request).session_factory).get(ref)
         else:
@@ -431,7 +431,7 @@ async def _instance_target(request, owner, ref, *, writer=None, expected_service
     if writer is not None:
         await _confirm_instance_target(request, owner, agents, writer)
     if getattr(request.app.state, "agent_instances", None) is not agents:
-        raise Refusal("agent-not-found")
+        raise Refusal("unavailable")
     return agents
 
 
@@ -443,13 +443,13 @@ async def _confirm_instance_target(request, owner, agents, writer, *, first_link
     await _live(request, first_link=first_link)
     await _require(request, "threads:write", "runs:create", "agents:read")
     if getattr(request.app.state, "agent_instances", None) is not agents:
-        raise Refusal("agent-not-found")
+        raise Refusal("unavailable")
     try:
         await agents._human(PrincipalRef("human", owner), session=writer)
     except AgentDenied:
-        raise Refusal("agent-not-found") from None
+        raise Refusal("unavailable") from None
     if getattr(request.app.state, "agent_instances", None) is not agents:
-        raise Refusal("agent-not-found")
+        raise Refusal("unavailable")
 
 
 @router.get("")
@@ -460,7 +460,7 @@ async def list_bots(request: Request, owner: str = Depends(_caller)) -> dict:
     except Refusal:
         links = None  # No database: nothing is kept, and the answer says so.
     rows = await links.list_for_owner(owner) if links is not None else []
-    policies, readers = await _visible_instance_settings(request, owner, links) if links is not None else ([], [])
+    policies = await _visible_instance_settings(request, owner, links) if links is not None else []
     return {
         "bots": [await _bot(request, row) for row in rows],
         "limits": {"per_person": config.max_bots_per_person, "used": len(rows)},
@@ -469,7 +469,8 @@ async def list_bots(request: Request, owner: str = Depends(_caller)) -> dict:
         "pending_creation": None,
         "removed_bots": await await_drained(links.removed_for_owner(owner)) if links is not None else [],
         "policies": policies,
-        "read_by_others": readers,
+        # Only the person in it and the synth read a Telegram conversation.
+        "read_by_others": [],
     }
 
 
@@ -480,31 +481,25 @@ async def removed_seen(event_id: str, request: Request, owner: str = Depends(_ca
 
 
 async def _visible_instance_settings(request, owner, links):
-    from app.telegram_bots.authority import read_by_others
     from app.telegram_bots.policy import InstancePolicy
-    from deerflow.agent_instances import agent_access
     from deerflow.spaces.contract import PrincipalRef
 
     agents = getattr(request.app.state, "agent_instances", None)
     if agents is None:
-        return [], []
+        return []
     try:
         await _require(request, "agents:read")
     except Refusal:
-        return [], []
-    policies, readers, offset = [], [], 0
+        return []
+    policies, offset = [], 0
     policy = InstancePolicy(links.session_factory)
     while True:
         views = await await_drained(agents.list(actor=PrincipalRef("human", owner), limit=500, offset=offset, include_provisioning=False))
         for view in views:
-            if not agent_access.meets(view.permissions, agent_access.USE):
-                continue
-            if view.custody == "company" and (value := await policy.get(view.id)) != "allowed":
+            if (value := await policy.get(view.id)) != "allowed":
                 policies.append({"instance_id": view.id, "policy": value})
-            if await read_by_others(owner, view, session_factory=links.session_factory):
-                readers.append(view.id)
         if len(views) < 500:
-            return policies, readers
+            return policies
         offset += len(views)
 
 
@@ -525,12 +520,12 @@ async def _policy_manager(request: Request, owner: str, instance_id: str, *, wri
 
     agents = getattr(request.app.state, "agent_instances", None)
     if agents is None:
-        raise Refusal("manage-required")
+        raise Refusal("unavailable")
     try:
         actor = PrincipalRef("human", owner)
-        required = agent_access.MANAGE_WORK
         if writer is None:
-            view = await await_drained(agents.get(actor=actor, instance_id=instance_id, permission=required))
+            view = await await_drained(agents.get(actor=actor, instance_id=instance_id))
+            held = view.access
         else:
             # Match the instance lifecycle/grant writer's row lock. Do not open
             # a second session while the policy writer owns the connection.
@@ -538,14 +533,14 @@ async def _policy_manager(request: Request, owner: str, instance_id: str, *, wri
             if bind is None or writer.get_bind() is not getattr(bind, "sync_engine", bind) or not callable(getattr(agents.directory.human, "in_session", None)):
                 raise Refusal("manage-required")
             view = await writer.scalar(select(AgentInstanceRow).where(AgentInstanceRow.id == instance_id).with_for_update())
-            held = await agent_access.owner(writer, instance_id, owner, required, lock=True)
+            held = await agent_access.access(writer, instance_id, owner)
             await agents._human(actor, session=writer)
-            if view is None or view.status == "deleted" or held is None:
-                raise Refusal("manage-required")
     except AgentDenied:
-        raise Refusal("manage-required") from None
-    if view.custody == "personal":
-        raise Refusal("agent-personal")
+        raise Refusal("unavailable") from None
+    if not agent_access.meets(held):
+        raise Refusal("unavailable")
+    if not agent_access.manages(held):
+        raise Refusal("manage-required")
     return view
 
 

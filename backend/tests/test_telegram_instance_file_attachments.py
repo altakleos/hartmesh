@@ -8,7 +8,6 @@ from test_telegram_instance_file_puts import runner
 from test_telegram_instance_publication import publication as publication
 
 from deerflow.agent_instances.contract import AgentDenied
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 from deerflow.persistence.spaces.model import SpaceRow
 
 pytestmark = pytest.mark.asyncio
@@ -46,7 +45,7 @@ async def test_composer_rejects_home_change_and_lost_use(file_admission, monkeyp
     with pytest.raises(ValueError, match="file-target-changed"):
         await service.composer_files(e.link, [file], authority=e.live.authority, current=lambda: e.active[0])
     async with e.db.sessions.begin() as writer:
-        await writer.execute(update(AgentInstanceGrantRow).values(permissions=2))
+        await writer.execute(e.db.access_lost())
     with pytest.raises(AgentDenied):
         await service.composer_files(e.link, [file], authority=e.live.authority, current=lambda: e.active[0])
 
@@ -62,7 +61,7 @@ async def test_composer_rechecks_use_after_access_capture(file_admission, monkey
     async def revoked(*args, **kwargs):
         access = await original(*args, **kwargs)
         async with e.db.sessions.begin() as writer:
-            await writer.execute(update(AgentInstanceGrantRow).values(permissions=2))
+            await writer.execute(e.db.access_lost())
         return access
 
     monkeypatch.setattr(module, "prepare_file_write", revoked)
@@ -220,7 +219,7 @@ async def test_late_receipt_change_rolls_back_pending_metadata(file_admission, m
         if session is not None and not changed:
             changed.append(True)
             if change == "use":
-                await session.execute(update(AgentInstanceGrantRow).values(permissions=2))
+                await session.execute(e.db.access_lost())
             elif change == "home":
                 await session.execute(update(SpaceRow).where(SpaceRow.id == e.home.id).values(generation=SpaceRow.generation + 1))
             else:
@@ -251,7 +250,7 @@ async def test_late_use_loss_prevents_composer_return(file_admission, monkeypatc
 
     async def late(self, file, *, session=None):
         saved = await original(self, file, session=session)
-        await session.execute(update(AgentInstanceGrantRow).values(permissions=2))
+        await session.execute(e.db.access_lost())
         return saved
 
     monkeypatch.setattr(FileReceiptReader, "completed", late)

@@ -64,8 +64,7 @@ async def test_unfinished_expiry_keeps_younger_intent_and_releases_the_old_home_
         assert (await session.get(AgentInstanceRow, young.id)).status == "provisioning"
         if with_home:
             assert (await session.execute(select(SpaceBackingRow).where(SpaceBackingRow.space_id == old.home_id))).scalar_one_or_none() is None
-    kind = "assistant" if custody == "personal" else "employee"
-    assert f"agents: unfinished {kind} {old.id} removed after 24 hours" in caplog.text
+    assert f"agents: unfinished synth {old.id} removed after 24 hours" in caplog.text
     if with_home:
         assert slot not in agents.files.bound_slots[recorded] and slot not in agents.files.unclaimed_slots[recorded]
         replacement = await pending_creation(agents, with_home=True, custody=custody)
@@ -441,7 +440,7 @@ async def test_execution_checks_only_the_requested_home_and_ignores_a_freed_bind
     assert (await ss.execution_state(app, second.id)).reason == "space-not-assigned"
 
 
-@pytest.mark.parametrize("status", ["provisioning", "active", "suspended", "archived", "deleted"])
+@pytest.mark.parametrize("status", ["provisioning", "active", "suspended", "deleted"])
 @pytest.mark.asyncio
 async def test_allowance_counts_every_non_deleted_agent_status(startup, status):
     from test_agent_instances import create

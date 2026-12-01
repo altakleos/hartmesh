@@ -38,6 +38,7 @@ export function agent(
     generation: 1,
     status: "active",
     home_id: HOME_ID,
+    home_generation: 1,
     permissions: 7,
     activity: {
       running_runs: 0,
@@ -438,7 +439,14 @@ export async function setupAgents(
         },
       });
     if (path.endsWith("/grants"))
-      return route.fulfill({ json: { grants: state.grants } });
+      return route.fulfill({
+        json: {
+          grants: state.grants.map(({ user_id, permissions }) => ({
+            user_id,
+            access: permissions & 4 ? "owner" : "shared",
+          })),
+        },
+      });
     if (path.endsWith("/history"))
       return route.fulfill({ json: { events: state.history } });
     if (path.endsWith("/work"))
@@ -515,7 +523,8 @@ export async function setupAgents(
         instances:
           state.visible &&
           !state.withdrawn &&
-          state.instance.custody === url.searchParams.get("custody")
+          (state.instance.custody === "personal") ===
+            (url.searchParams.get("filter") === "mine")
             ? [state.instance]
             : [],
         ai_assistants: state.feature.agent_instances!.ai_assistants,

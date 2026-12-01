@@ -9,7 +9,6 @@ from test_telegram_work_management_delivery import prepare_management
 from test_telegram_work_source_delivery import work_delivery as work_delivery
 from test_work_attention_pages import work_pages as work_pages
 
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 from deerflow.persistence.telegram_bots.model import TelegramBotLinkRow, TelegramCallbackRow, TelegramOutboxRow
 
 
@@ -29,7 +28,7 @@ async def test_management_private_sdk_send_rechecks_final_authority_and_reservat
             changed.append(True)
             async with e.db.sessions.begin() as writer:
                 if drift == "grant":
-                    (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.link.owner_user_id))).permissions = 3
+                    await e.db.hold(writer, e.instance.id, e.link.owner_user_id, "shared")
                 elif drift == "generation":
                     (await writer.get(TelegramBotLinkRow, e.link.id)).binding_generation += 1
                 else:

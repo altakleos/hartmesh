@@ -9,6 +9,7 @@ from test_agent_instances import create
 from test_agent_instances import instances as instances
 from test_agent_lifecycle import lifecycle_fixture
 
+from app.gateway.refusals import UNAVAILABLE
 from deerflow.agent_instances.contract import AgentConflict
 from deerflow.persistence.agent_instances.model import AgentInstanceRow, AgentLifecycleRow
 from deerflow.persistence.spaces.files import SpaceBackingRow
@@ -21,8 +22,8 @@ from deerflow.spaces.recovery import SpaceRecovery
 @pytest.mark.parametrize("custody", ["personal", "company"])
 async def test_finalize_marks_the_agent_and_its_space_deleted_in_one_transaction(instances, custody):
     agents, _authority, sf, lifecycle, _attachments, _provider, _memory = await lifecycle_fixture(instances)
-    agent = await create(agents, custody=custody, supervisor=BOB if custody == "company" else ALICE)
-    home = await agents.files.registry.get(actor=ALICE, space_id=agent.home_id)
+    agent = await create(agents, custody=custody, shared_with=BOB if custody == "company" else None)
+    home = await agents.files.registry.get(actor=agent.principal, space_id=agent.home_id)
     key = operation()
     answer = await lifecycle.change(actor=ALICE, instance_id=agent.id, expected_generation=agent.generation, operation_id=key, action="delete")
     assert answer["complete"] and answer["instance"].status == "deleted"
@@ -88,7 +89,7 @@ async def test_restore_of_a_deleted_agent_is_hidden_and_writes_no_new_intent(ins
     key = operation()
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test", cookies={"access_token": "fixture"}) as client:
         response = await client.post(f"/api/agent-instances/{agent.id}/lifecycle", json={"generation": removed["instance"].generation, "operation_id": key, "action": "restore"})
-        assert response.status_code == 404 and response.json() == {"detail": "Resource or file is unavailable"}, response.text
+        assert response.status_code == 404 and response.json() == UNAVAILABLE, response.text
     async with sf() as session:
         assert await session.get(AgentLifecycleRow, (agent.id, key)) is None
         assert (await session.get(AgentInstanceRow, agent.id)).status == (await session.get(SpaceRow, agent.home_id)).status == "deleted"
@@ -98,7 +99,7 @@ async def test_restore_of_a_deleted_agent_is_hidden_and_writes_no_new_intent(ins
 async def test_historical_completed_delete_never_retroactively_deletes_an_active_home(instances):
     agents, _authority, sf, lifecycle, _attachments, _provider, _memory = await lifecycle_fixture(instances)
     agent = await create(agents)
-    home = await agents.files.registry.get(actor=ALICE, space_id=agent.home_id)
+    home = await agents.files.registry.get(actor=agent.principal, space_id=agent.home_id)
     key = operation()
     async with sf() as session, session.begin():
         row = await session.get(AgentInstanceRow, agent.id)

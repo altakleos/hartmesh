@@ -17,8 +17,7 @@ from deerflow.spaces.contract import Permission
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("work_exports", ["review"], indirect=True)
-@pytest.mark.parametrize("mode", ["normal", "url_fallback", "no_access", "attempt_changed", "refresh_after_warning", "foreign_origin"])
+@pytest.mark.parametrize("work_exports,mode", [("external_review", "no_access"), *(("review", mode) for mode in ("normal", "url_fallback", "attempt_changed", "refresh_after_warning", "foreign_origin"))], indirect=["work_exports"])
 async def test_warning_url_uses_exact_outcome_attempt_and_durable_plain_fallback(work_exports, monkeypatch, mode):
     e = work_exports
     e.plans.outbox.config = e.plans.outbox.config.model_copy(update={"public_base_url": "https://example.test"})
@@ -40,7 +39,7 @@ async def test_warning_url_uses_exact_outcome_attempt_and_durable_plain_fallback
         expected = "https://example.test/workspace/chats/" + attempt.thread_id
     if mode == "no_access":
         async with e.db.sessions.begin() as writer:
-            (await writer.get(SpaceGrantRow, (e.home.id, "human", e.actor.subject_id))).permissions = int(Permission.READ)
+            (await writer.get(SpaceGrantRow, (e.source_space.id, "human", e.actor.subject_id))).permissions = int(Permission.READ)
     else:
         await e.files.remove(actor=e.instance.principal, space_id=e.home.id, expected_generation=e.home.generation, operation_id=uuid4().hex, path="outputs/result.txt")
     sdk = e.channel.bot.request

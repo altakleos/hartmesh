@@ -15,26 +15,26 @@ from test_agent_execution_runtime import execution
 from test_sandbox_middleware import _make_tool_call_request, _NetworkPolicyProvider
 
 from deerflow.agent_instances import runtime
-from deerflow.agent_instances.contract import AgentInstance, AgentPermission, Refusal
+from deerflow.agent_instances.contract import AgentInstance, Refusal
 from deerflow.agent_instances.conversations import AGENT_EXECUTION_CONTEXT_KEY
 from deerflow.sandbox.middleware import SandboxMiddleware
 from deerflow.sandbox.sandbox_provider import reset_sandbox_provider, set_sandbox_provider
 
 
-def agent_context(*, manage=True, work=False, custody="company", **extra):
+def agent_context(*, manage=True, work=False, sharing="shared", **extra):
     bound = execution()
-    identity = vars(bound.instance) | {"custody": custody, "owner_id": "creator" if custody == "personal" else None}
-    bound = replace(bound, instance=AgentInstance(**identity, permissions=AgentPermission(7 if manage else 3)), work=SimpleNamespace() if work else None)
+    identity = vars(bound.instance) | {"sharing": sharing}
+    bound = replace(bound, instance=AgentInstance(**identity, access="owner" if manage else "shared"), work=SimpleNamespace() if work else None)
     return {AGENT_EXECUTION_CONTEXT_KEY: bound, **extra}
 
 
-@pytest.mark.parametrize("custody", ["personal", "company"])
-def test_network_card_allowed_has_three_answers(custody):
+@pytest.mark.parametrize("sharing", ["private", "shared"])
+def test_network_card_allowed_has_three_answers(sharing):
     assert runtime.network_card_allowed(None) is None
     assert runtime.network_card_allowed({AGENT_EXECUTION_CONTEXT_KEY: {"forged": True}}) is None
-    assert runtime.network_card_allowed(agent_context(custody=custody)) is True
-    assert runtime.network_card_allowed(agent_context(custody=custody, manage=False)) is False
-    assert runtime.network_card_allowed(agent_context(custody=custody, work=True)) is False
+    assert runtime.network_card_allowed(agent_context(sharing=sharing)) is True
+    assert runtime.network_card_allowed(agent_context(sharing=sharing, manage=False)) is False
+    assert runtime.network_card_allowed(agent_context(sharing=sharing, work=True)) is False
 
 
 def test_requester_can_manage_reads_the_admitted_execution_and_does_no_io():

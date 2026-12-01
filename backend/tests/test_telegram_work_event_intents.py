@@ -4,6 +4,7 @@ from uuid import uuid4
 
 import pytest
 from _telegram_repository_test_support import db as db
+from _telegram_work_test_support import previous_owner
 from sqlalchemy import select
 from test_telegram_work_actions import actions as actions
 
@@ -23,7 +24,7 @@ async def setup(e):
     person = await e.live.users.create_user(User(email="event-peer@example.com"))
     peer = PrincipalRef("human", str(person.id))
     async with e.db.sessions.begin() as writer:
-        writer.add(AgentInstanceGrantRow(instance_id=e.instance.id, user_id=peer.subject_id, permissions=7))
+        writer.add(AgentInstanceGrantRow(instance_id=e.instance.id, user_id=peer.subject_id))
     await WorkEventCursors(e.db.links).initialize()
     projection = WorkEventIntents(links=e.db.links, human=e.human)
     return peer, WorkEventReader(links=e.db.links, project=projection.project)
@@ -31,14 +32,15 @@ async def setup(e):
 
 async def request(e, peer, purpose="information"):
     work = await e.human.work.delegate(actor=e.actor, instance_id=e.instance.id, request=DelegateWork(operation_id=uuid4().hex, objective="Investigate the guide", success_criteria="Explain findings"))
-    result = await e.human.create(
-        actor=peer,
-        instance_id=e.instance.id,
-        work_id=work["id"],
-        request=CreateRequest(
-            operation_id=uuid4().hex, expected_work_revision=1, expected_assignment_revision=1, purpose=purpose, question="Which source?", reason="Need context", expected_response="Source identity", recipient_id=e.actor.subject_id
-        ),
-    )
+    async with previous_owner(e, peer):
+        result = await e.human.create(
+            actor=peer,
+            instance_id=e.instance.id,
+            work_id=work["id"],
+            request=CreateRequest(
+                operation_id=uuid4().hex, expected_work_revision=1, expected_assignment_revision=1, purpose=purpose, question="Which source?", reason="Need context", expected_response="Source identity", recipient_id=e.actor.subject_id
+            ),
+        )
     return work, result
 
 
@@ -200,9 +202,8 @@ async def test_actual_activation_and_review_settlement_resolve_exact_attempt(act
 
 
 @pytest.mark.asyncio
-async def test_unrouted_review_has_intent_even_without_a_separate_request_event(actions):
+async def test_a_review_without_an_owner_tells_the_requester_that_it_waits_and_asks_nobody(actions):
     from deerflow.agent_instances.work_execution_contract import ReportWork
-    from deerflow.persistence.agent_instances.model import AgentInstanceRow
 
     e = actions
     _peer, worker = await setup(e)
@@ -210,11 +211,11 @@ async def test_unrouted_review_has_intent_even_without_a_separate_request_event(
     current = await e.human.work.get(actor=e.actor, instance_id=e.instance.id, work_id=work["id"])
     await scope.report(execution, ReportWork(operation_id=uuid4().hex, expected_revision=current["revision"], action="outcome", statement="Verified findings."))
     async with e.db.sessions.begin() as writer:
-        (await writer.get(AgentInstanceRow, e.instance.id)).supervisor_id = "missing-person"
+        await e.db.hold(writer, e.instance.id, e.actor.subject_id, "shared")
     await scope.finish(execution, run, settled=True)
     assert await worker.tick() == 1
     keys = {row.payload["work_event_intent"]["key"] for row in await intents(e)}
-    assert {"request.unrouted", "result.waiting_review"} <= keys
+    assert "result.waiting_review" in keys and "request.unrouted" not in keys
 
 
 @pytest.mark.asyncio
@@ -288,7 +289,9 @@ async def test_cancelled_attempt_uses_its_intervening_command_actor(actions, cau
     if cause:
         current = await e.human.work.get(actor=e.actor, instance_id=e.instance.id, work_id=work["id"])
         extra = {"attempt_id": scope.attempt_id} if cause == "stop" else {"objective": "Changed assignment"} if cause == "edit" else {}
-        await e.human.work.command(actor=e.actor if own else peer, instance_id=e.instance.id, work_id=work["id"], request=command(current, cause, **extra), can_stop=True)
+        actor = e.actor if own else peer
+        async with previous_owner(e, actor):
+            await e.human.work.command(actor=actor, instance_id=e.instance.id, work_id=work["id"], request=command(current, cause, **extra), can_stop=True)
     run.status = "interrupted"
     await scope.finish(execution, run, settled=True)
     assert await worker.tick() == 1
@@ -340,7 +343,8 @@ async def test_review_commands_notify_original_requester_once(actions, action, k
     if action == "accept":
         req = await e.human.get(actor=peer, request_id=current["human_input_request_id"])
         extra["request_basis"] = {"id": req["id"], "revision": req["revision"], "request_revision": req["request_revision"], "response_ids": []}
-    await e.human.work.command(actor=peer, instance_id=e.instance.id, work_id=work["id"], request=command(current, action, **extra))
+    async with previous_owner(e, peer):
+        await e.human.work.command(actor=peer, instance_id=e.instance.id, work_id=work["id"], request=command(current, action, **extra))
     assert await worker.tick() == 1
     rows = [row for row in await intents(e) if row.payload["work_event_intent"]["key"] == key]
     assert len(rows) == 1 and rows[0].payload["work_event_intent"]["attempt_id"] == scope.attempt_id
@@ -354,7 +358,8 @@ async def test_later_recipient_answer_does_not_replace_old_recipients_rerouted_n
     peer, worker = await setup(e)
     _work, req = await request(e, peer)
     await worker.tick()
-    await e.human.command(actor=peer, request_id=req["id"], request=RequestCommand(operation_id=uuid4().hex, action="route", expected_revision=1, expected_request_revision=1, recipient_id=peer.subject_id))
+    async with previous_owner(e, peer):
+        await e.human.command(actor=peer, request_id=req["id"], request=RequestCommand(operation_id=uuid4().hex, action="route", expected_revision=1, expected_request_revision=1, recipient_id=peer.subject_id))
     await worker.tick()
     await e.human.respond(actor=peer, request_id=req["id"], request=Respond(operation_id=uuid4().hex, expected_request_revision=2, expected_assignment_revision=1, text="The correct reference."))
     assert await worker.tick() == 1
@@ -456,13 +461,15 @@ async def test_mismatched_route_receipt_holds_the_pair(actions, damage):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("purpose,permissions,expected", [("information", 1, None), ("information", 2, None), ("information", 3, "ask.info"), ("information", 6, "request.unrouted"), ("decision", 3, None), ("decision", 6, "ask.decision")])
-async def test_recipient_and_manager_roles_use_current_distinct_grants(actions, purpose, permissions, expected):
+@pytest.mark.parametrize(
+    "purpose,held,expected", [("information", None, None), ("information", "shared", "ask.info"), ("information", "owner", "ask.info"), ("decision", None, None), ("decision", "shared", None), ("decision", "owner", "ask.decision")]
+)
+async def test_a_recipient_is_told_by_what_they_hold_now(actions, purpose, held, expected):
     e = actions
     peer, worker = await setup(e)
     await request(e, peer, purpose)
     async with e.db.sessions.begin() as writer:
-        (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.actor.subject_id))).permissions = permissions
+        await e.db.hold(writer, e.instance.id, e.actor.subject_id, held)
     assert await worker.tick() == 1
     keys = [row.payload["work_event_intent"]["key"] for row in await intents(e)]
     assert keys == ([expected] if expected else [])

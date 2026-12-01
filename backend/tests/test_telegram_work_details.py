@@ -25,7 +25,7 @@ async def test_detail_contains_complete_current_work_question_and_capabilities(w
     assert source.record["objective"] == e.work["objective"]
     assert source.record["success_criteria"] == e.work["success_criteria"]
     assert source.request["id"] == e.request["id"] and source.request["can_respond"]
-    assert source.permissions & 3 == 3 and "agents:read" in source.held
+    assert source.permissions == "owner" and "agents:read" in source.held
     assert not source.can_reuse_conversation and not source.lifecycle_pending
     assert len(source.signature) == 64
 
@@ -48,7 +48,7 @@ async def test_final_detail_facts_reject_mutation_at_actual_provider_wait(work_p
             changed.append(True)
             async with e.db.sessions.begin() as writer:
                 if withdraw == "inspect":
-                    (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.actor.subject_id))).permissions = 1
+                    await e.db.hold(writer, e.instance.id, e.actor.subject_id, None)
                 elif withdraw == "assignment":
                     (await writer.get(AgentWorkRow, e.work["id"])).objective = "Changed while provider awaited"
                 elif withdraw == "definition":
@@ -85,26 +85,24 @@ async def test_detail_reuses_only_a_prior_bound_conversation_with_live_metadata(
 
 
 @pytest.mark.asyncio
-async def test_personal_conversation_reuse_requires_its_live_custodian(work_pages):
+async def test_a_shared_synths_conversation_is_reused_while_its_owners_account_is_off(work_pages):
     from test_telegram_activation import seeded_attempt
 
     from app.gateway.auth.models import User
     from deerflow.agent_instances.conversations import AgentConversations
     from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
-    from deerflow.persistence.agent_instances.model import AgentInstanceRow
     from deerflow.persistence.user.access import DisabledIdentityRow
 
     e = work_pages
-    custodian = await e.live.users.create_user(User(email="detail-custodian@example.com"))
-    async with e.db.sessions.begin() as writer:
-        instance = await writer.get(AgentInstanceRow, e.instance.id)
-        instance.custody, instance.owner_id = "personal", str(custodian.id)
+    colleague = await e.live.users.create_user(User(email="detail-owner@example.com"))
     _attempt, captured, _manager = await seeded_attempt(e)
     await AgentConversations(e.human.work.agents).create(actor=e.actor, instance_id=e.instance.id, thread_id=captured.thread_id)
+    async with e.db.sessions.begin() as writer:
+        await e.db.hold(writer, e.instance.id, e.actor.subject_id, "shared", next_owner=str(colleague.id))
     assert (await reader(e).detail(e.link, e.work["id"])).can_reuse_conversation is True
     async with e.db.sessions.begin() as writer:
-        writer.add(DisabledIdentityRow(issuer=LOCAL_ACCOUNT_ISSUER, subject=str(custodian.id), disabled_at=datetime.now(UTC)))
-    assert (await reader(e).detail(e.link, e.work["id"])).can_reuse_conversation is False
+        writer.add(DisabledIdentityRow(issuer=LOCAL_ACCOUNT_ISSUER, subject=str(colleague.id), disabled_at=datetime.now(UTC)))
+    assert (await reader(e).detail(e.link, e.work["id"])).can_reuse_conversation is True
 
 
 @pytest.mark.asyncio
@@ -117,7 +115,7 @@ async def test_detail_question_recipient_disable_is_current_routing_fact(work_pa
     e = work_pages
     person = await e.live.users.create_user(User(email="detail-recipient@example.com"))
     async with e.db.sessions.begin() as writer:
-        writer.add(AgentInstanceGrantRow(instance_id=e.instance.id, user_id=str(person.id), permissions=3))
+        writer.add(AgentInstanceGrantRow(instance_id=e.instance.id, user_id=str(person.id)))
         (await writer.get(HumanInputRequestRow, e.request["id"])).recipient_id = str(person.id)
     before = await reader(e).detail(e.link, e.work["id"])
     assert not before.request["needs_routing"]

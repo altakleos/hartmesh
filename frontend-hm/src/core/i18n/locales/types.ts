@@ -138,6 +138,11 @@ export interface Translations {
     deadline: string;
     note: (name: string) => string;
   };
+  synths: {
+    refusals: {
+      unavailable: string;
+    };
+  };
   agentWork: {
     execution: (name: string) => string;
     openConversation: string;

@@ -23,7 +23,7 @@ from app.telegram_bots.work_digest_members import claim_of
 from app.telegram_bots.work_digest_navigation import _same_item
 from app.telegram_bots.work_digest_text import _identity
 from app.telegram_bots.work_result_navigation import NavigationOrigin
-from deerflow.agent_instances.contract import AgentPermission
+from deerflow.agent_instances import agent_access
 from deerflow.persistence.telegram_bots.model import TelegramBotLinkRow, TelegramCallbackRow, TelegramOutboxRow, TelegramPersonSettingsRow
 from deerflow.utils.file_io import await_drained
 
@@ -41,7 +41,7 @@ def recipes(basis, link, identity):
         link_id=link.id,
         time=f"{minute // 60:02d}:{minute % 60:02d}",
         work_controls=basis.get("work_controls") == 1,
-        work_url=page_address("web.work", link, permissions=AgentPermission.INSPECT, public_base_url=basis["public_base_url"]),
+        work_url=page_address("web.work", link, permissions=agent_access.SHARED, public_base_url=basis["public_base_url"]),
     )
     keyboard = [list(line) for line in shown.keyboard]
     parts = [{**part, "silent": True, "stored_keyboard": True, "source_ref": {"key": "summary.presentation", "values": {"outbox_id": identity}}} for part in shown.parts]

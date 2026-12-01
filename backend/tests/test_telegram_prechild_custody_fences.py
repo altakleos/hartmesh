@@ -11,7 +11,6 @@ from test_telegram_composite_execution_outcomes import work_pages as work_pages
 
 from app.telegram_bots.work_actions import thaw
 from app.telegram_bots.work_start_conversations import context_child_id
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow
 from deerflow.persistence.telegram_bots.model import TelegramActRow
 
@@ -39,7 +38,7 @@ async def test_unplanned_refusal_retains_real_child_custody(work_delivery, monke
             attempts = list(await writer.scalars(select(AgentWorkAttemptRow).where(AgentWorkAttemptRow.activation_id.in_(namespace))))
             assert attempts, "the real service must have reserved Native ownership"
             await writer.execute(delete(TelegramActRow).where(TelegramActRow.id.in_(namespace)))
-        (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.link.owner_user_id))).permissions = 1
+        await e.db.hold(writer, e.instance.id, e.link.owner_user_id, None)
     before = await e.acts._work_record(parent_id)
     result = await e.acts.resume_continuation(parent_id)
     assert result.continuation == before.continuation

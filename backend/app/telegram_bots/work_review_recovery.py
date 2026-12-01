@@ -172,4 +172,4 @@ class _ClosedProjection(_InputProjection):
         if unresolved or request.state != "closed" or request.closed_reason != self.source.request.get("closed_reason"):
             raise ProductSourceRetired()
         self._check_mark(rows, complete=self.complete)
-        self.replacement = agent_access.manages(rows[0][2], agent_access.MANAGE_WORK) and any(row[-1] is not None and HumanInput._source_current(row[-1], work) for row in rows)
+        self.replacement = agent_access.manages(rows[0][2]) and any(row[-1] is not None and HumanInput._source_current(row[-1], work) for row in rows)
