@@ -14,6 +14,7 @@ from _storage_spaces_test_support import ALICE, BOB, operation
 from _synth_files_test_support import CAROL, DAVE, UNAVAILABLE, make_surface
 from pydantic import TypeAdapter
 from sqlalchemy import select
+from test_agent_conversations import join
 from test_agent_instances import create
 from test_agent_instances import instances as instances
 
@@ -31,7 +32,7 @@ from deerflow.persistence.agent_instances.model import SynthLibraryEntryRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow, AgentWorkRow
 from deerflow.persistence.spaces.files import SpaceFileOperationRow
 from deerflow.persistence.spaces.lifecycle import SpaceAttachmentRow, SpaceMountRow
-from deerflow.persistence.spaces.model import SpaceRow
+from deerflow.persistence.spaces.model import SpaceGrantRow, SpaceRow
 from deerflow.spaces import directory_creation, upgrade_record
 from deerflow.spaces.contract import Custody, MutationMode
 from deerflow.spaces.filesystem import ConfinedFilesystem, SpaceFull
@@ -147,6 +148,9 @@ async def test_every_entry_moves_and_the_new_places_are_empty(surface):
     assert set(record["entries"]) == entries and record["landed"] == {name: "before-upgrade/" + name for name in entries}
     async with surface.sf() as session:
         assert list(await session.scalars(select(SynthLibraryEntryRow))) == []
+        # The folder is the owner's by the product's routes, never by a right on the Home.
+        holders = {(grant.principal_kind, grant.subject_id) for grant in await session.scalars(select(SpaceGrantRow).where(SpaceGrantRow.space_id == surface.agent.home_id))}
+        assert holders == {("nonhuman", surface.agent.principal.subject_id)}
     # A later pass finds nothing to do and moves nothing again.
     (root / "stray.txt").write_bytes(b"later")
     surface.agents.files.moved_homes.clear()
@@ -848,8 +852,15 @@ async def test_a_presented_file_opens_for_the_people_of_its_conversation_and_nob
             assert (opened.status_code, opened.content) == (200, content)
         page = await surface.get(person, f"/api/threads/{chat}/presented-files")
         assert {file["path"]: file["available"] for file in page.json()["files"]} == {"/" + path: True for path in forms}
-    # The owner is not in that conversation; he has the folder, not the conversation.
-    assert (await artifact(surface, ALICE, chat, "mnt/user-data/outputs/report.txt")).status_code in (403, 404)
+    # The owner is not in that conversation; he has the folder, not the conversation. Nor
+    # does a person without access, nor one who left it: each is answered as for no conversation.
+    await join(surface.sf, {"thread_id": chat}, CAROL, left=True)
+    for person in (ALICE, CAROL, DAVE):
+        for path in forms:
+            refused = await artifact(surface, person, chat, path)
+            assert (refused.status_code, refused.json()) == (404, UNAVAILABLE), (person, path, refused.text)
+        assert (await surface.get(person, f"/api/threads/{chat}/presented-files")).json() == UNAVAILABLE
+    await join(surface.sf, {"thread_id": chat}, CAROL)
     # A path no run of that conversation presented, and the same path from another conversation.
     for thread, path in ((chat, "mnt/user-data/outputs/other.txt"), (other, "mnt/user-data/outputs/report.txt"), (chat, "mnt/spaces/home/before-upgrade/outputs/report.txt"), (chat, "mnt/user-data/uploads/given.txt")):
         assert (await artifact(surface, BOB, thread, path)).status_code == 404

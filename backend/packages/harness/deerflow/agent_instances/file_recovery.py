@@ -77,6 +77,7 @@ async def _view(authority, session, instance, person, held, operation, moving):
 
 
 async def _synth(authority, session, actor, instance_id):
+    """The account lookup borrows ``session``, which must be inside a transaction."""
     await authority.instances._human(actor, session=session)
     row = await session.get(AgentInstanceRow, instance_id)
     held = await agent_access.access(session, instance_id, actor.subject_id)
@@ -87,10 +88,10 @@ async def _synth(authority, session, actor, instance_id):
 
 async def pending(authority, *, actor, instance_id):
     """The pending file changes of a synth that this person may accept."""
-    async with authority.instances._sf() as session:
+    async with authority.instances._sf() as session, session.begin():
         row, _held = await _synth(authority, session, actor, instance_id)
     moving = await unfinished(authority.instances.files, row.home_id)
-    async with authority.instances._sf() as session:
+    async with authority.instances._sf() as session, session.begin():
         row, held = await _synth(authority, session, actor, instance_id)
         home = await session.get(SpaceRow, row.home_id)
         rows = await session.scalars(
@@ -106,7 +107,7 @@ async def accept(authority, *, actor, instance_id, operation_id, generation) -> 
     """Keep the files as a pending change left them. False when this person has no such change to accept."""
     agents = authority.instances
     agents.files._operation_id(operation_id)
-    async with agents._sf() as session:
+    async with agents._sf() as session, session.begin():
         row, _held = await _synth(authority, session, actor, instance_id)
     moving = await unfinished(agents.files, row.home_id)
 
@@ -117,7 +118,7 @@ async def accept(authority, *, actor, instance_id, operation_id, generation) -> 
             return None
         return await _view(authority, session, current, actor, held, operation, moving)
 
-    async with agents._sf() as session:
+    async with agents._sf() as session, session.begin():
         if await mine(session) is None:
             return False
 

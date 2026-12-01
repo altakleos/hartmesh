@@ -480,6 +480,10 @@ async def test_a_change_left_pending_under_the_homes_new_generation_is_accepted_
     assert (row.phase, row.result["resolution"], row.result["actor_id"]) == ("failed", "owner-accepted-current-state", "alice")
     assert (await surface.post(ALICE, "/files/recovery", **body)).json()["reason"] == "not-found"
     assert (await surface.get(ALICE, "/files/recovery")).json() == {"operations": []}
+    # Accepting the files as they are gives no person a right on the Home.
+    async with surface.sf() as session:
+        holders = {(grant.principal_kind, grant.subject_id) for grant in await session.scalars(select(SpaceGrantRow).where(SpaceGrantRow.space_id == surface.agent.home_id))}
+    assert holders == {("nonhuman", surface.agent.principal.subject_id)}
 
 
 @pytest.mark.asyncio
@@ -519,6 +523,13 @@ async def test_each_person_is_shown_and_accepts_the_changes_in_places_they_read(
         refused = await accept(person, keys[name])
         assert (refused.status_code, refused.json()["reason"]) == (404, "not-found"), (person, name, refused.text)
     assert (await accept(ALICE, stale)).json()["reason"] == "not-found"
+    for name in ("library", "conversation"):
+        assert (await accept(DAVE, keys[name])).json() == UNAVAILABLE
+    # A person who left the conversation is no longer shown its changes, nor accepts them.
+    await join(surface.sf, {"thread_id": thread}, BOB, left=True)
+    assert await shown(BOB) == everywhere
+    assert (await accept(BOB, keys["conversation"])).json()["reason"] == "not-found"
+    await join(surface.sf, {"thread_id": thread}, BOB)
 
     async def alone(request):
         """The one change a Home can have pending, as a later change is refused before it is recorded."""
@@ -624,6 +635,52 @@ async def test_a_file_is_copied_to_my_files_by_the_rule_of_its_place(surface, my
     assert (await surface.post(BOB, "/files/copy-to-my-files", source={**working, "instance_id": operation()})).json() == UNAVAILABLE
     ordinary = await surface.call(BOB, "POST", f"/api/threads/{thread}/files", json={"path": "/mnt/user-data/outputs/a.txt"})
     assert ordinary.status_code == 501
+    # Once Bob has left the conversation, its files are no longer his to copy; the library still is.
+    await join(surface.sf, {"thread_id": thread}, BOB, left=True)
+    assert (await surface.post(BOB, "/files/copy-to-my-files", source=working)).json() == UNAVAILABLE
+    assert (await surface.post(BOB, "/files/copy-to-my-files", source={"instance_id": surface.agent.id, **sources[b"plan"]})).status_code == 201
+
+
+@pytest.mark.asyncio
+async def test_a_file_is_attached_to_an_ordinary_chat_by_the_rule_of_its_place(surface):
+    """The reader an ordinary chat's attach and copy use: a working file for the conversation's people, the library and an assignment for everyone with access."""
+    from fastapi import Request
+    from pydantic import TypeAdapter
+
+    from app.gateway.conversation_file_import import FileSource, capture_source
+
+    @surface.app.post("/api/test/capture")
+    async def capture(request: Request):
+        captured = await capture_source(request, TypeAdapter(FileSource).validate_python(await request.json()), maximum_bytes=1 << 20)
+        return {"content": captured.content.decode()}
+
+    thread, work = await surface.chat(BOB), await surface.assignment()
+    await surface.put("library/plan.txt", b"plan")
+    await surface.put(f"assignments/{work}/outputs/result.txt", b"result")
+    await surface.put(f"conversations/{thread}/outputs/draft.txt", b"draft")
+    sources = {
+        "plan": {"kind": "synth_library", "path": "plan.txt"},
+        "result": {"kind": "synth_assignment", "work_id": work, "path": "outputs/result.txt"},
+        "draft": {"kind": "synth_working_file", "thread_id": thread, "path": "outputs/draft.txt"},
+    }
+
+    async def read(person):
+        """What this person reads; every other file answers as an unknown synth."""
+        given = set()
+        for content, source in sources.items():
+            answer = await surface.call(person, "POST", "/api/test/capture", json={"instance_id": surface.agent.id, **source})
+            if answer.json() == {"content": content}:
+                given.add(content)
+            else:
+                assert answer.json() == UNAVAILABLE, (person, content, answer.text)
+        return given
+
+    assert await read(BOB) == {"plan", "result", "draft"}
+    for person in (ALICE, CAROL):
+        assert await read(person) == {"plan", "result"}
+    assert await read(DAVE) == set()
+    await join(surface.sf, {"thread_id": thread}, BOB, left=True)
+    assert await read(BOB) == {"plan", "result"}
 
 
 @pytest.mark.asyncio
@@ -644,6 +701,8 @@ async def test_a_file_moves_between_two_conversations_with_one_synth_and_not_bet
     assert (await bring(CAROL, theirs, acknowledge_disclosure=True)).status_code == 201
     # Not shown to a person who is in the destination and not in the source.
     assert (await bring(ALICE, await surface.chat(ALICE), acknowledge_disclosure=True)).json() == UNAVAILABLE
+    # Nor brought by a person of the source into a conversation they are not in.
+    assert (await bring(BOB, theirs, acknowledge_disclosure=True)).json() == UNAVAILABLE
     second = await create(surface.agents, actor=BOB, name="Second", snapshot=definition("bob"))
     away = (await surface.authority.create(actor=BOB, instance_id=second.id, creation_id=operation()))["thread_id"]
     for source in (body, {"source": {"kind": "synth_library", "instance_id": surface.agent.id, "path": "plan.txt"}}):
