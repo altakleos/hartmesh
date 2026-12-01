@@ -147,6 +147,8 @@ class AgentWork:
             if current_attempt
             else None
         )
+        # An attempt from before assignments had their own conversation ran in a person's.
+        readable = attempt is not None and attempt.thread_id is not None and attempt.thread_id in await AgentConversations(self.agents).readable(session, [attempt.thread_id], actor.subject_id)
         value.update(
             suggestion={"id": suggestion.id, "statement": suggestion.request["statement"]} if suggestion else None,
             human_input_request_id=live_request,
@@ -161,12 +163,13 @@ class AgentWork:
                 "status": attempt.status,
                 "assignment_revision": attempt.assignment_revision,
                 "instance_generation": attempt.instance_generation,
-                "thread_id": attempt.thread_id,
-                # An attempt from before assignments had their own conversation ran in a person's.
-                "conversation_readable": attempt.thread_id is not None and attempt.thread_id in await AgentConversations(self.agents).readable(session, [attempt.thread_id], actor.subject_id),
+                # Which conversation it is is for those who may open it, as the memory's answers leave threads out.
+                "thread_id": attempt.thread_id if readable else None,
+                "conversation_readable": readable,
                 "run_id": attempt.run_id,
                 "activation_id": attempt.activation_id,
-                "activation_request": attempt.request,
+                # An attempt made before assignments had their own conversation kept the one it was asked for here.
+                "activation_request": attempt.request if readable or not isinstance(attempt.request, dict) else {key: item for key, item in attempt.request.items() if key != "thread_id"},
                 "requester_id": attempt.requester_id,
                 "candidate": await self._redact(session, actor, attempt.candidate),
                 "settled_at": _date(attempt.settled_at) if attempt.settled_at else None,

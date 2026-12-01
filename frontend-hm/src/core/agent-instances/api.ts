@@ -308,7 +308,8 @@ export interface WorkRecord extends Omit<WorkAssignment, "sources"> {
       | "succeeded"
       | "failed"
       | "cancelled";
-    thread_id?: string;
+    /** The conversation the attempt ran in; none for a reader who may not open it. */
+    thread_id?: string | null;
     /** Whether the reader may open the conversation the attempt ran in. */
     conversation_readable?: boolean;
     run_id?: string | null;
