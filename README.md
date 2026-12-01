@@ -87,6 +87,9 @@ person's own connections reaches a synth, whoever is talking to it.
 Employees can still propose and report work in Telegram with no company connections.
 DeerMem facts and summaries use a
 separate instance scope, with current audience checks and stale-write fencing.
+A synth has one memory, used for everyone it answers; only its owner reads or
+changes it. The step that writes it is told the synth's brief and the name of
+the person each message came from.
 The direct Home file APIs accept uploads up to 64 MiB before or during a run,
 reuse identical files and preserve different files under numbered names. Authorized
 humans can edit a loaded revision, create folders, rename and remove files without

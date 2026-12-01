@@ -270,7 +270,20 @@ including late activation and primed caches. Capture bounded public bytes and re
 their native revision separately from live host activation. Home copies are mutable
 data, not authority or immutable execution evidence. Instance DeerMem facts and
 all summaries use SQL through the portable storage port, with explicit current
-Inspect and execution Use. Never substitute user IDs or disk indexes.
+access to the synth. Never substitute user IDs or disk indexes. A synth has one
+memory, used in every run whoever sends it, and read or changed only by its owner
+(`owner_gate.py`; the memory routes answer `not-owner`, and `ownerless` on a synth
+without an owner). `InstanceMemory.manager` binds a run's manager as a synth's
+(`with_storage(storage, synth=True, brief=...)`): the run is given no summary of anyone
+(`get_context`), the step that writes the memory labels each turn with its sender,
+writes no summary and is told the brief of the revision the run was admitted with;
+the owner's routes bind no brief. A fact's source reaches the owner only as
+`conversation`, `assignment` or `manual`, never a thread id. The stamp
+(`sender_id`, `sender_name`) is the only source of who sent a message; `middleware.py`
+gives it to the model as data in the call's own copy, which keeps the person's text as
+its original so that neither the checkpoint nor the journal holds the line
+(`tests/test_synth_sender_names.py`). `hidden_context.py` leaves the memory and the
+reminders out of every read of a synth's thread, streams included.
 Resource→thread→instance locks admit snapshots/commits; release before extraction.
 Capture epoch when queued and retain it across retries. Clear/import retire old
 epochs atomically; lifecycle generations and conversation tombstones reject stale

@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from typing import Literal
 from uuid import uuid4
 
-from sqlalchemy import and_, false, or_, select
+from sqlalchemy import and_, false, func, or_, select
 from sqlalchemy.exc import IntegrityError
 
 from deerflow.agent_instances import agent_access
@@ -43,6 +43,10 @@ class AgentExecution:
     _workspace_identity: object = field(default_factory=object, repr=False, compare=False)
 
     item_step_allowed: Callable[[], bool] | None = field(default=None, repr=False, compare=False)
+
+    # How many people the conversation has had in it when the run was admitted, those who left included.
+    # The run is told several people write here when it is more than one, or when its messages name more.
+    participants: int = field(default=1, repr=False, compare=False)
 
     proposal_submission: bool = False
     proposal_account: Callable | None = field(default=None, repr=False, compare=False)
@@ -284,7 +288,9 @@ class AgentConversations:
             thread = await session.get(ThreadMetaRow, thread_id)
             if thread is None or not thread.incarnation:
                 raise AgentDenied("Agent conversation is unavailable")
-            execution = AgentExecution(view, actor, definition, home.generation, self, thread_id, thread.incarnation, asyncio.get_running_loop())
+            # A person who left keeps their row, so what they wrote keeps its name.
+            people = await session.scalar(select(func.count()).select_from(AgentConversationParticipantRow).where(AgentConversationParticipantRow.thread_id == thread_id))
+            execution = AgentExecution(view, actor, definition, home.generation, self, thread_id, thread.incarnation, asyncio.get_running_loop(), participants=int(people or 0))
         from deerflow.agent_instances.runtime import admit_storage
 
         await admit_storage(self.instances, view, lambda: self.context_admission(execution))

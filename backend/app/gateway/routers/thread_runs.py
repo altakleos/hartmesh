@@ -55,6 +55,7 @@ from app.gateway.conversation_reader import (
     scan_visible_thread_messages as _scan_visible_thread_messages,
 )
 from app.gateway.deps import get_current_user, get_feedback_repo, get_run_event_store, get_run_manager, get_run_store, get_stream_bridge
+from app.gateway.hidden_context import hide_context
 from app.gateway.internal_auth import INTERNAL_SYSTEM_ROLE, get_trusted_internal_owner_user_id
 from app.gateway.pagination import trim_run_message_page
 from app.gateway.run_inputs import RunInputRequest, change_run_input, list_thread_inputs, submit_run_input
@@ -1184,7 +1185,7 @@ async def wait_run(
             snapshot = await accessor.aget(config)
             snapshot_config = snapshot.config or {}
             if snapshot_config.get("configurable", {}).get("checkpoint_id"):
-                return serialize_channel_values_for_api(snapshot.values)
+                return hide_context(request, thread_id, serialize_channel_values_for_api(snapshot.values))
         except Exception:
             logger.exception("Failed to fetch final state for run %s", record.run_id)
 
@@ -1701,7 +1702,7 @@ async def list_thread_messages(
     if run_durations:
         stamp_turn_duration_on_last_ai(messages, run_durations, thread_id=thread_id)
 
-    return messages
+    return hide_context(request, thread_id, messages)
 
 
 async def _scan_thread_message_page(
@@ -1792,7 +1793,7 @@ async def list_thread_messages_page(
         request=request,
         user_id=user_id,
     )
-    data = await _enrich_thread_message_page(thread_id, rows, request=request, user_id=user_id)
+    data = hide_context(request, thread_id, await _enrich_thread_message_page(thread_id, rows, request=request, user_id=user_id))
     return ThreadMessagesPageResponse(
         data=data,
         has_more=has_more,
@@ -1852,7 +1853,7 @@ async def list_run_messages(
             if durations:
                 stamp_turn_duration_on_last_ai(data, durations, thread_id=thread_id)
 
-    return {"data": data, "has_more": has_more}
+    return {"data": hide_context(request, thread_id, data), "has_more": has_more}
 
 
 def _archive_response_chunks(result: ArtifactArchiveResult):

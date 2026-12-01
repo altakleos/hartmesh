@@ -28,6 +28,7 @@ from .prompt import (
     format_conversation_for_update,
     load_prompt,
     load_prompt_messages,
+    synth_instructions,
 )
 from .storage import (
     MemoryManifestRevisionConflict,
@@ -865,7 +866,7 @@ def _memory_language_preference(messages: list[Any]) -> str:
 class MemoryUpdater:
     """Updates memory using LLM based on conversation context."""
 
-    def __init__(self, config: DeerMemConfig, storage: MemoryStorage, llm: Any = None, *, prompts_dir: str | None = None, callbacks: Any = None):
+    def __init__(self, config: DeerMemConfig, storage: MemoryStorage, llm: Any = None, *, prompts_dir: str | None = None, callbacks: Any = None, synth: bool = False, brief: str | None = None):
         """Initialize the memory updater with injected config + storage + llm (DI).
 
         Args:
@@ -878,7 +879,14 @@ class MemoryUpdater:
             callbacks: Optional ``MemoryCallbacks`` (owned by DeerMem, injected
                 here). ``on_memory_llm_call`` is invoked before the LLM call to
                 merge trace metadata into ``invoke_config``; None = no tracing.
+            synth: This memory is a synth's, which many people talk to. Each human turn
+                is labelled with its sender's name, the step is told to name the person
+                each fact concerns, and it writes no summaries.
+            brief: A synth's brief, which the step is told with its fixed text on what
+                the brief is for. Only a synth's updater takes one.
         """
+        self._synth = synth
+        self._brief = brief if synth else None
         self._config = config
         self._storage = storage
         self._llm = llm
@@ -1385,7 +1393,7 @@ class MemoryUpdater:
 
         current_memory = self.get_memory_data(agent_name, user_id=user_id)
         if conversation_text is None:
-            conversation_text = format_conversation_for_update(messages)
+            conversation_text = format_conversation_for_update(messages, label_senders=self._synth)
         if not conversation_text.strip():
             return None
 
@@ -1445,6 +1453,14 @@ class MemoryUpdater:
                     break
             else:
                 raise ValueError("Memory prompt overlays require a system message in the configured chat template")
+        if self._synth:
+            # After the configured instructions: whom each turn names, then the owner's brief.
+            for index, message in enumerate(prompt):
+                if message.type == "system":
+                    prompt[index] = message.model_copy(update={"content": message.content + "\n\n" + synth_instructions(self._brief)})
+                    break
+            else:
+                raise ValueError("A synth's memory step requires a system message in the configured chat template")
         return current_memory, prompt
 
     def _has_manual_facts(self, memory: dict[str, Any]) -> bool:
@@ -1883,7 +1899,7 @@ class MemoryUpdater:
             # extraction hint above keeps the default 6-message window -- a hint points
             # at recent turns, a veto answers for the batch.
             batch_signals = detect_signals(feed_messages, patterns_dir=self._config.patterns_dir, window=None)
-            batch_text = format_conversation_for_update(feed_messages)
+            batch_text = format_conversation_for_update(feed_messages, label_senders=self._synth)
             project = None
             if callable(self._config.project_memory):
                 try:
@@ -2203,8 +2219,8 @@ class MemoryUpdater:
         # the user explicitly confirmed that fact. Do not update confirmation
         # counters without a trusted fact-bound confirmation event.
 
-        # Update user sections
-        user_updates = update_data.get("user", {})
+        # A synth's memory is no one person's profile: it keeps facts, and no summary of any person.
+        user_updates = {} if self._synth else update_data.get("user", {})
         for section in ["workContext", "personalContext", "topOfMind", "cognitiveStyle"]:
             section_data = user_updates.get(section, {})
             if not isinstance(section_data, dict) or not section_data.get("shouldUpdate") or not isinstance(section_data.get("summary"), str) or not section_data["summary"]:
@@ -2219,7 +2235,7 @@ class MemoryUpdater:
                 }
 
         # Update history sections
-        history_updates = update_data.get("history", {})
+        history_updates = {} if self._synth else update_data.get("history", {})
         for section in ["recentMonths", "earlierContext", "longTermBackground"]:
             section_data = history_updates.get(section, {})
             if not isinstance(section_data, dict) or not section_data.get("shouldUpdate") or not isinstance(section_data.get("summary"), str) or not section_data["summary"]:

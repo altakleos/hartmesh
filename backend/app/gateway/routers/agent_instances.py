@@ -453,6 +453,45 @@ class ImportMemory(StrictRequest):
     document: dict
 
 
+async def _require_memory_owner(agents, actor, instance_id):
+    """Only the owner reads or changes what a synth remembers. The memory's own admission checks this again under the synth's row lock."""
+    from deerflow.agent_instances.owner_gate import require_owner
+
+    async with agents._sf() as session:
+        await agents._human(actor, session=session)
+        await require_owner(session, instance_id, actor.subject_id, lock=False)
+
+
+_MANUAL_SOURCES = {"manual", "import"}
+
+
+async def _present_memory(agents, result):
+    """What the owner reads: a fact's source says how the synth came to know it, never which conversation.
+
+    A fact the owner wrote or imported is ``manual``; one learned in an assignment is ``assignment``;
+    every other one was learned in a ``conversation``. No thread id leaves the host, because the people
+    of a thread are the only ones who may know it exists.
+    """
+    from sqlalchemy import select
+
+    from deerflow.persistence.agent_instances.model import AgentConversationRow
+
+    document = result[0] if isinstance(result, tuple) else result
+    facts = document.get("facts") if isinstance(document, dict) else None
+    if not isinstance(facts, list):
+        return result
+    threads = {fact["source"] for fact in facts if isinstance(fact, dict) and isinstance(fact.get("source"), str) and fact["source"] not in _MANUAL_SOURCES}
+    assignments = set()
+    if threads:
+        async with agents._sf() as session:
+            assignments = set(await session.scalars(select(AgentConversationRow.thread_id).where(AgentConversationRow.thread_id.in_(threads), AgentConversationRow.kind == "assignment")))
+    for fact in facts:
+        if isinstance(fact, dict):
+            source = fact.get("source")
+            fact["source"] = "manual" if source in _MANUAL_SOURCES else "assignment" if source in assignments else "conversation"
+    return result
+
+
 async def _memory_manager(request, instance_id, *, write=False):
     from deerflow.agent_instances.memory import instance_memory_service
     from deerflow.agents.memory.backends.deermem.deer_mem import DeerMem
@@ -461,7 +500,7 @@ async def _memory_manager(request, instance_id, *, write=False):
 
     agents = await _service(request)
     actor = await _actor(request)
-    await agents.get(actor=actor, instance_id=instance_id, owner=True)
+    await _require_memory_owner(agents, actor, instance_id)
     config = await run_file_io(get_memory_config)
     supported = await run_file_io(_resolve_manager_class, config.manager_class)
     if supported is not DeerMem or config.backend_config.get("storage_class", "") not in ("", "file", "markdown") or config.backend_config.get("retrieval_adapter", "fts5") not in ("", "fts5"):
@@ -477,9 +516,26 @@ async def _memory_call(request, instance_id, operation, *, write=False, **kwargs
     manager, agent_name, user_id = await _memory_manager(request, instance_id, write=write)
     try:
         work = run_file_io(getattr(manager, operation), agent_name=agent_name, user_id=user_id, **kwargs)
-        return await await_drained(work) if write else await work
+        result = await await_drained(work) if write else await work
     except KeyError:
         raise HTTPException(404, "Instance memory fact is unavailable") from None
+    return await _present_memory(await _service(request), result)
+
+
+@router.delete("/{instance_id}/memory/profile", status_code=204)
+@require_permission("agents", "write")
+@require_permission("memory", "write")
+@require_permission("memory", "read")
+async def clear_instance_memory_profile(instance_id: str, request: Request):
+    """Remove the summaries an earlier assistant kept of its owner, and keep every fact."""
+    from deerflow.agent_instances.memory import instance_memory_service
+
+    agents = await _service(request)
+    actor = await _actor(request)
+    await _require_memory_owner(agents, actor, instance_id)
+    storage = await instance_memory_service(agents).bind(actor=actor, instance_id=instance_id, management_write=True)
+    await await_drained(run_file_io(storage.clear_summaries))
+    return Response(status_code=204)
 
 
 @router.get("/{instance_id}/memory")

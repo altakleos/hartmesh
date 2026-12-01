@@ -1,5 +1,6 @@
 """Instance conversation authority is mandatory alongside route ceilings."""
 
+import json
 from collections.abc import Mapping
 from contextlib import asynccontextmanager
 
@@ -10,6 +11,7 @@ from app.gateway.request_path import get_request_route_path
 from app.gateway.routers.spaces import _actor
 from deerflow.agent_instances.contract import AgentDenied
 from deerflow.agent_instances.conversations import AgentConversations
+from deerflow.agent_instances.hidden_context import is_hidden_context, without_hidden_context
 
 
 def _authority(request):
@@ -58,6 +60,42 @@ async def require_run_cancellation(request, record):
     return (await _actor(request)).subject_id
 
 
+def _frame_without_context(frame: str) -> str | None:
+    """One server-sent frame, its data without any hidden message, or None for a frame that is such a message.
+
+    A frame that holds none is returned as it came. A message frame is a pair, the message and where it came from,
+    so a hidden message takes its frame with it instead of leaving half a pair.
+    """
+    lines = frame.split("\n")
+    for index, line in enumerate(lines):
+        if not line.startswith("data:"):
+            continue
+        try:
+            data = json.loads(line[5:])
+        except ValueError:
+            continue
+        if isinstance(data, list) and data and is_hidden_context(data[0]):
+            return None
+        cleaned = without_hidden_context(data)
+        if cleaned != data:
+            lines[index] = "data: " + json.dumps(cleaned, default=str, ensure_ascii=False)
+    return "\n".join(lines)
+
+
+def _chunk_without_context(chunk):
+    """A chunk of a stream about a synth's thread; None when nothing of it may be sent. Every kind of frame is covered."""
+    text = chunk.decode("utf-8", errors="replace") if isinstance(chunk, bytes) else chunk
+    if not isinstance(text, str) or "data:" not in text:
+        return chunk
+    frames = [_frame_without_context(frame) for frame in text.split("\n\n")]
+    cleaned = "\n\n".join(frame for frame in frames if frame is not None)
+    if cleaned == text:
+        return chunk
+    if not any(frame.strip() for frame in frames if frame is not None):
+        return None
+    return cleaned.encode("utf-8") if isinstance(chunk, bytes) else cleaned
+
+
 def guard_response(request, response):
     thread_id = getattr(request.state, "agent_conversation_thread_id", None)
     iterator = getattr(response, "body_iterator", None)
@@ -71,7 +109,8 @@ def guard_response(request, response):
                     await require_conversation(request, thread_id)
                 except HTTPException:
                     return
-                yield chunk
+                if (cleaned := _chunk_without_context(chunk)) is not None:
+                    yield cleaned
         finally:
             close = getattr(iterator, "aclose", None)
             if close is not None:
