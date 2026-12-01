@@ -72,7 +72,7 @@ async def refuse_file_input(services, channel, link, origins, error, *, current)
 
     async def perform():
         key, _identity = await services.authority.instance_lifecycle(link)
-        if key in {"access.agent_off", "agent.paused", "agent.retired"}:
+        if key in {"access.agent_off", "agent.paused"}:
             guard = _Guard(services, channel, link, current, repair=True, input_closure=True)
             await services.outbox.inbox.close_unpublished_input(link, origins, guard=guard)
             await services.notice_instance_unavailable(link, file_input=True)

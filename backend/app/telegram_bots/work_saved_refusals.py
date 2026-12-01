@@ -11,8 +11,6 @@ from sqlalchemy.orm import aliased
 from app.telegram_bots.acts import _snapshot
 from app.telegram_bots.authority import get_local_provider
 from app.telegram_bots.notifications import aware, preference_skip
-from app.telegram_bots.pages import page_address
-from app.telegram_bots.presentation import kind_words
 from app.telegram_bots.producer import DeliveryClaimRetired, DeliveryRetry, Outbox, ProductSourceRetired, _item
 from app.telegram_bots.render import render, render_plain
 from app.telegram_bots.route_permissions import prepare_routes
@@ -22,7 +20,6 @@ from app.telegram_bots.work_command_stop_origins import source_marker
 from app.telegram_bots.work_execution_readiness import conclusive_refusal, readiness_signature
 from app.telegram_bots.work_execution_sources import act_facts, execution_origin_rows, qualify_execution_origin, require_execution_scope
 from app.telegram_bots.work_result_identity import digest
-from app.telegram_bots.work_result_navigation import NavigationOrigin
 from app.telegram_bots.work_start_conversations import context_plan
 from deerflow.agent_instances import agent_access
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
@@ -33,7 +30,7 @@ from deerflow.persistence.user.access import DisabledIdentityRow, RoleLimitRow
 from deerflow.persistence.user.model import UserRow
 from deerflow.utils.file_io import await_drained
 
-_LIFECYCLE = {"agent.paused", "agent.retired", "access.agent_off"}
+_LIFECYCLE = {"agent.paused", "access.agent_off"}
 _UNAVAILABLE = {"unavailable.off", "unavailable.paused", "unavailable.moved", "unavailable.files_unchecked", "unavailable.fix"}
 
 
@@ -50,8 +47,6 @@ class Metadata:
     live_owner: object
     can_read: bool
     decision: object
-    settings_url: str | None = None
-    navigation: object | None = None
 
 
 class SavedStartProof:
@@ -222,40 +217,27 @@ class SavedStartProof:
             raise ProductSourceRetired()
         if self.metadata is not None:
             meta = self.metadata
-            chats = sees = takes_part = agent_access.meets(permissions)
+            access = agent_access.meets(permissions)
             meta.live_owner.check_snapshot(user, [row[self.column + 10] for row in rows])
             meta.decision.check_snapshot(user, [row[self.column + 16] for row in rows])
-            if instance.name != meta.values["name"] or supervisor != meta.values.get("supervisor", supervisor) or (settings.locale, settings.timezone) != (meta.settings.locale, meta.settings.timezone):
+            if instance.name != meta.values.get("name", instance.name) or (settings.locale, settings.timezone) != (meta.settings.locale, meta.settings.timezone):
                 raise DeliveryRetry(timedelta(seconds=1))
-            if meta.key in {"denied.start", "assign.no_access"}:
-                if instance.status != "active" or not chats or sees and (not self.composite or self.required_routes.issubset(meta.decision.held)):
-                    raise ProductSourceRetired()
-            elif meta.key == "denied.other":
-                if instance.status != "active" or not takes_part or (self.required_routes or {"agents:write"}).issubset(meta.decision.held):
-                    raise ProductSourceRetired()
-            elif meta.key == "work.need_inspect":
-                if instance.status != "active" or not chats or sees:
+            if meta.key == "denied.other":
+                if instance.status != "active" or not access or (self.required_routes or {"agents:write"}).issubset(meta.decision.held):
                     raise ProductSourceRetired()
             elif meta.key == "stop.not_yours":
-                if instance.status != "active" or not takes_part or agent_access.manages(permissions) or self.stop_requester == self.link.owner_user_id or not self.required_routes.issubset(meta.decision.held):
+                if instance.status != "active" or not access or agent_access.manages(permissions) or self.stop_requester == self.link.owner_user_id or not self.required_routes.issubset(meta.decision.held):
                     raise ProductSourceRetired()
             elif meta.key in {"denied.change", "denied.withdraw"}:
-                if instance.status != "active" or not chats or agent_access.manages(permissions) and self.required_routes.issubset(meta.decision.held):
+                if instance.status != "active" or not access or agent_access.manages(permissions) and self.required_routes.issubset(meta.decision.held):
                     raise ProductSourceRetired()
-            elif meta.key == "assign.no_work" or meta.key in _UNAVAILABLE:
-                if not self.composite or instance.status != "active" or not takes_part or not self.required_routes.issubset(meta.decision.held):
+            elif meta.key in _UNAVAILABLE:
+                if not self.composite or instance.status != "active" or not access or not self.required_routes.issubset(meta.decision.held):
                     raise ProductSourceRetired()
-                if meta.key in _UNAVAILABLE and kind_words(instance) != meta.values["custody"]:
-                    raise ProductSourceRetired()
-                if meta.navigation is not None:
-                    meta.navigation.check({"public_base_url": meta.navigation.base})
-                    current_url = page_address("web.agentSettings", self.link, permissions=permissions, ceilings=meta.decision.held, public_base_url=meta.navigation.base)
-                    if current_url != meta.settings_url:
-                        raise ProductSourceRetired()
             elif meta.key == "agent.paused":
-                if instance.status != "suspended" or not chats:
+                if instance.status != "suspended" or not access:
                     raise ProductSourceRetired()
-            elif meta.key == "access.agent_off" and meta.can_read and chats:
+            elif meta.key == "access.agent_off" and meta.can_read and access:
                 raise ProductSourceRetired()
         if self.captured is not None:
             current = Outbox._sending(rows[0][0], delivery, link_id=self.link.id, part_id=self.captured.part["part_id"], claim_owner=self.captured.claim_owner, claim_id=self.captured.claim_id, token_revision=self.captured.token_revision)
@@ -277,7 +259,7 @@ class WorkSavedRefusals:
     def __init__(self, chat):
         self.chat, self.host = chat, chat.host
 
-    async def metadata(self, link, *, assignment=False, management_kind=None, required_routes=frozenset(), stop_requester=None, composite=False, work_enabled=None, execution_failure=None):
+    async def metadata(self, link, *, assignment=False, management_kind=None, required_routes=frozenset(), stop_requester=None, composite=False, execution_failure=None):
         routes = await prepare_routes(self.host.links.session_factory)
         decision = await routes.evaluate(await routes.users.get_user_by_id(link.owner_user_id))
         key, identity = await self.host.authority.instance_lifecycle(link)
@@ -297,9 +279,7 @@ class WorkSavedRefusals:
                     return None
                 key = "denied.change" if management_kind == "edit" else "denied.withdraw"
             elif composite and not required_routes.issubset(decision.held):
-                key = "denied.start"
-            elif composite and work_enabled is False:
-                key = "assign.no_work"
+                key = "denied.other"
             elif composite and execution_failure is not None:
                 if execution_failure.text_key not in _UNAVAILABLE:
                     raise ProductSourceRetired()
@@ -314,52 +294,38 @@ class WorkSavedRefusals:
             raise ProductSourceRetired()
         zone = await asyncio.to_thread(ZoneInfo, settings.timezone)
         values = {"name": identity.name, "product": self.host.product_name}
-        navigation, settings_url = None, None
-        if key == "assign.no_work":
-            navigation = NavigationOrigin()
-            settings_url = page_address("web.agentSettings", link, permissions=identity.access, ceilings=decision.held, public_base_url=navigation.base)
-        elif key in _UNAVAILABLE:
-            values.update(custody=kind_words(identity), reader_is_administrator=decision.principal.role == "admin", **execution_failure.values)
+        if key in _UNAVAILABLE:
+            values.update(reader_is_administrator=decision.principal.role == "admin", **execution_failure.values)
         if key == "stop.not_yours":
             person = await get_local_provider().get_user(stop_requester)
             if person is None:
                 raise ProductSourceRetired()
             values["person"] = str(person.email)
-        if key in {"denied.start", "assign.no_access", "denied.other", "access.agent_off", "work.need_inspect"}:
-            person = await get_local_provider().get_user(identity.owner_id) if identity.owner_id is not None else None
-            values["supervisor"] = person.email if person is not None else None
         live = await self.host.authority.prepare_live_owner(link.owner_user_id)
         can_read = "agents:read" in decision.held
-        if key in {"agent.paused", "agent.retired"} and not can_read:
+        if key == "agent.paused" and not can_read:
             raise DeliveryRetry(timedelta(seconds=1))
-        return Metadata(key, values, settings, zone, live, can_read, decision, settings_url, navigation)
+        return Metadata(key, values, settings, zone, live, can_read, decision)
 
     @staticmethod
-    def recipe(key, *, settings_url=None):
-        result = {"kind": "text", "source_ref": {"key": key, "values": {}}}
-        if settings_url is not None:
-            if key != "assign.no_work":
-                raise ProductSourceRetired()
-            result["url_button"] = {"page": "web.agentSettings", "url": settings_url}
-        return result
+    def recipe(key):
+        return {"kind": "text", "source_ref": {"key": key, "values": {}}}
 
     @staticmethod
-    def source_id(link, act_id, key, gesture, *, settings_url=None):
-        return "work-saved-refusal:" + digest([link.id, link.binding_generation, act_id, key, *([gesture] if gesture is not None else []), *([settings_url] if settings_url is not None else [])])
+    def source_id(link, act_id, key, gesture):
+        return "work-saved-refusal:" + digest([link.id, link.binding_generation, act_id, key, *([gesture] if gesture is not None else [])])
 
     @staticmethod
     def intent(item):
         intent = item.payload.get("work_saved_refusal")
         if (
             type(intent) is not dict
-            or set(intent) - {"gesture", "settings_url"} != {"version", "act_id", "canonical_id", "signature", "key"}
+            or set(intent) - {"gesture"} != {"version", "act_id", "canonical_id", "signature", "key"}
             or type(intent["version"]) is not int
             or intent["version"] != 1
             or type(intent["key"]) is not str
-            or intent["key"] not in _LIFECYCLE | _UNAVAILABLE | {"assign.no_work", "denied.start", "assign.no_access", "denied.other", "denied.change", "denied.withdraw", "work.need_inspect", "stop.not_yours"}
+            or intent["key"] not in _LIFECYCLE | _UNAVAILABLE | {"denied.other", "denied.change", "denied.withdraw", "stop.not_yours"}
         ):
-            raise ProductSourceRetired()
-        if "settings_url" in intent and (intent["key"] != "assign.no_work" or type(intent["settings_url"]) is not str or not intent["settings_url"]):
             raise ProductSourceRetired()
         if "gesture" in intent and (type(intent["gesture"]) is not dict or set(intent["gesture"]) != {"callback_id", "query_id"}):
             raise ProductSourceRetired()
@@ -373,13 +339,13 @@ class WorkSavedRefusals:
         return intent
 
     @classmethod
-    def validate_item(cls, link, item, canonical, *, act_id, signature, key, part=None, settings_url=None, after_delivery_id=None):
+    def validate_item(cls, link, item, canonical, *, act_id, signature, key, part=None, after_delivery_id=None):
         intent = cls.intent(item)
-        if (intent["act_id"], intent["canonical_id"], intent["signature"], intent["key"], intent.get("settings_url")) != (act_id, canonical.id, signature, key, settings_url) or len(item.parts) != 1:
+        if (intent["act_id"], intent["canonical_id"], intent["signature"], intent["key"]) != (act_id, canonical.id, signature, key) or len(item.parts) != 1:
             raise ProductSourceRetired()
         part = item.parts[0] if part is None else part
-        recipe = cls.recipe(intent["key"], settings_url=settings_url)
-        source = "notice:" + cls.source_id(link, act_id, key, intent.get("gesture"), settings_url=settings_url)
+        recipe = cls.recipe(intent["key"])
+        source = "notice:" + cls.source_id(link, act_id, key, intent.get("gesture"))
         scope = {name: getattr(link, name) for name in ("owner_user_id", "agent_kind", "agent_ref", "bot_id", "connection_id", "telegram_user_id", "binding_generation", "chat_id")}
         status = key in _LIFECYCLE
         allowed = {"presentation_version", "work_saved_refusal", "notification_reserved_at"} | ({"delivery_kind", "status_basis"} if status else {"product_basis"}) | ({"after_delivery_id"} if after_delivery_id is not None else set())
@@ -432,9 +398,7 @@ class WorkSavedRefusals:
             intent = {"version": 1, "act_id": proof.root_id, "canonical_id": item.id, "signature": proof.signature, "key": metadata.key}
             if gesture is not None:
                 intent["gesture"] = gesture
-            if metadata.settings_url is not None:
-                intent["settings_url"] = metadata.settings_url
-            source = self.source_id(link, proof.root_id, metadata.key, gesture, settings_url=metadata.settings_url)
+            source = self.source_id(link, proof.root_id, metadata.key, gesture)
             async with self.host.callbacks.writer(link, guard) as writer:
                 await guard.check_projection(writer, proof)
                 existing = await writer.scalar(select(TelegramOutboxRow).where(TelegramOutboxRow.link_id == link.id, TelegramOutboxRow.dedupe_key == "notice:" + source).with_for_update())
@@ -447,7 +411,7 @@ class WorkSavedRefusals:
                         if not self.host.outbox.inbox.unanswered_delivery(canonical):
                             return None
                 planner = self.host.outbox.plan_status_notice if metadata.key in _LIFECYCLE else self.host.outbox.plan_product
-                identity = await planner(link, source_id=source, parts=[self.recipe(metadata.key, settings_url=metadata.settings_url)], message_thread_id=item.message_thread_id, session=writer)
+                identity = await planner(link, source_id=source, parts=[self.recipe(metadata.key)], message_thread_id=item.message_thread_id, session=writer)
                 if existing is None:
                     row = await writer.get(TelegramOutboxRow, identity)
                     row.payload = {**row.payload, "work_saved_refusal": intent}
@@ -494,7 +458,6 @@ class WorkSavedRefusals:
                 signature=proof.signature,
                 key=metadata.key,
                 part=captured.part,
-                settings_url=metadata.settings_url,
                 after_delivery_id=proof.item.id if proof.composite else None,
             )
             status = metadata.key in _LIFECYCLE

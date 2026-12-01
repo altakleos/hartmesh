@@ -93,18 +93,16 @@ async def test_management_comment_does_not_claim_the_question_was_answered(actio
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("disposition", ["cannot_provide", "wrong_recipient"])
-async def test_unsupplied_response_tells_managers_without_reporting_an_answer(actions, disposition):
+async def test_an_owner_who_does_not_have_the_answer_passes_it_to_nobody(actions):
     e = actions
     peer, worker = await setup(e)
     _work, req = await request(e, peer)
     await worker.tick()
-    result = await e.human.respond(actor=peer, request_id=req["id"], request=Respond(operation_id=uuid4().hex, expected_request_revision=1, expected_assignment_revision=1, disposition=disposition, text="A colleague knows this."))
+    await e.human.respond(actor=e.actor, request_id=req["id"], request=Respond(operation_id=uuid4().hex, expected_request_revision=1, expected_assignment_revision=1, disposition="cannot_provide", text="A colleague knows this."))
     assert await worker.tick() == 1
-    rows = [row for row in await intents(e) if row.payload["work_event_intent"]["key"] == "request.unrouted"]
-    assert len(rows) == 1 and rows[0].class_ == "question"
-    assert rows[0].payload["work_event_intent"]["response_id"] == result["receipt"]["response_id"]
-    assert not any(row.class_ == "reminder" for row in await intents(e))
+    rows = await intents(e)
+    assert {row.owner_user_id for row in rows} == {e.actor.subject_id}
+    assert not any(row.payload["work_event_intent"]["key"].startswith("request.unrouted") or row.class_ == "reminder" for row in rows)
 
 
 @pytest.mark.asyncio
@@ -217,31 +215,29 @@ async def test_a_review_without_an_owner_tells_the_requester_that_it_waits_and_a
 
 
 @pytest.mark.asyncio
-async def test_routing_to_self_edits_old_question_and_publishes_new_question(actions):
-    from deerflow.agent_instances.human_input_contract import RequestCommand
+async def test_a_question_an_earlier_release_passed_on_is_read_past_and_told_to_nobody_again(actions):
+    from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow
+    from deerflow.persistence.agent_instances.work import AgentWorkEventRow, AgentWorkRow
+    from deerflow.persistence.telegram_bots.model import TelegramWorkCursorRow
 
     e = actions
     peer, worker = await setup(e)
-    _work, req = await request(e, peer)
+    work, req = await request(e, peer)
     await worker.tick()
-    await e.human.command(actor=e.actor, request_id=req["id"], request=RequestCommand(operation_id=uuid4().hex, action="route", expected_revision=1, expected_request_revision=1, recipient_id=e.actor.subject_id))
+    async with e.db.sessions.begin() as writer:
+        row = await writer.get(HumanInputRequestRow, req["id"])
+        row.recipient_id, row.revision, row.request_revision = peer.subject_id, 2, 2
+        record = await writer.get(AgentWorkRow, work["id"])
+        record.revision += 1
+        last = await writer.scalar(select(AgentWorkEventRow).where(AgentWorkEventRow.work_id == work["id"]).order_by(AgentWorkEventRow.revision.desc()).limit(1))
+        values = {column.name: getattr(last, column.name) for column in AgentWorkEventRow.__table__.columns}
+        values.update(id=uuid4().hex, operation_id=uuid4().hex, action="request_route", actor_kind="human", actor_id=e.actor.subject_id, revision=record.revision, request={"action": "route", "recipient_id": peer.subject_id})
+        writer.add(AgentWorkEventRow(**values))
+        revision = record.revision
     assert await worker.tick() == 1
-    rows = await intents(e)
-    assert sorted(row.payload["work_event_intent"]["key"] for row in rows) == ["ask.info", "ask.info", "request.rerouted"]
-    assert sorted(row.payload["work_event_intent"]["request_revision"] for row in rows if not row.dedupe_key.startswith("edit:")) == [1, 2]
-
-
-@pytest.mark.asyncio
-async def test_delayed_reader_does_not_reannounce_a_question_superseded_by_routing(actions):
-    from deerflow.agent_instances.human_input_contract import RequestCommand
-
-    e = actions
-    peer, worker = await setup(e)
-    _work, req = await request(e, peer)
-    await e.human.command(actor=e.actor, request_id=req["id"], request=RequestCommand(operation_id=uuid4().hex, action="route", expected_revision=1, expected_request_revision=1, recipient_id=e.actor.subject_id))
-    assert await worker.tick() == 1
-    rows = await intents(e)
-    assert len(rows) == 1 and rows[0].payload["work_event_intent"]["request_revision"] == 2
+    assert [row.payload["work_event_intent"]["key"] for row in await intents(e)] == ["ask.info"]
+    async with e.db.sessions() as reader:
+        assert (await reader.get(TelegramWorkCursorRow, (e.link.id, work["id"]))).revision == revision
 
 
 @pytest.mark.asyncio
@@ -349,28 +345,11 @@ async def test_review_commands_notify_original_requester_once(actions, action, k
 
 
 @pytest.mark.asyncio
-async def test_later_recipient_answer_does_not_replace_old_recipients_rerouted_notice(actions):
-    from deerflow.agent_instances.human_input_contract import RequestCommand
-
-    e = actions
-    peer, worker = await setup(e)
-    _work, req = await request(e, peer)
-    await worker.tick()
-    async with previous_owner(e, peer):
-        await e.human.command(actor=peer, request_id=req["id"], request=RequestCommand(operation_id=uuid4().hex, action="route", expected_revision=1, expected_request_revision=1, recipient_id=peer.subject_id))
-    await worker.tick()
-    await e.human.respond(actor=peer, request_id=req["id"], request=Respond(operation_id=uuid4().hex, expected_request_revision=2, expected_assignment_revision=1, text="The correct reference."))
-    assert await worker.tick() == 1
-    assert [row.payload["work_event_intent"]["key"] for row in await intents(e) if row.dedupe_key.startswith("edit:")] == ["request.rerouted"]
-
-
-@pytest.mark.asyncio
-async def test_assessment_uses_routed_request_revision_and_blocked_end_is_not_no_result(actions):
+async def test_assessment_uses_the_request_revision_and_blocked_end_is_not_no_result(actions):
     from dataclasses import replace
 
     from test_work_execution import activation, run_record
 
-    from deerflow.agent_instances.human_input_contract import RequestCommand
     from deerflow.agent_instances.work_execution import WorkExecution
     from deerflow.agent_instances.work_execution_contract import ReportWork
 
@@ -384,9 +363,7 @@ async def test_assessment_uses_routed_request_revision_and_blocked_end_is_not_no
     await scope.finish(execution, run, settled=True)
     await worker.tick()
     req = await e.human.get(actor=e.actor, request_id=blocked["human_input_request_id"])
-    await e.human.command(actor=e.actor, request_id=req["id"], request=RequestCommand(operation_id=uuid4().hex, action="route", expected_revision=1, expected_request_revision=1, recipient_id=e.actor.subject_id))
-    await worker.tick()
-    await e.human.respond(actor=e.actor, request_id=req["id"], request=Respond(operation_id=uuid4().hex, expected_request_revision=2, expected_assignment_revision=1, text="The published guide."))
+    await e.human.respond(actor=e.actor, request_id=req["id"], request=Respond(operation_id=uuid4().hex, expected_request_revision=1, expected_assignment_revision=1, text="The published guide."))
     await worker.tick()
     current = await e.human.work.get(actor=e.actor, instance_id=e.instance.id, work_id=work["id"])
     admission = replace(execution, work=None)
@@ -402,7 +379,7 @@ async def test_assessment_uses_routed_request_revision_and_blocked_end_is_not_no
     assert await worker.tick() == 1
     rows = await intents(e)
     assessment = next(row for row in rows if row.payload["work_event_intent"]["key"] == "request.assessed")
-    assert assessment.payload["work_event_intent"]["request_revision"] == 2
+    assert assessment.payload["work_event_intent"]["request_revision"] == 1
     assert not any(row.payload["work_event_intent"]["key"] == "attempt.no_result" for row in rows)
 
 
@@ -429,8 +406,7 @@ async def test_request_correlation_does_not_depend_on_wall_clock_order(actions):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("damage", ["actor", "action", "body", "receipt", "revision_type"])
-async def test_mismatched_route_receipt_holds_the_pair(actions, damage):
-    from deerflow.agent_instances.human_input_contract import RequestCommand
+async def test_mismatched_response_receipt_holds_the_pair(actions, damage):
     from deerflow.persistence.agent_instances.human_input import HumanInputEventRow
     from deerflow.persistence.telegram_bots.model import TelegramWorkCursorRow
 
@@ -439,7 +415,7 @@ async def test_mismatched_route_receipt_holds_the_pair(actions, damage):
     work, req = await request(e, peer)
     await worker.tick()
     operation = uuid4().hex
-    await e.human.command(actor=e.actor, request_id=req["id"], request=RequestCommand(operation_id=operation, action="route", expected_revision=1, expected_request_revision=1, recipient_id=e.actor.subject_id))
+    await e.human.respond(actor=e.actor, request_id=req["id"], request=Respond(operation_id=operation, expected_request_revision=1, expected_assignment_revision=1, text="The source."))
     async with e.db.sessions.begin() as writer:
         receipt = await writer.scalar(select(HumanInputEventRow).where(HumanInputEventRow.operation_id == operation))
         if damage == "actor":
@@ -447,11 +423,11 @@ async def test_mismatched_route_receipt_holds_the_pair(actions, damage):
         elif damage == "action":
             receipt.action = "withdraw"
         elif damage == "body":
-            receipt.request = {**receipt.request, "recipient_id": peer.subject_id}
+            receipt.request = {**receipt.request, "text": "Another source."}
         elif damage == "receipt":
             receipt.receipt = {**receipt.receipt, "request_id": uuid4().hex}
         else:
-            receipt.receipt = {**receipt.receipt, "request_revision": True}
+            receipt.receipt = {**receipt.receipt, "request_revision": 2}
     assert await worker.tick() == 0
     assert len(await intents(e)) == 1
     async with e.db.sessions() as reader:
@@ -460,13 +436,17 @@ async def test_mismatched_route_receipt_holds_the_pair(actions, damage):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "purpose,held,expected", [("information", None, None), ("information", "shared", "ask.info"), ("information", "owner", "ask.info"), ("decision", None, None), ("decision", "shared", None), ("decision", "owner", "ask.decision")]
+    "purpose,held,expected", [("information", None, None), ("information", "shared", None), ("information", "owner", "ask.info"), ("decision", None, None), ("decision", "shared", None), ("decision", "owner", "ask.decision")]
 )
-async def test_a_recipient_is_told_by_what_they_hold_now(actions, purpose, held, expected):
+@pytest.mark.parametrize("named", [False, True])
+async def test_a_new_question_is_told_to_whoever_owns_the_synth_now_and_to_nobody_else(actions, purpose, held, expected, named):
+    from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow
+
     e = actions
     peer, worker = await setup(e)
-    await request(e, peer, purpose)
+    _work, req = await request(e, peer, purpose)
     async with e.db.sessions.begin() as writer:
+        (await writer.get(HumanInputRequestRow, req["id"])).recipient_id = e.actor.subject_id if named else None
         await e.db.hold(writer, e.instance.id, e.actor.subject_id, held)
     assert await worker.tick() == 1
     keys = [row.payload["work_event_intent"]["key"] for row in await intents(e)]

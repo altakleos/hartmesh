@@ -262,8 +262,8 @@ async def test_read_only_attention_retains_content_without_action_permissions(wo
     monkeypatch.setattr(authz, "resolve_route_permissions", read_only)
     result = await AttentionReader(work=e.human.work, authority=e.live.authority, links=e.db.links).collect(e.link, as_of=datetime.now(UTC))
     assert result["work"] and result["requests"]
-    assert not result["pending"] and not result["routing"]
-    assert not result["requests"][0]["can_respond"] and not result["requests"][0]["can_manage"]
+    assert not result["pending"]
+    assert not result["requests"][0]["can_answer"] and not result["requests"][0]["can_decide"]
 
 
 @pytest.mark.asyncio

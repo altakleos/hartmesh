@@ -223,11 +223,10 @@ class AssignmentDrafts:
 
 
 class DraftProjection:
-    """Canonical adopted policy and exact original input after provider waits."""
+    """The adopted definition and exact original input after provider waits."""
 
-    def __init__(self, link, origin, *, inbox=None, saved=None, criteria=None, require_work_policy=True):
+    def __init__(self, link, origin, *, inbox=None, saved=None, criteria=None):
         self.link, self.origin, self.inbox, self.saved = link, origin, inbox, saved
-        self.require_work_policy = require_work_policy
         self.permissions = None
         self.name = None
         self.callback = None
@@ -267,7 +266,6 @@ class DraftProjection:
         ):
             raise AuthorityUnavailable()
         snapshot = DefinitionSnapshot.capture(owner_id=definition.owner_id, config=definition.config, soul=definition.soul)
-        self.work_enabled = True
         if snapshot.revision != instance.definition_revision:
             raise AuthorityUnavailable()
         if self.permissions is not None and self.permissions != permissions:

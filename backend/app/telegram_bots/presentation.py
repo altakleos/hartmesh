@@ -1,14 +1,25 @@
 """Current instance facts for private greetings, help and navigation."""
 
-from app.telegram_bots.authority import ceilings
+from app.telegram_bots.authority import ceilings, get_local_provider
 from app.telegram_bots.roles import role_of
-from deerflow.agent_instances.contract import PRIVATE
+from deerflow.agent_instances import agent_access
 from deerflow.spaces.contract import PrincipalRef
+from deerflow.utils.file_io import await_drained
+
+PRIVACY_KEYS = {"hello.synth", "privacy.full"}
 
 
-def kind_words(view) -> str:
-    """Which of the two forms of a bot's texts names this synth."""
-    return "personal" if view.sharing == PRIVATE else "company"
+async def owner_values(view) -> dict:
+    """Who owns this synth, for the texts that send a reader to the owner."""
+    person = await await_drained(get_local_provider().get_user(view.owner_id)) if view.owner_id is not None else None
+    return {"reader_is_manager": agent_access.manages(view.access), "owner": person.email if person is not None else None}
+
+
+async def privacy_values(authority, link) -> dict:
+    """Which form of the privacy line and the memory notice this reader gets now."""
+    view = await authority.instance_view(link)
+    # The name too: a message queued by an earlier release may lack it.
+    return {"name": view.name, "sharing": view.sharing, **await owner_values(view)}
 
 
 async def instance_values(authority, link, *, product: str) -> dict:
@@ -18,12 +29,10 @@ async def instance_values(authority, link, *, product: str) -> dict:
         "product": product,
         "name": view.name,
         "agent": view.name,
-        "custody": kind_words(view),
-        "owner": None,
+        "sharing": view.sharing,
+        **await owner_values(view),
         "role": role["name"] if role else None,
         "role_description": role["description"] if role else None,
-        # Only the person in it and the synth read a Telegram conversation.
-        "read_by_others": False,
         "protected": await authority.instance_policy(link) == "protected",
     }
 
@@ -49,7 +58,7 @@ def visible_connections(instance_id):
     return list_connections(instance_id, manager=False)
 
 
-CONNECTION_DISCLOSURE_KEYS = {"hello.employee", "hello.assistant", "new.done", "new.done_instance", "privacy.full"}
+CONNECTION_DISCLOSURE_KEYS = PRIVACY_KEYS | {"new.done", "new.done_instance"}
 
 
 async def connection_disclosure(services, link, key, locale, renderer):

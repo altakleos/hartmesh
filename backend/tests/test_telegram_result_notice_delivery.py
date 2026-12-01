@@ -146,7 +146,7 @@ async def test_result_notice_file_warning_precedes_card_with_qualified_navigatio
     calls = [call for call in e.channel.bot.request.calls if call.endpoint in {"sendDocument", "sendMessage"}]
     assert [call.endpoint for call in calls] == ["sendMessage", "sendMessage"]
     assert "result.txt" in calls[0].parameters["text"]
-    assert bool(calls[0].parameters.get("reply_markup")) == (failure == "too_large")
+    assert calls[0].parameters["reply_markup"]["inline_keyboard"][0][0]["text"] == "Open conversation"
     async with e.db.sessions() as reader:
         assert (await reader.get(TelegramOutboxRow, identity)).state == "sent"
 

@@ -23,7 +23,7 @@ async def test_one_final_snapshot_rejects_lost_list_authority(lists, change):
     from app.telegram_bots.callbacks import CallbackRefused
 
     e = lists
-    result = await read_list(e.services, e.link, custody="company", before_read=e.list_current)
+    result = await read_list(e.services, e.link, before_read=e.list_current)
     basis = source_basis(result)
     owner = await e.services.prepare_live_owner(e.link.owner_user_id)
     async with e.db.sessions.begin() as writer:
@@ -45,22 +45,14 @@ async def test_one_final_snapshot_rejects_lost_list_authority(lists, change):
                 await check_targets(e.services, e.link, reader, owner, basis=basis)
 
 
-async def test_role_limit_retires_captured_administrator_navigation(lists):
-    from app.telegram_bots.agent_list_authority import check_targets, source_basis
+@pytest.mark.parametrize("custody", ["personal", "company"])
+async def test_a_list_saved_by_an_earlier_version_is_not_sent(lists, custody):
+    from app.telegram_bots.agent_list_authority import source_basis, validate_basis
     from app.telegram_bots.agent_list_source import read_list
     from app.telegram_bots.callbacks import CallbackRefused
-    from deerflow.persistence.user.access import RoleLimitRow
-    from deerflow.persistence.user.model import UserRow
 
     e = lists
-    async with e.db.sessions.begin() as writer:
-        await writer.execute(update(UserRow).where(UserRow.id == e.link.owner_user_id).values(system_role="admin", oauth_provider="fixture", oauth_id="subject", oauth_issuer="https://id.example"))
-    result = await read_list(e.services, e.link, custody="company", before_read=e.list_current)
-    assert result.administrator
-    basis = source_basis(result)
-    owner = await e.services.prepare_live_owner(e.link.owner_user_id)
-    async with e.db.sessions.begin() as writer:
-        writer.add(RoleLimitRow(issuer="https://id.example", subject="subject", role="user", limited_at=datetime.now(UTC)))
-    async with e.db.sessions.begin() as reader:
-        with pytest.raises(CallbackRefused):
-            await check_targets(e.services, e.link, reader, owner, basis=basis)
+    basis = source_basis(await read_list(e.services, e.link, before_read=e.list_current))
+    assert validate_basis(basis) == basis
+    with pytest.raises(CallbackRefused):
+        validate_basis({**basis, "version": 1, "custody": custody, "administrator": False})

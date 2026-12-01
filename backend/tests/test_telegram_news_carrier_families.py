@@ -123,15 +123,14 @@ async def test_original_proposal_launch_proof_remains_readable_after_work_advanc
     from app.telegram_bots.attention_authority import current_attention
     from app.telegram_bots.producer import ProductSourceRetired
     from app.telegram_bots.work_continuation_sources import ActivationParentProjection
-    from app.telegram_bots.work_start_contract import StartWork as ActivateWork
     from deerflow.agent_instances.work_execution import WorkExecution
-    from deerflow.agent_instances.work_execution_contract import ReportWork
+    from deerflow.agent_instances.work_execution_contract import ActivateWork, ReportWork
     from deerflow.persistence.telegram_bots.model import TelegramActRow
 
     e = work_delivery
     acts, act, plans, item = await start_news(e, monkeypatch, "work.proposed")
     current = await e.human.work.get(actor=e.actor, instance_id=e.instance.id, work_id=act.work_id)
-    execution = await e.http_app.state.agent_conversations.execution(actor=e.actor, thread_id=act.body["thread_id"])
+    execution = await e.http_app.state.agent_conversations.execution(actor=e.actor, thread_id=current["attempt"]["thread_id"])
     service = WorkExecution(e.human.work)
     scope = await service.reserve(execution=execution, work_id=act.work_id, request=ActivateWork.model_validate(dict(act.body)))
     execution = replace(execution, work=scope)
@@ -186,7 +185,8 @@ async def test_proposed_start_cannot_adopt_another_activation_reservation(work_d
     e = work_delivery
     acts, act, _plans, _item, _starts, _control, _scope = await pending_news(e, monkeypatch, "work.proposed")
     current = await e.human.work.get(actor=e.actor, instance_id=e.instance.id, work_id=act.work_id)
-    execution = await e.http_app.state.agent_conversations.execution(actor=e.actor, thread_id=act.body["thread_id"])
+    conversation = await e.http_app.state.agent_conversations.assignment(actor=e.actor, instance_id=e.instance.id, work_id=act.work_id)
+    execution = await e.http_app.state.agent_conversations.execution(actor=e.actor, thread_id=conversation["thread_id"])
     foreign = await WorkExecution(e.human.work).reserve(execution=execution, work_id=act.work_id, request=activation(execution, current))
     result = await acts.check(act.id)
     assert result.state != "done" and not e.launches

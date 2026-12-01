@@ -15,22 +15,22 @@ from deerflow.agent_instances.run_paths import run_paths
 from deerflow.agent_instances.work_contract import Statement, StrictModel, WorkSource
 from deerflow.utils.messages import is_real_user_message
 
-WebPageKey = Literal["access", "files", "memory", "conversations", "work", "agentSettings", "addAssistant", "addEmployee", "telegram", "scheduled", "account", "timezone"]
+WebPageKey = Literal["files", "memory", "conversations", "work", "agentSettings", "addSynth", "telegram", "scheduled", "account", "timezone"]
 
 
 @tool
 def show_web_page(page: WebPageKey, runtime: ToolRuntime[dict | None]) -> ToolMessage:
     """Offer the person a link that opens one page of the web app.
 
-    Use it when the person asks for something that is done on a page: who has
-    access, the files, what is remembered, earlier conversations, assignment
-    history, settings, adding an AI assistant or an AI employee, Telegram bots,
+    Use it when the person asks for something that is done on a page: the files,
+    what is remembered, earlier conversations, assignment history, a synth's
+    settings and who it is shared with, creating a synth, Telegram bots,
     scheduled tasks, the account. Answer what you can answer yourself. Name the
     page; never write an address.
     """
     context = runtime.context or {}
     is_instance = isinstance(context.get(AGENT_EXECUTION_CONTEXT_KEY), AgentExecution)
-    if not is_instance and (page in {"access", "files", "work", "agentSettings"} or (page == "memory" and context.get("agent_name"))):
+    if not is_instance and (page in {"files", "work", "agentSettings"} or (page == "memory" and context.get("agent_name"))):
         return ToolMessage(name="show_web_page", tool_call_id=runtime.tool_call_id, content="That page does not exist in this chat.")
     return ToolMessage(
         name="show_web_page",

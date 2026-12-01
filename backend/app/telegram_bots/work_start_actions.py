@@ -9,10 +9,10 @@ from datetime import timedelta
 from sqlalchemy import select
 
 from app.telegram_bots.authority import AccessOff, AuthorityUnavailable, CeilingRefused, internal_request, require
-from app.telegram_bots.work_start_contract import StartWork
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied, Refusal
 from deerflow.agent_instances.work import UNRESOLVED
 from deerflow.agent_instances.work_execution import WorkExecution
+from deerflow.agent_instances.work_execution_contract import ActivateWork
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow
 from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramBotLinkRow
 from deerflow.spaces.contract import PrincipalRef
@@ -35,9 +35,10 @@ class ActivationActionMethods:
     async def stage_activation(self, link, *, operation_id, work_id, assignment_revision, admission=None):
         """Save intent without launching, borrowing a fresh callback admission.
 
-        Conversation preparation happens before the journal writer. The trusted
-        admission hook can join a callback receipt to that writer and veto both.
-        An exact saved replay only observes its original intent.
+        The attempt runs in the assignment's own conversation, which the host
+        finds or creates when it admits the attempt. The trusted admission hook
+        can join a callback receipt to the journal writer and veto both. An exact
+        saved replay only observes its original intent.
         """
 
         async def perform():
@@ -82,20 +83,7 @@ class ActivationActionMethods:
             if record["assignment_revision"] != assignment_revision:
                 raise AgentConflict("The displayed assignment changed", reason="work-changed")
             _startable(record)
-            conversations = self.authority.app.state.agent_conversations
-            thread_id = (record.get("attempt") or {}).get("thread_id")
-            if thread_id is None or not await conversations.allowed(actor=actor, thread_id=thread_id):
-                await require(link.owner_user_id, "threads:write")
-                conversation = await conversations.create(
-                    actor=actor,
-                    instance_id=link.agent_ref,
-                    kind="telegram",
-                    creation_id=operation_id,
-                    display_name=record["objective"][:80],
-                    metadata={"channel_source": {"type": "im_channel", "provider": "telegram", "connection_id": link.connection_id}, "work_id": work_id},
-                )
-                thread_id = conversation["thread_id"]
-            body = StartWork(operation_id=operation_id, expected_revision=record["revision"], expected_assignment_revision=assignment_revision, thread_id=thread_id)
+            body = ActivateWork(operation_id=operation_id, expected_revision=record["revision"], expected_assignment_revision=assignment_revision)
             act = await self._save_work_act(link, kind="activate", request_id=None, work_id=work_id, request=body, admission=admission)
         return act
 
@@ -127,17 +115,12 @@ class ActivationActionMethods:
             if state == "done":
                 from app.telegram_bots.work_start_status import seed_activation_status
 
-                if not (captured.kind == "activate" and captured.operation_ids):
-                    await seed_activation_status(self, writer, link, saved, result)
+                await seed_activation_status(self, writer, link, saved, result)
             await writer.flush()
             return _snapshot(saved)
 
     async def _complete_activation(self, act, result):
         try:
-            if act.kind == "activate" and act.operation_ids:
-                from app.telegram_bots.work_start_conversations import complete_context_child
-
-                result = await complete_context_child(self, act, result)
             return await self._activation_outcome(act, state="done", result=result)
         except Exception:
             # Host admission already succeeded. A source/journal failure must
@@ -148,14 +131,10 @@ class ActivationActionMethods:
         from app.gateway.work_execution import activate_work
         from app.telegram_bots.acts import _snapshot
         from app.telegram_bots.work_actions import _ACT_SCOPE, _SCOPE, request_for, same_body
+        from app.telegram_bots.work_start_conversations import close_saved_start, names_conversation
 
-        if act.kind == "activate" and (act.operation_ids or "activation_context" in (act.continuation or {})):
-            from app.telegram_bots.work_start_conversations import resume_context
-
-            try:
-                return await resume_context(self, act, attempt_current=attempt_current, explicit=explicit, retry_expected=retry_expected)
-            except Exception:
-                return await self._activation_outcome(act, state="uncertain", reason=act.reason)
+        if names_conversation(act):
+            return await close_saved_start(self, act)
         if act.attempts:
             try:
                 receipt = await self.receipt_for(act)
@@ -215,7 +194,7 @@ class ActivationActionMethods:
                 await writer.flush()
                 act = _snapshot(saved)
                 await owner(link.owner_user_id, writer)
-            admission = await activation_admission(self, link, act, attempt_current=attempt_current, explicit=explicit)
+            admission = await activation_admission(self, link, act, attempt_current=attempt_current)
             result = await activate_work(internal_request(self.authority.app, link.owner_user_id), instance_id=act.instance_id, work_id=act.work_id, body=body, admission=admission)
         except AgentConflict as exc:
             return await self._activation_outcome(act, state="conflict", reason=exc.reason or "work-changed", answered=True)
@@ -224,17 +203,6 @@ class ActivationActionMethods:
                 return await self._activation_outcome(act, state="waiting", reason=exc.reason, answered=True)
             return await self._activation_outcome(act, state="refused", reason=exc.reason or "denied", answered=True)
         except (AgentDenied, AccessOff, CeilingRefused, ValueError) as exc:
-            from app.telegram_bots.work_start_conversations import CONVERSATION_REFUSALS, plan_context, resume_context
-
-            if getattr(exc, "reason", None) in CONVERSATION_REFUSALS and act.kind == "activate":
-                try:
-                    planned = await plan_context(self, act, reason=exc.reason, attempt_current=attempt_current)
-                    if planned is not None:
-                        if planned.state == "done":
-                            return planned
-                        return await resume_context(self, planned, attempt_current=attempt_current)
-                except Exception:
-                    return await self._work_record(act.id)
             if getattr(exc, "reason", None) == "execution-stale":
                 from app.telegram_bots.work_start_context import execution_refresh
 
@@ -362,8 +330,6 @@ def answered_calls(act):
 
 
 def _startable(record):
-    if not record["work_enabled"]:
-        raise AgentDenied("Work is unavailable", reason="work-off")
     if record["needs_mandate_reconciliation"]:
         raise AgentDenied("The mandate requires confirmation", reason="brief-changed")
     if record["status"] in {"completed", "cancelled"}:
@@ -375,11 +341,11 @@ def _startable(record):
         raise AgentConflict("The prior attempt is unresolved", reason="attempt-running" if attempt["status"] in {"starting", "running"} else "attempt-unsettled")
 
 
-async def activation_admission(acts, link, act, *, attempt_current, explicit=False):
+async def activation_admission(acts, link, act, *, attempt_current):
     from app.telegram_bots.attention_authority import prepare_attention
 
     prepared = await prepare_attention(acts, link)
-    projection = ActivationProjection(act, attempt_current, explicit=explicit)
+    projection = ActivationProjection(act, attempt_current)
     await projection.parent.prepare(acts, link)
 
     async def admission(writer):
@@ -398,16 +364,11 @@ async def activation_admission(acts, link, act, *, attempt_current, explicit=Fal
 
 
 class ActivationProjection:
-    def __init__(self, act, attempt_current, *, explicit=False):
+    def __init__(self, act, attempt_current):
         from app.telegram_bots.work_continuation_sources import ActivationParentProjection
 
         self.act, self.attempt_current = act, attempt_current
-        if act.kind == "activate_context":
-            from app.telegram_bots.work_start_conversation_sources import ContextParentProjection
-
-            self.parent = ContextParentProjection(act, explicit=explicit)
-        else:
-            self.parent = ActivationParentProjection(self.act)
+        self.parent = ActivationParentProjection(self.act)
 
     def extend(self, query):
         self.column = len(query.column_descriptions)

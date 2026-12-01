@@ -468,13 +468,9 @@ async def test_stop_child_receipt_and_dispatch_own_the_parent_reply(work_deliver
 
 
 @pytest.mark.asyncio
-async def test_denied_start_names_the_current_supervisor(work_delivery, monkeypatch):
-    from sqlalchemy import select
-
+async def test_denied_start_says_who_may_do_it(work_delivery, monkeypatch):
     from deerflow.config.app_config import peek_loaded_app_config
     from deerflow.config.authorization_config import AuthorizationConfig
-    from deerflow.persistence.agent_instances.model import AgentInstanceRow
-    from deerflow.persistence.user.model import UserRow
 
     e = work_delivery
     _views, controller, button = await start_control(e, monkeypatch)
@@ -485,10 +481,7 @@ async def test_denied_start_names_the_current_supervisor(work_delivery, monkeypa
     assert (await e.acts.check(act.id)).state == "refused"
     plans = execution_plans(e)
     e.identity = await plans.observe(e.link, act.id)
-    async with e.db.sessions() as reader:
-        instance = await reader.get(AgentInstanceRow, e.instance.id)
-        name = await reader.scalar(select(UserRow.email).where(UserRow.id == instance.owner_id))
-        assert name
+    name = "Only Fixture employee's owner can do that."
     await dispatch(e, 3960)
     messages = [call.parameters["text"] for call in e.channel.bot.request.calls if call.endpoint == "sendMessage"]
     from app.telegram_bots.attention_authority import prepare_attention

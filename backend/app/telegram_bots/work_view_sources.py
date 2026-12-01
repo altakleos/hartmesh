@@ -1,7 +1,7 @@
 """Current full Work views share the durable notice sender and SDK fencing."""
 
 import asyncio
-from dataclasses import asdict, replace
+from dataclasses import asdict, fields, replace
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -28,7 +28,9 @@ VIEW_KEYS = frozenset({"view.list", "view.detail"})
 
 
 def detail_read(value):
-    return WorkDetailRead(**{**value, "held": tuple(value["held"])})
+    # A saved detail can hold a field that is no longer read.
+    names = {field.name for field in fields(WorkDetailRead)}
+    return WorkDetailRead(**{**{key: item for key, item in value.items() if key in names}, "held": tuple(value["held"])})
 
 
 def page_read(value):
@@ -38,7 +40,7 @@ def page_read(value):
 def present_view(source, basis, link):
     if source.key == "view.list":
         page = page_read(source.work["page"])
-        return present_work_page(page.frame, link=link, owner_id=link.owner_user_id, name=page.name, locale=basis["locale"], protected=source.protected, public_base_url=basis["public_base_url"])
+        return present_work_page(page.frame, link=link, name=page.name, locale=basis["locale"], protected=source.protected, public_base_url=basis["public_base_url"])
     detail = detail_read(source.work["detail"])
     shown = present_work_detail(
         detail.record,
@@ -53,7 +55,6 @@ def present_view(source, basis, link):
         due=source.values["due"],
         protected=source.protected,
         lifecycle_pending=detail.lifecycle_pending,
-        can_reuse_conversation=detail.can_reuse_conversation,
         link=link,
         public_base_url=basis["public_base_url"],
     )
@@ -119,7 +120,7 @@ class WorkViewProjection:
             self.refresh = UnadmittedStartProjection(link, source.work["origin"], item)
         if source.key == "view.detail":
             detail = detail_read(source.work["detail"])
-            self.projection = WorkDetailProjection(reader, link, detail.record, detail.request, reusable=detail.can_reuse_conversation, expected=detail, ignore_activation=source.work["origin"].get("waiting_act_id"))
+            self.projection = WorkDetailProjection(reader, link, detail.record, detail.request, expected=detail, ignore_activation=source.work["origin"].get("waiting_act_id"))
         elif source.key == "view.list":
             page = page_read(source.work["page"])
             self.projection = WorkPageProjection(reader, link, page.frame, page.details, page.snapshot_signature, expected=page)

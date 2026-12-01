@@ -13,19 +13,18 @@ from app.telegram_bots.summary import sections
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("withdraw_recipient", [False, True])
-async def test_summary_includes_own_blocked_work_answered_by_colleague(work_delivery, withdraw_recipient):
+@pytest.mark.parametrize("answerer_removed", [False, True])
+async def test_summary_includes_own_blocked_work_answered_by_colleague(work_delivery, answerer_removed):
     e = work_delivery
     item = await answered(e)
-    if withdraw_recipient:
-        req = await e.human.get(actor=e.actor, request_id=item.request_id)
+    if answerer_removed:
         async with e.db.sessions.begin() as writer:
-            await e.db.hold(writer, e.instance.id, req["recipient_id"], None)
+            await e.db.hold(writer, e.instance.id, e.answerer.subject_id, None)
     now = datetime.now(UTC) + timedelta(seconds=1)
     attention = await AttentionReader(work=e.human.work, authority=e.live.authority, links=e.db.links).collect(e.link, as_of=now)
     work = next(row for row in attention["work"] if row["id"] == item.work_id)
     req = next(row for row in attention["requests"] if row["id"] == item.request_id)
     assert work["status"] == "blocked" and work["attempt"]["settled_at"]
-    assert req["state"] == "answered" and req["recipient_id"] != e.link.owner_user_id
+    assert req["state"] == "answered"
     result = sections(attention, owner_user_id=e.link.owner_user_id, since=now - timedelta(days=1))
     assert any(row["work_id"] == work["id"] and row["kind"] == "resume" for row in result["waiting"]), (work, req, result)

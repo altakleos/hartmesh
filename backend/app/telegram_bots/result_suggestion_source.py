@@ -47,7 +47,7 @@ def fresh_result_projection(reader, link, item, source):
         return ResultNoticeProjection(reader, link, item, source)
     from app.telegram_bots.work_result_recovery import _ResultRecoveryProjection
 
-    return _ResultRecoveryProjection(replace(source, work={**source.work, "result_identity": item.payload["work_result_identity"], "result_navigation": item.payload["work_result_navigation"]}), require_manage=False)
+    return _ResultRecoveryProjection(replace(source, work={**source.work, "result_identity": item.payload["work_result_identity"], "result_navigation": item.payload["work_result_navigation"]}))
 
 
 class SuggestionAdmissionProjection:

@@ -224,20 +224,15 @@ async def fixed_source(host, link, key):
         values = {"product": host.product_name, "reader_is_administrator": await is_administrator(link.owner_user_id)}
     elif link.agent_kind == "instance" and key in {"unavailable.off", "unavailable.paused", "unavailable.moved", "unavailable.files_unchecked", "unavailable.fix"}:
         from app.telegram_bots.authority import is_administrator
-        from app.telegram_bots.presentation import kind_words
 
         view = await await_drained(host.authority.instance_view(link))
-        values = {"name": view.name, "custody": kind_words(view), "reader_is_administrator": await await_drained(is_administrator(link.owner_user_id))}
+        values = {"name": view.name, "reader_is_administrator": await await_drained(is_administrator(link.owner_user_id))}
     elif link.agent_kind == "instance" and key in {
         "start.ws_1",
-        "assign.no_work",
-        "assign.no_access",
-        "denied.start",
         "denied.other",
         "denied.change",
         "denied.withdraw",
         "stop.not_yours",
-        "work.need_inspect",
         "start.ws_30",
         "busy.two_conversations",
         "busy.starting_elsewhere",
@@ -256,9 +251,9 @@ async def fixed_source(host, link, key):
         "file.saved_ask",
         "file.saved",
         "file.too_large_in",
-        "file.no_access",
     }:
-        from app.telegram_bots.authority import get_local_provider, is_administrator
+        from app.telegram_bots.authority import is_administrator
+        from app.telegram_bots.presentation import owner_values
 
         view = await await_drained(host.authority.instance_view(link))
         values = {"name": view.name, "reader_is_administrator": await await_drained(is_administrator(link.owner_user_id))}
@@ -268,22 +263,12 @@ async def fixed_source(host, link, key):
             "net.blocked",
             "file.files_full",
             "file.too_large_in",
-            "file.no_access",
-            "assign.no_access",
-            "denied.start",
             "denied.other",
             "denied.change",
             "denied.withdraw",
             "stop.not_yours",
-            "work.need_inspect",
         }:
-            manager = agent_access.manages(view.access)
-            person = (
-                await await_drained(get_local_provider().get_user(view.owner_id))
-                if view.owner_id is not None and (not manager or key in {"net.blocked_ask", "file.no_access", "assign.no_access", "denied.start", "denied.other", "denied.change", "denied.withdraw", "stop.not_yours", "work.need_inspect"})
-                else None
-            )
-            values.update(reader_is_manager=manager, supervisor=person.email if person is not None else None)
+            values.update(await owner_values(view))
     elif key == "refused.interrupted":
         values = {"name": (await host.prepare_ingress_values(link))["name"]}
     if link.agent_kind == "instance" and values:

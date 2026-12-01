@@ -14,7 +14,7 @@ class UnprintableDenied(AgentDenied):
         raise AssertionError("exception wording must not be inspected")
 
 
-@pytest.mark.parametrize("kind,key", [("respond", "denied.respond"), ("decide", "denied.decide"), ("accept", "denied.accept"), ("changes_requested", "denied.changes"), ("route", "denied.route"), ("other", "denied.other")])
+@pytest.mark.parametrize("kind,key", [("respond", "denied.respond"), ("decide", "denied.decide"), ("accept", "denied.accept"), ("changes_requested", "denied.changes"), ("route", "denied.other"), ("other", "denied.other")])
 def test_denial_uses_kind_and_class_without_exception_wording(kind, key):
     assert errors.text_key_for(kind, UnprintableDenied("private words")) == key
     assert errors.text_key_for(kind, CeilingRefused()) == key
@@ -36,14 +36,12 @@ def act(kind="respond", state="done", reason=None, **body):
 
 
 @pytest.mark.parametrize("permissions,expected", [("shared", "ask.cant_saved"), ("owner", "ask.cant_saved_manager")])
-def test_cannot_reason_uses_manager_wording_but_wrong_recipient_does_not(permissions, expected):
+@pytest.mark.parametrize("disposition", ["cannot_provide", "wrong_recipient"])
+def test_cannot_reason_uses_the_owners_wording_whatever_was_saved(permissions, expected, disposition):
     from app.telegram_bots.work_outcomes import outcome_text
 
-    cannot = outcome_text(act(disposition="cannot_provide"), purpose="information", permissions=permissions, attempt_status=None)
+    cannot = outcome_text(act(disposition=disposition), purpose="information", permissions=permissions, attempt_status=None)
     assert cannot.key == expected and cannot.open_assignment == (permissions == "owner")
-    wrong = outcome_text(act(disposition="wrong_recipient"), purpose="information", permissions=permissions, attempt_status=None)
-    assert wrong.key == "ask.cant_saved" and not wrong.open_assignment
-    assert wrong.route_question == (permissions == "owner")
 
 
 @pytest.mark.parametrize("running", [True, False])
@@ -74,15 +72,6 @@ def test_unknown_pending_keeps_waiting_and_uncertain_offers_exact_action_retry()
     assert waiting.key == "decide.wait" and not waiting.retry_action
 
 
-def test_route_conflict_requires_current_basis_to_select_refresh():
-    from app.telegram_bots.work_outcomes import outcome_text
-
-    options = dict(purpose="information", permissions="owner", attempt_status=None)
-    assert outcome_text(act("route", state="conflict"), **options).key == "tap.failed"
-    shown = outcome_text(act("route", state="conflict"), request_changed=True, **options)
-    assert shown.key == "stale.changed_resend" and shown.refresh_request
-
-
 @pytest.mark.parametrize("locale", ["en", "zh-CN"])
 def test_outcome_previews_escape_full_typed_content_and_keep_navigation_web_only(locale):
     from app.telegram_bots.work_outcomes import present_outcome
@@ -95,7 +84,7 @@ def test_outcome_previews_escape_full_typed_content_and_keep_navigation_web_only
     assert result.text.open_assignment and not result.text.retry_action
 
 
-@pytest.mark.parametrize("kind,key", [("decide", "decide.saved_next"), ("accept", "review.done_line"), ("changes_requested", "review.changes_saved"), ("route", "request.routed")])
+@pytest.mark.parametrize("kind,key", [("decide", "decide.saved_next"), ("accept", "review.done_line"), ("changes_requested", "review.changes_saved")])
 def test_success_kind_selects_fixed_outcome(kind, key):
     from app.telegram_bots.work_outcomes import present_outcome
 

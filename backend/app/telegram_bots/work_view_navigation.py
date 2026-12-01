@@ -6,6 +6,7 @@ from sqlalchemy.orm import aliased
 
 from app.telegram_bots.callbacks import CallbackRefused, _validate_rows
 from app.telegram_bots.producer import ProductSourceRetired
+from app.telegram_bots.questions import answerable
 from app.telegram_bots.work_actions import same_body
 from app.telegram_bots.work_detail_cards import full_detail
 from app.telegram_bots.work_digest_members import claim_of
@@ -55,9 +56,7 @@ class WorkViewNavigation:
         if current is None or current["id"] != request["id"]:
             raise ProductSourceRetired()
         preview = await self.requests.reader.read_request(link, request["id"])
-        if preview.request["state"] != "pending" or preview.request["needs_routing"] or preview.request["recipient_id"] != link.owner_user_id or preview.request["purpose"] == "review":
-            raise ProductSourceRetired()
-        if not (preview.request["can_respond"] if preview.request["purpose"] == "information" else preview.request["can_manage"]):
+        if preview.request["state"] != "pending" or preview.request["purpose"] == "review" or not answerable(preview.request):
             raise ProductSourceRetired()
         value = validate_origin(
             {

@@ -6,6 +6,7 @@ from html import escape
 from pydantic import TypeAdapter
 
 from app.telegram_bots.callbacks import canonical_keyboard
+from app.telegram_bots.questions import answerable
 from app.telegram_bots.render import render
 from app.telegram_bots.split import split_html, visible_text
 from app.telegram_bots.work_requests import WorkRequestPresentation, present_request
@@ -28,7 +29,6 @@ _PROMPTS = {
     "comment": (None, "ask.type_prompt"),
     "answer": ("information", "ask.type_prompt"),
     "cannot": ("information", "ask.cant_prompt"),
-    "wrong": ("information", "ask.cant_prompt"),
     "decision": ("decision", "decide.own_prompt"),
     "decision_note": ("decision", "decide.note_prompt"),
     "changes": ("review", "review.changes_prompt"),
@@ -67,10 +67,9 @@ def interaction_state(value, source):
         expected = {"cannot": "information", "decision": "decision", "accept": "review", "changes": "review", "answer": "information", "voice": purpose, "request": purpose, "current": purpose}[view]
     if purpose != expected:
         raise ValueError("wrong-work-interaction-purpose")
-    if source.request["state"] == "closed" or source.request["needs_routing"]:
+    if source.request["state"] == "closed":
         raise AgentConflict("The request is no longer available")
-    responding = view in {"request", "current"} and purpose == "information" or view in {"cannot", "answer", "voice"} or view == "prompt" and state["purpose"] in {"answer", "cannot", "wrong", "comment"}
-    if not source.request["can_respond" if responding else "can_manage"]:
+    if not answerable(source.request):
         raise AgentDenied("The interaction is unavailable")
     if view == "decision":
         _STATEMENT.validate_python(state["decision"] + ("\n\n" + state["note"] if state["note"] else ""))
@@ -100,7 +99,7 @@ def present_interaction(source, value, *, locale, expires_at=None):
 
     suffix, keyboard = "", []
     if view == "cannot":
-        keyboard = [[button(kind, label)] for kind, label in (("hi_cannot", "label.cannot_provide"), ("hi_wrong", "label.wrong_recipient"), ("back", "label.back"))]
+        keyboard = [[button(kind, label)] for kind, label in (("hi_cannot", "label.cannot_provide"), ("back", "label.back"))]
     elif view == "decision":
         suffix = render("decide.confirm_note" if state["note"] else "decide.confirm", locale, decision=state["decision"], note=state["note"])
         keyboard = [[button("decide_confirm", "label.confirm")]]

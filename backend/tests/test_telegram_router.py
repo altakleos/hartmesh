@@ -291,7 +291,7 @@ async def test_the_refused_person_limit_rolls_the_settings_back(api, monkeypatch
 
 
 @pytest.mark.asyncio
-async def test_a_custom_agent_must_be_the_callers_and_ai_employees_are_not_offered_yet(api, monkeypatch):
+async def test_a_custom_agent_must_be_the_callers_and_synths_are_not_offered_without_their_service(api, monkeypatch):
     from deerflow.config import agents_config
 
     def missing(name, *, user_id):

@@ -69,10 +69,12 @@ async def test_lost_response_recovers_exact_receipt_without_another_mutation(act
 
 @pytest.mark.asyncio
 async def test_changed_request_refuses_original_revision_without_rewriting_the_journal(actions):
-    from deerflow.agent_instances.human_input_contract import RequestCommand
+    from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow
 
     e = actions
-    await e.human.command(actor=e.actor, request_id=e.request["id"], request=RequestCommand(operation_id=operation(), action="route", expected_revision=1, expected_request_revision=1, recipient_id=e.actor.subject_id))
+    async with e.db.sessions.begin() as writer:
+        row = await writer.get(HumanInputRequestRow, e.request["id"])
+        row.revision = row.request_revision = 2
     identity = operation()
     result = await e.acts.respond(e.link, operation_id=identity, request_id=e.request["id"], request_revision=1, assignment_revision=1, text="Old answer.")
     assert result.state == "conflict"

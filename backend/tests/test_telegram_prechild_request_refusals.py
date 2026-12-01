@@ -166,7 +166,7 @@ async def test_request_primary_survives_unadmitted_start(capture_environment, mo
             await e.host.sender.tick()
             await e.host.sender.drain()
         supervisor = await e.owner_account()
-        key = {"paused": "agent.paused", "access": "access.agent_off"}.get(change, "denied.start")
+        key = {"paused": "agent.paused", "access": "access.agent_off"}.get(change, "denied.other")
         expected = render(key, "en-US", name=e.instance.name, product=e.host.product_name, supervisor=str(supervisor.email))
         sent = [call.parameters["text"] for call in e.normal.calls[before:] if call.endpoint == "sendMessage"]
         if not damage_ack:

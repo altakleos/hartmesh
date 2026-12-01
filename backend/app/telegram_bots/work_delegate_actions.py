@@ -9,13 +9,15 @@ from sqlalchemy.orm import aliased
 
 from app.telegram_bots.authority import AccessOff, AuthorityUnavailable, CeilingRefused, require
 from deerflow.agent_instances import agent_access
-from deerflow.agent_instances.contract import AgentConflict, AgentDenied, NotOwner, Ownerless, Refusal
+from deerflow.agent_instances.contract import AgentConflict, AgentDenied, Refusal
 from deerflow.agent_instances.work_contract import DelegateWork
 from deerflow.persistence.agent_instances.work import AgentWorkEventRow
 from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramBotLinkRow, TelegramCallbackRow, TelegramOutboxRow
 from deerflow.spaces.contract import PrincipalRef
 from deerflow.utils.file_io import await_drained
 
+# "work-off", "grant-required" and "not-visible" are in what earlier releases saved.
+RETRY_REASONS = frozenset({"agent-not-active", "work-off", "lifecycle-pending", "denied", "unavailable", "grant-required", "not-visible", "storage-busy"})
 DELEGATION_RECEIPT_FIELDS = ("id", "instance_id", "creator_id", "objective", "success_criteria", "due_at", "revision", "assignment_revision")
 
 
@@ -416,7 +418,7 @@ class DelegateActionMethods:
                 return await self._work_outcome(act, state="uncertain") if expired and not explicit and act.state != "done" else act
             if receipt is not None:
                 return await self._finish_delegate(act, receipt)
-        retry = explicit and act.state in {"refused", "conflict"} and act.reason in {"agent-not-active", "work-off", "lifecycle-pending", "denied", "grant-required", "not-visible", "storage-busy"}
+        retry = explicit and act.state in {"refused", "conflict"} and act.reason in RETRY_REASONS
         if act.state == "done" or act.cancel_requested_at is not None or act.state in {"refused", "conflict"} and not retry:
             return act
         if delegate_source(act)["origin_kind"] == "legacy":
@@ -487,8 +489,8 @@ class DelegateActionMethods:
                 await owner(act.owner_user_id, writer)
             admission = await prepare_delegate_admission(self, link, act, attempt_current=attempt_current)
             result = await self.work.delegate(actor=PrincipalRef("human", act.owner_user_id), instance_id=act.instance_id, request=request_for("delegate", act.body, identity=act.id), admission=admission)
-        except (AgentDenied, NotOwner, Ownerless) as exc:
-            if exc.reason in {"manage-required", "not-owner", "ownerless"} and delegate_source(act)["parent_id"] is None and "due_at" in act.body:
+        except (AgentDenied, Refusal) as exc:
+            if exc.reason in {"not-owner", "ownerless", "manage-required"} and delegate_source(act)["parent_id"] is None and "due_at" in act.body:
                 try:
                     receipt = await self.receipt_for(act)
                     if receipt is not None:
@@ -505,8 +507,8 @@ class DelegateActionMethods:
             return await self._work_outcome(act, state="refused", reason=exc.reason or "denied")
         except AgentConflict as exc:
             return await self._work_outcome(act, state="conflict", reason=exc.reason or "changed")
-        except (AccessOff, CeilingRefused, Refusal, ValueError) as exc:
-            return await self._work_outcome(act, state="refused", reason=getattr(exc, "reason", None) or "denied")
+        except (AccessOff, CeilingRefused, ValueError):
+            return await self._work_outcome(act, state="refused", reason="denied")
         except Exception:
             return await self._work_outcome(act, state="uncertain") if act.attempts >= self.outbox.config.acts.max_attempts else act
         return await self._finish_delegate(act, result)
@@ -615,6 +617,6 @@ class DelegateProjection:
             root = rows[0][self.draft.column + 2]
             self.consent.check(rows, root, _snapshot(parent) if parent is not None else _snapshot(saved), _snapshot(saved) if parent is not None else None)
         if "due_at" in saved.body and not agent_access.manages(rows[0][2]):
-            raise AgentDenied("A due date requires current management access", reason="manage-required")
+            raise AgentDenied("Only the owner sets a due date", reason="not-owner")
         if not self.attempt_current():
             raise AuthorityUnavailable()

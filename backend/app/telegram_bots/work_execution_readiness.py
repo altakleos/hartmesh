@@ -6,6 +6,7 @@ from sqlalchemy import select
 
 from app.gateway import storage_spaces
 from app.telegram_bots.acts import _snapshot
+from app.telegram_bots.errors import ACCESS_REASONS
 from app.telegram_bots.instance_refusals import describe_send_refusal
 from app.telegram_bots.producer import ProductSourceRetired
 from app.telegram_bots.work_actions import thaw
@@ -17,7 +18,7 @@ from deerflow.agent_instances.contract import ExecutionUnavailable
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow
 from deerflow.persistence.telegram_bots.model import TelegramActRow
 
-NO_EFFECT_REASONS = frozenset({"denied", "ceiling", "grant-required", "not-visible", "agent-not-active", "execution-unavailable"})
+NO_EFFECT_REASONS = ACCESS_REASONS | {"execution-unavailable"}
 
 
 def conclusive_refusal(root, effective):

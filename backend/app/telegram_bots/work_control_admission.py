@@ -5,6 +5,7 @@ import json
 from app.telegram_bots.attention_authority import prepare_attention
 from app.telegram_bots.callbacks import CallbackRefused, _plain
 from app.telegram_bots.links import prepare_publication_guard
+from app.telegram_bots.questions import answerable
 from app.telegram_bots.work_interaction_delivery import acknowledged_source
 from app.telegram_bots.work_interactions import interaction_state
 from app.telegram_bots.work_request_recovery import WorkRequestRecovery, _RecoveryProjection
@@ -23,7 +24,7 @@ def command(acts, callback, source):
         raise AgentConflict("Review the current request and all responses")
     seen = payload["seen"]
     if callback.kind == "hi_choice":
-        if source.request["purpose"] != "information" or not source.request["can_respond"] or payload.get("choice") not in source.request["choices"]:
+        if source.request["purpose"] != "information" or not answerable(source.request) or payload.get("choice") not in source.request["choices"]:
             raise CallbackRefused()
         return "respond", Respond(operation_id=callback.id, expected_request_revision=seen["request_revision"], expected_assignment_revision=seen["assignment_revision"], choice=payload["choice"])
     state = interaction_state(payload.get("interaction"), source)

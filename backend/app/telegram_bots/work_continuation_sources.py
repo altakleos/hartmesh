@@ -51,7 +51,7 @@ class ActivationParentProjection:
             elif source["origin_kind"] != "internal":
                 raise ValueError("invalid-activation-consent")
             self.link, self.parent_id, self.root_id = link, parent.id, root.id
-            self.draft = DraftProjection(link, root.body["origin"], saved=_snapshot(root), require_work_policy=self.for_effect)
+            self.draft = DraftProjection(link, root.body["origin"], saved=_snapshot(root))
             self.family = DelegateFamily(root.id, parent.id)
             if source["origin_kind"] == "callback":
                 from app.telegram_bots.assignment_consent import DelegationConsent
@@ -166,7 +166,7 @@ class ActivationParentProjection:
             promise is not None
             and promise.run_id is None
             and promise.status in UNRESOLVED
-            and (promise.work_id, promise.activation_id, promise.requester_id, promise.thread_id) == (self.effective_child.work_id, self.effective_child.id, self.effective_child.owner_user_id, self.effective_child.body["thread_id"])
+            and (promise.work_id, promise.activation_id, promise.requester_id) == (self.effective_child.work_id, self.effective_child.id, self.effective_child.owner_user_id)
             and same_body(promise.request, self.effective_child.body)
         )
         if (

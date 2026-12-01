@@ -18,12 +18,12 @@ from test_telegram_retained_management_refusals import tap
 from test_telegram_supervisor import _supervisor_logging as _supervisor_logging
 
 from app.telegram_bots.producer import ProductSourceRetired
-from app.telegram_bots.work_start_contract import StartWork as ActivateWork
 from deerflow.agent_instances.contract import AgentDenied
 from deerflow.agent_instances.human_input import HumanInput
 from deerflow.agent_instances.work import AgentWork
 from deerflow.agent_instances.work_contract import DelegateWork
 from deerflow.agent_instances.work_execution import WorkExecution
+from deerflow.agent_instances.work_execution_contract import ActivateWork
 from deerflow.config.app_config import peek_loaded_app_config
 from deerflow.config.authorization_config import AuthorizationConfig
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow
@@ -41,9 +41,7 @@ async def test_stop_all_waits_for_each_actual_refusal_delivery(capture_environme
             conversation = await e.app.state.agent_conversations.create(actor=actor, instance_id=e.instance.id, creation_id=uuid4().hex)
             execution = await e.app.state.agent_conversations.execution(actor=actor, thread_id=conversation["thread_id"])
             attempts.append(
-                await WorkExecution(human.work).reserve(
-                    execution=execution, work_id=work["id"], request=ActivateWork(operation_id=uuid4().hex, expected_revision=work["revision"], expected_assignment_revision=work["assignment_revision"], thread_id=execution.thread_id)
-                )
+                await WorkExecution(human.work).reserve(execution=execution, work_id=work["id"], request=ActivateWork(operation_id=uuid4().hex, expected_revision=work["revision"], expected_assignment_revision=work["assignment_revision"]))
             )
         e.clock.advance(max(1, (datetime.fromisoformat(work["created_at"]) - e.clock.now()).total_seconds() + 1))
         assert await e.channel.handle_update(Update.de_json(update_payload(7050, message_id=7050, account=PERSON, text="/stop"), e.channel.bot))

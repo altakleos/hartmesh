@@ -2152,30 +2152,33 @@ decision receipt shows what you chose and when you decided, in your Telegram
 settings timezone. A protected availability notice reveals the assignment after
 you tap **Show**. Starting it requires a separate press.
 
-On an employee's Access tab, managers can allow Telegram, prevent forwarding and
-saving, or turn it off after confirming the connected-bot count. This policy
-remains editable during an execution hold. Personal assistants follow their
-existing access settings.
+Every synth has a Telegram setting. Its owner can allow Telegram, prevent forwarding
+and saving, or turn it off after confirming the connected-bot count; the people it is
+shared with read the setting, and a synth without an owner keeps it. It remains
+editable during an execution hold.
 
-Assistant and employee list preparation reads the bound person’s discovery page,
-filters chat access and shows at most twenty agents, with the person’s own
-assistants first. Names link to the person’s bot or its Telegram settings row.
-Role and Work details require permission to inspect; waiting counts include only
-questions the person can answer. Queued lists recheck access before delivery,
-and obsolete lists retire without delaying later replies. The ordinary bot offers
-`/assistants` and `/employees`; `/work`, `/assign` and `/status` point to those
-chats without starting an assignment. Existing bots receive the updated command
-menu at their next start.
+The ordinary bot offers `/synths`, which lists at most twenty synths: those the person
+owns first, then those shared with them. Names link to the person’s bot or its Telegram
+settings row. Waiting counts include only questions the person can answer, which are
+those of the synths they own. Queued lists recheck access before delivery,
+and obsolete lists retire without delaying later replies. `/work`, `/assign` and
+`/status` point to those chats without starting an assignment; `/assistants` and
+`/employees` are unknown commands now. Every bot receives the updated command
+menu at the next start.
+
+The first message and `/privacy` say who reads the conversation. On a shared synth they
+also say what it remembers and who can see that; a private synth says that nobody but
+its owner can use it. A person a synth is no longer shared with reads only that the
+synth is not available to them, and their chat works again when it is shared again.
 
 Account-policy checks and run configuration preparation keep file reads off the
 Gateway event loop so Telegram admission can continue serving other requests.
 When the Gateway stops, it waits for Telegram bot-link and delivery-queue
 writes to commit or roll back and return their database connections.
 
-Connected AI assistants and AI employees can now message you when a question,
-result or problem needs your attention. Reply to questions, review complete
-results and files, decide, accept results, request changes, or pass a question to
-an eligible colleague. Decisions and acceptance require explicit confirmation;
+Connected synths can message you when a question,
+result or problem needs your attention. The owner replies to questions, reviews complete
+results and files, decides, accepts results and requests changes. Decisions and acceptance require explicit confirmation;
 answering a question never starts or resumes an assignment. Type `/work` (or
 `/status`) to list assignments and open their details. Detail cards offer Start,
 Resume and Stop when your current access allows them. Use `/assign` followed by
@@ -2201,11 +2204,12 @@ part is delivered, and retains its original event through restart.
 If an assignment changes before you press Start, the bot shows its complete
 current preview and asks for a new Start press. An older button without a saved
 assignment version also refreshes the preview before it can start work.
-If execution or conversation context changes during admission, Start can make
-a bounded recovery while preserving the assignment you approved. An uncertain
-launch retains its original operation; Cancel fences its recovery too.
+Start runs the assignment in its own conversation. If the synth changes during
+admission, Start can make one bounded recovery while preserving the assignment you
+approved. An uncertain launch retains its original operation; Cancel fences its recovery
+too. A Start saved before the upgrade is not sent: the chat says so, and you start again.
 Eligible saved answers, decisions and requests for changes also offer Resume
-beneath the current preview. Managers can open Change after a cannot-help reply
+beneath the current preview. The owner can open Change after a cannot-help reply
 or an attempt that ended without a result; saving the edit remains a separate press.
 When an answer and running assignments are active, `/stop` offers The answer,
 an assignment, or Everything. With only assignments, choose one or Everything
@@ -2213,8 +2217,7 @@ when several can be stopped. Choices retain their original targets through
 restart; a later answer or attempt cannot inherit them. Expired choices require
 a new gesture, while an uncertain cancellation keeps its original receipt.
 Ordinary messages continue into the conversation when no assignment prompt is waiting.
-When Work is enabled and you can inspect the agent, a handover can produce a
-proposed assignment card. Start now, Save for later and Edit remain explicit
+A handover can produce a proposed assignment card. Start now, Save for later and Edit remain explicit
 choices; Just answer continues in the same conversation. The proposal itself
 saves no assignment and starts no work.
 Agent-bot menus put `/work` and `/assign` first; `/status` remains a typed alias.
@@ -2256,7 +2259,8 @@ prompt and displaying the heard text before the complete review card and its con
 
 ![Assignment proposal in a synthetic conversation](docs/images/assignment-proposal.png)
 
-Notifications follow current access and the employee's Telegram policy. Protected
+Notifications follow current access and the synth's Telegram policy. A question goes
+to the synth's owner, in the chat, the morning summary and the count of waiting items. Protected
 notifications reveal their details only after Show, and their files remain
 protected. Digests combine related notices, progress messages follow the current
 attempt, and optional morning summaries show completed work and items waiting
@@ -2280,9 +2284,9 @@ a baseline without announcing old questions or results. Later restarts preserve
 unread events and pending delivery. The first summary can include questions
 that still need you, subject to your preferences and current access.
 
-Instance site-permission cards require current Manage access when planned, sent
-and answered. Withdrawing Manage keeps an unsent card from appearing and prevents
-its buttons from submitting another answer; the person is directed to a manager.
+Site-permission cards of a synth go to its owner, checked when planned, sent
+and answered. Another owner keeps an unsent card from appearing and prevents
+its buttons from submitting another answer; the person is directed to the owner.
 Cards still come only from a verified pending network request.
 When a site is blocked without a card, the completed reply is followed by notices
 for at most three distinct sites. Each notice explains how the recipient can ask
@@ -2290,9 +2294,9 @@ for access; it grants no permission and creates no action record.
 If the turn ends with a question or permission card, its files and controls arrive
 first. Answering that question does not cancel an earlier blocked-site notice.
 
-An agent's Telegram policy can be read and stored through the browser-session API
-by its owner. The browser-session API now accepts instance bots after current
-chat access, employee policy and execution readiness checks, before validating
+A synth's Telegram policy is stored through the browser-session API by its owner.
+The browser-session API accepts a synth's bots after current
+access, policy and execution readiness checks, before validating
 the token. It rechecks access and policy in the atomic writer. The host publication
 path checks the
 connecting person's current access and original instance conversation binding,
@@ -2315,10 +2319,9 @@ file access and content protection after limiter waits. A person without access
 receives the text answer and a plain file-access explanation. Only Space
 contention retries automatically; other failures offer the appropriate saved
 notice or explicit Send again control.
-Instance presentation names the assistant or employee, explains who can read
+The chat names the synth, explains who can read
 the conversation, and offers web links according to the person's access.
-Role labels require permission to inspect the adopted definition.
-Stored employee policy also governs existing instance links: protected messages
+The stored policy also governs existing instance links: protected messages
 carry Telegram's content protection, and switching Telegram off stops polling.
 Restoring it discards messages accumulated while it was off.
 Instance links survive lost chat access, a pause, retirement, and temporary
@@ -2341,14 +2344,14 @@ and keep the original message for an explicit retry. Provider names use the publ
 product identity; native diagnostic text is never included.
 
 Each person can connect a Telegram bot of their own to the ordinary chat, their
-custom agents, and AI assistants or AI employees they can chat with. A bot answers only that person, and its conversations are
+custom agents, and the synths they own or are shared with them. A bot answers only that person, and its conversations are
 ordinary conversations that also appear on the web. The Compose bundle offers this
 unless `HARTMESH_TELEGRAM=off`. Its [README](deploy/compose/README.md#telegram-bots)
 covers the keys, the secret that protects bot tokens, the operator's commands, the log
 and what is kept.
 
 Bots are managed under **Settings → Telegram**, which lists the ordinary
-chat, accessible AI assistants and AI employees, and custom agents. **Connect Telegram** walks through BotFather, the token
+chat, the person's synths, and custom agents. **Connect Telegram** walks through BotFather, the token
 and pressing Start; the Telegram entry in the sidebar, a card on the new-chat page and
 a button on a custom agent's card lead to the same place. A link a bot sends can be
 opened signed out: after sign-in the person lands on the page it named. The

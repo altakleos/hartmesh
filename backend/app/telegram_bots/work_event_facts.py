@@ -36,10 +36,10 @@ async def event_attempt(writer, event):
 
 async def event_request(writer, event):
     receipt = await writer.scalar(select(HumanInputEventRow).where(HumanInputEventRow.instance_id == event.instance_id, HumanInputEventRow.operation_id == event.operation_id))
-    if receipt is None and (event.action in {"human_response", "request_route", "request_withdraw"} or event.action == "request_input" and event.actor_kind == "human"):
+    if receipt is None and (event.action in {"human_response", "request_withdraw"} or event.action == "request_input" and event.actor_kind == "human"):
         raise ValueError("work-event-request-receipt-missing")
     if receipt is not None:
-        action = {"request_input": "create", "human_response": "respond", "request_route": "route", "request_withdraw": "withdraw"}.get(event.action, event.action)
+        action = {"request_input": "create", "human_response": "respond", "request_withdraw": "withdraw"}.get(event.action, event.action)
         proof = receipt.receipt
         if (
             event.actor_kind != "human"

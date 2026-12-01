@@ -149,7 +149,7 @@ async def send_result_file(channel, saved, capture):
         raise
     except SpaceDenied as error:
         _forget_exception(error)
-        failure = "file.no_access"
+        failure = "file.out_failed"
     except FileTooLarge as error:
         _forget_exception(error)
         failure = "file.too_large_out"

@@ -73,23 +73,31 @@ def test_manager_changes_match_open_review_and_closed_states(status, expected):
 def test_question_waits_for_explicit_answer_instead_of_starting():
     from app.telegram_bots.work_views import work_buttons
 
-    request = {"id": "d" * 32, "purpose": "information", "state": "pending", "recipient_id": "owner", "can_respond": True, "can_manage": False, "needs_routing": False}
+    request = {"id": "d" * 32, "purpose": "information", "state": "pending", "can_answer": True, "can_decide": True}
     shown = record(status="blocked")
-    assert kinds(work_buttons(shown, owner_id="owner", permissions="shared", held=HELD, request=request)) == ["digest_item"]
+    assert kinds(work_buttons(shown, owner_id="owner", permissions="owner", held=HELD, request=request))[0] == "digest_item"
+    assert "work_start" not in kinds(work_buttons(shown, owner_id="owner", permissions="owner", held=HELD, request=request))
     answered = {**request, "state": "answered"}
     assert kinds(work_buttons(shown, owner_id="owner", permissions="shared", held=HELD, request=answered)) == ["work_start"]
+
+
+def test_a_question_offers_nothing_to_a_person_it_is_shared_with():
+    from app.telegram_bots.work_views import work_buttons
+
+    request = {"id": "d" * 32, "purpose": "information", "state": "pending", "can_answer": False, "can_decide": False}
+    assert kinds(work_buttons(record(status="blocked"), owner_id="owner", permissions="shared", held=HELD, request=request)) == []
 
 
 @pytest.mark.parametrize("permissions,held,changed", [("shared", HELD, False), ("owner", HELD - {"agents:write"}, False), ("owner", HELD, True)])
 def test_old_review_eligibility_cannot_grant_current_management(permissions, held, changed):
     from app.telegram_bots.work_views import work_buttons
 
-    request = {"id": "d" * 32, "purpose": "review", "state": "pending", "recipient_id": "owner", "can_respond": False, "can_manage": True, "needs_routing": False}
+    request = {"id": "d" * 32, "purpose": "review", "state": "pending", "can_answer": True, "can_decide": True}
     keyboard = work_buttons(record(status="submitted", needs_mandate_reconciliation=changed), owner_id="owner", permissions=permissions, held=held, request=request)
     assert not {"accept_open", "changes_open"} & set(kinds(keyboard))
 
 
-@pytest.mark.parametrize("change", [{"needs_mandate_reconciliation": True}, {"work_enabled": False}, {"execution_available": False}])
+@pytest.mark.parametrize("change", [{"needs_mandate_reconciliation": True}, {"execution_available": False}])
 def test_unstartable_record_keeps_no_start_description(change):
     from app.telegram_bots.work_views import work_buttons
 
@@ -119,8 +127,8 @@ def test_work_page_renders_current_rows_and_snapshot_cursors(locale):
     from app.telegram_bots.work_views import present_work_page
 
     row = record(objective="<current> assignment", progress="A long progress note " * 20, attempt={"id": "c" * 32, "status": "running", "requester_id": "owner"})
-    frame = {"work": [row], "requests": [], "pending": [], "routing": [], "page": 2, "pages": 3, "previous": "e" * 32, "next": "f" * 32, "expires_at": "2026-11-14T09:00:00+00:00"}
-    view = present_work_page(frame, link=SimpleNamespace(id="d" * 32), owner_id="owner", name="Analyst", locale=locale)
+    frame = {"work": [row], "requests": [], "pending": [], "page": 2, "pages": 3, "previous": "e" * 32, "next": "f" * 32, "expires_at": "2026-11-14T09:00:00+00:00"}
+    view = present_work_page(frame, link=SimpleNamespace(id="d" * 32), name="Analyst", locale=locale)
     text = "\n".join(part["visible_text"] for part in view.parts)
     assert "11." in text and "<current> assignment" in text
     assert text.count("A long progress note") < 5
@@ -130,17 +138,17 @@ def test_work_page_renders_current_rows_and_snapshot_cursors(locale):
     assert view.keyboard[0][0]["payload"] == {"work_id": row["id"]}
 
 
-def test_fresh_start_without_conversation_write_has_no_impossible_control():
+def test_start_needs_no_permission_to_create_a_conversation():
     from app.telegram_bots.work_views import work_buttons
 
     shown = work_buttons(record(), owner_id="owner", permissions="shared", held=HELD - {"threads:write"})
-    assert "work_start" not in kinds(shown)
+    assert "work_start" in kinds(shown)
 
 
 def test_old_review_flag_cannot_offer_accept_on_current_open_work():
     from app.telegram_bots.work_views import work_buttons
 
-    request = {"id": "d" * 32, "purpose": "review", "state": "pending", "recipient_id": "owner", "can_respond": False, "can_manage": True, "needs_routing": False}
+    request = {"id": "d" * 32, "purpose": "review", "state": "pending", "can_answer": True, "can_decide": True}
     shown = work_buttons(record(status="open"), owner_id="owner", permissions="owner", held=HELD, request=request)
     assert not {"accept_open", "changes_open"} & set(kinds(shown))
 
@@ -151,7 +159,7 @@ def test_running_work_waiting_for_other_person_renders_without_progress():
     from app.telegram_bots.work_views import present_work_page
 
     row = record(status="blocked", attempt={"id": "c" * 32, "status": "running", "requester_id": "owner"}, progress="")
-    request = {"id": "d" * 32, "work_id": row["id"], "purpose": "information", "state": "pending", "recipient_id": "peer", "can_respond": True, "can_manage": False, "needs_routing": False}
-    frame = {"work": [row], "requests": [request], "pending": [], "routing": [], "page": 1, "pages": 1, "previous": None, "next": None, "expires_at": "2026-11-14T09:00:00+00:00"}
-    view = present_work_page(frame, link=SimpleNamespace(id="e" * 32), owner_id="owner", name="Analyst", locale="en-US")
+    request = {"id": "d" * 32, "work_id": row["id"], "purpose": "information", "state": "pending", "can_answer": False, "can_decide": False}
+    frame = {"work": [row], "requests": [request], "pending": [], "page": 1, "pages": 1, "previous": None, "next": None, "expires_at": "2026-11-14T09:00:00+00:00"}
+    view = present_work_page(frame, link=SimpleNamespace(id="e" * 32), name="Analyst", locale="en-US")
     assert "Waiting for an answer" in "\n".join(p["visible_text"] for p in view.parts)

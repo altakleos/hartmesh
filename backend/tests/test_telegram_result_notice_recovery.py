@@ -238,7 +238,8 @@ async def test_partial_album_refresh_survives_restart_and_keeps_unsent_hash(work
             assert any(part.get("result_file_warning", {}).get("key") == "file.out_failed" for part in fresh)
         elif change == "pending_read":
             warning = next(part["result_file_warning"] for part in fresh if "result_file_warning" in part)
-            assert warning["key"] == "file.no_access"
+            # Nobody who can open the chat lacks a permission to name, so a file that cannot be read failed.
+            assert warning["key"] == "file.out_failed"
             assert warning["file"]["source"] is None and warning["file"]["filename"] == "File"
     assert len([call for call in sdk.calls if call.endpoint == "sendDocument"]) == (2 if change == "read" else 1)
     assert e.export_calls[-1][1] == (e.home.id if change == "pending_read" else e.source_space.id)

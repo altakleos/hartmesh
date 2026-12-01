@@ -39,7 +39,7 @@ def answer_data(mark):
     if data["version"] == 2:
         if type(data["original"]) is not dict or data["original"].get("type") != "voice" or type(data["locale"]) is not str:
             raise CallbackRefused()
-        if data["purpose"] not in {"answer", "work_comment", "cannot_provide", "wrong_recipient"} or data["prompt_id"] is not None and (type(data["prompt_id"]) is not str or len(data["prompt_id"]) != 32):
+        if data["purpose"] not in {"answer", "work_comment", "cannot_provide"} or data["prompt_id"] is not None and (type(data["prompt_id"]) is not str or len(data["prompt_id"]) != 32):
             raise CallbackRefused()
     if "resume" in data and (data["version"] != 2 or data["purpose"] != "answer"):
         raise CallbackRefused()

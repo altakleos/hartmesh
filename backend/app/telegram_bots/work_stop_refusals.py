@@ -3,6 +3,7 @@
 from sqlalchemy import or_, select
 from sqlalchemy.orm import aliased
 
+from app.telegram_bots.errors import ACCESS_REASONS
 from app.telegram_bots.producer import ProductSourceRetired
 from app.telegram_bots.work_actions import thaw
 from app.telegram_bots.work_execution_sources import act_facts
@@ -13,7 +14,7 @@ from deerflow.persistence.telegram_bots.model import TelegramActRow
 
 
 def permission_refusal(act):
-    return act.kind == "stop" and act.state == "refused" and act.reason in {"denied", "ceiling", "grant-required", "not-visible", "agent-not-active"}
+    return act.kind == "stop" and act.state == "refused" and act.reason in ACCESS_REASONS
 
 
 def refused_stop(act):

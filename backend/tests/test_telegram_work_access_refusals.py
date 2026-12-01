@@ -38,10 +38,8 @@ ACCESS_CASES = [
     ("work_start", "quiet"),
     ("work_start", "cap:agents:write"),
     ("work_start", "cap:runs:create"),
-    ("work_start", "cap:threads:write"),
     ("assign_save", "cap:agents:write"),
     ("assign_start", "cap:runs:create"),
-    ("assign_start", "cap:threads:write"),
     ("work_start", "replay-pending"),
     ("work_start", "replay-sent"),
     ("work_start", "closed-before"),
@@ -136,7 +134,7 @@ async def test_actual_start_press_explains_a_lost_capability(capture_environment
                         conversation = await conversations.create(actor=actor, instance_id=e.instance.id, creation_id=uuid4().hex)
                         execution = await conversations.execution(actor=actor, thread_id=conversation["thread_id"])
                         await WorkExecution(human.work).reserve(
-                            execution=execution, work_id=work["id"], request=ActivateWork(operation_id=control.id, expected_revision=work["revision"], expected_assignment_revision=work["assignment_revision"], thread_id=execution.thread_id)
+                            execution=execution, work_id=work["id"], request=ActivateWork(operation_id=control.id, expected_revision=work["revision"], expected_assignment_revision=work["assignment_revision"])
                         )
                     if change == "age":
                         e.clock.advance(timedelta(days=e.host.config.callbacks.max_age_days).total_seconds())
@@ -236,11 +234,11 @@ async def test_actual_start_press_explains_a_lost_capability(capture_environment
                 raise
         supervisor = await e.owner_account()
         sent = [call.parameters for call in e.normal.calls[before:] if call.endpoint == "sendMessage"]
-        key = "denied.start" if entry == "work_start" else "denied.other" if capability else "assign.no_access"
+        expected = render("denied.other", "en-US", name=e.instance.name, supervisor=supervisor.email)
         if withheld:
-            assert not any("Permission to start" in call["text"] or "To give" in call["text"] for call in sent)
+            assert not any(call["text"] == expected for call in sent)
         else:
-            assert sent and sent[-1]["text"] == render(key, "en-US", name=e.instance.name, supervisor=supervisor.email)
+            assert sent and sent[-1]["text"] == expected
             if change is not None and not capability:
                 assert changed == [change]
             if change == "quiet":

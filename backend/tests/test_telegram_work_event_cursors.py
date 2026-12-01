@@ -57,7 +57,7 @@ async def peer_binding(e, *, fail=False):
     peer = await e.db.links.add(owner_user_id=owner, agent_kind="instance", agent_ref=e.instance.id, bot_id=9_000_000_003, bot_username="peer_fixture_bot", encrypted_token="wrapped-fixture", actor_id=owner)
     code = code_of(await e.db.links.mint_code(peer))
     peer = await e.db.links.get(peer.id)
-    options = dict(telegram_user_id=account, chat_id=account, first_name="Peer", username=None, code=code, start_identity={"update_id": 3001, "message_id": 1001, "chat_id": account}, hello_parts=welcome("hello.employee"))
+    options = dict(telegram_user_id=account, chat_id=account, first_name="Peer", username=None, code=code, start_identity={"update_id": 3001, "message_id": 1001, "chat_id": account}, hello_parts=welcome("hello.synth"))
     if fail:
         original = e.db.links.work_baseline_seeder
 
@@ -129,7 +129,7 @@ async def test_rebinding_seeds_only_the_new_generation(actions):
         username=None,
         code=code,
         start_identity={"update_id": 3101, "message_id": 1101, "chat_id": e.link.chat_id},
-        hello_parts=welcome("hello.employee"),
+        hello_parts=welcome("hello.synth"),
     )
     async with e.db.sessions() as reader:
         cursor = await reader.get(TelegramWorkCursorRow, (e.link.id, e.work["id"]))

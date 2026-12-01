@@ -42,7 +42,7 @@ async def second_wait(e, offers):
         username=None,
         code=code_of(await e.db.links.mint_code(link)),
         start_identity={"update_id": 4200, "message_id": 4200, "chat_id": 7000000010},
-        hello_parts=[{"source_ref": {"key": "hello.employee", "values": {"agent": "Fixture employee", "email": "second-capacity-owner@example.com"}}}, {"source_ref": {"key": "hello.privacy", "values": {}}}],
+        hello_parts=[{"source_ref": {"key": "hello.synth", "values": {"name": "Fixture employee", "email": "second-capacity-owner@example.com"}}}, {"source_ref": {"key": "hello.privacy", "values": {}}}],
     )
     transport = await build(e.db, connected=False, link=link, clock=e.clock, construct_off_loop=True)
     await start(transport)

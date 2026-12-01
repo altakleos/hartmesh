@@ -66,7 +66,7 @@ async def test_full_files_reply_uses_current_manage_permission(file_admission, m
     source = item.parts[0]["source_ref"]
     assert source["values"]["reader_is_manager"] is False
     assert "url_button" not in item.parts[0]
-    assert "delete files" in render_plain(source["key"], "en", **source["values"]).lower()
+    assert "Delete this conversation's files or a conversation only you are in." in render_plain(source["key"], "en", **source["values"])
     async with e.db.sessions.begin() as writer:
         await e.db.hold_every(writer, e.link.owner_user_id, "owner")
     # A replay keeps the original immutable reply and its lack of manager action.

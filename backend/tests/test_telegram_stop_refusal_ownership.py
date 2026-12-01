@@ -48,9 +48,7 @@ async def test_stop_reports_foreign_requester_after_manage_loss(capture_environm
         conversation = await conversations.create(actor=requester, instance_id=e.instance.id, creation_id=uuid4().hex)
         execution = await conversations.execution(actor=requester, thread_id=conversation["thread_id"])
         operation = uuid4().hex
-        original = await WorkExecution(human.work).reserve(
-            execution=execution, work_id=work["id"], request=ActivateWork(operation_id=operation, expected_revision=work["revision"], expected_assignment_revision=work["assignment_revision"], thread_id=execution.thread_id)
-        )
+        original = await WorkExecution(human.work).reserve(execution=execution, work_id=work["id"], request=ActivateWork(operation_id=operation, expected_revision=work["revision"], expected_assignment_revision=work["assignment_revision"]))
         if change == "own-capability":
             async with e.e.sf.begin() as writer:
                 await e.hold(writer, e.instance.id, e.link.owner_user_id, "shared")

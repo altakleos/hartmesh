@@ -88,7 +88,7 @@ async def management_preview(e, kind, monkeypatch, *, reserve=False, prompt_firs
         conversation = await e.app.state.agent_conversations.create(actor=actor, instance_id=e.instance.id, creation_id=uuid4().hex)
         execution = await e.app.state.agent_conversations.execution(actor=actor, thread_id=conversation["thread_id"])
         e.native_original = await WorkExecution(human.work).reserve(
-            execution=execution, work_id=work["id"], request=ActivateWork(operation_id=uuid4().hex, expected_revision=work["revision"], expected_assignment_revision=work["assignment_revision"], thread_id=execution.thread_id)
+            execution=execution, work_id=work["id"], request=ActivateWork(operation_id=uuid4().hex, expected_revision=work["revision"], expected_assignment_revision=work["assignment_revision"])
         )
         work = await human.work.get(actor=actor, instance_id=e.instance.id, work_id=work["id"])
     assert await e.channel.handle_update(Update.de_json(update_payload(7010, message_id=7010, account=PERSON, text="/work"), e.channel.bot))

@@ -106,9 +106,8 @@ class AttemptNotice:
         values = {
             "name": instance.name,
             "reason": reason,
-            "supervisor": supervisor,
+            "owner": supervisor,
             "reader_is_manager": manager,
-            "reader_is_supervisor": instance.owner_id == self.link.owner_user_id,
             "reader_is_administrator": user.system_role == "admin" and not limited,
             "progress": event.result.get("progress", ""),
             "thread_id": thread_id,
