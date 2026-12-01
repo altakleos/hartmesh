@@ -7,6 +7,12 @@ The mounted Compose qualification for company MCP connections runs three read-on
 fixtures from the signed backend image. Their counters distinguish requests, discovery,
 and real tool calls. See [release qualification](../RELEASING.md#company-connection-qualification).
 
+The dispatch-only upgrade rehearsal (`.github/workflows/upgrade-rehearsal.yml`) installs a
+published bundle on a loop-backed data disk, upgrades it in place and takes the way back.
+Its rules and host commands sit in `backend/tests/_compose_upgrade_rehearsal.py`;
+`backend/tests/test_upgrade_rehearsal_contract.py` checks them and the workflow without
+Docker. See [upgrade rehearsal](../RELEASING.md#upgrade-rehearsal).
+
 ```bash
 cd backend && python -m pytest tests -q -k "nginx or compose or sigterm"
 ```
