@@ -59,26 +59,23 @@ class CallbackCommands:
         return _FixedGuard(self.services, channel, link)
 
     async def _web_keyboard(self, link):
-        from app.telegram_bots.authority import is_administrator
         from app.telegram_bots.pages import page_address
         from app.telegram_bots.presentation import page_permissions
 
-        administrator = await is_administrator(link.owner_user_id) if link.agent_kind == "lead_agent" else False
         access = await page_permissions(self.services.authority, link) if link.agent_kind == "instance" else {}
         entries = [("web.conversations", "label.open_conversations"), ("web.telegram", "label.open_telegram"), ("web.scheduled", "label.open_scheduled"), ("web.account", "label.open_product")]
         if link.agent_kind == "lead_agent":
             entries = [
                 ("web.memory", "label.open_memory"),
                 ("web.conversations", "label.open_conversations"),
-                ("web.addAssistant", "label.add_assistant"),
-                *(([("web.addEmployee", "label.add_employee")]) if administrator else []),
+                ("web.addSynth", "label.add_synth"),
                 *entries[1:],
             ]
         elif link.agent_kind == "instance":
-            entries = [("web.files", "label.open_files"), ("web.memory", "label.open_memory"), ("web.work", "label.open_work"), ("web.access", "label.open_access"), ("web.agentSettings", "label.open_agent_settings"), *entries]
+            entries = [("web.files", "label.open_files"), ("web.memory", "label.open_memory"), ("web.work", "label.open_work"), ("web.agentSettings", "label.open_agent_settings"), *entries]
 
         def prepare():
-            return [[{"label": label, "url": address}] for key, label in entries if (address := page_address(key, link, reader_is_administrator=administrator, **access)) is not None]
+            return [[{"label": label, "url": address}] for key, label in entries if (address := page_address(key, link, **access)) is not None]
 
         return await await_drained(asyncio.to_thread(prepare))
 

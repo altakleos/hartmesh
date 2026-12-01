@@ -161,7 +161,8 @@ class _OutcomeProjection:
             .outerjoin(event, and_(event.instance_id == act.instance_id, event.operation_id == act.id))
             .outerjoin(attempt, attempt.id == latest)
             .outerjoin(effect, and_(effect.instance_id == act.instance_id, effect.operation_id == act.id))
-            .outerjoin(supervisor, supervisor.id == AgentInstanceRow.owner_id)        )
+            .outerjoin(supervisor, supervisor.id == AgentInstanceRow.owner_id)
+        )
         if self.native:
             answer = aliased(HumanInputResponseRow)
             self.answer_column = len(result.column_descriptions)

@@ -13,25 +13,28 @@ if TYPE_CHECKING:
     from app.telegram_bots.links import BotLink
 
 _KINDS = {"lead_agent", "custom_agent", "instance"}
-_TABS = {"web.access": "access", "web.files": "files", "web.memory": "memory", "web.conversations": "conversations", "web.work": "work", "web.agentSettings": "settings"}
-_OWNER = {"web.access", "web.agentSettings", "web.memory"}
+_TABS = {
+    "web.files": {"tab": "files"},
+    "web.memory": {"tab": "settings", "section": "memory"},
+    "web.conversations": {"tab": "conversations"},
+    "web.work": {"tab": "work"},
+    "web.agentSettings": {"tab": "settings"},
+}
 WEB_PAGE_BUTTONS_MAX = 3
 _CONFIGURED_BASE = object()
 _PAGE_BUTTONS = {
     "work": ("web.work", "label.open_work"),
-    "access": ("web.access", "label.open_access"),
     "agentSettings": ("web.agentSettings", "label.open_agent_settings"),
     "files": ("web.files", "label.open_files"),
     "memory": ("web.memory", "label.open_memory"),
     "conversations": ("web.conversations", "label.open_conversations"),
-    "addAssistant": ("web.addAssistant", "label.add_assistant"),
-    "addEmployee": ("web.addEmployee", "label.add_employee"),
+    "addSynth": ("web.addSynth", "label.add_synth"),
     "telegram": ("web.telegram", "label.open_telegram"),
     "timezone": ("web.timezone", "label.open_telegram"),
     "scheduled": ("web.scheduled", "label.open_scheduled"),
     "account": ("web.account", "label.open_product"),
 }
-_ACCESS = {"web.files", "web.work"}
+_ACCESS = {"web.files", "web.work", "web.agentSettings"}
 
 
 def _base_url() -> str | None:
@@ -69,7 +72,6 @@ def page_address(
     target: tuple[str, str] | None = None,
     permissions: str | None = None,
     ceilings: frozenset[str] | None = None,
-    reader_is_administrator: bool = False,
     public_base_url=_CONFIGURED_BASE,
 ) -> str | None:
     """Return a handover URL, never a sign-in or authorization capability.
@@ -100,10 +102,8 @@ def page_address(
         if link.agent_kind == "instance" and agent_access.manages(permissions):
             return workspace("/instances", instance=link.agent_ref, tab="files")
         return conversation()
-    if key == "web.addAssistant":
-        return workspace("/assistants")
-    if key == "web.addEmployee":
-        return workspace("/employees") if reader_is_administrator else None
+    if key == "web.addSynth":
+        return workspace("/synths")
     if key == "web.telegram":
         selected = _target(*(target if target is not None else (link.agent_kind, link.agent_ref)))
         return workspace(settings="channels", telegram=selected) if selected is not None else None
@@ -125,21 +125,21 @@ def page_address(
         return workspace("/instances", instance=link.agent_ref)
     if key not in _TABS:
         return None
-    if key in _OWNER and not agent_access.manages(permissions) or key in _ACCESS and not agent_access.meets(permissions):
+    if key in _ACCESS and not agent_access.meets(permissions):
         return None
-    if key == "web.memory" and (ceilings is None or "memory:read" not in ceilings):
+    if key == "web.memory" and (not agent_access.manages(permissions) or ceilings is None or "memory:read" not in ceilings):
         return None
     if key == "web.work" and work_id:
         return workspace("/instances", instance=link.agent_ref, work=work_id)
-    return workspace("/instances", instance=link.agent_ref, tab=_TABS[key])
+    return workspace("/instances", instance=link.agent_ref, **_TABS[key])
 
 
-def page_buttons(keys: tuple[str, ...], link: BotLink, *, reader_is_administrator: bool = False, permissions: str | None = None, ceilings: frozenset[str] | None = None) -> list[tuple[str, str]]:
+def page_buttons(keys: tuple[str, ...], link: BotLink, *, permissions: str | None = None, ceilings: frozenset[str] | None = None) -> list[tuple[str, str]]:
     """(label, address) for a turn's first offers. The model only ever names a key."""
     buttons = []
     for key in keys[:WEB_PAGE_BUTTONS_MAX]:
         page, label = _PAGE_BUTTONS.get(key, (None, None))
-        address = page_address(page, link, reader_is_administrator=reader_is_administrator, permissions=permissions, ceilings=ceilings) if page is not None else None
+        address = page_address(page, link, permissions=permissions, ceilings=ceilings) if page is not None else None
         if address is not None:
             buttons.append((label, address))
     return buttons

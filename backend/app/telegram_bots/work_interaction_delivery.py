@@ -17,9 +17,7 @@ from deerflow.agent_instances.contract import AgentConflict
 from deerflow.persistence.telegram_bots.model import TelegramCallbackRow, TelegramInboundMarkRow, TelegramOutboxRow
 from deerflow.utils.file_io import await_drained
 
-CURRENT_REQUEST_KINDS = frozenset(
-    {"hi_answer", "hi_choice", "hi_cant_open", "hi_cannot", "decide_choice", "decide_own", "decide_note", "decide_confirm", "decide_confirm_resume", "accept_open", "accept_confirm", "changes_open", "back"}
-)
+CURRENT_REQUEST_KINDS = frozenset({"hi_answer", "hi_choice", "hi_cant_open", "hi_cannot", "decide_choice", "decide_own", "decide_note", "decide_confirm", "decide_confirm_resume", "accept_open", "accept_confirm", "changes_open", "back"})
 
 
 def transition(callback, source):

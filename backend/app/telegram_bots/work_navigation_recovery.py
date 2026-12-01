@@ -216,4 +216,3 @@ class WorkReviewNavigationRecovery(WorkNavigationRecovery, WorkResultRecovery):
 
     def _source_projection(self, source):
         return _ResultRecoveryProjection(source)
-

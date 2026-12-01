@@ -152,7 +152,7 @@ async def prepare_file_write(authority, link, *, current):
         instance = await authority.instance_view(link)
         check()
         if instance.status != "active":
-            raise AgentFileRefusal("agent-not-active", name=instance.name)
+            raise AgentFileRefusal("synth-paused", name=instance.name)
         await require(link.owner_user_id, "agents:read", "threads:read", "threads:write", "runs:create")
         check()
         from app.gateway.storage_spaces import require_execution

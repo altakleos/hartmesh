@@ -123,11 +123,7 @@ TEXTS: dict[str, str] = {
     "link.token_rejected_other": "The bot for {name} stopped.\nTelegram no longer accepts that bot’s token. Paste a new token in {product} on the web.",
     "settings.state": "{body}",
     "settings.overview": (
-        "Your synths write first about: {value}.\n"
-        "{quiet}\n"
-        "Morning summary at {time}: {enabled}.\n"
-        "Language: {language}.\n"
-        "These settings apply to all your chats with synths. The time zone is changed in {product} on the web."
+        "Your synths write first about: {value}.\n{quiet}\nMorning summary at {time}: {enabled}.\nLanguage: {language}.\nThese settings apply to all your chats with synths. The time zone is changed in {product} on the web."
     ),
     "settings.quiet_on": "Quiet hours: {start} to {end}, {zone} time. In those hours messages arrive without sound, unless you wrote or tapped in that chat in the last 30 minutes.",
     "settings.quiet_off": "Quiet hours: off.",
@@ -309,9 +305,7 @@ TEXTS: dict[str, str] = {
     "privacy.connections": "{name} can use: {names}. What you write or send here can be sent there. This chat shows {name}'s answers. To see the connection activity as well, open the conversation on the web.",
     "privacy.connections_more": "{count} more",
     "privacy.connections_unavailable": "Connection details are temporarily unavailable. Check the synth’s page before sharing information.",
-    "privacy.synth": (
-        "Only you and {name} can read this conversation, here and in {product} on the web. Nobody can be added to it. Files {name} saves to its library can be opened by everyone {name} is shared with."
-    ),
+    "privacy.synth": ("Only you and {name} can read this conversation, here and in {product} on the web. Nobody can be added to it. Files {name} saves to its library can be opened by everyone {name} is shared with."),
     "privacy.memory": "{name} remembers what it learns in every conversation and assignment, and may use it with anyone it is shared with, now or later. {owner} can see and change what it remembers.",
     "privacy.protected": "{name}'s owner has switched off forwarding and saving in this chat. Messages {name} sends first show their details after a tap on Show.",
     "profile.short.agent": "Synth. This bot answers only the person who connected it.",
@@ -596,13 +590,11 @@ FORMS.update(
         "refused.files_full_ask": {"ownerless": "{name}'s files are full, so {name} cannot start. Delete this conversation's files or a conversation only you are in. Your message is kept."},
         "net.blocked_ask": {
             "ownerless": (
-                "{name} could not reach {host}, which is not on the list of sites allowed here. Ask an administrator to assign an owner to {name}, "
-                "who can allow {host} for a short time, or ask {support} to have {host} added to the list."
+                "{name} could not reach {host}, which is not on the list of sites allowed here. Ask an administrator to assign an owner to {name}, who can allow {host} for a short time, or ask {support} to have {host} added to the list."
             ),
             "no_host": "{name} could not reach a site that is not on the list of sites allowed here. Ask {owner} to allow it for a short time, or ask {support} to have it added to the list.",
             "no_host.ownerless": (
-                "{name} could not reach a site that is not on the list of sites allowed here. Ask an administrator to assign an owner to {name}, "
-                "who can allow it for a short time, or ask {support} to have it added to the list."
+                "{name} could not reach a site that is not on the list of sites allowed here. Ask an administrator to assign an owner to {name}, who can allow it for a short time, or ask {support} to have it added to the list."
             ),
         },
     }

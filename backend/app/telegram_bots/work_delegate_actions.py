@@ -489,7 +489,7 @@ class DelegateActionMethods:
                 await owner(act.owner_user_id, writer)
             admission = await prepare_delegate_admission(self, link, act, attempt_current=attempt_current)
             result = await self.work.delegate(actor=PrincipalRef("human", act.owner_user_id), instance_id=act.instance_id, request=request_for("delegate", act.body, identity=act.id), admission=admission)
-        except AgentDenied as exc:
+        except (AgentDenied, Refusal) as exc:
             if exc.reason in {"not-owner", "ownerless", "manage-required"} and delegate_source(act)["parent_id"] is None and "due_at" in act.body:
                 try:
                     receipt = await self.receipt_for(act)
@@ -507,8 +507,8 @@ class DelegateActionMethods:
             return await self._work_outcome(act, state="refused", reason=exc.reason or "denied")
         except AgentConflict as exc:
             return await self._work_outcome(act, state="conflict", reason=exc.reason or "changed")
-        except (AccessOff, CeilingRefused, Refusal, ValueError) as exc:
-            return await self._work_outcome(act, state="refused", reason=getattr(exc, "reason", None) or "denied")
+        except (AccessOff, CeilingRefused, ValueError):
+            return await self._work_outcome(act, state="refused", reason="denied")
         except Exception:
             return await self._work_outcome(act, state="uncertain") if act.attempts >= self.outbox.config.acts.max_attempts else act
         return await self._finish_delegate(act, result)

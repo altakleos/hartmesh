@@ -13,14 +13,7 @@ from deerflow.agent_instances import agent_access
 def read_comment(link, read):
     act, source = read.act, read.source
     request = source.request
-    if (
-        act.kind != "respond"
-        or act.state != "done"
-        or act.body.get("disposition", "supplied") != "supplied"
-        or request["purpose"] not in {"decision", "review"}
-        or request["state"] != "pending"
-        or not answerable(request)
-    ):
+    if act.kind != "respond" or act.state != "done" or act.body.get("disposition", "supplied") != "supplied" or request["purpose"] not in {"decision", "review"} or request["state"] != "pending" or not answerable(request):
         return None
     source_data = asdict(source)
     source_data["responses"] = list(source_data["responses"])

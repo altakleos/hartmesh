@@ -95,14 +95,7 @@ def validate_intent(intent):
     ):
         raise ProductSourceRetired()
     kind = intent["callback"].get("kind")
-    if (
-        type(kind) is not str
-        or kind not in _WORK | _ASSIGNMENT
-        or type(intent["reason"]) is not str
-        or intent["reason"] not in {"capability", "manage"}
-        or type(intent["query_id"]) is not str
-        or not 1 <= len(intent["query_id"]) <= 256
-    ):
+    if type(kind) is not str or kind not in _WORK | _ASSIGNMENT or type(intent["reason"]) is not str or intent["reason"] not in {"capability", "manage"} or type(intent["query_id"]) is not str or not 1 <= len(intent["query_id"]) <= 256:
         raise ProductSourceRetired()
     expected_key = denial_key(kind, intent["reason"])
     required = intent["required"]

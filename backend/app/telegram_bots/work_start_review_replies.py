@@ -393,12 +393,7 @@ class WorkStartReviewReplies:
 
 
 def require_review(link, source):
-    if (
-        source.work["status"] != "submitted"
-        or source.request["purpose"] != "review"
-        or source.request["state"] != "pending"
-        or not answerable(source.request)
-    ):
+    if source.work["status"] != "submitted" or source.request["purpose"] != "review" or source.request["state"] != "pending" or not answerable(source.request):
         raise ProductSourceRetired()
 
 

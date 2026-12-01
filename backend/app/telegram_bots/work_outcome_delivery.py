@@ -634,9 +634,7 @@ class WorkOutcomeSources:
             if (
                 type(basis) is not dict
                 or set(basis)
-                != {"version", "context", "locale", "timezone", "parts", "keyboard", "destination", "input", "origin"}
-                | ({"edit"} if basis.get("version") == 2 else set())
-                | ({"comment"} if basis.get("version") == 5 else set())
+                != {"version", "context", "locale", "timezone", "parts", "keyboard", "destination", "input", "origin"} | ({"edit"} if basis.get("version") == 2 else set()) | ({"comment"} if basis.get("version") == 5 else set())
                 or type(basis["version"]) is not int
                 or basis["version"] not in {1, 2, 5}
                 or captured.item.class_ != "reply"

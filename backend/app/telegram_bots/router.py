@@ -61,7 +61,7 @@ _REFUSALS = {
     "telegram-unreachable": (502, "Telegram could not be reached. Nothing was saved."),
     "webhook-set": (409, "This bot is connected to another service by a webhook."),
     "bot-linked": (409, "This bot is already connected."),
-    "agent-linked": (409, "You already have a bot for this chat, custom agent, AI assistant or AI employee."),
+    "agent-linked": (409, "You already have a bot for this chat, custom agent or synth."),
     "replacement-gone": (410, "The replacement completed, and that bot was later removed."),
     "operation-mismatch": (409, "That retry does not match the original token replacement."),
     "token-same": (409, "This is the token this bot already has."),
@@ -74,16 +74,19 @@ _REFUSALS = {
     "not-connected": (409, "This bot is not connected to a Telegram account."),
     "too-many-codes": (429, "Five of your bots are waiting for Start."),
     "no-conflict": (409, "This bot has nothing to acknowledge."),
-    "manage-required": (403, "You must manage this AI employee and be able to see all its work."),
-    "policy-off": (409, "A manager turned Telegram off for this AI employee."),
-    "execution-unavailable": (409, "AI assistants and AI employees cannot run on this deployment right now."),
+    "not-owner": (403, "Only {owner}, who owns {name}, can do this."),
+    "ownerless": (409, "{name} has no owner right now, so this cannot be changed. An administrator can assign an owner."),
+    "policy-off": (409, "The owner turned Telegram off for this synth."),
+    "execution-unavailable": (409, "Synths cannot run on this deployment right now."),
 }
 
 
 class Refusal(Exception):
-    def __init__(self, reason: str, **extra) -> None:
+    """``words`` fills the names of the sentence; only ``extra`` is sent beside it."""
+
+    def __init__(self, reason: str, *, words: dict | None = None, **extra) -> None:
         super().__init__(reason)
-        self.reason, self.extra = reason, extra
+        self.reason, self.words, self.extra = reason, words, extra
 
 
 class _RefusingRoute(APIRoute):
@@ -100,6 +103,8 @@ class _RefusingRoute(APIRoute):
             except Refusal as raised:
                 refusal = raised
             status, detail = _REFUSALS[refusal.reason]
+            if refusal.words is not None:
+                detail = detail.format(**refusal.words)
             return JSONResponse({"detail": detail, "reason": refusal.reason, **refusal.extra}, status_code=status)
 
         return handler
@@ -512,7 +517,8 @@ async def disconnect_all(request: Request, owner: str = Depends(_caller)) -> dic
     return {"disconnected": count}
 
 
-async def _policy_manager(request: Request, owner: str, instance_id: str, *, writer=None):
+async def _policy_reader(request: Request, owner: str, instance_id: str, *, writer=None):
+    """The synth and this person's relation to it; without access it answers as an unknown one."""
     from deerflow.agent_instances import agent_access
     from deerflow.agent_instances.contract import AgentDenied
     from deerflow.persistence.agent_instances.model import AgentInstanceRow
@@ -531,7 +537,7 @@ async def _policy_manager(request: Request, owner: str, instance_id: str, *, wri
             # a second session while the policy writer owns the connection.
             bind = agents.directory.session_factory.kw.get("bind")
             if bind is None or writer.get_bind() is not getattr(bind, "sync_engine", bind) or not callable(getattr(agents.directory.human, "in_session", None)):
-                raise Refusal("manage-required")
+                raise Refusal("unavailable")
             view = await writer.scalar(select(AgentInstanceRow).where(AgentInstanceRow.id == instance_id).with_for_update())
             held = await agent_access.access(writer, instance_id, owner)
             await agents._human(actor, session=writer)
@@ -539,9 +545,20 @@ async def _policy_manager(request: Request, owner: str, instance_id: str, *, wri
         raise Refusal("unavailable") from None
     if not agent_access.meets(held):
         raise Refusal("unavailable")
-    if not agent_access.manages(held):
-        raise Refusal("manage-required")
-    return view
+    return view, held
+
+
+async def _policy_owner(request: Request, owner: str, instance_id: str, *, writer=None):
+    from app.telegram_bots.authority import get_local_provider
+    from deerflow.agent_instances import agent_access
+
+    view, held = await _policy_reader(request, owner, instance_id, writer=writer)
+    if agent_access.manages(held):
+        return
+    if view.owner_id is None:
+        raise Refusal("ownerless", words={"name": view.name})
+    person = await await_drained(get_local_provider().get_user(view.owner_id)) if writer is None else None
+    raise Refusal("not-owner", words={"name": view.name, "owner": person.email if person is not None else "the owner"}, owner_id=view.owner_id)
 
 
 async def _policy_response(policy, instance_id):
@@ -554,9 +571,14 @@ async def _policy_response(policy, instance_id):
 async def read_policy(instance_id: str, request: Request, owner: str = Depends(_caller)) -> dict:
     from app.telegram_bots.policy import InstancePolicy
 
+    from deerflow.agent_instances import agent_access
+
     await _require(request, "agents:read")
-    await _policy_manager(request, owner, instance_id)
-    return await _policy_response(InstancePolicy(_links(request).session_factory), instance_id)
+    _view, held = await _policy_reader(request, owner, instance_id)
+    policy = InstancePolicy(_links(request).session_factory)
+    if not agent_access.manages(held):
+        return {"policy": await policy.get(instance_id)}
+    return await _policy_response(policy, instance_id)
 
 
 class _PolicyChange(BaseModel):
@@ -570,11 +592,11 @@ async def write_policy(instance_id: str, body: _PolicyChange, request: Request, 
     from app.telegram_bots.policy import InstancePolicy
 
     await _require(request, "agents:read", "agents:write")
-    await _policy_manager(request, owner, instance_id)
+    await _policy_owner(request, owner, instance_id)
     policy = InstancePolicy(_links(request).session_factory)
 
     async def check_current(writer):
-        await _policy_manager(request, owner, instance_id, writer=writer)
+        await _policy_owner(request, owner, instance_id, writer=writer)
 
     await policy.set(instance_id, body.policy, updated_by=owner, check_current=check_current)
     supervisor = _supervisor(request)

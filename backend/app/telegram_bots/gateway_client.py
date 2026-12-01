@@ -389,16 +389,9 @@ class GatewayClientOwner:
         """Read storage availability from the separately configured Gateway."""
         return await self._get_gateway_json(owner_user_id, "/api/features", before_dispatch=before_dispatch)
 
-    async def get_agent_instances(self, owner_user_id: str, *, custody: str, before_dispatch) -> dict:
+    async def get_agent_instances(self, owner_user_id: str, *, before_dispatch) -> dict:
         """Read the bound person's largest supported discovery page."""
-        if custody not in {"personal", "company"}:
-            raise ChannelExecutionProtocolError()
-        return await self._get_gateway_json(owner_user_id, "/api/agent-instances", params={"filter": "mine" if custody == "personal" else "shared", "limit": 500}, before_dispatch=before_dispatch)
-
-    async def get_agent_instance_grants(self, owner_user_id: str, *, instance_id: str, before_dispatch) -> dict:
-        if type(instance_id) is not str or not re.fullmatch(r"[0-9a-f]{32}", instance_id):
-            raise ChannelExecutionProtocolError()
-        return await self._get_gateway_json(owner_user_id, f"/api/agent-instances/{instance_id}/grants", before_dispatch=before_dispatch)
+        return await self._get_gateway_json(owner_user_id, "/api/agent-instances", params={"limit": 500}, before_dispatch=before_dispatch)
 
     async def get_work_capacity(self, owner_user_id: str, *, instance_id: str, before_dispatch) -> dict:
         """Read global capacity through the route's owner-specific redaction."""

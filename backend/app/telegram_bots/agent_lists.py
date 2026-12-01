@@ -24,10 +24,8 @@ class AgentListEntry:
 @dataclass(frozen=True)
 class AgentList:
     owner_user_id: str
-    custody: str
     entries: tuple[AgentListEntry, ...]
     more: bool
-    can_add: bool
 
 
 @dataclass(frozen=True)
@@ -48,13 +46,12 @@ class AgentListPresentation:
     lines: tuple[dict, ...]
 
 
-def select_agents(body, *, owner_user_id: str, custody: str) -> AgentList:
-    """One of the two lists, the person's own or those shared with them; no unneeded discovery fields."""
-    if custody not in {"personal", "company"} or type(owner_user_id) is not str or not owner_user_id or type(body) is not dict:
+def select_agents(body, *, owner_user_id: str) -> AgentList:
+    """The synths a person has access to, their own first; no unneeded discovery fields."""
+    if type(owner_user_id) is not str or not owner_user_id or type(body) is not dict:
         raise ChannelExecutionProtocolError()
     rows = body.get("instances")
-    counts = body.get("ai_assistants")
-    if type(rows) is not list or len(rows) > AGENT_LIST_FETCH_LIMIT or type(counts) is not dict or any(type(counts.get(k)) is not int or counts[k] < 0 for k in ("per_user", "mine")):
+    if type(rows) is not list or len(rows) > AGENT_LIST_FETCH_LIMIT:
         raise ChannelExecutionProtocolError()
     entries, seen = [], set()
     for row in rows:
@@ -64,29 +61,28 @@ def select_agents(body, *, owner_user_id: str, custody: str) -> AgentList:
         held = row.get("access")
         if not agent_access.meets(held):
             raise ChannelExecutionProtocolError()
-        own = agent_access.manages(held)
-        if row.get("status") in {"provisioning", "deleted"} or own != (custody == "personal"):
+        if row.get("status") in {"provisioning", "deleted"}:
             continue
         try:
             validate_name(row.get("name"))
         except ValueError:
             raise ChannelExecutionProtocolError() from None
-        entries.append(AgentListEntry(row["id"], row["name"], own))
-    return AgentList(owner_user_id, custody, tuple(entries[:AGENT_LIST_LINES]), len(entries) > AGENT_LIST_LINES or len(rows) == AGENT_LIST_FETCH_LIMIT, counts["per_user"] > counts["mine"])
+        entries.append(AgentListEntry(row["id"], row["name"], agent_access.manages(held)))
+    entries.sort(key=lambda entry: not entry.own)
+    return AgentList(owner_user_id, tuple(entries[:AGENT_LIST_LINES]), len(entries) > AGENT_LIST_LINES or len(rows) == AGENT_LIST_FETCH_LIMIT)
 
 
-def present_list(snapshot: AgentList, *, link, bots, details: dict[str, AgentListDetails], locale: str, product: str, administrator: bool) -> AgentListPresentation:
+def present_list(snapshot: AgentList, *, link, bots, details: dict[str, AgentListDetails], locale: str, product: str) -> AgentListPresentation:
     """Render a qualified read; the sender must requalify every retained target."""
     if link.agent_kind != "lead_agent" or link.agent_ref != "lead_agent" or snapshot.owner_user_id != link.owner_user_id:
         raise ChannelExecutionProtocolError()
-    own, shared, lines, keyboard = [], [], [], []
+    own, shared, keyboard = [], [], []
     owned_bots = {bot.agent_ref: bot for bot in bots if bot.owner_user_id == snapshot.owner_user_id and bot.agent_kind == "instance"}
     for entry in snapshot.entries:
         info = details.get(entry.id)
         key = "agents.line_plain" if info is None else "agents.line_work" if info.working or info.waiting else "agents.line_idle"
         line = {"key": key, "values": {"name": entry.name, "role": info.role if info else None, "working": info.working if info else 0, "waiting": info.waiting if info else 0}}
         (own if entry.own else shared).append(line)
-        lines.append(line)
         bot = owned_bots.get(entry.id)
         username = getattr(bot, "bot_username", None)
         if type(username) is str and re.fullmatch(r"[A-Za-z0-9_]{5,32}", username):
@@ -97,26 +93,22 @@ def present_list(snapshot: AgentList, *, link, bots, details: dict[str, AgentLis
         if address is None:
             raise ChannelExecutionProtocolError()
         keyboard.append([{"label": label, "label_values": {"name": entry.name}, "url": address}])
-    if snapshot.custody == "personal":
-        display = [{"key": "assistants.list", "values": {"lines": ""}}, *own] if own else [{"key": "assistants.none", "values": {}}]
-        if shared:
-            display.extend([{"key": "assistants.colleagues", "values": {"lines": ""}}, *shared])
-        add = "Assistant" if snapshot.can_add else None
-    else:
-        # Preserve the HTTP list's order for company custody.
-        display = [{"key": "employees.list", "values": {"lines": ""}}, *lines] if lines else [{"key": "employees.none", "values": {"reader_is_administrator": administrator}}]
-        add = "Employee" if administrator else None
+    display = []
+    for key, section in (("synths.list", own), ("synths.shared", shared)):
+        if section:
+            display.extend([{"key": key, "values": {"lines": ""}}, *section])
+    if not display:
+        display.append({"key": "synths.none", "values": {"product": product}})
     if snapshot.more:
         display.append({"key": "agents.more", "values": {"product": product}})
-    if add:
-        address = page_address("web.add" + add, link, reader_is_administrator=administrator)
-        if address is None:
-            raise ChannelExecutionProtocolError()
-        keyboard.append([{"label": "label.add_assistant" if add == "Assistant" else "label.add_employee", "url": address}])
+    address = page_address("web.addSynth", link)
+    if address is None:
+        raise ChannelExecutionProtocolError()
+    keyboard.append([{"label": "label.add_synth", "url": address}])
     return AgentListPresentation(render_lines(display, locale), canonical_keyboard(keyboard), tuple(display))
 
 
-_LINE_KEYS = frozenset({"assistants.list", "assistants.none", "assistants.colleagues", "employees.list", "employees.none", "agents.line_plain", "agents.line_work", "agents.line_idle", "agents.more"})
+_LINE_KEYS = frozenset({"synths.list", "synths.shared", "synths.none", "agents.line_plain", "agents.line_work", "agents.line_idle", "agents.more"})
 
 
 def render_lines(lines, locale, *, html=True):
