@@ -1465,7 +1465,8 @@ def test_file_given_while_the_workspace_runs_is_read_by_the_running_agent(compos
     saved = session.request("POST", home_url + "/from-conversation", params={"operation_id": nonce}, json={**source, "acknowledge_disclosure": True}, expected=201).json()
     assert saved["virtual_path"] == "/mnt/user-data/uploads/acceptance.txt"
     assert saved["sha256"] == ordinary_digest and saved["size"] == len(ARTIFACT)
-    assert compose.invoke(["docker", "exec", identity["container_id"], "cat", saved["virtual_path"]]).stdout.encode() == ARTIFACT
+    real_path = saved["virtual_path"].replace("/mnt/user-data/", "/mnt/spaces/home/", 1)
+    assert compose.invoke(["docker", "exec", identity["container_id"], "cat", real_path]).stdout.encode() == ARTIFACT
     status = session.request("GET", home_url + "/operations/" + nonce, params={"filename": "acceptance.txt"}).json()
     assert status["status"] == "complete" and status["file"]["sandbox_path"] == saved["virtual_path"]
 
