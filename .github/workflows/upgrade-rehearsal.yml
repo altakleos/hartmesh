@@ -1,0 +1,272 @@
+name: Upgrade rehearsal
+
+# Dispatch only. Installs a published release's Compose bundle on a dedicated data
+# disk, creates people, AI agents and files through the product, upgrades the same
+# data in place to the candidate bundle, and then takes the way back: either the
+# older bundle on the upgraded data or a restore of the disk copy taken before
+# the upgrade. RELEASING.md says when to run it.
+on:
+  workflow_dispatch:
+    inputs:
+      from_release:
+        description: Release tag whose published bundle and images are installed first, for example v2.2.0+hartmesh.87
+        type: string
+        required: true
+      backend_image:
+        description: Candidate backend digest, ghcr.io/altakleos/hartmesh-backend@sha256:...
+        type: string
+        required: true
+      frontend_image:
+        description: Candidate frontend digest, ghcr.io/altakleos/hartmesh-frontend@sha256:...
+        type: string
+        required: true
+      way_back:
+        description: bundle puts the older bundle back on the upgraded data; snapshot restores the data-disk copy taken before the upgrade
+        type: choice
+        options: [bundle, snapshot]
+        default: snapshot
+        required: true
+
+concurrency:
+  group: upgrade-rehearsal-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: read
+  attestations: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  rehearsal:
+    name: In-place upgrade and the way back (Linux Docker)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 120
+    # Inputs reach the scripts only through this environment, and the first step checks them.
+    env:
+      REHEARSAL_FROM_RELEASE: ${{ inputs.from_release }}
+      REHEARSAL_BACKEND_IMAGE: ${{ inputs.backend_image }}
+      REHEARSAL_FRONTEND_IMAGE: ${{ inputs.frontend_image }}
+      REHEARSAL_WAY_BACK: ${{ inputs.way_back }}
+      REHEARSAL_OLDER_DIR: /opt/hartmesh-older
+      REHEARSAL_CANDIDATE_DIR: /opt/hartmesh-candidate
+      EVIDENCE: ${{ github.workspace }}/rehearsal-evidence
+    steps:
+      - name: Check the inputs
+        run: |
+          tag='^v[0-9]+\.[0-9]+\.[0-9]+\+hartmesh\.[0-9]+$'
+          backend='^ghcr\.io/altakleos/hartmesh-backend@sha256:[0-9a-f]{64}$'
+          frontend='^ghcr\.io/altakleos/hartmesh-frontend@sha256:[0-9a-f]{64}$'
+          [[ "$REHEARSAL_FROM_RELEASE" =~ $tag ]] || { echo "from_release must be a release tag such as v2.2.0+hartmesh.87"; exit 1; }
+          [[ "$REHEARSAL_BACKEND_IMAGE" =~ $backend ]] || { echo "backend_image must be a ghcr.io/altakleos/hartmesh-backend digest reference"; exit 1; }
+          [[ "$REHEARSAL_FRONTEND_IMAGE" =~ $frontend ]] || { echo "frontend_image must be a ghcr.io/altakleos/hartmesh-frontend digest reference"; exit 1; }
+          case "$REHEARSAL_WAY_BACK" in bundle|snapshot) ;; *) echo "way_back must be bundle or snapshot"; exit 1 ;; esac
+
+      - uses: actions/checkout@v6
+
+      - name: Require Docker Engine 28 or later
+        run: |
+          version=$(docker version --format '{{.Server.Version}}')
+          echo "Docker Engine $version; $(docker compose version)"
+          test "${version%%.*}" -ge 28
+
+      - name: Free disk space and check the host tools
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          TMPDIR="${RUNNER_TEMP}/hartmesh-rehearsal-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          mkdir -p "$TMPDIR" "$EVIDENCE"
+          echo "TMPDIR=$TMPDIR" >> "$GITHUB_ENV"
+          case "$(findmnt -no FSTYPE --target "$TMPDIR")" in tmpfs|ramfs) echo "the temporary directory must be disk-backed"; exit 1 ;; esac
+          test "$(df --output=avail -BG "$TMPDIR" | tail -n 1 | tr -dc 0-9)" -ge 30
+          command -v mkfs.ext4 e2fsck losetup mount umount findmnt fallocate truncate nsenter flock jq
+          test -c /dev/loop-control
+          test "$(uname -r | cut -d. -f1)" -ge 6
+
+      - name: Create the data disk as its own ext4 volume, shared, at /srv/hartmesh
+        run: |
+          # A platform snapshot copies the whole data disk. Here that disk is an image file, so the copy keeps
+          # the Space images' allocation and identities, which a copy of the directory would not.
+          disks="$TMPDIR/disks"
+          mkdir -p "$disks"
+          image="$disks/hartmesh-data.img"
+          truncate -s 40G "$image"
+          sudo mkfs.ext4 -q -F -L hartmesh-data "$image"
+          sudo mkdir -p /srv/hartmesh
+          sudo mount -o loop,noatime "$image" /srv/hartmesh
+          sudo mount --make-shared /srv/hartmesh
+          test "$(findmnt -no FSTYPE --target /srv/hartmesh)" = ext4
+          test "$(findmnt -no PROPAGATION --target /srv/hartmesh)" = shared
+          test "$(df --output=avail -BG /srv/hartmesh | tail -n 1 | tr -dc 0-9)" -ge 30
+          echo "REHEARSAL_DISK_IMAGE=$image" >> "$GITHUB_ENV"
+          echo "REHEARSAL_DISK_COPY=$disks/hartmesh-data-before-the-upgrade.img" >> "$GITHUB_ENV"
+
+      - name: Register the runtime alias hartmesh-ci
+        run: |
+          runc_path=$(command -v runc)
+          sudo test -f /etc/docker/daemon.json || echo '{}' | sudo tee /etc/docker/daemon.json >/dev/null
+          sudo jq --arg path "$runc_path" '.runtimes["hartmesh-ci"] = {path: $path}' /etc/docker/daemon.json | sudo tee /etc/docker/daemon.json.new >/dev/null
+          sudo mv /etc/docker/daemon.json.new /etc/docker/daemon.json
+          sudo systemctl restart docker
+          docker info --format '{{json .Runtimes}}' | jq -e 'has("hartmesh-ci")'
+          test "$(docker info --format '{{.DefaultRuntime}}')" = runc
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: "0.11.1"
+
+      - name: Prepare the backend test environment
+        working-directory: backend
+        run: uv sync --frozen --group dev
+
+      - name: Start the scripted model
+        run: |
+          # Gateway port checks run in its namespace; keep this host listener
+          # outside the shipped sandbox's host-port allocation range.
+          export HARTMESH_MODEL_BARRIER_DIR="$EVIDENCE"
+          nohup python3 -c 'from http.server import ThreadingHTTPServer; from runpy import run_path; ThreadingHTTPServer(("0.0.0.0", 18080), run_path("docker/acceptance/provider.py")["Handler"]).serve_forever()' > "$EVIDENCE/provider.log" 2>&1 &
+          for _ in $(seq 1 20); do curl -fsS http://127.0.0.1:18080/health && break; sleep 0.5; done
+          curl -fsS -o /dev/null http://127.0.0.1:18080/health
+
+      - name: Install crane for the signed images
+        uses: imjasonh/setup-crane@feee3b6bb0d4c68370f256a4502498c9227e5c6b # v0.7
+
+      - name: Install the older release's bundle and verify its published images
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git fetch --no-tags origin "refs/tags/$REHEARSAL_FROM_RELEASE:refs/tags/$REHEARSAL_FROM_RELEASE"
+          commit=$(git rev-parse "refs/tags/$REHEARSAL_FROM_RELEASE^{commit}")
+          sudo install -d -m 0755 "$REHEARSAL_OLDER_DIR"
+          git archive "$commit:deploy/compose" | sudo tar -x -C "$REHEARSAL_OLDER_DIR"
+          sudo find "$REHEARSAL_OLDER_DIR" -type d -exec chmod 0755 {} +
+          sudo find "$REHEARSAL_OLDER_DIR" -type f -exec chmod 0644 {} +
+          for component in backend frontend; do
+            image=$(grep -Ex "ghcr\.io/altakleos/hartmesh-${component}@sha256:[0-9a-f]{64}" "$REHEARSAL_OLDER_DIR/images.txt")
+            python3 scripts/release_artifacts.py verify-candidate --repository "$GITHUB_REPOSITORY" \
+              --component "$component" --version "${REHEARSAL_FROM_RELEASE#v}" --image "$image" --revision "$commit"
+            echo "$component $image" >> "$EVIDENCE/older-images.txt"
+          done
+          echo "$REHEARSAL_FROM_RELEASE $commit" >> "$EVIDENCE/older-release.txt"
+
+      - name: Install the candidate bundle with the requested images
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The candidate pair must come from one commit whose build inputs match this checkout's.
+          version=$(jq -r .version frontend-hm/package.json)
+          for component in backend frontend; do
+            case "$component" in backend) image="$REHEARSAL_BACKEND_IMAGE" ;; frontend) image="$REHEARSAL_FRONTEND_IMAGE" ;; esac
+            python3 scripts/release_artifacts.py verify-candidate --repository "$GITHUB_REPOSITORY" \
+              --component "$component" --version "$version" --image "$image" --revision "$GITHUB_SHA"
+            revision=$(crane config --platform linux/amd64 "$image" | jq -er '.config.Labels["org.opencontainers.image.revision"]')
+            if [ "$component" = backend ]; then common="$revision"; else test "$revision" = "$common"; fi
+          done
+          sudo install -d -m 0755 "$REHEARSAL_CANDIDATE_DIR"
+          sudo cp -R deploy/compose/. "$REHEARSAL_CANDIDATE_DIR/"
+          sudo find "$REHEARSAL_CANDIDATE_DIR" -type d -exec chmod 0755 {} +
+          sudo find "$REHEARSAL_CANDIDATE_DIR" -type f -exec chmod 0644 {} +
+          for component in backend frontend; do
+            case "$component" in backend) image="$REHEARSAL_BACKEND_IMAGE" ;; frontend) image="$REHEARSAL_FRONTEND_IMAGE" ;; esac
+            pinned="ghcr\.io/altakleos/hartmesh-${component}@sha256:[0-9a-f]{64}"
+            expected=$(grep -c -E "$pinned" "$REHEARSAL_CANDIDATE_DIR/compose.yaml")
+            sudo sed -i -E "s#${pinned}#${image}#g" "$REHEARSAL_CANDIDATE_DIR/compose.yaml" "$REHEARSAL_CANDIDATE_DIR/images.txt"
+            test "$expected" -ge 1
+            test "$(grep -c -F "$image" "$REHEARSAL_CANDIDATE_DIR/compose.yaml")" = "$expected"
+            test "$(grep -c -F "$image" "$REHEARSAL_CANDIDATE_DIR/images.txt")" = 1
+          done
+          echo "$version $GITHUB_SHA $REHEARSAL_BACKEND_IMAGE $REHEARSAL_FRONTEND_IMAGE" >> "$EVIDENCE/candidate-images.txt"
+
+      - name: Prefetch every pinned image of both bundles
+        run: |
+          for directory in "$REHEARSAL_OLDER_DIR" "$REHEARSAL_CANDIDATE_DIR"; do
+            while IFS= read -r image; do
+              case "$image" in *@sha256:*) ;; *) echo "bundle image is not digest-pinned: $image"; exit 1 ;; esac
+              docker pull "$image"
+            done < "$directory/images.txt"
+          done
+
+      - name: Write the data directory, the model file and the .env contract
+        run: |
+          sudo install -d -o 1000 -g 1000 -m 0750 /srv/hartmesh/postgres /srv/hartmesh/redis /srv/hartmesh/home /srv/hartmesh/uploads /srv/hartmesh/artifacts
+          sudo install -d -m 0755 /srv/hartmesh/operator /srv/hartmesh/operator/tenant
+          sudo tee /srv/hartmesh/operator/models.yaml >/dev/null <<'YAML'
+          models:
+            - name: acceptance-model
+              display_name: Acceptance Model
+              use: langchain_openai:ChatOpenAI
+              model: acceptance-model
+              api_key: $ACCEPTANCE_API_KEY
+              base_url: http://host.docker.internal:18080/v1
+              max_retries: 0
+              timeout: 200
+          YAML
+          sudo tee /srv/hartmesh/.env >/dev/null <<'ENV'
+          HARTMESH_TENANT=ci
+          HARTMESH_PUBLIC_HOST=localhost
+          HARTMESH_TRUSTED_PROXIES=127.0.0.1
+          HARTMESH_LISTEN=127.0.0.1:2026
+          HARTMESH_DATA_DIR=/srv/hartmesh
+          SANDBOX_RUNTIME=hartmesh-ci
+          SANDBOX_EGRESS=allowlist
+          POSTGRES_PASSWORD=ci-postgres-password
+          REDIS_PASSWORD=ci-redis-password
+          AUTH_JWT_SECRET=ci-session-signing-secret-of-at-least-32-characters
+          HARTMESH_LOCAL_PASSWORDS=allowed
+          HARTMESH_LOCAL_REGISTRATION=open
+          HARTMESH_MODELS_FILE=/srv/hartmesh/operator/models.yaml
+          ACCEPTANCE_API_KEY=synthetic-local-only
+          HARTMESH_USERS=3
+          HARTMESH_USER_STORAGE_GIB=1
+          HARTMESH_AI_ASSISTANTS_PER_USER=1
+          HARTMESH_AI_ASSISTANT_STORAGE_GIB=1
+          HARTMESH_AI_EMPLOYEES=2
+          HARTMESH_AI_EMPLOYEE_STORAGE_GIB=1
+          HARTMESH_COMPANY_STORAGE_GIB=1
+          ENV
+          sudo chmod 0644 /srv/hartmesh/.env /srv/hartmesh/operator/models.yaml
+
+      - name: Rehearse the upgrade and the way back
+        working-directory: backend
+        env:
+          HARTMESH_REQUIRE_BUNDLE_INSTANCES: '1'
+          HARTMESH_VERIFY_UPGRADE_REHEARSAL: '1'
+          HARTMESH_BUNDLE_URL: http://localhost:2026
+          HARTMESH_BUNDLE_PROJECT_DIR: /opt/hartmesh-older
+          HARTMESH_BUNDLE_ENV_FILE: /srv/hartmesh/.env
+          HARTMESH_BUNDLE_ADMIN_EMAIL: admin@example.com
+          HARTMESH_BUNDLE_ADMIN_PASSWORD: 'Acceptance-Admin-2026!'
+          HARTMESH_BUNDLE_RUNTIME: hartmesh-ci
+        run: |
+          PYTHONPATH="$PWD" PYTHON_DOTENV_DISABLED=1 .venv/bin/python -m pytest tests/test_compose_upgrade_rehearsal.py \
+            -q --tb=short --maxfail=1 -p no:randomly --basetemp="$TMPDIR/fixtures" --junitxml="$EVIDENCE/upgrade-rehearsal.xml"
+
+      - name: Check the evidence
+        working-directory: backend
+        run: |
+          PYTHONPATH="$PWD/tests" .venv/bin/python -m _compose_upgrade_rehearsal junit "$EVIDENCE/upgrade-rehearsal.xml"
+          PYTHONPATH="$PWD/tests" .venv/bin/python -m _compose_upgrade_rehearsal document "$EVIDENCE/upgrade-rehearsal.json" "$REHEARSAL_WAY_BACK"
+
+      - name: Collect logs
+        if: always()
+        run: |
+          mkdir -p "$EVIDENCE"
+          docker compose --project-directory "$REHEARSAL_OLDER_DIR" --env-file /srv/hartmesh/.env logs --no-color > "$EVIDENCE/compose.log" 2>&1 || true
+          docker ps -a --no-trunc > "$EVIDENCE/containers.txt" 2>&1 || true
+          docker image ls --digests --no-trunc > "$EVIDENCE/images.txt" 2>&1 || true
+          findmnt -rn > "$EVIDENCE/mounts.txt" 2>&1 || true
+          cat /etc/fstab > "$EVIDENCE/fstab.txt" || true
+          sudo cat /srv/hartmesh/spaces/inventory.v2.json 2>/dev/null | tee "$EVIDENCE/inventory.v2.json" >/dev/null || true
+
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: upgrade-rehearsal-${{ github.run_attempt }}
+          path: ${{ github.workspace }}/rehearsal-evidence
+          retention-days: 14

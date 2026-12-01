@@ -375,7 +375,8 @@ jobs:
           test "$(docker inspect --format '{{.State.Status}} {{.State.ExitCode}}' hartmesh-storage-init-1)" = "exited 0"
           $C logs --no-log-prefix storage-init > "$EVIDENCE/storage-init.log" 2>&1
           test "$(grep -c '^storage-init: prepared ' "$EVIDENCE/storage-init.log")" = 9
-          tail -n 1 "$EVIDENCE/storage-init.log" | jq -e '.command == "prepare" and .returncode == 0 and .verdict == "complete" and .fits == true and .prepared == {"user": 3, "assistant": 3, "employee": 2, "company": 1} and .prepared_now == .prepared and (.missing | add) == 0 and (.spaces | length) == 9 and .fstab.entries == 9 and (.problems | length) == 0'
+          # Two streams interleave in the container log, so the result is not always the last line.
+          grep '^{' "$EVIDENCE/storage-init.log" | tail -n 1 | jq -e '.command == "prepare" and .returncode == 0 and .verdict == "complete" and .fits == true and .prepared == {"user": 3, "assistant": 3, "employee": 2, "company": 1} and .prepared_now == .prepared and (.missing | add) == 0 and (.spaces | length) == 9 and .fstab.entries == 9 and (.problems | length) == 0'
           sudo jq -e '.schema_version == 2 and ([.volumes[].kind] | sort) == ["assistant", "assistant", "assistant", "company", "employee", "employee", "user", "user", "user"] and all(.volumes[]; .max_bytes == 1073741824 and .max_inodes == 131072)' /srv/hartmesh/spaces/inventory.v2.json
           test "$(sudo stat -c '%U:%g %a' /srv/hartmesh/spaces)" = "root:1000 750"
           test "$(sudo stat -c '%u:%g %a' /srv/hartmesh/spaces/inventory.v2.json)" = "1000:1000 440"
