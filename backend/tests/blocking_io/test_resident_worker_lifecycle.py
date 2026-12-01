@@ -15,7 +15,7 @@ from deerflow.runtime.runs.schemas import RunStatus
 
 
 @pytest.mark.asyncio
-async def test_client_readiness_aliases_package_copy_and_completion_offload_sync_sdk(monkeypatch):
+async def test_client_readiness_layout_package_copy_and_completion_offload_sync_sdk(monkeypatch):
     owner_thread = threading.get_ident()
     observed = []
 
@@ -30,9 +30,6 @@ async def test_client_readiness_aliases_package_copy_and_completion_offload_sync
                 return httpx.Response(200)
 
             super().__init__(handle)
-
-        def prepare_home_aliases(self):
-            offloop("aliases")
 
     class Sandbox:
         def __init__(self, identifier, *_args, **_kwargs):
@@ -70,5 +67,5 @@ async def test_client_readiness_aliases_package_copy_and_completion_offload_sync
     )
     environment = runtime.ExecutionEnvironment(execution, provider, attached.id)
     await runtime.complete_environment(execution, environment, SimpleNamespace(), SimpleNamespace(run_id="run", user_id="requester", status=RunStatus.success))
-    assert observed == ["readiness", "aliases", "command", "command", "update", "download", "close"]
+    assert observed == ["readiness", "command", "command", "update", "download", "close"]
     residents.run_ended.assert_awaited_once()

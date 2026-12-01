@@ -209,11 +209,17 @@ successful qualification; reuse still proves current host/owner/evidence. Reside
 use restricted topology without host ports, with exact RO configured mounts and
 per-plan Shared projections. Fresh Company role/binding/root qualification precedes
 prepare and resume; opaque revisions refuse reuse after directory replacement.
-The exact-container transport establishes fixed compatibility aliases using
-isolated Python and protected directory descriptors. This bounded root setup
-never opens Home targets; the nonroot SDK creates Home children and confirms cwd.
-Reject layout conflicts/failures before publishing a provider. Instance bash
-does not execute a command when changing to Home fails.
+A workspace holds no `/mnt/user-data/{workspace,uploads,outputs}` link: two runs
+may use one container, and a link leads both to one place. `run_paths.py`
+translates those names on every call from the run's `AgentExecution.thread_paths`,
+never from `thread_data` in state. Any code that sends a path or a command to an
+agent's sandbox client translates it the same way; the sandbox tools, `view_image`
+and its middleware, presentation, oversized tool output and the acceptance probes
+do. Stored names keep their form. Nothing inside a file is translated and output
+is not translated back, so an untranslated path fails instead of reaching a
+shared folder. The nonroot SDK creates the run's folders and confirms its cwd by
+real path. Reject layout failures before publishing a provider. Instance bash
+does not execute a command when changing to the run's folder fails.
 Output presentation reads only metadata through confined output descriptors on
 the admitted Home backing, with current resident READ and captured generation.
 It requires the exact prepared execution; container paths are never host paths.

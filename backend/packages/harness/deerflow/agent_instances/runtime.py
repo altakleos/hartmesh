@@ -508,20 +508,24 @@ async def _prepare_client(execution, baseline_provider, attached, capture, app_c
         raise StorageAdapterUnsupported("Instance readiness is unconfirmed; retain its storage attachment")
 
     await await_drained(run_file_io(ready))
+    paths = execution.thread_paths
+    folder = paths["workspace_path"]
     sandbox = AioSandbox(
         attached.id,
         url,
-        home_dir="/mnt/spaces/home",
+        home_dir=folder,
         control_transport=transport,
         max_bash_sessions=baseline_provider._config.get("max_bash_sessions", 50),
-        download_roots=("/mnt/spaces/home", "/mnt/user-data/workspace", "/mnt/user-data/uploads", "/mnt/user-data/outputs"),
+        download_roots=("/mnt/spaces/home",),
     )
     try:
-        await await_drained(run_file_io(transport.prepare_home_aliases))
+        # The run's folder, by its real path: no link in the container leads to
+        # it, because a link would lead every run of the workspace to one place.
+        wanted = " ".join(shlex.quote(paths[key]) for key in ("workspace_path", "uploads_path", "outputs_path"))
         layout = await await_drained(
             run_file_io(
                 sandbox.execute_command,
-                "mkdir -p /mnt/spaces/home/uploads /mnt/spaces/home/outputs && cd /mnt/user-data/workspace && test \"$(pwd -P)\" = /mnt/spaces/home && printf 'HARTMESH_HOME_READY\\n'",
+                f"mkdir -p {wanted} && cd {shlex.quote(folder)} && test \"$(pwd -P)\" = {shlex.quote(folder)} && printf 'HARTMESH_HOME_READY\\n'",
             )
         )
         if "HARTMESH_HOME_READY" not in layout.splitlines():

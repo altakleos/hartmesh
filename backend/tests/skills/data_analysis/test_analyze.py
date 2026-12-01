@@ -201,6 +201,23 @@ def test_cache_lives_under_the_workspace_cache_dir(analyze, tmp_path) -> None:
     assert Path(analyze.CACHE_DIR_NAME).parts[0] in EXCLUDED_DIR_NAMES
 
 
+def test_without_the_workspace_an_agent_run_caches_in_its_current_directory(analyze, tmp_path, monkeypatch) -> None:
+    home, missing = tmp_path / "home", str(tmp_path / "missing")
+    folder = home / "folder"
+    folder.mkdir(parents=True)
+    for current in (home, folder):
+        monkeypatch.chdir(current)
+        assert analyze.resolve_cache_dir(env={}, workspace_dir=missing, agent_home=str(home)) == str(current / ".cache" / "data-analysis")
+    # A directory that only shares the prefix is not under the agent's files.
+    sibling = tmp_path / "home-old"
+    sibling.mkdir()
+    monkeypatch.chdir(sibling)
+    assert analyze.resolve_cache_dir(env={}, workspace_dir=missing, agent_home=str(home)) == str(Path(tempfile.gettempdir()) / ".cache" / "data-analysis")
+    # The workspace wins when it exists, wherever the command runs.
+    monkeypatch.chdir(folder)
+    assert analyze.resolve_cache_dir(env={}, workspace_dir=str(sibling), agent_home=str(home)) == str(sibling / ".cache" / "data-analysis")
+
+
 def test_skill_doc_names_the_same_cache_location(analyze) -> None:
     documented = "/mnt/user-data/workspace/.cache/data-analysis/"
 

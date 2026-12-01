@@ -2831,6 +2831,10 @@ Preparation has a 600-second limit; a partial plan continues at the next `up` or
 `si prepare`, with missing allocation reported. Inspect actual `seconds` and
 Gateway readiness instead of promising a fixed outage.
 
+### Paths under `/mnt/user-data`
+
+From release 88 the workspace of an AI assistant or AI employee has no `/mnt/user-data/workspace`, `/mnt/user-data/uploads` or `/mnt/user-data/outputs` links. The agent's file tools and commands translate these names to the folders the links pointed to, so every file is where it was. A path written inside a file, such as a script with a fixed path, is not translated and fails with "No such file or directory"; such a script names its paths explicitly. A Python virtual environment made under one of these names by an earlier release holds the old path in its `activate` and `pip` scripts: have the agent recreate it. A workspace that keeps running through the upgrade keeps its links, which lead where the translation leads. The previous release creates the links again when it is put back.
+
 ### Rolling back
 
 Before reusing current data on release 60 or 61, check for interrupted operations

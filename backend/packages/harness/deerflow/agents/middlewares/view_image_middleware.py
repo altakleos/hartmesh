@@ -244,8 +244,12 @@ class ViewImageMiddleware(AgentMiddleware[ViewImageMiddlewareState]):
         blob_ref_data: Mapping[str, object] | None = None,
         *,
         allow_host_copy: bool = False,
+        sandbox_path: str | None = None,
     ) -> str | None:
         """Read the exact image bytes represented by ``viewed_images`` metadata.
+
+        ``sandbox_path`` is where the run's sandbox holds ``image_path`` when the
+        two differ: an agent run's workspace has no link for the recorded name.
 
         A live sandbox is authoritative only for metadata recorded from that same
         sandbox generation. If the thread now points at a replacement sandbox,
@@ -290,7 +294,7 @@ class ViewImageMiddleware(AgentMiddleware[ViewImageMiddlewareState]):
                     if host_data_url is not None:
                         return host_data_url
                 try:
-                    image_bytes = sandbox.download_file(image_path, max_bytes=_MAX_IMAGE_BYTES)
+                    image_bytes = sandbox.download_file(sandbox_path or image_path, max_bytes=_MAX_IMAGE_BYTES)
                 except Exception:
                     logger.warning(
                         "Failed to recover viewed image %s from replacement sandbox %s",
@@ -313,7 +317,7 @@ class ViewImageMiddleware(AgentMiddleware[ViewImageMiddlewareState]):
                 return None
 
             try:
-                image_bytes = sandbox.download_file(image_path, max_bytes=_MAX_IMAGE_BYTES)
+                image_bytes = sandbox.download_file(sandbox_path or image_path, max_bytes=_MAX_IMAGE_BYTES)
             except Exception:
                 logger.warning("Failed to read viewed image %s from sandbox %s", image_path, sandbox_id, exc_info=True)
                 return None
@@ -338,6 +342,7 @@ class ViewImageMiddleware(AgentMiddleware[ViewImageMiddlewareState]):
         state: ViewImageMiddlewareState,
         *,
         host_path_allowed: Callable[[str, str], bool] | None = None,
+        sandbox_path: Callable[[str], str] | None = None,
     ) -> list[str | dict]:
         """Create bounded image context, prioritizing the most recently viewed paths.
 
@@ -403,6 +408,7 @@ class ViewImageMiddleware(AgentMiddleware[ViewImageMiddlewareState]):
                 source_sandbox_id if isinstance(source_sandbox_id, str) else None,
                 blob_ref if isinstance(blob_ref, Mapping) else None,
                 allow_host_copy=host_path_allowed(image_path, actual_path) if host_path_allowed is not None else False,
+                sandbox_path=sandbox_path(image_path) if sandbox_path is not None and isinstance(image_path, str) else None,
             )
             if data_url:
                 encoded_bytes += estimated_bytes
@@ -597,9 +603,15 @@ class ViewImageMiddleware(AgentMiddleware[ViewImageMiddlewareState]):
         # Mixed content (text + images) for the model only, so hide it from the
         # chat UI and IM channels (matches the other middleware-injected context
         # messages) even though it never leaves this request.
+        from deerflow.agent_instances.run_paths import run_paths, translate_path
+
+        # An image an agent run recorded under a compatibility name is read
+        # again where this run's folders place it, as the tool read it.
+        run_folders = run_paths(self._authorization_context(request))
         image_content = self._create_image_details_message(
             request.state or {},
             host_path_allowed=lambda image_path, actual_path: self._host_path_matches_request(request, image_path, actual_path),
+            sandbox_path=(lambda image_path: translate_path(image_path, run_folders)) if run_folders is not None else None,
         )
         logger.debug("Injecting image details message with images into the model request")
 
