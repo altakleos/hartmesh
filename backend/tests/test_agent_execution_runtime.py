@@ -12,7 +12,7 @@ from deerflow.spaces.contract import PrincipalRef
 
 def execution():
     definition = DefinitionSnapshot.capture(owner_id="creator", config={"name": "analyst", "skills": [], "mcp_plugins": [], "memory_enabled": True}, soul="ADOPTED INSTANCE INSTRUCTIONS")
-    instance = InstanceIdentity("a" * 32, PrincipalRef("nonhuman", "agent:" + "a" * 32), "Analyst", "company", None, "creator", PrincipalRef("human", "supervisor"), definition.revision, "b" * 32, "active", 2)
+    instance = InstanceIdentity("a" * 32, PrincipalRef("nonhuman", "agent:" + "a" * 32), "Analyst", "owner", "creator", definition.revision, "b" * 32, "active", 2, "shared")
     return AgentExecution(instance, PrincipalRef("human", "requester"), definition, 1, SimpleNamespace(), "chat", "c" * 32)
 
 

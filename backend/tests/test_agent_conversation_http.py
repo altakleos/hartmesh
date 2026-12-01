@@ -9,12 +9,11 @@ import pytest
 from _storage_spaces_test_support import ALICE, BOB, operation
 from fastapi import FastAPI
 from starlette.responses import StreamingResponse
-from test_agent_conversations import conversations
+from test_agent_conversations import conversations, join
 from test_agent_instances import create
 from test_agent_instances import instances as instances_fixture
 
-from deerflow.agent_instances.contract import AgentPermission
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentProtectedContextRow
+from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 from deerflow.runtime.events.store.memory import MemoryRunEventStore
 from deerflow.runtime.runs.manager import RunManager
 from deerflow.runtime.runs.store.memory import MemoryRunStore
@@ -28,7 +27,10 @@ def app_for(agents, authority, threads, monkeypatch, *, actor=BOB, permissions=N
     from app.gateway.routers import threads as thread_routes
 
     app = FastAPI()
+    from app.gateway.refusals import SynthUnavailable, unavailable_handler
     from deerflow.config.app_config import AppConfig
+
+    app.add_exception_handler(SynthUnavailable, unavailable_handler)
 
     config = AppConfig.model_validate({"sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}})
     monkeypatch.setattr(deps, "get_config", lambda: config)
@@ -62,7 +64,7 @@ def app_for(agents, authority, threads, monkeypatch, *, actor=BOB, permissions=N
 @pytest.mark.asyncio
 async def test_http_server_mints_bound_chat_and_ceiling_cannot_be_widened(instances, monkeypatch):
     agents, authority, threads, sf = await conversations(instances)
-    agent = await create(agents, custody="company", supervisor=BOB)
+    agent = await create(agents, custody="company", shared_with=BOB)
     app = app_for(agents, authority, threads, monkeypatch)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test", cookies={"access_token": "fixture"}) as client:
         endpoint = f"/api/agent-instances/{agent.id}/conversations"
@@ -80,35 +82,32 @@ async def test_http_server_mints_bound_chat_and_ceiling_cannot_be_widened(instan
 
 
 @pytest.mark.asyncio
-async def test_http_shared_run_evidence_is_visible_to_inspector_but_mutations_are_not(instances, monkeypatch):
+async def test_run_evidence_is_visible_to_the_people_in_the_conversation_and_one_outside_changes_nothing(instances, monkeypatch):
     agents, authority, threads, sf = await conversations(instances)
-    agent = await create(agents, custody="company", supervisor=BOB)
+    agent = await create(agents, custody="company", shared_with=BOB)
     chat = await authority.create(actor=ALICE, instance_id=agent.id, creation_id=operation())
-    async with sf() as session, session.begin():
-        (await session.get(AgentInstanceGrantRow, (agent.id, "bob"))).permissions = int(AgentPermission.INSPECT)
     app = app_for(agents, authority, threads, monkeypatch)
     record = await app.state.run_manager.create(chat["thread_id"], user_id="alice")
     endpoint = f"/api/threads/{chat['thread_id']}"
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test", cookies={"access_token": "fixture"}) as client:
+        assert (await client.get(endpoint + "/runs/" + record.run_id)).status_code == 404
+        for method, suffix in (("POST", "/runs/" + record.run_id + "/cancel"), ("DELETE", ""), ("PATCH", "")):
+            assert (await client.request(method, endpoint + suffix, json={})).status_code == 404
+        await join(sf, chat, BOB)
         response = await client.get(endpoint + "/runs/" + record.run_id)
         assert response.status_code == 200 and response.json()["run_id"] == record.run_id and record.user_id == "alice", response.text
-        for method, suffix in (("POST", "/runs/" + record.run_id + "/cancel"), ("DELETE", ""), ("PATCH", "")):
-            denied = await client.request(method, endpoint + suffix, json={})
-            assert denied.status_code == 404
+        assert (await client.post(endpoint + "/runs/" + record.run_id + "/cancel", json={})).status_code == 202
         async with sf() as session, session.begin():
             await session.delete(await session.get(AgentInstanceGrantRow, (agent.id, "bob")))
         assert (await client.get(endpoint + "/runs/" + record.run_id)).status_code == 404
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("protected", [False, True])
-async def test_stream_stops_before_a_frame_after_current_grant_is_revoked(instances, monkeypatch, protected):
+@pytest.mark.parametrize("lost", ["access", "conversation"])
+async def test_stream_stops_before_a_frame_after_current_access_is_lost(instances, monkeypatch, lost):
     agents, authority, threads, sf = await conversations(instances)
-    agent = await create(agents, custody="company", supervisor=BOB)
-    chat = await authority.create(actor=BOB if protected else ALICE, instance_id=agent.id, creation_id=operation())
-    if protected:
-        async with sf() as session, session.begin():
-            session.add(AgentProtectedContextRow(thread_id=chat["thread_id"]))
+    agent = await create(agents, custody="company", shared_with=BOB)
+    chat = await authority.create(actor=BOB, instance_id=agent.id, creation_id=operation())
     app = app_for(agents, authority, threads, monkeypatch)
     opened, release = asyncio.Event(), asyncio.Event()
 
@@ -126,10 +125,10 @@ async def test_stream_stops_before_a_frame_after_current_grant_is_revoked(instan
         task = asyncio.create_task(client.get(f"/api/threads/{chat['thread_id']}/qualification-stream"))
         try:
             await asyncio.wait_for(opened.wait(), 3)
-            async with sf() as session, session.begin():
-                if protected:
-                    (await session.get(AgentInstanceGrantRow, (agent.id, "bob"))).permissions = int(AgentPermission.USE)
-                else:
+            if lost == "conversation":
+                await join(sf, chat, BOB, left=True)
+            else:
+                async with sf() as session, session.begin():
                     await session.delete(await session.get(AgentInstanceGrantRow, (agent.id, "bob")))
             release.set()
             response = await asyncio.wait_for(task, 3)
@@ -140,15 +139,15 @@ async def test_stream_stops_before_a_frame_after_current_grant_is_revoked(instan
 
 
 @pytest.mark.asyncio
-async def test_protected_own_use_cannot_read_http_history_or_run_evidence(instances, monkeypatch):
+@pytest.mark.parametrize("person", [ALICE, BOB])
+async def test_a_person_outside_the_conversation_cannot_read_http_history_or_run_evidence(instances, monkeypatch, person):
+    """Not even the synth's owner."""
     agents, authority, threads, sf = await conversations(instances)
-    agent = await create(agents, custody="company", supervisor=BOB)
-    chat = await authority.create(actor=BOB, instance_id=agent.id, creation_id=operation())
-    async with sf() as session, session.begin():
-        session.add(AgentProtectedContextRow(thread_id=chat["thread_id"]))
-        (await session.get(AgentInstanceGrantRow, (agent.id, "bob"))).permissions = int(AgentPermission.USE)
-    app = app_for(agents, authority, threads, monkeypatch)
-    record = await app.state.run_manager.create(chat["thread_id"], user_id="bob")
+    agent = await create(agents, custody="company", shared_with=BOB)
+    starter = BOB if person == ALICE else ALICE
+    chat = await authority.create(actor=starter, instance_id=agent.id, creation_id=operation())
+    app = app_for(agents, authority, threads, monkeypatch, actor=person)
+    record = await app.state.run_manager.create(chat["thread_id"], user_id=starter.subject_id)
     endpoint = f"/api/threads/{chat['thread_id']}"
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test", cookies={"access_token": "fixture"}) as client:
         for method, suffix in (("GET", ""), ("POST", "/history"), ("GET", "/runs/" + record.run_id)):
@@ -162,8 +161,9 @@ async def test_shared_chat_delete_removes_all_requester_evidence_and_retains_hom
     from deerflow.runtime.runs.schemas import RunStatus
 
     agents, authority, threads, sf = await conversations(instances)
-    agent = await create(agents, custody="company", supervisor=BOB)
+    agent = await create(agents, custody="company", shared_with=BOB)
     chat = await authority.create(actor=ALICE, instance_id=agent.id, creation_id=operation())
+    await join(sf, chat, BOB)
     app = app_for(agents, authority, threads, monkeypatch)
     monkeypatch.setattr(routes, "_delete_thread_data", lambda *args, **kwargs: pytest.fail("An instance chat must never clean requester-owned directories"))
     one = await app.state.run_manager.create(chat["thread_id"], user_id="alice")
@@ -187,8 +187,9 @@ async def test_instance_artifact_legacy_writers_and_archives_never_resolve_reque
     from app.gateway.routers import artifacts, thread_runs
 
     agents, authority, threads, sf = await conversations(instances)
-    agent = await create(agents, custody="company", supervisor=BOB)
+    agent = await create(agents, custody="company", shared_with=BOB)
     chat = await authority.create(actor=ALICE, instance_id=agent.id, creation_id=operation())
+    await join(sf, chat, BOB)
     app = app_for(agents, authority, threads, monkeypatch)
     monkeypatch.setattr(artifacts, "resolve_outputs_confined_path", lambda *args, **kwargs: pytest.fail("Must use Home Space mutation"))
     monkeypatch.setattr(thread_runs, "get_paths", lambda: pytest.fail("Must use Home Space downloads"))
@@ -201,20 +202,18 @@ async def test_instance_artifact_legacy_writers_and_archives_never_resolve_reque
 
 
 @pytest.mark.asyncio
-async def test_use_only_staff_can_stop_own_run_but_cannot_stop_other_requesters(instances, monkeypatch):
+async def test_a_reply_is_stopped_by_anyone_in_the_conversation_and_not_by_the_owner_outside_it(instances, monkeypatch):
     agents, authority, threads, sf = await conversations(instances)
-    agent = await create(agents, custody="company", supervisor=BOB)
+    agent = await create(agents, custody="company", shared_with=BOB)
     chat = await authority.create(actor=BOB, instance_id=agent.id, creation_id=operation())
-    async with sf() as session, session.begin():
-        (await session.get(AgentInstanceGrantRow, (agent.id, "bob"))).permissions = int(AgentPermission.USE)
+    outside = app_for(agents, authority, threads, monkeypatch, actor=ALICE)
+    own = await outside.state.run_manager.create(chat["thread_id"], user_id="alice")
+    endpoint = f"/api/threads/{chat['thread_id']}/runs/"
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=outside), base_url="http://test", cookies={"access_token": "fixture"}) as client:
+        assert (await client.post(endpoint + own.run_id + "/cancel")).status_code == 404
     app = app_for(agents, authority, threads, monkeypatch)
-    own = await app.state.run_manager.create(chat["thread_id"], user_id="bob")
-    # Different attribution in a shared chat must not turn Use into Manage.
-    other_id = operation()
-    await app.state.run_store.put(other_id, thread_id=chat["thread_id"], user_id="alice")
+    app.state.run_manager, app.state.run_store = outside.state.run_manager, outside.state.run_store
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test", cookies={"access_token": "fixture"}) as client:
-        endpoint = f"/api/threads/{chat['thread_id']}/runs/"
-        assert (await client.post(endpoint + other_id + "/cancel")).status_code == 404
         stopped = await client.post(endpoint + own.run_id + "/cancel")
         assert stopped.status_code in (202, 204), stopped.text
 
@@ -229,9 +228,10 @@ async def test_http_conversation_stop_records_authorized_actor_kind(instances, m
     agents, authority, threads, sf = await conversations(instances)
     async with sf.kw["bind"].begin() as connection:
         await connection.run_sync(Base.metadata.create_all, tables=[RunRow.__table__, RunChangeClockRow.__table__])
-    employee = await create(agents, custody="company", supervisor=BOB)
+    employee = await create(agents, custody="company", shared_with=BOB)
     chat = await authority.create(actor=requester, instance_id=employee.id, creation_id=operation())
-    app = app_for(agents, authority, threads, monkeypatch, actor=BOB)
+    await join(sf, chat, ALICE)
+    app = app_for(agents, authority, threads, monkeypatch, actor=ALICE)
     app.state.run_store = RunRepository(sf)
     app.state.run_manager = RunManager(store=app.state.run_store)
     run = await app.state.run_manager.create(chat["thread_id"], user_id=requester.subject_id)
@@ -240,7 +240,7 @@ async def test_http_conversation_stop_records_authorized_actor_kind(instances, m
     assert stopped.status_code in (202, 204), stopped.text
     async with sf() as session:
         row = await session.get(RunRow, run.run_id)
-        assert (row.cancel_action, row.cancel_actor_kind) == ("interrupt", "requester" if requester == BOB else "manager")
+        assert (row.cancel_action, row.cancel_actor_kind) == ("interrupt", "requester" if requester == ALICE else "manager")
 
 
 @pytest.mark.asyncio
@@ -256,8 +256,9 @@ async def test_checkpoint_branch_retains_instance_and_never_clones_requester_wor
     from deerflow.runtime.checkpoint_state import build_state_mutation_graph
 
     agents, authority, threads, sf = await conversations(instances)
-    agent = await create(agents, custody="company", supervisor=BOB)
+    agent = await create(agents, custody="company", shared_with=BOB)
     chat = await authority.create(actor=ALICE, instance_id=agent.id, creation_id=operation())
+    await join(sf, chat, BOB)
     app = app_for(agents, authority, threads, monkeypatch)
     app.state.checkpointer = InMemorySaver()
     app.state.store = InMemoryStore()
@@ -290,17 +291,16 @@ async def test_browser_socket_ownership_cannot_reopen_requester_sessions_for_bou
 
 
 @pytest.mark.asyncio
-async def test_registered_instance_outputs_recheck_human_read_export_and_revocation(instances, monkeypatch):
+async def test_registered_instance_outputs_recheck_access_and_the_conversation(instances, monkeypatch):
     from app.gateway.routers import artifacts, spaces
-    from deerflow.spaces.contract import Permission
     from deerflow.tools.builtins.present_file_tool import present_file_tool
 
     agents, authority, threads, _ = await conversations(instances)
-    agent = await create(agents, custody="company", supervisor=BOB)
+    agent = await create(agents, custody="company", shared_with=BOB)
     files = agents.files
-    home = await files.registry.get(actor=ALICE, space_id=agent.home_id)
+    home = await files.registry.get(actor=agent.principal, space_id=agent.home_id)
     for path, content in (("outputs/result.txt", b"result"), ("outputs/page.html", b"<html>active</html>")):
-        await files.write(actor=ALICE, space_id=home.id, expected_generation=home.generation, operation_id=operation(), path=path, content=content, create=True)
+        await files.write(actor=agent.principal, space_id=home.id, expected_generation=home.generation, operation_id=operation(), path=path, content=content, create=True)
     chat = await authority.create(actor=ALICE, instance_id=agent.id, creation_id=operation())
     execution = await authority.execution(actor=ALICE, thread_id=chat["thread_id"])
     from deerflow.agent_instances.conversations import AGENT_EXECUTION_CONTEXT_KEY
@@ -314,7 +314,7 @@ async def test_registered_instance_outputs_recheck_human_read_export_and_revocat
     app.state.storage_spaces = files
     monkeypatch.setattr(spaces, "get_current_user_from_request", AsyncMock(return_value=SimpleNamespace(id=BOB.subject_id)))
     monkeypatch.setattr(artifacts, "get_paths", lambda: pytest.fail("No requester path fallback"), raising=False)
-    home = await files.registry.set_grant(actor=ALICE, space_id=home.id, subject=BOB, permissions=Permission.READ, expected_generation=home.generation)
+    await join(agents._sf, chat, BOB)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test", cookies={"access_token": "fixture"}) as client:
         endpoint = f"/api/threads/{chat['thread_id']}/artifacts/mnt/user-data/outputs/"
         read = await client.get(endpoint + "result.txt")
@@ -322,25 +322,24 @@ async def test_registered_instance_outputs_recheck_human_read_export_and_revocat
         assert (await client.get(endpoint + "missing.txt")).status_code == 404
         safe = await client.get(endpoint + "page.html")
         assert safe.status_code == 200 and safe.headers["content-disposition"].startswith("attachment")
-        # A person who may see the agent's work downloads what it presented,
-        # whatever Space grant they hold, and loses both with that level.
-        await files.registry.set_grant(actor=ALICE, space_id=home.id, subject=BOB, permissions=Permission(0), expected_generation=home.generation)
+        # A person in the conversation downloads what it presented without any
+        # right on the Home, and loses both with their access to the synth.
         exported = await client.get(endpoint + "result.txt", params={"download": "true"})
         assert exported.status_code == 200 and exported.content == b"result"
         assert (await client.get(endpoint + "result.txt")).content == b"result"
         async with agents._sf() as session, session.begin():
-            (await session.get(AgentInstanceGrantRow, (agent.id, "bob"))).permissions = int(AgentPermission.USE | AgentPermission.MANAGE)
+            await session.delete(await session.get(AgentInstanceGrantRow, (agent.id, "bob")))
         assert (await client.get(endpoint + "result.txt")).status_code == 404
         assert (await client.get(endpoint + "result.txt", params={"download": "true"})).status_code == 404
         assert registered.update["artifacts"][0] == reference
 
 
 @pytest.mark.asyncio
-async def test_title_search_uses_current_inspect_grants_for_another_requesters_conversation(instances, monkeypatch):
+async def test_title_search_finds_another_requesters_conversation_while_the_person_is_in_it(instances, monkeypatch):
     from app.gateway.routers import search
 
     agents, authority, threads, sf = await conversations(instances)
-    employee = await create(agents, custody="company", supervisor=BOB)
+    employee = await create(agents, custody="company", shared_with=BOB)
     chat = await authority.create(actor=ALICE, instance_id=employee.id, thread_id=operation())
     await threads.update_display_name(chat["thread_id"], "Quarterly plan", user_id=ALICE.subject_id)
     await threads.create("private", display_name="Quarterly plan", user_id=ALICE.subject_id)
@@ -348,6 +347,8 @@ async def test_title_search_uses_current_inspect_grants_for_another_requesters_c
     app.include_router(search.router)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test", cookies={"access_token": "fixture"}) as client:
         query = {"query": "quarterly", "types": ["thread"]}
+        assert (await client.post("/api/search", json=query)).json()["items"] == []
+        await join(sf, chat, BOB)
         response = await client.post("/api/search", json=query)
         assert response.status_code == 200, response.text
         assert [row["thread_id"] for row in response.json()["items"]] == [chat["thread_id"]]
@@ -359,15 +360,13 @@ async def test_title_search_uses_current_inspect_grants_for_another_requesters_c
 
 
 @pytest.mark.asyncio
-async def test_use_only_requester_can_cancel_a_bound_job_without_gaining_other_controls(instances, monkeypatch):
+async def test_a_shared_requester_can_cancel_a_bound_job_without_gaining_other_controls(instances, monkeypatch):
     from app.gateway.routers import subagent_batches
 
     agents, authority, threads, sf = await conversations(instances)
-    agent = await create(agents, custody="company", supervisor=BOB)
+    agent = await create(agents, custody="company", shared_with=BOB)
     chat = await authority.create(actor=BOB, instance_id=agent.id, creation_id=operation())
     thread_id = chat["thread_id"]
-    async with sf.begin() as session:
-        (await session.get(AgentInstanceGrantRow, (agent.id, "bob"))).permissions = int(AgentPermission.USE)
     row = {"id": "mine", "thread_id": thread_id, "read_only": True, "controls": ["cancel"], "continuation_status": "dispatched"}
 
     async def owned(batch_id, *, user_id):
@@ -385,6 +384,6 @@ async def test_use_only_requester_can_cancel_a_bound_job_without_gaining_other_c
             detail = await client.get(f"{prefix}/mine")
             assert detail.status_code == 200 and detail.json()["controls"] == (["cancel"] if ceiling else [])
             assert (await client.post(f"{prefix}/other/cancel")).status_code == 404
-            assert (await client.post(f"{prefix}/mine/pause")).status_code == 404
+            assert (await client.post(f"{prefix}/mine/pause")).status_code == (409 if ceiling else 403)
             assert (await client.post(f"{prefix}/mine/cancel")).status_code == (200 if ceiling else 403)
             assert app.state.subagent_batch_service.cancel_batch.await_count == int(ceiling)

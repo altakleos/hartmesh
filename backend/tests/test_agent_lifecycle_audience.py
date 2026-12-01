@@ -1,4 +1,4 @@
-"""Chat-only members do not become readers of unrelated conversations or Work."""
+"""Sharing a synth stops no other conversation or assignment of it."""
 
 import pytest
 from _storage_spaces_test_support import ALICE, BOB, operation
@@ -13,11 +13,11 @@ from test_work_execution import execution as execution
 from deerflow.agent_instances.lifecycle import InstanceLifecycle
 from deerflow.persistence.spaces.model import SpaceGrantRow
 from deerflow.spaces.attachments import SpaceAttachments
-from deerflow.spaces.contract import SpaceDenied
+from deerflow.spaces.contract import SpaceNotFound
 
 
 @pytest.mark.asyncio
-async def test_chat_only_revokes_existing_files_access_without_blocking_other_chats_or_work(execution, registry, monkeypatch):
+async def test_sharing_gives_no_right_on_the_files_and_blocks_no_other_conversation_or_assignment(execution, registry, monkeypatch):
     from app.gateway.work_execution import activate_work_run
 
     service, admitted, row, sf = execution
@@ -28,7 +28,7 @@ async def test_chat_only_revokes_existing_files_access_without_blocking_other_ch
     assert result["complete"]
     async with sf() as session:
         assert await session.get(SpaceGrantRow, (admitted.instance.home_id, "human", "bob")) is None
-    with pytest.raises(SpaceDenied):
+    with pytest.raises(SpaceNotFound):
         await agents.files.registry.get(actor=BOB, space_id=admitted.instance.home_id)
     fresh = await admitted.authority.execution(actor=ALICE, thread_id=admitted.thread_id)
     await admitted.authority.admit(fresh)

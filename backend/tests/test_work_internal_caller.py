@@ -10,7 +10,7 @@ from fastapi import HTTPException
 from fastapi.encoders import jsonable_encoder
 from sqlalchemy import func, select
 from test_agent_instances import instances as instances
-from test_agent_instances import request_app
+from test_agent_instances import request_app, set_access
 from test_agent_work_records import command, submit_fixture
 from test_agent_work_records import work as work
 from test_resident_registry import registry as registry
@@ -26,7 +26,7 @@ from deerflow.agent_instances.human_input import HumanInput
 from deerflow.agent_instances.human_input_contract import CreateRequest, Respond
 from deerflow.agent_instances.work import AgentWork
 from deerflow.agent_instances.work_contract import DelegateWork
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
+from deerflow.spaces.contract import PrincipalRef
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow
 from deerflow.runtime.runs.manager import RunManager
 from deerflow.runtime.runs.store.memory import MemoryRunStore
@@ -162,15 +162,15 @@ async def test_identical_activation_returns_same_attempt_and_run(execution, monk
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("kind", ["decide", "accept", "activate"])
-async def test_use_only_person_cannot_decide_or_activate(execution, monkeypatch, kind):
+async def test_a_person_without_access_cannot_decide_or_activate_and_a_shared_one_cannot_decide(execution, monkeypatch, kind):
     from app.gateway.work_execution import activate_work
     from app.telegram_bots.authority import internal_request
 
     service, admitted, row, sf = execution
     app = app_for(execution, monkeypatch)
     _manager, calls = install_launcher(monkeypatch)
-    async with sf() as session, session.begin():
-        (await session.get(AgentInstanceGrantRow, (admitted.instance.id, "alice"))).permissions = 1
+    await set_access(sf, admitted.instance.id, PrincipalRef("human", "alice"), None if kind == "activate" else "shared")
+    async with sf() as session:
         before = await session.scalar(select(func.count()).select_from(AgentWorkEventRow))
     body = (
         activation(admitted, row)

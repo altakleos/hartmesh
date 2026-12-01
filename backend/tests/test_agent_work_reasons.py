@@ -34,7 +34,7 @@ def test_reason_preserves_exception_arguments(exception):
     [
         (AgentConflict, "work-changed", 409, {"detail": "Existing sentence", "reason": "work-changed"}),
         (AgentConflict, None, 409, {"detail": "Existing sentence"}),
-        (AgentDenied, "grant-required", 404, {"detail": "Agent instance is unavailable"}),
+        (AgentDenied, "grant-required", 404, {"detail": "This synth is not available.", "reason": "unavailable"}),
     ],
 )
 async def test_http_reason_preserves_denial_privacy(kind, reason, status, body):
@@ -265,12 +265,10 @@ async def test_delegation_codes_keep_existing_authority_and_sentences(work, monk
     await refused(ALICE, body.model_copy(update={"operation_id": operation(), "responsibility": "missing"}), AgentConflict, "responsibility-unknown", "Responsibility is absent from the adopted mandate")
     await refused(ALICE, body.model_copy(update={"operation_id": operation(), "review_required": False}), AgentConflict, "review-required", "The adopted policy requires review")
     await refused(ALICE, body.model_copy(update={"operation_id": operation(), "sources": [WorkSource(space_id=operation(), path="guide.txt")]}), AgentDenied, "source-unavailable", "Source is unavailable")
+    await refused(BOB, body.model_copy(update={"operation_id": operation(), "priority": "urgent"}), AgentDenied, "manage-required", "Assignment overrides are the owner's")
     async with sf() as session, session.begin():
-        (await session.get(AgentInstanceGrantRow, (instance.id, "bob"))).permissions = 3
-    await refused(BOB, body.model_copy(update={"operation_id": operation(), "priority": "urgent"}), AgentDenied, "manage-required", "Assignment overrides require Manage plus Inspect")
-    async with sf() as session, session.begin():
-        (await session.get(AgentInstanceGrantRow, (instance.id, "bob"))).permissions = 1
-    await refused(BOB, body.model_copy(update={"operation_id": operation()}), AgentDenied, "grant-required", "Work requires Inspect and the relevant Use or Manage grant")
+        await session.delete(await session.get(AgentInstanceGrantRow, (instance.id, "bob")))
+    await refused(BOB, body.model_copy(update={"operation_id": operation()}), AgentDenied, "not-visible", "Work requires current instance visibility")
     with monkeypatch.context() as patch:
         patch.setattr(service, "_policy", AsyncMock(return_value=SimpleNamespace(enabled=False)))
         await refused(ALICE, body.model_copy(update={"operation_id": operation()}), AgentConflict, "work-off", "New Work requires an active AI employee with an enabled adopted Work policy")
@@ -333,16 +331,3 @@ async def test_pending_lifecycle_refuses_delegation_and_activation(execution):
         await service.reserve(execution=admitted, work_id=row["id"], request=activation(admitted, row))
     assert caught.value.reason == "lifecycle-pending"
     assert str(caught.value) == "Lifecycle containment is pending"
-
-
-@pytest.mark.asyncio
-async def test_first_work_context_requires_inspect_with_code(execution):
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
-
-    _service, admitted, _row, sf = execution
-    async with sf() as session, session.begin():
-        (await session.get(AgentInstanceGrantRow, (admitted.instance.id, "alice"))).permissions = 1
-    with pytest.raises(AgentDenied) as caught:
-        await admitted.authority.context_admission(admitted, mark_work=True)
-    assert caught.value.reason == "grant-required"
-    assert str(caught.value) == "Work context requires current Inspect"

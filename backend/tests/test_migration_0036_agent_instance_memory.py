@@ -13,8 +13,10 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from test_agent_instance_memory import setup_memory
 from test_agent_instances import create
 from test_agent_instances import instances as instances
+from test_migration_0035_agent_conversations import engine as engine
+from test_migration_0035_agent_conversations import frozen_synth
 
-from deerflow.persistence.agent_instances.model import AgentMemoryRow, AgentProtectedContextRow
+from deerflow.persistence.agent_instances.model import AgentMemoryRow
 from deerflow.persistence.bootstrap import _get_alembic_config
 
 
@@ -30,9 +32,10 @@ async def test_fresh_upgrade_keeps_previous_tables_and_matches_model(tmp_path):
         async with engine.connect() as connection:
             after = await connection.run_sync(lambda c: {n: [(r["name"], str(r["type"]), r["nullable"], r["default"]) for r in sa.inspect(c).get_columns(n)] for n in before})
             assert after == before
-            for model in (AgentMemoryRow, AgentProtectedContextRow):
-                columns = await connection.run_sync(lambda c: [(r["name"], str(r["type"]), r["nullable"]) for r in sa.inspect(c).get_columns(model.__tablename__)])
-                assert columns == [(c.name, str(c.type), c.nullable) for c in model.__table__.columns]
+            module = ScriptDirectory.from_config(config).get_revision("0036_agent_instance_memory").module
+            for table in (AgentMemoryRow.__table__, module._context):
+                columns = await connection.run_sync(lambda c: [(r["name"], str(r["type"]), r["nullable"]) for r in sa.inspect(c).get_columns(table.name)])
+                assert columns == [(c.name, str(c.type), c.nullable) for c in table.columns]
         await asyncio.to_thread(command.downgrade, config, "0035_agent_conversations")
     finally:
         await engine.dispose()
@@ -56,20 +59,22 @@ async def test_existing_shape_and_used_memory_cannot_be_downgraded(instances):
 
 
 @pytest.mark.asyncio
-async def test_used_context_marker_blocks_downgrade_even_without_memory(instances):
-    agents, authority, threads, sf, memory = await setup_memory(instances)
-    agent = await create(agents)
-    chat = await authority.create(actor=ALICE, instance_id=agent.id)
-    async with sf() as session, session.begin():
-        session.add(AgentProtectedContextRow(thread_id=chat["thread_id"]))
-    revision = ScriptDirectory.from_config(_get_alembic_config(sf.kw["bind"])).get_revision("0036_agent_instance_memory").module
+async def test_used_context_marker_blocks_downgrade_even_without_memory(engine):
+    script = ScriptDirectory.from_config(_get_alembic_config(engine))
 
     def check(connection):
         with Operations.context(MigrationContext.configure(connection)):
-            revision.upgrade()
+            for revision in ("0034_agent_instances", "0035_agent_conversations", "0036_agent_instance_memory"):
+                module = script.get_revision(revision).module
+                module.upgrade()
+            frozen_synth(connection, script.get_revision("0034_agent_instances").module)
+            bindings = script.get_revision("0035_agent_conversations").module._table
+            connection.execute(bindings.insert().values(thread_id="chat", instance_id="a" * 32, requester_id="alice", creation_id="c" * 32))
+            connection.execute(module._context.insert().values(thread_id="chat"))
+            module.upgrade()
             with pytest.raises(RuntimeError, match="context provenance"):
-                revision.downgrade()
+                module.downgrade()
         assert "agent_instance_memory" in sa.inspect(connection).get_table_names()
 
-    async with sf.kw["bind"].begin() as connection:
+    async with engine.begin() as connection:
         await connection.run_sync(check)
