@@ -116,7 +116,8 @@ async def test_the_gateway_says_who_sent_a_message_and_nobody_else_can(case, kin
     [given] = case.inputs
     sent, hidden = given["messages"]
     assert sent.additional_kwargs == {"files": ["kept"], **stamp(BOB)}
-    assert not {"sender_id", "sender_name"} & hidden.additional_kwargs.keys()
+    # Hidden context a participant sends is theirs as well, and says so.
+    assert {key: hidden.additional_kwargs.get(key) for key in ("hide_from_ui", "sender_id", "sender_name")} == {"hide_from_ui": True, **stamp(BOB)}
     record = (await case.app.state.run_store.list_by_thread(chat, user_id=None))[0]
     assert record["kwargs"]["input"]["messages"][0]["additional_kwargs"]["sender_id"] == "bob"
 
@@ -131,7 +132,7 @@ async def test_a_trusted_channels_message_is_stamped_too_and_brings_no_stamp_of_
     given = {"messages": [HumanMessage("hi", additional_kwargs={"sender_id": "alice", "sender_name": "Alice"}), HumanMessage("h", additional_kwargs={"hide_from_ui": True, "sender_id": "alice"}), AIMessage("ai")]}
     sent, hidden, answer = (await stamp_senders(request, given, "bob"))["messages"]
     assert sent.additional_kwargs == {"sender_id": "bob", "sender_name": "Bob B."}
-    assert hidden.additional_kwargs == {"hide_from_ui": True} and answer.additional_kwargs == {}
+    assert hidden.additional_kwargs == {"hide_from_ui": True, "sender_id": "bob", "sender_name": "Bob B."} and answer.additional_kwargs == {}
 
 
 @pytest.mark.asyncio

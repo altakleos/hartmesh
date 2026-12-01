@@ -74,6 +74,8 @@ async def told(case, monkeypatch, *, kind="conversation"):
 
 # Routes that name a thread or a run and are not under /api/threads/{thread_id},
 # which the middleware gates. Each names how it is kept, and has a test of its own.
+#: Writes a page or client makes with a new chat's id before the host keeps it: run creation, an upload, the workspace prewarm and the goal.
+EXEMPT = {("POST", "runs"), ("POST", "uploads"), ("POST", "workspace"), ("PUT", "goal")}
 ELSEWHERE = {
     # Asked below, one by one.
     "/api/runs/{run_id}/messages": "read rule",
@@ -135,7 +137,7 @@ async def test_every_route_of_a_thread_answers_a_person_outside_it_as_an_unknown
     for name, value in case.app.state._state.items():
         monkeypatch.setattr(gateway.state, name, value, raising=False)
     case.app = gateway
-    asked = 0
+    asked, exempt = 0, set(EXEMPT)
     async with case.client(person) as client:
         client.cookies.set("csrf_token", "token")
         for method, template in _named(gateway):
@@ -158,7 +160,12 @@ async def test_every_route_of_a_thread_answers_a_person_outside_it_as_an_unknown
             answer = await client.request(method, url, **options)
             assert (answer.status_code, answer.content) == (404, b"" if method == "HEAD" else UNAVAILABLE), (method, template, answer.status_code, answer.text[:200])
             asked += 1
+            suffix = template.removeprefix("/api/threads/{thread_id}").strip("/").split("/")
+            if _may_be_new(method, suffix):
+                exempt.discard((method, suffix[0]))
     assert asked > 70
+    # What a new chat's id may do before the host keeps it, a synth's conversation refuses an outsider.
+    assert outsider == "unknown" or exempt == set(), exempt
 
 
 @pytest.mark.asyncio
@@ -608,3 +615,58 @@ async def test_starting_or_requesting_decides_nothing_where_a_row_still_names_th
     await case.threads.update_status(chat, "error", user_id="bob")
     await case.threads.delete(chat, user_id="bob")
     assert await case.threads.get(chat, user_id=None) == before
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("outsider", ["left", "lost-access"])
+async def test_completed_run_evidence_granted_on_a_person_follows_the_read_rule(instances, monkeypatch, outsider):
+    """A plugin that reads a person's finished runs reads them only while that person reads the conversation."""
+    from deerflow_extension_api.host_capabilities import HostCapabilityError
+
+    from deerflow.extensions.completed_run_evidence import HostCompletedRunEvidenceReader
+    from deerflow.persistence.models.run_event import RunEventRow, RunEventThreadSeqRow
+    from deerflow.persistence.run.model import CompletedRunSnapshotRow
+    from deerflow.runtime.events.store.db import DbRunEventStore
+
+    case = await people_case(instances, monkeypatch)
+    async with case.sf.kw["bind"].begin() as connection:
+        await connection.run_sync(Base.metadata.create_all, tables=[RunEventRow.__table__, RunEventThreadSeqRow.__table__, CompletedRunSnapshotRow.__table__])
+    case.app.state.run_event_store = DbRunEventStore(case.sf)
+    chat, run_id = await told(case, monkeypatch)
+    reader = HostCompletedRunEvidenceReader(case.app.state.run_store, case.app.state.run_event_store, plugin_id="plugin", owner_ids=["bob"], conversations=lambda: case.authority)
+    assert [item.run_id for item in (await reader.list_changed_runs()).items] == [run_id]
+    await outside(case, chat, outsider)
+    assert (await reader.list_changed_runs()).items == ()
+    with pytest.raises(HostCapabilityError) as refused:
+        await reader.get_snapshot(thread_id=chat, run_id=run_id)
+    assert refused.value.code == "NOT_FOUND"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("route", ["thread", "stateless"])
+async def test_a_reply_waited_for_is_not_given_to_a_person_who_left_while_it_ran(instances, monkeypatch, route):
+    from app.gateway.routers import runs, thread_runs
+    from deerflow.runtime.runs.schemas import RunStatus
+
+    case = await people_case(instances, monkeypatch)
+    chat = await case.conversation(BOB)
+    await join(case.sf, {"thread_id": chat}, CAROL)
+    case.app.state.stream_bridge = SimpleNamespace(supports_cross_process=False)
+
+    async def started(body, thread_id, request, **_):
+        await join(case.sf, {"thread_id": chat}, BOB, left=True)
+        return SimpleNamespace(run_id="reply", task=None, status=RunStatus.success, error=None, idempotency_reused=False, store_only=False)
+
+    async def state(*_args, **_kwargs):
+        raise AssertionError("the state is read for a person outside the conversation")
+
+    for module in (runs, thread_runs):
+        monkeypatch.setattr(module, "start_run", started)
+        monkeypatch.setattr(module, "abuild_checkpoint_state_accessor", state)
+    body = {"input": {"messages": [{"role": "user", "content": "hi"}]}}
+    if route == "stateless":
+        body["config"] = {"configurable": {"thread_id": chat}}
+    async with case.client(BOB) as client:
+        client.cookies.set("csrf_token", "token")
+        answer = await client.post(f"/api/threads/{chat}/runs/wait" if route == "thread" else "/api/runs/wait", json=body, headers={"X-CSRF-Token": "token"})
+    assert (answer.status_code, answer.content) == (404, UNAVAILABLE)

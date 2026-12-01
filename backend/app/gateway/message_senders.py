@@ -29,7 +29,11 @@ async def sender_stamp(request: Request, user_id: str) -> dict[str, str]:
 
 
 async def stamp_senders(request: Request, graph_input: Any, requester_id: str) -> Any:
-    """Stamp every message a person sends in this run's input; a hidden one carries no stamp."""
+    """Stamp every message a person sends in this run's input.
+
+    A hidden one too: a client hides context it sends, and the people in the
+    conversation can read it in the state, so it says who sent it as well.
+    """
     if not isinstance(graph_input, dict) or not isinstance(graph_input.get("messages"), list):
         return graph_input
     # A queued input was stamped when it was accepted.
@@ -40,7 +44,7 @@ async def stamp_senders(request: Request, graph_input: Any, requester_id: str) -
     for message in graph_input["messages"]:
         if isinstance(message, BaseMessage):
             kwargs = {key: value for key, value in message.additional_kwargs.items() if key not in (SENDER_ID_KEY, SENDER_NAME_KEY)}
-            if isinstance(message, HumanMessage) and not kwargs.get("hide_from_ui"):
+            if isinstance(message, HumanMessage):
                 stamp = stamp or await sender_stamp(request, requester_id)
                 kwargs |= stamp
             if kwargs != message.additional_kwargs:

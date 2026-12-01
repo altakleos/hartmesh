@@ -72,11 +72,14 @@ async def thread_known(request, thread_id) -> bool:
 def _may_be_new(method, suffix):
     """What a person does in a chat whose id their page made and the host has not kept yet.
 
-    A run creates a missing thread (``if_not_exists``). A deleted synth
-    conversation keeps its binding, so it is refused before this is asked.
+    Only writes: a read of an id would tell one that was ever a synth's
+    conversation from an unknown one. A run creates a missing thread
+    (``if_not_exists``). A deleted synth conversation keeps its binding, so it
+    is refused before this is asked.
     """
-    runs = method == "POST" and suffix in (["runs"], ["runs", "stream"], ["runs", "wait"])
-    return runs or suffix[:1] in (["uploads"], ["workspace"], ["browser"]) or (method == "PUT" and suffix == ["goal"])
+    if method == "POST":
+        return suffix in (["runs"], ["runs", "stream"], ["runs", "wait"], ["uploads"], ["workspace", "prewarm"])
+    return method == "PUT" and suffix == ["goal"]
 
 
 async def admit_request(request):

@@ -79,6 +79,8 @@ async def stateless_wait(body: RunCreateRequest, request: Request) -> dict:
     completed = True
     if record.task is not None:
         completed = await wait_for_run_completion(bridge, record, request, run_mgr)
+    # The caller may have left a synth's conversation while its reply ran.
+    await require_conversation(request, thread_id)
 
     if completed and record.status == RunStatus.error:
         return serialize_wait_run_status(record)

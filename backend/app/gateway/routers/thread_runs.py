@@ -1215,6 +1215,10 @@ async def wait_run(
         completed = await wait_for_run_completion(bridge, record, request, run_mgr)
     else:
         completed = True
+    # The caller may have left a synth's conversation while its reply ran.
+    from app.gateway.agent_conversations import require_conversation
+
+    await require_conversation(request, thread_id)
 
     if completed:
         record = await _refresh_store_backed_run(run_mgr, record)

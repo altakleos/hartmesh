@@ -1055,7 +1055,7 @@ async def langgraph_runtime(app: FastAPI, startup_config: AppConfig) -> AsyncGen
         app.state.extension_storage = HostStorageProvider(lambda: getattr(app.state, "storage_spaces", None))
         from deerflow.extensions.host_capabilities import HostCapabilities
 
-        host_capabilities = HostCapabilities(config, app.state.run_store, app.state.run_event_store)
+        host_capabilities = HostCapabilities(config, app.state.run_store, app.state.run_event_store, conversations=lambda: getattr(app.state, "agent_conversations", None))
         app.state.skill_mutation_host = host_capabilities
         # Own partial startup and cancellation before acquiring any locks or
         # worker resources. LIFO shutdown stops plugins before host recovery.

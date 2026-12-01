@@ -29,9 +29,9 @@ On a host that offers synths, an id the host keeps nothing of (no thread row, no
 run, no checkpoint) gets that same answer, and so do a run no one has and the
 `conversations/{thread_id}/instance` lookup of a thread the person may not read;
 otherwise a person could tell an unknown conversation from one they are not in.
-Run creation, uploads, the workspace prewarm, the browser and `PUT .../goal` are
-left out, because a page or a client names a new chat's id before the host keeps
-it; a deleted synth conversation keeps its binding, so it is still refused. A
+Four writes are left out, run creation, an upload, the workspace prewarm and
+`PUT .../goal`, because a page or a client names a new chat's id before the host
+keeps it; no read is, so a read of an unknown id gets the same answer too; a deleted synth conversation keeps its binding, so it is still refused. A
 token gets its 403 only for a conversation its person reads.
 `tests/test_conversation_read_rule.py` walks every route of the Gateway; a new
 route that names a thread or a run is tested or listed there.
@@ -63,6 +63,16 @@ counts, because their conversations come back.
   no row at all is kept: only the upgrade leaves one.
 
 The binding and the participant rows stay as a tombstone.
+
+**Pin and archive** are each person's own, `pinned` and `archived` on their
+participant row; a re-add clears both. `PATCH /api/threads/{thread_id}` takes
+`deerflow_pinned` and `deerflow_archived` out of the body and writes them there,
+and a body with only these keys leaves the thread row alone. Every answer that
+returns a synth's thread carries the caller's own two values under those keys,
+and the thread list orders and filters by them (`ThreadMetaRepository.own_marks`,
+also read by the message search). The thread's stored keys are not read for a
+synth's thread. An assignment's conversation has no row: either key answers
+`assignment-conversation`.
 
 ## What a reader may do
 
