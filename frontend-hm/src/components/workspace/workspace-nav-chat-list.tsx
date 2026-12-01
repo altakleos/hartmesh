@@ -24,6 +24,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { AttentionNav } from "@/components/workspace/attention/nav";
+import { useSynthNotices } from "@/core/agent-instances/notices";
 import { useAgentInstances, useSpacesPageVisible } from "@/core/features";
 import { useI18n } from "@/core/i18n/hooks";
 
@@ -34,6 +35,7 @@ function Entry({
   inert = false,
   explanation,
   warning = false,
+  mark,
 }: {
   href: string;
   label: string;
@@ -41,6 +43,7 @@ function Entry({
   inert?: boolean;
   explanation?: string;
   warning?: boolean;
+  mark?: { count: number; label: string };
 }) {
   const pathname = usePathname();
   const id = useId();
@@ -53,6 +56,16 @@ function Entry({
           className="ml-auto size-4 text-amber-600"
           aria-hidden
         />
+      )}
+      {mark && (
+        <span
+          role="img"
+          aria-label={mark.label}
+          title={mark.label}
+          className={warning ? undefined : "ml-auto"}
+        >
+          {mark.count}
+        </span>
       )}
     </>
   );
@@ -106,23 +119,12 @@ export function WorkspaceNavChatList() {
   const spacesVisible = useSpacesPageVisible();
   const available = agents.known && agents.enabled && !agents.isLoading;
   const waiting = available && agents.execution === "unavailable";
-  function kindState(off: boolean, offText: string) {
-    const notOffered =
-      available &&
-      ((agents.execution === "ready" && off) ||
-        agents.reason === "agents-none");
-    return {
-      inert: !available || notOffered,
-      warning: waiting && !notOffered,
-      explanation: agents.isLoading
-        ? undefined
-        : notOffered
-          ? offText
-          : !available || waiting
-            ? t.sidebar.agentsUnavailable
-            : undefined,
-    };
-  }
+  const { newForMe, ownerless } = useSynthNotices();
+  const notOffered =
+    available &&
+    ((agents.execution === "ready" && agents.synths.allowed === 0) ||
+      agents.reason === "agents-none");
+  const marked = newForMe + ownerless;
   return (
     <SidebarGroup className="pt-1">
       <SidebarMenu>
@@ -133,22 +135,30 @@ export function WorkspaceNavChatList() {
           icon={MessagesSquare}
         />
         <Entry
-          href="/workspace/assistants"
-          label={t.sidebar.myAssistants}
+          href="/workspace/synths"
+          label={t.sidebar.synths}
           icon={BotIcon}
-          {...kindState(
-            agents.assistants.perUser === 0,
-            t.sidebar.assistantsOff,
-          )}
-        />
-        <Entry
-          href="/workspace/employees"
-          label={t.sidebar.aiEmployees}
-          icon={BotIcon}
-          {...kindState(
-            agents.employees.allowed === 0,
-            t.sidebar.aiEmployeesOff,
-          )}
+          inert={!available || notOffered}
+          warning={waiting && !notOffered}
+          explanation={
+            agents.isLoading
+              ? undefined
+              : notOffered
+                ? t.sidebar.synthsOff
+                : !available || waiting
+                  ? t.sidebar.synthsUnavailable
+                  : undefined
+          }
+          mark={
+            available && !notOffered && marked > 0
+              ? {
+                  count: marked,
+                  label: ownerless
+                    ? t.sidebar.synthsMarkOwnerless(newForMe, ownerless)
+                    : t.sidebar.synthsMark(newForMe),
+                }
+              : undefined
+          }
         />
         {spacesVisible && (
           <Entry
@@ -161,13 +171,6 @@ export function WorkspaceNavChatList() {
           href="/workspace/files"
           label={t.sidebar.files}
           icon={FolderIcon}
-        />
-        <Entry
-          href="/workspace/agents"
-          label={t.sidebar.agents}
-          icon={BotIcon}
-          inert={!available}
-          explanation={available ? undefined : t.sidebar.agentsDisabledTooltip}
         />
         <Entry
           href="/workspace/scheduled-tasks"

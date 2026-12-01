@@ -14,45 +14,29 @@ rs.mock("@/core/auth/AuthProvider", () => ({
 rs.mock("@/core/agent-instances/agent-files", () => ({
   putAgentFile: rs.fn(),
 }));
-rs.mock("@/core/agent-instances/api", () => ({
-  ...rs.requireActual<typeof instanceApi>("@/core/agent-instances/api"),
-  getInstance: rs.fn(),
-  getInstanceHome: (id: string, signal: AbortSignal) => getSpace(id, signal),
-}));
-rs.mock("@/core/spaces/api", () => ({
-  ...rs.requireActual<typeof spaceApi>("@/core/spaces/api"),
-  getSpace: rs.fn(),
+rs.mock("@/core/agent-instances/synths", () => ({
+  ...rs.requireActual<typeof synths>("@/core/agent-instances/synths"),
+  getSynth: rs.fn(),
 }));
 rs.mock("@/core/api/fetcher", () => ({ fetch: rs.fn() }));
 
 import { putAgentFile } from "@/core/agent-instances/agent-files";
-import type * as instanceApi from "@/core/agent-instances/api";
-import type { AgentInstanceDetail } from "@/core/agent-instances/api";
-import { getInstance } from "@/core/agent-instances/api";
 import {
   HomeFileTransferProvider,
   useHomeFileTransfers,
 } from "@/core/agent-instances/home-transfers";
+import type * as synths from "@/core/agent-instances/synths";
+import { getSynth } from "@/core/agent-instances/synths";
 import { fetch as fetcher } from "@/core/api/fetcher";
 import { FileActionLifetimeProvider } from "@/core/file-areas/file-action-lifetime";
-import type * as spaceApi from "@/core/spaces/api";
-import type { StorageSpace } from "@/core/spaces/api";
-import { getSpace } from "@/core/spaces/api";
 
-const instance = {
-  id: "a".repeat(32),
+import { synthDetail } from "../../../fixtures/synth";
+
+const instance = synthDetail({
   home_id: "home",
   home_generation: 2,
   generation: 1,
-  permissions: 3,
-  status: "active",
-} as AgentInstanceDetail;
-const home = {
-  id: "home",
-  generation: 2,
-  permissions: 3,
-  status: "active",
-} as StorageSpace;
+});
 const saved = {
   path: "uploads/note (2).txt",
   size: 1,
@@ -61,12 +45,11 @@ const saved = {
 };
 let transfers: ReturnType<typeof useHomeFileTransfers>;
 const clients: QueryClient[] = [];
-let resourcePermissions = 3;
+let accessDenied = false;
 function Tab({ folder }: { folder: string }) {
   transfers = useHomeFileTransfers({
     instance,
-    homeGeneration: 2,
-    homePermissions: resourcePermissions,
+    accessDenied,
     folder,
     enabled: true,
   });
@@ -105,7 +88,7 @@ function pendingPut() {
   return () => finish();
 }
 beforeEach(() => {
-  resourcePermissions = 3;
+  accessDenied = false;
   fixture.account = "a";
   fixture.permissions = ["agents:read", "agents:write"];
   rs.stubGlobal(
@@ -119,8 +102,7 @@ beforeEach(() => {
       }),
     ),
   );
-  rs.mocked(getInstance).mockReset().mockResolvedValue(instance);
-  rs.mocked(getSpace).mockReset().mockResolvedValue(home);
+  rs.mocked(getSynth).mockReset().mockResolvedValue(instance);
   rs.mocked(putAgentFile).mockReset();
   rs.mocked(fetcher).mockReset();
 });
@@ -144,7 +126,7 @@ test("a Home upload keeps its original destination and actual saved name after b
   expect(transfers.rows[0]?.folder).toBe("uploads");
   expect(putAgentFile).toHaveBeenCalledOnce();
 });
-test.each(["account", "ceiling", "home", "inspect", "write"] as const)(
+test.each(["account", "ceiling", "home", "owner", "paused"] as const)(
   "a %s change retires the detached upload before its result can appear",
   async (change) => {
     const view = show();
@@ -153,11 +135,17 @@ test.each(["account", "ceiling", "home", "inspect", "write"] as const)(
     const signal = rs.mocked(putAgentFile).mock.calls[0]![4]?.signal;
     view.go();
     if (change === "home")
-      rs.mocked(getSpace).mockResolvedValue({ ...home, generation: 3 });
-    if (change === "inspect")
-      rs.mocked(getInstance).mockResolvedValue({ ...instance, permissions: 1 });
-    if (change === "write")
-      rs.mocked(getSpace).mockResolvedValue({ ...home, permissions: 1 });
+      rs.mocked(getSynth).mockResolvedValue({
+        ...instance,
+        home_generation: 3,
+      });
+    if (change === "owner")
+      rs.mocked(getSynth).mockResolvedValue({ ...instance, access: "shared" });
+    if (change === "paused")
+      rs.mocked(getSynth).mockResolvedValue({
+        ...instance,
+        status: "suspended",
+      });
     if (change === "ceiling") fixture.permissions = ["agents:read"];
     if (change === "account") {
       fixture.account = "b";
@@ -204,18 +192,18 @@ test("local refusals have bounded history and make no detached grant probes", as
   expect(transfers.rows.length).toBeLessThanOrEqual(100);
   view.go();
   void act(() => window.dispatchEvent(new Event("focus")));
-  expect(getInstance).not.toHaveBeenCalled();
+  expect(getSynth).not.toHaveBeenCalled();
   expect(putAgentFile).not.toHaveBeenCalled();
 });
-test("a confirmed mounted grant loss immediately hides and retires saved filenames", async () => {
+test("a confirmed loss of access immediately hides and retires saved filenames", async () => {
   const view = show();
   rs.mocked(putAgentFile).mockResolvedValue(saved);
   void act(() => transfers.add([new File(["x"], "note.txt")]));
   await waitFor(() => expect(transfers.rows[0]?.status).toBe("saved"));
-  resourcePermissions = 1;
+  accessDenied = true;
   view.go("uploads");
   expect(transfers.rows).toEqual([]);
-  resourcePermissions = 3;
+  accessDenied = false;
   view.go("uploads");
   expect(transfers.rows).toEqual([]);
 });

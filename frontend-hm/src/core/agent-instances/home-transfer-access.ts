@@ -1,8 +1,8 @@
 import { UnauthorizedError } from "@/core/api/errors";
 import { userSchema } from "@/core/auth/types";
 
-import { getInstance, getInstanceHome } from "./api";
-import { hasCeiling, INSPECT } from "./presentation";
+import { hasCeiling } from "./presentation";
+import { getSynth, isOwner } from "./synths";
 
 export type TransferHome = {
   accountId: string;
@@ -16,14 +16,13 @@ export async function checkHomeTransferAccess(
   home: TransferHome,
   signal: AbortSignal,
 ) {
-  const [response, instance, space] = await Promise.all([
+  const [response, instance] = await Promise.all([
     fetch("/api/v1/auth/me", {
       credentials: "include",
       cache: "no-store",
       signal,
     }),
-    getInstance(home.instanceId, signal),
-    getInstanceHome(home.instanceId, signal),
+    getSynth(home.instanceId, signal),
   ]);
   if (response.status === 401 || response.status === 403)
     throw new UnauthorizedError();
@@ -40,10 +39,6 @@ export async function checkHomeTransferAccess(
     (instance.home_generation == null ||
       instance.home_generation === home.homeGeneration) &&
     instance.status === "active" &&
-    (instance.permissions & INSPECT) !== 0 &&
-    space.id === home.homeId &&
-    space.generation === home.homeGeneration &&
-    space.status === "active" &&
-    (space.permissions & 3) === 3
+    isOwner(instance)
   );
 }

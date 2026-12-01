@@ -328,6 +328,10 @@ export function InputBox({
     id: string;
     homeScope: string;
     name: string;
+    /** Only its owner can ever open anything of a private synth. */
+    private?: boolean;
+    /** Who is in the conversation the files go to. */
+    people?: readonly string[];
     content: React.ReactNode;
     uploading: boolean;
     restoredCount: number;
@@ -510,8 +514,9 @@ export function InputBox({
         instanceId && instanceName
           ? { id: instanceId, name: instanceName }
           : undefined,
+      people: agentFiles?.people,
     }),
-    [threadId, draftThreadId, instanceId, instanceName],
+    [threadId, draftThreadId, instanceId, instanceName, agentFiles?.people],
   );
   const restoredFileCount =
     (agentFiles?.restoredCount ?? 0) + imports.chips.length;
@@ -2767,6 +2772,7 @@ export function InputBox({
                 unavailable={attachmentsUnavailable}
                 uploadLimits={uploadLimits}
                 agentName={agentFiles?.name}
+                agentPrivate={agentFiles?.private}
                 openPicker={
                   conversationFilePicker && user?.id && !isMockThread
                     ? () =>
@@ -3389,6 +3395,7 @@ function AddAttachmentsButton({
   uploadLimits,
   unavailable,
   agentName,
+  agentPrivate = false,
   openPicker,
   pickerFull,
 }: {
@@ -3397,6 +3404,7 @@ function AddAttachmentsButton({
   uploadLimits?: UploadLimits;
   unavailable?: boolean;
   agentName?: string;
+  agentPrivate?: boolean;
   openPicker?: () => void;
   pickerFull?: boolean;
 }) {
@@ -3405,7 +3413,9 @@ function AddAttachmentsButton({
   const tooltipContent = unavailable
     ? t.chat.filesUnavailable
     : agentName
-      ? t.inputBox.agentFile.hint(agentName)
+      ? agentPrivate
+        ? t.inputBox.agentFile.attach(agentName)
+        : t.inputBox.agentFile.hint(agentName)
       : uploadLimits
         ? t.uploads.limitsHint(
             uploadLimits.max_files,

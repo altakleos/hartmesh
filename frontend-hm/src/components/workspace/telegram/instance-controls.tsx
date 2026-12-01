@@ -4,12 +4,8 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useId } from "react";
 
 import { Button } from "@/components/ui/button";
-import { useSupervisorName } from "@/components/workspace/person-name";
-import type {
-  AgentInstance,
-  AgentInstanceDetail,
-} from "@/core/agent-instances/api";
 import { hasCeiling } from "@/core/agent-instances/presentation";
+import type { SynthDetail, SynthView } from "@/core/agent-instances/synths";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useAgentInstances, useTelegram } from "@/core/features/hooks";
 import { useI18n } from "@/core/i18n/hooks";
@@ -29,7 +25,7 @@ import { telegramText } from "@/core/telegram-bots/text";
 import { TelegramExecutionNotice } from "./bot-row";
 import { openTelegramSetup } from "./setup-dialog-store";
 
-export function useInstanceTelegram(instance: AgentInstanceDetail) {
+export function useInstanceTelegram(instance: SynthDetail) {
   const { user } = useAuth();
   const telegram = useTelegram();
   const feature = useAgentInstances();
@@ -66,19 +62,13 @@ export function useInstanceTelegram(instance: AgentInstanceDetail) {
   return { telegram, bot, view, block };
 }
 
-function NoUse({ instance }: { instance: AgentInstance }) {
-  const { t } = useI18n();
-  const supervisor = useSupervisorName(instance.supervisor.subject_id);
-  return <>{t.agentInstances.conversations.noUse(supervisor)}</>;
-}
-
 /** Shared explanatory content for every disabled instance Connect. */
 export function TelegramConnectNotice({
   block,
   instance,
 }: {
   block: InstanceConnectBlock;
-  instance: AgentInstance;
+  instance: SynthView;
 }) {
   const { t } = useI18n();
   const reader = useTelegramReader();
@@ -93,22 +83,14 @@ export function TelegramConnectNotice({
       return <>{telegramText(t.telegramBots, block.key, values)}</>;
     case "execution":
       return (
-        <TelegramExecutionNotice
-          reason={block.reason}
-          name={instance.name}
-          custody={instance.custody}
-        />
+        <TelegramExecutionNotice reason={block.reason} name={instance.name} />
       );
     case "policy":
       return <>{t.telegramBots.state.notAllowedConnect(values)}</>;
     case "use":
-      return <NoUse instance={instance} />;
-    case "retired":
-      return <>{t.agentInstances.retiredNotice(instance.name)}</>;
-    case "personal-off":
-      return <>{t.sidebar.assistantsOff}</>;
-    case "company-off":
-      return <>{t.sidebar.aiEmployeesOff}</>;
+      return <>{t.synths.refusals.unavailable}</>;
+    case "off":
+      return <>{t.sidebar.synthsOff}</>;
     case "limit":
       return <>{t.telegramBots.unavailable.limitPerson(values)}</>;
     case "ceiling":
@@ -124,7 +106,7 @@ export function TelegramConnectNotice({
 export function TelegramInstanceConnect({
   instance,
 }: {
-  instance: AgentInstanceDetail;
+  instance: SynthDetail;
 }) {
   const { t } = useI18n();
   const { telegram, bot, view, block } = useInstanceTelegram(instance);
@@ -166,7 +148,7 @@ export function TelegramInstanceConnect({
             kind: "agent",
             id: instance.id,
             name: instance.name,
-            permissions: instance.permissions,
+            access: instance.access,
           })
         }
       >
@@ -181,11 +163,7 @@ export function TelegramInstanceConnect({
   );
 }
 
-export function TelegramInstanceState({
-  instance,
-}: {
-  instance: AgentInstanceDetail;
-}) {
+export function TelegramInstanceState({ instance }: { instance: SynthDetail }) {
   const { t } = useI18n();
   const { telegram, bot, view } = useInstanceTelegram(instance);
   if (!telegram.known || !bot) return null;
@@ -201,7 +179,6 @@ export function TelegramInstanceState({
         <TelegramExecutionNotice
           reason={view.execution.reason}
           name={instance.name}
-          custody={instance.custody}
         />
       )}
     </div>
@@ -212,7 +189,7 @@ export function TelegramInstanceNote({
   instance,
   kind,
 }: {
-  instance: AgentInstance;
+  instance: SynthView;
   kind: "rename" | "delete";
 }) {
   const { t } = useI18n();
@@ -227,11 +204,7 @@ export function TelegramInstanceNote({
   );
 }
 
-export function TelegramInstanceTip({
-  instance,
-}: {
-  instance: AgentInstanceDetail;
-}) {
+export function TelegramInstanceTip({ instance }: { instance: SynthDetail }) {
   const { t } = useI18n();
   const { telegram, bot, block } = useInstanceTelegram(instance);
   if (!telegram.known || bot || block) return null;
@@ -245,7 +218,7 @@ export function TelegramInstanceTip({
             kind: "agent",
             id: instance.id,
             name: instance.name,
-            permissions: instance.permissions,
+            access: instance.access,
           })
         }
       >

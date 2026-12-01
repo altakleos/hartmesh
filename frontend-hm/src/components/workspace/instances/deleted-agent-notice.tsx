@@ -4,10 +4,9 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "next/navigation";
 import { useEffect } from "react";
 
-import type { Custody } from "@/core/agent-instances/api";
 import { useI18n } from "@/core/i18n/hooks";
 
-export function DeletedAgentNotice({ kind }: { kind: Custody }) {
+export function DeletedAgentNotice() {
   const search = useSearchParams();
   const client = useQueryClient();
   const { t } = useI18n();
@@ -28,8 +27,8 @@ export function DeletedAgentNotice({ kind }: { kind: Custody }) {
   return name ? (
     <p role="status">
       {clearing
-        ? t.agentInstances.settings.deletedClearing(name, kind)
-        : t.agentInstances.settings.deleted(name)}
+        ? t.synths.list.deletedClearing(name)
+        : t.synths.list.deleted(name)}
     </p>
   ) : null;
 }

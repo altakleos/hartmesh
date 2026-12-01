@@ -56,12 +56,10 @@ export function DeleteAgentDialog({
                 instance.name,
                 branding.providerName ?? copy.providerFallback,
               )
-            : copy.settings.deleteConfirm(instance.name, instance.custody)}
+            : copy.settings.deleteConfirm(instance.name)}
         </DialogDescription>
         <TelegramInstanceNote instance={instance} kind="delete" />
-        {instance.activity.running_runs > 0 && (
-          <p>{copy.settings.runningNow(instance.name)}</p>
-        )}
+        {instance.working && <p>{copy.settings.runningNow(instance.name)}</p>}
         <label htmlFor={id}>{copy.settings.typeName(instance.name)}</label>
         <Input
           id={id}
@@ -127,7 +125,7 @@ export function DeletedAgentNavigation() {
     const query = new URLSearchParams({ deleted: agent.name });
     if (!applied.result.space_released && !applied.unverified)
       query.set("clearing", "1");
-    router.push(`/workspace/assistants?${query}`);
+    router.push(`/workspace/synths?${query}`);
   }, [applied, router]);
   return null;
 }

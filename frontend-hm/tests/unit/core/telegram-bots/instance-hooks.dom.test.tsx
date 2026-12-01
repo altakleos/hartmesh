@@ -45,38 +45,35 @@ afterEach(() => {
   clearClients();
   rs.unstubAllGlobals();
 });
-it("publishes both complete paginated lists through the authenticated API client", async () => {
+it("publishes the complete paginated list through the authenticated API client", async () => {
   rs.stubGlobal(
     "fetch",
     rs.fn(async (url: string) => {
       const p = new URL(url, "http://app.test").searchParams;
       const instances =
-        p.get("filter") === "shared"
-          ? [{ id: "company", name: "Employee", permissions: 1 }]
-          : p.get("offset") === "0"
-            ? Array.from({ length: 100 }, (_, i) => ({
-                id: String(i),
-                name: `Assistant${i}`,
-                permissions: 1,
-              }))
-            : [{ id: "last", name: "Last assistant", permissions: 1 }];
+        p.get("offset") === "0"
+          ? Array.from({ length: 100 }, (_, i) => ({
+              id: String(i),
+              name: `Synth${i}`,
+            }))
+          : [{ id: "last", name: "Last synth" }];
       return json({ instances });
     }),
   );
   renderWithClient(<Discovery />);
   await waitFor(() =>
     expect(screen.getByRole("status").textContent).toContain(
-      "Last assistant,Employee",
+      "Synth99,Last synth",
     ),
   );
-  expect(fetch).toHaveBeenCalledTimes(3);
+  expect(fetch).toHaveBeenCalledTimes(2);
   expect(
     rs
       .mocked(fetch)
       .mock.calls.every(([, init]) => init?.credentials === "include"),
   ).toBe(true);
 });
-it("does not publish a partial list and retires both readers on account change", async () => {
+it("does not publish a partial list and retires the reader on account change", async () => {
   const held: { signal: AbortSignal; resolve: (response: Response) => void }[] =
     [];
   rs.stubGlobal(
@@ -89,35 +86,32 @@ it("does not publish a partial list and retires both readers on account change",
     ),
   );
   const tree = renderWithClient(<Discovery />);
-  await waitFor(() => expect(held).toHaveLength(2));
+  await waitFor(() => expect(held).toHaveLength(1));
   await act(async () =>
     held[0]!.resolve(
       json({
-        instances: [
-          { id: "private", name: "Private assistant", permissions: 1 },
-        ],
+        instances: Array.from({ length: 100 }, (_, i) => ({
+          id: String(i),
+          name: "Private synth",
+        })),
       }),
     ),
   );
-  expect(screen.queryByText(/Private assistant/)).toBeNull();
+  await waitFor(() => expect(held).toHaveLength(2));
+  expect(screen.queryByText(/Private synth/)).toBeNull();
   state.user = { ...state.user, id: "bob" };
   tree.rerender(
     <QueryClientProvider client={queries()}>
       <Discovery />
     </QueryClientProvider>,
   );
-  await waitFor(() => expect(held).toHaveLength(4));
+  await waitFor(() => expect(held).toHaveLength(3));
   expect(held[1]!.signal.aborted).toBe(true);
   await act(async () => {
-    held[1]!.resolve(
-      json({
-        instances: [{ id: "late", name: "Old employee", permissions: 1 }],
-      }),
-    );
+    held[1]!.resolve(json({ instances: [{ id: "late", name: "Old synth" }] }));
     held[2]!.resolve(json({ instances: [] }));
-    held[3]!.resolve(json({ instances: [] }));
   });
-  expect(screen.queryByText(/Private assistant|Old employee/)).toBeNull();
+  expect(screen.queryByText(/Private synth|Old synth/)).toBeNull();
 });
 it("fails closed without the read ceiling and makes no discovery request", async () => {
   state.user.permissions = [];

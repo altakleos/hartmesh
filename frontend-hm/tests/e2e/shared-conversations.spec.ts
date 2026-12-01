@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
+import type { SynthDetail } from "../../src/core/agent-instances/synths";
 import { refreshAccount } from "../e2e-real-backend/utils/compose-agents";
 import { workInstance } from "../fixtures/agent-work";
 
@@ -364,7 +365,6 @@ for (const hasUndo of [true, false]) {
     await expect(dialog).toContainText(/outside.*Export/);
     await expect(dialog).toContainText("17 byte");
     await expect(dialog).toContainText("Also named other/report.pdf");
-    await expect(dialog).toContainText("their assistants");
     await dialog.getByRole("button", { name: "Share", exact: true }).click();
     await expect(page.getByText(/Shared with everyone at/)).toBeVisible();
     expect(writes).toEqual([
@@ -572,12 +572,8 @@ test("a thread owner without history-read permission cannot preview or publish a
   ).toHaveCount(0);
 });
 
-async function agentSource(
-  page: Page,
-  permissions: number,
-  agentPublishing = true,
-) {
-  const agent = { ...workInstance(), permissions };
+async function synthSource(page: Page, overrides: Partial<SynthDetail>) {
+  const agent = workInstance(overrides);
   mockLangGraphAPI(page, {
     features: { agentInstancesEnabled: true },
     threads: [
@@ -588,7 +584,6 @@ async function agentSource(
         agent_instance: {
           id: agent.id,
           name: agent.name,
-          custody: agent.custody,
           status: agent.status,
           requester_id: "default",
         },
@@ -602,12 +597,7 @@ async function agentSource(
         agent_instances: { enabled: true, execution: "ready" },
         shared_conversations: {
           version: 1,
-          operations: [
-            "read",
-            "continue",
-            "publish",
-            ...(agentPublishing ? ["agent_publish"] : []),
-          ],
+          operations: ["read", "continue", "publish", "agent_publish"],
         },
       },
     }),
@@ -616,21 +606,16 @@ async function agentSource(
     (url) => url.pathname === "/api/agent-instances/" + agent.id,
     (route) => route.fulfill({ json: agent }),
   );
-  return agent;
 }
-for (const state of [
-  { permissions: 4, supports: true, description: /Can see all work/ },
-  {
-    permissions: 3,
-    supports: true,
-    description: /Only someone who can manage/,
-  },
-  { permissions: 7, supports: false, description: null },
-]) {
-  test(`agent share discovery and read-only access ${state.permissions}/${state.supports}`, async ({
+for (const [who, overrides] of [
+  ["a person it is shared with", { access: "shared", owner_id: "colleague" }],
+  ["its owner", {}],
+  ["the owner of a private synth", { sharing: "private" }],
+] as const) {
+  test(`a conversation with a synth is shared with everyone by nobody: ${who}`, async ({
     page,
   }) => {
-    await agentSource(page, state.permissions, state.supports);
+    await synthSource(page, overrides);
     const requests: string[] = [];
     page.on("request", (r) => {
       if (
@@ -643,95 +628,12 @@ for (const state of [
     await expect(
       page.getByText("Source words", { exact: true }).last(),
     ).toBeVisible();
-    const share = page.getByRole("button", {
-      name: "Share conversation with everyone",
-    });
-    if (state.description) {
-      await expect(share).toBeDisabled();
-      await share.focus();
-      await expect(share).toHaveAccessibleDescription(state.description);
-      await page.keyboard.press("Enter");
-      await expect(page.getByRole("dialog")).toHaveCount(0);
-    } else await expect(share).toHaveCount(0);
+    await expect(
+      page.getByRole("button", { name: "Share conversation with everyone" }),
+    ).toHaveCount(0);
     expect(requests).toEqual([]);
   });
 }
-test("agent manager reviews current audiences and explicitly accepts each changed snapshot", async ({
-  page,
-}) => {
-  const agent = await agentSource(page, 7);
-  const writes: unknown[] = [];
-  const digests = ["a".repeat(64), "b".repeat(64)];
-  await page.route("**/api/shared-conversations/draft?**", (route) =>
-    route.fulfill({
-      json: {
-        title: summary.title,
-        snapshot: digests[writes.length ? 1 : 0],
-        message_count: 2,
-        files: [member],
-        already_shared: false,
-        publication_id: null,
-        with: { kind: "employee", id: agent.id, name: agent.name },
-        audience: {
-          starter: "Jo",
-          starter_can_read: writes.length === 0,
-          authors: ["Jo", "Kim"],
-          inspect_count: 3,
-          chat_count: 7,
-        },
-      },
-    }),
-  );
-  await page.route("**/api/shared-conversations", (route) => {
-    writes.push(route.request().postDataJSON());
-    return writes.length === 1
-      ? route.fulfill({
-          status: 409,
-          json: { detail: { code: "snapshot-changed" } },
-        })
-      : route.fulfill({
-          status: 201,
-          json: {
-            publication_id: publication,
-            created_publication_ids: [publication],
-            already_shared: false,
-            undo_receipt: null,
-          },
-        });
-  });
-  await page.goto("/workspace/chats/" + MOCK_THREAD_ID);
-  await page
-    .getByRole("button", { name: "Share conversation with everyone" })
-    .click();
-  const d = page.getByRole("dialog");
-  await expect(d).toContainText(/conversation starter \(Jo\) can read/i);
-  await expect(d).toContainText("Messages written by Jo, Kim");
-  await expect(d).toContainText("work (3)");
-  await expect(d).toContainText("Researcher (7)");
-  await expect(d).toContainText("other/report.pdf");
-  const submit = d.getByRole("button", { name: "Share", exact: true }),
-    ack = d.getByRole("checkbox");
-  for (const digest of digests) {
-    if (digest === digests[1]) {
-      await expect(d).not.toContainText(/starter \(Jo\) can read/i);
-      await expect(d).toContainText("Messages written by Jo, Kim");
-      await expect(d).toContainText("can ask about the files’ contents");
-    }
-    await expect(ack).not.toBeChecked();
-    await expect(submit).toBeDisabled();
-    await ack.check();
-    await submit.click();
-    await expect
-      .poll(() => writes.at(-1))
-      .toEqual({
-        thread_id: MOCK_THREAD_ID,
-        snapshot: digest,
-        acknowledge: { audience: "company", snapshot: digest },
-      });
-  }
-  await expect(d).toHaveCount(0);
-  expect(writes).toHaveLength(2);
-});
 
 test("a changed answerer requires another click and a new request for the offered assistant", async ({
   page,
@@ -765,7 +667,7 @@ test("a changed answerer requires another click and a new request for the offere
   );
   await page.goto("/workspace/files/conversations/" + publication);
   await expect(
-    page.getByText(/available files \(1\).*Maya’s files/),
+    page.getByText(/available files \(1\).*new conversation with Maya/),
   ).toBeVisible();
   await page.getByRole("button", { name: "Continue with Maya" }).click();
   await expect(page.getByText(/Who can answer has changed/)).toBeVisible();
@@ -790,7 +692,6 @@ test("same-agent Continue replays one request and sends the returned Home filena
   const binding = {
     id: agent.id,
     name: agent.name,
-    custody: agent.custody,
     status: agent.status,
     requester_id: "default",
   };
@@ -801,7 +702,7 @@ test("same-agent Continue replays one request and sends the returned Home filena
         agent_instances: { enabled: true, execution: "ready" },
         shared_conversations: {
           version: 1,
-          operations: ["read", "publish", "continue", "agent_publish"],
+          operations: ["read", "publish", "continue"],
         },
       },
     }),
@@ -954,7 +855,7 @@ test("same-agent Continue replays one request and sends the returned Home filena
   expect(uploads).toBe(1);
 });
 
-test("Chinese shows the Home audience and an interrupted Continue keeps its original request", async ({
+test("Chinese says who can open the copies and an interrupted Continue keeps its original request", async ({
   page,
   baseURL,
 }) => {
@@ -983,7 +884,9 @@ test("Chinese shows the Home audience and an interrupted Continue keeps its orig
   );
   await page.goto("/workspace/files/conversations/" + publication);
   const button = page.getByRole("button", { name: "与Maya继续对话" });
-  await expect(page.getByText(/从公司共享区移除对话后/)).toBeVisible();
+  await expect(
+    page.getByText(/只有该对话中的人可以在那里打开这些文件/),
+  ).toBeVisible();
   await button.click();
   await expect(
     page.getByText(/之前的尝试可能已创建对话或复制了文件/),
@@ -991,48 +894,6 @@ test("Chinese shows the Home audience and an interrupted Continue keeps its orig
   await button.click();
   await expect.poll(() => requests.length).toBe(2);
   expect(requests[1]).toEqual(requests[0]);
-});
-
-test("Chinese names the existing and company audiences before agent publication", async ({
-  page,
-  baseURL,
-}) => {
-  await page
-    .context()
-    .addCookies([{ name: "locale", value: "zh-CN", url: baseURL! }]);
-  const agent = await agentSource(page, 7);
-  await page.route("**/api/shared-conversations/draft?**", (route) =>
-    route.fulfill({
-      json: {
-        title: "交接",
-        snapshot: "a".repeat(64),
-        message_count: 2,
-        files: [member],
-        already_shared: false,
-        publication_id: null,
-        with: { kind: "employee", id: agent.id, name: agent.name },
-        audience: {
-          starter: "小林",
-          starter_can_read: false,
-          authors: ["小林"],
-          inspect_count: 1,
-          chat_count: 4,
-        },
-      },
-    }),
-  );
-  await page.goto("/workspace/chats/" + MOCK_THREAD_ID);
-  await page.getByRole("button", { name: "与所有人分享此对话" }).click();
-  const dialog = page.getByRole("dialog");
-  await expect(dialog).toContainText("消息作者：小林");
-  await expect(dialog).not.toContainText("发起人（小林）也能阅读");
-  await expect(dialog).toContainText("可以向其询问文件内容");
-  await expect(
-    dialog.getByRole("checkbox", { name: /可读取公司共享区的所有人/ }),
-  ).not.toBeChecked();
-  await expect(
-    dialog.getByRole("button", { name: "分享", exact: true }),
-  ).toBeDisabled();
 });
 
 test("a damaged snapshot opens current Shared folder files through the file browser", async ({

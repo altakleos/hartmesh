@@ -87,11 +87,7 @@ test("Attention shows loading without an unavailable sentence and offers Refresh
     </I18nProvider>,
   );
   expect(screen.getByRole("status").textContent).toBe("Loading…");
-  expect(
-    screen.queryByText(
-      "AI assistants and AI employees are not available right now.",
-    ),
-  ).toBeNull();
+  expect(screen.queryByText("Synths are not available right now.")).toBeNull();
   state.agents.isLoading = false;
   state.agents.known = false;
   view.rerender(

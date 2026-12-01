@@ -938,25 +938,23 @@ describe("the Telegram section", () => {
   });
 });
 
-it("discovers assistants before employees and custom agents, excluding unconnected retired targets", async () => {
+it("discovers own synths before shared ones and custom agents, excluding unfinished targets", async () => {
   agents.list = [{ name: "Custom" }];
   const own = instance({
     id: "11111111111111111111111111111111",
     name: "Zoe",
-    custody: "personal",
-    owner_id: "alice",
   });
   const colleague = instance({
     id: "22222222222222222222222222222222",
     name: "Ada",
-    custody: "personal",
     owner_id: "bob",
+    access: "shared",
   });
-  const employee = instance();
-  const retired = instance({
+  const another = instance({ owner_id: "bob", access: "shared" });
+  const unfinished = instance({
     id: "33333333333333333333333333333333",
-    name: "Retired",
-    status: "archived",
+    name: "Unfinished",
+    status: "provisioning",
   });
   start(READY, undefined, {
     "GET /api/features": () =>
@@ -965,12 +963,10 @@ it("discovers assistants before employees and custom agents, excluding unconnect
         agents_api: { enabled: true },
         agent_instances: INSTANCE_FEATURE,
       }),
-    "GET /api/agent-instances?limit=100&offset=0&filter=mine": () =>
-      json({ instances: [colleague, own] }),
-    "GET /api/agent-instances?limit=100&offset=0&filter=shared": () =>
-      json({ instances: [retired, employee] }),
+    "GET /api/agent-instances?limit=100&offset=0": () =>
+      json({ instances: [colleague, own, unfinished, another] }),
     ...Object.fromEntries(
-      [own, colleague, employee, retired].map((entry) => [
+      [own, colleague, another, unfinished].map((entry) => [
         `GET /api/agent-instances/${entry.id}`,
         () => json(entry),
       ]),
@@ -991,20 +987,20 @@ it("discovers assistants before employees and custom agents, excluding unconnect
 it("does not open an instance deep link until its current detail permits Connect", async () => {
   navigation.query =
     "settings=channels&telegram=agent.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-  const current = instance({ permissions: 2 });
+  const current = instance({ status: "provisioning" });
   const calls = start(READY, undefined, {
     "GET /api/features": () =>
       json({ telegram: READY, agent_instances: INSTANCE_FEATURE }),
-    "GET /api/agent-instances?limit=100&offset=0&filter=mine": () =>
-      json({ instances: [] }),
-    "GET /api/agent-instances?limit=100&offset=0&filter=shared": () =>
+    "GET /api/agent-instances?limit=100&offset=0": () =>
       json({ instances: [instance()] }),
     "GET /api/agent-instances/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": () =>
       json(current),
   });
   renderOpened();
   await waitFor(() =>
-    expect(calls.some((c) => c.url.endsWith("a".repeat(32)))).toBe(true),
+    expect(
+      calls.some((c) => c.url.endsWith("/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")),
+    ).toBe(true),
   );
   await waitFor(() => expect(navigation.replace).toHaveBeenCalled());
   expect(screen.queryByTestId("set-up-for")).toBeNull();
@@ -1014,52 +1010,28 @@ it("does not open an instance deep link until its current detail permits Connect
   expect(row.querySelector<HTMLButtonElement>("button")!.disabled).toBe(true);
 });
 
-it("disables only the unavailable kind", async () => {
-  const own = instance({
-    id: "11111111111111111111111111111111",
-    custody: "personal",
-    owner_id: "alice",
-    name: "Zoe",
-  });
-  const employee = instance();
+it("disables Connect where synths are not offered", async () => {
   start(READY, undefined, {
     "GET /api/features": () =>
       json({
         telegram: READY,
         agent_instances: {
           ...INSTANCE_FEATURE,
-          ai_assistants: { ...INSTANCE_FEATURE.ai_assistants, per_user: 0 },
+          synths: { ...INSTANCE_FEATURE.synths, allowed: 0 },
         },
       }),
-    "GET /api/agent-instances?limit=100&offset=0&filter=mine": () =>
-      json({ instances: [own] }),
-    "GET /api/agent-instances?limit=100&offset=0&filter=shared": () =>
-      json({ instances: [employee] }),
-    ...Object.fromEntries(
-      [own, employee].map((entry) => [
-        `GET /api/agent-instances/${entry.id}`,
-        () => json(entry),
-      ]),
-    ),
+    "GET /api/agent-instances?limit=100&offset=0": () =>
+      json({ instances: [instance()] }),
+    [`GET /api/agent-instances/${"a".repeat(32)}`]: () => json(instance()),
   });
   await waitFor(() => expect(rowsShown()).toContain("Mira"));
+  const row = document.querySelector(
+    '[data-telegram-target="agent.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]',
+  )!;
   await waitFor(() =>
-    expect(
-      document.querySelector<HTMLButtonElement>(
-        '[data-telegram-target="agent.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"] button',
-      )!.disabled,
-    ).toBe(false),
+    expect(row.textContent).toContain("Synths are not offered here."),
   );
-  expect(
-    document.querySelector<HTMLButtonElement>(
-      '[data-telegram-target="agent.11111111111111111111111111111111"] button',
-    )!.disabled,
-  ).toBe(true);
-  expect(
-    document.querySelector(
-      '[data-telegram-target="agent.11111111111111111111111111111111"]',
-    )!.textContent,
-  ).toContain("AI assistants");
+  expect(row.querySelector<HTMLButtonElement>("button")!.disabled).toBe(true);
 });
 
 it("keeps an instance deep link pending through delayed discovery and current detail", async () => {
@@ -1069,9 +1041,7 @@ it("keeps an instance deep link pending through delayed discovery and current de
   start(READY, undefined, {
     "GET /api/features": () =>
       json({ telegram: READY, agent_instances: INSTANCE_FEATURE }),
-    "GET /api/agent-instances?limit=100&offset=0&filter=mine": () =>
-      json({ instances: [] }),
-    "GET /api/agent-instances?limit=100&offset=0&filter=shared": () =>
+    "GET /api/agent-instances?limit=100&offset=0": () =>
       new Promise((resolve) => {
         listed = resolve;
       }),
@@ -1098,9 +1068,7 @@ it("offers retry after failed discovery without consuming the pending instance d
   start(READY, undefined, {
     "GET /api/features": () =>
       json({ telegram: READY, agent_instances: INSTANCE_FEATURE }),
-    "GET /api/agent-instances?limit=100&offset=0&filter=mine": () =>
-      json({ instances: [] }),
-    "GET /api/agent-instances?limit=100&offset=0&filter=shared": () =>
+    "GET /api/agent-instances?limit=100&offset=0": () =>
       fail ? json({}, 503) : json({ instances: [instance()] }),
     [`GET /api/agent-instances/${"a".repeat(32)}`]: () => json(instance()),
   });
@@ -1123,16 +1091,12 @@ it("shows one deployment execution notice before the instance rows", async () =>
           reason: "operator-hold",
         },
       }),
-    "GET /api/agent-instances?limit=100&offset=0&filter=mine": () =>
-      json({ instances: [] }),
-    "GET /api/agent-instances?limit=100&offset=0&filter=shared": () =>
+    "GET /api/agent-instances?limit=100&offset=0": () =>
       json({ instances: [instance()] }),
     [`GET /api/agent-instances/${"a".repeat(32)}`]: () => json(instance()),
   });
   const notice = await screen.findByTestId("telegram-instance-notice");
-  expect(notice.textContent).toContain(
-    "AI assistants and AI employees are paused",
-  );
+  expect(notice.textContent).toContain("Synths are paused");
   expect(notice.nextElementSibling?.getAttribute("data-telegram-target")).toBe(
     `agent.${"a".repeat(32)}`,
   );

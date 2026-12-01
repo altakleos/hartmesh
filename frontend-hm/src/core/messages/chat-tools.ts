@@ -68,6 +68,7 @@ const assignmentDraft = z
     success_criteria: statement(4096),
     due_text: statement(120).nullable().default(null),
     due_at: z.iso.datetime({ offset: true }).nullable().default(null),
+    files: z.array(z.string()).max(16).default([]),
   })
   .strict();
 export type AssignmentDraft = z.infer<typeof assignmentDraft>;

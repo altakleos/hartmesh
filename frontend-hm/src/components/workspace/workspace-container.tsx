@@ -58,11 +58,16 @@ export function WorkspaceHeader({
           <BreadcrumbList>
             {segments?.[0] && (
               <BreadcrumbItem className="hidden md:block">
-                <BreadcrumbLink asChild>
-                  <Link href={`/${segments[0]}`}>
-                    {nameOfSegment(segments[0], t)}
-                  </Link>
-                </BreadcrumbLink>
+                {segments[1] === "agents" ? (
+                  // Custom agents are reached from Settings, which is a dialog.
+                  <span>{t.settings.title}</span>
+                ) : (
+                  <BreadcrumbLink asChild>
+                    <Link href={`/${segments[0]}`}>
+                      {nameOfSegment(segments[0], t)}
+                    </Link>
+                  </BreadcrumbLink>
+                )}
               </BreadcrumbItem>
             )}
             {segments?.[1] && (
@@ -87,6 +92,14 @@ export function WorkspaceHeader({
                         nameOfSegment(segments[1], t)}
                     </BreadcrumbPage>
                   )}
+                </BreadcrumbItem>
+              </>
+            )}
+            {segments?.[1] === "synths" && pathname?.endsWith("/company") && (
+              <>
+                <BreadcrumbSeparator />
+                <BreadcrumbItem>
+                  <BreadcrumbPage>{t.synths.company.title}</BreadcrumbPage>
                 </BreadcrumbItem>
               </>
             )}
@@ -129,8 +142,8 @@ function nameOfSegment(
   if (segment === "workspace") return t.breadcrumb.workspace;
   if (segment === "chats") return t.breadcrumb.chats;
   if (segment === "attention") return t.attention.title;
-  if (segment === "instances") return t.sidebar.agents;
-  if (segment === "assistants") return t.agentInstances.assistants.title;
-  if (segment === "employees") return t.agentInstances.employees.title;
+  if (segment === "instances" || segment === "synths")
+    return t.synths.list.title;
+  if (segment === "agents") return t.settings.sections.customAgents;
   return segment[0]?.toUpperCase() + segment.slice(1);
 }

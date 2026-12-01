@@ -593,7 +593,7 @@ function NextTarget({ rows }: { rows: TargetRow[] }) {
           kind: "agent" as const,
           id: detail.data.id,
           name: detail.data.name,
-          permissions: detail.data.permissions,
+          access: detail.data.access,
         }
       : row.target;
   return (
@@ -626,7 +626,6 @@ function DoneScreen({
   const { agents } = useAgents();
   const leaving = useTelegramDisconnect();
   const discovery = useTelegramInstanceDiscovery();
-  const { user } = useAuth();
 
   const settings = data?.settings;
   const blocked =
@@ -640,7 +639,6 @@ function DoneScreen({
           agentNames: agents.map((agent) => agent.name),
           bots: data?.bots ?? [],
           instances: discovery.instances,
-          ownerId: user?.id,
         }).filter((row) => row.bot === null);
 
   const language =
@@ -724,7 +722,7 @@ export function TelegramSetupDialog({ target }: { target: AgentTarget }) {
   const { user } = useAuth();
   const detail = useTelegramInstanceDetail(
     target.kind === "agent"
-      ? { id: target.id, permissions: target.permissions }
+      ? { id: target.id, access: target.access }
       : undefined,
   );
   const reader = useTelegramReader();
@@ -837,7 +835,6 @@ export function TelegramSetupDialog({ target }: { target: AgentTarget }) {
                   <TelegramExecutionNotice
                     reason={view.execution.reason}
                     name={name}
-                    custody={detail.data?.custody}
                   />
                 ) : null}
                 <DoneScreen bot={bot} name={name} firstBot={firstBot} />
@@ -875,10 +872,11 @@ export function TelegramSetupDialog({ target }: { target: AgentTarget }) {
                 </div>
               )}
               <TheParagraph hasBot={(data?.bots.length ?? 0) > 0} />
-              {target.kind === "agent" &&
-              data?.read_by_others.includes(target.id) ? (
+              {target.kind === "agent" && detail.data ? (
                 <p className="text-sm">
-                  {strings.setup.before.company({ name })}
+                  {detail.data.sharing === "private"
+                    ? t.synths.privateNotice(name)
+                    : strings.setup.before.synth({ name })}
                 </p>
               ) : null}
               {target.kind === "agent" &&

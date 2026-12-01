@@ -1,101 +1,94 @@
 import { expect, test } from "@playwright/test";
 
+import { enUS } from "../../src/core/i18n/locales/en-US";
+
 import {
+  agent,
   COLLEAGUE,
   detail,
   MOCK_THREAD_ID,
   setupAgents,
+  SHARED,
   refreshAccount,
+  storedFile,
 } from "./utils/compose-agents";
 
-for (const inspect of [true, false]) {
-  test(
-    inspect
-      ? "a colleague saved with Can chat and Can see all work opens a conversation and the Files tab"
-      : "a second colleague with Can chat alone sees a produced file by name and no list on the Files tab",
-    async ({ page }) => {
-      const state = await setupAgents(page, {
-        messages: [
-          {
-            type: "ai",
-            id: "output",
-            content: "Here is the report.",
-            additional_kwargs: {
-              presented_files: ["/mnt/user-data/outputs/report.txt"],
-            },
-          },
-        ],
-      });
-      state.files.push({
-        name: "report.txt",
-        path: "outputs/report.txt",
-        kind: "file",
-        size: 5,
-        modified: 1,
-        accessible: true,
-      });
-      await detail(page, "access");
-      await page
-        .getByRole("button", { name: "Add a colleague", exact: true })
-        .click();
-      await page
-        .getByRole("combobox", { name: "Add a colleague" })
-        .fill(COLLEAGUE.email);
-      await page.getByRole("option", { name: /Alex Rivera/ }).click();
-      const row = page.getByRole("group", { name: "Alex Rivera", exact: true });
-      await expect(row.getByLabel("Can chat", { exact: true })).toBeChecked();
-      await expect(
-        row.getByLabel("Can see all work", { exact: true }),
-      ).toBeChecked();
-      if (!inspect) {
-        await row.getByLabel("Can see all work", { exact: true }).uncheck();
-        await expect(
-          row.getByText(/cannot open the files Researcher produces/),
-        ).toBeVisible();
-      }
-      await row.getByRole("button", { name: "Save", exact: true }).click();
-      await expect
-        .poll(
-          () =>
-            state.grants.find((g) => g.user_id === COLLEAGUE.id)?.permissions,
-        )
-        .toBe(inspect ? 3 : 1);
-      state.user.id = COLLEAGUE.id;
-      state.user.email = COLLEAGUE.email;
-      state.user.system_role = "user";
-      state.instance.permissions = inspect ? 3 : 1;
-      await page.goto(`/workspace/chats/${MOCK_THREAD_ID}`);
-      await expect(page.getByRole("textbox").first()).toBeEnabled();
-      await refreshAccount(page);
-      if (!inspect) {
-        await expect(
-          page.getByText("report.txt", { exact: true }).first(),
-        ).toBeVisible();
-        await expect(
-          page.getByText(/To open Researcher's files you need/).first(),
-        ).toBeVisible();
-        await expect(
-          page.getByRole("link", { name: "report.txt", exact: true }),
-        ).toHaveCount(0);
-      }
-      await detail(page, "files");
-      await refreshAccount(page);
-      if (inspect) {
-        await page
-          .getByRole("button", { name: "Outputs", exact: true })
-          .click();
-        await expect(
-          page.getByText("report.txt", { exact: true }).first(),
-        ).toBeVisible();
-      } else {
-        await expect(
-          page.getByText(/To see Researcher's files you need/),
-        ).toBeVisible();
-        await expect(page.getByRole("table")).toHaveCount(0);
-      }
-    },
-  );
-}
+const copy = enUS.synths;
+
+test("sharing with a colleague says what the colleague gets and shows them in the list of people", async ({
+  page,
+}) => {
+  const state = await setupAgents(page);
+  await detail(page, "settings");
+  await page
+    .getByRole("button", { name: copy.select.share, exact: true })
+    .first()
+    .click();
+  const dialog = page.getByRole("dialog");
+  await expect(
+    dialog.getByText(copy.memoryNoticeForOwner("Researcher")),
+  ).toBeVisible();
+  await dialog.getByRole("combobox").fill(COLLEAGUE.email);
+  await page.getByRole("option", { name: /Alex Rivera/ }).click();
+  await dialog
+    .getByRole("button", { name: copy.share.apply, exact: true })
+    .click();
+  await expect(
+    dialog.getByText(copy.share.result.added("Alex Rivera")),
+  ).toBeVisible();
+  await dialog
+    .getByRole("button", { name: copy.share.done, exact: true })
+    .click();
+  expect(state.people).toEqual([COLLEAGUE.id]);
+  await expect(
+    page.getByRole("button", { name: "Remove Alex Rivera" }),
+  ).toBeVisible();
+});
+
+test("a colleague it is shared with opens a conversation, its files and the library, and changes neither", async ({
+  page,
+}) => {
+  const state = await setupAgents(page, {
+    instance: agent(SHARED),
+    role: "user",
+    messages: [{ type: "ai", id: "output", content: "Here is the report." }],
+  });
+  state.user.id = "default";
+  state.files.push(storedFile("report.txt"));
+  state.conversationFiles.push(storedFile("outputs/draft.txt"));
+  await page.goto(`/workspace/chats/${MOCK_THREAD_ID}`);
+  await expect(page.getByRole("textbox").first()).toBeEnabled();
+  await refreshAccount(page);
+  await detail(page, "files");
+  await expect(
+    page.getByText("report.txt", { exact: true }).first(),
+  ).toBeVisible();
+  await expect(page.getByText(copy.library.note("Researcher"))).toBeVisible();
+  await expect(page.getByRole("button", { name: "Upload" })).toHaveCount(0);
+  await page
+    .getByRole("link", { name: copy.library.myConversations, exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: "Guide discussion", exact: true })
+    .click();
+  await expect(
+    page.getByRole("button", { name: "outputs/", exact: true }),
+  ).toBeVisible();
+});
+
+test("a private synth has no list of people and no sharing", async ({
+  page,
+}) => {
+  await setupAgents(page, { instance: agent({ sharing: "private" }) });
+  await detail(page, "settings");
+  await expect(
+    page.getByText(copy.privateNotice("Researcher")).first(),
+  ).toBeVisible();
+  for (const name of [copy.select.share, copy.handOver.button])
+    await expect(page.getByRole("button", { name, exact: true })).toHaveCount(
+      0,
+    );
+});
 
 test("with work in flight the dialog names the work and Apply when idle applies it later", async ({
   page,
@@ -104,22 +97,22 @@ test("with work in flight the dialog names the work and Apply when idle applies 
   state.idleConflict = true;
   state.instance.activity = {
     ...state.instance.activity,
-    running_runs: 1,
-    running: [
+    assignments: [
       {
-        run_id: "run",
-        thread_id: MOCK_THREAD_ID,
-        requester_id: COLLEAGUE.id,
         work_id: "c".repeat(32),
         objective: "Review the guide",
+        requester_id: COLLEAGUE.id,
+        started_at: "2026-10-16T08:00:00Z",
       },
     ],
   };
-  state.grants.push({ user_id: COLLEAGUE.id, permissions: 3 });
-  await detail(page, "access");
-  const row = page.getByRole("group", { name: "Alex Rivera", exact: true });
-  await row.getByLabel("Can manage", { exact: true }).check();
-  await row.getByRole("button", { name: "Save", exact: true }).click();
+  await detail(page, "settings");
+  await page
+    .getByRole("textbox", { name: copy.create.brief, exact: true })
+    .fill("Research carefully. Ask before changing files.");
+  await page
+    .getByRole("button", { name: copy.settings.saveBrief, exact: true })
+    .click();
   const dialog = page.getByRole("dialog");
   await expect(
     dialog.getByText(/the assignment “Review the guide”/),
@@ -127,17 +120,8 @@ test("with work in flight the dialog names the work and Apply when idle applies 
   await dialog
     .getByRole("button", { name: "Apply when Researcher is idle", exact: true })
     .click();
-  state.instance.activity = {
-    ...state.instance.activity,
-    running_runs: 0,
-    running: [],
-  };
-  await expect
-    .poll(
-      () => state.grants.find((g) => g.user_id === COLLEAGUE.id)?.permissions,
-      { timeout: 15000 },
-    )
-    .toBe(7);
-  expect(state.lifecycle).toHaveLength(2);
+  state.instance.activity = { ...state.instance.activity, assignments: [] };
+  await expect.poll(() => state.lifecycle.length, { timeout: 15000 }).toBe(2);
   expect(state.lifecycle[1]).toEqual(state.lifecycle[0]);
+  expect(state.brief).toBe("Research carefully. Ask before changing files.");
 });

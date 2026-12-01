@@ -1,5 +1,4 @@
 export interface WorkPolicy {
-  enabled: boolean;
   default_priority?: "low" | "normal" | "high" | "urgent";
   review_required?: boolean;
   allow_derived?: boolean;

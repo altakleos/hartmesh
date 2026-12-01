@@ -87,23 +87,24 @@ it("reads deployment-defined roles without a hard-coded business catalogue", asy
   expect(mocked.mock.calls[0]![0]).toBe("/backend/api/agent-instances/roles");
 });
 
-it("pages conversations with server-owned requester identities and activity", async () => {
-  const conversations = [
-    {
-      thread_id: "thread",
-      requester_id: "reader",
-      title: null,
-      updated_at: "2026-10-16T00:00:00Z",
-      running: true,
-    },
-  ];
-  mocked.mockResolvedValueOnce(Response.json({ conversations }));
-  expect(await api.listInstanceConversations(INSTANCE, 50)).toEqual({
-    conversations,
+it("starts work without naming a conversation and gives conversation files with a new assignment", async () => {
+  mocked.mockImplementation(async () => Response.json({ id: "e".repeat(32) }));
+  await api.activateWork(INSTANCE, "e".repeat(32), {
+    operation_id: "c".repeat(32),
+    expected_revision: 1,
+    expected_assignment_revision: 1,
   });
-  expect(mocked.mock.calls[0]![0]).toBe(
-    `/backend/api/agent-instances/${INSTANCE}/conversations?limit=50&offset=50`,
-  );
+  expect(
+    JSON.parse(mocked.mock.calls[0]![1]!.body as string),
+  ).not.toHaveProperty("thread_id");
+  const body = {
+    operation_id: "c".repeat(32),
+    objective: "Review",
+    success_criteria: "Gaps",
+    conversation_files: { thread_id: "thread", paths: ["outputs/a.txt"] },
+  };
+  await api.delegateWork(INSTANCE, body);
+  expect(JSON.parse(mocked.mock.calls[1]![1]!.body as string)).toEqual(body);
 });
 
 it("stops the exact Work attempt through its command endpoint", async () => {
@@ -135,7 +136,7 @@ it("retains structured refusal metadata and every other body field", async () =>
   };
   mocked.mockResolvedValueOnce(Response.json(payload, { status: 409 }));
   const failure = await api
-    .getInstance(INSTANCE)
+    .getInstanceLifecycle(INSTANCE)
     .catch((error: unknown) => error);
   expect(failure).toBeInstanceOf(api.InstanceApiError);
   expect(failure).toMatchObject({
@@ -152,86 +153,6 @@ it("retains structured refusal metadata and every other body field", async () =>
       cause: "workflow",
     },
   });
-});
-
-it.each(["personal", "company"] as const)(
-  "lists one custody without requesting deleted or provisioning rows: %s",
-  async (custody) => {
-    const payload = {
-      instances: [],
-      ai_assistants: { per_user: 1, allowed: 10, in_use: 4, mine: 1 },
-      unfinished: [
-        {
-          id: INSTANCE,
-          name: "Researcher",
-          custody,
-          created_at: "2026-10-16T00:00:00Z",
-        },
-      ],
-    };
-    mocked.mockResolvedValueOnce(Response.json(payload));
-    expect(await api.listInstances(custody, 7)).toEqual(payload);
-    const url = new URL(
-      mocked.mock.calls[0]![0] as string,
-      "https://test.invalid",
-    );
-    expect(url.pathname).toBe("/backend/api/agent-instances");
-    expect(url.searchParams.get("filter")).toBe(
-      custody === "personal" ? "mine" : "shared",
-    );
-    expect(url.searchParams.get("offset")).toBe("7");
-    expect(url.searchParams.get("limit")).toBe("100");
-    expect(url.searchParams.has("include_deleted")).toBe(false);
-    expect(url.searchParams.has("include_provisioning")).toBe(false);
-    expect(mocked).toHaveBeenCalledTimes(1);
-  },
-);
-
-it.each([
-  ["private", "owner", "owner", "personal", 7, "owner"],
-  ["shared", "owner", "owner", "company", 7, "owner"],
-  ["shared", "shared", "colleague", "company", 3, "colleague"],
-  ["shared", "shared", null, "company", 3, "creator"],
-] as const)(
-  "fills in the older fields of a %s synth for somebody with %s access",
-  async (sharing, access, owner_id, custody, permissions, subject_id) => {
-    const row = {
-      id: INSTANCE,
-      name: "Researcher",
-      sharing,
-      access,
-      owner_id,
-      creator_id: "creator",
-    };
-    mocked.mockResolvedValueOnce(Response.json(row));
-    expect(await api.getInstance(INSTANCE)).toEqual({
-      ...row,
-      custody,
-      permissions,
-      supervisor: { kind: "human", subject_id },
-    });
-  },
-);
-
-it("describes a synth's Home from the synth itself", async () => {
-  const row = {
-    id: INSTANCE,
-    name: "Researcher",
-    sharing: "shared",
-    access: "shared",
-    owner_id: "colleague",
-    home_id: "b".repeat(32),
-    home_generation: 3,
-  };
-  mocked.mockResolvedValueOnce(Response.json(row));
-  expect(await api.getInstanceHome(INSTANCE)).toMatchObject({
-    id: "b".repeat(32),
-    generation: 3,
-    permissions: 17,
-  });
-  expect(mocked.mock.calls[0]![0]).toBe(
-    `/backend/api/agent-instances/${INSTANCE}`,
-  );
 });
 
 it("removes an unfinished creation without reading the empty204 body", async () => {

@@ -22,11 +22,15 @@ rs.mock("@/components/workspace/browser-view", () => ({
 rs.mock("@/components/workspace/messages/markdown-content", () => ({
   MarkdownContent: () => null,
 }));
+rs.mock("@/components/workspace/messages/connection-use", () => ({
+  ConnectionUse: ({ callId, runId }: { callId: string; runId: string }) =>
+    `Connection of ${callId} in ${runId}`,
+}));
 rs.mock("@/core/auth/AuthProvider", () => ({
   useAuth: () => ({ user: { id: "reader", system_role: state.role } }),
 }));
 rs.mock("@/components/workspace/person-name", () => ({
-  useSupervisorName: () => "Jordan",
+  usePersonName: () => "Jordan",
 }));
 // Happy DOM 21 rejects a cancelled animation's `finished` promise, which Motion
 // leaves unhandled; this suite checks content and state, not the flip animation.
@@ -43,12 +47,12 @@ import {
 import { MessageGroup } from "@/components/workspace/messages/message-group";
 import { I18nProvider } from "@/core/i18n/context";
 
+import { synthDetail } from "../../../../fixtures/synth";
 import { FlipDisplay as StaticFlipDisplay } from "../../../helpers/flip-display";
 const binding = {
   id: "a".repeat(32),
   name: "Researcher",
   status: "active" as const,
-  custody: "personal" as const,
   requester_id: "reader",
 };
 const write: Message = {
@@ -116,13 +120,14 @@ test("blocked sites remain visible below collapsed command steps and repeated ho
   expect(screen.getByTestId("network-denials").closest("[hidden]")).toBeNull();
 });
 test.each([
-  { role: "admin", url: "https://support.example.test/help", linked: true },
-  { role: "user", url: "https://support.example.test/help", linked: false },
-  { role: "admin", url: null, linked: false },
+  [synthDetail({ name: "Researcher" }), "in a conversation of your own"],
+  [
+    synthDetail({ name: "Researcher", access: "shared", owner_id: null }),
+    "Ask an administrator to assign an owner to Researcher",
+  ],
 ])(
-  "blocked-site guidance offers configured support only to an administrator: %s",
-  ({ role, url, linked }) => {
-    state.role = role;
+  "blocked-site guidance fits the owner and a synth without one",
+  (detail, sentence) => {
     const messages: Message[] = [
       {
         type: "ai",
@@ -148,19 +153,85 @@ test.each([
         locked: true,
         sentence: null,
         agent: binding,
+        detail,
         providerName: "Provider",
-        supportURL: url,
       },
       messages,
       false,
     );
-    const link = screen.queryByRole("link", {
-      name: "Contact Provider support",
-    });
-    expect(link !== null).toBe(linked);
-    if (linked) expect(link?.getAttribute("href")).toBe(url);
+    expect(screen.getByTestId("network-denials").textContent).toContain(
+      sentence,
+    );
+    expect(document.body.textContent).not.toContain("manager");
   },
 );
+test("the synth's own save names the file, and a refused save does not claim it", () => {
+  const saving = (content: string, library_path?: string): Message[] => [
+    {
+      type: "ai",
+      id: "save",
+      content: "",
+      tool_calls: [
+        {
+          id: "save-call",
+          name: "save_to_library",
+          args: {
+            path: "/mnt/spaces/home/conversations/thread/outputs/notes.md",
+          },
+        },
+      ],
+    },
+    {
+      type: "tool",
+      id: "saved",
+      tool_call_id: "save-call",
+      name: "save_to_library",
+      content,
+      ...(library_path && { artifact: { library_path } }),
+    },
+  ];
+  const view = show(
+    { locked: false, sentence: null, agent: binding },
+    saving("Any text", "reports/notes (2).md"),
+    false,
+  );
+  expect(
+    screen.getByText("Researcher saved notes (2).md to the library."),
+  ).toBeDefined();
+  view.unmount();
+  // The text of the result is never read, whatever it says.
+  show(
+    { locked: false, sentence: null, agent: binding },
+    saving("Saved to the library as /mnt/spaces/home/library/notes.md."),
+    false,
+  );
+  expect(screen.queryByText(/Researcher saved/)).toBeNull();
+});
+test("a step of a synth asks which connection it used, and one of an ordinary chat does not", () => {
+  const call = [
+    {
+      id: "calendar",
+      type: "ai",
+      content: "",
+      run_id: "run",
+      tool_calls: [{ id: "call", name: "calendar_list", args: {} }],
+    },
+    {
+      type: "tool",
+      id: "listed",
+      tool_call_id: "call",
+      name: "calendar_list",
+      content: "Done",
+    },
+  ] as unknown as Message[];
+  for (const agent of [binding, null]) {
+    const view = show({ locked: false, sentence: null, agent }, call, false);
+    expect(screen.queryByText("Connection of call in run") !== null).toBe(
+      agent !== null,
+    );
+    view.unmount();
+  }
+});
 beforeEach(() => {
   state.select.mockReset();
   state.setOpen.mockReset();

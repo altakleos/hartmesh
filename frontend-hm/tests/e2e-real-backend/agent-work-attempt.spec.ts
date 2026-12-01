@@ -1,5 +1,7 @@
 import { expect, test } from "@playwright/test";
 
+import { inputRequest } from "../fixtures/attention";
+
 import {
   assignment,
   detail,
@@ -170,7 +172,7 @@ test("the conversation of an assignment whose command met a blocked site shows t
   ).toHaveCount(0);
 });
 
-test("after a brief was applied, Resume is disabled with its sentence until a manager confirms the assignment", async ({
+test("after a brief was applied, Resume is disabled with its sentence until the owner confirms the assignment", async ({
   page,
 }) => {
   const state = await setupAgents(page);
@@ -202,7 +204,7 @@ test("after a brief was applied, Resume is disabled with its sentence until a ma
   expect(state.runs).toBe(0);
 });
 
-test("an assignment whose agent asked a question reads Blocked with the question, and the question is in Attention", async ({
+test("an assignment whose synth asked a question reads Blocked with the question, and the question is in Attention", async ({
   page,
 }) => {
   const state = await setupAgents(page);
@@ -217,36 +219,13 @@ test("an assignment whose agent asked a question reads Blocked with the question
     }),
   ];
   state.humanInputs = [
-    {
+    inputRequest({
       id: requestId,
       instance_id: state.instance.id,
-      instance_name: "Researcher",
       work_id: WORK_ID,
-      work_objective: "Review the guide",
-      assignment_revision: 1,
-      basis_id: requestId,
-      basis_revision: 1,
-      revision: 1,
-      request_revision: 1,
-      purpose: "information",
       question,
-      reason: "A source is needed",
-      expected_response: "The reference name",
-      choices: [],
-      sources: [],
-      state: "pending",
-      closed_reason: null,
-      recipient_id: "default",
       creator_id: "agent:" + state.instance.id,
-      creator_kind: "nonhuman",
-      needs_routing: false,
-      read_revision: 0,
-      can_respond: true,
-      can_manage: true,
-      can_recover_response: true,
-      can_recover_management: true,
-      updated_at: NOW,
-    },
+    }),
   ];
   await detail(page, "work");
   await page.getByRole("button", { name: /Review the guide ·/ }).click();

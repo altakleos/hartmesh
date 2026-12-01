@@ -1,13 +1,9 @@
+import type { Message } from "@langchain/langgraph-sdk";
+
 import type { AgentThread } from "@/core/threads/types";
 
-import { readInstance, type AgentInstanceDetail } from "./api";
-import {
-  agentBlock,
-  canManageInstance,
-  INSPECT,
-  MANAGE,
-  USE,
-} from "./presentation";
+import { agentBlock } from "./presentation";
+import { isOwner, type ConversationKind, type SynthDetail } from "./synths";
 
 type Binding = NonNullable<AgentThread["agent_instance"]>;
 export function conversationIdentity({
@@ -25,8 +21,7 @@ export function conversationIdentity({
   row?: Pick<AgentThread, "agent_instance"> | null;
   rowKnown: boolean;
 }) {
-  const bound = rowKnown && row ? (row.agent_instance ?? null) : null;
-  const agent = bound && readInstance(bound);
+  const agent = rowKnown && row ? (row.agent_instance ?? null) : null;
   return {
     agent,
     legacyCapabilities:
@@ -43,14 +38,13 @@ export type ConversationDetailStatus =
   | "forbidden"
   | "error";
 export type ConversationSendBlock =
-  | "deleted"
-  | "archived"
   | "suspended"
   | "changing"
   | "model-off"
   | "withdrawn"
+  | "assignment"
+  | "files-full"
   | "unavailable"
-  | "no-use"
   | "loading";
 export function conversationSendBlock({
   binding,
@@ -58,9 +52,12 @@ export function conversationSendBlock({
   feature,
   detailStatus,
   pendingLifecycle,
+  kind = null,
+  left = false,
+  filesFull = false,
 }: {
   binding: Binding;
-  detail: AgentInstanceDetail | null;
+  detail: SynthDetail | null;
   feature: {
     known: boolean;
     enabled: boolean;
@@ -69,17 +66,21 @@ export function conversationSendBlock({
   };
   detailStatus: ConversationDetailStatus;
   pendingLifecycle: boolean;
+  /** Null until the conversation's people were read. */
+  kind?: ConversationKind | null;
+  /** The person is no longer in the conversation. */
+  left?: boolean;
+  filesFull?: boolean;
 }): ConversationSendBlock | null {
+  if (left || detailStatus === "not-found") return "withdrawn";
   const status = detail?.status ?? binding.status;
-  if (status === "deleted" || status === "archived") return status;
+  if (status === "deleted") return "withdrawn";
+  if (kind === "assignment") return "assignment";
   if (status === "suspended")
-    return pendingLifecycle &&
-      !!detail &&
-      !!(detail.permissions & (INSPECT | MANAGE))
+    return pendingLifecycle && detail && isOwner(detail)
       ? "changing"
       : "suspended";
   if (!feature.known || !feature.enabled) return "model-off";
-  if (detailStatus === "not-found") return "withdrawn";
   if (detailStatus === "loading") return "loading";
   if (detailStatus !== "ready" || !detail) return "unavailable";
   if (
@@ -90,38 +91,62 @@ export function conversationSendBlock({
     })
   )
     return "unavailable";
-  if (!(detail.permissions & USE)) return "no-use";
+  if (filesFull) return "files-full";
   return null;
 }
-export function conversationStopAuthority({
-  threadId,
-  binding,
+
+/** An ordinary chat is branched as ever; a conversation with a synth only while the person can send there. */
+export function conversationBranches(
+  binding: AgentThread["agent_instance"],
+  kind: ConversationKind | null,
+  block: ConversationSendBlock | null,
+): boolean {
+  return !binding || (kind === "conversation" && block === null);
+}
+
+/** Anyone in a conversation may stop a reply there; an assignment's work is stopped by who started it and by the owner. */
+export function conversationStopAllowed({
   detail,
+  kind,
   userId,
-  sentHere,
   canCancel,
 }: {
-  threadId: string;
-  binding: Binding;
-  detail: AgentInstanceDetail | null;
+  detail: SynthDetail | null;
+  kind: ConversationKind | null;
   userId: string | undefined;
-  sentHere: boolean;
   canCancel: boolean;
-}) {
-  const current = detail?.activity.running.find(
-    (run) => run.thread_id === threadId,
+}): boolean {
+  if (!canCancel || !detail || !userId) return false;
+  return (
+    kind !== "assignment" ||
+    isOwner(detail) ||
+    detail.activity.assignments.some((run) => run.requester_id === userId)
   );
-  const workId = current?.work_id ?? null;
-  if (!canCancel || !detail || !userId)
-    return { ...(workId ? { workId } : {}), allowed: false };
-  const manager = canManageInstance(detail.permissions);
-  const requester = current
-    ? current.requester_id === userId
-    : sentHere ||
-      (detail.activity.running.length === 0 && binding.requester_id === userId);
-  const allowed =
-    manager ||
-    (requester &&
-      (!workId || (detail.permissions & (USE | INSPECT)) === (USE | INSPECT)));
-  return { ...(workId ? { workId } : {}), allowed };
+}
+
+function stamp(message: Message, key: string): string | null {
+  const value = message.additional_kwargs?.[key];
+  return typeof value === "string" && value.length > 0 ? value : null;
+}
+
+/** Who sent a message of a synth conversation, from the Gateway's own stamp. */
+export function senderOf(
+  message: Message,
+): { id: string; name: string | null } | null {
+  const id = stamp(message, "sender_id");
+  return id ? { id, name: stamp(message, "sender_name") } : null;
+}
+
+const SEEDED_RUN = "branch-seed-";
+
+/** Whether a message is another person's to change or repeat. */
+export function isSomeoneElses(
+  message: Message,
+  userId: string | undefined,
+): boolean {
+  const sender = senderOf(message);
+  if (sender) return sender.id !== userId;
+  // A copied message without a stamp is nobody's to change.
+  const run = (message as { run_id?: unknown }).run_id;
+  return typeof run === "string" && run.startsWith(SEEDED_RUN);
 }

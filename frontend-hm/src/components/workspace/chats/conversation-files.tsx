@@ -2,7 +2,7 @@
 
 import { createContext, useContext } from "react";
 
-import type { AgentInstanceDetail } from "@/core/agent-instances/api";
+import type { SynthDetail } from "@/core/agent-instances/synths";
 import { getBackendBaseURL } from "@/core/config";
 import type { AgentThread } from "@/core/threads/types";
 
@@ -10,7 +10,7 @@ export interface ConversationFilesState {
   locked: boolean;
   sentence: string | null;
   agent: NonNullable<AgentThread["agent_instance"]> | null;
-  detail?: AgentInstanceDetail | null;
+  detail?: SynthDetail | null;
   providerName?: string | null;
   supportURL?: string | null;
   refusedNetworkRequests?: ReadonlySet<string>;

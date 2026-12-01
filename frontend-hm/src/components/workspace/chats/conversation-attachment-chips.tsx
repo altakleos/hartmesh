@@ -2,20 +2,16 @@
 
 import { Button } from "@/components/ui/button";
 import { AgentTransferRow } from "@/components/workspace/instances/agent-file-transfer";
-import type { AgentInstanceDetail } from "@/core/agent-instances/api";
 import type { useConversationAttachments } from "@/core/agent-instances/conversation-attachments";
-import { INSPECT, MANAGE } from "@/core/agent-instances/presentation";
+import type { RefusalReader } from "@/core/agent-instances/refusals";
 import { useI18n } from "@/core/i18n/hooks";
-import type { AgentThread } from "@/core/threads/types";
 
 export function ConversationAttachmentChips({
-  binding,
-  detail,
+  reader,
   files,
   disabled,
 }: {
-  binding: NonNullable<AgentThread["agent_instance"]>;
-  detail: AgentInstanceDetail | null;
+  reader: RefusalReader;
   files: ReturnType<typeof useConversationAttachments>;
   disabled: boolean;
 }) {
@@ -26,12 +22,8 @@ export function ConversationAttachmentChips({
         <AgentTransferRow
           key={row.id}
           conversation
-          instance={detail ?? binding}
+          reader={reader}
           row={row}
-          manager={
-            !!detail &&
-            (detail.permissions & (MANAGE | INSPECT)) === (MANAGE | INSPECT)
-          }
           disabled={disabled}
           retry={() => files.retry(row.id)}
           remove={() => files.remove(row.id)}
@@ -40,7 +32,7 @@ export function ConversationAttachmentChips({
       {files.restored.map((file) => (
         <article key={file.path} className="space-y-2 rounded border p-3">
           <p>{file.filename}</p>
-          <p role="status">{t.inputBox.agentFile.saved(binding.name)}</p>
+          <p role="status">{t.inputBox.agentFile.saved}</p>
           <Button
             type="button"
             variant="outline"

@@ -20,6 +20,7 @@ rs.mock("@/core/people/api", () => ({ getPeople: rs.fn() }));
 rs.mock("next/navigation", () => ({
   useParams: () => ({}),
   usePathname: () => "/workspace/chats",
+  useRouter: () => ({ push: rs.fn() }),
 }));
 rs.mock("@/hooks/use-mobile", () => ({ useIsMobile: () => false }));
 rs.mock("@/env", () => ({ env: { NEXT_PUBLIC_STATIC_WEBSITE_ONLY: "false" } }));
@@ -84,7 +85,7 @@ test("keeps ordinary chat titles and makes no directory request for them", () =>
   expect(
     screen.getByRole("link", { name: "A regular chat" }).getAttribute("href"),
   ).toBe("/workspace/chats/ordinary");
-  expect(screen.queryByRole("img", { name: "AI assistant" })).toBeNull();
+  expect(screen.queryByRole("img", { name: "Synth" })).toBeNull();
   expect(getPeople).not.toHaveBeenCalled();
 });
 test("shows the bound agent and its qualified badge before the title", () => {
@@ -95,7 +96,6 @@ test("shows the bound agent and its qualified badge before the title", () => {
         id: "a".repeat(32),
         name: "Researcher",
         status: "active",
-        custody: "company",
         requester_id: "reader",
       },
     },
@@ -105,7 +105,7 @@ test("shows the bound agent and its qualified badge before the title", () => {
     name: /Researcher.*Quarterly review/,
   });
   expect(link.getAttribute("href")).toBe("/workspace/chats/bound");
-  expect(screen.getByRole("img", { name: "AI employee" })).toBeDefined();
+  expect(screen.getByRole("img", { name: "Synth" })).toBeDefined();
   expect(getPeople).not.toHaveBeenCalled();
 });
 test("resolves colleagues across visible rows in one batch without granting agent navigation", async () => {
@@ -115,7 +115,6 @@ test("resolves colleagues across visible rows in one batch without granting agen
       id: "a".repeat(32),
       name: "Researcher",
       status: "active",
-      custody: "personal",
       requester_id: id,
     },
   }));

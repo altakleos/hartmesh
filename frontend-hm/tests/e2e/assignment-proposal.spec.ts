@@ -1,30 +1,11 @@
 import { expect, test } from "@playwright/test";
 
+import { synthDetail } from "../fixtures/synth";
+
 import { mockLangGraphAPI, MOCK_THREAD_ID } from "./utils/mock-api";
 const id = "a".repeat(32);
-const detail = {
-  id,
-  name: "Analyst",
-  principal: { kind: "nonhuman", subject_id: "agent:" + id },
-  custody: "company",
-  owner_id: null,
-  creator_id: "default",
-  supervisor: { kind: "human", subject_id: "default" },
-  definition_revision: "d".repeat(64),
-  home_id: "e".repeat(32),
-  status: "active",
-  generation: 1,
-  permissions: 7,
-  activity: {
-    running_runs: 0,
-    running: [],
-    last_active_at: null,
-    open_conversations: 1,
-  },
-  home: { state: "available", workspace: "absent" },
-  execution: { execution: "ready", reason: null },
-};
-test("historical proposal displays passive details in its assistant conversation", async ({
+const detail = synthDetail({ id, name: "Analyst", owner_id: "default" });
+test("a proposal in a Telegram conversation displays passive details", async ({
   page,
 }, testInfo) => {
   mockLangGraphAPI(page, {
@@ -36,7 +17,6 @@ test("historical proposal displays passive details in its assistant conversation
         agent_instance: {
           id,
           name: "Analyst",
-          custody: "company",
           status: "active",
           requester_id: "default",
         },
@@ -88,14 +68,18 @@ test("historical proposal displays passive details in its assistant conversation
       },
     ],
   });
-  await page.route("**/api/agent-instances**", (route) =>
-    route.fulfill({ json: detail }),
+  await page.route("**/api/agent-instances/**", (route) =>
+    route.fulfill({
+      json: route.request().url().endsWith("/participants")
+        ? { kind: "telegram", requester_id: "default", participants: [] }
+        : detail,
+    }),
   );
   await page.goto(`/workspace/chats/${MOCK_THREAD_ID}`);
   const card = page.getByTestId("assignment-card");
   await expect(card).toBeVisible({ timeout: 30000 });
   await expect(
-    card.getByRole("link", { name: "Work", exact: true }),
+    card.getByRole("link", { name: "Assignments", exact: true }),
   ).toHaveAttribute("href", `/workspace/instances?instance=${id}&tab=work`);
   await expect(card.getByRole("button")).toHaveCount(0);
   await expect(card).toContainText("This message saved and started nothing");

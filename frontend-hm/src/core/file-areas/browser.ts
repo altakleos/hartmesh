@@ -93,11 +93,5 @@ export function boundedBrowserRows<T extends BrowserRow>(
     result.filter((r) => r.kind === "directory"),
     { query: "", order: "name", locale },
   );
-  // The two standard Home directories are the primary entry points for an agent.
-  if (!virtual && !folder) {
-    const priority = (name: string) =>
-      name === "uploads" ? 0 : name === "outputs" ? 1 : 2;
-    folders.sort((a, b) => priority(a.name) - priority(b.name));
-  }
   return [...folders, ...result.filter((r) => r.kind !== "directory")];
 }

@@ -1,0 +1,87 @@
+type Values = Record<string, string | string[] | undefined>;
+
+function first(value: string | string[] | undefined) {
+  return Array.isArray(value) ? value[0] : value;
+}
+
+/** Where a bookmark of one of the two former list pages leads. */
+export function synthsAddress(search: Values): string {
+  const query = new URLSearchParams();
+  for (const key of ["deleted", "clearing"]) {
+    const value = first(search[key]);
+    if (value) query.set(key, value);
+  }
+  const suffix = query.toString();
+  return suffix ? `/workspace/synths?${suffix}` : "/workspace/synths";
+}
+
+export type SynthTab = "conversations" | "files" | "work" | "settings";
+export const SYNTH_TABS: readonly SynthTab[] = [
+  "conversations",
+  "files",
+  "work",
+  "settings",
+];
+export type SettingsSection = "people" | "connections" | "memory" | "telegram";
+const SECTIONS: readonly string[] = [
+  "people",
+  "connections",
+  "memory",
+  "telegram",
+];
+export type FilePlace = "library" | "conversations" | "before-upgrade";
+
+export interface SynthAddress {
+  tab: SynthTab;
+  section: SettingsSection | null;
+  place: FilePlace;
+  folder: string | undefined;
+  added: boolean;
+}
+
+/** Reads a synth's page address, in its present and its former form. */
+export function readSynthAddress(search: {
+  get(name: string): string | null;
+}): SynthAddress {
+  const requested = search.get("work") ? "work" : search.get("tab");
+  const section =
+    requested === "access"
+      ? "people"
+      : requested === "memory"
+        ? "memory"
+        : search.get("section");
+  const tab =
+    requested === "access" || requested === "memory"
+      ? "settings"
+      : (SYNTH_TABS.find((value) => value === requested) ?? "conversations");
+  const place = search.get("place");
+  return {
+    tab,
+    section:
+      tab === "settings" && section && SECTIONS.includes(section)
+        ? (section as SettingsSection)
+        : null,
+    place:
+      place === "conversations" || place === "before-upgrade"
+        ? place
+        : "library",
+    folder: search.get("folder") ?? undefined,
+    added: search.get("added") === "1" || search.get("employeeAdded") === "1",
+  };
+}
+
+export function synthURL(
+  id: string,
+  options: {
+    tab?: SynthTab;
+    section?: SettingsSection;
+    place?: FilePlace;
+    folder?: string;
+    work?: string;
+  } = {},
+): string {
+  const query = new URLSearchParams({ instance: id });
+  for (const [key, value] of Object.entries(options))
+    if (value) query.set(key, value);
+  return `/workspace/instances?${query}`;
+}

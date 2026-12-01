@@ -1,8 +1,4 @@
-import type {
-  AgentInstance,
-  AgentInstanceDetail,
-} from "@/core/agent-instances/api";
-import { USE } from "@/core/agent-instances/presentation";
+import type { SynthDetail, SynthView } from "@/core/agent-instances/synths";
 import type {
   AgentInstancesFeature,
   ExecutionReason,
@@ -20,17 +16,15 @@ export type InstanceConnectBlock =
       kind:
         | "policy"
         | "use"
-        | "retired"
-        | "personal-off"
-        | "company-off"
+        | "off"
         | "limit"
         | "loading"
         | "unreadable"
         | "ceiling";
     };
 
-type Instance = AgentInstance & {
-  execution?: AgentInstanceDetail["execution"];
+type Instance = SynthView & {
+  execution?: SynthDetail["execution"];
 };
 /** Every entry point uses the same first applicable explanation. Busy files do not prevent connecting. */
 export function instanceConnectBlock({
@@ -51,30 +45,17 @@ export function instanceConnectBlock({
   if (notice) return { kind: "telegram", key: notice.key };
   if (!bots) return { kind: "loading" };
   if (
-    instance.custody === "company" &&
     bots.policies.some(
       (policy) => policy.instance_id === instance.id && policy.policy === "off",
     )
   )
     return { kind: "policy" };
   if (!canRead) return { kind: "ceiling" };
-  if (
-    !(instance.permissions & USE) ||
-    instance.status === "deleted" ||
-    instance.status === "provisioning"
-  )
+  if (instance.status === "deleted" || instance.status === "provisioning")
     return { kind: "use" };
-  if (instance.status === "archived") return { kind: "retired" };
   if (!feature.known) return { kind: "execution", reason: null };
-  if (
-    feature.reason === "agents-none" ||
-    (instance.custody === "personal"
-      ? feature.assistants.perUser === 0
-      : feature.employees.allowed === 0)
-  )
-    return {
-      kind: instance.custody === "personal" ? "personal-off" : "company-off",
-    };
+  if (feature.reason === "agents-none" || feature.synths.allowed === 0)
+    return { kind: "off" };
   if (!feature.enabled || feature.execution !== "ready")
     return { kind: "execution", reason: feature.reason };
   if (instance.execution?.execution === "unavailable")

@@ -39,7 +39,7 @@ export default function AttentionPage() {
             <p>{t.attention.noPermission}</p>
           ) : !agents.known || !agents.enabled ? (
             <div>
-              <p>{t.sidebar.agentsUnavailable}</p>
+              <p>{t.sidebar.synthsUnavailable}</p>
               <Button onClick={() => void agents.refetch()}>
                 {t.attention.refresh}
               </Button>

@@ -32,48 +32,42 @@ rs.mock("@/components/workspace/person-name", () => ({
   usePersonName: () => "Colleague",
   usePersonNames: (ids: string[]) =>
     new Map(ids.map((id) => [id, "Colleague"])),
-  useSupervisorName: () => "a manager",
 }));
 rs.mock("@/core/agent-instances/api", () => {
   const actual = rs.requireActual<typeof api>("@/core/agent-instances/api");
   return {
     ...actual,
     changeInstanceLifecycle: rs.fn(),
-    getInstance: rs.fn(),
     abandonInstanceLifecycle: rs.fn(),
   };
 });
+rs.mock("@/core/agent-instances/synths", () => ({
+  ...rs.requireActual<typeof synths>("@/core/agent-instances/synths"),
+  getSynth: rs.fn(),
+}));
 import {
   LifecycleActionsProvider,
   LifecycleState,
   useLifecycleActions,
 } from "@/components/workspace/instances/lifecycle-actions";
 import * as api from "@/core/agent-instances/api";
+import * as synths from "@/core/agent-instances/synths";
 import { FileActionLifetimeProvider } from "@/core/file-areas/file-action-lifetime";
 import { I18nProvider } from "@/core/i18n/context";
+
+import { synthDetail } from "../../../fixtures/synth";
+
 const id = "a".repeat(32);
-const agent = {
-  id,
-  principal: { kind: "nonhuman", subject_id: "ai" },
-  owner_id: "reader",
-  creator_id: "reader",
-  definition_revision: "revision",
-  home_id: "b".repeat(32),
+const agent = synthDetail({
   name: "Researcher",
-  custody: "personal",
-  status: "active",
-  permissions: 7,
+  owner_id: "reader",
   generation: 1,
-  supervisor: { kind: "human", subject_id: "reader" },
-  activity: {
-    running_runs: 0,
-    running: [],
-    last_active_at: null,
-    open_conversations: 0,
-  },
-  home: { state: "available", workspace: "absent" },
-  execution: { execution: "ready", reason: null },
-} as api.AgentInstanceDetail;
+});
+const adopt = {
+  action: "adopt" as const,
+  brief: "New brief",
+  settings: {},
+};
 function Controls() {
   const actions = useLifecycleActions();
   return (
@@ -81,15 +75,10 @@ function Controls() {
       <button
         disabled={actions.busy || actions.pending}
         onClick={() =>
-          void actions.change({
-            action: "grant",
-            member_id: "colleague",
-            permissions: 3,
-            only_if_idle: true,
-          })
+          void actions.change({ ...adopt, only_if_idle: true }, "brief")
         }
       >
-        Save grant
+        Save brief
       </button>
       <LifecycleState />
     </>
@@ -134,7 +123,7 @@ beforeEach(() => {
     complete: true,
     operation_id: "token",
   });
-  rs.mocked(api.getInstance).mockReset().mockResolvedValue(agent);
+  rs.mocked(synths.getSynth).mockReset().mockResolvedValue(agent);
   rs.mocked(api.abandonInstanceLifecycle)
     .mockReset()
     .mockResolvedValue({ instance: agent, complete: true, abandoned: true });
@@ -143,14 +132,12 @@ afterEach(() => {
   cleanup();
   rs.useRealTimers();
 });
-test("sends a grant with only_if_idle and a captured operation identity", async () => {
+test("sends a brief with only_if_idle and a captured operation identity", async () => {
   show();
-  fireEvent.click(screen.getByRole("button", { name: "Save grant" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save brief" }));
   await waitFor(() => expect(api.changeInstanceLifecycle).toHaveBeenCalled());
   expect(rs.mocked(api.changeInstanceLifecycle).mock.calls[0]![1]).toEqual({
-    action: "grant",
-    member_id: "colleague",
-    permissions: 3,
+    ...adopt,
     only_if_idle: true,
     generation: 1,
     operation_id: expect.stringMatching(/^[0-9a-f]{32}$/),
@@ -162,7 +149,7 @@ test("an unanswered change retries the exact body and never shows transport pros
     new TypeError("private transport"),
   );
   show();
-  fireEvent.click(screen.getByRole("button", { name: "Save grant" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save brief" }));
   await screen.findByText(
     "It is not confirmed that the change was saved. Press Try again; nothing is done twice.",
   );
@@ -177,9 +164,7 @@ test("an unanswered change retries the exact body and never shows transport pros
 });
 test("a pending server operation appears on every tab with retry and explicit give-up confirmation", async () => {
   const body = {
-    action: "grant" as const,
-    member_id: "colleague",
-    permissions: 3,
+    ...adopt,
     generation: 1,
     operation_id: "c".repeat(32),
   };
@@ -204,36 +189,36 @@ test("a pending server operation appears on every tab with retry and explicit gi
     ),
   );
 });
-test("work in flight is named and the explicit stop-and-apply preserves the operation token", async () => {
+test("a running assignment is named and the explicit stop-and-apply preserves the operation token", async () => {
   rs.mocked(api.changeInstanceLifecycle).mockRejectedValueOnce(
     new api.InstanceApiError(409, "private", "work-in-flight", undefined, {
       run_ids: ["run-one"],
     }),
   );
-  rs.mocked(api.getInstance).mockResolvedValue({
+  rs.mocked(synths.getSynth).mockResolvedValue({
     ...agent,
+    working: true,
     activity: {
       ...agent.activity,
-      running_runs: 1,
-      running: [
+      assignments: [
         {
-          run_id: "run-one",
-          thread_id: "thread",
+          work_id: "work",
+          objective: "Check the totals",
           requester_id: "colleague",
-          work_id: null,
-          objective: null,
+          started_at: "2026-11-01T00:00:00Z",
         },
       ],
     },
   });
   show();
-  fireEvent.click(screen.getByRole("button", { name: "Save grant" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save brief" }));
   await screen.findByRole("dialog");
   expect(
     screen.getByText(
-      /Changing who has access restarts Researcher's workspace.*a reply to Colleague/,
+      /Saving the brief restarts Researcher's workspace.*the assignment “Check the totals”/,
     ),
   ).toBeDefined();
+  expect(document.body.textContent).not.toContain("Colleague");
   fireEvent.click(
     screen.getByRole("button", { name: "Stop the work and apply now" }),
   );
@@ -251,7 +236,7 @@ test("empty run_ids retries once without a needless interruption dialog", async 
     }),
   );
   show();
-  fireEvent.click(screen.getByRole("button", { name: "Save grant" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save brief" }));
   await waitFor(() =>
     expect(api.changeInstanceLifecycle).toHaveBeenCalledTimes(2),
   );
@@ -266,14 +251,14 @@ test("waiting for idle retains only_if_idle and does not stop work automatically
       run_ids: ["run-one"],
     }),
   );
-  rs.mocked(api.getInstance)
+  rs.mocked(synths.getSynth)
     .mockResolvedValueOnce({
       ...agent,
-      activity: { ...agent.activity, running_runs: 1, running: [] },
+      working: true,
     })
     .mockResolvedValue(agent);
   show();
-  fireEvent.click(screen.getByRole("button", { name: "Save grant" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save brief" }));
   const waitButton = await screen.findByRole("button", {
     name: "Apply when Researcher is idle",
   });
@@ -303,7 +288,7 @@ test("unmount retires a held change without refresh or subsequent requests", asy
       }),
   );
   const view = show();
-  fireEvent.click(screen.getByRole("button", { name: "Save grant" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save brief" }));
   await waitFor(() => expect(api.changeInstanceLifecycle).toHaveBeenCalled());
   view.unmount();
   finish({ instance: agent, complete: true, operation_id: "token" });
@@ -312,9 +297,7 @@ test("unmount retires a held change without refresh or subsequent requests", asy
 });
 
 const operationA: api.LifecycleChange = {
-  action: "grant",
-  member_id: "colleague",
-  permissions: 3,
+  ...adopt,
   generation: 1,
   operation_id: "c".repeat(32),
 };
@@ -361,7 +344,7 @@ test("a new execution hold disables retry of an unanswered lifecycle action", as
     new TypeError("network"),
   );
   const view = show();
-  fireEvent.click(screen.getByRole("button", { name: "Save grant" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save brief" }));
   await screen.findByText(
     "It is not confirmed that the change was saved. Press Try again; nothing is done twice.",
   );
@@ -374,23 +357,23 @@ test("a new execution hold disables retry of an unanswered lifecycle action", as
   fireEvent.click(screen.getByRole("button", { name: "Try again" }));
   expect(api.changeInstanceLifecycle).toHaveBeenCalledTimes(1);
 });
-test("an idle poll which observes permission loss cannot submit the held change", async () => {
+test("an idle poll which observes another owner cannot submit the held change", async () => {
   rs.mocked(api.changeInstanceLifecycle).mockRejectedValueOnce(
     new api.InstanceApiError(409, "private", "work-in-flight", undefined, {
       run_ids: ["run-one"],
     }),
   );
-  rs.mocked(api.getInstance)
+  rs.mocked(synths.getSynth)
     .mockResolvedValueOnce(agent)
-    .mockResolvedValue({ ...agent, permissions: 3 });
+    .mockResolvedValue({ ...agent, access: "shared" });
   show();
-  fireEvent.click(screen.getByRole("button", { name: "Save grant" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save brief" }));
   const button = await screen.findByRole<HTMLButtonElement>("button", {
     name: "Apply when Researcher is idle",
   });
   await waitFor(() => expect(button.disabled).toBe(false));
   fireEvent.click(button);
-  await waitFor(() => expect(api.getInstance).toHaveBeenCalledTimes(2), {
+  await waitFor(() => expect(synths.getSynth).toHaveBeenCalledTimes(2), {
     timeout: 6000,
   });
   await new Promise((resolve) => setTimeout(resolve, 25));
@@ -405,13 +388,13 @@ test.each([false, true])(
       operation_id: "token",
     });
     const view = show();
-    fireEvent.click(screen.getByRole("button", { name: "Save grant" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save brief" }));
     await screen.findByRole("button", { name: "Try again" });
     const body = rs.mocked(api.changeInstanceLifecycle).mock.calls[0]![1];
     view.replace([{ ...body, complete: true, abandoned }]);
     await waitFor(() =>
       expect(
-        screen.getByRole<HTMLButtonElement>("button", { name: "Save grant" })
+        screen.getByRole<HTMLButtonElement>("button", { name: "Save brief" })
           .disabled,
       ).toBe(false),
     );
@@ -449,24 +432,22 @@ test.each([{ run_ids: [] as string[] }, { run_ids: ["run-one"] }])(
         run_ids,
       }),
     );
-    rs.mocked(api.getInstance).mockResolvedValue({
+    rs.mocked(synths.getSynth).mockResolvedValue({
       ...agent,
       execution: { execution: "unavailable", reason: "operator-hold" },
     });
     const view = show();
-    fireEvent.click(screen.getByRole("button", { name: "Save grant" }));
-    await screen.findByText(
-      "AI assistants and AI employees are paused by Provider.",
-    );
+    fireEvent.click(screen.getByRole("button", { name: "Save brief" }));
+    await screen.findByText("Synths are paused by Provider.");
     expect(api.changeInstanceLifecycle).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("dialog")).toBeNull();
     state.refresh.mockRejectedValue(new TypeError("refresh failed"));
     view.replace([]);
-    fireEvent.click(screen.getByRole("button", { name: "Save grant" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save brief" }));
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(api.changeInstanceLifecycle).toHaveBeenCalledTimes(1);
     view.replace([], agent, 2);
-    fireEvent.click(screen.getByRole("button", { name: "Save grant" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save brief" }));
     await waitFor(() =>
       expect(api.changeInstanceLifecycle).toHaveBeenCalledTimes(2),
     );
