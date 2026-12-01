@@ -296,6 +296,9 @@ or `assignments/<work>` for an attempt, plus `library_path`); it presents and st
 real paths there or in the library only. `library_save.save` is the one host save
 behind the button, the `save_to_library` tool and the owner's earlier-files save.
 `conversation_folders.py` removes a deleted conversation's folder, by binding only.
+Its maintenance pass pages `conversations/` by name (`SpaceFiles.directory_names`),
+a bounded number of pages per pass, and goes on after the last name read in the next
+pass (`ExecutionStatus.folder_resume`), so a Home with thousands of folders is covered.
 
 `agent_files.py` owns direct host Home mutations through existing `SpaceFiles`:
 resident actor, human provenance, bounded bytes and immutable operation receipts.

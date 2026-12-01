@@ -150,6 +150,8 @@ class ExecutionStatus:
     marker_backfill_started: bool = False
     company_task: asyncio.Future | None = None
     maintenance_task: asyncio.Future | None = None
+    # Where the pass over conversations' folders goes on, by Home: it reads a bounded part of a large one each time.
+    folder_resume: dict[str, str] = field(default_factory=dict)
     company_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     pending_reconcile: list[str] = field(default_factory=list)
     pending_recheck_seconds: float = PENDING_RECHECK_SECONDS
@@ -1114,7 +1116,7 @@ async def _maintenance_step(app, *, timeout: float) -> bool:
             if agents is not None:
                 from deerflow.agent_instances.conversation_folders import sweep
 
-                await sweep(agents)
+                await sweep(agents, status.folder_resume)
         except Exception as error:
             logger.warning("agents: folders of deleted conversations remain (%s)", type(error).__name__)
         if not status.agents_ready_reported and (await execution_state(app)).execution == "ready":

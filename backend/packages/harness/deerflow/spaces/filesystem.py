@@ -11,6 +11,7 @@ from __future__ import annotations
 import ctypes
 import errno
 import hashlib
+import heapq
 import os
 import re
 import stat
@@ -76,6 +77,14 @@ def _path(value: str, *, allow_root: bool = False) -> str:
     if any(part in ("", ".", "..") for part in value.split("/")):
         raise UnsafeSpacePath("Use an unambiguous resource-relative path")
     return value
+
+
+def _representable(name: str) -> bool:
+    try:
+        _path(name)
+    except UnsafeSpacePath:
+        return False
+    return True
 
 
 def _openat2(root_fd: int, path: str, flags: int, *, follow_symlinks: bool = True) -> int:
@@ -220,6 +229,24 @@ class ConfinedFilesystem:
         finally:
             os.close(fd)
         return sorted(entries, key=lambda entry: entry.name), truncated
+
+    def directory_names(self, path: str, *, after: str = "", limit: int = 500) -> tuple[list[str], bool]:
+        """The names of the folders in a directory that sort after ``after``, at most ``limit``, in order.
+
+        The second value is whether more follow. Reading all of a large directory takes
+        successive calls, each continuing after the last name of the one before; every
+        call reads the directory again and keeps only one page of names. Files, links
+        and names that cannot be paths are left out.
+        """
+        if type(limit) is not int or not 1 <= limit <= 500 or not isinstance(after, str):
+            raise ValueError("Directory names require a limit between 1 and 500 and a name")
+        fd = self._open(path, os.O_RDONLY | os.O_DIRECTORY, allow_root=True, follow_symlinks=False)
+        try:
+            with os.scandir(fd) as directory:
+                names = heapq.nsmallest(limit + 1, (child.name for child in directory if child.name > after and _representable(child.name) and child.is_dir(follow_symlinks=False)))
+        finally:
+            os.close(fd)
+        return names[:limit], len(names) > limit
 
     @staticmethod
     def _check_read_limit(max_bytes):
