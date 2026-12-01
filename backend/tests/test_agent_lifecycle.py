@@ -10,7 +10,7 @@ from test_storage_spaces_attachments import ContainedProvider
 
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied, LifecyclePending, NotOwner
 from deerflow.agent_instances.lifecycle import InstanceLifecycle
-from deerflow.persistence.agent_instances.model import AgentInstanceRow, AgentLifecycleRow
+from deerflow.persistence.agent_instances.model import AgentLifecycleRow
 from deerflow.persistence.spaces.model import SpaceGrantRow
 from deerflow.spaces.attachments import ResourceMount, SpaceAttachments
 
@@ -331,27 +331,26 @@ async def test_pending_containment_cannot_be_stranded_by_a_concurrent_rename(ins
 
 
 @pytest.mark.asyncio
-async def test_explicit_company_copy_creates_distinct_empty_home_and_memory(instances, monkeypatch):
+async def test_no_route_copies_a_synth_and_a_new_one_starts_with_an_empty_home_and_memory(instances, monkeypatch):
     import httpx
     from test_agent_conversation_http import app_for
 
     from deerflow.persistence.thread_meta.sql import ThreadMetaRepository
 
     agents, authority, sf, lifecycle, attachments, provider, memory = await lifecycle_fixture(instances)
-    personal = await create(agents)
+    personal = await create(agents, sharing="private")
     home = await agents.files.registry.get(actor=personal.principal, space_id=personal.home_id)
     await agents.files.write(actor=personal.principal, space_id=home.id, expected_generation=home.generation, operation_id=operation(), path="private-wiki.txt", content=b"Explicit copy required", create=True)
     app = app_for(agents, authority, ThreadMetaRepository(sf, instance_authority=authority), monkeypatch, actor=ALICE)
     body = {"creation_id": operation(), "generation": personal.generation, "name": "Company analyst"}
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test", cookies={"access_token": "fixture"}) as client:
-        endpoint = f"/api/agent-instances/{personal.id}/company-copy"
-        result = await client.post(endpoint, json=body)
+        assert (await client.post(f"/api/agent-instances/{personal.id}/company-copy", json=body)).status_code in {404, 405}
+        result = await client.post("/api/agent-instances", json={"creation_id": operation(), "name": "Company analyst", "sharing": "shared", "brief": ""})
         assert result.status_code == 201, result.text
         company = result.json()
         assert company["owner_id"] == "alice" and company["sharing"] == "shared"
         copy = await agents.get(actor=ALICE, instance_id=company["id"])
         assert company["id"] != personal.id and company["home_id"] != personal.home_id
-        assert (await client.post(endpoint, json=body)).json()["id"] == company["id"]
         files, truncated = await agents.files.list_directory(actor=copy.principal, space_id=company["home_id"])
         assert {entry.name for entry in files} == {"uploads", "outputs", ".agent-skill-packages"} and truncated is False
         for entry in files:
@@ -398,36 +397,6 @@ async def test_cancellation_owns_containment_and_sql_completion(instances, monke
     finally:
         release.set()
         await asyncio.gather(task, return_exceptions=True)
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("change", ["generation", "owner"])
-async def test_company_copy_rechecks_source_when_first_target_enrolls(instances, monkeypatch, change):
-    import httpx
-    from sqlalchemy import func, select
-    from test_agent_conversation_http import app_for
-
-    from deerflow.persistence.thread_meta.sql import ThreadMetaRepository
-
-    agents, authority, sf, lifecycle, attachments, provider, memory = await lifecycle_fixture(instances)
-    personal = await create(agents)
-    original = agents.create
-
-    async def change_after_preflight(**kwargs):
-        async with sf() as session, session.begin():
-            if change == "generation":
-                (await session.get(AgentInstanceRow, personal.id)).generation += 1
-            else:
-                (await session.get(AgentInstanceRow, personal.id)).owner_id = "bob"
-        return await original(**kwargs)
-
-    monkeypatch.setattr(agents, "create", change_after_preflight)
-    app = app_for(agents, authority, ThreadMetaRepository(sf, instance_authority=authority), monkeypatch, actor=ALICE)
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test", cookies={"access_token": "fixture"}) as client:
-        result = await client.post(f"/api/agent-instances/{personal.id}/company-copy", json={"creation_id": operation(), "generation": personal.generation, "name": "Company"})
-        assert result.status_code in {404, 409}, result.text
-    async with sf() as session:
-        assert await session.scalar(select(func.count()).select_from(AgentInstanceRow)) == 1
 
 
 @pytest.mark.asyncio

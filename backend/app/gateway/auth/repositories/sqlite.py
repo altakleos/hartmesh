@@ -25,7 +25,6 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.gateway.auth.models import User
 from app.gateway.auth.repositories.base import UserNotFoundError, UserRepository
-from deerflow.agent_instances import ownership
 from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
 from deerflow.persistence.readers import reader_session
 from deerflow.persistence.user.access import LIMIT_ROLES, ROLES, DisabledIdentityRow, IdentityHoldRow, RoleLimitRow, identity_lock_key, issuer_key, limited_role, local_account
@@ -796,6 +795,9 @@ class SQLiteUserRepository(UserRepository):
 
         False when it was already recorded; a repeat finds nothing left to change.
         """
+        # Read here only: the offline account commands import this module and need no synth until now.
+        from deerflow.agent_instances import ownership
+
         key = issuer_key(issuer)
         async with self._sf() as session:
             if session.get_bind().dialect.name == "sqlite":
@@ -816,6 +818,8 @@ class SQLiteUserRepository(UserRepository):
 
         False when there was no refusal.
         """
+        from deerflow.agent_instances import ownership
+
         async with self._sf() as session:
             key = issuer_key(issuer)
             if session.get_bind().dialect.name == "sqlite":

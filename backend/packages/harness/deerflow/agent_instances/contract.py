@@ -20,10 +20,6 @@ class AgentDenied(PermissionError):
         self.reason = reason
 
 
-class CompanyProvisioningDenied(AgentDenied):
-    """A current human lacks host authority to provision company AI employees."""
-
-
 class AgentConflict(RuntimeError):
     """Stale instance generation or reused creation identity with another intent."""
 
@@ -288,3 +284,31 @@ class SynthOwnerLimit(Refusal):
         else:
             detail = f"You own {mine} synths, and each person can own at most {per_user}. To create one, first delete synths, or hand over shared ones, until you own fewer than {per_user}."
         super().__init__(detail, per_user=per_user, mine=mine, user_id=user_id)
+
+
+class SynthLimit(Refusal):
+    """The company has as many synths as it may; ``mine`` and ``administrator`` say what the reader can do about it."""
+
+    reason = "synth-limit"
+
+    def __init__(self, *, allowed: int, in_use: int, mine: int, administrator: bool):
+        super().__init__(
+            f"The company has as many synths as are allowed ({allowed}). One must be deleted by its owner before a new one can be created.",
+            allowed=allowed,
+            in_use=in_use,
+            mine=mine,
+            administrator=administrator,
+        )
+
+
+class SynthNoneFree(Refusal):
+    """The company may have another synth, and no prepared storage is free for it."""
+
+    reason = "synth-none-free"
+
+    def __init__(self, *, allowed: int, in_use: int):
+        super().__init__(
+            "No synth can be created right now: the storage for a new synth is not ready. If a synth was deleted a moment ago, try again in a few minutes. Otherwise ask your provider.",
+            allowed=allowed,
+            in_use=in_use,
+        )

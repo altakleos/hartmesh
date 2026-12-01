@@ -5,12 +5,13 @@ synth. Of a private synth he sees only that its owner owns one more; every answe
 treats it as a synth that does not exist.
 """
 
+from collections import Counter
 from datetime import UTC, datetime
 
 from sqlalchemy import func, select
 
 from deerflow.agent_instances import ownership
-from deerflow.agent_instances.contract import SHARED, AgentDenied, LifecyclePending, PersonUnavailable, Refusal
+from deerflow.agent_instances.contract import SHARED, AgentConflict, AgentDenied, LifecyclePending, PersonUnavailable, Refusal
 from deerflow.config.agents_api_config import company_synth_limit, per_person_synth_limit
 from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentInstanceRow
 from deerflow.spaces.contract import PrincipalRef
@@ -55,20 +56,29 @@ async def company(agents, actor, *, limit, offset):
     await _require_administrator(agents, actor)
     row = AgentInstanceRow
     people = select(func.count()).select_from(AgentInstanceGrantRow).where(AgentInstanceGrantRow.instance_id == row.id).correlate(row).scalar_subquery()
+    # One statement reads every synth that is not deleted, so the lists and the counts
+    # are of one moment: a synth that loses its owner meanwhile is on one list or the other.
     async with agents._sf() as session:
-        waiting = (
-            await session.execute(
-                select(row.id, row.name, row.status, people.label("shared_count"), row.previous_owner_id, row.ownerless_since, row.ownerless_reason).where(*_ownerless()).order_by(row.ownerless_since, row.id).limit(limit).offset(offset)
-            )
-        ).mappings()
-        ownerless = [{**found, "ownerless_since": _moment(found["ownerless_since"])} for found in waiting]
-        shared = (await session.execute(select(row.id, row.name, row.owner_id).where(row.sharing == SHARED, row.owner_id.is_not(None), row.status.in_(ownership.LIVE)).order_by(row.name, row.id))).mappings().all()
-        owned = (await session.execute(select(row.owner_id, func.count()).where(row.status != "deleted", row.owner_id.is_not(None)).group_by(row.owner_id).order_by(row.owner_id))).all()
-        in_use = await session.scalar(select(func.count()).select_from(row).where(row.status != "deleted"))
-        without = await ownerless_count(session)
-    owners = [{"user_id": user_id, "owned": count, "account_off": await agents.directory.departed(PrincipalRef("human", user_id))} for user_id, count in owned]
-    counts = {"allowed": company_synth_limit(), "in_use": in_use, "ownerless": without, "per_user": per_person_synth_limit(), "people": owners}
-    return {"ownerless": ownerless, "shared": [dict(found) for found in shared], "counts": counts}
+        found = (await session.execute(select(row.id, row.name, row.status, row.sharing, row.owner_id, people.label("shared_count"), row.previous_owner_id, row.ownerless_since, row.ownerless_reason).where(row.status != "deleted"))).all()
+    live = [synth for synth in found if synth.status in ownership.LIVE]
+    waiting = sorted((synth for synth in live if synth.owner_id is None), key=lambda synth: (_moment(synth.ownerless_since), synth.id))
+    ownerless = [
+        {
+            "id": synth.id,
+            "name": synth.name,
+            "status": synth.status,
+            "shared_count": synth.shared_count,
+            "previous_owner_id": synth.previous_owner_id,
+            "ownerless_since": _moment(synth.ownerless_since),
+            "ownerless_reason": synth.ownerless_reason,
+        }
+        for synth in waiting[offset : offset + limit]
+    ]
+    shared = [{"id": synth.id, "name": synth.name, "owner_id": synth.owner_id} for synth in sorted((synth for synth in live if synth.owner_id is not None and synth.sharing == SHARED), key=lambda synth: (synth.name, synth.id))]
+    owned = Counter(synth.owner_id for synth in found if synth.owner_id is not None)
+    owners = [{"user_id": user_id, "owned": owned[user_id], "account_off": await agents.directory.departed(PrincipalRef("human", user_id))} for user_id in sorted(owned)]
+    counts = {"allowed": company_synth_limit(), "in_use": len(found), "ownerless": len(waiting), "per_user": per_person_synth_limit(), "people": owners}
+    return {"ownerless": ownerless, "shared": shared, "counts": counts}
 
 
 async def give_owner(agents, actor, *, instance_id, owner_id, operation_id):
@@ -89,7 +99,11 @@ async def give_owner(agents, actor, *, instance_id, owner_id, operation_id):
             row = await session.get(AgentInstanceRow, instance_id, with_for_update=True, populate_existing=True)
             if row is None or row.sharing != SHARED or row.status not in ownership.LIVE:
                 return "unavailable"
-            if await ownership.recorded_change(session, instance_id, operation_id=operation_id, actor_id=actor.subject_id, action=ownership.ASSIGN_OWNER) is not None:
+            done = await ownership.recorded_change(session, instance_id, operation_id=operation_id, actor_id=actor.subject_id, action=ownership.ASSIGN_OWNER)
+            if done is not None:
+                # Sent again after it succeeded; the same id naming somebody else is another request.
+                if done.request["owner_id"] != owner_id:
+                    raise AgentConflict("Operation identity belongs to another request")
                 return None
             if row.owner_id == owner_id:
                 return "same-owner"

@@ -78,18 +78,17 @@ restore revoked grants or recreate backing. Use Storage Spaces' provisioning
 transaction and membership API, never direct grant inserts or directory creation.
 Unknown outcomes retain inspectable intent.
 
-Creation applies current human/company provisioning authority before exact retry;
-new intents serialize allocation → kind → personal count locks on PostgreSQL,
-or the SQLite writer. Bundle allowance lookup and human validation borrow the
-owning session. Per-user limits also apply to administrators; unfinished,
-suspended rows count. Exact retries bypass counts, never current
-authority. Homes use `synth` slots whatever the `custody` the creation request
-records (the limits come from `config.agents_api.synths` and `synths_per_user`,
-read with `company_synth_limit()` and `per_person_synth_limit()`); refresh authority before
-binding effects and active publication. Generic `space_owner` is metadata only;
+Anybody creates a synth. The first transaction serializes allocation →
+`agent-count:synth` → the creator's `agent-personal:` key on PostgreSQL (the SQLite
+writer otherwise), re-reads the creator, then answers an exact retry (same name,
+`sharing`, brief) or checks `synth-limit`, `synth-owner-limit` and `synth-none-free`.
+Bundle allowance lookup and human validation borrow the owning session. Exact
+retries bypass counts, never the creator's account. `sharing` is written here and
+by the migration only. The brief is stored as sent (`brief.first_revision`); no
+custom agent is read or written. Re-read the creator before binding and in
+`_finish`, which takes their key first. Generic `space_owner` is metadata only;
 the caller must admit current Space ADMIN before an ownership refusal.
-Only `CompanyProvisioningDenied` maps company copying to 403; hidden or revoked
-source authority retains 404. Capacity reads use the Gateway config wrapper's 503.
+Capacity reads use the Gateway config wrapper's 503.
 
 New reply/Work admission checks current grants → execution → storage, repeating
 the decision immediately before durable admission and after capacity reservation.

@@ -354,7 +354,8 @@ def employee(compose, session):
         json={"name": "bundle-worker", "model": "acceptance-model", "skills": [], "mcp_plugins": [], "allowed_subagents": [], "work_policy": {"enabled": True}, "soul": "Complete the assigned work using the offered tools."},
         expected=201,
     ).json()
-    instance = session.request("POST", "/api/agent-instances", json={"creation_id": uuid.uuid4().hex, "name": "Qualification AI assistant", "definition_name": definition["name"], "custody": "personal"}, expected=201).json()
+    brief, settings = "Complete the assigned work using the offered tools.", {"model": "acceptance-model", "skills": [], "allowed_subagents": [], "work_policy": {"enabled": True}}
+    instance = session.request("POST", "/api/agent-instances", json={"creation_id": uuid.uuid4().hex, "name": "Qualification synth", "sharing": "private", "brief": brief, "settings": settings}, expected=201).json()
     thread = session.request("POST", f"/api/agent-instances/{instance['id']}/conversations", json={"creation_id": uuid.uuid4().hex}, expected=201).json()
     slot = compose.psql("SELECT b.slot_id FROM storage_spaces s JOIN storage_space_backings b ON b.backing_handle=s.backing_handle WHERE s.id=" + sql(instance["home_id"]))
     assert compose.state["inventory"][slot]["kind"] == "synth"
@@ -363,7 +364,7 @@ def employee(compose, session):
     # stage-four qualification and must not be claimed by this setup.
     session.request("GET", f"/api/spaces/{instance['home_id']}", expected=404)
     session.request("PUT", f"/api/agent-instances/{instance['id']}/home/content", params={"path": "uploads/input.txt", "operation_id": uuid.uuid4().hex}, content=MARKER)
-    return {"instance": instance, "thread_id": thread["thread_id"], "slot": slot, "root": root, "definition": definition["name"]}
+    return {"instance": instance, "thread_id": thread["thread_id"], "slot": slot, "root": root, "definition": definition["name"], "brief": brief, "settings": settings}
 
 
 def workspace(compose, employee, *, timeout=180):
@@ -1534,8 +1535,9 @@ def synth_slots(compose):
     return sum(slot["use"] == "synth" for slot in compose.ai("verify")["spaces"])
 
 
-def create_agent(session, employee, custody, name, *, expected=201):
-    return session.request("POST", "/api/agent-instances", json={"creation_id": uuid.uuid4().hex, "name": name, "definition_name": employee["definition"], "custody": custody}, expected=expected).json()
+def create_agent(person, employee, sharing, name, *, expected=201):
+    body = {"creation_id": uuid.uuid4().hex, "name": name, "sharing": sharing, "brief": employee["brief"], "settings": employee["settings"]}
+    return person.request("POST", "/api/agent-instances", json=body, expected=expected).json()
 
 
 def listed_agent(compose, instance_id, *, all=False):
@@ -1543,7 +1545,8 @@ def listed_agent(compose, instance_id, *, all=False):
     return next(instance for instance in document["instances"] if instance["id"] == instance_id)
 
 
-def test_creation_past_the_count_is_refused_for_each_kind(compose, session, employee):
+def test_creation_past_the_count_is_refused_for_each_kind(compose, session, member, employee):
+    """The administrator takes each synth the member creates, which no limit stops, until the company is full."""
     counts = session.request("GET", "/api/features").json()["agent_instances"]
     assert "ai_assistants" not in counts and "ai_employees" not in counts
     personal = counts["synths"]
@@ -1552,13 +1555,13 @@ def test_creation_past_the_count_is_refused_for_each_kind(compose, session, empl
     assert 0 <= remaining <= 10
     for _ in range(remaining):
         previous_mine = personal["mine"]
-        create_agent(session, employee, "personal", "Counted AI assistant " + uuid.uuid4().hex)
+        create_agent(session, employee, "private", "Counted synth " + uuid.uuid4().hex)
         personal = session.request("GET", "/api/features").json()["agent_instances"]["synths"]
         assert personal["mine"] == previous_mine + 1
     before = compose.psql("SELECT count(*) FROM agent_instances")
-    refused = create_agent(session, employee, "personal", "Refused AI assistant", expected=409)
-    assert refused["reason"] == "ai-assistant-limit"
-    assert {key: refused[key] for key in personal} == personal and personal["mine"] == personal["per_user"]
+    refused = create_agent(session, employee, "private", "Refused synth", expected=409)
+    assert refused["reason"] == "synth-owner-limit"
+    assert (refused["per_user"], refused["mine"], refused["user_id"]) == (personal["per_user"], personal["mine"], session.user["id"]) and personal["mine"] == personal["per_user"]
     assert compose.psql("SELECT count(*) FROM agent_instances") == before
     occupied = synth_slots(compose)
     company_count = session.request("GET", "/api/features").json()["agent_instances"]["synths"]
@@ -1568,15 +1571,18 @@ def test_creation_past_the_count_is_refused_for_each_kind(compose, session, empl
     assert 1 <= remaining <= 100
     for _ in range(remaining):
         previous_in_use = company_count["in_use"]
-        last = create_agent(session, employee, "company", "Counted AI employee " + uuid.uuid4().hex)
+        last = create_agent(member, employee, "shared", "Counted synth " + uuid.uuid4().hex)
+        given = session.request("POST", "/api/agent-instances/company/owner", json={"operation_id": uuid.uuid4().hex, "instance_ids": [last["id"]], "owner_id": session.user["id"]}).json()
+        assert given == {"results": [{"instance_id": last["id"], "outcome": "done"}]}
         listed = listed_agent(compose, last["id"])
         assert listed["owner_id"] == session.user["id"] and compose.state["inventory"][listed["space"]["slot_id"]]["kind"] == "synth"
         company_count = session.request("GET", "/api/features").json()["agent_instances"]["synths"]
         assert company_count["in_use"] == previous_in_use + 1
     assert last is not None
     before = compose.psql("SELECT count(*) FROM agent_instances")
-    refused = create_agent(session, employee, "company", "Refused AI employee", expected=409)
-    assert refused["reason"] == "ai-employee-limit" and refused["allowed"] == refused["in_use"] == company_count["allowed"]
+    refused = create_agent(member, employee, "shared", "Refused synth", expected=409)
+    assert refused["reason"] == "synth-limit" and refused["allowed"] == refused["in_use"] == company_count["allowed"]
+    assert (refused["mine"], refused["administrator"]) == (0, False)
     assert compose.psql("SELECT count(*) FROM agent_instances") == before
     assert session.request("GET", "/api/agent-instances", params={"include_provisioning": "true"}).json()["unfinished"] == []
     # One kind of slot serves every synth, so each creation took one more of them.
@@ -1585,7 +1591,7 @@ def test_creation_past_the_count_is_refused_for_each_kind(compose, session, empl
     compose.state["synth_slots_in_use"] = occupied + remaining
 
 
-def test_deleted_agents_slot_is_reused_by_the_same_kind_at_once(compose, session, employee):
+def test_deleted_agents_slot_is_reused_by_the_same_kind_at_once(compose, session, member, employee):
     previous = compose.state["last_company_employee"]
     slot = listed_agent(compose, previous["id"])["space"]["slot_id"]
     removed = session.request(
@@ -1596,7 +1602,8 @@ def test_deleted_agents_slot_is_reused_by_the_same_kind_at_once(compose, session
     assert removed["complete"] is True and type(removed["space_released"]) is bool
     if not removed["space_released"]:
         assert eventually(lambda: listed_agent(compose, previous["id"], all=True)["space"]["release"] == "done", timeout=180, interval=15)
-    replacement = create_agent(session, employee, "company", "Replacement AI employee")
+    # The administrator owns more synths than one person may create; the member owns none.
+    replacement = create_agent(member, employee, "shared", "Replacement synth")
     listed = listed_agent(compose, replacement["id"])
     assert listed["space"]["slot_id"] == slot and listed["sharing"] == "shared"
     assert compose.state["inventory"][slot]["kind"] == "synth"

@@ -97,7 +97,7 @@ class OperatorCommands(OperatorActions, OperatorSettlement):
             for name, model in (("instances", AgentInstanceRow), ("spaces", SpaceRow), ("bindings", SpaceBackingRow), ("links", StorageFeatureLinkRow)):
                 query = select(model)
                 if model is AgentInstanceRow:
-                    columns = ("id", "name", "sharing", "owner_id", "previous_owner_id", "ownerless_reason", "ownerless_since", "home_id", "status", "generation", "creation_request", "created_at")
+                    columns = ("id", "name", "sharing", "owner_id", "previous_owner_id", "ownerless_reason", "ownerless_since", "home_id", "status", "generation", "created_at")
                     query = query.options(load_only(*(getattr(model, name) for name in columns), raiseload=True))
                 result[name] = list((await session.scalars(query)).all())
             result["allowances"] = {kind: await storage_allowance(self.config.storage_spaces, self.files.catalog, self.files.registry._sf, kind, session=session) for kind in KINDS}

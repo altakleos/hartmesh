@@ -191,7 +191,7 @@ def test_employee_submission_requires_an_authorized_human_decision(compose, sess
     session.request("POST", "/api/agents", json={"name": "proposal-review", "model": "acceptance-model", "skills": [], "mcp_plugins": [], "allowed_subagents": [], "soul": "Review tracked assignments with the manager."}, expected=201)
 
     def employee(name):
-        return session.request("POST", INSTANCES, json={"creation_id": identity(), "custody": "company", "name": name, "definition_name": "proposal-review"}, expected=201).json()
+        return session.request("POST", INSTANCES, json={"creation_id": identity(), "sharing": "shared", "name": name, "brief": "Review tracked assignments with the manager.", "settings": {"model": "acceptance-model", "skills": [], "allowed_subagents": []}}, expected=201).json()
 
     instance, sibling = employee("Assignment reviewer"), employee("Sibling reviewer")
     url = f"{INSTANCES}/{instance['id']}"

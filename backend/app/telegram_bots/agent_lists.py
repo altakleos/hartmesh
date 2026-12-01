@@ -53,7 +53,7 @@ def select_agents(body, *, owner_user_id: str, custody: str) -> AgentList:
     if custody not in {"personal", "company"} or type(owner_user_id) is not str or not owner_user_id or type(body) is not dict:
         raise ChannelExecutionProtocolError()
     rows = body.get("instances")
-    counts = body.get("ai_assistants")
+    counts = body.get("synths")
     if type(rows) is not list or len(rows) > AGENT_LIST_FETCH_LIMIT or type(counts) is not dict or any(type(counts.get(k)) is not int or counts[k] < 0 for k in ("per_user", "mine")):
         raise ChannelExecutionProtocolError()
     entries, seen = [], set()

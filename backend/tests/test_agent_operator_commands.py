@@ -83,12 +83,11 @@ async def operator(tmp_path, request, monkeypatch):
         yield command
 
 
-async def create(command, *, custody="personal", name="Analyst", sharing="private"):
+async def create(command, *, custody=None, name="Analyst", sharing="private"):
+    """``custody`` is an older name that chooses nothing."""
     owner = command.fixture.owner
-    agent = await command.agents.create(actor=PrincipalRef("human", str(owner.id)), creation_id=operation(), name=name, custody=custody, definition=definition(str(owner.id)))
-    async with command.fixture.sf() as session, session.begin():
-        (await session.get(AgentInstanceRow, agent.id)).sharing = sharing
-    return agent
+    snapshot = definition(str(owner.id))
+    return await command.agents.create(actor=PrincipalRef("human", str(owner.id)), creation_id=operation(), name=name, sharing=sharing, brief=snapshot.soul, settings={"skills": []})
 
 
 @pytest.mark.asyncio

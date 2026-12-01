@@ -442,7 +442,7 @@ async def resident_runtime(resident_backing, tmp_path, monkeypatch):
     from sqlalchemy import select
     from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-    from deerflow.agent_instances.contract import DefinitionSnapshot, InstanceIdentity
+    from deerflow.agent_instances.contract import InstanceIdentity
     from deerflow.agent_instances.conversations import AgentConversations
     from deerflow.agent_instances.directory import InstanceDirectory
     from deerflow.agent_instances.residents import ResidentRegistry
@@ -492,8 +492,9 @@ async def resident_runtime(resident_backing, tmp_path, monkeypatch):
             actor=alice,
             creation_id=uuid.uuid4().hex,
             name="Qualification AI employee",
-            custody="company",
-            definition=DefinitionSnapshot.capture(owner_id="alice", config={"name": "analyst", "skills": [], "mcp_plugins": []}, soul="Analyze team work."),
+            sharing="shared",
+            brief="Analyze team work.",
+            settings={"skills": []},
         )
         async with sf() as session, session.begin():
             session.add(AgentInstanceGrantRow(instance_id=instance.id, user_id=bob.subject_id, shared_by=alice.subject_id))

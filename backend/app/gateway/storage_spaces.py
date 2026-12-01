@@ -35,7 +35,7 @@ from deerflow.persistence.spaces.files import SpaceBackingRow
 from deerflow.persistence.spaces.model import SpaceRow
 from deerflow.persistence.user.model import UserRow
 from deerflow.sandbox.lease import run_sync_lifecycle_operation
-from deerflow.spaces.backings import LEGACY_SLOT_KINDS, RESERVE_BYTES, RESERVE_INODES, BackingUnavailable, PreparedVolumeCatalog, canonical_kind
+from deerflow.spaces.backings import RESERVE_BYTES, RESERVE_INODES, BackingUnavailable, PreparedVolumeCatalog, canonical_kind
 from deerflow.spaces.contract import Custody, InvalidPrincipal, MutationMode, Permission, PrincipalRef, ResolvedPrincipal, SpaceConflict
 from deerflow.spaces.docker import StorageHostUnqualified
 from deerflow.spaces.principals import HostPrincipalResolver
@@ -1439,7 +1439,7 @@ async def initialize_storage_spaces(app, config: StorageSpacesConfig, *, session
     counts = None if status.mount_pending else await _metadata_step(app, timeout=max(0, entered + STARTUP_BUDGET_SECONDS - time.monotonic()))
     app.state.agent_instances.execution_probe = lambda instance_id=None: execution_state(app, instance_id)
     # The creation path still asks by the older agent kinds; there is one synth allowance.
-    app.state.agent_instances.allowance_of = lambda kind, *, session=None: allowance(app, "synth" if kind in LEGACY_SLOT_KINDS else kind, session=session)
+    app.state.agent_instances.allowance_of = lambda kind, *, session=None: allowance(app, kind, session=session)
     if status.storage_reason is None and status.metadata_task is None and not status.mount_pending:
         await _adapter_step(app, timeout=min(ADAPTER_LIMIT_SECONDS, max(0, entered + STARTUP_BUDGET_SECONDS - time.monotonic())))
     await _resident_step(app, timeout=None)

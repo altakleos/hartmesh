@@ -51,8 +51,16 @@ async def share(service, agent, *people):
             session.add(AgentInstanceGrantRow(instance_id=agent.id, user_id=person.subject_id, shared_by=agent.owner_id))
 
 
-async def create(service, *, actor=ALICE, creation_id=None, name="Analyst", custody="personal", shared_with=None, snapshot=None):
-    agent = await service.create(actor=actor, creation_id=creation_id or operation(), name=name, custody=custody, definition=snapshot or definition(actor.subject_id))
+def as_sent(snapshot):
+    """The brief and the settings a person would send to create a synth like this revision."""
+    from deerflow.agent_instances.brief import SETTINGS
+
+    return {"brief": snapshot.soul, "settings": {name: value for name, value in snapshot.config.items() if name in SETTINGS}}
+
+
+async def create(service, *, actor=ALICE, creation_id=None, name="Analyst", sharing="shared", shared_with=None, snapshot=None, custody=None):
+    """A synth this person creates, shared unless asked otherwise; ``custody`` is an older name that chooses nothing."""
+    agent = await service.create(actor=actor, creation_id=creation_id or operation(), name=name, sharing=sharing, **as_sent(snapshot or definition(actor.subject_id)))
     if shared_with is not None:
         await share(service, agent, shared_with)
     return agent
@@ -93,11 +101,14 @@ def host(agent, person=ALICE):
     return agent_access.area(agent, person, admitted=agent_access.home_rights("owner"))
 
 
-async def pending_creation(service, *, with_home=False, actor=ALICE, custody="personal"):
-    snapshot = definition(actor.subject_id)
-    request = {"name": "Unfinished", "custody": custody, "definition_name": snapshot.config["name"]}
-    pending = await service._enroll(actor, request, snapshot, operation())
-    return await service._bind_home(actor, pending, custody) if with_home else pending
+async def pending_creation(service, *, with_home=False, actor=ALICE, sharing="shared", custody=None):
+    """A creation that stopped after its first transaction, or after its Home was bound."""
+    from deerflow.agent_instances.brief import first_revision
+
+    creation_id = operation()
+    snapshot = first_revision(author=actor, creation_id=creation_id, brief="Help.", settings={})
+    pending = await service._enroll(actor, {"name": "Unfinished", "sharing": sharing, "brief": "Help."}, snapshot, creation_id)
+    return await service._bind_home(actor, pending) if with_home else pending
 
 
 @pytest.mark.asyncio
@@ -270,7 +281,7 @@ async def test_abandon_creation_with_a_space_marks_the_agent_and_its_space_delet
         assert (event.actor_kind, event.actor_id) == ("human", on_behalf_of or "alice")
         assert event.details == {"retained_backups": False, "retained_binding": True, "by": "host", "cause": "creation-abandoned"}
         assert await session.scalar(select(SpaceBackingRow).where(SpaceBackingRow.space_id == home.id)) is not None
-    assert (await service.personal_counts(actor=ALICE))["mine"] == 0
+    assert (await service.counts(actor=ALICE))["mine"] == 0
 
 
 @pytest.mark.asyncio
@@ -596,45 +607,6 @@ def request_app(service, *, actor=ALICE, permissions=("agents:read", "agents:wri
 
 
 @pytest.mark.asyncio
-async def test_http_adopts_only_host_loaded_definitions_and_reuses_exact_creation_identity(instances, monkeypatch):
-    from types import SimpleNamespace
-
-    import httpx
-
-    from app.gateway.routers import agent_instances as routes
-
-    service, _, _, _ = instances
-    loaded = []
-
-    async def approved(request, actor, name):
-        loaded.append((actor, name))
-        return definition(actor.subject_id, name)
-
-    monkeypatch.setattr(routes, "_load_definition", approved)
-    monkeypatch.setattr(routes, "get_agents_api_config", lambda: SimpleNamespace(enabled=True))
-    app = request_app(service)
-    body = {"creation_id": operation(), "name": "Analyst", "definition_name": "analyst"}
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
-        forged = await client.post("/api/agent-instances", json={**body, "owner_id": "bob", "principal": {"kind": "human", "subject_id": "alice"}})
-        assert forged.status_code == 422 and loaded == []
-        first = await client.post("/api/agent-instances", json=body)
-        assert first.status_code == 201, first.text
-        assert first.json()["principal"]["kind"] == "nonhuman" and first.json()["home_id"]
-
-        # A committed retry does not depend on the source definition still existing.
-        async def removed(*args):
-            raise FileNotFoundError("definition removed")
-
-        monkeypatch.setattr(routes, "_load_definition", removed)
-        again = await client.post("/api/agent-instances", json=body)
-        assert again.status_code == 201 and again.json() == first.json()
-        changed = await client.post("/api/agent-instances", json={**body, "definition_name": "another"})
-        assert changed.status_code == 409
-        listed = await client.get("/api/agent-instances")
-        assert listed.json()["instances"][0]["id"] == first.json()["id"]
-
-
-@pytest.mark.asyncio
 async def test_http_provider_ceiling_and_credential_kind_precede_creation(instances, monkeypatch):
     from types import SimpleNamespace
 
@@ -644,7 +616,7 @@ async def test_http_provider_ceiling_and_credential_kind_precede_creation(instan
 
     service, _, _, _ = instances
     monkeypatch.setattr(routes, "get_agents_api_config", lambda: SimpleNamespace(enabled=True))
-    body = {"creation_id": operation(), "name": "Analyst", "definition_name": "analyst"}
+    body = {"creation_id": operation(), "name": "Analyst", "sharing": "shared", "brief": ""}
     for app, status in [(request_app(service, permissions=("agents:read",)), 403), (request_app(service, permissions=("agents:write",)), 403), (request_app(service, actor=None), 401), (request_app(service, source="pat"), 403)]:
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
             assert (await client.post("/api/agent-instances", json=body)).status_code == status
@@ -698,7 +670,7 @@ async def test_creation_retry_rejects_corrupted_adopted_definition(instances):
     async with sf() as session, session.begin():
         (await session.get(AgentDefinitionRevisionRow, agent.definition_revision)).soul = "unrecorded revision"
     with pytest.raises(AgentConflict):
-        await service.creation(actor=ALICE, creation_id=key)
+        await create(service, creation_id=key)
 
 
 @pytest.mark.asyncio

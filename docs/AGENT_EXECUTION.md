@@ -79,24 +79,29 @@ precede recovery. When startup qualification finishes later, actual execution
 readiness reports its confirmed containment counts once.
 
 Creation, conversations, replies, activations and lifecycle changes check current
-execution readiness. AI assistant creation can refuse `ai-assistant-limit` with
-`{per_user, mine, allowed, in_use}` or `ai-assistant-none-free`. AI employee
-creation can refuse `ai-employee-limit` with `{allowed, in_use}`; a caller without
-current company provisioning authority gets 403. The instance list also returns
-`ai_assistants` personal counts. Every instance takes a `synth` slot, whatever the
-`custody` its creation request records, and all share one company allowance
-(`HARTMESH_SYNTHS`); the personal limit is `HARTMESH_SYNTHS_PER_USER`. Unfinished and inactive instances
-count toward allowances; exact creation retries preserve admitted identities.
+execution readiness. Creation refuses `synth-limit` when the company has as many
+synths as `HARTMESH_SYNTHS` allows (`{allowed, in_use, mine, administrator}`,
+`allowed` being the key's value also above it), `synth-owner-limit` when the
+creator owns `HARTMESH_SYNTHS_PER_USER` (`{per_user, mine, user_id}`, administrators
+included), and `synth-none-free` when no prepared slot is free (`{allowed, in_use}`).
+Every synth that is not deleted counts, unfinished, paused and ownerless ones
+included; an ownerless synth counts toward nobody. Every synth takes a `synth`
+slot. The list returns the counts as `synths` (`{allowed, in_use, per_user, mine}`)
+and `loaded_at`, the server's time before the list was read, which
+`POST /notices/seen` takes back. Exact creation retries preserve admitted identities.
 
 
 `POST /api/agent-instances` requires provider permissions `agents:read` and
-`agents:write`. Send a UUID-hex `creation_id`, display `name`, and caller-visible
-custom `definition_name`. Optional `custody` is `personal` (default) or `company`;
-company creation requires current host provisioning authority. The requester
-becomes the owner.
+`agents:write`. Anybody may call it. Send a UUID-hex `creation_id`, a display
+`name`, `sharing` (`private` or `shared`, required, never changed afterwards), a
+`brief` of at most 65536 characters and optional `settings` (the fields of
+`AgentConfig` an owner chooses). The requester becomes the owner. The same
+`creation_id` with the same name, `sharing` and brief answers as the first
+request; with another one it gets 409.
 
-The host loads the definition in the authenticated caller's namespace and
-records its exact configuration and SOUL text under a SHA-256 revision. Requests
+The host stores the brief exactly as sent and every setting not sent at its
+default, under the configuration name `synth-<creation id>`, as a SHA-256
+revision. Nothing reads or writes a person's custom agents. Requests
 cannot provide an owner, principal, revision, filesystem path or configuration snapshot.
 The revision does not freeze remote models or future host behavior. Execution
 must still honor current model/tool/resource/provider policy.
@@ -455,14 +460,7 @@ intents only after their exact captured attachment scope is fenced. It records
 and performs no provider effects. Use restore afterward.
 Abandoned retries are terminal and cannot replay old grants or stop replacements.
 
-`POST /api/agent-instances/{personal-id}/company-copy` takes a creation identity,
-captured personal generation and name. The owner of an agent created with `custody`
-`personal` needs current company-provisioning authority. The
-separate target adopts an explicit copy of the captured business definition;
-its Space and memory start empty. Select file transfers in Spaces under current
-READ/EXPORT/WRITE and disclosure admission, and transfer memory only through explicit
-export/import. Credentials, old principal, private user memory and legacy folders
-are never transferred implicitly. The personal instance remains independent.
+No route copies a synth. A new synth's Space and memory start empty.
 
 Migration `0037_agent_lifecycle` adds `agent_lifecycle_operations` after0036, with
 exact request/Space/attachment identity, original actor, prior status, generation,

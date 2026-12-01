@@ -1,13 +1,14 @@
 """Persistent instance management; request metadata never authenticates agents."""
 
 import logging
+from datetime import UTC, datetime
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
-from pydantic import AwareDatetime, Field, model_validator
+from pydantic import AfterValidator, AwareDatetime, Field, model_validator
 
 from app.gateway.agent_discovery import view, views
 from app.gateway.agent_sharing import stop_work_of
@@ -16,12 +17,11 @@ from app.gateway.refusals import SynthUnavailable, unavailable_response
 from app.gateway.routers.spaces import StrictRequest, _actor, _http_error
 from deerflow.agent_instances import agent_access
 from deerflow.agent_instances.brief import BRIEF_MAX, brief_revision, document_of, validated_settings
-from deerflow.agent_instances.contract import AgentConflict, AgentDenied, CompanyProvisioningDenied, DefinitionSnapshot, NotOwner, Ownerless
+from deerflow.agent_instances.contract import AgentConflict, AgentDenied, NotOwner, Ownerless
 from deerflow.agent_instances.service import AgentInstances
 from deerflow.agent_instances.sharing import DONE, change_many, change_person, people_of
 from deerflow.agents.memory.manager import MemoryConflictError, MemoryCorruptionError, _get_host_memory_manager
 from deerflow.config.agents_api_config import get_agents_api_config
-from deerflow.persistence.agents import get_agent_store
 from deerflow.spaces.contract import PrincipalRef, SpaceConflict, SpaceDenied
 from deerflow.spaces.filesystem import FilesystemUnavailable
 from deerflow.utils.file_io import await_drained, run_file_io
@@ -84,12 +84,23 @@ async def _lifecycle_ready(service, instance_id, *, allow_unverified=False):
             raise ExecutionUnavailable(state.reason)
 
 
+def _checked_settings(sent: dict) -> dict:
+    validated_settings(sent)
+    return sent
+
+
+# A NUL is the one character the database cannot hold.
+Brief = Annotated[str, Field(max_length=BRIEF_MAX, pattern=r"^[^\x00]*$")]
+Settings = Annotated[dict, AfterValidator(_checked_settings)]
+
+
 class CreateInstance(StrictRequest):
     creation_id: str = Field(pattern=r"^[0-9a-f]{32}$")
     name: str = Field(min_length=1, max_length=128)
-    definition_name: str = Field(pattern=r"^[a-z0-9-]{1,128}$")
-    # The kind of prepared storage the Home takes, and nothing else.
-    custody: Literal["personal", "company"] = "personal"
+    # Chosen once, by the person: no default chooses for them, and no other route writes it.
+    sharing: Literal["private", "shared"]
+    brief: Brief
+    settings: Settings = Field(default_factory=dict)
 
 
 class RenameInstance(StrictRequest):
@@ -99,26 +110,6 @@ class RenameInstance(StrictRequest):
 
 class CreateConversation(StrictRequest):
     creation_id: str = Field(pattern=r"^[0-9a-f]{32}$")
-
-
-class CreateCompanyCopy(StrictRequest):
-    creation_id: str = Field(pattern=r"^[0-9a-f]{32}$")
-    generation: int = Field(ge=1, le=2**31 - 1)
-    name: str = Field(min_length=1, max_length=128)
-
-
-async def _load_definition(request, actor, name):
-    # Explicit owner selection stays inside trusted host code. The browser
-    # cannot send another owner's ID, a snapshot, revision or capability grant.
-    def load():
-        store = get_agent_store()
-        config = store.get(name, user_id=actor.subject_id)
-        soul = store.get_soul(name, user_id=actor.subject_id) or ""
-        document = config.model_dump(mode="json")
-        document["name"] = name
-        return DefinitionSnapshot.capture(owner_id=actor.subject_id, config=document, soul=soul)
-
-    return await run_file_io(load)
 
 
 @router.get("/roles")
@@ -212,8 +203,15 @@ async def see_synth_notices(body: NoticesSeen, request: Request):
 async def list_instances(request: Request, limit: int = Query(100, ge=1, le=500), offset: int = Query(0, ge=0), relation: Literal["mine", "shared"] | None = Query(None, alias="filter"), include_provisioning: bool = False):
     service = await _service(request)
     actor = await _actor(request)
+    # Before the list is read: what is shared afterwards is not on it, and stays new.
+    loaded_at = datetime.now(UTC)
     instances = await service.list(actor=actor, relation=relation, limit=limit, offset=offset, include_provisioning=include_provisioning)
-    return {"instances": await views(service, actor, instances), "ai_assistants": await service.personal_counts(actor=actor), "unfinished": jsonable_encoder(await service.unfinished(actor=actor))}
+    return {
+        "instances": await views(service, actor, instances),
+        "synths": await service.counts(actor=actor),
+        "unfinished": jsonable_encoder(await service.unfinished(actor=actor)),
+        "loaded_at": loaded_at.isoformat(),
+    }
 
 
 @router.post("", status_code=201)
@@ -223,18 +221,7 @@ async def create_instance(body: CreateInstance, request: Request):
     service = await _service(request)
     await _require_ready(request, service)
     actor = await _actor(request)
-    existing = await service.creation(actor=actor, creation_id=body.creation_id)
-    expected = {"name": body.name, "custody": body.custody, "definition_name": body.definition_name}
-    if existing is not None:
-        intent, definition = existing
-        if intent != expected:
-            raise AgentConflict("Creation identity belongs to another agent request")
-    else:
-        definition = await _load_definition(request, actor, body.definition_name)
-    try:
-        instance = await service.create(actor=actor, creation_id=body.creation_id, name=body.name, custody=body.custody, definition=definition)
-    except AgentDenied as exc:
-        raise HTTPException(403, str(exc)) from None
+    instance = await service.create(actor=actor, creation_id=body.creation_id, name=body.name, sharing=body.sharing, brief=body.brief, settings=body.settings)
     return await view(service, actor, instance)
 
 
@@ -277,43 +264,6 @@ async def remove_unfinished_instance(instance_id: str, request: Request):
         except Exception as exc:
             logger.warning("Unfinished agent release remains pending: cause=%s", type(exc).__name__)
     return Response(status_code=204)
-
-
-@router.post("/{instance_id}/company-copy", status_code=201)
-@require_permission("agents", "write")
-@require_permission("agents", "read")
-async def create_company_copy(instance_id: str, body: CreateCompanyCopy, request: Request):
-    from sqlalchemy import select
-
-    from deerflow.persistence.agent_instances.model import AgentInstanceRow
-
-    service = await _service(request)
-    await _require_ready(request, service)
-    actor = await _actor(request)
-    existing = await service.creation(actor=actor, creation_id=body.creation_id)
-    if existing is not None:
-        intent, snapshot = existing
-        expected = {"name": body.name, "custody": "company", "definition_name": snapshot.config["name"], "copy_from": instance_id, "copy_generation": body.generation}
-        if intent != expected:
-            raise AgentConflict("Company-copy identity belongs to another request")
-    else:
-        async with service._sf() as session, session.begin():
-            await service._reserve_writer(session)
-            row = (await session.execute(select(AgentInstanceRow).where(AgentInstanceRow.id == instance_id).with_for_update())).scalar_one_or_none()
-            if row is None or row.owner_id != actor.subject_id or row.creation_request.get("custody") != "personal" or row.status in {"deleted", "provisioning"}:
-                raise AgentDenied("Company copying requires the current owner of a personal agent")
-            await service._human(actor, session=session)
-            if row.generation != body.generation:
-                raise AgentConflict("Personal source changed; review it before copying")
-            captured = await service._stored_definition(session, row.definition_revision)
-            # Explicit business-data copy under the consenting custodian's namespace.
-            # This grants no old owner identity, credentials or storage membership.
-            snapshot = DefinitionSnapshot.capture(owner_id=actor.subject_id, config=captured.config, soul=captured.soul)
-    try:
-        instance = await service.create(actor=actor, creation_id=body.creation_id, name=body.name, custody="company", definition=snapshot, copy_from=instance_id, copy_generation=body.generation)
-    except CompanyProvisioningDenied as exc:
-        raise HTTPException(403, str(exc)) from None
-    return await view(service, actor, instance)
 
 
 @router.get("/{instance_id}/definition")
@@ -450,8 +400,8 @@ class LifecycleChange(StrictRequest):
     operation_id: str = Field(pattern=r"^[0-9a-f]{32}$")
     generation: int = Field(ge=1, lt=2**31 - 1)
     action: Literal["suspend", "delete", "restore", "adopt"]
-    brief: str | None = Field(default=None, max_length=BRIEF_MAX)
-    settings: dict | None = None
+    brief: Brief | None = None
+    settings: Settings | None = None
     only_if_idle: bool = False
 
     @model_validator(mode="after")
@@ -459,8 +409,6 @@ class LifecycleChange(StrictRequest):
         adopts = self.action == "adopt"
         if any((sent is not None) != adopts for sent in (self.brief, self.settings)):
             raise ValueError("The brief and settings are sent with adopt and with nothing else")
-        if adopts:
-            validated_settings(self.settings)
         return self
 
 

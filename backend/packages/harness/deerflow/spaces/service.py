@@ -26,7 +26,7 @@ from sqlalchemy.exc import IntegrityError
 from deerflow.persistence.spaces.files import SpaceBackingRow, SpaceFileOperationRow
 from deerflow.persistence.spaces.model import SpaceGrantRow, SpaceRow
 from deerflow.spaces import directory_creation
-from deerflow.spaces.backings import BackingUnavailable, PreparedVolumeCatalog, canonical_kind, slot_serves
+from deerflow.spaces.backings import BackingUnavailable, PreparedVolumeCatalog, slot_serves
 from deerflow.spaces.contract import Custody, FeatureBinding, InvalidPrincipal, MutationMode, Permission, PrincipalRef, Space, SpaceConflict, SpaceDenied
 from deerflow.spaces.file_import import MAX_NAME_SUFFIX as MAX_NAME_SUFFIX
 from deerflow.spaces.file_import import FileImport, numbered_paths
@@ -132,8 +132,6 @@ class SpaceFiles:
     @asynccontextmanager
     async def provisioning(self, *, actor, name, custody, mode, feature=None, kind=None, admission=None):
         """Host-only atomic provisioning boundary for feature-owned SQL links."""
-        # A caller that still names an agent slot by an older kind gets a synth slot.
-        kind = canonical_kind(kind)
         if kind is not None and kind not in LAYOUT:
             raise ValueError("Unknown storage kind")
         creation = (

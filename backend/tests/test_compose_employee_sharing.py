@@ -141,7 +141,7 @@ def test_manager_shares_a_colleagues_words_and_home_output(compose, session, mem
     definition = session.request(
         "POST", "/api/agents", json={"name": "sharing-review", "model": "acceptance-model", "skills": [], "mcp_plugins": [], "allowed_subagents": [], "soul": "Use the available file tools for the requested report."}, expected=201
     ).json()
-    instance = session.request("POST", INSTANCES, json={"creation_id": uuid.uuid4().hex, "name": "Report assistant", "definition_name": definition["name"], "custody": "company"}, expected=201).json()
+    instance = session.request("POST", INSTANCES, json={"creation_id": uuid.uuid4().hex, "name": "Report assistant", "sharing": "shared", "brief": "Use the available file tools for the requested report.", "settings": {"model": "acceptance-model", "skills": [], "allowed_subagents": []}}, expected=201).json()
     url = f"{INSTANCES}/{instance['id']}"
     grant_chat(session, instance, member)
     home = "/api/file-browser/v1/agents/" + instance["id"]

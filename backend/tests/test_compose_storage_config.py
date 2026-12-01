@@ -34,8 +34,6 @@ def test_the_old_agent_fields_are_gone_and_an_old_config_value_is_ignored():
     config = AgentsApiConfig(**{"ai_assistants_per_user": 3, "ai_employees": 4})
     assert (config.synths, config.synths_per_user) == (10, 5)
     assert not {"ai_assistants_per_user", "ai_employees"} & set(config.model_dump())
-    # The creation path that still asks for the per-person count by its old name reads the new key; no setting sets the old name.
-    assert AgentsApiConfig(synths_per_user=3).ai_assistants_per_user == 3 and config.ai_assistants_per_user == 5
 
 
 def test_the_limits_are_read_through_functions_the_creation_path_calls(monkeypatch):

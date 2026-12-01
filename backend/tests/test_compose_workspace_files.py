@@ -47,7 +47,7 @@ def image_pair(bundle):
 
 def prepare(bundle, user):
     user.request("POST", "/api/agents", json={"name": "files-assistant", "model": "acceptance-model", "skills": [], "mcp_plugins": [], "allowed_subagents": [], "soul": "Assist with files."}, expected=201)
-    agent = user.request("POST", "/api/agent-instances", json={"creation_id": uuid.uuid4().hex, "name": TITLE, "custody": "personal", "definition_name": "files-assistant"}, expected=201).json()
+    agent = user.request("POST", "/api/agent-instances", json={"creation_id": uuid.uuid4().hex, "name": TITLE, "sharing": "private", "brief": "Assist with files.", "settings": {"model": "acceptance-model", "skills": [], "allowed_subagents": []}}, expected=201).json()
     bindings = bundle.bindings()
     mine = bundle.role(user.user["id"])
     company = bundle.psql("SELECT space_id FROM hm_storage_feature_links WHERE namespace='hm.company-space' AND key='company'")

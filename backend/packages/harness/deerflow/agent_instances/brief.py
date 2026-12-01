@@ -47,6 +47,14 @@ def document_of(snapshot: DefinitionSnapshot) -> dict:
     return {"revision": snapshot.revision, "brief": snapshot.soul, "settings": settings_of(snapshot)}
 
 
+def first_revision(*, author, creation_id: str, brief: str, settings: dict) -> DefinitionSnapshot:
+    """The revision a synth is created with: the brief exactly as it is sent, and each setting not sent at its default."""
+    if not isinstance(brief, str) or len(brief) > BRIEF_MAX:
+        raise ValueError(f"A brief holds at most {BRIEF_MAX} characters")
+    document = AgentConfig.model_validate({**validated_settings(settings), "name": "synth-" + creation_id}).model_dump(mode="json")
+    return DefinitionSnapshot.capture(owner_id=author.subject_id, config=document, soul=brief)
+
+
 async def brief_revision(agents, session, *, author, instance, operation_id, brief: str, settings: dict) -> DefinitionSnapshot:
     """The revision this adoption asks for.
 

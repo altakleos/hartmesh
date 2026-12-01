@@ -12,7 +12,7 @@ from test_compose_user_assignment import seated_accounts as seated_accounts
 from app.gateway import storage_spaces as ss
 from app.gateway.auth.accounts import AccountsCommand
 from app.gateway.auth.models import User
-from deerflow.agent_instances.contract import AgentDenied, DefinitionSnapshot
+from deerflow.agent_instances.contract import AgentDenied
 from deerflow.agent_instances.directory import InstanceDirectory
 from deerflow.agent_instances.service import AgentInstances
 from deerflow.config import agents_api_config
@@ -42,12 +42,8 @@ async def agents(account_storage, monkeypatch):
     actor = PrincipalRef("human", str(person.id))
 
     async def create(custody="personal", *, creation_id=None):
-        snapshot = DefinitionSnapshot.capture(owner_id=actor.subject_id, config={"name": "analyst", "skills": [], "mcp_plugins": []}, soul="Analyze.")
-        agent = await service.create(actor=actor, creation_id=creation_id or operation(), name="Analyst", custody=custody, definition=snapshot)
-        if custody == "personal":
-            async with sf() as session, session.begin():
-                (await session.get(AgentInstanceRow, agent.id)).sharing = "private"
-        return agent
+        """``personal`` makes a private synth and ``company`` a shared one."""
+        return await service.create(actor=actor, creation_id=creation_id or operation(), name="Analyst", sharing="private" if custody == "personal" else "shared", brief="Analyze.", settings={"skills": []})
 
     return person, create
 
@@ -163,7 +159,8 @@ async def test_postgres_release_waits_for_allocation_before_snapshot_and_parent_
     selected = ContextVar("release_test_phase", default=False)
     release_selected = ContextVar("release_test_operation", default=False)
     entered, proceed, release_waiting = asyncio.Event(), asyncio.Event(), asyncio.Event()
-    authority = service._creation_authority
+    # The creator's account is read again inside each transaction of the creation.
+    authority = service._human
     method = "_enroll" if phase == "enrollment" else "_bind_home"
     original = getattr(service, method)
     paused = [False]
@@ -175,12 +172,13 @@ async def test_postgres_release_waits_for_allocation_before_snapshot_and_parent_
         finally:
             selected.reset(token)
 
-    async def after_authority(*args):
-        await authority(*args)
-        if selected.get() and not paused[0]:
+    async def after_authority(*args, **kwargs):
+        resolved = await authority(*args, **kwargs)
+        if selected.get() and kwargs.get("session") is not None and not paused[0]:
             paused[0] = True
             entered.set()
             await proceed.wait()
+        return resolved
 
     allocation = SpaceFiles._serialize_allocation
 
@@ -190,7 +188,7 @@ async def test_postgres_release_waits_for_allocation_before_snapshot_and_parent_
         await allocation(session)
 
     monkeypatch.setattr(service, method, within_phase)
-    monkeypatch.setattr(service, "_creation_authority", after_authority)
+    monkeypatch.setattr(service, "_human", after_authority)
     monkeypatch.setattr(SpaceFiles, "_serialize_allocation", staticmethod(observed_allocation))
     command = AccountsCommand(repo, tokens=None, schedules=None)
     creation = asyncio.create_task(create())
@@ -269,8 +267,7 @@ async def test_released_assistant_slot_stays_charged_until_offline_containment_p
         assert len(events) == 1 and events[0].details["retained_backups"] is False
     successor = await repo.create_user(User(email="successor@example.com", password_hash="fixture", system_role="admin"))
     actor = PrincipalRef("human", str(successor.id))
-    snapshot = DefinitionSnapshot.capture(owner_id=actor.subject_id, config={"name": "analyst"}, soul="Analyze.")
-    next_instance = await app.state.agent_instances.create(actor=actor, creation_id=operation(), name="Successor", custody="personal", definition=snapshot)
+    next_instance = await app.state.agent_instances.create(actor=actor, creation_id=operation(), name="Successor", sharing="private", brief="Analyze.")
     async with sf() as session:
         next_home = await session.get(SpaceRow, next_instance.home_id)
         next_slot = (await session.get(SpaceBackingRow, next_home.backing_handle)).slot_id

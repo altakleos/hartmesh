@@ -14,11 +14,6 @@ class AgentsApiConfig(BaseModel):
         description=("Whether to expose the custom-agent management API over HTTP. When disabled, the gateway rejects read/write access to custom agent SOUL.md, config, and USER.md prompt-management routes."),
     )
 
-    @property
-    def ai_assistants_per_user(self) -> int:
-        """Read-only name of ``synths_per_user`` for the creation path that has not been rewritten yet; no key sets it."""
-        return self.synths_per_user
-
 
 _agents_api_config: AgentsApiConfig = AgentsApiConfig()
 
