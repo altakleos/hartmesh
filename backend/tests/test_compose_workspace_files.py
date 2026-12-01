@@ -56,7 +56,7 @@ def prepare(bundle, user):
         (binding,) = [b for b in bindings.values() if b["space_id"] == space]
         return [binding["slot_id"], binding["root_inode"], folder]
 
-    areas = {"personal": root(mine["space"], "files"), "shared": root(company, "shared"), "agent": root(agent["home_id"], "uploads")}
+    areas = {"personal": root(mine["space"], "files"), "shared": root(company, "shared"), "agent": root(agent["home_id"], "library/uploads")}
     script = Path(__file__).with_name("_compose_workspace_file_seed.py").resolve()
     counts = json.loads(bundle.invoke(["sudo", "-n", sys.executable, str(script), json.dumps(areas)]).stdout)
     return agent, counts
@@ -162,7 +162,6 @@ def measure(bundle, user, page, agent, evidence, record):
     controls = (
         ("personal-list", "/api/files", None, 10000),
         ("shared-list", "/api/shared", None, 10000),
-        ("agent-legacy-folder", f"/api/spaces/{agent['home_id']}/files", {"path": "uploads/" + LIBRARY, "limit": 500}, 500),
         ("agent-current-folder", f"/api/file-browser/v1/agents/{agent['id']}/folder", {"path": "uploads/" + LIBRARY, "limit": 500}, 500),
     )
     folders = tuple((area + "-direct-" + label, f"/api/file-browser/v1/{area}/folder", {"path": folder}, count) for area in ("personal", "shared") for label, folder, count in (("root", "", None), ("child", LIBRARY, 500)))
@@ -326,7 +325,7 @@ def check_upload(bundle, user, page, agent, evidence, result):
         status = user.request("GET", prefix + "/" + writes[0]).json()
         assert status["status"] == "complete" and status["file"] == actual
         matching = bundle.psql(
-            "SELECT count(*) FROM storage_space_file_operations WHERE space_id=" + sql(agent["home_id"]) + " AND phase='complete' AND request->>'path'=" + sql("uploads/" + UPLOAD) + " AND request->>'sha256'=" + sql(digest)
+            "SELECT count(*) FROM storage_space_file_operations WHERE space_id=" + sql(agent["home_id"]) + " AND phase='complete' AND request->>'path'=" + sql("library/uploads/" + UPLOAD) + " AND request->>'sha256'=" + sql(digest)
         )
         assert matching == "1"
         verify_copies(user, agent, actual["path"], digest)

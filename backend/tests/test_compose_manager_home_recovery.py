@@ -41,7 +41,7 @@ def pending_copy(compose, session, home):
         "INSERT INTO storage_space_file_operations(space_id,operation_id,actor_kind,actor_id,generation,phase,request,created_at) "
         f"SELECT h.id,{sql(operation)},'human',{sql(session.user['id'])},h.generation,'pending',"
         "json_build_object('action','copy','source_id',s.id,'source_generation',s.generation,'source_path','input.txt',"
-        "'destination_id',h.id,'destination_path','uploads/recovery-example.txt','acknowledge_disclosure',true),now() - interval '6 minutes' "
+        "'destination_id',h.id,'destination_path','library/recovery-example.txt','acknowledge_disclosure',true),now() - interval '6 minutes' "
         f"FROM storage_spaces h, storage_spaces s WHERE h.id={sql(home)} AND s.id={sql(source)}"
     )
     return operation
@@ -126,15 +126,13 @@ def test_manager_accepts_files_with_a_retained_workspace(compose, session, workl
                 stream = clients.submit(stream_run, session, path, joined)
                 assert joined.wait(10)
             operation = pending_copy(compose, session, home)
+            # The owner sees the change on the synth's Files tab and accepts the files as they are.
+            (listed,) = [row for row in session.request("GET", f"/api/agent-instances/{agent['id']}/files/recovery").json()["operations"] if row["operation_id"] == operation]
+            assert (listed["action"], listed["place"]) == ("copy", "library")
             session.request(
                 "POST",
-                f"/api/spaces/{home}/recovery",
-                json={
-                    "generation": generation,
-                    "operation_id": operation,
-                    "acknowledge_uncertain_outcome": True,
-                    "file_change_only": True,
-                },
+                f"/api/agent-instances/{agent['id']}/files/recovery",
+                json={"generation": generation, "operation_id": operation, "acknowledge_uncertain_outcome": True},
             )
             predicate = f"space_id={sql(home)} AND operation_id={sql(operation)} AND generation={generation}"
             outcome = compose.psql("SELECT phase,result->>'resolution',result->>'actor_kind',result->>'actor_id' FROM storage_space_file_operations WHERE " + predicate)
