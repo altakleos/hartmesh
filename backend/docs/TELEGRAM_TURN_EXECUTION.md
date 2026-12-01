@@ -1,5 +1,8 @@
 # Managed turn execution
 
+Where this guide says Use or Inspect, read access to the agent; where it says Manage,
+read its owner.
+
 A Telegram message to the ordinary chat or a custom agent runs through the existing
 channel manager and sender. `ChatTurns` (`app/telegram_bots/turns.py`) owns it from
 the accepted input to its last delivery, with the queue, Stop and Try again. Files,

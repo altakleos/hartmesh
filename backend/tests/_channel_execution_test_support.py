@@ -22,6 +22,7 @@ from deerflow.agent_instances.conversations import AgentConversations
 from deerflow.config import app_config as app_config_module
 from deerflow.config.app_config import AppConfig, set_app_config
 from deerflow.persistence.agent_instances.model import AgentConversationRow, AgentDefinitionRevisionRow, AgentInstanceRow
+from deerflow.persistence.agent_instances.work import AgentWorkRow
 from deerflow.persistence.base import Base
 from deerflow.persistence.spaces.model import SpaceRow
 from deerflow.persistence.thread_meta.memory import MemoryThreadMetaStore
@@ -30,7 +31,7 @@ from deerflow.runtime.runs.store.memory import MemoryRunStore
 
 OWNER_ID = "00000000-0000-0000-0000-00000000000a"
 THREAD_ID = "channel-execution-owned-thread"
-TABLES = [AgentDefinitionRevisionRow.__table__, SpaceRow.__table__, AgentInstanceRow.__table__, AgentConversationRow.__table__]
+TABLES = [AgentDefinitionRevisionRow.__table__, SpaceRow.__table__, AgentInstanceRow.__table__, AgentWorkRow.__table__, AgentConversationRow.__table__]
 
 
 class ControlledProvider:
