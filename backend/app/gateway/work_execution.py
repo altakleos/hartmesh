@@ -27,13 +27,18 @@ async def activate_work(request, *, instance_id, work_id, body, admission=None):
     """
     from app.gateway.agent_conversations import execution_for_run
     from app.gateway.routers.agent_instances import _service
+    from app.gateway.routers.spaces import _actor
     from deerflow.agent_instances.work import AgentWork
     from deerflow.agent_instances.work_execution import WorkExecution
 
     work = AgentWork(await _service(request))
     service = WorkExecution(work)
     replay = await service.activation_exists(work_id, body.operation_id)
-    execution = await execution_for_run(request, body.thread_id, require_ready=not replay)
+    thread_id = getattr(body, "thread_id", None)
+    if thread_id is None:
+        actor = await _actor(request)
+        thread_id = (await request.app.state.agent_conversations.assignment(actor=actor, instance_id=instance_id, work_id=work_id))["thread_id"]
+    execution = await execution_for_run(request, thread_id, require_ready=not replay)
     if execution is None or execution.instance.id != instance_id:
         raise AgentDenied("Activation requires this AI employee's bound conversation")
     scope = await activate_work_run(request, service, execution, work_id, body, admission=admission)
@@ -126,7 +131,7 @@ async def activate_work_run(request, service, execution, work_id, body, *, admis
             if not scope.retired:
                 record = await start_run(
                     RunCreateRequest(input={"messages": [{"role": "user", "content": ACTIVATION_MESSAGE}]}),
-                    body.thread_id,
+                    execution.thread_id,
                     request,
                     idempotency_key="agent-work:" + scope.attempt_id,
                     require_existing_thread=True,

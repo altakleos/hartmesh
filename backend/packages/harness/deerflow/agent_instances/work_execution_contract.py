@@ -12,12 +12,13 @@ class ActivateWork(StrictModel):
     operation_id: Key
     expected_revision: Revision
     expected_assignment_revision: Revision
-    thread_id: str = Field(min_length=1, max_length=64)
+    thread_id: str | None = Field(default=None, min_length=1, max_length=64)
 
     @field_validator("thread_id")
     @classmethod
     def valid_thread(cls, value):
-        validate_thread_id(value)
+        if value is not None:
+            validate_thread_id(value)
         return value
 
 

@@ -65,10 +65,17 @@ class HumanInput:
                 "can_recover_management": bool(can_write and manager),
                 "can_respond": bool(current and can_write and response_eligible),
                 "can_manage": bool(current and can_write and manager),
+                "can_answer": bool(current and can_write and manager),
+                "can_decide": bool(current and can_write and manager),
                 "execution_available": False,
                 "assessment_available": False,
             },
         )
+
+    @staticmethod
+    def _bucket(value, row):
+        """The list of the owner's that a question is on: waiting for a reply, or answered and not checked yet."""
+        return row.state if value["can_answer"] and row.state in {"pending", "answered"} else None
 
     async def _lookup(self, session, actor, request_id, *, owner=False, lock=False):
         candidate = await session.get(HumanInputRequestRow, request_id)
@@ -111,9 +118,7 @@ class HumanInput:
             stream = await session.stream(query.execution_options(yield_per=100))
             async for row, parent, work in stream:
                 value = await self._project(session, actor, parent, work, row, can_write=can_write)
-                addressed = row.recipient_id == actor.subject_id and not value["needs_routing"] and can_write
-                personal = addressed and (value["can_respond"] if row.purpose == "information" else value["can_manage"])
-                bucket = "routing" if value["needs_routing"] and value["can_manage"] else row.state if personal and row.state in {"pending", "answered"} else None
+                bucket = self._bucket(value, row)
                 if bucket:
                     counts[bucket] += 1
                 if view == "all" or bucket == view:
@@ -154,10 +159,7 @@ class HumanInput:
                     rows = list((await session.execute(query)).all())
                     for row, parent, work in rows:
                         value = await self._project(session, actor, parent, work, row, can_write=can_write)
-                        addressed = row.recipient_id == actor.subject_id and not value["needs_routing"] and can_write
-                        personal = addressed and (value["can_respond"] if row.purpose == "information" else value["can_manage"])
-                        bucket = "routing" if value["needs_routing"] and value["can_manage"] else row.state if personal and row.state in {"pending", "answered"} else None
-                        if view == "all" or bucket == view:
+                        if view == "all" or self._bucket(value, row) == view:
                             found.append((value, row))
                             if len(found) > limit:
                                 break

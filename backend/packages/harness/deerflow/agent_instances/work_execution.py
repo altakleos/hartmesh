@@ -145,7 +145,7 @@ class WorkExecution:
 
     async def reserve(self, *, execution, work_id, request: ActivateWork, before_admit: Callable[[str], None] | None = None, on_rollback: Callable[[], None] | None = None, admission=None):
         request = ActivateWork.model_validate(request.model_dump())
-        if request.thread_id != execution.thread_id or not execution.execution_allowed:
+        if request.thread_id not in {None, execution.thread_id} or not execution.execution_allowed:
             raise AgentDenied("Activation requires the admitted conversation", reason="conversation-mismatch")
         await execution.authority.validate(execution)
 
