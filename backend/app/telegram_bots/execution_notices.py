@@ -56,7 +56,7 @@ def execution_notice(act, *, original=None, dispatch=None):
         if act.state in {"refused", "conflict"}:
             if act.reason == "busy":
                 return ExecutionNotice("start.busy_gave_up", restart=True, preview=True)
-            key = _START_REASONS.get(act.reason, "denied.other" if act.reason in {"denied", "unavailable", "grant-required", "not-visible"} else "unavailable.fix" if act.reason == "execution-unavailable" else "tap.failed")
+            key = _START_REASONS.get(act.reason, "denied.start" if act.reason in {"denied", "unavailable", "grant-required", "not-visible"} else "unavailable.fix" if act.reason == "execution-unavailable" else "tap.failed")
             again = act.reason in {"run-limit", "restarting", "storage-busy", "files-full", "lifecycle-pending"}
             return ExecutionNotice(key, restart=again, preview=key == "start.changed" or again)
     elif act.kind == "stop":

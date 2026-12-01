@@ -457,7 +457,7 @@ class ModelSource:
                 if (
                     fresh is None
                     or _canonical_primary(fresh.model_dump(mode="json")) != _canonical_primary(proof.output.model_dump(mode="json"))
-                    or private.part["source_ref"].get("key") not in {"file.out_failed", "file.too_large_out", "file.no_access"}
+                    or private.part["source_ref"].get("key") not in {"file.out_failed", "file.out_busy", "file.too_large_out", "file.no_access"}
                 ):
                     raise SourceGone
                 return None

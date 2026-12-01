@@ -141,6 +141,92 @@ async def test_installed_result_press_drafts_once_without_saving_work_or_inventi
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "work_exports,change",
+    [("done_suggestion_event", "handed_over"), ("waiting_suggestion_event", "as_sent"), ("waiting_suggestion_event", "takes_over"), ("waiting_suggestion_event", "handed_over")],
+    indirect=["work_exports"],
+)
+async def test_an_old_result_card_drafts_for_everyone_with_access_whoever_owns_the_synth(work_exports, monkeypatch, change):
+    """A done card's reader owns the synth; a waiting card's reader only has access."""
+    import json
+
+    from test_telegram_callback_commands import press
+    from test_telegram_notification_runtime import runtime
+
+    from app.gateway.auth.models import User
+
+    e, calls = work_exports, []
+    owner = await runtime(e)
+
+    async def model(**kwargs):
+        calls.append(kwargs)
+        return json.dumps({"objective": "Review the older evidence next.", "success_criteria": "List verified references"})
+
+    monkeypatch.setattr("app.telegram_bots.assign.run_oneshot_llm", model)
+    monkeypatch.setattr("app.telegram_bots.assign.get_app_config", lambda: e.live.config)
+    try:
+        _plans, identity, selected = await ready_suggestion(e)
+        if change == "takes_over":
+            async with e.db.sessions.begin() as writer:
+                await e.db.hold(writer, e.link.agent_ref, e.link.owner_user_id, "owner")
+        elif change == "handed_over":
+            other = str((await e.live.users.create_user(User(email="next-owner@example.com"))).id)
+            async with e.db.sessions.begin() as writer:
+                await e.db.hold(writer, e.link.agent_ref, e.link.owner_user_id, "shared")
+                await e.db.hold(writer, e.link.agent_ref, other, "owner")
+        e.channel.bot.request.enqueue("answerCallbackQuery", result=True)
+        assert await e.channel.handle_update(press(e, 940, selected.id, message_id=911))
+        await e.channel._drain_ingress()
+        assert len(calls) == 1, e.channel.bot.request.calls[-1]
+        async with e.db.sessions() as reader:
+            root = await reader.scalar(select(TelegramActRow))
+            assert root.body["source"] == "suggestion" and root.body["origin"]["anchor_outbox_id"] == identity
+            card = await reader.scalar(select(TelegramOutboxRow).where(TelegramOutboxRow.payload["assignment_intent"]["draft_id"].as_string() == root.id))
+        message(e.channel.bot.request, identity=941)
+        e.delivery_clock.advance(2)
+        assert await e.sender.tick() == 1
+        await e.sender.drain()
+        assert not e.dispatch_errors, e.dispatch_errors
+        async with e.db.sessions() as reader:
+            assert (await reader.get(TelegramOutboxRow, card.id)).state == "sent"
+    finally:
+        await owner.stop()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("work_exports", ["done_suggestion_event"], indirect=True)
+async def test_every_press_without_access_says_the_synth_is_not_available(work_exports, monkeypatch):
+    """Also the second press, and after the bot has noticed that access is gone."""
+    from test_telegram_callback_commands import press
+    from test_telegram_notification_runtime import runtime
+
+    e = work_exports
+    owner = await runtime(e)
+
+    async def model(**_kwargs):
+        raise AssertionError("a person without access cannot draft")
+
+    monkeypatch.setattr("app.telegram_bots.assign.run_oneshot_llm", model)
+    try:
+        _plans, _identity, selected = await ready_suggestion(e)
+        async with e.db.sessions.begin() as writer:
+            await e.db.hold(writer, e.link.agent_ref, e.link.owner_user_id, None)
+        for update, noticed in ((950, False), (951, False), (952, True)):
+            if noticed:
+                e.channel.link = await e.db.links.set_health(e.link.id, "agent_unavailable", holds=True, expected_token_revision=e.link.token_revision)
+            before = len(e.channel.bot.request.calls)
+            e.channel.bot.request.enqueue("answerCallbackQuery", result=True)
+            assert await e.channel.handle_update(press(e, update, selected.id, message_id=911))
+            await e.channel._drain_ingress()
+            sent = e.channel.bot.request.calls[before:]
+            assert [(call.endpoint, call.parameters.get("text")) for call in sent] == [("answerCallbackQuery", "This synth is not available to you.")], update
+        async with e.db.sessions() as reader:
+            assert not list(await reader.scalars(select(TelegramActRow)))
+    finally:
+        await owner.stop()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("work_exports", ["done_suggestion_event"], indirect=True)
 @pytest.mark.parametrize("mode", ["fallback", "edit"])
 async def test_suggestion_private_draft_keeps_real_manual_criteria_and_edit_inputs(work_exports, monkeypatch, mode):

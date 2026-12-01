@@ -80,12 +80,14 @@ async def test_result_file_upload_precedes_card_and_arms_controls_after_whole_ac
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("work_exports", ["review"], indirect=True)
-async def test_a_stored_source_is_not_read_while_the_synths_files_are_busy(work_exports, monkeypatch):
+@pytest.mark.parametrize("answer", ["resident", "pending"])
+async def test_a_stored_source_is_not_read_while_the_synths_files_are_busy(work_exports, monkeypatch, answer):
     from test_telegram_bot_adapter import message
 
     from app.telegram_bots import work_result_upload as upload
-    from app.telegram_bots.render import render_plain
+    from app.telegram_bots.render import render
     from deerflow.agent_instances.contract import ResidentFilesBusy
+    from deerflow.spaces.service import SpaceOperationPending
 
     e = work_exports
     identity = await prepare_delivery(e)
@@ -93,7 +95,7 @@ async def test_a_stored_source_is_not_read_while_the_synths_files_are_busy(work_
 
     async def busy(**kwargs):
         asked.append(kwargs["space_id"])
-        raise ResidentFilesBusy("Fixture employee")
+        raise ResidentFilesBusy("Fixture employee") if answer == "resident" else SpaceOperationPending("A file change is pending")
 
     async def no_wait(read, **kwargs):
         return await retry(read, **{**kwargs, "retry_max_seconds": 0})
@@ -112,7 +114,8 @@ async def test_a_stored_source_is_not_read_while_the_synths_files_are_busy(work_
     async with e.db.sessions() as reader:
         row = await reader.get(TelegramOutboxRow, identity)
     sent = [call.parameters["text"] for call in sdk.calls if call.endpoint == "sendMessage"]
-    assert any(render_plain("file.out_failed", "en", file="result.txt") in text for text in sent), (row.state, row.parts, sent, e.dispatch_errors)
+    expected = render("file.out_busy", "en-US", name=e.instance.name, file="result.txt", product=e.channel._services.product_name)
+    assert expected in sent, (row.state, row.parts, sent, e.dispatch_errors)
     assert e.channel._services.file_bytes_budget.used == 0
 
 

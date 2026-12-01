@@ -41,13 +41,14 @@ def result_family(item):
 
 
 def fresh_result_projection(reader, link, item, source):
+    """The card's current facts for drafting. Everyone with access may give an assignment, so who owns the synth is not asked."""
     if result_family(item) == "result_notice_basis":
         from app.telegram_bots.result_notice_sources import ResultNoticeProjection
 
-        return ResultNoticeProjection(reader, link, item, source)
+        return ResultNoticeProjection(reader, link, item, source, any_owner=True)
     from app.telegram_bots.work_result_recovery import _ResultRecoveryProjection
 
-    return _ResultRecoveryProjection(replace(source, work={**source.work, "result_identity": item.payload["work_result_identity"], "result_navigation": item.payload["work_result_navigation"]}))
+    return _ResultRecoveryProjection(replace(source, work={**source.work, "result_identity": item.payload["work_result_identity"], "result_navigation": item.payload["work_result_navigation"]}), any_owner=True)
 
 
 class SuggestionAdmissionProjection:

@@ -148,7 +148,7 @@ async def test_current_save_retry_preserves_unknown_delegation(capture_environme
         if change == "capability":
             identity = await denial_for(e, retry, original.id, "query-7122")
             await settle_denial(e, identity, retired=False)
-        key = "agent.paused" if change == "paused" else "access.agent_off" if change == "access" else "denied.other"
+        key = "agent.paused" if change == "paused" else "access.agent_off" if change == "access" else "denied.start"
         supervisor = await e.owner_account()
         assert render(key, "en-US", name=e.instance.name, product=e.host.product_name, supervisor=str(supervisor.email)) in [call.parameters.get("text") for call in e.normal.calls[before:] if call.endpoint == "sendMessage"]
         if no_due:

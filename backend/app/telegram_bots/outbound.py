@@ -18,6 +18,7 @@ from app.telegram_bots.settings import silent_now
 from deerflow.agent_instances.contract import AgentDenied, Refusal
 from deerflow.spaces.contract import SpaceConflict, SpaceDenied
 from deerflow.spaces.filesystem import FileTooLarge
+from deerflow.spaces.service import SpaceOperationPending
 from deerflow.utils.file_io import await_drained
 
 logger = logging.getLogger(__name__)
@@ -39,9 +40,14 @@ def _hash_files(files):
         files = data = None
 
 
-def _unavailable(prepared, *, reason="source-unavailable", oversize=False):
+def _unavailable(prepared, *, reason="source-unavailable", oversize=False, busy=False):
     name = ", ".join(member["filename"] for member in prepared.files)[:4096]
-    return SourceUnavailable(source_ref={"key": "file.too_large_out" if oversize else "file.out_failed", "values": {"file": name}}, reason=reason)
+    return SourceUnavailable(source_ref={"key": "file.too_large_out" if oversize else "file.out_busy" if busy else "file.out_failed", "values": {"file": name}}, reason=reason)
+
+
+def files_busy(error) -> bool:
+    """Whether this is the files answering ``storage-busy``: they are being changed."""
+    return isinstance(error, SpaceOperationPending) or isinstance(error, Refusal) and error.reason == "storage-busy"
 
 
 async def retry_export(read, *, current, retry_seconds, retry_max_seconds, clock=monotonic, sleep=asyncio.sleep):
@@ -246,7 +252,7 @@ async def send_file_part(channel, saved, capture) -> list[int]:
         # Artifact 403/404 and transport failures are file-source outcomes;
         # they must never masquerade as Telegram blocking or token rejection.
         _forget_exception(error)
-        failure = "upload-ambiguous" if upload_started else "source-unavailable"
+        failure = "upload-ambiguous" if upload_started else "busy" if instance and files_busy(error) else "source-unavailable"
     finally:
         data = buffers = hash_inputs = None
         if batch is not None:
@@ -267,7 +273,7 @@ async def send_file_part(channel, saved, capture) -> list[int]:
         await services.outbox.replace_output_parts(expected, replacements, reason="photo-classification")
         raise DeliveryClaimRetired()
     if failure is not None:
-        raise _unavailable(prepared, reason="source-changed" if failure == "source-changed" else "source-unavailable", oversize=failure == "oversize")
+        raise _unavailable(prepared, reason="source-changed" if failure == "source-changed" else "source-unavailable", oversize=failure == "oversize", busy=failure == "busy")
     if outcome is None:
         raise PermanentDeliveryError("invalid-output-upload")
     if outcome.failure is None:

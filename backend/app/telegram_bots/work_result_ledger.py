@@ -41,7 +41,7 @@ def initial_ledger(parts):
 def _warning(parent, key, file, navigation=None):
     from app.telegram_bots.work_result_navigation import navigation_url
 
-    if key not in {"file.no_access", "file.out_failed", "file.too_large_out"}:
+    if key not in {"file.no_access", "file.out_failed", "file.out_busy", "file.too_large_out"}:
         raise ValueError("invalid-result-file-warning")
     address = navigation_url(navigation) if key != "file.no_access" else None
     return {

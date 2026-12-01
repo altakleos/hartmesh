@@ -222,7 +222,7 @@ class SavedStartProof:
             meta.decision.check_snapshot(user, [row[self.column + 16] for row in rows])
             if instance.name != meta.values.get("name", instance.name) or (settings.locale, settings.timezone) != (meta.settings.locale, meta.settings.timezone):
                 raise DeliveryRetry(timedelta(seconds=1))
-            if meta.key == "denied.other":
+            if meta.key in {"denied.start", "denied.other"}:
                 if instance.status != "active" or not access or (self.required_routes or {"agents:write"}).issubset(meta.decision.held):
                     raise ProductSourceRetired()
             elif meta.key == "stop.not_yours":
@@ -279,13 +279,13 @@ class WorkSavedRefusals:
                     return None
                 key = "denied.change" if management_kind == "edit" else "denied.withdraw"
             elif composite and not required_routes.issubset(decision.held):
-                key = "denied.other"
+                key = "denied.start"
             elif composite and execution_failure is not None:
                 if execution_failure.text_key not in _UNAVAILABLE:
                     raise ProductSourceRetired()
                 key = execution_failure.text_key
             elif assignment and "agents:write" not in decision.held:
-                key = "denied.other"
+                key = "denied.start"
             else:
                 return None
             identity = view
@@ -324,7 +324,7 @@ class WorkSavedRefusals:
             or type(intent["version"]) is not int
             or intent["version"] != 1
             or type(intent["key"]) is not str
-            or intent["key"] not in _LIFECYCLE | _UNAVAILABLE | {"denied.other", "denied.change", "denied.withdraw", "stop.not_yours"}
+            or intent["key"] not in _LIFECYCLE | _UNAVAILABLE | {"denied.start", "denied.other", "denied.change", "denied.withdraw", "stop.not_yours"}
         ):
             raise ProductSourceRetired()
         if "gesture" in intent and (type(intent["gesture"]) is not dict or set(intent["gesture"]) != {"callback_id", "query_id"}):

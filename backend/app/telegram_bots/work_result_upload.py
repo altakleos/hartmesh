@@ -6,7 +6,7 @@ from telegram.error import BadRequest, Forbidden, InvalidToken, NetworkError
 
 from app.telegram_bots.adapter import LongRetryAfter, SendContext
 from app.telegram_bots.files import OutputBatch, classify_output_photo
-from app.telegram_bots.outbound import _hash_files, _logged, retry_export
+from app.telegram_bots.outbound import _hash_files, _logged, files_busy, retry_export
 from app.telegram_bots.outbound_upload import _forget_exception, upload_output
 from app.telegram_bots.producer import DeliveryClaimRetired, DeliveryEligibility, DeliveryRetry, PermanentDeliveryError, ProductSourceRetired, SourceUnavailable
 from app.telegram_bots.work_file_exports import authorize_work_file_batch, prepare_work_file_export
@@ -155,7 +155,7 @@ async def send_result_file(channel, saved, capture):
         failure = "file.too_large_out"
     except Exception as error:
         _forget_exception(error)
-        failure = "ambiguous" if upload_started else "file.out_failed"
+        failure = "ambiguous" if upload_started else "file.out_busy" if files_busy(error) else "file.out_failed"
     finally:
         data = buffers = hash_inputs = None
         if batch is not None:

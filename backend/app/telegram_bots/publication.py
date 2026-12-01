@@ -229,6 +229,7 @@ async def fixed_source(host, link, key):
         values = {"name": view.name, "reader_is_administrator": await await_drained(is_administrator(link.owner_user_id))}
     elif link.agent_kind == "instance" and key in {
         "start.ws_1",
+        "denied.start",
         "denied.other",
         "denied.change",
         "denied.withdraw",
@@ -247,6 +248,7 @@ async def fixed_source(host, link, key):
         "file.files_full",
         "file.files_busy",
         "file.not_active",
+        "file.out_busy",
         "file.same",
         "file.saved_ask",
         "file.saved",
@@ -263,6 +265,7 @@ async def fixed_source(host, link, key):
             "net.blocked",
             "file.files_full",
             "file.too_large_in",
+            "denied.start",
             "denied.other",
             "denied.change",
             "denied.withdraw",

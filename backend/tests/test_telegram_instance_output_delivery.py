@@ -10,7 +10,7 @@ from uuid import uuid4
 import pytest
 import pytest_asyncio
 from _telegram_repository_test_support import db as db
-from sqlalchemy import update
+from sqlalchemy import select, update
 from test_telegram_instance_file_admission import file_admission as file_admission
 from test_telegram_instance_file_exports import exports as exports
 from test_telegram_instance_output_planning import instance_output
@@ -21,7 +21,7 @@ from test_telegram_output_planning import png_header
 from app.telegram_bots.files import FileBytesBudget
 from app.telegram_bots.model_source import ModelSource
 from app.telegram_bots.producer import OutboxSender
-from deerflow.persistence.telegram_bots.model import TelegramOutboxRow
+from deerflow.persistence.telegram_bots.model import TelegramCallbackRow, TelegramOutboxRow
 
 pytestmark = pytest.mark.asyncio
 
@@ -268,12 +268,14 @@ async def test_claim_replaced_at_volume_boundary_never_reads_bytes(delivery, mon
     assert e.channel._services.file_bytes_budget.used == 0
 
 
-@pytest.mark.parametrize("storage_busy", [False, True])
+@pytest.mark.parametrize("contention", ["conflict", "resident", "pending"])
 @pytest.mark.parametrize("succeed", [False, True])
-async def test_busy_files_keep_one_reservation_and_never_publish_a_new_turn(delivery, monkeypatch, succeed, storage_busy):
+async def test_busy_files_keep_one_reservation_and_never_publish_a_new_turn(delivery, monkeypatch, succeed, contention):
     from app.telegram_bots import outbound
+    from app.telegram_bots.render import render
     from deerflow.agent_instances.contract import ResidentFilesBusy
     from deerflow.spaces.contract import SpaceConflict
+    from deerflow.spaces.service import SpaceOperationPending
 
     e = delivery
     budget = e.channel._services.file_bytes_budget
@@ -286,7 +288,7 @@ async def test_busy_files_keep_one_reservation_and_never_publish_a_new_turn(deli
     async def conflict(**kwargs):
         attempts.append((elapsed[0], budget.used))
         if not succeed or len(attempts) < 3:
-            raise ResidentFilesBusy("Fixture employee") if storage_busy else SpaceConflict("File maintenance")
+            raise {"resident": ResidentFilesBusy("Fixture employee"), "pending": SpaceOperationPending("A file change is pending"), "conflict": SpaceConflict("File maintenance")}[contention]
         return await read(**kwargs)
 
     async def sleep(seconds):
@@ -313,6 +315,23 @@ async def test_busy_files_keep_one_reservation_and_never_publish_a_new_turn(deli
     assert e.native_reads == (["outputs/result.txt"] if succeed else [])
     assert e.bus.inbound_queue.qsize() == initial_inputs
     assert bool([call for call in e.sdk.calls if call.endpoint == "sendDocument"]) is succeed
+    if succeed:
+        return
+    # Files that answer storage-busy say they are being changed; any other contention keeps the plain failure.
+    key = "file.out_failed" if contention == "conflict" else "file.out_busy"
+    warning = item.parts[-1]
+    assert warning["source_ref"] == {"key": key, "values": {"file": "result.txt"}}
+    assert warning["file_retry_source"] and warning["callback_group_id"]
+    view = await e.file_service.get(actor=e.actor, instance_id=e.link.agent_ref)
+    notice = [call.parameters for call in e.sdk.calls if call.endpoint == "sendMessage"][-1]
+    assert notice["text"] == render(key, "en-US", name=view.name, file="result.txt", product=e.channel._services.product_name)
+    assert [button["text"] for line in notice["reply_markup"]["inline_keyboard"] for button in line][0] == "Send again"
+    services = e.channel._services
+    async with e.db.sessions() as reader:
+        control = await reader.scalar(select(TelegramCallbackRow).where(TelegramCallbackRow.group_id == warning["callback_group_id"], TelegramCallbackRow.kind == "file_retry"))
+    guard = (await e.host.capture(e.link, thread_id=e.thread_id, endpoint_id=e.http_client.endpoint_id)).read_guard
+    _record, file = await services.outbox.read_file_retry(e.link, control.id, callbacks=services.callbacks, guard=guard)
+    assert file["filename"] == "result.txt"
 
 
 async def test_protected_employee_upload_sets_sdk_content_protection(delivery):
