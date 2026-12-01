@@ -180,6 +180,10 @@ async def test_stop_notice_reformats_when_midnight_passes_during_final_preparati
     e.sender.outbox.clock = clock.now
     async with e.db.sessions.begin() as writer:
         (await writer.get(TelegramPersonSettingsRow, e.link.owner_user_id)).timezone = "UTC"
+        # The simulated rollover tests formatting, so queue the notification
+        # on the same clock to keep its 24-hour expiry outside the test.
+        row = await writer.get(TelegramOutboxRow, item.id)
+        row.created_at = row.not_before = clock.now()
     await prepare(e, item=item)
     sources = e.channel._services.work_news_sources
     original, reads = sources.settings.get, []

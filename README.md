@@ -2950,6 +2950,10 @@ The page reuses the existing `/api/console` APIs; their optional cost and curren
 fields and server-side pricing configuration remain supported.
 See [dashboard behavior and design](frontend/docs/token-usage-dashboard.md).
 
+Streamed chats through the DeepSeek adapter count each token once when the
+provider repeats cumulative usage. The adapter also preserves reported
+cache-read and cache-write counts in message usage metadata.
+
 ### Workspace
 
 The workspace keeps a collapsed icon sidebar visible on narrow screens. Its

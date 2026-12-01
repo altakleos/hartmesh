@@ -7,19 +7,47 @@ subsequent API calls, which causes errors with APIs that require reasoning_conte
 on all assistant messages when thinking mode is enabled.
 """
 
-from collections.abc import Mapping
+from collections.abc import AsyncIterator, Iterator, Mapping
+from contextlib import aclosing, closing, contextmanager
+from contextvars import ContextVar
 from typing import Any
 from urllib.parse import urlsplit
 
 import openai
 from langchain_core.language_models import LanguageModelInput
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, AIMessageChunk
+from langchain_core.messages.ai import UsageMetadata, add_usage, subtract_usage
 from langchain_core.outputs import ChatGenerationChunk, ChatResult
 from langchain_deepseek import ChatDeepSeek
 
 from deerflow.config.managed_model_providers import MOONSHOT_K31_MODELS
 from deerflow.models.assistant_payload_replay import restore_assistant_payloads, restore_reasoning_content
 from deerflow.models.openai_response import OpenAIEmptyChoicesMixin
+
+
+class _StreamUsage:
+    """Remember the usage already reported by one streaming request."""
+
+    def __init__(self) -> None:
+        self._reported = UsageMetadata(input_tokens=0, output_tokens=0, total_tokens=0)
+
+    @contextmanager
+    def bind(self) -> Iterator[None]:
+        token = _active_stream_usage.set(self)
+        try:
+            yield
+        finally:
+            _active_stream_usage.reset(token)
+
+    def delta(self, snapshot: UsageMetadata) -> UsageMetadata:
+        increment = subtract_usage(snapshot, self._reported)
+        # Cache counters may be omitted from an intermediate snapshot. Keep
+        # their prior values and own a copy independent of the emitted chunk.
+        self._reported = add_usage(self._reported, increment)
+        return increment
+
+
+_active_stream_usage: ContextVar[_StreamUsage | None] = ContextVar("deepseek_stream_usage", default=None)
 
 
 def _is_moonshot_k31_request(api_base: str | None, payload: dict[str, Any]) -> bool:
@@ -169,33 +197,51 @@ class PatchedChatDeepSeek(GuardedChatDeepSeek):
             input_details["cache_creation"] = cache_write_tokens
         return result
 
+    def _stream(self, *args: Any, **kwargs: Any) -> Iterator[ChatGenerationChunk]:
+        usage = _StreamUsage()
+        with closing(super()._stream(*args, **kwargs)) as chunks:
+            while True:
+                # The parent converts the chunk before callbacks. Restore the
+                # context before yielding so another iterator can run here.
+                with usage.bind():
+                    chunk = next(chunks, None)
+                if chunk is None:
+                    return
+                yield chunk
+
+    async def _astream(self, *args: Any, **kwargs: Any) -> AsyncIterator[ChatGenerationChunk]:
+        usage = _StreamUsage()
+        async with aclosing(super()._astream(*args, **kwargs)) as chunks:
+            while True:
+                with usage.bind():
+                    chunk = await anext(chunks, None)
+                if chunk is None:
+                    return
+                yield chunk
+
     def _convert_chunk_to_generation_chunk(
         self,
         chunk: dict,
         default_chunk_class: type,
         base_generation_info: dict | None,
     ) -> ChatGenerationChunk | None:
-        """Streaming mirror of ``_create_chat_result``'s cache_write restore.
-
-        Streamed runs (the web UI's ``messages-tuple`` mode) build usage
-        metadata in ``_convert_chunk_to_generation_chunk`` ->
-        ``_create_usage_metadata``, which ignores ``cache_write_tokens``
-        (#7426). Restore it the same way for the final usage chunk.
-        """
+        """Preserve cache writes and normalize running totals before callbacks."""
         generation_chunk = super()._convert_chunk_to_generation_chunk(
             chunk,
             default_chunk_class,
             base_generation_info,
         )
-        if generation_chunk is None:
-            return None
-        prompt_details = ((chunk or {}).get("usage") or {}).get("prompt_tokens_details") or {}
-        cache_write_tokens = prompt_details.get("cache_write_tokens")
-        if cache_write_tokens is None:
+        if generation_chunk is None or not isinstance(generation_chunk.message, AIMessageChunk):
             return generation_chunk
-        usage = getattr(generation_chunk.message, "usage_metadata", None)
+        message = generation_chunk.message
+        usage = message.usage_metadata
         if not usage:
             return generation_chunk
-        input_details = usage.setdefault("input_token_details", {})
-        input_details["cache_creation"] = cache_write_tokens
+        prompt_details = ((chunk or {}).get("usage") or {}).get("prompt_tokens_details") or {}
+        cache_write_tokens = prompt_details.get("cache_write_tokens")
+        if cache_write_tokens is not None:
+            usage.setdefault("input_token_details", {})["cache_creation"] = cache_write_tokens
+        stream_usage = _active_stream_usage.get()
+        if stream_usage is not None:
+            message.usage_metadata = stream_usage.delta(usage)
         return generation_chunk

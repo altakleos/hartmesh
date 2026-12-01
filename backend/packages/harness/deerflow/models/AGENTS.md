@@ -193,6 +193,15 @@ Unpaced models and unrelated custom rate limiters keep their wrapper retry polic
 - Resolve the beta header as the SDK does: client defaults, then request `betas` (including an empty list), then `extra_headers`. Match comma-separated beta names exactly; a removed or replaced beta must not relax the budget bound.
 - Automatic allocation replaces the payload's thinking mapping with a copy: LangChain aliases it to `self.thinking`, so in-place writes leak across requests and make smaller per-call output limits fail. `auto_thinking_budget=False` bypasses normalization/validation; absent, disabled and adaptive thinking remain untouched. Coverage: `tests/test_claude_provider_thinking.py`, including native request construction and offline SDK serialization.
 
+### DeepSeek streaming usage
+
+`PatchedChatDeepSeek` subtracts previously reported counters inside chunk
+conversion, after restoring Moonshot's cache-write detail. Keep usage state on
+each sync or async iterator and bind it only while advancing the parent before
+callbacks. Restore the context before yielding so interleaved calls and reused
+provider IDs stay independent. Sparse cache details retain their last reported
+counts. Coverage: `tests/test_patched_deepseek_stream_usage.py`.
+
 ### vLLM Provider (`packages/harness/deerflow/models/vllm_provider.py`)
 
 - `VllmChatModel` subclasses `langchain_openai:ChatOpenAI` for vLLM 0.19.0 OpenAI-compatible endpoints
