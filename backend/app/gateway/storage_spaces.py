@@ -686,6 +686,14 @@ async def _startup_lines(app, *, counts=None):
     for slot, text in status.unverified.items():
         spec = files.catalog.volumes.get(slot)
         logger.warning("storage: space %s (%s) unverified (%s); %s of %s spaces verified", slot, getattr(spec, "kind", None), text, verified, len(files.catalog.volumes))
+    agents = getattr(app.state, "agent_instances", None)
+    if agents is not None:
+        from app.gateway.synth_owner_lines import log_owner_lines
+
+        try:
+            await log_owner_lines(agents._sf, await run_file_io(get_agents_api_config))
+        except Exception:
+            logger.exception("agents: the owners of synths could not be counted")
 
 
 async def _company_role(session):

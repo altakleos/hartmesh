@@ -12,8 +12,10 @@ from sqlalchemy.orm import load_only
 
 from app.gateway.agent_operator_actions import OperatorActions
 from app.gateway.agent_operator_contract import CommandRefused
+from app.gateway.agent_operator_owners import OperatorOwners
 from app.gateway.agent_operator_pending import pending_count, pending_page
 from app.gateway.agent_operator_settlement import OperatorSettlement
+from app.gateway.synth_owner_lines import owner_counts
 from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentInstanceRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow, AgentWorkRow
 from deerflow.persistence.run.model import RunRow
@@ -58,7 +60,7 @@ def inspect_operator_volume(files, binding=None, *, slot=None, managed_home=Fals
     return volume, (usage.f_blocks - usage.f_bfree) * usage.f_frsize, empty
 
 
-class OperatorCommands(OperatorActions, OperatorSettlement):
+class OperatorCommands(OperatorActions, OperatorSettlement, OperatorOwners):
     def __init__(self, *, files, agents, repository, runs, config, adapter=None, adapter_error=None, probe_error=None, fit=None, storage_reason=None, storage_text=None, home):
         self.files, self.agents, self.repository, self.runs, self.config = files, agents, repository, runs, config
         self.adapter, self.adapter_error, self.probe_error = adapter, adapter_error, probe_error
@@ -119,6 +121,9 @@ class OperatorCommands(OperatorActions, OperatorSettlement):
                 result["file_operations_pending"] = await pending_count(session)
                 result["pending_operations"], cursor = await pending_page(session)
                 result["pending_operations_truncated"] = cursor is not None
+                _ownerless, above = await owner_counts(session, self.config.agents_api.synths_per_user)
+                # With synths off the rendered per-person key is 0 and nobody can add one; the start-up lines are silent too.
+                result["owners_over_limit"] = len(above) if self.config.agents_api.synths else 0
                 result["work_attempts_settled"] = await session.scalar(select(func.count()).select_from(AgentWorkEventRow).where(AgentWorkEventRow.action == "attempt_contained", AgentWorkEventRow.created_at >= since))
                 resolution = SpaceFileOperationRow.result["resolution"].as_string()
                 stamp = SpaceFileOperationRow.result["host_settled_at"].as_string()
@@ -230,7 +235,7 @@ class OperatorCommands(OperatorActions, OperatorSettlement):
             )
             open_rows = [item for item in snapshot["attachments"] if item.phase != "fenced" and any(mount.space_id == row.home_id and mount.attachment_id == item.id for mount in snapshot["mounts"])]
             if len(open_rows) > 1:
-                raise RuntimeError("The AI agent has multiple open workspace records")
+                raise RuntimeError("The synth has multiple open workspace records")
             workspace = await self._workspace(open_rows[0]) if open_rows else None
             execution = reason = None
             if row.status not in ("provisioning", "deleted"):
@@ -267,7 +272,7 @@ class OperatorCommands(OperatorActions, OperatorSettlement):
                 )
             )
         await self._require_daemon()
-        return self._answer("list", f"{len(instances)} AI agents listed; {deleted_released} deleted and released", count=len(instances), deleted_released=deleted_released, instances=instances)
+        return self._answer("list", f"{len(instances)} synths listed; {deleted_released} deleted and released", count=len(instances), deleted_released=deleted_released, instances=instances)
 
     async def _verify(self):
         if self.storage_reason == "storage-pool-missing":
@@ -354,7 +359,7 @@ class OperatorCommands(OperatorActions, OperatorSettlement):
         await run_file_io(observed.require_current, self.home)
         return self._answer(
             "status",
-            f"storage {storage}; AI agents {execution}; {len(runs)} runs in flight",
+            f"storage {storage}; synths {execution}; {len(runs)} runs in flight",
             storage=storage,
             storage_reason=reason,
             execution=execution,
@@ -371,6 +376,7 @@ class OperatorCommands(OperatorActions, OperatorSettlement):
             shortfall={"missing": fit.missing, "missing_bytes": fit.missing_bytes, "fits": fit.fits} if any(fit.missing.values()) else None,
             hold=hold,
             instances=instances,
+            owners_over_limit=snapshot["owners_over_limit"],
             releases={"pending": sum(row["use"] == "releasing" for row in slots)},
             sandbox_slots={"limit": self.config.sandbox.replicas, "workspaces_running": workspaces, "chat_sandboxes_running": chats},
             runs_in_flight=len(runs),
