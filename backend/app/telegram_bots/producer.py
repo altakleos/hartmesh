@@ -52,7 +52,7 @@ DELIVERY_RETRY_FIRST_SECONDS = 5
 DELIVERY_RETRY_CAP_SECONDS = 300
 _KINDS = frozenset({"text", "document", "photo", "album", "edit", "card", "pin"})
 _FINAL_PARTS = frozenset({"sent", "unavailable", "retired"})
-_STATUS_KEYS = frozenset({"access.agent_off", "agent.paused", "agent.retired", "unavailable.fix", "unavailable.off", "unavailable.paused", "unavailable.moved", "unavailable.files_unchecked", "refused.interrupted", "custom_agent.deleted"})
+_STATUS_KEYS = frozenset({"access.agent_off", "agent.paused", "unavailable.fix", "unavailable.off", "unavailable.paused", "unavailable.moved", "unavailable.files_unchecked", "refused.interrupted", "custom_agent.deleted"})
 _URL_SOURCES = {
     "link.token_rejected_other": ("web.telegram", "label.open_telegram"),
     "file.out_failed": ("web.conversation", "label.open_conversation"),
@@ -65,7 +65,6 @@ _URL_SOURCES = {
     "refused.files_full": ("web.files", "label.open_files"),
     "file.files_full": ("web.files", "label.open_files"),
     "refused.interrupted_recovery": ("web.files", "label.open_files"),
-    "assign.no_work": ("web.agentSettings", "label.open_agent_settings"),
 }
 _TRANSPORT_RECEIPTS = frozenset({"sent_at", "dispatched_at", "unavailable_reason", "invalid_token_verification_pending", "url_button_fallback", "plain_fallback"})
 _PART_IDENTITY = frozenset({"part_id", "presentation_version", "ordinal", "state", "message_ids"})
@@ -578,7 +577,7 @@ class SourceUnavailable(Exception):
     """
 
     def __init__(self, *, source_ref: dict, reason: str = "source-unavailable") -> None:
-        if reason not in {"source-unavailable", "source-changed"} or set(source_ref) != {"key", "values"} or source_ref["key"] not in {"file.out_failed", "file.too_large_out", "file.no_access"} or not isinstance(source_ref["values"], dict):
+        if reason not in {"source-unavailable", "source-changed"} or set(source_ref) != {"key", "values"} or source_ref["key"] not in {"file.out_failed", "file.too_large_out"} or not isinstance(source_ref["values"], dict):
             raise ValueError("invalid-unavailable-source-notice")
         if set(source_ref["values"]) - {"file", "product"} or any(not isinstance(value, str) or len(value) > 4096 for value in source_ref["values"].values()):
             raise ValueError("invalid-unavailable-source-notice")
@@ -2845,11 +2844,10 @@ class OutboxSender:
                         self._pending(saved)
                         saved.state, saved.failed_reason, saved.closed_at = "failed", "work-question-refresh-required", self.outbox.clock()
             return
-        routing = row.payload.get("work_request_basis", {}).get("version") in {5, 6}
         result_files = "result_notice_basis" in row.payload or "result_files" in row.payload.get("work_request_basis", {})
         news = "work_news_basis" in row.payload
-        if "work_outcome_basis" in row.payload or routing or result_files or news:
-            # Frozen result and routing recipes need source-aware rematerialization. Never
+        if "work_outcome_basis" in row.payload or result_files or news:
+            # Frozen result recipes need source-aware rematerialization. Never
             # replay their ACKed prefix or silently relocate a result.
             async with self.outbox._writer(binding.id) as (writer, _binding):
                 saved = await writer.get(TelegramOutboxRow, row.id, with_for_update=True)
@@ -2857,7 +2855,7 @@ class OutboxSender:
                     self._pending(saved)
                     saved.state, saved.failed_reason, saved.closed_at = (
                         "failed",
-                        "work-news-refresh-required" if news else "work-result-refresh-required" if result_files else "work-routing-refresh-required" if routing else "work-outcome-refresh-required",
+                        "work-news-refresh-required" if news else "work-result-refresh-required" if result_files else "work-outcome-refresh-required",
                         self.outbox.clock(),
                     )
             return

@@ -165,7 +165,10 @@ available file tools. Files survive conversations; clearing recalled memory does
 not remove them. Presenting an output registers a mutable reference: viewing and
 downloading it still require current access to the agent.
 A registered reference does not certify a completed download or immutable bytes.
-References and branches check their destination audience before copying context.
+A conversation with a synth is read only by the people in it. Anyone in it can add a
+colleague who has access, who then reads all of it, and can take it off their own list;
+the last person's removal deletes it. Each message records who sent it, and only that
+person edits it or has it answered again. It is not read into another conversation.
 `/workspace/instances` provides creation, conversations, adopted definitions,
 sharing and scoped memory controls. Suspend
 retains Home data and sharing while qualified storage containment
@@ -174,21 +177,14 @@ current rights. Explicit company copies start with a separate empty Home and mem
 transfer selected files through Spaces and memory through export/import. Existing
 default/custom-agent chats retain their behavior.
 
-[Work records](docs/AGENT_WORK.md) let authorized humans delegate objectives,
-set success criteria and manage an AI employee’s shared commitments across
-conversations. Enable Work in a custom definition’s settings, then explicitly
-adopt that definition for the instance. **Work on this** and **Resume** explicitly
-start an AI employee attempt; saving an assignment or response never starts a run.
-If Work is switched off during a save, its private card explains the refusal and
-keeps the original retry; only the current owner receives a settings link.
-The bundled `hartmesh-work-proposals` extension lets an AI employee ask
-its owner to turn tracked assignments on or off during a web conversation.
-Open the employee’s **Settings** to review the proposed value, adopted revision
-and effective assignment rules. An owner who also owns the source definition
-can adopt the change when the employee is idle.
-Adoption changes this employee's settings and creates zero assignments.
-Existing deployments can enable the extension using its entry in
-`config.example.yaml` and restarting the Gateway.
+[Assignments](docs/AGENT_WORK.md) let everyone with access to a synth give it
+objectives with success criteria, see them all, and start work on them; every synth
+takes them, with no switch. **Work on this** and **Resume** explicitly
+start an attempt, in the assignment's own conversation, which everyone with access
+reads; saving an assignment or response never starts a run. The owner edits,
+decides, accepts and answers the synth's questions. An assignment names files of the
+synth's library, of its assignments or of Company shared; files of a conversation
+are copied to it when it is given from there.
 
 The Work page separates progress, blockers, execution attempts and human review.
 A reviewer’s request-for-changes note stays in later attempts’ context until the
@@ -233,9 +229,9 @@ ordinary chats retain their existing network approval options.
 AI assistants and employees read blocked-site events through their prepared
 workspace provider, so manager prompts and denied-result details reach the same
 conversation path without reading another workspace's events.
-[Attention](docs/HUMAN_INPUT_REQUESTS.md) gives human collaborators addressed
-requests for information, decisions and review, with current-access counts,
-routing recovery and attributed replies. Responses never start an AI employee
+[Attention](docs/HUMAN_INPUT_REQUESTS.md) gives a synth's owner its
+requests for information, decisions and review, and everyone with access a view of
+them, with current-access counts and attributed replies. Responses never start a
 run. Domain rules remain in skills and optional trusted plugins.
 
 The [Storage Spaces foundation](docs/STORAGE_SPACES.md) adds stable resource
@@ -1242,12 +1238,6 @@ open. Unfinished setup attempts appear separately from the normal agent list.
 Their creator can remove them, and maintenance removes attempts older than 24 hours,
 reclaiming any assigned Space after containment and cleanup are confirmed.
 
-In a web conversation, an employee can propose turning tracked assignments
-on or off. In the employee’s **Settings**, its owner can
-review the proposed change, its definition revision and the resulting assignment
-policy. Adoption also requires owning the current definition. The owner can decline an outdated proposal
-and ask for a new one.
-
 An operator hold or unavailable execution blocks new conversations, replies,
 Work activations and lifecycle changes before durable admission. Current grants
 are checked first; exact Work retries retain their recorded admission. Deleting
@@ -2165,30 +2155,33 @@ decision receipt shows what you chose and when you decided, in your Telegram
 settings timezone. A protected availability notice reveals the assignment after
 you tap **Show**. Starting it requires a separate press.
 
-On an employee's Access tab, managers can allow Telegram, prevent forwarding and
-saving, or turn it off after confirming the connected-bot count. This policy
-remains editable during an execution hold. Personal assistants follow their
-existing access settings.
+Every synth has a Telegram setting. Its owner can allow Telegram, prevent forwarding
+and saving, or turn it off after confirming the connected-bot count; the people it is
+shared with read the setting, and a synth without an owner keeps it. It remains
+editable during an execution hold.
 
-Assistant and employee list preparation reads the bound person’s discovery page,
-filters chat access and shows at most twenty agents, with the person’s own
-assistants first. Names link to the person’s bot or its Telegram settings row.
-Role and Work details require permission to inspect; waiting counts include only
-questions the person can answer. Queued lists recheck access before delivery,
-and obsolete lists retire without delaying later replies. The ordinary bot offers
-`/assistants` and `/employees`; `/work`, `/assign` and `/status` point to those
-chats without starting an assignment. Existing bots receive the updated command
-menu at their next start.
+The ordinary bot offers `/synths`, which lists at most twenty synths: those the person
+owns first, then those shared with them. Names link to the person’s bot or its Telegram
+settings row. Waiting counts include only questions the person can answer, which are
+those of the synths they own. Queued lists recheck access before delivery,
+and obsolete lists retire without delaying later replies. `/work`, `/assign` and
+`/status` point to those chats without starting an assignment; `/assistants` and
+`/employees` are unknown commands now. Every bot receives the updated command
+menu at the next start.
+
+The first message and `/privacy` say who reads the conversation. On a shared synth they
+also say what it remembers and who can see that; a private synth says that nobody but
+its owner can use it. A person a synth is no longer shared with reads only that the
+synth is not available to them, and their chat works again when it is shared again.
 
 Account-policy checks and run configuration preparation keep file reads off the
 Gateway event loop so Telegram admission can continue serving other requests.
 When the Gateway stops, it waits for Telegram bot-link and delivery-queue
 writes to commit or roll back and return their database connections.
 
-Connected AI assistants and AI employees can now message you when a question,
-result or problem needs your attention. Reply to questions, review complete
-results and files, decide, accept results, request changes, or pass a question to
-an eligible colleague. Decisions and acceptance require explicit confirmation;
+Connected synths can message you when a question,
+result or problem needs your attention. The owner replies to questions, reviews complete
+results and files, decides, accepts results and requests changes. Decisions and acceptance require explicit confirmation;
 answering a question never starts or resumes an assignment. Type `/work` (or
 `/status`) to list assignments and open their details. Detail cards offer Start,
 Resume and Stop when your current access allows them. Use `/assign` followed by
@@ -2214,11 +2207,12 @@ part is delivered, and retains its original event through restart.
 If an assignment changes before you press Start, the bot shows its complete
 current preview and asks for a new Start press. An older button without a saved
 assignment version also refreshes the preview before it can start work.
-If execution or conversation context changes during admission, Start can make
-a bounded recovery while preserving the assignment you approved. An uncertain
-launch retains its original operation; Cancel fences its recovery too.
+Start runs the assignment in its own conversation. If the synth changes during
+admission, Start can make one bounded recovery while preserving the assignment you
+approved. An uncertain launch retains its original operation; Cancel fences its recovery
+too. A Start saved before the upgrade is not sent: the chat says so, and you start again.
 Eligible saved answers, decisions and requests for changes also offer Resume
-beneath the current preview. Managers can open Change after a cannot-help reply
+beneath the current preview. The owner can open Change after a cannot-help reply
 or an attempt that ended without a result; saving the edit remains a separate press.
 When an answer and running assignments are active, `/stop` offers The answer,
 an assignment, or Everything. With only assignments, choose one or Everything
@@ -2226,8 +2220,7 @@ when several can be stopped. Choices retain their original targets through
 restart; a later answer or attempt cannot inherit them. Expired choices require
 a new gesture, while an uncertain cancellation keeps its original receipt.
 Ordinary messages continue into the conversation when no assignment prompt is waiting.
-When Work is enabled and you can inspect the agent, a handover can produce a
-proposed assignment card. Start now, Save for later and Edit remain explicit
+A handover can produce a proposed assignment card. Start now, Save for later and Edit remain explicit
 choices; Just answer continues in the same conversation. The proposal itself
 saves no assignment and starts no work.
 Agent-bot menus put `/work` and `/assign` first; `/status` remains a typed alias.
@@ -2269,7 +2262,8 @@ prompt and displaying the heard text before the complete review card and its con
 
 ![Assignment proposal in a synthetic conversation](docs/images/assignment-proposal.png)
 
-Notifications follow current access and the employee's Telegram policy. Protected
+Notifications follow current access and the synth's Telegram policy. A question goes
+to the synth's owner, in the chat, the morning summary and the count of waiting items. Protected
 notifications reveal their details only after Show, and their files remain
 protected. Digests combine related notices, progress messages follow the current
 attempt, and optional morning summaries show completed work and items waiting
@@ -2293,9 +2287,9 @@ a baseline without announcing old questions or results. Later restarts preserve
 unread events and pending delivery. The first summary can include questions
 that still need you, subject to your preferences and current access.
 
-Instance site-permission cards require current Manage access when planned, sent
-and answered. Withdrawing Manage keeps an unsent card from appearing and prevents
-its buttons from submitting another answer; the person is directed to a manager.
+Site-permission cards of a synth go to its owner, checked when planned, sent
+and answered. Another owner keeps an unsent card from appearing and prevents
+its buttons from submitting another answer; the person is directed to the owner.
 Cards still come only from a verified pending network request.
 When a site is blocked without a card, the completed reply is followed by notices
 for at most three distinct sites. Each notice explains how the recipient can ask
@@ -2303,9 +2297,9 @@ for access; it grants no permission and creates no action record.
 If the turn ends with a question or permission card, its files and controls arrive
 first. Answering that question does not cancel an earlier blocked-site notice.
 
-An agent's Telegram policy can be read and stored through the browser-session API
-by its owner. The browser-session API now accepts instance bots after current
-chat access, employee policy and execution readiness checks, before validating
+A synth's Telegram policy is stored through the browser-session API by its owner.
+The browser-session API accepts a synth's bots after current
+access, policy and execution readiness checks, before validating
 the token. It rechecks access and policy in the atomic writer. The host publication
 path checks the
 connecting person's current access and original instance conversation binding,
@@ -2328,10 +2322,9 @@ file access and content protection after limiter waits. A person without access
 receives the text answer and a plain file-access explanation. Only Space
 contention retries automatically; other failures offer the appropriate saved
 notice or explicit Send again control.
-Instance presentation names the assistant or employee, explains who can read
+The chat names the synth, explains who can read
 the conversation, and offers web links according to the person's access.
-Role labels require permission to inspect the adopted definition.
-Stored employee policy also governs existing instance links: protected messages
+The stored policy also governs existing instance links: protected messages
 carry Telegram's content protection, and switching Telegram off stops polling.
 Restoring it discards messages accumulated while it was off.
 Instance links survive lost chat access, a pause, retirement, and temporary
@@ -2354,14 +2347,14 @@ and keep the original message for an explicit retry. Provider names use the publ
 product identity; native diagnostic text is never included.
 
 Each person can connect a Telegram bot of their own to the ordinary chat, their
-custom agents, and AI assistants or AI employees they can chat with. A bot answers only that person, and its conversations are
+custom agents, and the synths they own or are shared with them. A bot answers only that person, and its conversations are
 ordinary conversations that also appear on the web. The Compose bundle offers this
 unless `HARTMESH_TELEGRAM=off`. Its [README](deploy/compose/README.md#telegram-bots)
 covers the keys, the secret that protects bot tokens, the operator's commands, the log
 and what is kept.
 
 Bots are managed under **Settings → Telegram**, which lists the ordinary
-chat, accessible AI assistants and AI employees, and custom agents. **Connect Telegram** walks through BotFather, the token
+chat, the person's synths, and custom agents. **Connect Telegram** walks through BotFather, the token
 and pressing Start; the Telegram entry in the sidebar, a card on the new-chat page and
 a button on a custom agent's card lead to the same place. A link a bot sends can be
 opened signed out: after sign-in the person lands on the page it named. The
@@ -4790,13 +4783,14 @@ SDK clients that cannot add top-level request fields may send the same list as
 tool is enabled. When it is, the web composer shows a "Reference a conversation"
 button next to the attachment button: pick up to three of your recent
 conversations, and they are attached to the next message only, shown as chips
-in the composer and in the transcript. There is no automatic history search. See
+in the composer and in the transcript. A conversation with a synth can be
+neither read this way nor read others. There is no automatic history search. See
 [configuration](backend/docs/CONFIGURATION.md#reading-referenced-conversations)
 and the [request contract](backend/docs/API.md#referencing-a-previous-conversation).
 
 ### Share a conversation with your company
 
-Open the conversation and select **Share with everyone**. For a conversation with an AI assistant or AI employee, you need to be its owner and in that conversation. The confirmation lists the participants HartMesh can identify and which files the agent handed back in that conversation. Review their current names and sizes before confirming. A file in the agent’s Home can change after the message that first presented it.
+Open the conversation and select **Share with everyone**. The confirmation lists which files the assistant handed back in that conversation. Review their current names and sizes before confirming. A conversation with a synth is not shared this way: add a colleague to it instead. One that was published before stays, and is removed as before.
 
 Anyone with access to Company shared can read the published messages and download those files. Open and Download use the exact publication shown in the shared conversation. If someone removes or replaces the transcript or a file, its link reports that it is no longer available. Later messages and edits stay in the original conversation. You can remove the published copy from Company shared. If another operation is changing Shared, publishing and removal retry from the first storage check and share one wait budget of up to a minute.
 

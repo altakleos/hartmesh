@@ -9,28 +9,29 @@ from langchain.tools import ToolRuntime, tool
 from langchain_core.messages import AIMessage, ToolMessage
 from langgraph.graph import END
 from langgraph.types import Command
-from pydantic import StringConstraints, field_validator
+from pydantic import Field, StringConstraints, field_validator, model_serializer
 
 from deerflow.agent_instances.conversations import AGENT_EXECUTION_CONTEXT_KEY, AgentExecution
-from deerflow.agent_instances.work_contract import Statement, StrictModel
+from deerflow.agent_instances.run_paths import run_paths
+from deerflow.agent_instances.work_contract import Statement, StrictModel, WorkSource
 from deerflow.utils.messages import is_real_user_message
 
-WebPageKey = Literal["access", "files", "memory", "conversations", "work", "agentSettings", "addAssistant", "addEmployee", "telegram", "scheduled", "account", "timezone"]
+WebPageKey = Literal["files", "memory", "conversations", "work", "agentSettings", "addSynth", "telegram", "scheduled", "account", "timezone"]
 
 
 @tool
 def show_web_page(page: WebPageKey, runtime: ToolRuntime[dict | None]) -> ToolMessage:
     """Offer the person a link that opens one page of the web app.
 
-    Use it when the person asks for something that is done on a page: who has
-    access, the files, what is remembered, earlier conversations, assignment
-    history, settings, adding an AI assistant or an AI employee, Telegram bots,
+    Use it when the person asks for something that is done on a page: the files,
+    what is remembered, earlier conversations, assignment history, a synth's
+    settings and who it is shared with, creating a synth, Telegram bots,
     scheduled tasks, the account. Answer what you can answer yourself. Name the
     page; never write an address.
     """
     context = runtime.context or {}
     is_instance = isinstance(context.get(AGENT_EXECUTION_CONTEXT_KEY), AgentExecution)
-    if not is_instance and (page in {"access", "files", "work", "agentSettings"} or (page == "memory" and context.get("agent_name"))):
+    if not is_instance and (page in {"files", "work", "agentSettings"} or (page == "memory" and context.get("agent_name"))):
         return ToolMessage(name="show_web_page", tool_call_id=runtime.tool_call_id, content="That page does not exist in this chat.")
     return ToolMessage(
         name="show_web_page",
@@ -41,14 +42,8 @@ def show_web_page(page: WebPageKey, runtime: ToolRuntime[dict | None]) -> ToolMe
 
 
 def chat_tools(execution: AgentExecution) -> list:
-    """Tools for a normal conversation with an AI assistant or AI employee."""
-    from deerflow.config.agents_config import AgentConfig
-
-    tools = [show_web_page, save_to_library]
-    policy = AgentConfig.model_validate(execution.definition.config).work_policy
-    if execution.work is None and policy is not None and policy.enabled:
-        tools.append(propose_assignment)
-    return tools
+    """Tools for a normal conversation with a synth."""
+    return [show_web_page, save_to_library, propose_assignment] if execution.work is None else [show_web_page, save_to_library]
 
 
 _HELPER_REFUSAL = "Only the synth itself can save to the library, not a helper."
@@ -131,6 +126,25 @@ class ProposeAssignment(StrictModel):
     success_criteria: Statement
     due_text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)] | None = None
     due_at: datetime | None = None
+    files: list[Annotated[str, StringConstraints(min_length=2, max_length=1200, pattern=r"^/")]] = Field(default_factory=list, max_length=16)
+
+    @field_validator("files")
+    @classmethod
+    def canonical_files(cls, value):
+        # An unclear path, or one twice, could not be copied once confirmed.
+        if len(set(value)) != len(value):
+            raise ValueError("Each file is named once")
+        for path in value:
+            WorkSource.relative_path(path[1:])
+        return value
+
+    @model_serializer(mode="wrap")
+    def _without_no_files(self, handler):
+        # A card that names no file is stored as every card before it was.
+        values = handler(self)
+        if not values.get("files"):
+            values.pop("files", None)
+        return values
 
     @field_validator("due_at")
     @classmethod
@@ -152,7 +166,10 @@ def propose_assignment(proposal: ProposeAssignment, runtime: ToolRuntime[dict | 
     do not propose again. due_at: only when the person's words give a day. Work
     it out from the person's local date given in this conversation, with that
     zone's offset; a day without a time is 18:00. Otherwise leave it empty and
-    put the person's words in due_text.
+    put the person's words in due_text. files: the files of this conversation
+    the work needs, as absolute paths in your working directory. They are copied
+    to the assignment when the person confirms it, and everyone with access to
+    you can then open them.
     """
     marks = proposal_marks(runtime.state.get("messages", []))
     response = marks.get("assignment_card_response")
@@ -162,10 +179,16 @@ def propose_assignment(proposal: ProposeAssignment, runtime: ToolRuntime[dict | 
     cards = marks.get("shows_cards")
     if not isinstance(cards, list) or "assignment_card" not in cards:
         return ToolMessage(name="propose_assignment", tool_call_id=identity, content="This conversation cannot show an assignment card. Do the request here.")
+    if proposal.files:
+        workspace = (run_paths(runtime.context) or {}).get("workspace_path")
+        elsewhere = next((path for path in proposal.files if workspace is None or not path.startswith(workspace + "/")), None)
+        if elsewhere is not None:
+            return ToolMessage(name="propose_assignment", tool_call_id=identity, status="error", content=f"Only files in {workspace or 'a synth conversation'} can be named on the card: {elsewhere}")
     draft = proposal.model_dump(mode="json")
     lines = [proposal.objective, proposal.success_criteria]
     if proposal.due_text or proposal.due_at:
         lines.append(proposal.due_text or proposal.due_at.isoformat())
+    lines.extend(proposal.files)
     lines.append("Nothing is saved or started until the person confirms it.")
     return Command(
         update={

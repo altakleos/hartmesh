@@ -10,6 +10,7 @@ from sqlalchemy import select
 
 from app.telegram_bots.attention_authority import _SCOPE
 from app.telegram_bots.producer import _safe_json
+from app.telegram_bots.questions import answerable
 from app.telegram_bots.settings import SettingsRepository
 from app.telegram_bots.work_requests import present_request
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied
@@ -33,9 +34,9 @@ class WorkRequestPlans:
     async def _plan(self, link, *, request_id, dedupe_key):
         source = await self.reader.read_request(link, request_id)
         request = source.request
-        if request["state"] != "pending" or request["needs_routing"] or request["recipient_id"] != link.owner_user_id:
+        if request["state"] != "pending":
             raise AgentConflict("The request no longer needs this notification")
-        if not (request["can_respond"] if request["purpose"] == "information" else request["can_manage"]):
+        if not answerable(request):
             raise AgentDenied("The request is unavailable")
         settings = await self.settings.get(link.owner_user_id)
         if settings is None:

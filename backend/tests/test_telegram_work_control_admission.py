@@ -92,7 +92,6 @@ async def test_two_answer_choices_reserve_one_group_before_any_response(work_del
             question="Which guide?",
             reason="A source is needed",
             expected_response="A reference",
-            recipient_id=e.link.owner_user_id,
             choices=["Guide A", "Guide B"],
         ),
     )
@@ -121,8 +120,7 @@ async def test_late_admission_change_rolls_back_choice_and_journal(work_delivery
     from datetime import UTC, datetime
 
     from app.telegram_bots.callbacks import CallbackRefused
-    from app.telegram_bots.producer import DeliveryRetry
-    from deerflow.agent_instances.contract import AgentDenied
+    from app.telegram_bots.producer import DeliveryRetry, ProductSourceRetired
     from deerflow.persistence.agent_instances.work import AgentWorkRow
     from deerflow.persistence.telegram_bots.model import TelegramBotLinkRow
 
@@ -146,7 +144,7 @@ async def test_late_admission_change_rolls_back_choice_and_journal(work_delivery
         return result
 
     monkeypatch.setattr(controller.acts, "_stage_work_act", withdraw)
-    with pytest.raises({"revision": DeliveryRetry, "grant": AgentDenied, "pause": CallbackRefused}[change]):
+    with pytest.raises({"revision": DeliveryRetry, "grant": ProductSourceRetired, "pause": CallbackRefused}[change]):
         await stage(e, controller, callback)
     assert changed
     async with e.db.sessions() as reader:
@@ -237,7 +235,6 @@ async def test_decision_confirmation_records_only_the_displayed_choice(work_deli
             question="Which guide?",
             reason="A choice is needed",
             expected_response="One decision",
-            recipient_id=e.link.owner_user_id,
             choices=["Guide A", "Guide B"],
         ),
     )

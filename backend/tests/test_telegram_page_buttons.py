@@ -76,8 +76,8 @@ def public_address(monkeypatch):
 def test_buttons_are_the_first_three_offers_and_a_page_with_no_address_is_left_out():
     assert page_buttons(("memory", "conversations", "scheduled", "telegram"), link()) == [("label.open_memory", MEMORY), ("label.open_conversations", CONVERSATIONS), ("label.open_scheduled", SCHEDULED)]
     assert page_buttons(("memory", "scheduled"), link("custom_agent", "reader")) == [("label.open_scheduled", SCHEDULED)], "Memory has no page on a custom agent's bot, and no other page takes its place"
-    assert page_buttons(("addEmployee",), link()) == []
-    assert page_buttons(("addEmployee",), link(), reader_is_administrator=True) == [("label.add_employee", BASE + "/workspace/employees")]
+    assert page_buttons(("addSynth",), link()) == [("label.add_synth", BASE + "/workspace/synths")]
+    assert page_buttons(("access", "addAssistant", "addEmployee"), link("instance", "a" * 32), permissions="owner") == [], "A conversation from before can still name a page that is gone"
     assert page_buttons(("nonsense",), link()) == []
 
 
@@ -315,9 +315,10 @@ async def test_a_result_the_model_never_read_is_still_output_the_reply_must_carr
         prepare_verified_reply(record, projection(record, structured=("terminal_field",)))
 
 
-@pytest.mark.parametrize("held,expected", [(None, []), ("shared", ["work"]), ("owner", ["work", "access", "settings"])])
+@pytest.mark.parametrize("held,expected", [(None, []), ("shared", [["work"], ["settings"]]), ("owner", [["work"], ["settings", "memory"], ["settings"]])])
 def test_instance_model_page_offers_follow_access_and_the_owner(held, expected):
     from urllib.parse import parse_qs, urlsplit
 
-    offered = page_buttons(("work", "access", "agentSettings"), link("instance", "a" * 32), permissions=held, ceilings=frozenset())
-    assert [parse_qs(urlsplit(address).query)["tab"][0] for _, address in offered] == expected
+    offered = page_buttons(("work", "memory", "agentSettings"), link("instance", "a" * 32), permissions=held, ceilings=frozenset({"memory:read"}))
+    queries = [parse_qs(urlsplit(address).query) for _, address in offered]
+    assert [query["tab"] + query.get("section", []) for query in queries] == expected

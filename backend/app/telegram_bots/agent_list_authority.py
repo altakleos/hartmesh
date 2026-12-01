@@ -10,14 +10,14 @@ from app.telegram_bots.callbacks import CallbackRefused
 from deerflow.agent_instances import agent_access
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.telegram_bots.model import TelegramBotLinkRow, TelegramOutboxRow
-from deerflow.persistence.user.access import DisabledIdentityRow, RoleLimitRow, issuer_key
+from deerflow.persistence.user.access import DisabledIdentityRow
 from deerflow.persistence.user.model import UserRow
 
 
 def validate_basis(basis):
-    if type(basis) is not dict or set(basis) != {"version", "owner_user_id", "custody", "targets", "open_bots", "administrator"} or type(basis["version"]) is not int or basis["version"] != 1:
+    if type(basis) is not dict or set(basis) != {"version", "owner_user_id", "targets", "open_bots"} or type(basis["version"]) is not int or basis["version"] != 2:
         raise CallbackRefused()
-    if type(basis["owner_user_id"]) is not str or not basis["owner_user_id"] or basis["custody"] not in {"personal", "company"} or type(basis["administrator"]) is not bool:
+    if type(basis["owner_user_id"]) is not str or not basis["owner_user_id"]:
         raise CallbackRefused()
     if type(basis["targets"]) is not list or len(basis["targets"]) > 20 or type(basis["open_bots"]) is not dict:
         raise CallbackRefused()
@@ -64,7 +64,7 @@ def source_basis(source):
         for bot in source.bots
         if bot.owner_user_id == source.snapshot.owner_user_id and bot.agent_kind == "instance" and bot.agent_ref in targets and type(bot.bot_username) is str and re.fullmatch(r"[A-Za-z0-9_]{5,32}", bot.bot_username)
     }
-    return validate_basis({"version": 1, "owner_user_id": source.snapshot.owner_user_id, "custody": source.snapshot.custody, "targets": deepcopy(list(source.facts)), "open_bots": bots, "administrator": source.administrator})
+    return validate_basis({"version": 2, "owner_user_id": source.snapshot.owner_user_id, "targets": deepcopy(list(source.facts)), "open_bots": bots})
 
 
 async def check_targets(host, link, writer, owner, *, basis, captured=None):
@@ -81,10 +81,9 @@ async def check_targets(host, link, writer, owner, *, basis, captured=None):
     targets = {target["id"]: target for target in basis["targets"]}
     bot, instance, grant, owned = TelegramBotLinkRow, AgentInstanceRow, agent_access.people(), aliased(TelegramBotLinkRow)
     query = (
-        select(bot, UserRow, DisabledIdentityRow, RoleLimitRow, instance, grant.c.access, owned)
+        select(bot, UserRow, DisabledIdentityRow, instance, grant.c.access, owned)
         .join(UserRow, UserRow.id == bot.owner_user_id)
         .outerjoin(DisabledIdentityRow, or_(DisabledIdentityRow.subject == UserRow.id, DisabledIdentityRow.subject == UserRow.oauth_id))
-        .outerjoin(RoleLimitRow, RoleLimitRow.subject == UserRow.oauth_id)
         .outerjoin(instance, instance.id.in_(targets) if targets else false())
         .outerjoin(grant, and_(grant.c.instance_id == instance.id, grant.c.user_id == bot.owner_user_id))
         .outerjoin(owned, and_(owned.agent_kind == "instance", owned.agent_ref == instance.id, owned.owner_user_id == bot.owner_user_id))
@@ -101,20 +100,12 @@ async def check_targets(host, link, writer, owner, *, basis, captured=None):
         owner.check_snapshot(user, [row[2] for row in rows])
     except AccessOff:
         raise CallbackRefused() from None
-    limited = any(row[3] is not None and row[3].role != "admin" and (not user.oauth_issuer or row[3].issuer == issuer_key(user.oauth_issuer)) for row in rows) if user.oauth_id and user.oauth_provider else False
-    administrator = user.system_role == "admin" and not limited
     scope = ("id", "owner_user_id", "agent_kind", "agent_ref", "bot_id", "token_revision", "binding_generation", "connection_id", "telegram_user_id", "chat_id")
-    if (
-        any(getattr(current, name) != getattr(link, name) for name in scope)
-        or current.state != "connected"
-        or current.health != "ok"
-        or administrator != basis["administrator"]
-        or getattr(host.authority.app.state, "agent_instances", None) is not agents
-    ):
+    if any(getattr(current, name) != getattr(link, name) for name in scope) or current.state != "connected" or current.health != "ok" or getattr(host.authority.app.state, "agent_instances", None) is not agents:
         raise CallbackRefused()
     found = set()
     for row in rows:
-        target, permissions, own_bot = row[4:7]
+        target, permissions, own_bot = row[3:6]
         if target is None:
             continue
         expected = targets.get(target.id)
@@ -128,7 +119,7 @@ async def check_targets(host, link, writer, owner, *, basis, captured=None):
     if captured is not None:
         from app.telegram_bots.producer import Outbox
 
-        fresh = Outbox._sending(current, rows[0][7], link_id=link.id, part_id=captured.part["part_id"], claim_owner=captured.claim_owner, claim_id=captured.claim_id, token_revision=captured.token_revision)
+        fresh = Outbox._sending(current, rows[0][6], link_id=link.id, part_id=captured.part["part_id"], claim_owner=captured.claim_owner, claim_id=captured.claim_id, token_revision=captured.token_revision)
         if fresh != captured or captured.item.payload.get("agent_list_basis") != basis:
             raise CallbackRefused()
     return True

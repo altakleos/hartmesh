@@ -37,22 +37,14 @@ async def queued(e):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("work_exports", ["review_event", "review_empty_event"], indirect=True)
-@pytest.mark.parametrize("routed", [False, True])
-async def test_settled_review_event_sends_files_then_arms_review_controls(work_exports, routed):
+@pytest.mark.parametrize("named", [False, True])
+async def test_settled_review_event_sends_files_then_arms_review_controls(work_exports, named):
     from app.telegram_bots.work_review_event_delivery import WorkReviewEventDelivery
+    from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow
 
     e = work_exports
-    if routed:
-        from uuid import uuid4
-
-        from deerflow.agent_instances.human_input_contract import RequestCommand
-
-        request = await e.reader.read_request(e.link, e.result["human_input_request_id"])
-        await e.human.command(
-            actor=e.actor,
-            request_id=request.request["id"],
-            request=RequestCommand(operation_id=uuid4().hex, action="route", expected_revision=request.seen["revision"], expected_request_revision=request.seen["request_revision"], recipient_id=e.actor.subject_id),
-        )
+    async with e.db.sessions.begin() as writer:
+        (await writer.get(HumanInputRequestRow, e.result["human_input_request_id"])).recipient_id = e.actor.subject_id if named else None
     plans, identity = await queued(e)
     delivery = WorkReviewEventDelivery(plans)
     assert await delivery.materialize(e.link, identity)

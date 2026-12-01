@@ -13,15 +13,15 @@ from app.telegram_bots.adapter import TelegramBotChannel
     [
         ("new.done", "en", "Send /privacy"),
         ("new.done_instance", "en", "Send /privacy"),
-        ("hello.employee", "en", "Send /privacy"),
-        ("hello.assistant", "zh-CN", "/privacy"),
+        ("hello.synth", "en", "Send /privacy"),
+        ("hello.synth", "zh-CN", "/privacy"),
         ("privacy.full", "en", "the conversation on the web"),
         ("privacy.full", "zh-CN", "网页"),
     ],
 )
 async def test_render_uses_live_authority_and_only_current_connection_names(monkeypatch, key, locale, text):
     link = SimpleNamespace(agent_kind="instance", agent_ref="agent", owner_user_id="person", binding_generation=1)
-    authority = SimpleNamespace(instance_send_policy=AsyncMock(return_value="allowed"), instance_view=AsyncMock(return_value=SimpleNamespace(name="Robin")))
+    authority = SimpleNamespace(instance_send_policy=AsyncMock(return_value="allowed"), instance_view=AsyncMock(return_value=SimpleNamespace(name="Robin", sharing="shared", owner_id=None, access="shared")))
     services = SimpleNamespace(product_name="Workspace", authority=authority, settings=SimpleNamespace(get=AsyncMock(return_value=SimpleNamespace(locale=locale))))
     monkeypatch.setattr(presentation, "connections_enabled", lambda: True)
     monkeypatch.setattr(presentation, "visible_connections", lambda instance: [{"name": "Notes & Files", "host": "private.example.test"}])
@@ -37,7 +37,7 @@ async def test_render_uses_live_authority_and_only_current_connection_names(monk
 @pytest.mark.asyncio
 async def test_no_names_when_access_or_feature_off_and_no_old_chat_broadcast(monkeypatch):
     link = SimpleNamespace(agent_kind="instance", agent_ref="a", owner_user_id="person", binding_generation=1)
-    auth = SimpleNamespace(instance_send_policy=AsyncMock(return_value="off"), instance_view=AsyncMock())
+    auth = SimpleNamespace(instance_send_policy=AsyncMock(return_value="off"), instance_view=AsyncMock(return_value=SimpleNamespace(name="Robin", sharing="shared", owner_id=None, access="shared")))
     channel = SimpleNamespace(_services=SimpleNamespace(product_name="Workspace", authority=auth, settings=SimpleNamespace(get=AsyncMock(return_value=SimpleNamespace(locale="en")))))
     monkeypatch.setattr(presentation, "visible_connections", lambda *_: pytest.fail("no connection read is authorized"))
     for enabled, kind, key in [(True, "instance", "new.done"), (False, "instance", "privacy.full"), (True, "lead_agent", "privacy.full"), (True, "instance", "hello.again")]:

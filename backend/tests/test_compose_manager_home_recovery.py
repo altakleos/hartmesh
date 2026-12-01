@@ -110,7 +110,7 @@ def test_manager_accepts_files_with_a_retained_workspace(compose, session, workl
                     )
                 else:
                     work = delegate(session, context, "acceptance:work:final:" + token)
-                    activate(session, context, work)
+                    thread = context["thread_id"] = activate(session, context, work)["thread_id"]
                 eventually(waiting.is_file, timeout=45, interval=0.1)
                 assert workspace(compose, context)[0] == original
                 live = json.loads(

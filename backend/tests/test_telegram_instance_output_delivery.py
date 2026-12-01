@@ -269,9 +269,11 @@ async def test_claim_replaced_at_volume_boundary_never_reads_bytes(delivery, mon
     assert e.channel._services.file_bytes_budget.used == 0
 
 
+@pytest.mark.parametrize("storage_busy", [False, True])
 @pytest.mark.parametrize("succeed", [False, True])
-async def test_space_conflicts_keep_one_reservation_and_never_publish_a_new_turn(delivery, monkeypatch, succeed):
+async def test_busy_files_keep_one_reservation_and_never_publish_a_new_turn(delivery, monkeypatch, succeed, storage_busy):
     from app.telegram_bots import outbound
+    from deerflow.agent_instances.contract import ResidentFilesBusy
     from deerflow.spaces.contract import SpaceConflict
 
     e = delivery
@@ -285,7 +287,7 @@ async def test_space_conflicts_keep_one_reservation_and_never_publish_a_new_turn
     async def conflict(**kwargs):
         attempts.append((elapsed[0], budget.used))
         if not succeed or len(attempts) < 3:
-            raise SpaceConflict("File maintenance")
+            raise ResidentFilesBusy("Fixture employee") if storage_busy else SpaceConflict("File maintenance")
         return await read(**kwargs)
 
     async def sleep(seconds):
@@ -311,6 +313,7 @@ async def test_space_conflicts_keep_one_reservation_and_never_publish_a_new_turn
     assert e.reservations == [(50_000_000,)] and budget.used == 0
     assert e.native_reads == ([e.stored] if succeed else [])
     assert e.bus.inbound_queue.qsize() == initial_inputs
+    assert bool([call for call in e.sdk.calls if call.endpoint == "sendDocument"]) is succeed
 
 
 async def test_protected_employee_upload_sets_sdk_content_protection(delivery):

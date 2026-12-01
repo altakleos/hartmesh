@@ -3,14 +3,16 @@
 import pytest
 
 from app.telegram_bots.outbound import retry_export
+from deerflow.agent_instances.contract import ResidentFilesBusy, ResidentFilesFull
 from deerflow.spaces.contract import SpaceConflict, SpaceDenied, SpaceNotFound
 from deerflow.spaces.filesystem import FilesystemUnavailable, FileTooLarge
 
 pytestmark = pytest.mark.asyncio
 
 
+@pytest.mark.parametrize("busy", [SpaceConflict("File maintenance"), ResidentFilesBusy("Fixture employee")])
 @pytest.mark.parametrize("succeed", [False, True])
-async def test_only_conflict_repeats_at_the_configured_interval_until_deadline(succeed):
+async def test_only_busy_files_repeat_at_the_configured_interval_until_deadline(succeed, busy):
     now, attempts, checks = [0], [], []
 
     async def current():
@@ -24,17 +26,17 @@ async def test_only_conflict_repeats_at_the_configured_interval_until_deadline(s
         attempts.append(now[0])
         if succeed and len(attempts) == 3:
             return b"original"
-        raise SpaceConflict("File maintenance")
+        raise busy
 
     if succeed:
         assert await retry_export(read, current=current, retry_seconds=3, retry_max_seconds=6, clock=lambda: now[0], sleep=sleep) == b"original"
     else:
-        with pytest.raises(SpaceConflict):
+        with pytest.raises(type(busy)):
             await retry_export(read, current=current, retry_seconds=3, retry_max_seconds=6, clock=lambda: now[0], sleep=sleep)
     assert attempts == checks == [0, 3, 6]
 
 
-@pytest.mark.parametrize("error", [SpaceDenied, SpaceNotFound, FileTooLarge, FileNotFoundError, FilesystemUnavailable, RuntimeError])
+@pytest.mark.parametrize("error", [SpaceDenied, SpaceNotFound, FileTooLarge, FileNotFoundError, FilesystemUnavailable, RuntimeError, ResidentFilesFull])
 async def test_other_export_failures_never_repeat(error):
     attempts = []
 

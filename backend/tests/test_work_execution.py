@@ -11,7 +11,7 @@ from test_agent_instances import set_access
 from test_agent_work_records import command, delegate
 from test_agent_work_records import work as work
 
-from deerflow.agent_instances.contract import AgentConflict, AgentDenied
+from deerflow.agent_instances.contract import AgentConflict, AgentDenied, AssignmentConversation, NotOwner
 from deerflow.agent_instances.conversations import AgentConversations
 from deerflow.agent_instances.work_execution import WorkExecution
 from deerflow.agent_instances.work_execution_contract import ActivateWork, ReportWork
@@ -26,14 +26,14 @@ async def execution(work):
         for model in (ThreadMetaRow, AgentConversationRow, AgentConversationParticipantRow):
             await c.run_sync(lambda connection, table=model.__table__: table.create(connection, checkfirst=True))
     authority = AgentConversations(service.agents)
-    chat = await authority.create(actor=ALICE, instance_id=instance.id, creation_id=operation())
-    admitted = await authority.execution(actor=ALICE, thread_id=chat["thread_id"])
     row = await delegate(service, instance)
+    chat = await authority.assignment(actor=ALICE, instance_id=instance.id, work_id=row["id"])
+    admitted = await authority.execution(actor=ALICE, thread_id=chat["thread_id"])
     return WorkExecution(service), admitted, row, sf
 
 
 def activation(execution, row, **changes):
-    return ActivateWork(operation_id=operation(), expected_revision=row["revision"], expected_assignment_revision=row["assignment_revision"], thread_id=execution.thread_id, **changes)
+    return ActivateWork(operation_id=operation(), expected_revision=row["revision"], expected_assignment_revision=row["assignment_revision"], **changes)
 
 
 def run_record(admitted, scope, *, status="success"):
@@ -242,7 +242,14 @@ async def test_a_work_attempt_run_carries_the_autonomous_interaction_mode(execut
         body = RunCreateRequest(
             input={"messages": [{"role": "user", "content": "Continue"}]}, config={"configurable": {"interaction_mode": "interactive"}, "context": {"interaction_mode": "interactive"}}, context={"interaction_mode": "interactive"}
         )
-        record = await services.start_run(body, admitted.thread_id, request, work_attempt=scope)
+        thread_id = admitted.thread_id
+        if not is_attempt:
+            # Nobody types into the assignment's conversation, whichever route named it.
+            with pytest.raises(AssignmentConversation) as typed:
+                await services.start_run(body, thread_id, request)
+            assert (typed.value.reason, typed.value.status, typed.value.extra) == ("assignment-conversation", 409, {"work_id": row["id"]})
+            thread_id = (await admitted.authority.create(actor=ALICE, instance_id=admitted.instance.id))["thread_id"]
+        record = await services.start_run(body, thread_id, request, work_attempt=scope)
         await record.task
         runner.assert_awaited_once()
         actual = runner.await_args.kwargs["config"]
@@ -292,7 +299,7 @@ async def test_stop_is_admitted_to_the_requester_and_to_the_owner_only(execution
         assert result["assignment_revision"] == current["assignment_revision"] and result["status"] == current["status"]
         assert result["next_action"] == current["next_action"]
     else:
-        with pytest.raises(AgentDenied):
+        with pytest.raises(NotOwner if held is not None else AgentDenied):
             await service.work.command(actor=actor, instance_id=admitted.instance.id, work_id=current["id"], request=body, can_stop=True)
         async with sf() as session:
             assert (await session.get(AgentWorkAttemptRow, scope.attempt_id)).status == "running"
@@ -488,7 +495,7 @@ async def test_stop_replay_rechecks_current_rights_and_cancellation_ceiling(exec
     await set_access(sf, admitted.instance.id, actor, "owner")
     await service.work.command(actor=actor, instance_id=admitted.instance.id, work_id=current["id"], request=body, can_stop=True)
     await set_access(sf, admitted.instance.id, actor, held)
-    with pytest.raises(AgentDenied):
+    with pytest.raises(NotOwner if held == "shared" else AgentDenied):
         await service.work.command(actor=actor, instance_id=admitted.instance.id, work_id=current["id"], request=body, can_stop=can_stop)
 
 
@@ -714,7 +721,7 @@ async def test_revoked_audience_prevents_candidate_promotion_but_settles_attempt
 
     service, admitted, row, sf = execution
     files = service.work.agents.files
-    common = await files.create(actor=ALICE, name="Common files", custody=Custody.personal(ALICE), mode=MutationMode.NATIVE)
+    common = await files.create(actor=ALICE, name="Common files", custody=Custody.company(), mode=MutationMode.NATIVE)
     await files.registry.set_grant(actor=ALICE, space_id=common.id, expected_generation=common.generation, subject=BOB, permissions=Permission.READ, acknowledge_existing_data=True)
     scope = await service.reserve(execution=admitted, work_id=row["id"], request=activation(admitted, row))
     admitted = replace(admitted, work=scope)

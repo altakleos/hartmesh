@@ -55,11 +55,12 @@ async def test_actual_review_result_suggestion_drafts_from_its_final_sdk_control
         e.channel.bot.request.enqueue("answerCallbackQuery", result=True)
         assert await e.channel.handle_update(press(e, 982, selected.id, message_id=981))
         await e.channel._drain_ingress()
-        assert len(calls) == int(held is not None)
+        # A review waits for the synth's owner, so its card drafts nothing once the person no longer owns it.
+        assert len(calls) == int(held == "owner")
         async with e.db.sessions() as reader:
             roots = list(await reader.scalars(select(TelegramActRow)))
-            assert len(roots) == int(held is not None)
-            if held is None:
+            assert len(roots) == int(held == "owner")
+            if held != "owner":
                 return
             assert roots[0].body["source"] == "suggestion" and not roots[0].operation_ids
             assert roots[0].body["origin"]["anchor_outbox_id"] == identity

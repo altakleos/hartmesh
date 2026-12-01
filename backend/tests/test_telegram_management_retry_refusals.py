@@ -421,9 +421,9 @@ async def second_unknown_withdrawal(e):
     from _telegram_compose_turn_support import PERSON
     from telegram import Update
 
+    from app.telegram_bots.work_start_contract import StartWork as ActivateWork
     from deerflow.agent_instances.work_contract import DelegateWork
     from deerflow.agent_instances.work_execution import WorkExecution
-    from deerflow.agent_instances.work_execution_contract import ActivateWork
     from deerflow.spaces.contract import PrincipalRef
 
     actor = PrincipalRef("human", e.link.owner_user_id)
@@ -431,9 +431,7 @@ async def second_unknown_withdrawal(e):
     work = await service.delegate(actor=actor, instance_id=e.instance.id, request=DelegateWork(operation_id=uuid4().hex, objective="Review a second guide", success_criteria="List verified corrections"))
     conversation = await e.app.state.agent_conversations.create(actor=actor, instance_id=e.instance.id, creation_id=uuid4().hex)
     execution = await e.app.state.agent_conversations.execution(actor=actor, thread_id=conversation["thread_id"])
-    promise = await WorkExecution(service).reserve(
-        execution=execution, work_id=work["id"], request=ActivateWork(operation_id=uuid4().hex, expected_revision=work["revision"], expected_assignment_revision=work["assignment_revision"], thread_id=execution.thread_id)
-    )
+    promise = await WorkExecution(service).reserve(execution=execution, work_id=work["id"], request=ActivateWork(operation_id=uuid4().hex, expected_revision=work["revision"], expected_assignment_revision=work["assignment_revision"]))
     assert promise.run_id is None
     # Complete B's actual preview before freezing its later receipt boundary.
     assert await e.channel.handle_update(Update.de_json(update_payload(7180, message_id=7180, account=PERSON, text="/work"), e.channel.bot))

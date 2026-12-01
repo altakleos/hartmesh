@@ -12,7 +12,7 @@ from deerflow.utils.file_io import await_drained
 async def handle_list(commands, channel, link, update, word, *, source_id):
     from app.telegram_bots.agent_list_authority import source_basis
 
-    if word not in {"assistants", "employees"} or link.agent_kind != "lead_agent" or link.agent_ref != "lead_agent":
+    if word != "synths" or link.agent_kind != "lead_agent" or link.agent_ref != "lead_agent":
         raise CallbackRefused()
     host = commands.services
     base = commands._guard(channel, link)
@@ -29,13 +29,13 @@ async def handle_list(commands, channel, link, update, word, *, source_id):
         async def current():
             base.current()
 
-        source = await read_list(host, link, custody="personal" if word == "assistants" else "company", before_read=current)
+        source = await read_list(host, link, before_read=current)
         settings = await host.settings.get(link.owner_user_id)
         if settings is None:
             raise CallbackRefused()
 
         def prepare():
-            presentation = present_list(source.snapshot, link=link, bots=source.bots, details=source.details, locale=settings.locale, product=host.product_name, administrator=source.administrator)
+            presentation = present_list(source.snapshot, link=link, bots=source.bots, details=source.details, locale=settings.locale, product=host.product_name)
             parts = list_parts(presentation)
             for part in parts:
                 part["reply_to_message_id"] = origin.message_id

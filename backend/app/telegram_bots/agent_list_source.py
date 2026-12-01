@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 from app.channels.execution import ChannelExecutionProtocolError
 from app.telegram_bots.agent_lists import AgentList, AgentListDetails, select_agents
-from app.telegram_bots.authority import AuthorityUnavailable, ceilings, is_administrator
+from app.telegram_bots.authority import AuthorityUnavailable, ceilings
 from app.telegram_bots.roles import role_of
 from deerflow.agent_instances import agent_access
 from deerflow.agent_instances.human_input import HumanInput
@@ -19,18 +19,17 @@ class AgentListRead:
     details: dict[str, AgentListDetails]
     facts: tuple[dict, ...]
     bots: tuple
-    administrator: bool
 
 
 def _fact(view):
     return {"id": view.id, "owner_id": view.owner_id, "name": view.name, "status": view.status, "generation": view.generation, "definition_revision": view.definition_revision}
 
 
-async def read_list(host, link, *, custody, before_read) -> AgentListRead:
-    return await await_drained(_read_list(host, link, custody=custody, before_read=before_read))
+async def read_list(host, link, *, before_read) -> AgentListRead:
+    return await await_drained(_read_list(host, link, before_read=before_read))
 
 
-async def _read_list(host, link, *, custody, before_read) -> AgentListRead:
+async def _read_list(host, link, *, before_read) -> AgentListRead:
     if link.agent_kind != "lead_agent" or link.agent_ref != "lead_agent" or not callable(before_read):
         raise ChannelExecutionProtocolError()
     app = host.authority.app
@@ -48,8 +47,8 @@ async def _read_list(host, link, *, custody, before_read) -> AgentListRead:
     permissions = await ceilings(link.owner_user_id)
     if "agents:read" not in permissions:
         raise AuthorityUnavailable()
-    body = await host.thread_client.get_agent_instances(link.owner_user_id, custody=custody, before_dispatch=check)
-    snapshot = select_agents(body, owner_user_id=link.owner_user_id, custody=custody)
+    body = await host.thread_client.get_agent_instances(link.owner_user_id, before_dispatch=check)
+    snapshot = select_agents(body, owner_user_id=link.owner_user_id)
     work, details, facts = AgentWork(agents), {}, []
     for entry in snapshot.entries:
         await check()
@@ -64,7 +63,6 @@ async def _read_list(host, link, *, custody, before_read) -> AgentListRead:
         details[entry.id] = AgentListDetails(role["name"] if role else None, working, attention["counts"]["pending"])
         facts.append(_fact(view))
     bots = tuple(await await_drained(host.links.list_for_owner(link.owner_user_id)))
-    administrator = await is_administrator(link.owner_user_id)
     for fact in facts:
         await check()
         current = await await_drained(agents.get(actor=actor, instance_id=fact["id"]))
@@ -74,4 +72,4 @@ async def _read_list(host, link, *, custody, before_read) -> AgentListRead:
     if "agents:read" not in current_permissions or ("agents:write" in permissions) != ("agents:write" in current_permissions):
         raise AuthorityUnavailable()
     await check()
-    return AgentListRead(snapshot, details, tuple(facts), bots, administrator)
+    return AgentListRead(snapshot, details, tuple(facts), bots)

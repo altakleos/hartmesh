@@ -74,7 +74,7 @@ async def test_actual_http_owner_discovery_reads_each_shared_synth(lists):
     from app.telegram_bots.agent_list_source import read_list
 
     e = lists
-    result = await read_list(e.services, e.list_link, custody="company", before_read=e.list_current)
+    result = await read_list(e.services, e.list_link, before_read=e.list_current)
     assert [entry.id for entry in result.snapshot.entries] == [e.instance_id]
     assert [entry.own for entry in result.snapshot.entries] == [False] and set(result.details) == {e.instance_id}
     assert result.facts[0]["owner_id"] is None
@@ -89,7 +89,7 @@ async def test_inspect_reads_adopted_role_and_durable_counts(lists):
     e = lists
     e.live.config.ui.roles = [RoleConfig(id="analyst", name="Reporting analyst", description="Explains reports", soul="Public role")]
     await definition(SimpleNamespace(db=e.db, link=e.instance_link), "analyst-1234abcd")
-    result = await read_list(e.services, e.list_link, custody="company", before_read=e.list_current)
+    result = await read_list(e.services, e.list_link, before_read=e.list_current)
     detail = result.details[e.instance_id]
     assert detail.role == "Reporting analyst"
     assert (detail.working, detail.waiting) == (0, 0)
@@ -112,10 +112,10 @@ async def test_loss_of_use_during_discovery_cannot_return_private_list(lists, mo
 
     monkeypatch.setattr(e.http_client, "get_agent_instances", changed)
     with pytest.raises(AgentDenied):
-        await read_list(e.services, e.list_link, custody="company", before_read=e.list_current)
+        await read_list(e.services, e.list_link, before_read=e.list_current)
 
 
-async def test_waiting_count_uses_actual_recipient_eligibility_and_write_ceiling(lists, monkeypatch):
+async def test_waiting_counts_the_owners_questions_whoever_they_name_and_needs_the_write_ceiling(lists, monkeypatch):
     from uuid import uuid4
 
     from app.telegram_bots import agent_list_source
@@ -151,16 +151,22 @@ async def test_waiting_count_uses_actual_recipient_eligibility_and_write_ceiling
             expected_response="The report name",
         ),
     )
-    assert question["recipient_id"] == e.link.owner_user_id
-    result = await agent_list_source.read_list(e.services, e.link, custody="personal", before_read=e.list_current)
+    async with e.db.sessions.begin() as writer:
+        await writer.execute(update(HumanInputRequestRow).where(HumanInputRequestRow.id == question["id"]).values(recipient_id=None))
+    result = await agent_list_source.read_list(e.services, e.link, before_read=e.list_current)
     assert result.details[e.instance_id].waiting == 1
 
     async def read_only(owner):
         assert owner == e.link.owner_user_id
         return frozenset({"agents:read"})
 
-    monkeypatch.setattr(agent_list_source, "ceilings", read_only)
-    result = await agent_list_source.read_list(e.services, e.link, custody="personal", before_read=e.list_current)
+    with monkeypatch.context() as limited:
+        limited.setattr(agent_list_source, "ceilings", read_only)
+        result = await agent_list_source.read_list(e.services, e.link, before_read=e.list_current)
+        assert result.details[e.instance_id].waiting == 0
+    async with e.db.sessions.begin() as writer:
+        await e.db.hold_every(writer, e.link.owner_user_id, "shared")
+    result = await agent_list_source.read_list(e.services, e.link, before_read=e.list_current)
     assert result.details[e.instance_id].waiting == 0
 
 
@@ -175,10 +181,12 @@ async def test_cancellation_at_final_owner_read_retains_complete_list_unit(lists
     e = lists
     entered, release = asyncio.Event(), asyncio.Event()
     armed = []
-    original = agent_list_source.is_administrator
+    original, reads = agent_list_source.ceilings, []
 
     async def owner_read(owner):
-        armed.append(True)
+        reads.append(owner)
+        if len(reads) == 2:
+            armed.append(True)
         return await original(owner)
 
     def hold(_connection, _cursor, statement, _parameters, _context, _many):
@@ -186,9 +194,9 @@ async def test_cancellation_at_final_owner_read_retains_complete_list_unit(lists
             entered.set()
             await_only(release.wait())
 
-    monkeypatch.setattr(agent_list_source, "is_administrator", owner_read)
+    monkeypatch.setattr(agent_list_source, "ceilings", owner_read)
     event.listen(e.db.engine.sync_engine, "before_cursor_execute", hold)
-    task = asyncio.create_task(agent_list_source.read_list(e.services, e.link, custody="company", before_read=e.list_current))
+    task = asyncio.create_task(agent_list_source.read_list(e.services, e.link, before_read=e.list_current))
     try:
         await asyncio.wait_for(entered.wait(), 3)
         task.cancel()

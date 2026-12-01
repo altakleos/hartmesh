@@ -104,6 +104,22 @@ def test_referenced_copy_refuses_changed_grants_before_io(host, cut):
     host.site.app.state.run_event_store.list_events.assert_not_awaited()
 
 
+def test_the_files_of_a_synths_conversation_are_not_listed_or_imported(host, monkeypatch):
+    """Also not for the person who started it and whose thread row it is."""
+    from app.gateway import conversation_file_tools
+
+    scope = conversation_file_tools.conversation_scope
+
+    async def bound(request, thread_id):
+        return ("agent", "synth", "incarnation", "home", 1, 1) if thread_id == "earlier" else await scope(request, thread_id)
+
+    monkeypatch.setattr(conversation_file_tools, "conversation_scope", bound)
+    access = host.prepare()
+    assert host.call(access.list_files, thread_id="earlier") is None
+    assert host.call(access.import_file, thread_id="earlier", run_id="answer", path=OUTPUT) is None
+    assert not list(host.site.destination.iterdir())
+
+
 def test_receipt_cannot_be_injected_by_a_client():
     from app.gateway.services import normalize_input, strip_server_owned_state_metadata
 

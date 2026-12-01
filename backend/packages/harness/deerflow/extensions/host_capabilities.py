@@ -28,8 +28,10 @@ class HostCapabilities:
     or let an old managed writer bypass an unresolved publication.
     """
 
-    def __init__(self, config, run_store, event_store, *, root=None, storage_factory=None, recovery_factory=None, service_factory=None):
+    def __init__(self, config, run_store, event_store, *, root=None, storage_factory=None, recovery_factory=None, service_factory=None, conversations=None):
         self.config = config
+        # Returns the read rule of synths' conversations, which evidence readers apply per owner.
+        self.conversations = conversations
         self.run_store = run_store
         self.event_store = event_store
         self.root = root
@@ -66,7 +68,7 @@ class HostCapabilities:
         for source, binding in access.items():
             evidence = None
             if binding.access.evidence.owners:
-                evidence = HostCompletedRunEvidenceReader(self.run_store, self.event_store, plugin_id=binding.plugin_id, owner_ids=binding.access.evidence.owners)
+                evidence = HostCompletedRunEvidenceReader(self.run_store, self.event_store, plugin_id=binding.plugin_id, owner_ids=binding.access.evidence.owners, conversations=self.conversations)
             if source in mutation_bindings:
                 # Refuse a working-looking automatic API on unsupported stores.
                 evidence._supported()

@@ -54,11 +54,6 @@ async def test_native_execution_owner(capture_environment, monkeypatch, tmp_path
 
 
 @pytest.mark.asyncio
-async def test_context_capability(capture_environment, monkeypatch, tmp_path):
-    await execution(capture_environment, monkeypatch, tmp_path, "activate", "capability", context=True)
-
-
-@pytest.mark.asyncio
 async def test_observer_source_retirement(capture_environment, monkeypatch, tmp_path):
     await execution(capture_environment, monkeypatch, tmp_path, "activate", "capability", observer_race=True)
 

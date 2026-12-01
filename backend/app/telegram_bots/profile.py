@@ -14,9 +14,9 @@ from deerflow.runtime.keyed_lock import AsyncKeyedLockTable
 from deerflow.utils.file_io import await_drained
 
 logger = logging.getLogger(__name__)
-PROFILE_VERSION = 4
+PROFILE_VERSION = 5
 ALL_PARTS = frozenset({"name", "descriptions", "commands", "picture"})
-_MENUS = {"lead_agent": ("assistants", "employees", "new", "stop", "settings", "help"), "custom_agent": ("new", "stop", "help"), "instance": ("work", "assign", "new", "stop", "settings", "help")}
+_MENUS = {"lead_agent": ("synths", "new", "stop", "settings", "help"), "custom_agent": ("new", "stop", "help"), "instance": ("work", "assign", "new", "stop", "settings", "help")}
 _TEXTS = {"lead_agent": "chat", "custom_agent": "custom_agent", "instance": "agent"}
 _NAME_MAX = 64
 
@@ -91,7 +91,7 @@ class ProfileSync:
         settings = await services.settings.get(link.owner_user_id)
         values = await services.prepare_ingress_values(link)
         locale, product, kind = settings.locale, values["product"], _TEXTS[link.agent_kind]
-        description_values = {"product": product, "name": values["name"], "custody": values.get("custody")}
+        description_values = {"product": product, "name": values["name"]}
         lead = link.agent_kind == "lead_agent"
         name = render_plain("profile.name.chat", locale, product=product) if lead else display_name_of(values["name"])
         bot = channel.bot
@@ -117,7 +117,7 @@ class ProfileSync:
             # Last: Telegram rations this call, and its long wait must not strand the rest.
             await bot.set_my_name(name=name)
             check()
-        target = {"name": values["name"], "custody": values["custody"]} if link.agent_kind == "instance" else None
+        target = {"name": values["name"]} if link.agent_kind == "instance" else None
         saved = await await_drained(services.links.finish_profile(link.id, token_revision=link.token_revision, version=PROFILE_VERSION, bot_name=name, locale=locale, at=datetime.now(UTC), target=target))
         if saved is None:
             raise _Retired()

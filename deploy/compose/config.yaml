@@ -33,11 +33,6 @@ models: []
 
 # The distribution selects its installed optional packages here.
 plugins:
-  - name: work-proposals
-    package: hartmesh-work-proposals
-    use: hartmesh_work_proposals:install
-    enabled: true
-    required: false
   - name: legacy-report
     package: hartmesh-legacy-report
     use: hartmesh_legacy_report:install

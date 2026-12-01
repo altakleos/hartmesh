@@ -178,13 +178,12 @@ async def test_one_unavailable_status_seed_does_not_block_another_activation(wor
     assert first.state == "pending"
     record = await e.human.work.delegate(actor=e.actor, instance_id=e.instance.id, request=DelegateWork(operation_id=operation(), objective="Check another guide", success_criteria="Report its gaps"))
     identity = operation()
-    thread = await e.http_app.state.agent_conversations.create(actor=e.actor, instance_id=e.instance.id, creation_id=identity)
     second = await e.acts._save_work_act(
         e.link,
         kind="activate",
         request_id=None,
         work_id=record["id"],
-        request=ActivateWork(operation_id=identity, expected_revision=record["revision"], expected_assignment_revision=record["assignment_revision"], thread_id=thread["thread_id"]),
+        request=ActivateWork(operation_id=identity, expected_revision=record["revision"], expected_assignment_revision=record["assignment_revision"]),
     )
     now = max(first.updated_at, second.updated_at) + timedelta(seconds=e.acts.outbox.config.acts.retry_seconds + 1)
     e.acts.outbox.clock = lambda: now

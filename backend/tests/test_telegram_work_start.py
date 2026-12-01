@@ -15,8 +15,9 @@ from test_telegram_work_actions import actions as actions
 
 from deerflow.agent_instances.contract import AgentConflict
 from deerflow.agent_instances.work_contract import DelegateWork
-from deerflow.persistence.agent_instances.model import AgentConversationRow
+from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow, AgentConversationRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow
+from deerflow.runtime.runs.schemas import RunStatus
 
 
 @pytest_asyncio.fixture
@@ -64,7 +65,7 @@ def start_args(e, identity=None):
 
 
 @pytest.mark.asyncio
-async def test_activate_records_original_body_and_separate_work_conversation(startable):
+async def test_start_runs_in_the_assignments_conversation_and_names_none(startable):
     e = startable
     args = start_args(e)
     first = await e.acts.activate(e.link, **args)
@@ -72,12 +73,43 @@ async def test_activate_records_original_body_and_separate_work_conversation(sta
     assert first.result["activation_receipt"]["operation_id"] == first.id
     assert await e.acts.activate(e.link, **args) == first
     assert len(e.launches) == 1
+    assert "thread_id" not in first.body
     async with e.db.sessions() as reader:
-        binding = await reader.get(AgentConversationRow, first.body["thread_id"])
-        assert binding.creation_id == first.id and binding.instance_id == e.instance.id
+        binding = await reader.scalar(select(AgentConversationRow))
+        assert (binding.kind, binding.work_id, binding.instance_id) == ("assignment", e.work["id"], e.instance.id)
+        assert binding.thread_id == e.launches[0][0]
+        attempt = await reader.scalar(select(AgentWorkAttemptRow))
+        assert attempt.thread_id == binding.thread_id and attempt.request == dict(first.body)
+        assert await reader.scalar(select(func.count()).select_from(AgentConversationParticipantRow)) == 0
         assert await reader.scalar(select(func.count()).select_from(AgentWorkAttemptRow)) == 1
         assert await reader.scalar(select(func.count()).select_from(AgentWorkEventRow).where(AgentWorkEventRow.action == "activate")) == 1
     assert await e.db.connections.get_thread_id(e.link.connection_id, str(e.link.chat_id), None) is None
+
+
+@pytest.mark.asyncio
+async def test_a_second_start_runs_in_the_same_conversation_and_creates_none(startable):
+    e = startable
+    first = await e.acts.activate(e.link, **start_args(e))
+    async with e.db.sessions.begin() as writer:
+        attempt = await writer.scalar(select(AgentWorkAttemptRow).where(AgentWorkAttemptRow.activation_id == first.id))
+        attempt.status, attempt.ended_at = "succeeded", e.acts.outbox.clock()
+        run_id = attempt.run_id
+    await e.manager.set_status(run_id, RunStatus.success)
+    e.work = await e.human.work.get(actor=e.actor, instance_id=e.instance.id, work_id=e.work["id"])
+    again = await e.acts.activate(e.link, **start_args(e))
+    assert again.state == "done" and again.id != first.id, again.reason
+    assert [launch[0] for launch in e.launches] == [e.launches[0][0]] * 2
+    async with e.db.sessions() as reader:
+        assert await reader.scalar(select(func.count()).select_from(AgentConversationRow)) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_failed_telegram_command_creates_no_conversation(startable, monkeypatch):
+    e = startable
+    act = await e.acts.stage_activation(e.link, **start_args(e))
+    assert act.state == "pending" and "thread_id" not in act.body
+    async with e.db.sessions() as reader:
+        assert await reader.scalar(select(func.count()).select_from(AgentConversationRow)) == 0
 
 
 @pytest.mark.asyncio
@@ -102,7 +134,7 @@ async def test_lost_activation_response_recovers_by_read_only_exact_receipt(star
     real, calls = work_execution.activate_work, []
 
     async def lose(*args, **kwargs):
-        calls.append(kwargs["body"].model_dump())
+        calls.append(kwargs["body"].model_dump(exclude_unset=True))
         await real(*args, **kwargs)
         raise RuntimeError("response lost after admission")
 
@@ -131,7 +163,8 @@ async def test_runless_reservation_retries_same_body_and_conversation(startable,
     recovered = await e.acts.check(act.id)
     assert recovered.state == "done"
     assert recovered.result["activation_receipt"]["attempt_id"] == attempt_id
-    assert recovered.body == act.body and e.launches[0][0] == act.body["thread_id"]
+    async with e.db.sessions() as reader:
+        assert recovered.body == act.body and e.launches[0][0] == (await reader.get(AgentWorkAttemptRow, attempt_id)).thread_id
 
 
 @pytest.mark.asyncio
@@ -161,7 +194,7 @@ async def test_busy_wait_retries_identical_body_until_deadline(startable, monkey
     real, calls = work_execution.activate_work, []
 
     async def busy(*args, **kwargs):
-        calls.append(kwargs["body"].model_dump())
+        calls.append(kwargs["body"].model_dump(exclude_unset=True))
         raise ResidentBusy(e.instance.name)
 
     monkeypatch.setattr(work_execution, "activate_work", busy)
@@ -390,6 +423,6 @@ async def test_known_busy_replies_do_not_consume_unknown_budget(startable, monke
         unknown = await e.acts._work_record(act.id)
         assert unknown.state == "uncertain"
         assert unknown.attempts - waiting.attempts == e.acts.outbox.config.acts.max_attempts
-        assert all(call.kwargs["body"].model_dump() == dict(act.body) for call in calls.await_args_list)
+        assert all(call.kwargs["body"].model_dump(exclude_unset=True) == dict(act.body) for call in calls.await_args_list)
     finally:
         await worker.stop()

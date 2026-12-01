@@ -41,7 +41,7 @@ def sections(attention, *, owner_user_id, since):
     waiting = []
     for request in attention["pending"]:
         row = work.get(request["work_id"])
-        if row is not None and request["recipient_id"] == owner_user_id and request["state"] == "pending" and not request["needs_routing"]:
+        if row is not None and request["state"] == "pending":
             kind = {"information": "question", "decision": "decision", "review": "review"}[request["purpose"]]
             waiting.append((0, _time(request["created_at"]), request["id"], entry(row, kind, request=request)))
     answered = set()

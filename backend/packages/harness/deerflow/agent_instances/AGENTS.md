@@ -40,11 +40,6 @@ owner. A synth uses company connections only: a run is assembled with
 whoever sends, owns or shares it (`tests/test_synth_connections.py` pins every
 assembly site).
 
-A synth can submit an installed configuration proposal during a
-direct web lead turn. The host binds the requester, run and issuing model call
-and rechecks Home, thread and instance authority in the insert transaction.
-The synth's owner reviews the immutable base and candidate digest in Settings.
-Fresh adoption writes the proposal association in the same transaction as lifecycle withdrawal.
 Idle-only withdrawal shares the resident Home admission lock from the idle
 check through the committed generation change. Release it before physical
 containment or consumer notifications. Pending adoption and abandonment use
@@ -153,9 +148,10 @@ mandatory Storage Spaces Linux Docker tier owns native filesystem proof.
 Never infer binding from JSON metadata or requester ownership. SQL audience filters
 precede pagination. Everyone in a conversation reads all of it; there is no protected
 context.
-Compare source/destination conversation recipients as well as writable Home readers.
-A person in a conversation may run it and stop their own run; stopping another
-requester's run is the owner's.
+`conversation_people.py` adds, leaves and ends one, locking thread then synth;
+`requester_id`, `runs.user_id` and `threads_meta.user_id` never admit a reader.
+Anyone in a conversation stops a reply in it. Only a message's sender changes or
+repeats it, at run admission too. See [conversations](../../../../docs/SYNTH_CONVERSATIONS.md).
 Worker bookkeeping locks thread then instance, matching repository mutations.
 
 `AgentExecution` is host-only and carries human requester separately from resident,
@@ -171,8 +167,9 @@ The page tool returns a plain `ToolMessage` so the conversation continues.
 aware optional due date and the newest visible human message's card marks. A
 supported card ends the turn with one issuing-message-scoped ToolMessage; missing support or
 Just answer returns model guidance and continues. It creates no Work/thread/run,
-performs no service call and grants no authority. Normal instance chat assembly
-offers it only when the adopted definition enables Work. The adapter decides
+performs no service call and grants no authority. Every normal instance chat
+offers it. `files` names paths under the run's `workspace_path`, copied on
+confirmation. The adapter decides
 card support from current access for each actual message.
 `chat_tools(execution)` registers `show_web_page` for normal instance conversations in lead
 assembly, before tool authorization; Work attempts and subagents do not receive it.
@@ -384,11 +381,18 @@ changes-requested/accept/cancel/reopen event by revision: only changes-requested
 retains the attributed note, through later edits. This context grants no authority.
 
 `AgentWork` owns obligations and human commands; `WorkExecution` owns host attempts. Current access
-filters before pagination and admits delegation/factual input; management is the
-owner's, and HTTP read/write ceilings remain independent. Never add status,
+filters before pagination and admits delegation and activation; everything else is the
+owner's (`NotOwner`, `Ownerless`), and HTTP read/write ceilings remain independent. Never add status,
 outcome, attempt or activation writes to the human command DTO. `work_policy`
 is human-managed and becomes effective only through existing definition adoption;
-model self-update cannot change it or synthesize defaults into old snapshots.
+its `enabled` is not read and a brief without one has its defaults.
+Model self-update cannot change it or synthesize defaults into old snapshots.
+
+`AgentConversations.assignment` finds or starts an assignment's one conversation
+(kind `assignment`, no participant); `activate_work` runs every attempt there after
+`require_startable`. `refuse_typing` guards it at the thread gate and in `start_run`.
+`work_files.py` copies a conversation's files into `assignments/<id>/`; ids derive
+from the request, so a repeat copies nothing.
 
 `stop` requires the owner, or access by the named attempt's requester,
 plus `runs:cancel`, including receipt replay. Only starting/running attempts
@@ -413,9 +417,10 @@ Mutations reserve the SQLite writer or lock sorted source resources → instance
 → Work. Capture persisted decision sources before locking and compare them again
 under the parent/Work locks. Idempotency binds instance/actor-kind/actor/Work/exact
 request and rechecks current authority before returning a redacted receipt.
-Sources are bounded Space locators, admitted against everyone with access;
-every current/history/retry projection rechecks source READ. No automatic source
-content copying or file-version claim. Plain-text human input is an explicit
+Sources are bounded Space locators, given only under `library/`, an assignment's
+folder or a company Space everyone with access reads (`source-not-shared`); what an
+assignment holds already is not tested again and stops nothing.
+Every current/history/retry projection rechecks source READ. No file-version claim. Plain-text human input is an explicit
 shared disclosure, never a canonical decision by implication.
 
 Assignment changes supersede blockers; typed blocker/outcome/review payloads bind
@@ -423,8 +428,7 @@ exact assignment revisions. Outcome acceptance requires a matching reconciled
 attempt and exact evidence-set revision, with explicit statement-only review.
 Current contents remain unchecked. Changes requested/Reopen clear current bindings
 and retain event history. Historical projections do not graft on a newer attempt.
-Policy removal preserves authorized history and management. The additive0038
-migration registers Work/attempt/event tables. Explicit activation reserves attempts
+The additive0038 migration registers Work/attempt/event tables. Explicit activation reserves attempts
 before existing run admission. See `docs/AGENT_WORK.md`.
 
 `HumanInput` qualifies only Work as its source. One live request per Work matches
@@ -433,14 +437,13 @@ responses append against request/assignment revisions, while decisions fence the
 row and exact response set. All canonical Work commands synchronize closure inside
 their transaction, including legacy endpoints. Linked blockers reject legacy input.
 Decision locks include original and response-attached sources before instance/Work.
-Read state is separate. Current lifecycle/grants gate responses and inbox counts;
-recipient eligibility never grants access or silently follows a change of owner.
-History remains inspectable. No request path invokes run or filesystem effects.
+Read state is separate. A question goes to whoever owns the synth when it is read:
+nothing writes its stored recipient, and `HumanInputRequestRow.recipient_id` derives
+the owner for the Telegram cards. Routes return `HumanInput.public`. History remains inspectable. No request path invokes run or filesystem effects.
 `AgentWork.list_page` and `HumanInput.list_page` use scoped creation-time/id
 cursors with a fixed aware horizon and current authority on every page. Request
 views filter before page counting and scan hidden batches through exhaustion.
 Existing list routes retain their contracts; cursors never grant access.
-Recipient eligibility borrows the caller's SQL session for account reads.
 `AgentWork.delegate`/`command`, `HumanInput.respond` and `HumanInput.command` accept an optional trusted
 `admission(session)` condition. It borrows the domain writer after exact receipt
 lookup and source/parent locking, then repeats after projection before commit.
@@ -450,7 +453,7 @@ must not open a nested session or acquire resources ahead of the locked parent.
 See `docs/HUMAN_INPUT_REQUESTS.md`; additive0039 owns the four new tables.
 
 Work attempts bind the exact host run before native dispatch. Current access,
-mandate, assignment, source and destination audience checks apply before every
+mandate and assignment checks apply before every
 model/tool call; row-only progress does not retire the attempt.
 `read_work_context` pages replies; `report_work`
 is host-capability bound, with nonhuman attribution and exact idempotent intent.

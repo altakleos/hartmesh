@@ -12,7 +12,6 @@ from app.telegram_bots.attention_authority import prepare_attention
 from app.telegram_bots.callbacks import CallbackRefused, _validate_rows
 from app.telegram_bots.execution_notices import execution_notice
 from app.telegram_bots.notifications import aware
-from app.telegram_bots.presentation import kind_words
 from app.telegram_bots.producer import ProductSourceRetired, _item
 from app.telegram_bots.settings import format_time
 from app.telegram_bots.work_actions import _ACT_SCOPE, request_for, same_body, thaw
@@ -21,6 +20,7 @@ from app.telegram_bots.work_details import WorkDetailProjection, _fields
 from app.telegram_bots.work_news_sources import WorkNewsRead
 from app.telegram_bots.work_result_identity import digest
 from app.telegram_bots.work_start_controls import displayed_start
+from app.telegram_bots.work_start_conversations import names_conversation
 from app.telegram_bots.work_stop_controls import displayed_stop
 from app.telegram_bots.work_stop_retries import parent_of, validate_child
 from app.telegram_bots.work_view_origins import anchor_signature
@@ -93,7 +93,8 @@ def qualify_execution_origin(link, act, callback, parent, controls, *, activatio
             raise ValueError()
         require_execution_scope(link, act)
         parsed = request_for(act.kind, act.body, identity=act.id)
-        if not same_body(parsed.model_dump(mode="json", exclude_unset=True), act.body):
+        conversation = {"thread_id": act.body["thread_id"]} if names_conversation(act) else {}
+        if not same_body({**parsed.model_dump(mode="json", exclude_unset=True), **conversation}, act.body):
             raise ValueError()
         if activation_parent is not None:
             from app.telegram_bots.work_continuation_state import require_child
@@ -255,7 +256,7 @@ class WorkExecutionProjection:
         self.allow_empty = allow_empty
         self.expected_act = None
         self.detail = detail or detail_read(source.work["detail"])
-        self.projection = None if origin_only else WorkDetailProjection(reader, link, self.detail.record, self.detail.request, reusable=self.detail.can_reuse_conversation, expected=self.detail)
+        self.projection = None if origin_only else WorkDetailProjection(reader, link, self.detail.record, self.detail.request, expected=self.detail)
         self.capacity = getattr(clock, "capacity", None)
         self.capacity_projection = None
         self.activation_parent = None
@@ -326,9 +327,9 @@ class WorkExecutionProjection:
         )
         operation = case((act.kind == "stop", act.body["attempt_id"].as_string()), else_=None)
         context_operation = act.continuation["activation_context"]["child_id"].as_string()
-        supervisor = aliased(UserRow)
+        owner = aliased(UserRow)
         result = (
-            result.add_columns(delivery, act, callback, parent, control, original, child, event, settings, requester.email, supervisor.email)
+            result.add_columns(delivery, act, callback, parent, control, original, child, event, settings, requester.email, owner.email)
             .join(delivery, delivery.id == self.item.id)
             .join(act, act.id == self.item.payload["work_execution_intent"]["act_id"])
             .outerjoin(callback, callback.id == self.item.payload["work_execution_intent"]["origin"].get("callback_id"))
@@ -342,7 +343,7 @@ class WorkExecutionProjection:
             .outerjoin(event, and_(or_(context_operation.is_not(None), and_(event.instance_id == act.instance_id, event.work_id == act.work_id)), event.operation_id == case((child.id.is_not(None), child.id), else_=act.id)))
             .join(settings, settings.owner_user_id == self.link.owner_user_id)
             .outerjoin(requester, requester.id == original.requester_id)
-            .outerjoin(supervisor, supervisor.id == AgentInstanceRow.owner_id)
+            .outerjoin(owner, owner.id == AgentInstanceRow.owner_id)
         )
         if self.activation_parent is not None:
             result = self.activation_parent.extend(result)
@@ -369,7 +370,7 @@ class WorkExecutionProjection:
         detail = self.detail if self.origin_only else self.projection.source
         if self.capacity_projection is not None:
             self.capacity_projection.check(rows)
-        delivery, journal, callback, parent, _control, original, child, event, settings, person, supervisor = rows[0][self.delivery_column : self.delivery_column + 11]
+        delivery, journal, callback, parent, _control, original, child, event, settings, person, owner = rows[0][self.delivery_column : self.delivery_column + 11]
         if (
             _item(delivery) != self.item
             or (delivery.link_id, delivery.owner_user_id, delivery.binding_generation, delivery.chat_id, delivery.instance_id, delivery.work_id, delivery.request_id, delivery.event_id, delivery.class_)
@@ -426,7 +427,7 @@ class WorkExecutionProjection:
         elif act.kind == "stop" and act.operation_ids and act.state == "done":
             raise ProductSourceRetired()
         if original is not None:
-            if act.kind == "activate" and ((original.requester_id, original.thread_id) != (effective.owner_user_id, effective.body["thread_id"]) or not same_body(original.request, effective.body)):
+            if act.kind == "activate" and (original.requester_id != effective.owner_user_id or not same_body(original.request, effective.body)):
                 raise ProductSourceRetired()
             if act.kind == "stop" and (original.id != act.body["attempt_id"] or act.stop_dispatch is not None and original.thread_id != act.stop_dispatch["thread_id"]):
                 raise ProductSourceRetired()
@@ -438,9 +439,11 @@ class WorkExecutionProjection:
         if act.kind == "activate" and act.operation_ids:
             from dataclasses import replace
 
-            from app.telegram_bots.work_start_conversations import context_deadline, exact_runless_promise, qualify_child_operation
+            from app.telegram_bots.work_start_conversations import qualify_child_operation
 
-            if child is None:
+            if child is None and act.reason == "conversation-changed" and act.state == "refused":
+                effective = act
+            elif child is None:
                 if self.allow_empty:
                     self.source = None
                     return
@@ -449,11 +452,11 @@ class WorkExecutionProjection:
             events = {value.id: value for row in rows if (value := row[self.delivery_column + 7]) is not None}
             if len(attempts) > 1 or len(events) > 1:
                 raise ProductSourceRetired()
-            try:
-                qualify_child_operation(effective, event, original, allow_absent=True)
-                promise = exact_runless_promise(effective, event, original, deadline=context_deadline(act))
-            except ValueError:
-                raise ProductSourceRetired() from None
+            if child is not None:
+                try:
+                    qualify_child_operation(effective, event, original, allow_absent=True)
+                except ValueError:
+                    raise ProductSourceRetired() from None
             notice_act = replace(effective, kind="activate")
         else:
             notice_act = act
@@ -481,25 +484,21 @@ class WorkExecutionProjection:
         readiness = None
         from app.telegram_bots.work_execution_readiness import NO_EFFECT_REASONS
 
-        if notice_act.kind == "activate" and notice is not None and notice.key in {"unavailable.fix", "denied.start", "tap.failed"} and effective.reason in NO_EFFECT_REASONS:
+        if notice_act.kind == "activate" and notice is not None and notice.key in {"unavailable.fix", "denied.other", "tap.failed"} and effective.reason in NO_EFFECT_REASONS:
             from dataclasses import replace
 
             from app.telegram_bots.work_execution_readiness import RefusalClock, readiness_signature
 
             if not isinstance(self.clock, RefusalClock) or self.clock.signature != readiness_signature(act, effective) or any(rows[0][self.readiness_column : self.readiness_column + 2]):
                 raise ProductSourceRetired()
-            from app.telegram_bots.work_views import work_start_permissions
+            from app.telegram_bots.work_views import START_PERMISSIONS
 
-            if work_start_permissions(detail.record, can_reuse_conversation=detail.can_reuse_conversation).issubset(held):
+            if START_PERMISSIONS.issubset(held):
                 failure = self.clock.failure
                 readiness = {"key": failure.text_key, "values": failure.values} if failure is not None else {"key": "ready", "values": {}}
                 notice = replace(notice, key=failure.text_key if failure is not None else "tap.failed", preview=failure is None)
             else:
-                notice = replace(notice, key="denied.start", preview=False)
-        if notice is not None and act.kind == "activate" and act.operation_ids and self.clock.now() >= context_deadline(act) and not promise:
-            from dataclasses import replace
-
-            notice = replace(notice, retry=False)
+                notice = replace(notice, key="denied.other", preview=False)
         if notice is None:
             if self.allow_empty:
                 if act.kind == "activate" and act.state == "done":
@@ -525,7 +524,7 @@ class WorkExecutionProjection:
             name=rows[0][1].name,
             objective=record["objective"],
             person=person,
-            supervisor=supervisor,
+            owner=owner,
             time=format_time(aware(original.settled_at), self.clock.settings, now=self.clock.now(), zone=self.clock.zone) if original is not None and original.settled_at is not None else "",
         )
         if readiness is not None:
@@ -533,7 +532,7 @@ class WorkExecutionProjection:
             from deerflow.persistence.user.access import issuer_key
 
             limited = any(row[7] is not None and row[7].role != "admin" and (not user.oauth_issuer or row[7].issuer == issuer_key(user.oauth_issuer)) for row in rows) if user.oauth_id and user.oauth_provider else False
-            values.update(custody=kind_words(rows[0][1]), reader_is_administrator=user.system_role == "admin" and not limited, **readiness["values"])
+            values.update(reader_is_administrator=user.system_role == "admin" and not limited, **readiness["values"])
         if notice.key == "busy.work_limit" and self.capacity is not None:
             from app.telegram_bots.render import render
             from app.telegram_bots.work_capacity_text import waiting_html

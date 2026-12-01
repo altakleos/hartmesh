@@ -268,7 +268,7 @@ async def create_scheduled_task(request: Request, body: ScheduledTaskCreateReque
         # thread has no legacy adapter and must say so, not read as missing.
         from app.gateway.agent_conversations import reject_legacy_binding
 
-        await reject_legacy_binding(request, body.thread_id)
+        await reject_legacy_binding(request, body.thread_id, answers_unknown=True)
     definition = await validate_scheduled_task_create(
         body,
         user_id=str(user.id),
@@ -339,7 +339,7 @@ async def update_scheduled_task(task_id: str, request: Request, body: ScheduledT
     if reuses_thread and effective_thread_id:
         from app.gateway.agent_conversations import reject_legacy_binding
 
-        await reject_legacy_binding(request, str(effective_thread_id))
+        await reject_legacy_binding(request, str(effective_thread_id), answers_unknown=True)
     updates = await validate_scheduled_task_update(
         existing,
         fields,

@@ -448,7 +448,6 @@ async def test_reopen_cannot_redirect_coherently_changed_group_to_another_reques
                 question="Other question?",
                 reason="Other context",
                 expected_response="A different answer",
-                recipient_id=e.link.owner_user_id,
             ),
         )
         async with e.db.sessions.begin() as writer:

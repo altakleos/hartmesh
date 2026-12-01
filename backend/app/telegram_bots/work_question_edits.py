@@ -237,7 +237,7 @@ def retired_without_delivery(link, row, source):
         and all(getattr(row, field) is None for field in ("claim_owner", "claim_id", "claimed_at"))
         and type(intent.get("version")) is int
         and intent["version"] == 1
-        and intent.get("key") in {"ask.info", "ask.decision", "review.ready", "request.unrouted"}
+        and intent.get("key") in {"ask.info", "ask.decision", "review.ready"}
         and type(intent.get("request_revision")) is int
         and intent["request_revision"] == source["request_revision"]
         and type(intent.get("assignment_revision")) is int

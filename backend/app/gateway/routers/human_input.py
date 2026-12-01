@@ -30,14 +30,15 @@ def _private(response):
 async def attention(
     request: Request,
     response: Response,
-    view: Literal["pending", "answered", "routing", "all"] = "pending",
+    view: Literal["pending", "answered", "all"] = "pending",
     instance_id: str | None = None,
     work_id: str | None = None,
     limit: int = Query(50, ge=1, le=100),
     offset: int = Query(0, ge=0, le=100000),
 ):
     _private(response)
-    return await (await service(request)).list(actor=await _actor(request), view=view, instance_id=instance_id, work_id=work_id, limit=limit, offset=offset, can_write=await can_write(request))
+    page = await (await service(request)).list(actor=await _actor(request), view=view, instance_id=instance_id, work_id=work_id, limit=limit, offset=offset, can_write=await can_write(request))
+    return {**page, "requests": [HumanInput.public(value) for value in page["requests"]]}
 
 
 async def can_write(request):
@@ -56,7 +57,7 @@ async def can_write(request):
 @with_sources
 async def get_request(request_id: str, request: Request, response: Response):
     _private(response)
-    return await (await service(request)).get(actor=await _actor(request), request_id=request_id, can_write=await can_write(request))
+    return HumanInput.public(await (await service(request)).get(actor=await _actor(request), request_id=request_id, can_write=await can_write(request)))
 
 
 @router.get("/human-input/{request_id}/responses")
@@ -80,7 +81,7 @@ async def history(request_id: str, request: Request, response: Response, limit: 
 @require_permission("agents", "write")
 @with_sources
 async def create_request(instance_id: str, work_id: str, body: CreateRequest, request: Request):
-    return await (await service(request)).create(actor=await _actor(request), instance_id=instance_id, work_id=work_id, request=body)
+    return HumanInput.public(await (await service(request)).create(actor=await _actor(request), instance_id=instance_id, work_id=work_id, request=body))
 
 
 @router.post("/human-input/{request_id}/responses")
@@ -88,7 +89,7 @@ async def create_request(instance_id: str, work_id: str, body: CreateRequest, re
 @require_permission("agents", "write")
 @with_sources
 async def respond(request_id: str, body: Respond, request: Request):
-    return await (await service(request)).respond(actor=await _actor(request), request_id=request_id, request=body)
+    return HumanInput.public(await (await service(request)).respond(actor=await _actor(request), request_id=request_id, request=body))
 
 
 @router.post("/human-input/{request_id}/commands")
@@ -96,7 +97,7 @@ async def respond(request_id: str, body: Respond, request: Request):
 @require_permission("agents", "write")
 @with_sources
 async def command(request_id: str, body: RequestCommand, request: Request):
-    return await (await service(request)).command(actor=await _actor(request), request_id=request_id, request=body)
+    return HumanInput.public(await (await service(request)).command(actor=await _actor(request), request_id=request_id, request=body))
 
 
 class MarkRead(StrictModel):

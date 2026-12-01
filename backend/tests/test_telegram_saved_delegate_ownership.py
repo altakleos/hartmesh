@@ -22,11 +22,11 @@ from app.telegram_bots.render import render
 from app.telegram_bots.work_actions import request_for, thaw
 from app.telegram_bots.work_continuation_state import activation_child_id
 from app.telegram_bots.work_delegate_actions import no_due_id
+from app.telegram_bots.work_start_contract import StartWork as ActivateWork
 from deerflow.agent_instances.human_input import HumanInput
 from deerflow.agent_instances.work import AgentWork
 from deerflow.agent_instances.work_contract import DelegateWork
 from deerflow.agent_instances.work_execution import WorkExecution
-from deerflow.agent_instances.work_execution_contract import ActivateWork
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow
 from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramCallbackRow, TelegramOutboxRow
@@ -107,7 +107,7 @@ async def test_saved_delegate_keeps_late_owners(capture_environment, monkeypatch
                         await WorkExecution(human.work).reserve(
                             execution=execution,
                             work_id=work["id"],
-                            request=ActivateWork(operation_id=activation_child_id(control.id), expected_revision=work["revision"], expected_assignment_revision=work["assignment_revision"], thread_id=execution.thread_id),
+                            request=ActivateWork(operation_id=activation_child_id(control.id), expected_revision=work["revision"], expected_assignment_revision=work["assignment_revision"]),
                         )
                     async with e.e.sf.begin() as writer:
                         (await writer.get(AgentInstanceRow, e.instance.id)).status = "suspended"

@@ -84,9 +84,7 @@ async def work_environment(db, monkeypatch):
         actor=e.actor,
         instance_id=e.instance.id,
         work_id=e.work["id"],
-        request=CreateRequest(
-            operation_id=uuid4().hex, expected_work_revision=1, expected_assignment_revision=1, purpose="information", question="Which guide?", reason="The source is missing", expected_response="A reference", recipient_id=e.actor.subject_id
-        ),
+        request=CreateRequest(operation_id=uuid4().hex, expected_work_revision=1, expected_assignment_revision=1, purpose="information", question="Which guide?", reason="The source is missing", expected_response="A reference"),
     )
     e.db = db
     return e

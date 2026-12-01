@@ -11,7 +11,7 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from deerflow.utils.messages import SUBAGENT_RESULT_MESSAGE_NAME
 
-from .inputs import RunInputs
+from .inputs import RunInputs, input_sender
 from .schemas import GOAL_RUN_HARD_STOP_REASONS
 
 
@@ -146,7 +146,7 @@ class RunInputControl:
                     content=entry["text"],
                     id=entry["message_id"],
                     name=None if direct else "extension-input",
-                    additional_kwargs={"run_input_id": entry["id"], "run_input_source": entry.get("source", "user"), "run_id": self.inputs.run_id, **({"hide_from_ui": True, "untrusted_input": True} if not direct else {})},
+                    additional_kwargs={"run_input_id": entry["id"], "run_input_source": entry.get("source", "user"), "run_id": self.inputs.run_id, **({"hide_from_ui": True, "untrusted_input": True} if not direct else input_sender(entry))},
                 )
             )
         if not messages:

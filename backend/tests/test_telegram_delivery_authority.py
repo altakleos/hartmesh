@@ -48,7 +48,7 @@ async def basis(db, *, kind="custom_agent"):
             username="fixture_person",
             code=code,
             start_identity={"update_id": 201, "message_id": 101, "chat_id": 7_000_000_001},
-            hello_parts=[{"source_ref": {"key": "hello.chat" if kind == "lead_agent" else "hello.assistant", "values": {"product": "HartMesh"}}}, {"source_ref": {"key": "hello.privacy", "values": {}}}],
+            hello_parts=[{"source_ref": {"key": "hello.chat" if kind == "lead_agent" else "hello.synth", "values": {"product": "HartMesh"}}}, {"source_ref": {"key": "hello.privacy", "values": {}}}],
         )
     async with db.sessions() as session:
         row = await session.scalar(select(TelegramOutboxRow).where(TelegramOutboxRow.link_id == link.id))

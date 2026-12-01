@@ -112,16 +112,17 @@ async def test_conversation_listing_filters_before_pagination_and_holds_only_the
         assert response.status_code == 200, response.text
         rows = response.json()["conversations"]
         assert [row["thread_id"] for row in rows] == [str(number) * 32 for number in ([1, 2, 3] if joined else [1, 3])]
-        assert rows[0] == {"thread_id": "1" * 32, "requester_id": "alice", "title": "Conversation 1", "updated_at": stamp.isoformat(), "running": False}
+        assert rows[0] == {"thread_id": "1" * 32, "requester_id": "alice", "title": "Conversation 1", "updated_at": stamp.isoformat(), "running": False, "participant_count": 1, "participant_ids": ["alice"]}
         response = await client.get(endpoint, params={"limit": 1, "offset": 1})
         assert response.status_code == 200, response.text
-        second = {"thread_id": "2" * 32, "requester_id": "bob", "title": "Conversation 2", "updated_at": stamp.isoformat(), "running": True}
-        assert response.json()["conversations"] == [second if joined else {**second, "thread_id": "3" * 32, "requester_id": "alice", "title": "Conversation 3", "running": False}]
+        second = {"thread_id": "2" * 32, "requester_id": "bob", "title": "Conversation 2", "updated_at": stamp.isoformat(), "running": True, "participant_count": 2, "participant_ids": ["bob", "alice"]}
+        third = {**second, "thread_id": "3" * 32, "requester_id": "alice", "title": "Conversation 3", "running": False, "participant_count": 1, "participant_ids": ["alice"]}
+        assert response.json()["conversations"] == [second if joined else third]
         assert (await client.get(endpoint, params={"limit": 101})).status_code == 422
 
 
 @pytest.mark.asyncio
-async def test_detail_counts_every_run_and_names_only_those_the_reader_may_see(work, instances, monkeypatch):
+async def test_detail_says_that_the_synth_is_working_and_names_only_its_assignments(work, instances, monkeypatch):
     work_service, agent, sf = work
     agents, authority, threads, _sf = await conversations(instances)
     assignment = await delegate(work_service, agent)
@@ -150,13 +151,10 @@ async def test_detail_counts_every_run_and_names_only_those_the_reader_may_see(w
             assert response.status_code == 200, response.text
             body = response.json()
             activity = body["activity"]
-            assert activity["running_runs"] == 3 and activity["last_active_at"] == stamp.isoformat()
+            assert body["working"] is True and activity["last_active_at"] == stamp.isoformat()
             assert activity["open_conversations"] == 1
-            expected = [
-                {"run_id": record.run_id, "thread_id": record.thread_id, "requester_id": record.user_id, "work_id": None if i == 0 else assignment["id"], "objective": None if i == 0 else assignment["objective"]}
-                for i, record in enumerate(records[:2])
-            ]
-            assert activity["running"] == expected
+            assert activity["assignments"] == [{"work_id": assignment["id"], "objective": assignment["objective"], "requester_id": "alice", "started_at": records[1].created_at}]
+            assert not {"running", "running_runs"} & activity.keys()
             assert body["home"] == {"state": "available", "workspace": "absent"}
             assert body["home_generation"] == (await agents.files.registry.get(actor=agent.principal, space_id=agent.home_id)).generation
             assert body["execution"] == {"execution": "unavailable", "reason": "operator-hold"}
@@ -164,7 +162,7 @@ async def test_detail_counts_every_run_and_names_only_those_the_reader_may_see(w
             assert quota.await_count == 1
             agents.residents = None
             response = await client.get(f"/api/agent-instances/{agent.id}")
-            assert response.json()["activity"]["running_runs"] == 0 and response.json()["activity"]["running"] == []
+            assert response.json()["working"] is False and response.json()["activity"]["assignments"] == []
     finally:
         release.set()
         await asyncio.gather(*(record.task for record in records))
@@ -211,7 +209,7 @@ async def test_detail_home_exposes_state_without_quota_sizes(instances, monkeypa
         assert response.status_code == 200, response.text
         body = response.json()
         assert body["home"] == (None if state is None else {"state": state, "workspace": workspace})
-        assert body["activity"] == {"running_runs": 0, "running": [], "last_active_at": None, "open_conversations": 0}
+        assert body["activity"] == {"assignments": [], "last_active_at": None, "open_conversations": 0}
 
 
 @pytest.mark.asyncio

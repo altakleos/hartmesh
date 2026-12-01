@@ -262,7 +262,6 @@ async def test_decision_preview_uses_saved_choice_without_recording_decision(wor
             question="Which option?",
             reason="Choose a direction",
             expected_response="A decision",
-            recipient_id=e.link.owner_user_id,
             choices=["Choose <A>", "Choose B"],
         ),
     )

@@ -100,7 +100,8 @@ async def test_facade_rechecks_disabled_removed_plugin_and_provider_ceiling(atte
     facade = HostHumanInputActions(request, "test:input", plugin, plugin.backend[0], ExtensionPrincipal("bob"))
     with pytest.raises(PermissionError):
         await facade.call("respond", {"request_id": req["id"], "body": reply(req).model_dump(mode="json")})
-    assert (await facade.call("get", {"request_id": req["id"]}))["can_respond"] is False
+    shown = await facade.call("get", {"request_id": req["id"]})
+    assert shown["can_answer"] is False and not {"recipient_id", "needs_routing", "can_respond", "can_manage"} & set(shown)
     app.state.extensions = SimpleNamespace(plugins=[])
     with pytest.raises(PermissionError):
         await facade.call("get", {"request_id": req["id"]})

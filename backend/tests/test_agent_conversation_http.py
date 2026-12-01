@@ -159,7 +159,7 @@ async def test_a_person_outside_the_conversation_cannot_read_http_history_or_run
 
 
 @pytest.mark.asyncio
-async def test_shared_chat_delete_removes_all_requester_evidence_and_retains_home(instances, monkeypatch):
+async def test_the_last_persons_delete_removes_everybodys_evidence_and_retains_home(instances, monkeypatch):
     from app.gateway.routers import threads as routes
     from deerflow.runtime.runs.schemas import RunStatus
 
@@ -175,6 +175,8 @@ async def test_shared_chat_delete_removes_all_requester_evidence_and_retains_hom
         endpoint = f"/api/threads/{chat['thread_id']}"
         assert (await client.delete(endpoint)).status_code == 409
         await app.state.run_manager.set_status(one.run_id, RunStatus.success)
+        assert (await client.delete(endpoint)).json()["reason"] == "not-alone"
+        await join(sf, chat, ALICE, left=True)
         response = await client.delete(endpoint)
         assert response.status_code == 200, response.text
         assert response.json()["success"] is True

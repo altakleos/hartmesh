@@ -25,7 +25,7 @@ _START_REASONS = {
     "lifecycle-pending": "start.settings_changing",
     "source-unavailable": "start.source_missing",
     "source-not-shared": "start.source_missing",
-    "work-off": "assign.no_work",
+    "conversation-changed": "start.superseded",
     "run-limit": "start.refused.run-limit",
     "restarting": "start.refused.restarting",
     "storage-busy": "start.refused.storage-busy",
@@ -56,7 +56,7 @@ def execution_notice(act, *, original=None, dispatch=None):
         if act.state in {"refused", "conflict"}:
             if act.reason == "busy":
                 return ExecutionNotice("start.busy_gave_up", restart=True, preview=True)
-            key = _START_REASONS.get(act.reason, "denied.start" if act.reason in {"denied", "grant-required", "not-visible"} else "unavailable.fix" if act.reason == "execution-unavailable" else "tap.failed")
+            key = _START_REASONS.get(act.reason, "denied.other" if act.reason in {"denied", "unavailable", "grant-required", "not-visible"} else "unavailable.fix" if act.reason == "execution-unavailable" else "tap.failed")
             again = act.reason in {"run-limit", "restarting", "storage-busy", "files-full", "lifecycle-pending"}
             return ExecutionNotice(key, restart=again, preview=key == "start.changed" or again)
     elif act.kind == "stop":
@@ -73,5 +73,5 @@ def execution_notice(act, *, original=None, dispatch=None):
         if act.state in {"pending", "waiting"}:
             return None
         if act.state in {"refused", "conflict"}:
-            return ExecutionNotice("stop.nothing" if act.reason == "no-running-attempt" else "stop.not_yours" if act.reason in {"denied", "grant-required"} else "stop.failed")
+            return ExecutionNotice("stop.nothing" if act.reason == "no-running-attempt" else "stop.not_yours" if act.reason in {"denied", "not-owner", "ownerless", "grant-required"} else "stop.failed")
     raise ValueError("unsupported-execution-outcome")

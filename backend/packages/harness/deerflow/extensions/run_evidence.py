@@ -83,10 +83,16 @@ def _event_view(event: dict[str, Any]) -> RunEventView:
 class StoreRunEvidenceReader:
     """Read configured stores through one immutable owner scope."""
 
-    def __init__(self, run_store: Any, event_store: Any, *, user_id: str | None = None) -> None:
+    def __init__(self, run_store: Any, event_store: Any, *, user_id: str | None = None, conversations: Any = None) -> None:
         self._run_store = run_store
         self._event_store = event_store
         self._user_id = user_id
+        self._conversations = conversations
+
+    async def _readable(self, thread_ids: list[str]) -> set[str]:
+        """Having requested a run of a synth's conversation is not being in it."""
+        authority = self._conversations() if self._conversations is not None and self._user_id is not None else None
+        return await authority.open_threads(self._user_id, thread_ids) if authority is not None and thread_ids else set(thread_ids)
 
     @staticmethod
     def _validate_limit(limit: int) -> None:
@@ -111,15 +117,16 @@ class StoreRunEvidenceReader:
                 str(last.get("run_id") or ""),
                 self._user_id,
             )
+        readable = await self._readable([str(record.get("thread_id")) for record in page_records])
         return RunPage(
-            items=tuple(_status_view(record) for record in page_records),
+            items=tuple(_status_view(record) for record in page_records if str(record.get("thread_id")) in readable),
             next_cursor=next_cursor,
             has_more=len(records) > limit,
         )
 
     async def get_run_status(self, *, thread_id: str, run_id: str) -> RunStatusView | None:
         record = await self._run_store.get(run_id, user_id=self._user_id)
-        if record is None or record.get("thread_id") != thread_id or record.get("operation_kind", "run") != "run":
+        if record is None or record.get("thread_id") != thread_id or record.get("operation_kind", "run") != "run" or not await self._readable([thread_id]):
             return None
         return _status_view(record)
 
@@ -157,12 +164,13 @@ class StoreRunEvidenceReader:
 class StoreRunEvidenceReaderFactory:
     """Create readers whose scope is fixed from a host-authenticated principal."""
 
-    def __init__(self, run_store: Any, event_store: Any) -> None:
+    def __init__(self, run_store: Any, event_store: Any, *, conversations: Any = None) -> None:
         self._run_store = run_store
         self._event_store = event_store
+        self._conversations = conversations
 
     def for_principal(self, principal: ExtensionPrincipal) -> StoreRunEvidenceReader:
         # Reject malformed IDs instead of normalizing an authorization identity.
         if not isinstance(principal, ExtensionPrincipal) or not isinstance(principal.user_id, str) or not principal.user_id or principal.user_id != principal.user_id.strip():
             raise ValueError("a host-authenticated extension principal is required")
-        return StoreRunEvidenceReader(self._run_store, self._event_store, user_id=principal.user_id)
+        return StoreRunEvidenceReader(self._run_store, self._event_store, user_id=principal.user_id, conversations=self._conversations)

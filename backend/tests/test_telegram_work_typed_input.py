@@ -83,14 +83,14 @@ async def question_prompt(e, purpose):
     await clear_old(e)
     await dispatch(e, 802)
     if purpose != "answer":
-        e.identity = await open_view(e, await selected(e, "hi_cannot" if purpose == "cannot_provide" else "hi_wrong"))
+        e.identity = await open_view(e, await selected(e, "hi_cannot"))
         await clear_old(e)
         await dispatch(e, 803)
     return 802 if purpose == "answer" else 803
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("purpose", ["answer", "cannot_provide", "wrong_recipient"])
+@pytest.mark.parametrize("purpose", ["answer", "cannot_provide"])
 @pytest.mark.parametrize("quoted", [False, True])
 async def test_actual_prompt_text_saves_one_response_without_starting_work(work_delivery, monkeypatch, purpose, quoted):
     from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow

@@ -2878,7 +2878,7 @@ async def _run_agent(
                         try:
                             final_status = "idle" if record.status == RunStatus.success else record.status.value
                             if ctx.agent_execution is not None:
-                                await run_capture_io(lambda: ctx.agent_execution.authority.update_run_metadata(ctx.agent_execution, status=final_status))
+                                await run_capture_io(lambda: ctx.agent_execution.authority.update_run_metadata(ctx.agent_execution, status=final_status, ended=True))
                             else:
                                 await run_capture_io(lambda: thread_store.update_status(thread_id, final_status))
                         except Exception:

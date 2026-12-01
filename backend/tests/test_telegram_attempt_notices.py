@@ -101,7 +101,8 @@ async def test_files_full_advice_and_navigation_follow_current_manager_grant(wor
     await e.sender.drain()
     assert not e.dispatch_errors, e.dispatch_errors
     call = [call for call in e.channel.bot.request.calls if call.endpoint == "sendMessage"][0]
-    assert ("Delete files on the web" in call.parameters["text"]) is manager
+    assert ("delete files on Fixture employee's Files tab" in call.parameters["text"]) is manager
+    assert ("delete a conversation's files or a conversation only you are in" in call.parameters["text"]) is not manager
     buttons = [button["text"] for row in call.parameters["reply_markup"]["inline_keyboard"] for button in row]
     assert buttons == (["Resume", "Open Files"] if manager else ["Resume"])
 

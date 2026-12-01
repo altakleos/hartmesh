@@ -5,9 +5,7 @@ from datetime import timedelta
 from app.telegram_bots.assignment_sources import private_facts, private_snapshot
 from app.telegram_bots.producer import ProductSourceRetired
 from app.telegram_bots.work_actions import request_for, same_body, thaw
-from app.telegram_bots.work_delegate_actions import delegate_source, delegation_children, draft_body_signature, qualify_delegate_receipt, qualify_no_due, require_delegate_scope
-
-RETRY_REASONS = frozenset({"agent-not-active", "work-off", "lifecycle-pending", "denied", "grant-required", "not-visible", "storage-busy"})
+from app.telegram_bots.work_delegate_actions import RETRY_REASONS, delegate_source, delegation_children, draft_body_signature, qualify_delegate_receipt, qualify_no_due, require_delegate_scope
 
 
 def action_facts(row):
@@ -76,8 +74,7 @@ def journal_state(link, root, parent, child, original_event, child_event, *, now
         return "unconfirmed", {"key": "assign.save_cancelled", "cancel": False, "retry": False}, None
     event = child_event if child is not None else original_event
     if parent.state in {"refused", "conflict"} and effective.state in {"refused", "conflict"} and event is None:
-        key = "assign.no_work" if effective.reason == "work-off" else "assign.not_saved"
-        return "refused", {"key": key, "cancel": False, "retry": effective.reason in RETRY_REASONS}, None
+        return "refused", {"key": "assign.not_saved", "cancel": False, "retry": effective.reason in RETRY_REASONS}, None
     if effective.state == "pending" and effective.first_attempt_at is not None and now - effective.first_attempt_at < timedelta(hours=1) and effective.attempts < config.acts.max_attempts:
         return "saving", {"key": "assign.saving", "cancel": True, "retry": False}, None
     return "unconfirmed", {"key": "act.unconfirmed" if parent.state != "done" else "assign.save_unconfirmed", "cancel": False, "retry": parent.state != "done"}, None

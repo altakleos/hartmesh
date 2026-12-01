@@ -10,7 +10,7 @@ from fastapi import HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.gateway.deps import get_agent_runs, get_current_user, get_run_manager
-from deerflow.runtime.runs.inputs import InputCancelled, InputConflict, RunInputs
+from deerflow.runtime.runs.inputs import InputCancelled, InputConflict, RunInputs, input_sender
 
 logger = logging.getLogger(__name__)
 
@@ -36,14 +36,28 @@ def _store(request):
     return store
 
 
+async def _own_run(request, thread_id, run_id, user_id):
+    """A run of the caller's; everyone in a synth's conversation knows of the others', which only their requester adds to."""
+    from app.gateway.agent_conversations import require_conversation
+
+    run = await get_run_manager(request).get(run_id, user_id=user_id)
+    if await require_conversation(request, thread_id):
+        from app.gateway.conversation_people import not_your_message
+
+        run = run or await get_run_manager(request).get(run_id)
+        if run is not None and run.thread_id == thread_id and run.user_id != user_id:
+            raise not_your_message()
+    if run is None or run.thread_id != thread_id:
+        raise HTTPException(404, "Run not found")
+    return run
+
+
 async def submit_run_input(thread_id: str, run_id: str, body: RunInputRequest, request: Request):
-    manager = get_run_manager(request)
     user_id = await get_current_user(request)
     if user_id is None:
         raise HTTPException(401, "Authentication required")
-    run = await manager.get(run_id, user_id=user_id)
-    if run is None or run.thread_id != thread_id:
-        raise HTTPException(404, "Run not found")
+    run = await _own_run(request, thread_id, run_id, user_id)
+    from app.gateway.agent_conversations import require_conversation
     from app.gateway.company_connection_runs import package_input_source
 
     package = await package_input_source(request, thread_id, getattr(run, "metadata", None))
@@ -60,7 +74,12 @@ async def submit_run_input(thread_id: str, run_id: str, body: RunInputRequest, r
         if isinstance(body.context.get("locale"), str):
             context["locale"] = body.context["locale"]
         source = "extension" if admit_origin(getattr(request.state, "run_origin", None)) is not None else "user"
-        item = await RunInputs(_store(request), run_id, user_id).submit(body.request_id, body.text, body.mode, context=context, source=source, source_package=package)
+        sender = None
+        if source == "user" and await require_conversation(request, thread_id):
+            from app.gateway.message_senders import sender_stamp
+
+            sender = await sender_stamp(request, user_id)
+        item = await RunInputs(_store(request), run_id, user_id).submit(body.request_id, body.text, body.mode, context=context, source=source, source_package=package, sender=sender)
     except InputConflict as exc:
         raise HTTPException(409, str(exc)) from exc
     return {**item, "target_run_id": run_id}
@@ -170,6 +189,7 @@ async def dispatch_one_input(thread_id, run_id, input_id, request, *, retry=Fals
         # or an arbitrary extension-supplied metadata flag.
         request.state.run_origin = None
         request.state.admitted_queued_human = True
+        request.state.queued_sender = input_sender(entry)
     elif package := entry.get("source_package"):
         from deerflow.runtime.run_origin import make_origin
 
@@ -188,9 +208,7 @@ async def change_run_input(thread_id: str, run_id: str, input_id: str, request: 
     user_id = await get_current_user(request)
     if user_id is None:
         raise HTTPException(401, "Authentication required")
-    run = await get_run_manager(request).get(run_id, user_id=user_id)
-    if run is None or run.thread_id != thread_id:
-        raise HTTPException(404, "Run not found")
+    await _own_run(request, thread_id, run_id, user_id)
     inputs = RunInputs(_store(request), run_id, user_id)
     try:
         if retry:

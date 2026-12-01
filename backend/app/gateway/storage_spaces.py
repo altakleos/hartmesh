@@ -1038,6 +1038,7 @@ async def _maintenance_step(app, *, timeout: float) -> bool:
 
     async def perform():
         from app.gateway.agent_home_maintenance import repair_home_directories
+        from app.gateway.conversation_people import delete_abandoned_conversations
         from app.gateway.earlier_files import move_earlier_files
 
         try:
@@ -1052,6 +1053,10 @@ async def _maintenance_step(app, *, timeout: float) -> bool:
             await abandon_unfinished(app)
         except Exception as error:
             logger.warning("agents: unfinished creation cleanup remains pending (%s)", type(error).__name__)
+        try:
+            await delete_abandoned_conversations(app)
+        except Exception:
+            logger.exception("agents: deletion of conversations nobody remains in is pending")
         if (await storage_state(app)).state in ("off", "unavailable"):
             return
         try:

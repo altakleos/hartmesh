@@ -10,9 +10,6 @@ from test_telegram_start_review_reply import test_actual_saved_start_refusal_ope
 from test_telegram_start_review_reply import test_actual_start_delivers_full_current_review_as_reply_with_notifications_off as delivered
 from test_telegram_start_review_reply import test_aged_pending_review_keeps_actual_saved_admission_family as aged
 from test_telegram_start_review_reply import test_aged_request_review_handoff_retains_actual_request_confirmation as request_aged
-from test_telegram_start_review_reply import test_context_recovered_start_uses_its_actual_refused_child_review as contextual
-from test_telegram_start_review_reply import test_context_review_last_sdk_fence_requires_both_actual_journals as context_fenced
-from test_telegram_start_review_reply import test_ineligible_context_review_keeps_qualified_execution_notice as fallback
 from test_telegram_start_review_reply import test_ineligible_saved_start_commits_no_review_owner as ineligible
 from test_telegram_start_review_reply import test_last_review_reply_fence_rechecks_actual_owners as fenced
 from test_telegram_start_review_reply import test_live_review_reply_retains_its_real_start_and_cleanup_through_sweeps as retained
@@ -57,7 +54,7 @@ async def test_retained_proof(work_delivery, monkeypatch, missing_controls):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("change", ["inspect", "manager", "recipient", "cleanup", "operation", "witness_message", "witness_expiry"])
+@pytest.mark.parametrize("change", ["inspect", "manager", "handover", "cleanup", "operation", "witness_message", "witness_expiry"])
 async def test_final_proof(work_delivery, monkeypatch, change):
     await fenced(work_delivery, monkeypatch, change)
 
@@ -82,7 +79,7 @@ async def test_review_acceptance(work_delivery, monkeypatch, tmp_path):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("composite,change", [(False, "inspect"), (False, "operation"), (False, "journal"), (True, "manager"), (True, "recipient"), (True, "origin"), (True, "witness_expiry")])
+@pytest.mark.parametrize("composite,change", [(False, "inspect"), (False, "operation"), (False, "journal"), (True, "manager"), (True, "handover"), (True, "origin"), (True, "witness_expiry")])
 async def test_journal_final_fence(work_delivery, monkeypatch, composite, change):
     await journal_fenced(work_delivery, monkeypatch, composite, change)
 
@@ -105,25 +102,6 @@ async def test_journal_aged_proof(work_delivery, monkeypatch, composite, missing
 @pytest.mark.parametrize("foreign_kind", ["direct", "composite"])
 async def test_foreign_retention(work_delivery, monkeypatch, missing_intent, foreign_kind):
     await foreign_retention(work_delivery, monkeypatch, missing_intent, foreign_kind)
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("composite", [False, True])
-@pytest.mark.parametrize("later_replay", [None, "before", "after"])
-async def test_context_journal_reply(work_delivery, monkeypatch, composite, later_replay):
-    await contextual(work_delivery, monkeypatch, composite, later_replay)
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("composite,damage", [(False, "child"), (True, "root"), (False, "native")])
-async def test_context_final_proof(work_delivery, monkeypatch, composite, damage):
-    await context_fenced(work_delivery, monkeypatch, composite, damage)
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("damage", [None, "origin"])
-async def test_qualified_fallback(work_delivery, monkeypatch, damage):
-    await fallback(work_delivery, monkeypatch, damage)
 
 
 @pytest.mark.asyncio

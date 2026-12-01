@@ -2,23 +2,17 @@
 
 from typing import Literal
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, model_validator
 
 from deerflow.agent_instances.work_contract import Key, RequestBasis, Revision, Statement, StrictModel, WorkSource
-from deerflow.utils.thread_id import validate_thread_id
 
 
 class ActivateWork(StrictModel):
+    """The host finds the conversation: an assignment has one, and its attempts run there."""
+
     operation_id: Key
     expected_revision: Revision
     expected_assignment_revision: Revision
-    thread_id: str = Field(min_length=1, max_length=64)
-
-    @field_validator("thread_id")
-    @classmethod
-    def valid_thread(cls, value):
-        validate_thread_id(value)
-        return value
 
 
 class ReportWork(StrictModel):

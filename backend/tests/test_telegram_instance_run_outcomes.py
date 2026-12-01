@@ -76,7 +76,8 @@ async def test_full_files_presentation_and_link_follow_the_current_owner(publica
     host = SimpleNamespace(authority=e.live.authority, product_name="HartMesh")
     source = await fixed_source(host, e.link, "refused.files_full")
     text = render_plain(source["key"], "en", **source["values"])
-    assert "Delete files on the web" in text if manager else "Ask " in text and " to delete files" in text
+    assert ("delete files on Fixture employee's Files tab" in text) is manager
+    assert ("Delete this conversation's files or a conversation only you are in." in text) is not manager
     assert bool(await failure_button(host, e.link, "refused.files_full")) is manager
 
 

@@ -9,7 +9,7 @@ from test_agent_instances import create, definition, set_access
 from test_agent_instances import instances as instances
 from test_agent_lifecycle import lifecycle_fixture
 
-from deerflow.agent_instances.contract import AgentDenied
+from deerflow.agent_instances.contract import AgentDenied, NotOwner
 from deerflow.agent_instances.work import AgentWork
 from deerflow.persistence.agent_instances.model import AgentInstanceRow, AgentLifecycleRow
 from deerflow.persistence.spaces.files import SpaceFileOperationRow
@@ -191,10 +191,7 @@ async def test_a_denied_assignment_keeps_the_reasons_that_are_stored(instances):
             await work._parent(session, BOB, "f" * 32)
     await set_access(sf, agent.id, BOB, "shared")
     async with sf() as session:
-        with pytest.raises(AgentDenied) as shared:
+        with pytest.raises(NotOwner) as shared:
             await work._parent(session, BOB, agent.id, owner=True)
-    assert [(caught.value.reason, str(caught.value)) for caught in (unseen, unknown, shared)] == [
-        ("not-visible", "Work requires current instance visibility"),
-        ("not-visible", "Work requires current instance visibility"),
-        ("grant-required", "This Work action is the owner's"),
-    ]
+    assert [(caught.value.reason, str(caught.value)) for caught in (unseen, unknown)] == [("not-visible", "Work requires current instance visibility")] * 2
+    assert (shared.value.reason, shared.value.status) == ("not-owner", 403)

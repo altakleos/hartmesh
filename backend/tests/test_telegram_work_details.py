@@ -1,9 +1,8 @@
-"""Complete detail facts retain current owner, request and conversation authority."""
-
-from datetime import UTC, datetime
+"""Complete detail facts retain current owner and request authority."""
 
 import pytest
 from _telegram_repository_test_support import db as db
+from sqlalchemy import select
 from test_work_attention_pages import work_pages as work_pages
 
 from app.telegram_bots.authority import AuthorityUnavailable
@@ -24,9 +23,9 @@ async def test_detail_contains_complete_current_work_question_and_capabilities(w
     source = await reader(e).detail(e.link, e.work["id"])
     assert source.record["objective"] == e.work["objective"]
     assert source.record["success_criteria"] == e.work["success_criteria"]
-    assert source.request["id"] == e.request["id"] and source.request["can_respond"]
+    assert source.request["id"] == e.request["id"] and source.request["can_answer"]
     assert source.permissions == "owner" and "agents:read" in source.held
-    assert not source.can_reuse_conversation and not source.lifecycle_pending
+    assert not source.lifecycle_pending
     assert len(source.signature) == 64
 
 
@@ -67,62 +66,44 @@ async def test_final_detail_facts_reject_mutation_at_actual_provider_wait(work_p
 
 
 @pytest.mark.asyncio
-async def test_detail_reuses_only_a_prior_bound_conversation_with_live_metadata(work_pages):
+async def test_detail_reads_an_attempt_in_the_assignments_conversation_which_nobody_is_in(work_pages):
     from test_telegram_activation import seeded_attempt
 
-    from deerflow.agent_instances.conversations import AgentConversations
-    from deerflow.persistence.thread_meta.model import ThreadMetaRow
+    from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow
+    from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow
 
     e = work_pages
-    _attempt, captured, _manager = await seeded_attempt(e)
-    conversations = AgentConversations(e.human.work.agents)
-    await conversations.create(actor=e.actor, instance_id=e.instance.id, thread_id=captured.thread_id)
-    source = await reader(e).detail(e.link, e.work["id"])
-    assert source.can_reuse_conversation is True
+    attempt, _captured, _manager = await seeded_attempt(e)
+    conversation = await e.http_app.state.agent_conversations.assignment(actor=e.actor, instance_id=e.instance.id, work_id=e.work["id"])
     async with e.db.sessions.begin() as writer:
-        await writer.delete(await writer.get(ThreadMetaRow, captured.thread_id))
-    assert (await reader(e).detail(e.link, e.work["id"])).can_reuse_conversation is False
+        row = await writer.get(AgentWorkAttemptRow, attempt if isinstance(attempt, str) else attempt.id)
+        row.thread_id = conversation["thread_id"]
+    source = await reader(e).detail(e.link, row.work_id)
+    assert source.record["attempt"]["thread_id"] == conversation["thread_id"]
+    async with e.db.sessions() as session:
+        assert await session.scalar(select(AgentConversationParticipantRow)) is None
 
 
 @pytest.mark.asyncio
-async def test_a_shared_synths_conversation_is_reused_while_its_owners_account_is_off(work_pages):
-    from test_telegram_activation import seeded_attempt
-
+async def test_a_question_waits_for_the_owner_whoever_it_names(work_pages):
     from app.gateway.auth.models import User
-    from deerflow.agent_instances.conversations import AgentConversations
-    from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
-    from deerflow.persistence.user.access import DisabledIdentityRow
-
-    e = work_pages
-    colleague = await e.live.users.create_user(User(email="detail-owner@example.com"))
-    _attempt, captured, _manager = await seeded_attempt(e)
-    await AgentConversations(e.human.work.agents).create(actor=e.actor, instance_id=e.instance.id, thread_id=captured.thread_id)
-    async with e.db.sessions.begin() as writer:
-        await e.db.hold(writer, e.instance.id, e.actor.subject_id, "shared", next_owner=str(colleague.id))
-    assert (await reader(e).detail(e.link, e.work["id"])).can_reuse_conversation is True
-    async with e.db.sessions.begin() as writer:
-        writer.add(DisabledIdentityRow(issuer=LOCAL_ACCOUNT_ISSUER, subject=str(colleague.id), disabled_at=datetime.now(UTC)))
-    assert (await reader(e).detail(e.link, e.work["id"])).can_reuse_conversation is True
-
-
-@pytest.mark.asyncio
-async def test_detail_question_recipient_disable_is_current_routing_fact(work_pages):
-    from app.gateway.auth.models import User
-    from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
     from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow
-    from deerflow.persistence.user.access import DisabledIdentityRow
 
     e = work_pages
     person = await e.live.users.create_user(User(email="detail-recipient@example.com"))
+    before = await reader(e).detail(e.link, e.work["id"])
+    assert before.request["can_answer"] and before.request["can_decide"]
     async with e.db.sessions.begin() as writer:
         writer.add(AgentInstanceGrantRow(instance_id=e.instance.id, user_id=str(person.id)))
         (await writer.get(HumanInputRequestRow, e.request["id"])).recipient_id = str(person.id)
-    before = await reader(e).detail(e.link, e.work["id"])
-    assert not before.request["needs_routing"]
+    assert await reader(e).detail(e.link, e.work["id"]) == before
     async with e.db.sessions.begin() as writer:
-        writer.add(DisabledIdentityRow(issuer=LOCAL_ACCOUNT_ISSUER, subject=str(person.id), disabled_at=datetime.now(UTC)))
+        (await writer.get(HumanInputRequestRow, e.request["id"])).recipient_id = None
+    assert await reader(e).detail(e.link, e.work["id"]) == before
+    async with e.db.sessions.begin() as writer:
+        await e.db.hold(writer, e.instance.id, e.actor.subject_id, "shared", next_owner=str(person.id))
     after = await reader(e).detail(e.link, e.work["id"])
-    assert after.request["needs_routing"] and after.signature != before.signature
+    assert not after.request["can_answer"] and not after.request["can_decide"] and after.recipient == "detail-recipient@example.com"
 
 
 @pytest.mark.asyncio

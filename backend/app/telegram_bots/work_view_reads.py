@@ -7,6 +7,7 @@ from sqlalchemy.orm import aliased
 
 from app.telegram_bots.attention_authority import current_attention, prepare_attention
 from app.telegram_bots.authority import AuthorityUnavailable
+from app.telegram_bots.questions import answerable
 from app.telegram_bots.work_actions import same_body
 from app.telegram_bots.work_details import WorkDetailProjection, WorkDetailsReader
 from app.telegram_bots.work_lists import _snapshot
@@ -51,7 +52,7 @@ class WorkPageProjection:
     def __init__(self, reader, link, frame, details, snapshot, *, expected=None):
         self.reader, self.link = reader, link
         self.frame, self.snapshot, self.expected = deepcopy(frame), snapshot if type(snapshot) is str else snapshot_signature(snapshot), deepcopy(expected)
-        self.details = {source.record["id"]: WorkDetailProjection(reader, link, source.record, source.request, reusable=source.can_reuse_conversation, expected=source) for source in details}
+        self.details = {source.record["id"]: WorkDetailProjection(reader, link, source.record, source.request, expected=source) for source in details}
         self.source = None
 
     def extend(self, query):
@@ -92,12 +93,7 @@ class WorkPageProjection:
         requests = [source.request for source in sources.values() if source.request is not None]
         frame.update(
             requests=requests,
-            pending=[
-                request
-                for request in requests
-                if request["state"] == "pending" and request["recipient_id"] == self.link.owner_user_id and not request["needs_routing"] and (request["can_respond"] if request["purpose"] == "information" else request["can_manage"])
-            ],
-            routing=[request for request in requests if request["needs_routing"] and request["can_manage"]],
+            pending=[request for request in requests if request["state"] == "pending" and answerable(request)],
         )
         details = tuple(sources[record["id"]] for record in frame["work"])
         source = WorkPageRead(frame, details, instance.name, policy == "protected", self.snapshot, "")

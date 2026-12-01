@@ -100,6 +100,13 @@ class ResidentFilesBusy(ResidentUnavailable):
     template = "{name}'s files are being changed right now and cannot be used. Try again in a few minutes."
 
 
+class LeftConversation(Refusal, AgentDenied):
+    """The person a run answers is no longer in its conversation."""
+
+    def __init__(self):
+        super().__init__("You are no longer in this conversation, so this reply was stopped.", reason="not-participant")
+
+
 RESIDENT_INTERRUPTED = "ResidentInterrupted"
 
 
@@ -318,3 +325,16 @@ class SynthNoneFree(Refusal):
             allowed=allowed,
             in_use=in_use,
         )
+
+
+class WorkRefused(Refusal, AgentDenied):
+    """An assignment cannot be started, or continued, as things stand now."""
+
+
+class AssignmentConversation(Refusal):
+    """Nobody types into an assignment's conversation, and nobody is added to it."""
+
+    reason = "assignment-conversation"
+
+    def __init__(self, work_id: str):
+        super().__init__("This conversation belongs to an assignment. Use the assignment's actions on the Assignments tab instead.", work_id=work_id)

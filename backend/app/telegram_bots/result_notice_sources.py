@@ -10,12 +10,14 @@ from app.telegram_bots.attention import AttentionReader
 from app.telegram_bots.attention_authority import _SCOPE, prepare_attention
 from app.telegram_bots.authority import AccessOff, CeilingRefused
 from app.telegram_bots.producer import ProductSourceRetired, _item
+from app.telegram_bots.questions import waits_for
 from app.telegram_bots.work_event_source import event_signature
 from app.telegram_bots.work_result_identity import digest, qualify_identity, result_identity
 from app.telegram_bots.work_result_navigation import NavigationOrigin, qualify_navigation, require_navigation
 from app.telegram_bots.work_source_spaces import ReferencedSpaces
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied
 from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow
+from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow, AgentWorkRow
 from deerflow.persistence.telegram_bots.model import TelegramBotLinkRow, TelegramOutboxRow
 from deerflow.persistence.user.model import UserRow
@@ -24,7 +26,7 @@ from deerflow.utils.file_io import await_drained
 
 _WORK_FIELDS = ("id", "instance_id", "objective", "revision", "assignment_revision", "status", "creator_id", "review_required", "review_state", "outcome_id")
 _ATTEMPT_FIELDS = ("id", "work_id", "requester_id", "thread_id", "status", "assignment_revision", "definition_revision")
-_REQUEST_FIELDS = ("id", "instance_id", "work_id", "purpose", "recipient_id", "state", "revision", "request_revision", "assignment_revision", "basis_id", "basis_revision")
+_REQUEST_FIELDS = ("id", "instance_id", "work_id", "purpose", "state", "revision", "request_revision", "assignment_revision", "basis_id", "basis_revision")
 
 
 def fields(row, names):
@@ -82,7 +84,7 @@ class ResultNoticeProjection:
             .join(event, event.id == self.item.event_id)
             .join(attempt, and_(attempt.id == self.item.payload["work_event_intent"].get("attempt_id"), attempt.work_id == work.id))
             .outerjoin(request, request.id == self.item.request_id)
-            .outerjoin(person, person.id == request.recipient_id)
+            .outerjoin(person, person.id == AgentInstanceRow.owner_id)
             .outerjoin(suggestion, suggestion.id == latest)
             .outerjoin(suggestion_attempt, and_(suggestion_attempt.id == suggestion.request["attempt_id"].as_string(), suggestion_attempt.work_id == work.id))
             .join(delivery, delivery.id == self.item.id)
@@ -135,7 +137,7 @@ class ResultNoticeProjection:
             or request.state != "pending"
             or (request.instance_id, request.work_id, request.assignment_revision, request.basis_id, request.basis_revision) != (work.instance_id, work.id, work.assignment_revision, work.outcome_id, work.outcome["evidence_revision"])
             or self.link.owner_user_id != attempt.requester_id
-            or self.link.owner_user_id == request.recipient_id
+            or waits_for(instance.owner_id, self.link.owner_user_id)
         ):
             raise ProductSourceRetired()
         identity = result_identity(work)

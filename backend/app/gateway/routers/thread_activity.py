@@ -21,7 +21,9 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
+from app.gateway.agent_conversations import _authority
 from app.gateway.authz import require_permission
+from deerflow.agent_instances.conversations import AgentConversations
 from deerflow.runtime.user_context import get_effective_user_id
 
 router = APIRouter(prefix="/api/thread-activity", tags=["threads"])
@@ -111,6 +113,12 @@ async def list_thread_activity(
         thread_id = str(row["thread_id"])
         latest.pop(thread_id, None)
         latest[thread_id] = ThreadActivityItem(thread_id=thread_id, origin_kind=origin_kind, status=str(row.get("status") or ""))
+
+    # Having requested a run of a synth's conversation is not being in it.
+    authority = _authority(request)
+    if latest and isinstance(authority, AgentConversations):
+        readable = await authority.open_threads(user_id, list(latest))
+        latest = {thread_id: item for thread_id, item in latest.items() if thread_id in readable}
 
     return ThreadActivityResponse(
         cursor=next_cursor,

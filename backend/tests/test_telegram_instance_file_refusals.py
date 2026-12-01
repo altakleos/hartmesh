@@ -40,7 +40,7 @@ async def test_inactive_file_gate_preserves_access_precedence_and_sends_file_wor
         assert calls[0].parameters["text"] == render(key, "en", name="Fixture employee")
         assert "reply_markup" not in calls[0].parameters
     else:
-        assert "You no longer have access" in calls[0].parameters["text"]
+        assert calls[0].parameters["text"] == "This synth is not available to you."
     assert not any(call.endpoint == "getFile" for call in e.runtime.normal.calls)
     assert e.runtime.service.bus.inbound_queue.empty()
 

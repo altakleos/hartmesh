@@ -14,10 +14,9 @@ class WorkOutcomeText:
     open_assignment: bool = False
     retry_action: bool = False
     refresh_request: bool = False
-    route_question: bool = False
 
 
-def outcome_text(act, *, purpose, permissions, attempt_status, request_changed=False, continued=False):
+def outcome_text(act, *, purpose, permissions, attempt_status, continued=False):
     """The caller must qualify the exact receipt and current reader before display."""
     if act.state == "uncertain":
         return WorkOutcomeText("act.unconfirmed", retry_action=True)
@@ -30,15 +29,12 @@ def outcome_text(act, *, purpose, permissions, attempt_status, request_changed=F
     if act.state == "refused":
         return WorkOutcomeText("tap.failed" if act.reason in {"invalid", "storage-busy"} else WORK_DENIALS.get(act.kind, "denied.other"))
     if act.state == "conflict":
-        refresh = act.kind != "route" or request_changed
-        return WorkOutcomeText("stale.changed_resend" if refresh else "tap.failed", refresh_request=refresh)
+        return WorkOutcomeText("stale.changed_resend", refresh_request=True)
     if act.state != "done":
         raise ValueError("unsupported-work-outcome")
     if act.kind == "respond":
         disposition = act.body.get("disposition", "supplied")
-        if disposition == "wrong_recipient":
-            return WorkOutcomeText("ask.cant_saved", route_question=agent_access.manages(permissions))
-        if disposition == "cannot_provide":
+        if disposition != "supplied":
             return WorkOutcomeText(key_for_reader("ask.cant_saved", permissions), open_assignment=agent_access.manages(permissions))
         if purpose in {"decision", "review"}:
             return WorkOutcomeText("decide.comment_saved")
@@ -51,8 +47,6 @@ def outcome_text(act, *, purpose, permissions, attempt_status, request_changed=F
         return WorkOutcomeText("review.done_line")
     if act.kind == "changes_requested":
         return WorkOutcomeText("review.changes_recorded" if continued else "review.changes_saved", open_assignment=True)
-    if act.kind == "route":
-        return WorkOutcomeText("request.routed")
     raise ValueError("unsupported-work-outcome")
 
 
@@ -62,12 +56,12 @@ class WorkOutcomePresentation:
     parts: tuple[dict, ...]
 
 
-def present_outcome(act, *, purpose, permissions, attempt_status, locale, values, request_changed=False, protected=False, continued=False, file_answer=None):
+def present_outcome(act, *, purpose, permissions, attempt_status, locale, values, protected=False, continued=False, file_answer=None):
     """Render complete text only; the receipt owner separately installs controls."""
     from app.telegram_bots.render import render
     from app.telegram_bots.split import split_html, visible_text
 
-    shown = outcome_text(act, purpose=purpose, permissions=permissions, attempt_status=attempt_status, request_changed=request_changed, continued=continued)
+    shown = outcome_text(act, purpose=purpose, permissions=permissions, attempt_status=attempt_status, continued=continued)
     if shown is None:
         return None
     supplied = dict(values)

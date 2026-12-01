@@ -253,7 +253,7 @@ async def test_actual_first_taps_create_a_shown_prompt_without_an_action(work_de
     plans = WorkOutcomePlans(e.plans, admissions(e).acts)
     install_dispatch(e, plans)
     await dispatch(e, 801)
-    for index, kind in enumerate(("hi_cant_open", "hi_wrong")):
+    for index, kind in enumerate(("hi_cant_open", "hi_cannot")):
         callback = await selected(e, kind)
         await press_work(e, callback, message_id=801 + index, update_id=2902 + index)
         async with e.db.sessions() as reader:
@@ -267,31 +267,6 @@ async def test_actual_first_taps_create_a_shown_prompt_without_an_action(work_de
         prompt = await reader.get(TelegramCallbackRow, row.payload["work_request_basis"]["prompt_id"])
         assert prompt.payload["prompt_visibility"]["state"] == "visible" and prompt.message_id == 803
         assert list(await reader.scalars(select(TelegramActRow))) == []
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("withdraw", [False, True])
-async def test_actual_routing_callback_uses_receipt_or_refreshes_current_choices(work_delivery, monkeypatch, withdraw):
-    from test_telegram_work_routing_followups import followup
-
-    e = work_delivery
-    plans, _admission, original, _mark, parent, callback = await followup(e, monkeypatch)
-    install_dispatch(e, plans)
-    if withdraw:
-        async with e.db.sessions.begin() as writer:
-            await e.db.hold(writer, e.instance.id, e.recipient_id, None)
-    await press_work(e, callback, message_id=804)
-    async with e.db.sessions() as reader:
-        action = await reader.get(TelegramActRow, callback.id)
-        assert (await reader.get(TelegramActRow, original.id)).state == "done"
-        if withdraw:
-            assert action is None
-            row = await reader.scalar(select(TelegramOutboxRow).where(TelegramOutboxRow.payload["work_outcome_basis"]["refresh"]["anchor_outbox_id"].as_string() == parent.id))
-            assert row is not None and row.payload["work_outcome_basis"]["routing"]["routing"]["recipients"] == []
-        else:
-            assert action.state == "done" and action.kind == "route"
-            row = await reader.scalar(select(TelegramOutboxRow).where(TelegramOutboxRow.payload["work_outcome_basis"]["context"]["act"]["id"].as_string() == action.id))
-            assert row.parts[0]["kind"] == "edit" and row.parts[0]["target_message_id"] == 804
 
 
 @pytest.mark.asyncio
@@ -357,23 +332,17 @@ async def test_saved_action_with_unreadable_outcome_is_deferred_without_failed_r
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("kind", ["accept", "route"])
 @pytest.mark.parametrize("concurrent", [False, True])
-async def test_duplicate_original_control_cannot_retry_an_unknown_command(work_delivery, monkeypatch, kind, concurrent):
+async def test_duplicate_original_control_cannot_retry_an_unknown_command(work_delivery, monkeypatch, concurrent):
     from test_telegram_work_control_admission import admissions
     from test_telegram_work_outcome_reads import review_confirmation
-    from test_telegram_work_routing_followups import followup
 
     from app.telegram_bots.work_outcome_delivery import WorkOutcomePlans
 
     e = work_delivery
-    if kind == "accept":
-        _work, _request, _seen, callback = await review_confirmation(e)
-        plans = WorkOutcomePlans(e.plans, admissions(e).acts)
-        message_id = 802
-    else:
-        plans, _admission, _original, _mark, _parent, callback = await followup(e, monkeypatch)
-        message_id = 804
+    _work, _request, _seen, callback = await review_confirmation(e)
+    plans = WorkOutcomePlans(e.plans, admissions(e).acts)
+    message_id = 802
     dispatcher = install_dispatch(e, plans)
     calls = []
 
@@ -381,16 +350,13 @@ async def test_duplicate_original_control_cannot_retry_an_unknown_command(work_d
         calls.append(kwargs["request"].operation_id)
         raise TimeoutError()
 
-    from deerflow.agent_instances.human_input import HumanInput
-
-    monkeypatch.setattr(plans.acts.work if kind == "accept" else HumanInput, "command", unknown)
+    monkeypatch.setattr(plans.acts.work, "command", unknown)
     if concurrent:
         import asyncio
 
         from test_telegram_callback_commands import press
 
-        admission = dispatcher.controls if kind == "accept" else dispatcher.routing
-        original_stage, ready, staged = admission.stage, asyncio.Event(), []
+        original_stage, ready, staged = dispatcher.controls.stage, asyncio.Event(), []
 
         async def together(*args, **kwargs):
             result = await original_stage(*args, **kwargs)
@@ -400,7 +366,7 @@ async def test_duplicate_original_control_cannot_retry_an_unknown_command(work_d
             await asyncio.wait_for(ready.wait(), 10)
             return result
 
-        monkeypatch.setattr(admission, "stage", together)
+        monkeypatch.setattr(dispatcher.controls, "stage", together)
         for update_id in (3101, 3102):
             e.channel.bot.request.enqueue("answerCallbackQuery", result=True)
             assert await e.channel.handle_update(press(e, update_id, callback.id, message_id=message_id))

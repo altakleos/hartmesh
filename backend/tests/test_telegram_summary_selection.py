@@ -51,8 +51,8 @@ def request(index, record, *, purpose="information", state="pending", created=No
         "basis_revision": 1,
         "purpose": purpose,
         "state": state,
-        "recipient_id": "owner",
-        "needs_routing": False,
+        "can_answer": True,
+        "can_decide": True,
         "created_at": created or "2030-01-01T00:00:00+00:00",
     }
 
@@ -63,7 +63,7 @@ def test_complete_selection_ranks_old_requests_before_recent_startable_work():
     recent = [work(index, created="2030-01-02T00:00:00+00:00") for index in range(1, 151)]
     old = work(1001, status="blocked", creator="someone-else", created="2029-01-01T00:00:00+00:00")
     pending = request(2001, old, created=old["created_at"])
-    complete = {"work": recent + [old], "requests": [pending], "pending": [pending], "routing": []}
+    complete = {"work": recent + [old], "requests": [pending], "pending": [pending]}
     result = sections(complete, owner_user_id="owner", since=datetime(2030, 1, 1, tzinfo=UTC))
     assert len(result["waiting"]) == 151
     assert result["waiting"][0]["request_id"] == pending["id"]
@@ -84,7 +84,7 @@ def test_summary_categories_use_canonical_attempt_and_answer_state():
         work(6, creator="someone-else"),
     ]
     answer = request(100, records[4], state="answered")
-    result = sections({"work": records, "requests": [answer], "pending": [], "routing": []}, owner_user_id="owner", since=since)
+    result = sections({"work": records, "requests": [answer], "pending": []}, owner_user_id="owner", since=since)
     assert [row["work_id"] for row in result["finished"]] == [records[0]["id"]]
     assert [row["work_id"] for row in result["working"]] == [records[2]["id"]]
     assert [row["work_id"] for row in result["interrupted"]] == [records[3]["id"]]
@@ -98,7 +98,7 @@ def test_summary_caps_only_display_and_keeps_request_buttons_and_web_handover(lo
 
     records = [work(index, status="blocked") for index in range(1, 109)]
     pending = [request(index + 1000, row) for index, row in enumerate(records)]
-    data = sections({"work": records, "requests": pending, "pending": pending, "routing": []}, owner_user_id="owner", since=datetime(2030, 1, 1, tzinfo=UTC))
+    data = sections({"work": records, "requests": pending, "pending": pending}, owner_user_id="owner", since=datetime(2030, 1, 1, tzinfo=UTC))
     shown = present_summary(data, locale=locale, protected=False, concealed=False, outbox_id="a" * 32, link_id="b" * 32, time="08:00", work_url="https://example.test/work")
     assert len(shown.parts) == 1 and "103" in shown.parts[0]["visible_text"]
     buttons = [button for line in shown.keyboard for button in line]
@@ -199,5 +199,5 @@ def test_summary_does_not_treat_stale_answer_as_ready_to_resume(damage):
         record["attempt"]["assignment_revision"] = 2
     else:
         record["attempt"]["status"] = "stopping"
-    result = sections({"work": [record], "requests": [reply], "pending": [], "routing": []}, owner_user_id="owner", since=now - timedelta(days=1))
+    result = sections({"work": [record], "requests": [reply], "pending": []}, owner_user_id="owner", since=now - timedelta(days=1))
     assert not result["waiting"]

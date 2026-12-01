@@ -14,10 +14,10 @@ from app.telegram_bots.authority import AccessOff, CeilingRefused
 from app.telegram_bots.callbacks import CallbackRefused, _validate_rows
 from app.telegram_bots.notifications import aware, preference_skip
 from app.telegram_bots.producer import DeliveryClaimRetired, DeliveryRetry, PermanentDeliveryError, ProductSourceRetired
+from app.telegram_bots.questions import answerable, waits_for
 from app.telegram_bots.settings import SettingsRepository, _snapshot
 from app.telegram_bots.work_event_source import require_event_source, unsolicited_event
 from app.telegram_bots.work_requests import WorkRequestRead, present_request, seen_basis
-from deerflow.agent_instances import agent_access
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied
 from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow
 from deerflow.persistence.agent_instances.work import AgentWorkRow
@@ -36,7 +36,6 @@ def content(source):
         "expected_response",
         "choices",
         "sources",
-        "recipient_id",
         "revision",
         "request_revision",
         "assignment_revision",
@@ -79,25 +78,23 @@ def frozen(captured, *, acknowledged=False, pending=False, replay=False):
             type(basis) is not dict
             or set(basis)
             != {"version", "source", "locale", "concealed", "parts", "keyboard"}
-            | ({"reveal", "cleanup_id"} if basis.get("version") in {2, 3, 4, 6} else set())
+            | ({"reveal", "cleanup_id"} if basis.get("version") in {2, 3, 4} else set())
             | ({"interaction", "origin"} if basis.get("version") in {3, 4} else set())
             | ({"input"} if basis.get("version") == 4 else set())
             | ({"reopen"} if basis.get("version") == 3 and "reopen" in basis else set())
-            | ({"routing"} if basis.get("version") in {5, 6} else set())
-            | ({"reply_origin"} if basis.get("version") in {2, 6} and "reply_origin" in basis else set())
-            | ({"choice_origin"} if basis.get("version") == 6 and "choice_origin" in basis else set())
+            | ({"reply_origin"} if basis.get("version") == 2 and "reply_origin" in basis else set())
             | ({"result_files"} if basis.get("version") in {1, 2} and "result_files" in basis else set())
             | ({"suggestion_controls"} if basis.get("version") in {1, 2} and "suggestion_controls" in basis else set())
-            | ({"navigation_origin"} if basis.get("version") in {1, 2, 5, 6} and "navigation_origin" in basis else set())
+            | ({"navigation_origin"} if basis.get("version") in {1, 2} and "navigation_origin" in basis else set())
             | ({"prompt_id"} if basis.get("version") == 3 and type(basis.get("interaction")) is dict and basis["interaction"].get("view") == "prompt" else set())
             or type(basis["version"]) is not int
-            or basis["version"] not in {1, 2, 3, 4, 5, 6}
+            or basis["version"] not in {1, 2, 3, 4}
         ):
             raise ValueError()
         if "suggestion_controls" in basis and (type(basis["suggestion_controls"]) is not int or basis["suggestion_controls"] != 1 or "result_files" not in basis):
             raise ValueError()
         if (
-            captured.item.class_ != ("reply" if basis["version"] in {3, 4} or basis.get("reply_origin") is not None or basis.get("choice_origin") is not None or "navigation_origin" in basis else "question")
+            captured.item.class_ != ("reply" if basis["version"] in {3, 4} or basis.get("reply_origin") is not None or "navigation_origin" in basis else "question")
             or type(basis["concealed"]) is not bool
             or type(basis["locale"]) is not str
             or type(captured.item.payload.get("presentation_version")) is not int
@@ -122,9 +119,6 @@ def frozen(captured, *, acknowledged=False, pending=False, replay=False):
                 raise ValueError()
         if reply_origin is not None and (type(reply_origin) is not str or len(reply_origin) != 32 or any(ch not in "0123456789abcdef" for ch in reply_origin)):
             raise ValueError()
-        choice_origin = basis.get("choice_origin")
-        if "choice_origin" in basis and (type(choice_origin) is not str or len(choice_origin) != 32 or any(ch not in "0123456789abcdef" for ch in choice_origin)):
-            raise ValueError()
         reveal = basis.get("reveal")
         if reveal is not None and (type(reveal) is not str or len(reveal) != 32 or any(ch not in "0123456789abcdef" for ch in reveal)):
             raise ValueError()
@@ -135,18 +129,13 @@ def frozen(captured, *, acknowledged=False, pending=False, replay=False):
             raise ValueError()
         data = basis["source"]
         source = WorkRequestRead(**{**data, "responses": tuple(data["responses"])})
-        if (
-            source.request["instance_id"] != captured.link.agent_ref
-            or captured.link.agent_kind != "instance"
-            or source.request["work_id"] != source.work["id"]
-            or (basis["version"] not in {5, 6} and source.request["recipient_id"] != captured.link.owner_user_id)
-        ):
+        if source.request["instance_id"] != captured.link.agent_ref or captured.link.agent_kind != "instance" or source.request["work_id"] != source.work["id"]:
             raise ValueError()
         if (captured.item.instance_id, captured.item.work_id, captured.item.request_id) != (source.request["instance_id"], source.work["id"], source.request["id"]):
             raise ValueError()
         if type(source.protected) is not bool or json.dumps(source.seen, sort_keys=True) != json.dumps(seen_basis(source.work, source.request, source.responses), sort_keys=True):
             raise ValueError()
-        if source.protected and not basis["concealed"] and reveal is None and reply_origin is None and choice_origin is None and navigation_origin is None and basis["version"] not in {3, 4}:
+        if source.protected and not basis["concealed"] and reveal is None and reply_origin is None and navigation_origin is None and basis["version"] not in {3, 4}:
             raise ValueError()
         if basis["version"] in {3, 4}:
             from app.telegram_bots.work_interactions import present_interaction
@@ -177,32 +166,6 @@ def frozen(captured, *, acknowledged=False, pending=False, replay=False):
             presentation = present_interaction(source, basis["interaction"], locale=basis["locale"], expires_at=expires_at)
             if basis["interaction"]["view"] == "prompt" and (type(basis["prompt_id"]) is not str or len(basis["prompt_id"]) != 32 or any(ch not in "0123456789abcdef" for ch in basis["prompt_id"])):
                 raise ValueError()
-        elif basis["version"] in {5, 6}:
-            from app.telegram_bots.work_routing import RoutingRead, present_routing
-
-            routing = basis["routing"]
-            if (basis["version"] == 5 and captured.item.payload["presentation_version"] != 0) or (basis["version"] == 6 and captured.item.payload["presentation_version"] < 1) or captured.item.message_thread_id is not None:
-                raise ValueError()
-            if (
-                type(routing) is not dict
-                or set(routing) != {"recipients", "after_wrong", "public_base_url"} | ({"response_id"} if "response_id" in routing else set())
-                or type(routing["after_wrong"]) is not bool
-                or type(routing["recipients"]) is not list
-                or (routing["public_base_url"] is not None and type(routing["public_base_url"]) is not str)
-            ):
-                raise ValueError()
-            if "response_id" in routing:
-                intent = captured.item.payload.get("work_event_intent", {})
-                if type(routing["response_id"]) is not str or not routing["response_id"] or intent.get("key") != "request.unrouted" or routing["response_id"] != intent.get("response_id"):
-                    raise ValueError()
-            presentation = present_routing(
-                RoutingRead(source, tuple(routing["recipients"]), routing["after_wrong"], routing.get("response_id")),
-                locale=basis["locale"],
-                link=captured.link,
-                public_base_url=routing["public_base_url"],
-                concealed=basis["concealed"],
-                outbox_id=captured.item.id,
-            )
         elif "result_files" in basis:
             from app.telegram_bots.work_result_files import present_review_files, result_options
 
@@ -357,16 +320,12 @@ class WorkRequestSources:
 
     async def _prepare(self, captured):
         basis, source, part = frozen(captured)
-        if basis["version"] in {5, 6}:
-            raise ProductSourceRetired()
         current = await self.reader.read_request(captured.link, source.request["id"])
         if unsolicited_event(captured.item, basis):
             require_event_source(captured.item, current)
-        if current.request["state"] != "pending" or current.request["needs_routing"]:
+        if current.request["state"] != "pending" or not answerable(current.request):
             raise ProductSourceRetired()
-        if not (current.request["can_respond"] if current.request["purpose"] == "information" else current.request["can_manage"]):
-            raise ProductSourceRetired()
-        revealed = bool(basis.get("reveal") or basis.get("reply_origin") or basis.get("choice_origin") or basis.get("navigation_origin"))
+        revealed = bool(basis.get("reveal") or basis.get("reply_origin") or basis.get("navigation_origin"))
         changed = (
             not same_displayed_basis(current, source)
             or current.protected != basis["concealed"]
@@ -466,7 +425,7 @@ class _RequestProjection:
             .where(
                 or_(
                     callback.group_id == self.controls_part.get("callback_group_id") if self.controls_part is not None else false(),
-                    callback.id.in_({self.basis.get("reveal"), self.basis.get("reply_origin"), self.basis.get("choice_origin")} - {None}),
+                    callback.id.in_({self.basis.get("reveal"), self.basis.get("reply_origin")} - {None}),
                     callback.group_id == origin_group if origin else false(),
                     callback.id == self.basis.get("prompt_id") if self.basis.get("prompt_id") else false(),
                     callback.id == self.basis.get("reopen", {}).get("prompt_id") if self.basis.get("reopen") else false(),
@@ -535,22 +494,17 @@ class _RequestProjection:
             raise ProductSourceRetired()
         if latest != self.captured:
             raise DeliveryClaimRetired()
-        if (request.revision, request.request_revision, request.state, request.recipient_id) != (
-            self.source.request["revision"],
-            self.source.request["request_revision"],
-            self.source.request["state"] if self.basis["version"] in {5, 6} else "pending",
-            self.source.request["recipient_id"] if self.basis["version"] in {5, 6} else current.owner_user_id,
-        ):
+        if (request.revision, request.request_revision, request.state) != (self.source.request["revision"], self.source.request["request_revision"], "pending"):
+            raise ProductSourceRetired()
+        if not waits_for(target.owner_id, current.owner_user_id):
             raise ProductSourceRetired()
         if work.revision != self.source.work["revision"]:
             raise DeliveryRetry(timedelta(seconds=5))
-        if (self.basis["version"] in {5, 6} or self.source.request["purpose"] != "information") and not agent_access.manages(permissions):
-            raise ProductSourceRetired()
         protected = policy == "protected"
         if (
             protected != self.source.protected
             or protected != self.basis["concealed"]
-            and not (self.basis.get("reveal") or self.basis.get("reply_origin") or self.basis.get("choice_origin") or self.basis.get("navigation_origin"))
+            and not (self.basis.get("reveal") or self.basis.get("reply_origin") or self.basis.get("navigation_origin"))
             and self.basis["version"] not in {3, 4}
             or protected
             and not self.captured.part.get("protect_content")
@@ -574,11 +528,6 @@ class _RequestProjection:
         for identity in {self.basis.get("reveal"), self.basis.get("reply_origin")} - {None}:
             reveal = next((row for row in callback_facts if row.id == identity), None)
             require_show(reveal, delivery)
-        if self.basis.get("choice_origin") is not None:
-            from app.telegram_bots.work_routing_origin import require_choice
-
-            choice = next((row for row in callback_facts if row.id == self.basis["choice_origin"]), None)
-            require_choice(choice, delivery)
         if not cleanup_ready(delivery, rows[0][14]):
             raise DeliveryRetry(timedelta(seconds=5))
         if self.basis["version"] == 3:

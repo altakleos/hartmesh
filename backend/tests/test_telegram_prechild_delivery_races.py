@@ -9,6 +9,6 @@ from test_telegram_supervisor import _supervisor_logging as _supervisor_logging
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("race", ["work-enabled", "manage", "base", "readiness", "readiness-authority"])
+@pytest.mark.parametrize("race", ["readiness", "readiness-authority"])
 async def test_current_change_after_final_settings_read(capture_environment, monkeypatch, tmp_path, race):
-    await saved_primary(capture_environment, monkeypatch, tmp_path, "readiness-paused" if race.startswith("readiness") else "work-off", race=race)
+    await saved_primary(capture_environment, monkeypatch, tmp_path, "readiness-paused", race=race)

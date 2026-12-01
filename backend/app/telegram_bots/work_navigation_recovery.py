@@ -17,7 +17,6 @@ from app.telegram_bots.work_navigation_origin import NavigationOriginProjection
 from app.telegram_bots.work_request_recovery import WorkRequestRecovery, _RecoveryProjection
 from app.telegram_bots.work_request_source import frozen
 from app.telegram_bots.work_result_recovery import WorkResultRecovery, _ResultRecoveryProjection
-from app.telegram_bots.work_routing_recovery import WorkRoutingRecovery, _RoutingRecoveryProjection
 from deerflow.persistence.telegram_bots.model import TelegramCallbackRow, TelegramOutboxRow
 from deerflow.utils.file_io import await_drained
 
@@ -200,8 +199,8 @@ class _NavigationRepairProjection(NavigationOriginProjection):
             raise ProductSourceRetired() from None
 
 
-# The common navigation transition delegates family source reads and media or
-# routing reconstruction to the existing recovery owners.
+# The common navigation transition delegates family source reads and media
+# reconstruction to the existing recovery owners.
 
 
 class WorkReviewNavigationRecovery(WorkNavigationRecovery, WorkResultRecovery):
@@ -217,10 +216,3 @@ class WorkReviewNavigationRecovery(WorkNavigationRecovery, WorkResultRecovery):
 
     def _source_projection(self, source):
         return _ResultRecoveryProjection(source)
-
-
-class WorkRoutingNavigationRecovery(WorkNavigationRecovery, WorkRoutingRecovery):
-    held_reason = "work-routing-refresh-required"
-
-    def _source_projection(self, source):
-        return _RoutingRecoveryProjection(self.outbox.sessions, source)

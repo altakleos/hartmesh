@@ -1,6 +1,7 @@
 """Work result files use canonical outcome sources and current human grants."""
 
 from dataclasses import replace
+from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
@@ -73,6 +74,8 @@ async def work_exports(work_delivery, tmp_path, monkeypatch, request):
             sources.append(WorkSource(space_id=space.id, path="library/picture.png"))
     if mode == "review_empty":
         sources = []
+    # A result reported before sources were limited to shared places; these tests deliver its files.
+    e.human.work._admit_sources = AsyncMock()
     review = {"review_required": True} if mode in {"review", "review_album", "review_empty", "waiting", "unrouted"} else {"review_required": False} if mode == "done" else {}
     record = await e.human.work.delegate(actor=e.actor, instance_id=e.instance.id, request=DelegateWork(operation_id=uuid4().hex, objective="Report the findings", success_criteria="Provide evidence", **review))
     conversations = e.http_app.state.agent_conversations

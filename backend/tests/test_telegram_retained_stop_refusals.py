@@ -18,11 +18,11 @@ from test_telegram_supervisor import _supervisor_logging as _supervisor_logging
 from app.gateway.auth.models import User
 from app.gateway.auth.repositories.sqlite import SQLiteUserRepository
 from app.telegram_bots.render import render
+from app.telegram_bots.work_start_contract import StartWork as ActivateWork
 from deerflow.agent_instances.human_input import HumanInput
 from deerflow.agent_instances.work import AgentWork
 from deerflow.agent_instances.work_contract import DelegateWork
 from deerflow.agent_instances.work_execution import WorkExecution
-from deerflow.agent_instances.work_execution_contract import ActivateWork
 from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentInstanceRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow, AgentWorkRow
 from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramInboundMarkRow, TelegramOutboxRow
@@ -48,7 +48,7 @@ async def test_saved_stop_reports_current_permission(capture_environment, monkey
         conversation = await e.app.state.agent_conversations.create(actor=actor, instance_id=e.instance.id, creation_id=uuid4().hex)
         execution = await e.app.state.agent_conversations.execution(actor=actor, thread_id=conversation["thread_id"])
         original = await WorkExecution(human.work).reserve(
-            execution=execution, work_id=work["id"], request=ActivateWork(operation_id=uuid4().hex, expected_revision=work["revision"], expected_assignment_revision=work["assignment_revision"], thread_id=execution.thread_id)
+            execution=execution, work_id=work["id"], request=ActivateWork(operation_id=uuid4().hex, expected_revision=work["revision"], expected_assignment_revision=work["assignment_revision"])
         )
         assert await e.channel.handle_update(Update.de_json(update_payload(7020, message_id=7020, account=PERSON, text="/work"), e.channel.bot))
         await e.channel._drain_ingress()
@@ -165,5 +165,5 @@ async def test_saved_stop_reports_current_permission(capture_environment, monkey
         assert len(matching) == 1, (sent, act.reason, act.attempts)
         if loss == "restore":
             assert "Review the guide" in matching[0] and "Report verified gaps" in matching[0]
-            assert render("denied.other", "en-US", supervisor=str(supervisor.email)) not in sent
+            assert render("denied.other", "en-US", name=e.instance.name, supervisor=str(supervisor.email)) not in sent
         assert render("stop.failed", "en-US") not in sent, sent
