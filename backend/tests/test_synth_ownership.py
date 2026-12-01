@@ -12,6 +12,10 @@ from test_agent_conversation_http import app_for
 from test_agent_instances import create, definition, pending_creation, share
 from test_agent_instances import instances as instances
 from test_agent_lifecycle import lifecycle_fixture
+from test_agent_work_records import command
+from test_agent_work_records import work as work
+from test_work_execution import activation
+from test_work_execution import execution as execution
 
 from app.gateway.refusals import refusal_handler
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied, IsOwner, LifecyclePending, NotOwner, Ownerless, PersonUnavailable, Refusal, SynthOwnerLimit, SynthPrivate
@@ -25,7 +29,6 @@ from deerflow.spaces.attachments import ResourceMount
 from deerflow.spaces.contract import PrincipalRef, ResolvedPrincipal
 
 CAROL = PrincipalRef("human", "carol")
-PEOPLE = {person.subject_id: person for person in (ALICE, BOB, CAROL)}
 
 
 @pytest.fixture(autouse=True)
@@ -120,8 +123,8 @@ async def test_a_hand_over_stops_no_reply_and_the_giver_keeps_their_conversation
     conversations = {person: await authority.create(actor=person, instance_id=agent.id) for person in (ALICE, BOB)}
     running = [await authority.execution(actor=person, thread_id=chat["thread_id"]) for person, chat in conversations.items()]
     await hand_over(agents, actor=ALICE, instance_id=agent.id, operation_id=operation(), owner_id="carol")
-    for execution in running:
-        await execution.validate()
+    for reply in running:
+        await reply.validate()
     assert await authority.allowed(actor=ALICE, thread_id=conversations[ALICE]["thread_id"])
 
 
@@ -437,3 +440,16 @@ async def test_nothing_the_owner_does_to_a_synth_changes_whether_it_is_private(i
             assert changed.status_code == 200, changed.text
             generation = changed.json()["instance"]["generation"]
             assert (await stored(sf, agent))[0].sharing == changed.json()["instance"]["sharing"] == sharing
+
+
+@pytest.mark.asyncio
+async def test_a_hand_over_is_no_proof_that_an_attempt_was_contained(execution):
+    """It is recorded beside the operations that stop the synth's work, and stops none."""
+    service, admitted, row, sf = execution
+    attempt = await service.reserve(execution=admitted, work_id=row["id"], request=activation(admitted, row))
+    current = await service.work.get(actor=ALICE, instance_id=admitted.instance.id, work_id=row["id"])
+    key = operation()
+    await hand_over(service.agents, actor=ALICE, instance_id=admitted.instance.id, operation_id=key, owner_id="bob")
+    recover = command(current, "reconcile_attempt", attempt_id=attempt.attempt_id, containment_operation_id=key, note="Contained by the hand-over")
+    with pytest.raises(AgentConflict, match="contained"):
+        await service.work.command(actor=BOB, instance_id=admitted.instance.id, work_id=row["id"], request=recover)

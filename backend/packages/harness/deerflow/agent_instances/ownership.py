@@ -18,6 +18,8 @@ from deerflow.persistence.spaces.model import SpaceRow
 from deerflow.utils.file_io import await_drained
 
 HAND_OVER = "hand-over"
+# Recorded beside the lifecycle's operations, which stop the synth's work; these do not.
+OWNER_CHANGES = frozenset({HAND_OVER, "assign-owner"})
 
 
 async def hold_people(session, user_ids):
