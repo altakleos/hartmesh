@@ -1145,12 +1145,13 @@ def test_bundle_runs_an_agent_and_its_space_survives_gateway_restart_and_workspa
     inspect_mode = "import os, stat, sys; assert os.geteuid() == 1000; print(oct(stat.S_IMODE(os.stat(sys.argv[1]).st_mode)))"
     sandbox = ["docker", "exec", entry["Id"]]
     assert compose.invoke([*sandbox, "id", "-u"]).stdout.strip() == "1000"
-    # The synth writes a file to its library, which the owner then edits.
+    # The synth writes a file to its library, which the owner then edits
+    # through the receipt-scoped route the Files tab uses.
     compose.invoke([*sandbox, "sh", "-ec", "echo workspace > /mnt/spaces/home/library/workspace-edit.txt && chmod 500 /mnt/spaces/home"])
     eventually(lambda: compose.gateway("python", "-c", inspect_mode, employee["root"]) == "0o770", timeout=100)
     session.request(
         "PUT",
-        f"/api/agent-instances/{employee['instance']['id']}/home/content",
+        f"/api/agent-instances/{employee['instance']['id']}/home/operations/content",
         params={"operation_id": uuid.uuid4().hex, "path": "workspace-edit.txt", "expected_sha256": hashlib.sha256(b"workspace\n").hexdigest()},
         content=b"updated",
         headers={"Content-Type": "application/octet-stream"},

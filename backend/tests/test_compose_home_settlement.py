@@ -145,7 +145,8 @@ def test_idle_workspace_releases_interrupted_write(compose, session, workload):
     expected_digest = hashlib.sha256(MARKER).hexdigest()
 
     def settled():
-        return compose.psql("SELECT phase,result->>'resolution',result->>'value' FROM storage_space_file_operations WHERE " + predicate) == "complete|host-settled|" + expected_digest
+        # A put settles with the file it found: its path, size and digest.
+        return compose.psql("SELECT phase,result->>'resolution',result->'value'->>'sha256' FROM storage_space_file_operations WHERE " + predicate) == "complete|host-settled|" + expected_digest
 
     eventually(settled, timeout=max(1, eligible + 150 - time.monotonic()), interval=1)
     confirmed = time.monotonic()
