@@ -1,6 +1,6 @@
 {
   "release": "v2.2.0+hartmesh.87",
-  "migration_source_commit": "76b506dce2f771dcf3db94a971541006b7abfab9",
+  "migration_source_commit": "4b8a6c2784ad9a6f3676795755354c35811ed8a2",
   "head": "0058_agent_proposals",
   "revisions": {
     "0001_baseline": {

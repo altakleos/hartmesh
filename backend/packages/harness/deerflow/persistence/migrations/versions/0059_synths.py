@@ -306,9 +306,11 @@ def _require_shape(bind, table: sa.Table) -> None:
 def _take_writer(bind) -> None:
     """Hold everything this revision decides on or rebuilds until it commits."""
     if bind.dialect.name == "postgresql":
-        # Accounts, Spaces, then agents: the order the running product locks
-        # their rows in, so an operator command is waited for, not deadlocked.
-        bind.exec_driver_sql("LOCK TABLE users, disabled_identities, storage_spaces IN SHARE ROW EXCLUSIVE MODE")
+        # Accounts, Spaces, then agents: the order the product locks their rows
+        # in. This mode waits for row locks too, so an operator command that
+        # holds a Space is let finish before the agents it asks for next are taken.
+        for name in ("users", "disabled_identities", "storage_spaces"):
+            bind.exec_driver_sql(f"LOCK TABLE {name} IN EXCLUSIVE MODE")
         existing = set(sa.inspect(bind).get_table_names())
         for name in ("agent_instances", "agent_instance_grants", "agent_conversations", "agent_lifecycle_operations", "agent_protected_contexts"):
             if name in existing:

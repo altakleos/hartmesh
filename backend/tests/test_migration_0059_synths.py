@@ -1218,6 +1218,35 @@ def test_a_process_that_dies_midway_leaves_the_old_schema_and_the_next_start_mig
     migrated_once(database)
 
 
+def test_an_operator_command_that_holds_a_space_finishes_before_the_upgrade(template, ready):
+    """It locks a Space and then the agent; the upgrade waits for both instead of deadlocking with it."""
+    if template.backend != "postgres":
+        pytest.skip("SQLite has one writer")
+    asyncio.run(ready.engine.dispose())
+    database = template.copy(ready)
+
+    async def command_during_the_upgrade():
+        async with database.engine.connect() as held, database.engine.connect() as watch:
+            await held.execute(sa.text("SELECT id FROM storage_spaces WHERE id = 'home-two' FOR UPDATE"))
+            upgrade = asyncio.create_task(asyncio.to_thread(database.upgrade))
+            for _ in range(600):
+                waiting = await watch.scalar(sa.text("SELECT count(*) FROM pg_locks WHERE NOT granted AND database = (SELECT oid FROM pg_database WHERE datname = current_database())"))
+                await watch.rollback()
+                if waiting or upgrade.done():
+                    break
+                await asyncio.sleep(0.1)
+            assert waiting and not upgrade.done()
+            await held.execute(sa.text("SET LOCAL lock_timeout = '10s'"))
+            await held.execute(sa.text("SELECT id FROM agent_instances WHERE id = 'two' FOR UPDATE"))
+            await held.execute(sa.text("UPDATE agent_instances SET name = 'renamed' WHERE id = 'two'"))
+            await held.commit()
+            await upgrade
+
+    asyncio.run(command_during_the_upgrade())
+    migrated_once(database)
+    assert database.rows("agent_instances", key="id")["two"]["name"] == "renamed"
+
+
 def apply(database, direction):
     """Run the revision on a connection of its own, as a second process would enter it."""
     module = import_module(f"deerflow.persistence.migrations.versions.{REVISION}")
