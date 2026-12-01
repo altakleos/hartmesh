@@ -26,8 +26,8 @@ review and due targets; an adopted required-review policy cannot be waived.
 Dates express expectations and do not schedule execution. Missing/disabled
 policy prevents new delegation but preserves authorized history and management.
 
-Work and notes are shared with the instance’s Inspect audience. Use plus Inspect
-is required to delegate or supply factual input. Manage plus Inspect controls
+Work and notes are shared with everyone with access to the instance, who may also
+delegate and supply factual input. The owner controls
 assignment changes, cancellation/reopening, binding decisions and review.
 Provider `agents:read` is also required, and mutations require `agents:write`.
 PATs and client-selected actor identities are unsupported. Work visibility does
@@ -75,7 +75,7 @@ contents not checked** is always shown until a qualified observation exists.
 ## Sources, limits and API
 
 References are bounded `{kind: "space_file", space_id, path}` locators. New
-references require current READ for the actor and the Work Inspect audience.
+references require current READ for the actor and everyone with access.
 Paths are canonical relative paths, at most 1024 characters; no private-chat
 adapter, inline source copy, existence certification or content retrieval is
 implied. Current access is rechecked on records, history and exact retries;
@@ -86,7 +86,7 @@ Endpoints below are under `/api/agent-instances/{instance_id}/work`:
 
 | Method/path | Operation |
 | --- | --- |
-| `GET /` | Current-Inspect-filtered records, `limit`1–100 and bounded `offset` |
+| `GET /` | Records filtered by current access, `limit`1–100 and bounded `offset` |
 | `POST /` | Delegate objective/criteria with UUID-hex `operation_id` |
 | `GET /{work_id}` | Current record, attempt and explicit-activation availability |
 | `GET /{work_id}/history` | Newest-first attributed events, same pagination |
@@ -147,11 +147,10 @@ database schema or configuration-version change.
 
 ## Explicit execution and supervision
 
-Activation adds the current `runs:create` ceiling to Use plus Inspect and
+Activation adds the current `runs:create` ceiling to access and
 `agents:read`/`agents:write`. Creating a new execution conversation also requires
 `threads:write`. The server checks the adopted mandate, exact assignment, current
-source access and audience of the conversation and the agent’s files before dispatch. Shared Work context
-marks the conversation Inspect-protected even when memory is off.
+source access and audience of the conversation and the agent’s files before dispatch.
 
 The latest request-for-changes note, its author and timestamp are included in
 `changes_requested` in every later attempt's Work context, including after an
@@ -175,11 +174,11 @@ settlement) and `contained` (null or `{reason, at}`). Recorded host reasons are
 can also record `run-never-started`. History exposes the recorded reason and attachment ID.
 The Work list's `work_capacity` counts all in-flight attempts, including launch
 reservations, against `max(1, sandbox.replicas - 1)`. Its `running` details are
-Inspect-filtered. Each workspace admits at most two runs; an ordinary chat still
+filtered by access. Each workspace admits at most two runs; an ordinary chat still
 has a sandbox slot while a Work attempt holds the other slot in the bundle.
 
 **Stop** ends the current attempt and leaves the assignment open. It requires
-Manage plus Inspect, or Use plus Inspect for the exact attempt requester, with
+the owner, or access for the exact attempt requester, with
 `agents:read`/`agents:write` and `runs:cancel`. The command names the exact
 `attempt_id` with current row and assignment revisions. The attempt first becomes
 `stopping`, then `cancelled` on a confirmed nonsuccessful run end; a run already
@@ -189,13 +188,13 @@ Cancellation follow-up reads the original attempt, including a run bound later;
 it never substitutes a successor. A missing run or cancellation acknowledgment
 does not establish settlement. Current stop grants and route ceilings still apply.
 
-Access, supervisor and brief changes close the workspace and end work in flight.
+Access and brief changes close the workspace and end work in flight.
 `only_if_idle` instead refuses a busy change with `work-in-flight` and its run IDs.
 
 An attempt runs in `autonomous` interaction mode: it never offers
 `ask_clarification` or a network-approval card. To ask a person, the agent calls
 `report_work` with `action: request_input`; this blocks Work and sends the question
-to the eligible supervisor’s Attention inbox. A prose question alone leaves Work
+to the owner’s Attention inbox. A prose question alone leaves Work
 open. A blocked site remains blocked and is recorded in the conversation.
 
 Progress changes the row revision without changing the assignment. A completion
@@ -212,7 +211,7 @@ blocker. It cannot impersonate a human decision or accept its own outcome.
 
 Editing or cancelling active Work also requires `runs:cancel`, records the exact
 stop intent and fences stale reports. Cancellation metadata is not physical
-containment. For an unresolved attempt, a manager with current Space ADMIN first
+containment. For an unresolved attempt, the owner first
 completes the existing lifecycle containment operation. **Reconcile contained
 attempt** submits that exact operation and attempt, expected revisions and a note;
 the server verifies the captured native environments are fenced. Recovery preserves

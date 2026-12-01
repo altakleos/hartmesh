@@ -15,7 +15,6 @@ python -m app.gateway.agent_instances pending [--after <cursor>]
 python -m app.gateway.agent_instances verify
 python -m app.gateway.agent_instances close-workspace <instance-id>
 python -m app.gateway.agent_instances export <instance-id>
-python -m app.gateway.agent_instances supervise <instance-id> --email person@example.com
 python -m app.gateway.agent_instances delete <instance-id>
 python -m app.gateway.agent_instances adopt-host --from <old-engine-id> --acknowledge-old-host-gone
 python -m app.gateway.agent_instances settle --space <space-id> --operation <operation-id>
@@ -41,7 +40,7 @@ the entire scan against the native journal and live Docker inventory. Keep
 external writers and automatic restarts disabled through the older build's
 startup. See the [downgrade procedure](../deploy/compose/README.md#rolling-back).
 
-Workspace closure, export, supervision recovery and deletion accept
+Workspace closure, export and deletion accept
 `--end-running-work` and `--wait-seconds` (default 120). Without the first flag,
 live leased runs refuse closure. The flag authorizes workspace removal; the
 Gateway ends runs and settles Work. Lease expiry alone does not confirm an ended
@@ -55,18 +54,10 @@ them and rejects special nodes or source replacements. Completed archives remain
 available even when the wait for Gateway settlement expires. Nothing removes
 these archives automatically; the operator owns their retention.
 
-`supervise` recovers a company AI employee only when its supervisor and every
-other human manager cannot sign in. Select a unique account with `--email`, or
-use `--issuer` plus `--subject`. The command closes the workspace, gives the live
-human account Use/Inspect/Manage, then Space read/write/administer/export, and runs
-the product lifecycle as that person. Its exact immutable recovery intent allows
-interrupted grants to resume without granting a different target or host authority.
-If a product lifecycle is pending, `manager_added` means the human manager has
-access and must resolve the product operation. Existing supervision returns its
-actual current grants without adding permissions. AI assistants remain personal
-and cannot be handed to another owner through this command.
+`supervise` is refused: an AI agent has an owner, or none, and no supervisor.
 
-`delete` applies only to orphaned AI agents. It records deletion and waits for the
+`delete` applies only to an AI agent without an owner, or to a private one whose
+owner's account is turned off or released. It records deletion and waits for the
 running Gateway's guarded reclamation; it does not empty or free a slot itself.
 An unconfirmed release stays allocated. The Gateway writes the operator-deletion
 audit line only after actual verified reclamation.
