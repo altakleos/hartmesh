@@ -386,7 +386,7 @@ async def test_cookie_decision_and_issued_form_recheck_real_accounts(instances, 
     monkeypatch.setattr(deps, "get_user_repo", lambda: accounts)
     monkeypatch.setattr(agents.directory, "human", human_lookup(accounts))
     monkeypatch.setattr(agents.files.registry._resolver, "_human", agents.directory.human)
-    monkeypatch.setattr("deerflow.config.agents_api_config.get_agents_api_config", lambda: SimpleNamespace(enabled=True))
+    monkeypatch.setattr("deerflow.config.agents_api_config.get_agents_api_config", lambda: SimpleNamespace(enabled=True, synths=10, synths_per_user=10))
     monkeypatch.setattr(agent_instances, "get_agents_api_config", lambda: SimpleNamespace(enabled=True))
     monkeypatch.setattr(proposal_tools, "installed_forms", lambda loaded: [object()])
 

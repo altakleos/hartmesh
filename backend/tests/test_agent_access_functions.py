@@ -58,7 +58,7 @@ async def test_the_sql_and_the_python_decision_agree_for_every_relation(instance
             assert await agent_access.owner(session, agent.id, "bob", deleted=True, lock=True) is (held == "owner")
             person = agent_access.people()
             assert await session.scalar(select(person.c.access).where(person.c.instance_id == agent.id, person.c.user_id == "bob")) == held
-            assert await session.scalar(select(func.count()).select_from(AgentInstanceRow).where(AgentInstanceRow.id == agent.id, agent_access.has_access("bob"))) == bool(held)
+            assert await session.scalar(select(func.count()).select_from(AgentInstanceRow).where(AgentInstanceRow.id == agent.id, agent_access.has_access("bob"))) == bool(seen)
             assert dict(await agent_access.everyone(session, agent.id)).get("bob") == held
             rights = select(agent_access.file_rights(literal(agent.home_id), literal("bob"), literal(0)))
             assert (await session.scalar(rights) or 0) == RIGHTS[seen]
