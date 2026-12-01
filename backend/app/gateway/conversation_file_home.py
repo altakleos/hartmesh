@@ -12,8 +12,6 @@ from deerflow.agent_instances.agent_files import AgentFileRefusal
 from deerflow.agent_instances.contract import AgentDenied
 from deerflow.agent_instances.earlier_files import presented_root
 from deerflow.spaces.contract import SpaceDenied, SpaceNotFound
-from deerflow.spaces.filesystem import FileConflict, FileTooLarge, UnsafeSpacePath
-from deerflow.spaces.service import MAX_TRANSFER_BYTES
 
 _UNAVAILABLE = "The agent’s file storage is unavailable"
 
@@ -74,25 +72,3 @@ async def read_agent_presented_file(request, thread_id, path, *, maximum_bytes=N
 async def agent_artifact(request, thread_id, path, download):
     area, relative = await _shown(request, thread_id, "/" + path.lstrip("/"))
     return AreaFileResponse(area, relative, download)
-
-
-async def export_presented_output(inspection, path, maximum_bytes, admit, *, actor):
-    prefix = "/mnt/user-data/outputs/"
-    if not path.startswith(prefix):
-        raise _missing()
-    files = inspection.authority.instances.files
-    home = inspection.instance.home_id
-    if maximum_bytes is not None:
-        maximum_bytes = min(maximum_bytes, MAX_TRANSFER_BYTES)
-    try:
-        return await files.export_regular(actor=actor, space_id=home, path="outputs/" + path.removeprefix(prefix), maximum_bytes=maximum_bytes, controller_admission=admit)
-    except (AgentDenied, SpaceDenied, SpaceNotFound):
-        raise HTTPException(403, "The agent's files require export access") from None
-    except (FileNotFoundError, PermissionError, UnsafeSpacePath):
-        raise _missing() from None
-    except FileTooLarge:
-        raise HTTPException(413, "File exceeds the attachment limit") from None
-    except FileConflict:
-        raise HTTPException(409, "The file changed during the read") from None
-    except _ERRORS as exc:
-        raise HTTPException(_http_error(exc).status_code, _UNAVAILABLE) from None
