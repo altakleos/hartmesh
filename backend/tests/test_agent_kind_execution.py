@@ -205,6 +205,18 @@ async def test_work_capacity_counts_hidden_attempts_but_projects_only_inspectabl
 
 
 @pytest.mark.asyncio
+async def test_work_capacity_shows_nobody_the_work_of_a_deleted_synth_that_is_still_stopping(execution):
+    from app.gateway.routers.agent_work import _work_capacity
+
+    service, admitted, row, sf = execution
+    service.agents.residents = SimpleNamespace(work_max=lambda: 3, attempts_in_flight=lambda: [{"attempt_id": None, "instance_id": admitted.instance.id, "work_id": row["id"], "requester_id": "alice", "started_at": None}])
+    assert len((await _work_capacity(service.agents, admitted.requester))["running"]) == 1
+    async with sf() as session, session.begin():
+        (await session.get(AgentInstanceRow, admitted.instance.id)).status = "deleted"
+    assert await _work_capacity(service.agents, admitted.requester) == {"max": 3, "in_use": 1, "running": []}
+
+
+@pytest.mark.asyncio
 async def test_work_capacity_never_substitutes_historical_or_falsey_task_metadata(execution):
     service, admitted, row, sf = execution
     old = await service.reserve(execution=admitted, work_id=row["id"], request=activation(admitted, row))

@@ -65,7 +65,7 @@ async def test_capacity_reads_the_real_owner_route_and_keeps_partial_task_facts(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("change", ["grant", "objective", "name"])
+@pytest.mark.parametrize("change", ["grant", "objective", "name", "deleted"])
 async def test_capacity_foreign_facts_are_rechecked_after_actual_provider_wait(startable, monkeypatch, change):
     from app.gateway import authz
     from app.telegram_bots.authority import AuthorityUnavailable
@@ -90,6 +90,8 @@ async def test_capacity_foreign_facts_are_rechecked_after_actual_provider_wait(s
                     await e.db.hold(writer, instance_id, e.actor.subject_id, None)
                 elif change == "objective":
                     (await writer.get(AgentWorkRow, work_id)).objective = "Changed after HTTP"
+                elif change == "deleted":
+                    (await writer.get(AgentInstanceRow, instance_id)).status = "deleted"
                 else:
                     (await writer.get(AgentInstanceRow, instance_id)).name = "Changed after HTTP"
         return result

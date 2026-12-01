@@ -480,13 +480,14 @@ async def change_lifecycle(instance_id: str, body: LifecycleChange, request: Req
 
     service = await _service(request)
     actor = await _actor(request)
-    instance = await service.get(actor=actor, instance_id=instance_id, owner=True, include_deleted=True)
+    lifecycle = InstanceLifecycle(service, proposal_admission=_proposal_admission(request, actor, write=True))
+    instance = await lifecycle.target(actor=actor, instance_id=instance_id, operation_id=body.operation_id)
     await _lifecycle_ready(service, instance_id, allow_unverified=body.action == "delete")
     definition = None
     if body.action == "adopt":
         async with service._sf() as session:
             definition = await brief_revision(service, session, author=actor, instance=instance, operation_id=body.operation_id, brief=body.brief, settings=body.settings)
-    result = await InstanceLifecycle(service, proposal_admission=_proposal_admission(request, actor, write=True)).change(
+    result = await lifecycle.change(
         actor=actor,
         instance_id=instance_id,
         expected_generation=body.generation,
@@ -518,9 +519,10 @@ async def abandon_lifecycle(instance_id: str, body: AbandonLifecycle, request: R
 
     service = await _service(request)
     actor = await _actor(request)
-    await service.get(actor=actor, instance_id=instance_id, owner=True, include_deleted=True)
+    lifecycle = InstanceLifecycle(service, proposal_admission=_proposal_admission(request, actor, write=True))
+    await lifecycle.target(actor=actor, instance_id=instance_id, operation_id=body.operation_id)
     await _lifecycle_ready(service, instance_id, allow_unverified=True)
-    result = await InstanceLifecycle(service, proposal_admission=_proposal_admission(request, actor, write=True)).abandon(actor=actor, instance_id=instance_id, expected_generation=body.generation, operation_id=body.operation_id)
+    result = await lifecycle.abandon(actor=actor, instance_id=instance_id, expected_generation=body.generation, operation_id=body.operation_id)
     return {**result, "instance": await view(service, actor, result["instance"])}
 
 

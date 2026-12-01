@@ -970,6 +970,12 @@ async def test_admin_connection_counts_follow_current_registry_and_live_instance
     async with sf() as session, session.begin():
         (await session.get(AgentInstanceRow, first.id)).status = "deleted"
     assert await counts() == {"notices": 1}
+    # An administrator learns nothing of a private synth, not even that it uses a connection.
+    async with sf() as session, session.begin():
+        (await session.get(AgentInstanceRow, second.id)).sharing = "private"
+    assert await counts() == {"notices": 0}
+    async with sf() as session, session.begin():
+        (await session.get(AgentInstanceRow, second.id)).sharing = "shared"
     raw = json.loads(file.read_text())
     raw["mcpServers"]["notices"] = source
     file.write_text(json.dumps(raw))

@@ -28,7 +28,6 @@ RECORDED = {
     "home-operation": "gone gone gone gone gone no-write no-write 200 200 200 no-write no-write gone gone 200 no-write",
     "chat": "gone gone gone gone gone 201 201 201 201 gone gone 201 gone gone gone gone",
     "remove-unfinished": "gone gone gone gone gone not-owner not-owner set-up set-up set-up not-owner ownerless gone gone set-up not-owner",
-    "copy": "gone gone gone gone gone gone gone gone gone gone gone gone gone gone gone gone",
     "give-connection": "gone gone gone gone gone not-owner not-owner no-conns no-conns no-conns not-owner ownerless gone gone no-conns not-owner",
     "remove-connection": "gone gone gone gone gone not-owner not-owner no-conns no-conns no-conns not-owner ownerless gone gone no-conns not-owner",
     "rename": "gone gone gone gone gone not-owner not-owner stale stale stale not-owner ownerless gone gone pending not-owner",

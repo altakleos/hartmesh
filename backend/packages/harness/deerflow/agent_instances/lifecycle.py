@@ -68,11 +68,25 @@ class InstanceLifecycle:
         # Existing provider verification; never adopt a folder or reconstruct roots.
         await self.agents.files._volume(session, home)
 
+    async def target(self, *, actor, instance_id, operation_id):
+        """The owner's synth. A deleted one only for an operation that ended, whose answer outlives it.
+
+        Asked before anything else of the synth is read, so that a deleted synth
+        answers as an unknown one whatever the state of its storage.
+        """
+        view = await self.agents.get(actor=actor, instance_id=instance_id, owner=True, include_deleted=True)
+        if view.status == "deleted":
+            async with self.agents._sf() as session:
+                operation = await session.get(AgentLifecycleRow, (instance_id, operation_id))
+            if operation is None or operation.phase == "pending":
+                raise AgentDenied("Agent instance is unavailable")
+        return view
+
     async def abandon(self, *, actor, instance_id, expected_generation, operation_id):
         """Resolve obsolete intent without effects or reactivating a resident."""
         validate_generation(expected_generation)
         self.agents.files._operation_id(operation_id)
-        view = await self.agents.get(actor=actor, instance_id=instance_id, owner=True, include_deleted=True)
+        view = await self.target(actor=actor, instance_id=instance_id, operation_id=operation_id)
         async with self.agents._sf() as session:
             terminal = await session.get(AgentLifecycleRow, (instance_id, operation_id))
             abandoned = terminal is not None and terminal.phase == "abandoned" and terminal.home_id == view.home_id
@@ -170,12 +184,9 @@ class InstanceLifecycle:
             request["definition_revision"] = definition.revision
 
         async def perform():
-            view = await self.agents.get(actor=actor, instance_id=instance_id, owner=True, include_deleted=True)
+            view = await self.target(actor=actor, instance_id=instance_id, operation_id=operation_id)
             async with self.agents._sf() as session:
                 existing = await session.get(AgentLifecycleRow, (instance_id, operation_id))
-                # Only the answer of the owner's own completed change outlives the synth.
-                if view.status == "deleted" and (existing is None or existing.phase == "pending"):
-                    raise AgentDenied("Removed agents are unavailable")
                 if existing is not None:
                     view = await self._proposal_access(session, existing, view, actor, expected=proposal, refresh=True)
                     self._match(existing, expected_generation, request)

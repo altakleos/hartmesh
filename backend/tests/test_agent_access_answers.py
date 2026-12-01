@@ -84,7 +84,6 @@ ROUTES = {
     "home-operation": ("GET", AGENT + f"/home/operations/{OPERATION}", {}),
     "chat": ("POST", AGENT + "/conversations", {"json": {"creation_id": CREATION}}),
     "remove-unfinished": ("DELETE", AGENT, {}),
-    "copy": ("POST", AGENT + "/company-copy", {"json": {"creation_id": OPERATION, "generation": STALE, "name": "Copy"}}),
     "give-connection": ("PUT", AGENT + "/connections/notices", {}),
     "remove-connection": ("DELETE", AGENT + "/connections/notices", {}),
     "rename": ("PATCH", AGENT, {"json": {"generation": STALE, "name": "Renamed"}}),
@@ -309,19 +308,40 @@ async def test_each_agent_route_gives_its_recorded_answer(surface, target):
     assert found == {name: _expected(name, target, thread) for name in ROUTES}
 
 
+async def _whole(surface, target, names=tuple(ROUTES)):
+    """Everything a browser receives for this target: status, body and headers."""
+    identifier, thread = await _target(surface, target)
+    found = {}
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=surface.app, raise_app_exceptions=False), base_url="http://test", cookies={"access_token": "fixture"}) as client:
+        for name in names:
+            method, path, options = ROUTES[name]
+            answer = await client.request(method, path.replace("{instance_id}", identifier).replace("{thread_id}", thread).replace(WORK, surface.work), **options)
+            found[name] = answer.status_code, answer.content, sorted(answer.headers.items())
+    return found
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("target", GONE)
 async def test_an_unknown_synth_a_deleted_one_and_one_the_caller_may_not_see_answer_byte_for_byte_alike(surface, target):
-    identifier, thread = await _target(surface, target)
+    unknown = await _whole(surface, "unknown")
     expected = json.dumps({"detail": "This synth is not available.", "reason": "unavailable"}, separators=(",", ":")).encode()
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=surface.app, raise_app_exceptions=False), base_url="http://test", cookies={"access_token": "fixture"}) as client:
-        for name, (method, path, options) in ROUTES.items():
-            answer = await client.request(method, path.replace("{instance_id}", identifier).replace("{thread_id}", thread).replace(WORK, surface.work), **options)
-            if name == "attention":
-                assert (answer.status_code, answer.json()["requests"]) == (200, [])
-            else:
-                assert (name, answer.status_code, answer.content) == (name, 404, expected)
-                assert set(answer.headers) == {"content-length", "content-type"} or answer.headers["cache-control"] in {"no-store", "private, no-store"}
+    assert {name: answer[:2] for name, answer in unknown.items() if name != "attention"} == {name: (404, expected) for name in ROUTES if name != "attention"}
+    assert json.loads(unknown["attention"][1])["requests"] == []
+    assert await _whole(surface, target) == unknown
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("target", GONE)
+async def test_a_synth_that_is_gone_answers_alike_when_its_storage_is_not_verified(surface, target):
+    identifier, _thread = await _target(surface, target)
+
+    async def probe(instance_id=None):
+        unverified = instance_id == identifier and target != "unknown"
+        return SimpleNamespace(execution="unavailable" if unverified else "ready", reason="space-unverified" if unverified else None)
+
+    surface.agents.execution_probe = probe
+    names = ("pause", "delete", "restore", "adopt-brief", "abandon", "hand-over", "rename", "chat", "works")
+    assert await _whole(surface, target, names) == await _whole(surface, "unknown", names)
 
 
 @pytest.mark.asyncio
