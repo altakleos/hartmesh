@@ -10,7 +10,7 @@ functions only answer, in the caller's session.
 from sqlalchemy import and_, select
 from sqlalchemy.orm import aliased
 
-from deerflow.agent_instances.contract import AgentPermission
+from deerflow.agent_instances.contract import ALL_AGENT_PERMISSIONS, AgentPermission
 from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 from deerflow.spaces.contract import HostActor, Permission
 
@@ -82,14 +82,18 @@ def home_rights(held) -> Permission:
     return Permission.READ | Permission.EXPORT | (Permission.WRITE | Permission.ADMIN if manages(held) else Permission(0))
 
 
-def area(instance, actor) -> HostActor:
+def area(instance, actor, *, admitted=False) -> HostActor:
     """The host acting on this agent's Home for one person, whose Space grant is never read.
 
     Each storage admission asks ``access`` again, in its own transaction, where
-    it would otherwise read that grant. What is written keeps the person's name.
+    it would otherwise read that grant. ``admitted`` is for the later steps of an
+    action whose caller has been admitted and checks the person's level itself in
+    each transaction. What is written keeps the person's name.
     """
 
     async def rights(session):
+        if admitted:
+            return home_rights(int(ALL_AGENT_PERMISSIONS))
         return home_rights(await access(session, instance.id, actor.subject_id, fresh=True))
 
     return HostActor(actor.kind, actor.subject_id, instance.home_id, rights)

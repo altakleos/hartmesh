@@ -240,8 +240,7 @@ async def _agent_home(request, instance_id):
         raise HTTPException(404, "Agent Home is unavailable") from None
     if not instance.home_id or instance.status not in {"active", "suspended", "archived"}:
         raise HTTPException(404, "Agent Home is unavailable")
-    host = agent_access.area(instance, actor)
-    home = await agents.files.registry.get(actor=host, space_id=instance.home_id, permission=Permission.READ)
+    home = await agents.files.registry.get(actor=agent_access.area(instance, actor), space_id=instance.home_id, permission=Permission.READ)
     inspect = agents.space_audience_admission(home.id, actor, expected_instance=instance)
 
     async def admit(session, rows):
@@ -249,7 +248,7 @@ async def _agent_home(request, instance_id):
             raise SpaceDenied("This agent Home changed; refresh the Files tab")
         await inspect(session)
 
-    return agents.files, host, home.id, admit
+    return agents.files, agent_access.area(instance, actor, admitted=True), home.id, admit
 
 
 @router.get("/agents/{instance_id}/folder")

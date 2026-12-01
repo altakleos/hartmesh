@@ -74,7 +74,7 @@ def _refuse_reading(monkeypatch):
 
 
 def _refuse_area(monkeypatch):
-    def closed(instance, actor):
+    def closed(instance, actor, **_admitted):
         return HostActor(actor.kind, actor.subject_id, instance.home_id, AsyncMock(return_value=Permission(0)))
 
     monkeypatch.setattr(agent_access, "area", closed)

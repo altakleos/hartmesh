@@ -410,7 +410,7 @@ class AgentInstances:
         async def admission(session):
             await self._creation_admission(session, actor, instance)
 
-        host = agent_access.area(instance, actor)
+        host = agent_access.area(instance, actor, admitted=True)
         for _ in range(4):
             home = await self.files.registry.get(actor=host, space_id=instance.home_id, permission=Permission.ADMIN)
             async with self._sf() as session:
@@ -447,7 +447,7 @@ class AgentInstances:
     async def _finish(self, actor, instance, grants):
         # Storage parent locks precede the instance lock. Verify recorded grants
         # in that one transaction before publishing an executable identity.
-        async with self.files.registry.admitted(actor=agent_access.area(instance, actor), requests={instance.home_id: (Permission.ADMIN, None)}) as (session, _):
+        async with self.files.registry.admitted(actor=agent_access.area(instance, actor, admitted=True), requests={instance.home_id: (Permission.ADMIN, None)}) as (session, _):
             row = await self._creation_admission(session, actor, instance)
             for subject, permissions in grants:
                 await self.files.registry._actor(subject, session=session)

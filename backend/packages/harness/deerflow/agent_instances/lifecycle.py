@@ -116,8 +116,9 @@ class InstanceLifecycle:
                 raise AgentConflict("Lifecycle generation changed")
             member = PrincipalRef("human", request["member_id"])
             target = await self._committed_file_permissions(session, view.id, member) if compensate else agent_access.home_rights(request["permissions"])
-        host = agent_access.area(view, actor)
-        home = await self.agents.files.registry.get(actor=host, space_id=view.home_id, permission=Permission.ADMIN)
+        # A change was admitted before it withdrew the agent; an abandon is here.
+        home = await self.agents.files.registry.get(actor=agent_access.area(view, actor, admitted=not compensate), space_id=view.home_id, permission=Permission.ADMIN)
+        host = agent_access.area(view, actor, admitted=True)
 
         async def admission(session):
             row, _held, current = await self._parent(session, actor, view.id)
@@ -163,7 +164,8 @@ class InstanceLifecycle:
 
         async def perform():
             reset = await self._sync_file_grant(actor, view, operation_id, compensate=True, expected_generation=expected_generation)
-            async with self.agents.files.registry.admitted(actor=host, requests={view.home_id: (Permission.ADMIN, None)}) as (session, homes):
+            await self.agents.files.registry.get(actor=host, space_id=view.home_id, permission=Permission.ADMIN)
+            async with self.agents.files.registry.admitted(actor=agent_access.area(view, actor, admitted=True), requests={view.home_id: (Permission.ADMIN, None)}) as (session, homes):
                 row, held, current = await self._parent(session, actor, instance_id)
                 intent = await session.get(AgentLifecycleRow, (instance_id, operation_id))
                 if intent is None or (intent.actor_id != actor.subject_id and current.custody != "company") or intent.home_id != current.home_id or current.home_id != view.home_id:
@@ -282,9 +284,11 @@ class InstanceLifecycle:
                         ids = []
                 else:
                     ids = None
-            host = agent_access.area(view, actor)
+            # The person's level admits them once; from there the host acts, and
+            # each transaction checks their management again under the parent.
+            entry, host = agent_access.area(view, actor), agent_access.area(view, actor, admitted=True)
             if ids is None:
-                home_generation = (await self.agents.files.registry.get(actor=host, space_id=view.home_id, permission=Permission.ADMIN)).generation
+                home_generation = (await self.agents.files.registry.get(actor=entry, space_id=view.home_id, permission=Permission.ADMIN)).generation
             attachments = getattr(self.agents.files, "attachments", None)
             if attachments is None:
                 from deerflow.agent_instances.runtime import qualified_attachments
@@ -357,6 +361,8 @@ class InstanceLifecycle:
                 row.generation += 1
                 row.updated_at = datetime.now(UTC)
 
+            if ids is not None:
+                await self.agents.files.registry.get(actor=entry, space_id=view.home_id, permission=Permission.ADMIN)
             try:
                 # An empty committed scope must never become an all-current retry.
                 if ids is None or ids:
