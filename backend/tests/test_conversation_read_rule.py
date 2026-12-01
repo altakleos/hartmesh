@@ -32,6 +32,7 @@ OUTSIDERS = {
     "shared": CAROL,  # the synth is shared with them, and they were never in it
     "no-access": DAVE,
     "administrator": ADMIN,
+    "administrator-shared": ADMIN,  # an administrator the synth is shared with, never in the conversation
     "left": BOB,  # started it, wrote in it, and left
     "lost-access": BOB,  # is in it, and the synth is no longer shared with them
     "account-off": BOB,
@@ -45,6 +46,8 @@ async def outside(case, thread_id, outsider):
     if outsider == "left":
         await join(case.sf, {"thread_id": thread_id}, CAROL)
         await join(case.sf, {"thread_id": thread_id}, BOB, left=True)
+    elif outsider == "administrator-shared":
+        await set_access(case.sf, case.agent.id, ADMIN, "shared")
     elif outsider == "lost-access":
         await set_access(case.sf, case.agent.id, BOB, None)
     elif outsider == "account-off":
@@ -72,6 +75,18 @@ async def told(case, monkeypatch, *, kind="conversation"):
     return chat, "finished"
 
 
+class MessageScan:
+    """A message search that reads every message of each conversation the host hands it."""
+
+    async def search(self, corpus, *, query, threads, limit, cursor=None):
+        from deerflow_extension_api.search import SearchPage
+
+        found = []
+        for thread in threads:
+            found += [message for message in (await corpus.messages(thread, before_seq=None)).items if query.casefold() in message.text.casefold()]
+        return SearchPage(items=tuple(found[:limit]))
+
+
 # Routes that name a thread or a run and are not under /api/threads/{thread_id},
 # which the middleware gates. Each names how it is kept, and has a test of its own.
 #: What a page or client does with a new chat's id before the host keeps it: run creation, an upload, the workspace prewarm, the goal and the upload limits.
@@ -90,6 +105,7 @@ ELSEWHERE = {
     "/api/agent-instances/{instance_id}/conversations/{thread_id}/files/content": "read rule",
     "/api/agent-instances/{instance_id}/conversations/{thread_id}/files/remove": "read rule",
     "/api/agent-instances/{instance_id}/conversations/{thread_id}/files/from-library": "read rule",
+    "/api/agent-instances/{instance_id}/conversations/{thread_id}/files/save-to-library": "read rule",
     # A project holds no conversation with a synth, and nothing moves one into it.
     "/api/projects/{project_id}/documents/{document_id}/attach-to-thread/{thread_id}": "no synth",
 }
@@ -166,7 +182,7 @@ async def test_every_route_of_a_thread_answers_a_person_outside_it_as_an_unknown
                     options |= {"json": {}}
                 elif template.endswith("/from-conversation"):
                     options |= {"json": {"source_thread_id": "other", "source_run_id": "run", "path": "/mnt/user-data/outputs/a.txt"}}
-                elif template.endswith(("/remove", "/from-library")):
+                elif template.endswith(("/remove", "/from-library", "/save-to-library")):
                     options |= {"json": {"operation_id": operation(), "path": "uploads/note.txt"}}
                 elif template.endswith("/files/content"):
                     options |= {"params": {"path": "uploads/note.txt"}}
@@ -265,13 +281,17 @@ async def test_no_list_search_count_or_number_shows_it_to_a_person_outside_it(in
     case.app.state.thread_read_repo = ThreadReadRepository(case.sf)
     for module in (console, search, thread_activity):
         case.app.include_router(module.router)
+    case.app.state.extensions = SimpleNamespace(workspace_search_providers=(("test", MessageScan()),))
     chat, _run = await told(case, monkeypatch)
     person = await outside(case, chat, outsider)
     async with case.client(person) as client:
         for body in ({}, {"query": "Salar"}, {"status": "idle"}, {"metadata": {}}, {"archived": False}):
             assert (await client.post("/api/threads/search", json=body)).json() == [], body
-        for types in (["thread"], ["thread", "message"], ["message"]):
-            assert (await client.post("/api/search", json={"query": "Salaries", "types": types})).json()["items"] == [], types
+        # Its title, and the text of a reply in it.
+        for query in ("Salaries", "Anna earns"):
+            for types in (["thread"], ["thread", "message"], ["message"]):
+                found = (await client.post("/api/search", json={"query": query, "types": types})).json()
+                assert found["items"] == [] and found["messages_available"] is True, (query, types)
         conversations = await client.get(f"/api/agent-instances/{case.agent.id}/conversations")
         detail = await client.get(f"/api/agent-instances/{case.agent.id}")
         if outsider in ("no-access", "administrator", "lost-access", "account-off", "synth-deleted"):
@@ -300,10 +320,13 @@ async def test_the_person_in_it_finds_it_in_every_one_of_those_places(instances,
     case.app.state.thread_read_repo = ThreadReadRepository(case.sf)
     for module in (console, search, thread_activity):
         case.app.include_router(module.router)
+    case.app.state.extensions = SimpleNamespace(workspace_search_providers=(("test", MessageScan()),))
     chat, run_id = await told(case, monkeypatch)
     async with case.client(BOB) as client:
         assert [row["thread_id"] for row in (await client.post("/api/threads/search", json={"query": "Salar"})).json()] == [chat]
         assert [row["thread_id"] for row in (await client.post("/api/search", json={"query": "Salaries", "types": ["thread"]})).json()["items"]] == [chat]
+        messages = (await client.post("/api/search", json={"query": "Anna earns", "types": ["message"]})).json()["items"]
+        assert [(row["type"], row["thread_id"], row["message_id"]) for row in messages] == [("message", chat, "answer")]
         assert (await client.get(f"/api/agent-instances/{case.agent.id}")).json()["activity"]["open_conversations"] == 1
         assert [(row["run_id"], row["thread_title"]) for row in (await client.get("/api/console/runs")).json()["runs"]] == [(run_id, "Salaries")]
         stats = (await client.get("/api/console/stats")).json()
