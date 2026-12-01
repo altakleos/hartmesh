@@ -93,8 +93,19 @@ async def test_manage_does_not_grant_storage_administration(instances):
 
     with pytest.raises(SpaceDenied):
         await agents.files.registry.get(actor=BOB, space_id=home.id, permission=Permission.ADMIN)
-    # Pausing is decided by the person's level on the agent alone: the host
-    # closes the workspace, and the person's own Space grant stays as it was.
+    with pytest.raises(SpaceDenied):
+        await agents.files.registry.set_grant(actor=BOB, space_id=home.id, expected_generation=home.generation + 1, subject=BOB, permissions=Permission.READ | Permission.WRITE, acknowledge_existing_data=True)
+    assert (await agents.get(actor=ALICE, instance_id=agent.id)).status == "active"
+
+
+@pytest.mark.asyncio
+async def test_a_manager_pauses_by_their_level_whatever_space_grant_they_hold(instances):
+    agents, authority, sf, lifecycle, attachments, provider, memory = await lifecycle_fixture(instances)
+    agent = await create(agents)
+    async with sf() as session, session.begin():
+        session.add(AgentInstanceGrantRow(instance_id=agent.id, user_id="bob", permissions=7))
+    home = await agents.files.registry.get(actor=ALICE, space_id=agent.home_id)
+    await agents.files.registry.set_grant(actor=ALICE, space_id=home.id, expected_generation=home.generation, subject=BOB, permissions=Permission.READ, acknowledge_existing_data=True)
     paused = await lifecycle.change(actor=BOB, instance_id=agent.id, expected_generation=agent.generation, operation_id=operation(), action="suspend")
     assert paused["complete"] and paused["instance"].status == "suspended"
     assert (await agents.files.registry.get(actor=BOB, space_id=home.id)).permissions == Permission.READ

@@ -218,7 +218,54 @@ def test_only_the_functions_and_the_writers_of_the_rows_name_the_table():
         assert "AgentInstanceGrantRow.permissions" not in text and "AgentInstanceGrantRow.user_id ==" not in text, name
 
 
+# A level that is tested: one held by a name, an item, an attribute or a call.
+HELD = r"(?:permissions?\b|\bheld\b|grant\b|rows\[0\]\[2\]|basis\[0\])(?:\", ?[^()]*\)|[\"')\]])*"
+LEVEL = r"(?:\(?(?:int\()?(?:AgentPermission|agent_access|contract)\b|\(?[1-7]\b|\(?(?:int\()?(?:required|needed|permission|expected|level|REVIEW|INSPECT|MANAGE|DELEGATE|USE)\b)"
+BIT_TEST = re.compile(rf"{HELD}\s*&\s*{LEVEL}|\w\([^()\n]*\)\s*&\s*[1-7]\b|&\s*\(?(?:int\()?AgentPermission|permissions\.(?:bitwise_and|between)\(|permissions\.op\(\"&\"\)\(|1 <= [\w.]*(?:permissions?|grant) <= 7")
+# What is left: rights on a Space, an account's route permissions, and the shape of a level.
+NOT_A_LEVEL = {
+    "app/gateway/agent_snapshot_source.py": ["permissions & required"],
+    "app/gateway/chat_storage.py": ["permissions & required"],
+    "app/gateway/native_file_sources.py": ["permissions & required"],
+    "app/telegram_bots/agent_list_source.py": ["& AgentPermission"],
+    "app/telegram_bots/agent_lists.py": ["1 <= permissions <= 7"],
+    "packages/harness/deerflow/agent_instances/agent_access.py": ["held & int(level", "& int(AgentPermission", "permissions.between(", 'permissions.op("&")('],
+    "packages/harness/deerflow/agent_instances/agent_files.py": ['permissions.op("&")('],
+    "packages/harness/deerflow/agent_instances/service.py": ["1 <= permissions <= 7"],
+}
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "grant.permissions & required != required",
+        "view.permissions & needed == needed",
+        "view.permissions & (AgentPermission.INSPECT | AgentPermission.MANAGE)",
+        "getattr(execution.instance, 'permissions', 0) & AgentPermission.MANAGE",
+        'getattr(execution.instance, "permissions", 0) & AgentPermission.MANAGE',
+        "permissions & (3 if require_inspect else 1)",
+        "recipient_grant & required == required",
+        "prompt_permissions(self.source) & 2",
+        "rows[0][2] & 6 != 6",
+        "basis[0] & 2",
+        'data["permissions"] & 6',
+        "not permissions & int(AgentPermission.USE)",
+        "held & MANAGE == MANAGE",
+        "grant.permissions.bitwise_and(int(AgentPermission.USE))",
+        'AgentInstanceGrantRow.permissions.op("&")(int(INSPECT)) != 0',
+        "AgentInstanceGrantRow.permissions.between(1, 7)",
+        "type(permissions) is not int or not 1 <= permissions <= 7",
+    ],
+)
+def test_the_search_for_bit_tests_finds_each_form_they_had(code):
+    assert BIT_TEST.search(code)
+
+
 def test_no_other_module_tests_the_bits_of_a_level():
-    numeric = re.compile(r"(?:permissions?|held|grant|rows\[0\]\[2\]|basis\[0\])\]?\"?\]?\)? ?& ?(?:\(?int\()?(?:[1-7]\b|AgentPermission)")
-    found = {name for name, text in _sources() if name.startswith(("app/telegram_bots/", "app/gateway/", "app/subagent_batches/", "packages/harness/deerflow/agent_instances/")) and numeric.search(text)}
-    assert found == set()
+    found = {}
+    for name, text in _sources():
+        if name.startswith(("app/telegram_bots/", "app/gateway/", "app/subagent_batches/", "packages/harness/deerflow/agent_instances/")):
+            matches = [" ".join(match.group(0).split()) for match in BIT_TEST.finditer(text)]
+            if matches:
+                found[name] = matches
+    assert found == NOT_A_LEVEL
