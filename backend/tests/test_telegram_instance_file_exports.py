@@ -166,6 +166,22 @@ async def test_a_file_is_sent_only_from_the_conversation_that_showed_it_the_libr
         await access.read("/mnt/spaces/home/library/plan.txt", thread_id=e.thread_id, max_bytes=20)
 
 
+@pytest.mark.xfail(
+    strict=True,
+    reason="The Telegram file export refuses every file of a paused synth (app/telegram_bots/instance_file_exports.py, the status checks in _FileExport and prepare_file_export), "
+    "while the people of a conversation keep reading it, its files included, while the synth is paused.",
+)
+async def test_a_paused_synths_file_is_still_sent_to_the_person_of_its_conversation(exports):
+    from app.telegram_bots.instance_file_exports import prepare_file_export
+    from deerflow.persistence.agent_instances.model import AgentInstanceRow
+
+    e = exports
+    async with e.db.sessions.begin() as writer:
+        (await writer.get(AgentInstanceRow, e.link.agent_ref)).status = "suspended"
+    access = await prepare_file_export(e.live.authority, e.link, current=lambda: e.active[0])
+    assert await access.read(e.result, thread_id=e.thread_id, max_bytes=20) == b"result"
+
+
 @pytest.mark.parametrize("change", ["access", "home"])
 async def test_missing_access_or_closed_home_never_reads_bytes(exports, change):
     from app.telegram_bots.instance_file_exports import prepare_file_export
