@@ -668,23 +668,36 @@ sync -f "$(dirname -- "$p")"
         """Record every slot an earlier release labelled assistant or employee as a synth slot, keeping its identity, size and files.
 
         One atomic republication: an interrupted run has relabelled every slot or none, and the next run
-        relabels what is left. Returns how many slots of each older kind this run relabelled.
+        relabels what is left. Returns how many slots of each older kind this run relabelled, and the
+        problems. A publication that fails (a full disk, an I/O error) is a problem, not a reason to stop:
+        every reader counts these slots as synth slots until they are relabelled, so the run goes on to
+        mount and fstab the pool and reports itself incomplete.
         """
         older = {spec.slot_id: spec.kind for spec in inventory.volumes.values() if spec.kind in LEGACY_SLOT_KINDS}
         counts = {kind: sum(value == kind for value in older.values()) for kind in LEGACY_SLOT_KINDS}
         if not older:
-            return counts
+            return counts, []
         for slot, kind in older.items():
             inventory.volumes[slot] = replace(inventory.volumes[slot], kind="synth")
-        try:
-            self.publish(inventory)
-        except BaseException:
-            # Nothing was published, so this catalogue goes on saying what the disk says.
+
+        def undo():
+            # The failed publication may or may not have replaced the file (the directory sync comes after
+            # the replace), so this catalogue keeps the kinds it was read with; the next run relabels what
+            # is left, and a file already relabelled leaves it nothing to do.
             for slot, kind in older.items():
                 inventory.volumes[slot] = replace(inventory.volumes[slot], kind=kind)
+
+        try:
+            self.publish(inventory)
+        except (OSError, Refused) as exc:
+            undo()
+            problem = f"{len(older)} {'space' if len(older) == 1 else 'spaces'} could not be relabelled as synth ({exc}); they count as synth spaces and the next run relabels them"
+            return dict.fromkeys(LEGACY_SLOT_KINDS, 0), [problem]
+        except BaseException:
+            undo()
             raise
         print(f"storage-init: relabelled {len(older)} {'space' if len(older) == 1 else 'spaces'} as synth ({counts['assistant']} assistant, {counts['employee']} employee)", file=sys.stderr, flush=True)
-        return counts
+        return counts, []
 
     def prepare(self):
         if self.plan is None:
@@ -695,7 +708,7 @@ sync -f "$(dirname -- "$p")"
             inventory = PreparedVolumeCatalog([], data_disk=self.pool, reserve_bytes=RESERVE_BYTES, reserve_inodes=RESERVE_INODES)
             self.publish(inventory)
         # Before the fit check, which counts the slots present by kind, and before the pool is mounted from the file.
-        relabelled = self.relabel(inventory)
+        relabelled, relabel_problems = self.relabel(inventory)
         # Before the fit: a hole reads as free disk that the image already owns.
         restored, restore_problems = self.restore_allocations(inventory)
         mounted = self.mount_all()
@@ -705,7 +718,7 @@ sync -f "$(dirname -- "$p")"
         count_before, now = len(inventory.volumes), dict.fromkeys(KINDS, 0)
         previous_slots = set(inventory.volumes)
         new_slots = set()
-        problems = [*restore_problems, *(f"slot {e['slot_id']} did not mount: {e['error']}" for e in mounted["failed"])]
+        problems = [*relabel_problems, *restore_problems, *(f"slot {e['slot_id']} did not mount: {e['error']}" for e in mounted["failed"])]
         verdict, started = "nothing-to-do", time.monotonic()
         if sum(fit.missing.values()) and not fit.fits:
             verdict = "disk"

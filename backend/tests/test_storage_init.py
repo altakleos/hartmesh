@@ -705,24 +705,45 @@ def test_the_relabel_comes_before_the_fit_check_and_is_one_publication(operator,
     assert replaced == [tool.manifest]
 
 
-def test_the_relabel_is_atomic_and_the_next_run_finishes_what_an_interrupted_one_left(operator, monkeypatch):
-    tool = operator[0]
+@pytest.mark.parametrize("failure", ["no-room", "replace", "sync-after-replace"])
+def test_a_relabel_that_cannot_be_published_is_a_problem_the_run_goes_on_past_and_the_next_run_finishes(operator, monkeypatch, failure):
+    """Atomic: the file holds every old kind or every new one. And the pool is still mounted and put in fstab."""
+    tool, mounted, commands = operator
     tool.prepare()
     older_inventory(tool, ["assistant", "employee", "assistant"])
     before = tool.manifest.read_bytes()
-    real_replace = si.os.replace
+    mounted.clear()
+    commands.clear()
+    tool.fstab_path.write_text("# nothing of ours yet\n", encoding="utf-8")
+    real_mkstemp, real_replace, real_sync = si.tempfile.mkstemp, si.os.replace, si.StorageInitializer.sync_directory
 
-    def interrupted(*args, **kwargs):
-        raise OSError(errno.EIO, "interrupted before the replacement")
+    def refuse(*args, **kwargs):
+        raise OSError(errno.ENOSPC if failure == "no-room" else errno.EIO, "injected")
 
-    monkeypatch.setattr(si.os, "replace", interrupted)
-    with pytest.raises(OSError):
-        tool.prepare()
-    assert tool.manifest.read_bytes() == before
-    assert recorded_kinds(tool).count("synth") == 0 and {"assistant", "employee"} <= set(recorded_kinds(tool))
-    monkeypatch.setattr(si.os, "replace", real_replace)
+    if failure == "no-room":
+        monkeypatch.setattr(si.tempfile, "mkstemp", refuse)
+    elif failure == "replace":
+        monkeypatch.setattr(si.os, "replace", refuse)
+    else:
+        monkeypatch.setattr(si.StorageInitializer, "sync_directory", refuse)
     doc = tool.prepare()
-    assert doc["relabelled"] == {"assistant": 2, "employee": 1} and doc["verdict"] == "nothing-to-do"
+    assert doc["returncode"] == 2 and doc["verdict"] == "incomplete" and doc["relabelled"] == {"assistant": 0, "employee": 0}
+    assert any("could not be relabelled as synth" in problem and "injected" in problem for problem in doc["problems"])
+    if failure == "sync-after-replace":
+        # The replacement landed before the directory sync failed: every slot is relabelled, never some.
+        assert recorded_kinds(tool) == ["company", "user", "user", "synth", "synth", "synth"]
+    else:
+        assert tool.manifest.read_bytes() == before
+        assert recorded_kinds(tool).count("synth") == 0 and {"assistant", "employee"} <= set(recorded_kinds(tool))
+    # Past the failure the run mounted every slot and wrote its fstab block, and the plan counted the older slots as synth slots.
+    assert len(mounted) == 6 and doc["fstab"]["entries"] == 6 and "hartmesh-storage begin" in tool.fstab_path.read_text(encoding="utf-8")
+    assert doc["prepared"] == {"company": 1, "user": 2, "synth": 3} and doc["prepared_now"] == dict(company=0, user=0, synth=0)
+    monkeypatch.setattr(si.tempfile, "mkstemp", real_mkstemp)
+    monkeypatch.setattr(si.os, "replace", real_replace)
+    monkeypatch.setattr(si.StorageInitializer, "sync_directory", real_sync)
+    again = tool.prepare()
+    assert again["returncode"] == 0 and again["verdict"] == "nothing-to-do" and not again["problems"]
+    assert again["relabelled"] == ({"assistant": 0, "employee": 0} if failure == "sync-after-replace" else {"assistant": 2, "employee": 1})
     assert recorded_kinds(tool) == ["company", "user", "user", "synth", "synth", "synth"]
 
 
