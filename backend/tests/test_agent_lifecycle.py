@@ -13,6 +13,7 @@ from deerflow.agent_instances.lifecycle import InstanceLifecycle
 from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentInstanceRow, AgentLifecycleRow
 from deerflow.persistence.spaces.model import SpaceGrantRow
 from deerflow.spaces.attachments import ResourceMount, SpaceAttachments
+from deerflow.spaces.provision import SYNTH_FOLDERS
 
 
 async def lifecycle_fixture(instances):
@@ -377,7 +378,7 @@ async def test_explicit_company_copy_creates_distinct_empty_home_and_memory(inst
         assert company["id"] != personal.id and company["home_id"] != personal.home_id
         assert (await client.post(endpoint, json=body)).json()["id"] == company["id"]
         files, truncated = await agents.files.list_directory(actor=copy.principal, space_id=company["home_id"])
-        assert {entry.name for entry in files} == {"uploads", "outputs", ".agent-skill-packages"} and truncated is False
+        assert {entry.name for entry in files} == set(SYNTH_FOLDERS) and truncated is False
         for entry in files:
             assert await agents.files.list_directory(actor=copy.principal, space_id=company["home_id"], path=entry.name) == ([], False)
         port = await memory.bind(actor=ALICE, instance_id=company["id"])

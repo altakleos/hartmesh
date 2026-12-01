@@ -215,7 +215,7 @@ async def test_unconfirmed_write_never_claims_file_was_not_saved(file_admission,
             await service.put(e.link, origin, file, **args)
     saved = await service.put(e.link, origin, file, **args)
     assert saved.state == ("uncertain" if failure == "uncertain" else "refused")
-    assert published[0].path == "uploads/input.txt"
+    assert published[0].path == f"conversations/{e.thread_id}/uploads/input.txt"
     identity = await FileOutcomes(services).plan(e.channel, e.link, origin, file)
     item = await services.outbox.get(e.link, identity)
     source = item.parts[0]["source_ref"]

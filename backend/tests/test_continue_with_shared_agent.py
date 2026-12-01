@@ -286,7 +286,8 @@ async def test_company_snapshot_import_uses_the_live_manifest_and_original_home_
         assert result["thread_id"] == full.json()["thread_id"]
         assert (await client.post(url + "/continue", json=body)).json() == result
         attachment = result["files"][0]["attachment"]
-        assert attachment["filename"] != "notes.txt" and (home / "uploads" / attachment["filename"]).read_bytes() == data
+        assert attachment["filename"] == "notes.txt" and (home / "conversations" / result["thread_id"] / "uploads" / attachment["filename"]).read_bytes() == data
+        assert attachment["virtual_path"] == f"/mnt/spaces/home/conversations/{result['thread_id']}/uploads/notes.txt"
         assert attachment["source"] == {"kind": "shared_publication", "publication_id": member_id, "sha256": member.sha256}
         async with sf() as session:
             ops = (await session.scalars(select(SpaceFileOperationRow).where(SpaceFileOperationRow.space_id == agent.home_id))).all()
@@ -299,19 +300,19 @@ async def test_company_snapshot_import_uses_the_live_manifest_and_original_home_
                 (await session.get(AgentInstanceRow, agent.id)).status = "suspended"
             return receipt
 
-        # A later conversation gets its own collision-safe copy. Change the
-        # previously available identical bytes to force the physical write.
-        (home / "uploads" / attachment["filename"]).write_bytes(b"An intervening Home edit")
+        # A later conversation gets its own copy, in its own folder.
         late_body = {**body, "request_id": str(uuid4())}
+        late_target = continued._stable_id("continue-agent-conversation", ALICE.subject_id, publication, late_body["request_id"], agent.id)
+        late_uploads = home / "conversations" / late_target / "uploads"
         with monkeypatch.context() as patch:
             patch.setattr(agents.agent_files, "apply", pause_after_home_write)
             changed = await client.post(url + "/continue", json=late_body)
         assert changed.status_code == 409 and changed.json()["detail"] == {"code": "continuation_interrupted"}
-        after_write = {path.name: path.read_bytes() for path in (home / "uploads").iterdir()}
-        assert len(after_write) == 3 and list(after_write.values()).count(data) == 1
+        after_write = {path.name: path.read_bytes() for path in late_uploads.iterdir()}
+        assert after_write == {"notes.txt": data}
         retry = await client.post(url + "/continue", json=late_body)
         assert retry.status_code == 409 and retry.json()["detail"] == {"code": "continuation_interrupted"}
-        assert {path.name: path.read_bytes() for path in (home / "uploads").iterdir()} == after_write
+        assert {path.name: path.read_bytes() for path in late_uploads.iterdir()} == after_write
         async with sf.begin() as session:
             (await session.get(AgentInstanceRow, agent.id)).status = "active"
         resumed = await client.post(url + "/continue", json=late_body)
@@ -328,7 +329,7 @@ async def test_company_snapshot_import_uses_the_live_manifest_and_original_home_
             (await session.get(AgentInstanceRow, agent.id)).status = "suspended"
         after_delete = await client.post(url + "/continue", json=late_body)
         assert after_delete.status_code == 409 and after_delete.json()["detail"] == {"code": "continuation_interrupted"}
-        assert {path.name: path.read_bytes() for path in (home / "uploads").iterdir()} == after_write
+        assert {path.name: path.read_bytes() for path in late_uploads.iterdir()} == after_write
         async with sf.begin() as session:
             (await session.get(AgentInstanceRow, agent.id)).status = "active"
 
@@ -340,4 +341,4 @@ async def test_company_snapshot_import_uses_the_live_manifest_and_original_home_
         refused = await client.post(url + "/continue", json={**body, "request_id": str(uuid4())})
         assert refused.status_code == 200, refused.text
         assert refused.json()["files"] == [{"path": member.path, "status": "not_copied", "reason": "no_longer_shared"}]
-        assert {path.name: path.read_bytes() for path in (home / "uploads").iterdir()} == after_write
+        assert {path.name: path.read_bytes() for path in late_uploads.iterdir()} == after_write

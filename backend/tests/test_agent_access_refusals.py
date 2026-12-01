@@ -158,7 +158,7 @@ async def test_telegrams_files_refuse_with_the_functions(exports, monkeypatch):
     access = await prepare_file_export(e.live.authority, e.link, current=lambda: e.active[0])
     _refuse_access(monkeypatch)
     with pytest.raises((AgentDenied, SpaceDenied, AccessOff)):
-        await access.read("/mnt/user-data/outputs/result.txt", max_bytes=20)
+        await access.read("/mnt/user-data/outputs/result.txt", thread_id=e.thread_id, max_bytes=20)
     with pytest.raises((AgentDenied, SpaceDenied, AccessOff)):
         await prepare_file_export(e.live.authority, e.link, current=lambda: e.active[0])
     assert not e.native_reads

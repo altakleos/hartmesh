@@ -499,16 +499,17 @@ class SpaceFiles:
     async def read_regular(self, *, actor, space_id, path, max_bytes, controller_admission):
         return await self._read(actor=actor, space_id=space_id, permission=Permission.READ, call=lambda fs: fs.read_named_regular(path, max_bytes)[0], controller_admission=controller_admission)
 
-    async def export_file(self, *, actor: PrincipalRef, space_id: str, path: str, max_bytes: int = MAX_TRANSFER_BYTES, controller_admission=None) -> bytes:
-        return await self._bounded_read(actor=actor, space_id=space_id, permission=Permission.READ | Permission.EXPORT, path=path, max_bytes=max_bytes, controller_admission=controller_admission)
+    async def export_file(self, *, actor: PrincipalRef, space_id: str, path: str, max_bytes: int = MAX_TRANSFER_BYTES, controller_admission=None, follow_symlinks=True) -> bytes:
+        return await self._bounded_read(actor=actor, space_id=space_id, permission=Permission.READ | Permission.EXPORT, path=path, max_bytes=max_bytes, controller_admission=controller_admission, follow_symlinks=follow_symlinks)
 
     async def export_regular(self, *, actor, space_id, path, maximum_bytes=None, controller_admission):
         return await self._read(actor=actor, space_id=space_id, permission=Permission.READ | Permission.EXPORT, call=lambda fs: fs.read_named_regular(path, maximum_bytes), controller_admission=controller_admission)
 
-    async def _bounded_read(self, *, actor, space_id, permission, path, max_bytes, controller_admission=None):
+    async def _bounded_read(self, *, actor, space_id, permission, path, max_bytes, controller_admission=None, follow_symlinks=True):
+        options = {} if follow_symlinks else {"follow_symlinks": False}
         for attempt in range(2):
             try:
-                return await self._read(actor=actor, space_id=space_id, permission=permission, call=lambda fs: fs.read_bytes(path, max_bytes=max_bytes), controller_admission=controller_admission)
+                return await self._read(actor=actor, space_id=space_id, permission=permission, call=lambda fs: fs.read_bytes(path, max_bytes=max_bytes, **options), controller_admission=controller_admission)
             except FileConflict as exc:
                 if attempt or str(exc) != "File changed during its bounded read; retry":
                     raise

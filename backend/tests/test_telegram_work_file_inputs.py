@@ -723,7 +723,7 @@ async def test_closed_saved_file_send_new_reaches_actual_chat_publication(work_d
                 assert (await reader.get(TelegramActRow, native.id)).state == "done"
             assert len(started) == 1
         else:
-            assert len(files) == 1 and files[0]["path"] == "/mnt/user-data/uploads/statement.pdf"
+            assert len(files) == 1 and files[0]["path"].startswith("/mnt/spaces/home/conversations/") and files[0]["path"].endswith("/uploads/statement.pdf")
         assert reads == [True]
         assert (await e.human.responses(actor=e.actor, request_id=request["id"]))["responses"] == []
     finally:

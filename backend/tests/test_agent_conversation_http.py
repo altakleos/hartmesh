@@ -27,10 +27,12 @@ def app_for(agents, authority, threads, monkeypatch, *, actor=BOB, permissions=N
     from app.gateway.routers import threads as thread_routes
 
     app = FastAPI()
-    from app.gateway.refusals import SynthUnavailable, unavailable_handler
+    from app.gateway.refusals import SynthUnavailable, refusal_handler, unavailable_handler
+    from deerflow.agent_instances.contract import Refusal
     from deerflow.config.app_config import AppConfig
 
     app.add_exception_handler(SynthUnavailable, unavailable_handler)
+    app.add_exception_handler(Refusal, refusal_handler)
 
     config = AppConfig.model_validate({"sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}})
     monkeypatch.setattr(deps, "get_config", lambda: config)

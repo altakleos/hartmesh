@@ -44,11 +44,11 @@ async def delivery(e, monkeypatch, *, size=4, too_big=False, text=""):
     return source, file, request, reads
 
 
-async def test_sdk_file_is_saved_directly_without_resident_or_conversation(file_admission, monkeypatch):
+async def test_sdk_file_is_saved_into_its_conversation_without_a_resident_or_a_run(file_admission, monkeypatch):
     e = file_admission
     source, file, request, reads = await delivery(e, monkeypatch)
     saved = await e.channel.put_instance_file(e.link, source, file)
-    assert saved.state == "done" and saved.result["path"] == "uploads/input.txt"
+    assert saved.state == "done" and saved.result["path"] == f"conversations/{e.thread_id}/uploads/input.txt"
     assert reads == [(4, 20_000_000)] and e.channel._services.file_bytes_budget.used == 0
     assert [call.endpoint for call in request.calls].count("getFile") == 1
     drafts = [call.parameters for call in request.calls if call.endpoint == "sendMessageDraft"]

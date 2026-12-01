@@ -17,7 +17,7 @@ from deerflow.persistence.agent_instances.work import AgentWorkRow
 from deerflow.persistence.run.model import RunRow
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.persistence.user.model import UserRow
-from deerflow.spaces.contract import HostActor, Permission, PrincipalRef, SpaceDenied
+from deerflow.spaces.contract import Permission, PrincipalRef, SpaceDenied
 from deerflow.spaces.filesystem import UnsafeSpacePath, _path
 
 LIBRARY, CONVERSATION, ASSIGNMENT, BEFORE_UPGRADE = "library", "conversation", "assignment", "before-upgrade"
@@ -163,13 +163,9 @@ class Area:
         return home_path.removeprefix(self.root + "/")
 
     @property
-    def reader(self) -> HostActor:
+    def reader(self):
         """The host on the Home for this person. ``admission`` holds the place's own rule."""
-
-        async def rights(session):
-            return READ if await agent_access.access(session, self.instance.id, self.person.subject_id) is not None else Permission(0)
-
-        return HostActor(self.person.kind, self.person.subject_id, self.instance.home_id, rights)
+        return agent_access.area(self.instance, self.person)
 
     def admission(self, *, change=False):
         """This place's rule, for the storage transaction that reads or writes."""

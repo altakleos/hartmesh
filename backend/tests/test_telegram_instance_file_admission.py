@@ -75,6 +75,42 @@ async def prepare_file_home(e, tmp_path, monkeypatch):
     return e
 
 
+async def test_the_first_file_of_a_chat_starts_the_conversation_its_first_message_goes_on_in(file_admission):
+    """A file can arrive before any message. Nobody else is in that conversation, and a deleted one is not used again."""
+    from app.telegram_bots.instance_file_authority import prepare_file_write
+    from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow, AgentConversationRow
+    from deerflow.persistence.channel_connections.model import ChannelConversationRow
+    from deerflow.persistence.thread_meta.model import ThreadMetaRow
+
+    e = file_admission
+    access = await prepare_file_write(e.live.authority, e.link, current=lambda: e.active[0])
+    assert await access.conversation() == e.thread_id
+    async with e.db.sessions.begin() as writer:
+        await writer.execute(delete(ChannelConversationRow))
+    started = await access.conversation()
+    assert started != e.thread_id and started == await access.conversation()
+    async with e.db.sessions() as reader:
+        binding = await reader.get(AgentConversationRow, started)
+        assert (binding.kind, binding.instance_id) == ("telegram", e.link.agent_ref)
+        people = (await reader.scalars(select(AgentConversationParticipantRow.user_id).where(AgentConversationParticipantRow.thread_id == started))).all()
+        assert people == [e.link.owner_user_id]
+        mapped = await reader.scalar(select(ChannelConversationRow))
+        assert (mapped.thread_id, mapped.external_conversation_id, mapped.connection_id) == (started, str(e.link.chat_id), e.link.connection_id)
+    async with e.db.sessions.begin() as writer:
+        await writer.execute(delete(ThreadMetaRow).where(ThreadMetaRow.thread_id == started))
+    after = await access.conversation()
+    assert after not in (started, e.thread_id)
+    with io.BytesIO(b"document") as content:
+        result = await access.apply(operation_id=uuid4().hex, name="report.pdf", content=content, size=8)
+    assert result.path == f"conversations/{after}/uploads/report.pdf"
+    async with e.db.sessions.begin() as writer:
+        (await writer.get(AgentConversationParticipantRow, (after, e.link.owner_user_id))).left_at = datetime.now(UTC)
+    from deerflow.agent_instances.contract import AgentDenied
+
+    with io.BytesIO(b"document") as content, pytest.raises(AgentDenied):
+        await access.apply(operation_id=uuid4().hex, name="other.pdf", content=content, size=8, thread=after)
+
+
 async def test_use_only_put_is_direct_attributed_and_replayable_without_workspace(file_admission):
     from app.telegram_bots.instance_file_authority import prepare_file_write
 
@@ -85,7 +121,7 @@ async def test_use_only_put_is_direct_attributed_and_replayable_without_workspac
         result = await access.apply(operation_id=operation, name="report.pdf", content=content, size=8)
     with io.BytesIO(b"document") as content:
         again = await access.apply(operation_id=operation, name="report.pdf", content=content, size=8)
-    assert result == again and result.path == "uploads/report.pdf"
+    assert result == again and result.path == f"conversations/{e.thread_id}/uploads/report.pdf"
     assert await e.files.read(actor=access.instance.principal, space_id=e.home.id, path=result.path, max_bytes=20) == b"document"
     async with e.db.sessions() as reader:
         operation_row = await reader.get(SpaceFileOperationRow, (e.home.id, operation))

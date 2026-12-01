@@ -69,7 +69,7 @@ async def test_the_owner_saves_reads_and_removes_files_with_no_space_grant(surfa
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("held,status,detail", [(None, 404, "This synth is not available."), ("shared", 403, "You do not have permission to change these files.")])
+@pytest.mark.parametrize("held,status,detail", [(None, 404, "This synth is not available."), ("shared", 403, "Only alice, who owns Analyst, can do this.")])
 async def test_a_space_grant_to_write_saves_nothing_for_a_person_who_is_not_the_owner(surface, held, status, detail):
     await set_access(surface.sf, surface.agent.id, BOB, held)
     async with surface.sf() as session, session.begin():
@@ -82,7 +82,7 @@ async def test_a_space_grant_to_write_saves_nothing_for_a_person_who_is_not_the_
         ):
             assert (answer.status_code, answer.json()["detail"]) == (status, detail)
     with pytest.raises(FileNotFoundError):
-        await surface.agents.files.read(actor=surface.agent.principal, space_id=surface.agent.home_id, path="stray.txt", max_bytes=10)
+        await surface.agents.files.read(actor=surface.agent.principal, space_id=surface.agent.home_id, path="library/stray.txt", max_bytes=10)
 
 
 @pytest.mark.asyncio

@@ -12,6 +12,16 @@ from app.telegram_bots.publication import failure_button, fixed_source
 from deerflow.persistence.telegram_bots.model import TelegramInboundMarkRow, TelegramOutboxRow
 from deerflow.utils.file_io import await_drained
 
+_REFUSED = {
+    "files-full": "file.files_full",
+    "storage-busy": "file.files_busy",
+    "synth-paused": "file.not_active",
+    # What a file refused before the code changed is recorded with.
+    "agent-not-active": "file.not_active",
+    "invalid-name": "file.bad_name",
+    "file-too-large": "file.too_large_in",
+}
+
 
 def _key(row, file):
     if row.state == "done":
@@ -22,7 +32,7 @@ def _key(row, file):
         raise ValueError("file-outcome-unsettled") from None
     if row.state == "uncertain":
         return "file.unconfirmed"
-    return {"files-full": "file.files_full", "storage-busy": "file.files_busy", "agent-not-active": "file.not_active", "invalid-name": "file.bad_name", "file-too-large": "file.too_large_in"}.get(row.reason, "file.not_saved")
+    return _REFUSED.get(row.reason, "file.not_saved")
 
 
 def _basis(row):

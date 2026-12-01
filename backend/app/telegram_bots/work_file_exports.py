@@ -86,7 +86,7 @@ class _WorkFileExport:
 
             result = None
             try:
-                result = await self.files.export_file(actor=self.actor, space_id=self.source["space_id"], path=self.source["path"], max_bytes=max_bytes, controller_admission=admitted)
+                result = await self.files.export_file(actor=self.actor, space_id=self.source["space_id"], path=self.source["path"], max_bytes=max_bytes, follow_symlinks=False, controller_admission=admitted)
                 self._current()
                 return result
             finally:

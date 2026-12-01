@@ -14,6 +14,7 @@ from deerflow.agent_instances import areas
 from deerflow.agent_instances.agent_files import AgentFileRefusal
 from deerflow.agent_instances.areas import READ, Area
 from deerflow.agent_instances.contract import AgentDenied, ResidentFilesBusy
+from deerflow.agent_instances.conversations import AgentConversations
 from deerflow.spaces.contract import SpaceDenied, SpaceNotFound
 from deerflow.spaces.filesystem import FileConflict, FileTooLarge, UnsafeSpacePath
 from deerflow.spaces.service import MAX_TRANSFER_BYTES, SpaceOperationPending
@@ -23,9 +24,7 @@ from deerflow.utils.file_io import await_drained, run_file_io
 async def authority_of(request: Request):
     service = await instance_service(request)
     authority = getattr(request.app.state, "agent_conversations", None)
-    if authority is None or authority.instances is not service:
-        raise SynthUnavailable()
-    return authority
+    return authority if authority is not None and authority.instances is service else AgentConversations(service)
 
 
 async def open_area(request: Request, instance_id, kind, key=None) -> Area:

@@ -8,10 +8,12 @@ from dataclasses import dataclass
 from sqlalchemy import and_, or_, select
 
 from app.telegram_bots.authority import AuthorityUnavailable, require
+from app.telegram_bots.instance_conversation import conversation_for
 from app.telegram_bots.links import BotLink
 from app.telegram_bots.policy import POLICIES, pending_discard
 from deerflow.agent_instances import agent_access
 from deerflow.agent_instances.agent_files import AgentFileRefusal, AgentFiles
+from deerflow.agent_instances.areas import CONVERSATION, root_of
 from deerflow.agent_instances.contract import AgentDenied
 from deerflow.agent_instances.service import AgentInstances
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
@@ -106,7 +108,25 @@ class _FileWrite:
         # No await follows the joined grant/policy/account decision.
         self._current()
 
-    async def apply(self, *, operation_id, name, content, size):
+    async def conversation(self, topic=None):
+        """The conversation this file is given in. Its place is fixed before the file is written."""
+        self._current()
+        thread = await conversation_for(self.authority, self.link, topic)
+        self._current()
+        return thread
+
+    def _in_conversation(self, thread):
+        conversations = self.authority.app.state.agent_conversations
+
+        async def admit(writer, admitted):
+            await self._admit(writer, admitted)
+            if not await conversations._reads(writer, thread, self.link.owner_user_id):
+                raise AgentDenied("The file input is no longer available")
+            self._current()
+
+        return admit
+
+    async def apply(self, *, operation_id, name, content, size, thread=None):
         """Own the direct attributed write, including its buffer users, to settlement."""
 
         async def perform():
@@ -121,15 +141,16 @@ class _FileWrite:
             self._current()
             if type(name) is not str or not name or "/" in name or "\\" in name:
                 raise AgentFileRefusal("invalid-name")
+            target = thread or await self.conversation()
             return await self.writer.apply(
                 instance=self.instance,
                 requester=PrincipalRef("human", self.link.owner_user_id),
                 operation_id=operation_id,
                 action="put",
-                path="uploads/" + name,
+                path=f"{root_of(CONVERSATION, target)}/uploads/{name}",
                 content=content,
                 size=size,
-                admission=self._admit,
+                admission=self._in_conversation(target),
             )
 
         return await await_drained(perform())
@@ -152,7 +173,7 @@ async def prepare_file_write(authority, link, *, current):
         instance = await authority.instance_view(link)
         check()
         if instance.status != "active":
-            raise AgentFileRefusal("agent-not-active", name=instance.name)
+            raise AgentFileRefusal("synth-paused", name=instance.name)
         await require(link.owner_user_id, "agents:read", "threads:read", "threads:write", "runs:create")
         check()
         from app.gateway.storage_spaces import require_execution
