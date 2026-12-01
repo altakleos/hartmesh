@@ -1120,7 +1120,7 @@ def test_evidence_declares_every_check_and_records_each_outcome_once(tmp_path):
     assert set(evidence.document["checks"]) == set(CHECKS)
     assert evidence.document["checks"]["migration-line"]["outcome"] == "not-run"
     assert evidence.document["checks"]["agents-keep-their-identity"]["outcome"] == "not-applicable"
-    assert evidence.document["checks"]["file-move-lines"]["awaiting_code"] is True
+    assert all(evidence.document["checks"][name]["awaiting_code"] is (name in AWAITING_CODE) for name in CHECKS)
     evidence.phase(1)["images"] = {"backend": BACKEND}
     assert evidence.phase(1) is evidence.phase(1) and evidence.phase(2) == {"completed": False, "passed": False}
     with pytest.raises(ValueError):

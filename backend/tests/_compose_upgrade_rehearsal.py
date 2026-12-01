@@ -1071,16 +1071,10 @@ CHECKS = {
 # The checks whose expectations no code of this tree produces yet; they rest on the documented behaviour.
 AWAITING_CODE = frozenset(
     {
-        "gateway-killed-during-file-move",
-        "existing-data-unchanged",
-        "file-move-lines",
-        "moved-files-keep-their-bytes",
         "owner-over-limit-line",
         "ownerless-line",
         "ai-list-upgrade-moved",
         "ai-status-moves-pending",
-        "conversation-and-file-readers",
-        "waiting-moves-finish",
     }
 )
 OUTCOMES = ("passed", "failed", "not-run", "not-applicable")
