@@ -4,7 +4,7 @@ import httpx
 import pytest
 from _storage_spaces_test_support import ALICE, BOB, operation
 from sqlalchemy import delete, select
-from test_agent_access_answers import ROUTES, TARGETS, _expected, answers
+from test_agent_access_answers import ROUTES, STATES, TARGETS, _expected, _let, answers
 from test_agent_access_answers import surface as surface
 from test_agent_instances import create, definition
 from test_agent_instances import instances as instances
@@ -33,7 +33,7 @@ async def _people_with_a_grant(sf):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("target", TARGETS)
+@pytest.mark.parametrize("target", [*TARGETS, *STATES])
 async def test_every_route_gives_the_same_answer_with_no_space_grant_of_any_person(surface, monkeypatch, target):
     import test_agent_access_answers
 
@@ -67,6 +67,27 @@ async def test_a_manager_saves_reads_and_removes_files_with_no_space_grant(surfa
     async with surface.sf() as session:
         rows = (await session.scalars(select(SpaceFileOperationRow).where(SpaceFileOperationRow.space_id == surface.agent.home_id, SpaceFileOperationRow.actor_kind == "nonhuman"))).all()
         assert len(rows) == 2 and {(row.actor_id, row.request["on_behalf_of"]) for row in rows} == {(surface.agent.principal.subject_id, "bob")}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("level,status,detail", [(None, 404, "Resource or file is unavailable"), (1, 404, "Resource or file is unavailable"), (3, 403, "You do not have permission to change these files.")])
+async def test_a_space_grant_to_write_saves_nothing_for_a_person_whose_level_does_not(surface, level, status, detail):
+    await _let(surface.sf, surface.agent, level)
+    async with surface.sf() as session, session.begin():
+        row = await session.get(SpaceGrantRow, (surface.agent.home_id, "human", "bob"))
+        if row is not None:
+            await session.delete(row)
+            await session.flush()
+        session.add(SpaceGrantRow(space_id=surface.agent.home_id, principal_kind="human", subject_id="bob", permissions=27))
+    home = f"{PATH}{surface.agent.id}/home"
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=surface.app), base_url="http://test", cookies={"access_token": "fixture"}) as client:
+        for answer in (
+            await client.put(home + "/content", params={"path": "stray.txt", "operation_id": operation()}, content=b"stray"),
+            await client.post(home + "/files", json={"operation_id": operation(), "action": "mkdir", "path": "stray"}),
+        ):
+            assert (answer.status_code, answer.json()) == (status, {"detail": detail})
+    with pytest.raises(FileNotFoundError):
+        await surface.agents.files.read(actor=ALICE, space_id=surface.agent.home_id, path="stray.txt", max_bytes=10)
 
 
 @pytest.mark.asyncio

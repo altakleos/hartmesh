@@ -395,7 +395,9 @@ Access to an agent’s files follows its instance membership: Inspect gives 17
 without Inspect has no human file grant. Abandoning a grant restores the currently
 committed membership’s file grant. The Files tab, artifacts, presented files, memory
 and these actions do not read that grant: the host acts on the files under the
-person's current membership, checked again inside each storage transaction.
+person's current membership, checked again inside each storage transaction. While a
+grant is pending after its file half, that half already binds the member, who cannot
+abandon or resend the change that takes their own rights.
 Manage and Inspect are mandatory, alongside provider `agents:read`/`agents:write` ceilings.
 
 Optional `only_if_idle: true` checks the owning registry's actual run IDs inside

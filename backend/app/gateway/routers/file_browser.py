@@ -249,7 +249,8 @@ async def _agent_home(request, instance_id):
             raise SpaceDenied("This agent Home changed; refresh the Files tab")
         await inspect(session)
 
-    return agents.files, agent_access.area(instance, actor, admitted=True), home.id, admit
+    reader = agent_access.area(instance, actor, admitted=home.permissions & (Permission.READ | Permission.EXPORT))
+    return agents.files, reader, home.id, admit
 
 
 @router.get("/agents/{instance_id}/folder")

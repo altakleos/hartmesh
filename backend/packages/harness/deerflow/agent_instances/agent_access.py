@@ -96,16 +96,16 @@ def file_rights(space_id, user_id, granted):
     return case((owned, through), else_=granted)
 
 
-def area(instance, actor, *, admitted=False) -> HostActor:
+def area(instance, actor, *, admitted=None) -> HostActor:
     """The host acting on this synth's Home for one person, who holds no right on it.
 
     Each storage admission asks ``access`` again, in its own transaction.
-    ``admitted`` is for the later steps of an action whose caller has been admitted
-    and checks the person's ownership itself in each transaction. What is written
-    keeps the person's name.
+    ``admitted`` is for the later steps of an action: the rights the person was
+    admitted with, while the caller checks their access itself in each
+    transaction. What is written keeps the person's name.
     """
 
     async def rights(session):
-        return home_rights(OWNER if admitted else await access(session, instance.id, actor.subject_id))
+        return admitted if admitted is not None else home_rights(await access(session, instance.id, actor.subject_id))
 
     return HostActor(actor.kind, actor.subject_id, instance.home_id, rights)

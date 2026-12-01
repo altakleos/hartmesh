@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 import pytest_asyncio
+from _agent_access_recorded_answers import RECORDED_IN_STATES, RECORDED_WHILE_SHARING, RESOLVED
 from _storage_spaces_test_support import ALICE, BOB, operation
 from _telegram_repository_test_support import db as db
 from fastapi.routing import APIRoute
@@ -18,13 +19,15 @@ from test_agent_lifecycle import ContainedProvider
 from test_telegram_policy import policy_api as policy_api
 from test_telegram_router import api as api
 
+from app.gateway.auth.config import AuthConfig
 from deerflow.agent_instances.contract import DefinitionSnapshot, Refusal
 from deerflow.agent_instances.work import AgentWork
 from deerflow.agent_instances.work_contract import DelegateWork
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentInstanceRow
+from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentInstanceRow, AgentLifecycleRow
 from deerflow.persistence.base import Base
 from deerflow.persistence.spaces.model import SpaceGrantRow, SpaceRow
 from deerflow.spaces.attachments import SpaceAttachments
+from deerflow.spaces.contract import SpaceConflict
 
 PERMISSIONS = ["agents:read", "agents:write", "threads:read", "threads:write", "threads:delete", "runs:read", "runs:create", "runs:cancel", "memory:read", "memory:write"]
 STALE, WORK, PROPOSAL, OPERATION, CREATION = 999, "w" * 32, "e" * 32, "0" * 32, "1" * 32
@@ -34,6 +37,23 @@ STALE, WORK, PROPOSAL, OPERATION, CREATION = 999, "w" * 32, "e" * 32, "0" * 32, 
 CALLERS = {"none": None, "chat": 1, "inspect": 2, "manage": 4, "chat-inspect": 3, "all": 7}
 TARGETS = ("unknown", "deleted", "deleted-reader", "deleted-manager", *CALLERS)
 FILE_RIGHTS = (0, 0, 17, 17, 0, 0, 27, 27)
+
+# More targets: the caller's level, and what is different about the agent or the caller.
+STATES = {
+    "chat-manage": (5, "active"),
+    "inspect-manage": (6, "active"),
+    "paused": (7, "suspended"),
+    "paused-reader": (3, "suspended"),
+    "retired": (7, "archived"),
+    "retired-reader": (3, "archived"),
+    "account-off": (7, "account-off"),
+    "account-off-reader": (3, "account-off"),
+    "pending": (7, "pending"),
+    "pending-reader": (3, "pending"),
+}
+# A sharing change of the caller that wrote its file half and has not completed: from, to.
+SHARING = {"removed": (7, 0), "to-chat": (7, 1), "to-reader": (7, 3), "reader-removed": (3, 0), "to-manager": (3, 7), "chat-to-reader": (1, 3), "new-reader": (None, 3), "new-manager": (None, 7), "manage-only-to-all": (4, 7)}
+SHARED = "3" * 32
 
 AGENT = "/api/agent-instances/{instance_id}"
 CONVERSATION = AGENT + "/conversations/{thread_id}/files"
@@ -140,6 +160,10 @@ ANSWERS = {
     "admitted": (503, {"detail": "Checkpointer not available"}),
     "no-thread": (404, {"detail": "Thread {thread_id} not found"}),
     "streaming": (503, {"detail": "Stream bridge not available"}),
+    "off": (401, {"detail": "A current host identity is required"}),
+    "ask-inactive": (409, {"detail": "New requests require an active reconciled Work policy"}),
+    "paused": (409, {"detail": "Analyst is paused or retired, so Analyst's files cannot be changed.", "reason": "agent-not-active"}),
+    "not-granted": (403, {"detail": "Space operation is not granted"}),
     "home-only": (501, {"detail": "Use the agent's Home Space for instance resources"}),
 }
 
@@ -241,6 +265,8 @@ async def surface(instances, tmp_path, monkeypatch):
     from app.gateway.routers import agent_instances as routes
     from deerflow.agent_instances import proposal_tools
 
+    # A conversation's file receipt is named with the deployment's signing key.
+    monkeypatch.setattr("app.gateway.auth.config._auth_config", AuthConfig(jwt_secret="s" * 48))
     agents, authority, threads, sf, memory = await setup_memory(instances)
     await _tables(sf)
     agents.memory_service = memory
@@ -287,8 +313,65 @@ async def _target(surface, target):
     if target.startswith("deleted"):
         await _let(surface.sf, surface.removed, {"deleted": None, "deleted-reader": 3, "deleted-manager": 7}[target])
         return surface.removed.id, surface.removed_chat
-    await _let(surface.sf, surface.agent, CALLERS[target])
+    if target in SHARING:
+        await _share(surface, *SHARING[target])
+        return surface.agent.id, surface.chat
+    level, state = STATES[target] if target in STATES else (CALLERS[target], "active")
+    await _let(surface.sf, surface.agent, level)
+    if state == "account-off":
+        directory, resolver = surface.agents.directory, surface.agents.files.registry._resolver
+        lookup = directory.human
+
+        async def current(reference):
+            return None if reference == BOB else await lookup(reference)
+
+        directory.human = resolver._human = current
+    elif state != "active":
+        async with surface.sf() as session, session.begin():
+            row = await session.get(AgentInstanceRow, surface.agent.id)
+            if state == "pending":
+                session.add(
+                    AgentLifecycleRow(
+                        instance_id=row.id,
+                        operation_id=SHARED,
+                        actor_id="alice",
+                        generation=row.generation,
+                        home_generation=1,
+                        home_id=row.home_id,
+                        request={"action": "suspend"},
+                        attachment_ids=[],
+                        phase="pending",
+                        prior_status="active",
+                    )
+                )
+                row.generation += 1
+            row.status = "suspended" if state == "pending" else state
     return surface.agent.id, surface.chat
+
+
+async def _share(surface, before, after):
+    """Stop a sharing change of the caller between its file half and its completion."""
+    from deerflow.agent_instances.lifecycle import InstanceLifecycle
+
+    await _let(surface.sf, surface.agent, before)
+    lifecycle = InstanceLifecycle(surface.agents)
+    ready = lifecycle._grant_ready
+
+    async def stop(session, *args):
+        row = await session.get(SpaceGrantRow, (surface.agent.home_id, "human", "bob"))
+        begun = await session.get(AgentLifecycleRow, (surface.agent.id, SHARED))
+        if begun is not None and (row.permissions if row else 0) == FILE_RIGHTS[after]:
+            raise SpaceConflict("held before completion")
+        await ready(session, *args)
+
+    lifecycle._grant_ready = stop
+    held = await lifecycle.change(actor=ALICE, instance_id=surface.agent.id, expected_generation=surface.agent.generation, operation_id=SHARED, action="grant", member=BOB, permissions=after)
+    assert held["complete"] is False
+    async with surface.sf() as session:
+        row = await session.get(AgentInstanceGrantRow, (surface.agent.id, "bob"))
+        rights = await session.get(SpaceGrantRow, (surface.agent.home_id, "human", "bob"))
+        assert ((row.permissions if row else None), (rights.permissions if rights else 0)) == (before, FILE_RIGHTS[after])
+    return held["instance"].generation
 
 
 def _recorded(response):
@@ -309,7 +392,8 @@ async def answers(surface, target):
 
 
 def _expected(name, target, thread):
-    answer = RECORDED[name].split()[TARGETS.index(target)]
+    targets, table = next((columns, rows) for columns, rows in ((TARGETS, RECORDED), (tuple(STATES), RECORDED_IN_STATES), (tuple(SHARING), RECORDED_WHILE_SHARING)) if target in columns)
+    answer = table[name].split()[targets.index(target)]
     if answer.isdigit():
         return int(answer)
     status, body = ANSWERS[answer]
@@ -317,11 +401,108 @@ def _expected(name, target, thread):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("target", TARGETS)
+@pytest.mark.parametrize("target", [*TARGETS, *STATES, *SHARING])
 async def test_each_agent_route_gives_its_recorded_answer(surface, target):
     found = await answers(surface, target)
     thread = surface.removed_chat if target.startswith("deleted") else surface.chat
     assert found == {name: _expected(name, target, thread) for name in ROUTES}
+
+
+FILE_ACTIONS = (
+    *("folder", "selection", "text", "content", "download", "artifact", "artifact-download", "home-operation", "save-file", "save-scoped-file", "change-files", "change-scoped-files"),
+    *("memory", "memory-export", "clear-memory", "import-memory", "add-fact", "change-fact", "delete-fact"),
+    *("pause", "delete", "restore", "grant", "abandon"),
+)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", FILE_ACTIONS)
+@pytest.mark.parametrize("target", SHARING)
+async def test_an_unfinished_sharing_change_binds_the_person_as_far_as_it_is_written(surface, target, name):
+    identifier, thread = await _target(surface, target)
+    method, path, options = ROUTES[name]
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=surface.app, raise_app_exceptions=False), base_url="http://test", cookies={"access_token": "fixture"}) as client:
+        answer = await client.request(method, path.replace("{instance_id}", identifier).replace("{thread_id}", thread).replace(WORK, surface.work), **options)
+    assert _recorded(answer) == _expected(name, target, thread)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("call", RESOLVED)
+@pytest.mark.parametrize("target", SHARING)
+async def test_nobody_undoes_the_unfinished_change_that_takes_their_own_rights(surface, target, call):
+    before, after = SHARING[target]
+    generation = await _share(surface, before, after)
+    if call == "abandon":
+        path, body = "/lifecycle/abandon", {"operation_id": SHARED, "generation": generation}
+    else:
+        path, body = "/lifecycle", {"operation_id": SHARED, "generation": surface.agent.generation, "action": "grant", "member_id": "bob", "permissions": after}
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=surface.app), base_url="http://test", cookies={"access_token": "fixture"}) as client:
+        answer = _recorded(await client.post(f"/api/agent-instances/{surface.agent.id}{path}", json=body))
+    expected = RESOLVED[call].split()[list(SHARING).index(target)]
+    assert answer == (int(expected) if expected.isdigit() else ANSWERS[expected])
+    if answer != 200:
+        async with surface.sf() as session:
+            row = await session.get(AgentLifecycleRow, (surface.agent.id, SHARED))
+            rights = await session.get(SpaceGrantRow, (surface.agent.home_id, "human", "bob"))
+            assert (row.phase, row.resolved_by) == ("pending", None)
+            # A person whose rights rose may take that half back, and no more.
+            assert (rights.permissions if rights else 0) == (FILE_RIGHTS[before] if (target, call) == ("manage-only-to-all", "abandon") else FILE_RIGHTS[after])
+
+
+@pytest.mark.asyncio
+async def test_an_unfinished_sharing_change_binds_nobody_before_its_file_half_is_written(surface):
+    """The person being removed keeps their rights while the change has only withdrawn the agent."""
+    await _let(surface.sf, surface.agent, 7)
+    async with surface.sf() as session, session.begin():
+        row = await session.get(AgentInstanceRow, surface.agent.id)
+        home = await session.get(SpaceRow, row.home_id)
+        session.add(
+            AgentLifecycleRow(
+                instance_id=row.id,
+                operation_id=SHARED,
+                actor_id="alice",
+                generation=row.generation,
+                home_generation=home.generation,
+                home_id=row.home_id,
+                request={"action": "grant", "member_id": "bob", "permissions": 0},
+                attachment_ids=[],
+                phase="pending",
+                prior_status="active",
+            )
+        )
+        row.status, row.generation = "suspended", row.generation + 1
+        generation = row.generation
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=surface.app), base_url="http://test", cookies={"access_token": "fixture"}) as client:
+        assert (await client.get(f"/api/file-browser/v1/agents/{surface.agent.id}/folder")).status_code == 200
+        answer = await client.post(f"/api/agent-instances/{surface.agent.id}/lifecycle/abandon", json={"operation_id": SHARED, "generation": generation})
+    assert answer.status_code == 200 and answer.json()["abandoned"], answer.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", ["folder", "selection", "text", "content", "download"])
+@pytest.mark.parametrize("change,answer", [("shared", "no-file"), ("level", (403, {"detail": "A grant on the agent's files requires Inspect on the agent"}))])
+async def test_a_person_removed_between_opening_the_files_and_reading_them_is_answered_as_before(surface, monkeypatch, name, change, answer):
+    from app.gateway.routers import file_browser
+    from deerflow.agent_instances.lifecycle import InstanceLifecycle
+
+    await _let(surface.sf, surface.agent, 3)
+    opened = file_browser._agent_home
+
+    async def removed(request, instance_id):
+        result = await opened(request, instance_id)
+        if change == "shared":
+            done = await InstanceLifecycle(surface.agents).change(actor=ALICE, instance_id=surface.agent.id, expected_generation=surface.agent.generation, operation_id=SHARED, action="grant", member=BOB, permissions=0)
+            assert done["complete"]
+        else:
+            async with surface.sf() as session, session.begin():
+                (await session.get(AgentInstanceGrantRow, (surface.agent.id, "bob"))).permissions = 1
+        return result
+
+    monkeypatch.setattr(file_browser, "_agent_home", removed)
+    method, path, options = ROUTES[name]
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=surface.app, raise_app_exceptions=False), base_url="http://test", cookies={"access_token": "fixture"}) as client:
+        found = await client.request(method, path.replace("{instance_id}", surface.agent.id), **options)
+    assert _recorded(found) == (ANSWERS[answer] if isinstance(answer, str) else answer)
 
 
 @pytest.mark.asyncio

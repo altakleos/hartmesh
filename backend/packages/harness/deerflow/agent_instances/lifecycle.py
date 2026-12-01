@@ -102,7 +102,7 @@ class InstanceLifecycle:
 
         async def perform():
             await self.agents.files.registry.get(actor=host, space_id=view.home_id, permission=Permission.ADMIN)
-            async with self.agents.files.registry.admitted(actor=agent_access.area(view, actor, admitted=True), requests={view.home_id: (Permission.ADMIN, None)}) as (session, homes):
+            async with self.agents.files.registry.admitted(actor=agent_access.area(view, actor, admitted=agent_access.home_rights(agent_access.OWNER)), requests={view.home_id: (Permission.ADMIN, None)}) as (session, homes):
                 row, current = await self._parent(session, actor, instance_id)
                 intent = await session.get(AgentLifecycleRow, (instance_id, operation_id))
                 if intent is None or intent.home_id != current.home_id or current.home_id != view.home_id:
@@ -212,9 +212,9 @@ class InstanceLifecycle:
                         ids = []
                 else:
                     ids = None
-            # The person's level admits them once; from there the host acts, and
-            # each transaction checks their management again under the parent.
-            entry, host = agent_access.area(view, actor), agent_access.area(view, actor, admitted=True)
+            # The owner is admitted to the Home once; from there the host acts, and
+            # each transaction checks the ownership again under the parent.
+            entry, host = agent_access.area(view, actor), agent_access.area(view, actor, admitted=agent_access.home_rights(agent_access.OWNER))
             if ids is None:
                 home_generation = (await self.agents.files.registry.get(actor=entry, space_id=view.home_id, permission=Permission.ADMIN)).generation
             attachments = getattr(self.agents.files, "attachments", None)

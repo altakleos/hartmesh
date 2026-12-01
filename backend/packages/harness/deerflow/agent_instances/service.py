@@ -417,7 +417,7 @@ class AgentInstances:
         async def admission(session):
             await self._creation_admission(session, actor, instance)
 
-        host = agent_access.area(instance, actor, admitted=True)
+        host = agent_access.area(instance, actor, admitted=agent_access.home_rights(agent_access.OWNER))
         for _ in range(4):
             home = await self.files.registry.get(actor=host, space_id=instance.home_id, permission=Permission.ADMIN)
             async with self._sf() as session:

@@ -90,7 +90,7 @@ async def set_access(sf, instance_id, person, held):
 
 def host(agent, person=ALICE):
     """The host acting on a synth's Home for one person, as the owner's actions do."""
-    return agent_access.area(agent, person, admitted=True)
+    return agent_access.area(agent, person, admitted=agent_access.home_rights("owner"))
 
 
 async def pending_creation(service, *, with_home=False, actor=ALICE, custody="personal"):
