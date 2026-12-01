@@ -66,9 +66,7 @@ async def host_delete(agents, instance_id, *, host_id, dry_run):
             home.status = row.status = "deleted"
             row.generation += 1
             row.updated_at = datetime.now(UTC)
-            from deerflow.agent_instances.ownership import forget
-
             # Its memory and the record of its library go in the transaction that deletes it.
-            await forget(session, [row.id])
+            await ownership.forget(session, [row.id])
             return home_id
     raise AgentConflict("The agent's Home changed; retry the deletion")
