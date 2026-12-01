@@ -1,31 +1,25 @@
 import {
-  isFullInstance,
-  listInstances,
-  type AgentInstance,
-  type Custody,
-} from "@/core/agent-instances/api";
+  listSynths,
+  SYNTH_PAGE,
+  type SynthView,
+} from "@/core/agent-instances/synths";
 
 /** Complete discovery, never a partial page presented as current access. */
 export async function readTelegramInstances(
-  custody: Custody,
   owner: AbortSignal,
-): Promise<AgentInstance[]> {
+): Promise<SynthView[]> {
   const signal = AbortSignal.any([owner, AbortSignal.timeout(20_000)]);
-  const entries = new Map<string, AgentInstance>();
-  const seen = new Set<string>();
-  for (let offset = 0; ; offset += 100) {
+  const entries = new Map<string, SynthView>();
+  for (let offset = 0; ; offset += SYNTH_PAGE) {
     signal.throwIfAborted();
-    const page = await listInstances(custody, offset, signal);
+    const page = await listSynths(null, offset, signal);
     signal.throwIfAborted();
-    if (!Array.isArray(page.instances) || page.instances.length > 100)
+    if (!Array.isArray(page.instances) || page.instances.length > SYNTH_PAGE)
       throw new Error("Invalid agent discovery page");
-    const previous = seen.size;
-    for (const instance of page.instances) {
-      seen.add(instance.id);
-      if (isFullInstance(instance)) entries.set(instance.id, instance);
-    }
-    if (page.instances.length < 100) return [...entries.values()];
-    if (seen.size === previous)
+    const previous = entries.size;
+    for (const instance of page.instances) entries.set(instance.id, instance);
+    if (page.instances.length < SYNTH_PAGE) return [...entries.values()];
+    if (entries.size === previous)
       throw new Error("Repeated agent discovery page");
   }
 }

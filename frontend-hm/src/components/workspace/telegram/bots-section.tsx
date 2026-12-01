@@ -75,7 +75,6 @@ export function TelegramBotsSection() {
     agentNames: agents.map((agent) => agent.name),
     bots,
     instances: discovery.instances,
-    ownerId: user?.id,
   });
   const wanted = searchParams.get("telegram");
   const wantedRow = rows.find(
@@ -124,7 +123,7 @@ export function TelegramBotsSection() {
           kind: "agent",
           id: wantedDetail.data.id,
           name: wantedDetail.data.name,
-          permissions: wantedDetail.data.permissions,
+          access: wantedDetail.data.access,
         });
       }
     }

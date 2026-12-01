@@ -11,6 +11,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { FileOperationNotice } from "@/components/workspace/instances/file-operation-notice";
+import { usePersonNames } from "@/components/workspace/person-name";
 import { InstanceApiError, operationID } from "@/core/agent-instances/api";
 import {
   checkFileOperation,
@@ -101,11 +102,6 @@ function Files({
         error={error}
         empty={!page.items.length}
         emptyMessage={copy.noFiles}
-        denied={
-          source.instanceName
-            ? copy.needsInspect(source.instanceName)
-            : undefined
-        }
         more={page.next !== null}
         onMore={more}
         onRetry={retry}
@@ -278,6 +274,8 @@ function FilePicker({
     if (!destination.instance) void copyChoice(file, id);
   };
   const agent = destination.instance;
+  const others = (destination.people ?? []).filter((id) => id !== account);
+  const names = usePersonNames(others);
   const cancel = () => {
     if (
       agent &&
@@ -348,7 +346,12 @@ function FilePicker({
           </DialogTitle>
           <DialogDescription>
             {choice && agent
-              ? copy.disclosure(choice.file.filename, agent.name)
+              ? others.length
+                ? copy.disclosure(
+                    choice.file.filename,
+                    others.map((id) => names.get(id) ?? "…").join(", "),
+                  )
+                : copy.disclosureAlone(choice.file.filename)
               : source
                 ? (source.title ?? t.agentInstances.conversations.untitled)
                 : copy.sources}

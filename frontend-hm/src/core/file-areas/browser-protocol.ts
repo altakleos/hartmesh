@@ -1,7 +1,8 @@
+import type { LibraryFile } from "@/core/agent-instances/synth-files";
 import { fetch } from "@/core/api/fetcher";
 import { getBackendBaseURL } from "@/core/config";
 import { useFeatures, type FeaturesResponse } from "@/core/features";
-import { StorageRequestError, type SpaceFile } from "@/core/spaces/api";
+import { StorageRequestError } from "@/core/spaces/api";
 
 import type { BrowserArea } from "./browser";
 
@@ -73,7 +74,12 @@ async function read<T>(url: string, signal: AbortSignal): Promise<T> {
     const reason =
       typeof detail === "object" && detail && "code" in detail
         ? String(detail.code)
-        : undefined;
+        : typeof payload === "object" &&
+            payload &&
+            "reason" in payload &&
+            typeof payload.reason === "string"
+          ? payload.reason
+          : undefined;
     throw new StorageRequestError(
       response.status,
       typeof detail === "string" ? detail : "File read failed",
@@ -87,7 +93,7 @@ export const readAgentFolder = (
   path: string,
   signal: AbortSignal,
 ) =>
-  read<{ files: SpaceFile[]; truncated: boolean }>(
+  read<{ files: LibraryFile[]; truncated: boolean }>(
     agentBrowserURL(instance, "folder", path),
     signal,
   );

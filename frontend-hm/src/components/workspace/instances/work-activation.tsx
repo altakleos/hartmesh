@@ -95,7 +95,6 @@ export function WorkActivationRefusal({
         <ExecutionNotice
           area="agent"
           name={name}
-          kind={instance.custody}
           reason={
             EXECUTION_REASONS.find(
               (value) => value === refusal.executionReason,
@@ -207,7 +206,6 @@ export function WorkActivation({
           <ExecutionNotice
             area="agent"
             name={name}
-            kind={instance.custody}
             reason={
               unavailable?.reason ??
               record.execution_reason ??

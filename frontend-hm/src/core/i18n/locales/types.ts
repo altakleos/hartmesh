@@ -337,9 +337,10 @@ export interface Translations {
     deniedAsk: (
       name: string,
       host: string,
-      supervisor: string,
+      owner: string,
       support: string,
     ) => string;
+    deniedAskOwnerless: (name: string, host: string, support: string) => string;
     denied: (name: string, host: string, provider: string) => string;
   };
   agentInstances: Record<
@@ -515,7 +516,9 @@ export interface Translations {
     };
     files: {
       recovery: {
-        reader: (name: string, supervisor: string) => string;
+        reader: (name: string, owner: string) => string;
+        readerOwnerless: (name: string) => string;
+        otherConversation: string;
         pending: (name: string) => string;
         lifecycle: (name: string, support: string) => string;
         save: (path: string) => string;
@@ -550,6 +553,8 @@ export interface Translations {
       newFolder: string;
       folderName: string;
       newName: string;
+      move: string;
+      moveTo: string;
       deleteConfirm: (file: string) => string;
       needsInspect: (name: string, supervisor: string) => string;
       readOnlyHint: (name: string) => string;
@@ -1334,8 +1339,8 @@ export interface Translations {
       tooLarge: string;
       from: (title: string) => string;
       giveTitle: (name: string) => string;
-      disclosure: (file: string, name: string) => string;
-      needsInspect: (name: string) => string;
+      disclosure: (file: string, people: string) => string;
+      disclosureAlone: (file: string) => string;
       changed: (time: string) => string;
     };
     agentFile: {
@@ -1343,7 +1348,7 @@ export interface Translations {
       hint: (name: string) => string;
       sendWaits: string;
       uploading: (percent: number) => string;
-      saved: (name: string) => string;
+      saved: string;
       savedAs: (file: string) => string;
       refused: (file: string) => string;
       noAccess: (name: string) => string;
@@ -2625,8 +2630,9 @@ export interface Translations {
       count: (values: { used: number; limit: number }) => string;
     };
     kind: {
-      assistant: (values: { owner?: string }) => string;
-      employee: string;
+      synth: string;
+      synthOwned: (values: { owner: string }) => string;
+      synthOwnerless: string;
       custom_agent: string;
     };
     row: {
@@ -2693,7 +2699,7 @@ export interface Translations {
       onPhoneLink: string;
       onPhoneQr: string;
       before: {
-        company: (values: { name: string }) => string;
+        synth: (values: { name: string }) => string;
         title: string;
         body: string;
         voice: (values: { transcriber: string }) => string;
@@ -2773,7 +2779,6 @@ export interface Translations {
       notAllowed: (values: { name: string }) => string;
       notAllowedConnect: (values: { name: string }) => string;
       noAccess: (values: { name: string }) => string;
-      retired: (values: { name: string }) => string;
       paused: (values: { name: string }) => string;
       cannotWork: (values: { name: string }) => string;
       connectedProtected: (values: {
@@ -2929,8 +2934,7 @@ export interface Translations {
       work: string;
       memory: string;
       conversations: string;
-      addAssistant: string;
-      addEmployee: string;
+      addSynth: string;
       telegram: string;
       scheduled: string;
       account: string;

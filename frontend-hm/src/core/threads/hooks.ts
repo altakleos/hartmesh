@@ -498,6 +498,19 @@ export function buildVisibleHistoryMessages(
   ]);
 }
 
+/** When the journal recorded each loaded message, by its id. */
+export function timesOfMessages(
+  messageRows: RunMessage[],
+): ReadonlyMap<string, number> {
+  const times = new Map<string, number>();
+  for (const row of messageRows) {
+    const time = Date.parse(row.created_at);
+    if (row.content.id && Number.isFinite(time))
+      times.set(row.content.id, time);
+  }
+  return times;
+}
+
 export type ThreadMessagesPageResponse = {
   data: RunMessage[];
   has_more: boolean;
@@ -1782,6 +1795,23 @@ function getStreamErrorMessage(error: unknown): string {
   return "Request failed.";
 }
 
+/** A refused replay of someone else's message reads as that, in the reader's language. */
+async function preparedReplayError(response: Response, t: Translations) {
+  const body: unknown = await response
+    .clone()
+    .json()
+    .catch(() => null);
+  const reason =
+    typeof body === "object" && body !== null && "reason" in body
+      ? body.reason
+      : undefined;
+  return new Error(
+    reason === "not-your-message"
+      ? t.synths.refusals["not-your-message"]
+      : await readResponseErrorMessage(response),
+  );
+}
+
 async function readResponseErrorMessage(
   response: Response,
   fallback = "Request failed.",
@@ -1948,6 +1978,7 @@ export function useThreadStream({
 
   const {
     messages: history,
+    messageTimes,
     hasMore: hasMoreHistory,
     loadMore: loadMoreHistory,
     loading: isHistoryLoading,
@@ -2111,7 +2142,7 @@ export function useThreadStream({
           ? { text: source.text, files: source.files }
           : undefined;
       if (pending) pending.agentSource = undefined;
-      if (refusal.reason === "managers-only" && pending?.networkRequestId) {
+      if (refusal.reason === "not-owner" && pending?.networkRequestId) {
         const key = JSON.stringify([agentBound.current, failedThreadId]);
         const request = pending.networkRequestId;
         setRefusedNetworkByConversation((previous) => {
@@ -2124,7 +2155,7 @@ export function useThreadStream({
         sequence: pending?.sequence ?? ++refusalSequence.current,
         threadId: failedThreadId,
         refusal,
-        ...(refusal.reason === "managers-only" && pending?.networkRequestId
+        ...(refusal.reason === "not-owner" && pending?.networkRequestId
           ? { requestId: pending.networkRequestId }
           : {}),
         ...(restore ? { restore } : {}),
@@ -3417,14 +3448,14 @@ export function useThreadStream({
             },
           );
           if (!response.ok) {
-            throw new Error(await readResponseErrorMessage(response));
+            throw await preparedReplayError(response, t);
           }
           return (await response.json()) as RegeneratePrepareResponse;
         },
         getSupersededMessageIds: () => supersededMessageIds,
       });
     },
-    [submitPreparedReplay],
+    [submitPreparedReplay, t],
   );
 
   const editAndRegenerateMessage = useCallback(
@@ -3456,7 +3487,7 @@ export function useThreadStream({
             },
           );
           if (!response.ok) {
-            throw new Error(await readResponseErrorMessage(response));
+            throw await preparedReplayError(response, t);
           }
           return (await response.json()) as EditRegeneratePrepareResponse;
         },
@@ -3464,7 +3495,7 @@ export function useThreadStream({
         getOptimisticMessages: (prepared) => prepared.input.messages ?? [],
       });
     },
-    [submitPreparedReplay],
+    [submitPreparedReplay, t],
   );
 
   // Cache the latest thread messages in a ref to compare against incoming history messages for deduplication,
@@ -3626,6 +3657,7 @@ export function useThreadStream({
     editAndRegenerateMessage,
     isUploading,
     isHistoryLoading,
+    messageTimes,
     hasMoreHistory,
     loadMoreHistory,
     runRefusal:
@@ -3747,6 +3779,10 @@ export function useThreadHistory(
       pendingSupersededRunIds ?? new Set<string>(),
     );
   }, [messageRows, pendingSupersededRunIds]);
+  const messageTimes = useMemo(
+    () => timesOfMessages(messageRows),
+    [messageRows],
+  );
 
   useEffect(() => {
     if (historyQuery.error) {
@@ -3757,6 +3793,7 @@ export function useThreadHistory(
 
   return {
     messages,
+    messageTimes,
     loading: historyQuery.isLoading || historyQuery.isFetchingNextPage,
     hasMore: Boolean(historyQuery.hasNextPage),
     loadMore: historyQuery.fetchNextPage,

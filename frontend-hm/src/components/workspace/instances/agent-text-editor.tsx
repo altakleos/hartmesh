@@ -12,14 +12,12 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import { putAgentFile } from "@/core/agent-instances/agent-files";
 import * as api from "@/core/agent-instances/api";
-import {
-  readAgentText,
-  retryFileRead,
-} from "@/core/agent-instances/file-reads";
+import { retryFileRead } from "@/core/agent-instances/file-reads";
 import {
   fileOutcome,
   unansweredWrite,
 } from "@/core/agent-instances/file-status";
+import type { RefusalReader } from "@/core/agent-instances/refusals";
 import { awaitAbortable } from "@/core/api/abort";
 import { readBrowserText } from "@/core/file-areas/browser-protocol";
 import { useI18n } from "@/core/i18n/hooks";
@@ -30,18 +28,16 @@ import { PendingFileChange } from "./file-operation-notice";
 import { AgentFileRefusal } from "./file-refusal";
 
 export function AgentTextEditor({
-  versioned = false,
   instance,
-  home,
+  reader: person,
   file,
   editable,
   close,
   changed,
   observe,
 }: {
-  versioned?: boolean;
-  instance: api.AgentInstance;
-  home: string;
+  instance: { id: string };
+  reader: RefusalReader;
   file: SpaceFile;
   editable: boolean;
   close: () => void;
@@ -80,12 +76,10 @@ export function AgentTextEditor({
       setError(undefined);
       pending.current = undefined;
       try {
-        const value = versioned
-          ? await retryFileRead(
-              () => readBrowserText(instance.id, file.path, signal),
-              signal,
-            )
-          : await readAgentText(home, file.path, signal);
+        const value = await retryFileRead(
+          () => readBrowserText(instance.id, file.path, signal),
+          signal,
+        );
         if (owner.aborted) return;
         if (!keepDraft || !dirty.current) {
           setText(value.text);
@@ -98,7 +92,7 @@ export function AgentTextEditor({
         if (!owner.aborted) setReading(false);
       }
     },
-    [versioned, instance.id, home, file.path, captureSignal],
+    [instance.id, file.path, captureSignal],
   );
   useEffect(() => {
     void load(false);
@@ -213,7 +207,7 @@ export function AgentTextEditor({
         ) : (
           !!error && (
             <AgentFileRefusal
-              instance={instance}
+              reader={person}
               error={error}
               file={file.name}
               action

@@ -1,9 +1,9 @@
 "use client";
 
-import { useSupervisorName } from "@/components/workspace/person-name";
-import type { AgentInstanceDetail } from "@/core/agent-instances/api";
+import { usePersonName } from "@/components/workspace/person-name";
 import { refusalSentence, type Refusal } from "@/core/agent-instances/errors";
-import { INSPECT, MANAGE } from "@/core/agent-instances/presentation";
+import { filesFull, synthRefusal } from "@/core/agent-instances/refusals";
+import { isOwner, type SynthDetail } from "@/core/agent-instances/synths";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useBranding, useStorage } from "@/core/features";
 import { EXECUTION_REASONS } from "@/core/features/api";
@@ -22,28 +22,30 @@ export function InstanceRunNotice({
   refusal,
 }: {
   binding: NonNullable<AgentThread["agent_instance"]>;
-  detail: AgentInstanceDetail | null;
+  detail: SynthDetail | null;
   refusal: Refusal;
 }) {
   const { t } = useI18n();
   const { user } = useAuth();
   const branding = useBranding();
   const storage = useStorage();
-  const supervisor = useSupervisorName(detail?.supervisor.subject_id ?? "");
+  const owner = usePersonName(detail?.owner_id ?? "", true);
   const administrator = user?.system_role === "admin";
-  const provider = branding.providerName ?? t.agentInstances.providerFallback;
-  const support = administrator
-    ? provider
-    : t.agentInstances.administratorSupport;
+  const support = branding.providerName ?? t.agentInstances.providerFallback;
   const key = refusalSentence(refusal, "conversation");
   const name = binding.name;
+  const reader = {
+    name,
+    isOwner: detail !== null && isOwner(detail),
+    owner: detail?.owner_id === null ? null : (owner ?? "…"),
+  };
+  // Allowing a site is refused beside its card, in the card's own words.
   if (key === "sandboxNetwork.managersOnly") return null;
   if (refusal.reason === "execution-unavailable")
     return (
       <ExecutionNotice
         area="agent"
         name={name}
-        kind={binding.custody}
         reason={
           EXECUTION_REASONS.find(
             (reason) => reason === refusal.executionReason,
@@ -74,16 +76,9 @@ export function InstanceRunNotice({
       sentence = t.runProgress.residentStartFailed(name, support);
       help = true;
       break;
-    case "agentInstances.fullStart": {
-      const manager =
-        !!detail &&
-        (detail.permissions & (MANAGE | INSPECT)) === (MANAGE | INSPECT);
-      sentence = manager
-        ? t.agentInstances.fullStart(name, support)
-        : t.agentInstances.fullStartAsk(name, supervisor, support);
-      help = true;
+    case "synths.refusals.files-full":
+      sentence = filesFull(t, reader);
       break;
-    }
     case "agentInstances.filesBusy":
       sentence = t.agentInstances.filesBusy(name);
       break;
@@ -97,7 +92,9 @@ export function InstanceRunNotice({
       sentence = t.agentInstances.interrupted(name);
       break;
     default:
-      sentence = t.agentInstances.operationError;
+      sentence =
+        synthRefusal(t, refusal.reason, reader) ??
+        t.agentInstances.operationError;
   }
   return (
     <div role="alert" className="space-y-2 text-sm">

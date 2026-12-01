@@ -46,6 +46,7 @@ import {
   resolveMessageImageURL,
 } from "@/core/artifacts/utils";
 import { extractCitationSources } from "@/core/citations/sources";
+import { senderOf } from "@/core/agent-instances/conversation-presentation";
 import { useI18n } from "@/core/i18n/hooks";
 import {
   extractContentFromMessage,
@@ -150,6 +151,7 @@ export function MessageListItem({
   isLoading,
   feedback,
   employeeConversation = false,
+  synthReader,
   runId,
   threadId,
   artifactPaths = [],
@@ -167,6 +169,8 @@ export function MessageListItem({
   artifactPaths?: readonly string[];
   feedback?: FeedbackData | null;
   employeeConversation?: boolean;
+  /** Who reads a conversation with a synth; each message then shows its author. */
+  synthReader?: string;
   runId?: string;
   showCopyButton?: boolean;
   showWorkspaceChanges?: boolean;
@@ -183,6 +187,8 @@ export function MessageListItem({
 }) {
   const { t } = useI18n();
   const isHuman = message.type === "human";
+  const sender =
+    isHuman && synthReader !== undefined ? senderOf(message) : null;
   // One derivation serves both editing and the toolbar, and only runs when
   // either consumer can use it: assistant rows never render this toolbar
   // (the sole call site passes showCopyButton only for non-assistant rows)
@@ -237,6 +243,16 @@ export function MessageListItem({
     >
       {employeeConversation && isHuman && (
         <PackageOriginLabel threadId={threadId} message={message} />
+      )}
+      {sender && (
+        <p
+          className="text-muted-foreground ml-auto text-xs"
+          data-testid="message-sender"
+        >
+          {sender.id === synthReader
+            ? t.people.you
+            : (sender.name ?? t.people.unknown)}
+        </p>
       )}
       <MessageContent
         className={isHuman ? "w-fit" : "w-full"}

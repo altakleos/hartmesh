@@ -7,18 +7,26 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ActorName } from "@/components/workspace/actor-name";
 import { RequestInput } from "@/components/workspace/attention/create";
-import { useSupervisorName } from "@/components/workspace/person-name";
 import * as api from "@/core/agent-instances/api";
 import { readRefusal, type Refusal } from "@/core/agent-instances/errors";
 import type { AgentBlock } from "@/core/agent-instances/presentation";
+import {
+  synthRefusal,
+  type RefusalReader,
+} from "@/core/agent-instances/refusals";
+import { areaContentURL } from "@/core/agent-instances/synth-files";
+import { isOwner } from "@/core/agent-instances/synths";
 import { workAttemptLabel } from "@/core/agent-instances/work-presentation";
 import type { WorkPolicy } from "@/core/agents/types";
 import { useAuth } from "@/core/auth/AuthProvider";
+import { agentBrowserURL } from "@/core/file-areas/browser-protocol";
 import { useFileActionLifetime } from "@/core/file-areas/file-action-lifetime";
 import { useI18n } from "@/core/i18n/hooks";
-import { getSpace, listSpaces, spaceFileURL } from "@/core/spaces/api";
+import { listSpaces, spaceFileURL } from "@/core/spaces/api";
 import { useSpaceActionSignal } from "@/core/spaces/lifetime";
 
+import { AreaFiles } from "./area-files";
+import { useRefusalReader } from "./refusal-reader";
 import { WorkActivation, WorkActivationRefusal } from "./work-activation";
 import {
   WorkAttemptBox,
@@ -34,7 +42,6 @@ interface Props {
   canWrite: boolean;
   lifecyclePending: boolean;
   canActivate?: boolean;
-  canCreateConversation?: boolean;
   canStop?: boolean;
   initialWork?: string | null;
   lifecycleOperations?: api.LifecycleOperation[];
@@ -42,12 +49,7 @@ interface Props {
 type Pending =
   | { kind: "delegate"; body: api.WorkAssignment & { operation_id: string } }
   | { kind: "command"; work: string; body: api.WorkCommand }
-  | {
-      kind: "activate";
-      work: string;
-      creationId: string;
-      body: api.WorkActivation;
-    };
+  | { kind: "activate"; work: string; body: api.WorkActivation };
 
 function unresolved(record: api.WorkRecord) {
   return (
@@ -63,7 +65,7 @@ export function WorkPanel(props: Props) {
   // Identity and permission changes retire every draft, query and pending action.
   return (
     <WorkControls
-      key={`${user?.id}:${user?.system_role}:${user?.permissions?.join(",")}:${props.instance.id}:${props.instance.permissions}:${props.canRead}:${props.canWrite}:${props.canActivate}:${props.canCreateConversation}:${props.canStop}`}
+      key={`${user?.id}:${user?.system_role}:${user?.permissions?.join(",")}:${props.instance.id}:${props.instance.access}:${props.canRead}:${props.canWrite}:${props.canActivate}:${props.canStop}`}
       {...props}
     />
   );
@@ -76,7 +78,6 @@ function WorkControls({
   canWrite,
   lifecyclePending,
   canActivate = false,
-  canCreateConversation = false,
   canStop = false,
   initialWork,
   lifecycleOperations = [],
@@ -85,13 +86,13 @@ function WorkControls({
   const { user } = useAuth();
   const { t } = useI18n();
   const copy = t.agentWork;
-  const supervisor = useSupervisorName(instance.supervisor.subject_id);
+  const reader = useRefusalReader(instance);
   const client = useQueryClient();
   const account = useFileActionLifetime();
   const captureSignal = useSpaceActionSignal();
-  const inspect = canRead && (instance.permissions & 2) !== 0;
-  const manage = inspect && canWrite && (instance.permissions & 4) !== 0;
-  const collaborate = inspect && canWrite && (instance.permissions & 1) !== 0;
+  const inspect = canRead;
+  const manage = inspect && canWrite && isOwner(instance);
+  const collaborate = inspect && canWrite;
   const [offset, setOffset] = useState(0);
   const [selected, setSelected] = useState<string | null>(
     initialWork && /^[0-9a-f]{32}$/.test(initialWork) ? initialWork : null,
@@ -106,7 +107,6 @@ function WorkControls({
     refusal: Refusal;
     action: string;
   } | null>(null);
-  const createdConversations = useRef(new Map<string, string>());
   const [formVersion, setFormVersion] = useState(0);
   const key = [
     "agent-work",
@@ -114,7 +114,7 @@ function WorkControls({
     user?.system_role,
     user?.permissions,
     instance.id,
-    instance.permissions,
+    instance.access,
   ];
   const records = useQuery({
     queryKey: [...key, "list", offset],
@@ -151,20 +151,6 @@ function WorkControls({
     setError(null);
     setActivationFailure(null);
     try {
-      if (intent.kind === "activate" && !intent.body.thread_id) {
-        const chat = await api.createInstanceConversation(
-          instance.id,
-          intent.creationId,
-          signal,
-        );
-        if (signal.aborted || !account.active) return;
-        intent = {
-          ...intent,
-          body: { ...intent.body, thread_id: chat.thread_id },
-        };
-        setPending(intent);
-        createdConversations.current.set(intent.work, chat.thread_id);
-      }
       const result =
         intent.kind === "delegate"
           ? await api.delegateWork(instance.id, intent.body, signal)
@@ -183,8 +169,6 @@ function WorkControls({
               );
       if (signal.aborted || !account.active) return;
       setPending(null);
-      if (intent.kind === "activate")
-        createdConversations.current.delete(intent.work);
       setSelected(result.id);
       setSuggested("");
       setFormVersion((value) => value + 1);
@@ -199,8 +183,8 @@ function WorkControls({
         failure.status < 500;
       let observed: api.WorkRecord | null = null;
       if (definite) {
-        let unreserved = intent.kind !== "activate" || !intent.body.thread_id;
-        if (intent.kind === "activate" && !unreserved) {
+        let unreserved = intent.kind !== "activate";
+        if (intent.kind === "activate") {
           try {
             const current = await api.getWork(instance.id, intent.work, signal);
             if (signal.aborted || !account.active) return;
@@ -231,7 +215,12 @@ function WorkControls({
       } else
         setError(
           definite && intent.kind !== "activate"
-            ? t.agentInstances.operationError
+            ? (synthRefusal(t, failure.reason, reader, {
+                file:
+                  typeof failure.extra.path === "string"
+                    ? (failure.extra.path.split("/").at(-1) ?? "")
+                    : "",
+              }) ?? t.agentInstances.operationError)
             : copy.unconfirmed,
         );
       if (definite) await client.invalidateQueries({ queryKey: key });
@@ -241,13 +230,7 @@ function WorkControls({
     }
   }
   const disabled = busy || pending !== null;
-  if (!inspect)
-    return (
-      <section>
-        <h3>{copy.title}</h3>
-        <p>{copy.visibility(supervisor)}</p>
-      </section>
-    );
+  if (!inspect) return null;
   return (
     <section
       className="flex flex-col gap-3 border-t pt-4"
@@ -255,9 +238,11 @@ function WorkControls({
     >
       <h3 className="font-semibold">{copy.title}</h3>
       <p role="status">{copy.recordsOnly(instance.name)}</p>
-      <p className="text-muted-foreground text-sm">
-        {copy.sharedNotice(instance.name)}
-      </p>
+      {instance.sharing === "shared" && (
+        <p className="text-muted-foreground text-sm">
+          {copy.sharedNotice(instance.name)}
+        </p>
+      )}
       {policy?.responsibilities?.length ? (
         <div>
           <h4>{copy.responsibilities}</h4>
@@ -268,7 +253,6 @@ function WorkControls({
           </ul>
         </div>
       ) : null}
-      {!policy?.enabled && <p>{copy.policyDisabled(instance.name)}</p>}
       {error && <p role="alert">{error}</p>}
       {selected === activationFailure?.work &&
         !detail.isError &&
@@ -293,26 +277,21 @@ function WorkControls({
       >
         {copy.refresh}
       </Button>
-      {collaborate &&
-        policy?.enabled &&
-        instance.status === "active" &&
-        !lifecyclePending && (
-          <AssignmentForm
-            key={formVersion}
-            policy={policy}
-            manager={manage}
-            disabled={disabled}
-            suggested={suggested}
-            submit={(assignment) =>
-              void execute({
-                kind: "delegate",
-                body: { ...assignment, operation_id: api.operationID() },
-              })
-            }
-          />
-        )}
-      {!(instance.permissions & 1) && (
-        <p>{copy.giveNeedsChat(instance.name, supervisor)}</p>
+      {collaborate && instance.status === "active" && !lifecyclePending && (
+        <AssignmentForm
+          key={formVersion}
+          homeId={instance.home_id}
+          policy={policy}
+          manager={manage}
+          disabled={disabled}
+          suggested={suggested}
+          submit={(assignment) =>
+            void execute({
+              kind: "delegate",
+              body: { ...assignment, operation_id: api.operationID() },
+            })
+          }
+        />
       )}
       {records.isPending ? (
         <p>{t.common.loading}</p>
@@ -409,21 +388,16 @@ function WorkControls({
                 }
                 changed={() => void client.invalidateQueries({ queryKey: key })}
                 policy={policy}
+                reader={reader}
                 manager={manage}
                 collaborate={collaborate}
                 disabled={disabled || records.isError || records.isPending}
                 canStop={canStop}
-                canCreateConversation={canCreateConversation}
-                canActivate={
-                  collaborate &&
-                  canActivate &&
-                  (!!detail.data.attempt?.thread_id || canCreateConversation)
-                }
-                activate={(record, recover = false, newConversation = false) =>
+                canActivate={collaborate && canActivate}
+                activate={(record, recover = false) =>
                   void execute({
                     kind: "activate",
                     work: record.id,
-                    creationId: api.operationID(),
                     body:
                       recover && record.attempt?.activation_request
                         ? record.attempt.activation_request
@@ -432,12 +406,6 @@ function WorkControls({
                             expected_revision: record.revision,
                             expected_assignment_revision:
                               record.assignment_revision,
-                            thread_id: newConversation
-                              ? (createdConversations.current.get(record.id) ??
-                                "")
-                              : (createdConversations.current.get(record.id) ??
-                                record.attempt?.thread_id ??
-                                ""),
                           },
                   })
                 }
@@ -458,9 +426,8 @@ function WorkControls({
                     key={`${detail.data.id}:${detail.data.attempt.id}`}
                     record={detail.data}
                     name={instance.name}
-                    homeId={instance.home_id}
                     manager={manage}
-                    supervisor={supervisor}
+                    owner={reader.owner}
                     operations={lifecycleOperations}
                     disabled={
                       busy ||
@@ -471,7 +438,6 @@ function WorkControls({
                           pending.body.operation_id !==
                             detail.data.attempt?.activation_id))
                     }
-                    queryKey={key}
                     submit={(body) =>
                       void execute({ kind: "command", work: selected, body })
                     }
@@ -488,21 +454,18 @@ function AttemptRecovery({
   record,
   name,
   manager,
-  supervisor,
-  homeId,
+  owner,
   operations,
   disabled,
-  queryKey,
   submit,
 }: {
   record: api.WorkRecord;
   name: string;
   manager: boolean;
-  supervisor: string;
-  homeId: string | null;
+  /** Null while the synth has no owner. */
+  owner: string | null;
   operations: api.LifecycleOperation[];
   disabled: boolean;
-  queryKey: unknown[];
   submit: (body: api.WorkCommand) => void;
 }) {
   const { t } = useI18n();
@@ -521,14 +484,6 @@ function AttemptRecovery({
     );
     return () => clearTimeout(timer);
   }, [record.updated_at]);
-  const home = useQuery({
-    queryKey: [...queryKey, "recovery-home", homeId],
-    queryFn: ({ signal }) => getSpace(homeId!, signal),
-    enabled: manager && !!homeId,
-    retry: false,
-    gcTime: 0,
-    staleTime: 0,
-  });
   const receipts = operations
     .filter(
       (item) =>
@@ -538,8 +493,14 @@ function AttemptRecovery({
         item.generation >= record.attempt.instance_generation,
     )
     .sort((a, b) => b.generation - a.generation);
-  if (!manager || home.error || !home.data || !(home.data.permissions & 8))
-    return aged ? <p>{copy.unresolvedAsk(supervisor)}</p> : null;
+  if (!manager)
+    return aged ? (
+      <p>
+        {owner === null
+          ? copy.unresolvedAskOwnerless(name)
+          : copy.unresolvedAsk(owner)}
+      </p>
+    ) : null;
   return (
     <details>
       <summary>{copy.advanced}</summary>
@@ -627,28 +588,34 @@ function AttemptRecovery({
   );
 }
 
-function AssignmentForm({
+export function AssignmentForm({
   record,
+  homeId,
   policy,
   manager,
   disabled,
   submit,
   cancel,
   suggested = "",
+  suggestedCriteria = "",
 }: {
   record?: api.WorkRecord;
+  homeId: string | null;
   policy?: WorkPolicy | null;
   manager: boolean;
   disabled: boolean;
   submit: (assignment: api.WorkAssignment) => void;
   cancel?: () => void;
   suggested?: string;
+  suggestedCriteria?: string;
 }) {
   const { t } = useI18n();
   const copy = t.agentWork;
   const { user } = useAuth();
   const [objective, setObjective] = useState(record?.objective ?? suggested);
-  const [criteria, setCriteria] = useState(record?.success_criteria ?? "");
+  const [criteria, setCriteria] = useState(
+    record?.success_criteria ?? suggestedCriteria,
+  );
   const [responsibility, setResponsibility] = useState(
     record?.responsibility ?? "",
   );
@@ -669,9 +636,7 @@ function AssignmentForm({
   );
   const [sources, setSources] = useState<api.WorkSource[]>(
     record?.sources
-      .filter(
-        (source): source is api.WorkSource => source.kind === "space_file",
-      )
+      .filter((source) => source.kind === "space_file")
       .map(({ kind, space_id, path }) => ({ kind, space_id, path })) ?? [],
   );
   const hasUnavailable = !!record?.sources.some(
@@ -830,11 +795,24 @@ function AssignmentForm({
               onChange={(event) => setSpace(event.target.value)}
             >
               <option value="">—</option>
-              {spaces.data?.spaces.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.name}
-                </option>
-              ))}
+              {homeId && (
+                <>
+                  <option value={`${homeId}:library`}>
+                    {t.synths.library.switch}
+                  </option>
+                  <option value={`${homeId}:assignments`}>{copy.title}</option>
+                </>
+              )}
+              {spaces.data?.spaces
+                .filter(
+                  (item) =>
+                    item.custody.kind === "company" && item.id !== homeId,
+                )
+                .map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.name}
+                  </option>
+                ))}
             </select>
           </label>
           <label>
@@ -855,9 +833,15 @@ function AssignmentForm({
               (hasUnavailable && !replaceUnavailable)
             }
             onClick={() => {
+              // A place of the synth is the first folder of the path.
+              const [space_id = "", place] = space.split(":");
               setSources([
                 ...sources,
-                { kind: "space_file", space_id: space, path },
+                {
+                  kind: "space_file",
+                  space_id,
+                  path: place ? `${place}/${path}` : path,
+                },
               ]);
               setSourcesChanged(true);
               setPath("");
@@ -888,21 +872,62 @@ function AssignmentForm({
   );
 }
 
-function Sources({ sources }: { sources: api.VisibleWorkSource[] }) {
+/** Where a source opens: a place of the synth through its own routes, or Shared. */
+function sourceURL(
+  instance: WorkInstance,
+  source: Extract<api.VisibleWorkSource, { kind: "space_file" }>,
+): string | null {
+  if (source.space_id !== instance.home_id)
+    return spaceFileURL(source.space_id, source.path);
+  if (source.before_upgrade)
+    return areaContentURL(
+      { kind: "before-upgrade", instance: instance.id },
+      source.path.replace(/^before-upgrade\//, ""),
+    );
+  const [place, ...rest] = source.path.split("/");
+  if (place === "library")
+    return agentBrowserURL(instance.id, "content", rest.join("/"));
+  const work = rest.shift();
+  return place === "assignments" && work
+    ? areaContentURL(
+        { kind: "assignment", instance: instance.id, work },
+        rest.join("/"),
+      )
+    : null;
+}
+
+export function Sources({
+  sources,
+  instance,
+  reader,
+}: {
+  sources: api.VisibleWorkSource[];
+  instance: WorkInstance;
+  reader: RefusalReader;
+}) {
   const { t } = useI18n();
   return (
     <ul>
-      {sources.map((source, index) => (
-        <li key={index}>
-          {source.kind === "space_file" ? (
-            <a href={spaceFileURL(source.space_id, source.path)}>
-              {source.path}
-            </a>
-          ) : (
-            t.agentWork.unavailableSource
-          )}
-        </li>
-      ))}
+      {sources.map((source, index) => {
+        if (source.kind !== "space_file")
+          return <li key={index}>{t.agentWork.unavailableSource}</li>;
+        const href =
+          source.before_upgrade && !reader.isOwner
+            ? null
+            : sourceURL(instance, source);
+        return (
+          <li key={index}>
+            {href ? <a href={href}>{source.path}</a> : source.path}
+            {source.before_upgrade && !reader.isOwner && (
+              <span className="text-muted-foreground block text-sm">
+                {reader.owner === null
+                  ? t.synths.work.sourceBeforeUpgradeOwnerless(reader.name)
+                  : t.synths.work.sourceBeforeUpgrade(reader.owner)}
+              </span>
+            )}
+          </li>
+        );
+      })}
     </ul>
   );
 }
@@ -915,6 +940,7 @@ function WorkDetail({
   capacity,
   changed,
   policy,
+  reader,
   manager,
   collaborate,
   disabled,
@@ -924,7 +950,6 @@ function WorkDetail({
   canActivate,
   activate,
   suggest,
-  canCreateConversation,
 }: {
   record: api.WorkRecord;
   instance: WorkInstance;
@@ -933,6 +958,7 @@ function WorkDetail({
   capacity?: api.WorkCapacity;
   changed: () => void;
   policy?: WorkPolicy | null;
+  reader: RefusalReader;
   manager: boolean;
   collaborate: boolean;
   disabled: boolean;
@@ -940,13 +966,8 @@ function WorkDetail({
   submit: (body: api.WorkCommand) => void;
   canStop: boolean;
   canActivate: boolean;
-  activate: (
-    record: api.WorkRecord,
-    recover?: boolean,
-    newConversation?: boolean,
-  ) => void;
+  activate: (record: api.WorkRecord, recover?: boolean) => void;
   suggest: (statement: string) => void;
-  canCreateConversation: boolean;
 }) {
   const { user } = useAuth();
   const { t } = useI18n();
@@ -1012,7 +1033,7 @@ function WorkDetail({
           {copy.nextAction}: {record.next_action}
         </p>
       )}
-      <Sources sources={record.sources} />
+      <Sources sources={record.sources} instance={instance} reader={reader} />
       <WorkAttemptBox
         instance={instance}
         record={record}
@@ -1028,15 +1049,12 @@ function WorkDetail({
             instance={instance}
             record={record}
             allowed={canActivate}
-            policyEnabled={!!policy?.enabled}
+            reader={reader}
             pending={lifecyclePending}
             unavailable={unavailable}
             capacity={capacity}
             disabled={disabled}
-            canCreateConversation={canCreateConversation}
-            activate={(newConversation) =>
-              activate(record, false, newConversation)
-            }
+            activate={() => activate(record)}
           />
         }
       />
@@ -1075,9 +1093,23 @@ function WorkDetail({
       {record.outcome && (
         <>
           <p className="whitespace-pre-wrap">{record.outcome.statement}</p>
-          <Sources sources={record.outcome.sources} />
+          <Sources
+            sources={record.outcome.sources}
+            instance={instance}
+            reader={reader}
+          />
         </>
       )}
+      <section aria-label={t.agentInstances.tabs.files} className="space-y-2">
+        <h5 className="font-medium">{t.agentInstances.tabs.files}</h5>
+        <AreaFiles
+          key={record.id}
+          synth={instance}
+          area={{ kind: "assignment", instance: instance.id, work: record.id }}
+          reader={reader}
+          empty={t.storageSpaces.empty}
+        />
+      </section>
       <p className="text-muted-foreground text-sm">{copy.unchecked}</p>
       {record.review && (
         <p>
@@ -1091,7 +1123,7 @@ function WorkDetail({
       {record.blocker && (
         <p className="whitespace-pre-wrap">{record.blocker.question}</p>
       )}
-      {(manager || (collaborate && record.status === "blocked")) && (
+      {manager && (
         <label>
           {copy.note}
           <textarea
@@ -1123,6 +1155,7 @@ function WorkDetail({
       {editing ? (
         <AssignmentForm
           record={editing}
+          homeId={instance.home_id}
           policy={policy}
           manager={manager}
           disabled={disabled}
@@ -1225,7 +1258,7 @@ function WorkDetail({
         record.blocker && (
           <>
             <p>{copy.inputNotice(instance.name)}</p>
-            {collaborate && (
+            {manager && (
               <Button
                 disabled={disabled || !note.trim()}
                 onClick={() =>
@@ -1288,7 +1321,11 @@ function WorkDetail({
                 />
               )}
               {event.report?.sources && (
-                <Sources sources={event.report.sources} />
+                <Sources
+                  sources={event.report.sources}
+                  instance={instance}
+                  reader={reader}
+                />
               )}
               {event.report?.status && (
                 <p>
@@ -1307,7 +1344,11 @@ function WorkDetail({
                   />
                 </p>
               )}
-              <Sources sources={event.record.sources} />
+              <Sources
+                sources={event.record.sources}
+                instance={instance}
+                reader={reader}
+              />
             </div>
           ))
         )}

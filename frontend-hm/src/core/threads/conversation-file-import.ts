@@ -7,10 +7,13 @@ export interface ImportDestination {
   threadId: string;
   instance?: { id: string; name: string };
   newThread?: boolean;
+  /** Who is in the destination, where more than its owner can open the copy. */
+  people?: readonly string[];
 }
 export interface ImportSource {
   thread_id: string;
   title: string | null;
+  instanceId?: string;
   instanceName?: string;
 }
 export interface PresentedFile {
@@ -48,6 +51,9 @@ export interface ImportReceipt {
   size: number;
   sha256: string;
 }
+/** A file attached to a conversation with a synth, at its real place. */
+const SYNTH_UPLOADS =
+  /^\/mnt\/spaces\/home\/conversations\/[^/]+\/uploads\/[^/]+$/;
 export type SavedAttachment = Required<FileInMessage>;
 export function importedAttachment(receipt: ImportReceipt): SavedAttachment {
   const { filename, virtual_path, size, sha256 } = receipt;
@@ -56,7 +62,12 @@ export function importedAttachment(receipt: ImportReceipt): SavedAttachment {
     !filename ||
     /[\\/\p{Cc}]/u.test(filename) ||
     [".", ".."].includes(filename) ||
-    virtual_path !== `/mnt/user-data/uploads/${filename}` ||
+    !(
+      virtual_path === `/mnt/user-data/uploads/${filename}` ||
+      (typeof virtual_path === "string" &&
+        SYNTH_UPLOADS.test(virtual_path) &&
+        virtual_path.endsWith(`/uploads/${filename}`))
+    ) ||
     !Number.isSafeInteger(size) ||
     size < 0 ||
     typeof sha256 !== "string" ||
@@ -94,12 +105,15 @@ export async function recentImportSources(
           row.thread_id !== destination.threadId &&
           shouldShowInPrimaryThreadLists(row) &&
           (row.agent_instance
-            ? !destination.instance && agentSources
+            ? destination.instance
+              ? row.agent_instance.id === destination.instance.id
+              : agentSources
             : row.owner_user_id === account),
       )
       .map((row) => ({
         thread_id: row.thread_id,
         title: row.values?.title ?? null,
+        instanceId: row.agent_instance?.id,
         instanceName: row.agent_instance?.name,
       })),
     next: rows.length === limit ? offset + limit : null,
@@ -130,7 +144,8 @@ export async function importConversationFile(
 ) {
   const thread = encodeURIComponent(destination.threadId);
   const home = destination.instance;
-  if (home && source.instanceName)
+  // A file does not go straight from one synth's conversation to another's.
+  if (home && source.instanceName && source.instanceId !== home.id)
     throw new Error("Unsupported file destination");
   const base = getBackendBaseURL();
   const url = home

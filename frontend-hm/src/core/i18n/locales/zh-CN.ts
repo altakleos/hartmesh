@@ -346,9 +346,11 @@ export function createZhCN(product: string): Translations {
       allowed: (host, minutes, name) =>
         `已允许访问 ${host}，有效期 ${minutes} 分钟。请让 ${name} 重试，或在需要 ${host} 的任务上点击恢复。`,
       kept: (host) => `${host} 仍被阻止。`,
-      managersOnly: (name) => `只有能管理 ${name} 的人才能允许网站。`,
-      deniedAsk: (name, host, supervisor, support) =>
-        `${name} 无法访问 ${host}，该网站不在允许列表中。请联系 ${supervisor} 暂时允许 ${host}，或联系 ${support} 将 ${host} 添加到列表。`,
+      managersOnly: (name) => `只有 ${name} 的所有者可以临时允许网站。`,
+      deniedAsk: (name, host, owner, support) =>
+        `${name} 无法访问 ${host}，该网站不在允许列表中。请联系 ${owner} 暂时允许 ${host}，或联系 ${support} 将 ${host} 添加到列表。`,
+      deniedAskOwnerless: (name, host, support) =>
+        `${name} 无法访问 ${host}，该网站不在允许列表中。请联系管理员为 ${name} 指定所有者，或联系 ${support} 将 ${host} 添加到列表。`,
       denied: (name, host, provider) =>
         `${name} 无法访问 ${host}，该网站不在允许列表中。如需暂时允许，请在您自己的对话中让 ${name} 访问 ${host}，并在询问时允许该网站。然后请 ${name} 重试，或在已结束的任务上点击恢复。永久列表由 ${provider} 设置。`,
     },
@@ -459,8 +461,12 @@ export function createZhCN(product: string): Translations {
         "这会添加一位使用相同职责说明的独立 AI 员工。不会复制文件和记忆；请在新 AI 员工的文件标签页添加所需文件。",
       files: {
         recovery: {
-          reader: (name, supervisor) =>
-            `${name} 的文件仍有一项变更待确认。如果一直没有进展，请联系${supervisor}。`,
+          reader: (name, owner) =>
+            `${name} 的文件仍有一项变更待确认。如果一直没有进展，请联系 ${owner}。`,
+          readerOwnerless: (name) =>
+            `${name} 的文件仍有一项变更待确认。如果一直没有进展，请联系管理员为 ${name} 指定所有者。`,
+          otherConversation:
+            "你未参与的某个对话中有一项文件更改未完成。你可以按现状接受这些文件。",
           pending: (name) =>
             `${name} 的文件仍有一项变更待确认。需要用到这些文件的新工作可能要稍候。`,
           lifecycle: (name, support) =>
@@ -473,7 +479,7 @@ export function createZhCN(product: string): Translations {
           copy: (path) => `尚未完成：将文件复制到 ${path}`,
           accept: "接受文件现状",
           confirm: (name) =>
-            `${product} 无法确认这项变更是否已完成。接受后，${name} 的工作区将关闭，文件将保持现状。正在运行的程序会停止，文件可能不完整。已经开始的回复仍可能送达。如果涉及任务，请先检查任务状态，再继续。`,
+            `${product} 无法确认这项变更是否已完成。接受后会停止 ${name} 当前的工作，文件将保持现状。正在运行的程序会停止，文件可能不完整。已经开始的回复仍可能送达。如果涉及任务，请先检查任务状态，再继续。`,
           inspect: (folder, file) =>
             `请在${folder}中查看 ${file}。上传的文件名可能带有编号。`,
           acknowledge: "我了解这项文件变更可能尚未完成。",
@@ -502,6 +508,8 @@ export function createZhCN(product: string): Translations {
         newFolder: "新建文件夹",
         folderName: "文件夹名称",
         newName: "新名称",
+        move: "移动",
+        moveTo: "要移动到的文件夹（留空表示顶层）",
         deleteConfirm: (file) => `删除 ${file}？此操作无法撤销。`,
         needsInspect: (name, supervisor) =>
           `要查看 ${name} 的文件，您需要“可查看所有工作”权限。请联系 ${supervisor}。`,
@@ -1585,9 +1593,9 @@ export function createZhCN(product: string): Translations {
         menu: "从对话中选择",
         device: "从设备上传",
         sources: "选择对话",
-        browseAgents: "浏览智能体对话",
-        backToAgents: "返回智能体列表",
-        noAgents: "此页没有你可查看全部工作的智能体。",
+        browseAgents: "浏览你与 Synth 的对话",
+        backToAgents: "返回 Synth 列表",
+        noAgents: "此页面上没有你与 Synth 的对话。",
         noSources: "此页没有其他对话。",
         noFiles: "此页没有交付的文件。",
         unavailable: "此文件已不可用。",
@@ -1605,19 +1613,19 @@ export function createZhCN(product: string): Translations {
         tooLarge: "文件超过附件限制。",
         from: (title) => `来自「${title}」`,
         giveTitle: (name) => `要将此文件提供给 ${name} 吗？`,
-        disclosure: (file, name) =>
-          `「${file}」将复制到 ${name} 的文件中。${name} 可以在任何对话中使用它。任何能与 ${name} 对话的人都可以向其索取文件，任何能查看 ${name} 全部工作的人都可以打开文件。如果管理者给 ${name} 分配了公司连接，它就可以将此文件发送到相应的服务，无需事先询问你。管理者可以看到文件由你提供，记录不会标明来源对话。你的原始文件仍保存在原处。`,
-        needsInspect: (name) =>
-          `此对话或其文件不可用。打开 ${name} 的文件需要“可查看所有工作”权限。`,
+        disclosure: (file, people) =>
+          `${file} 将被复制到此对话中。对话中的每个人都可以打开这份副本：${people}。你自己的文件保持不变。`,
+        disclosureAlone: (file) =>
+          `${file} 将被复制到此对话中。你自己的文件保持不变。`,
         changed: (time) => `修改于 ${time}`,
       },
       agentFile: {
         attach: (name) => `给 ${name} 附加文件`,
         hint: (name) =>
-          `附加的文件会保存在 ${name} 的文件中。可以查看 ${name} 所有工作的人都可以打开这些文件。`,
+          `只有本对话中的人可以打开你在这里附加的文件。${name} 本身可以读取它的所有文件，如果有人要求，它可能会透露其中的内容。`,
         sendWaits: "请等待文件保存完成。",
         uploading: (percent) => `正在上传… ${percent}%`,
-        saved: (name) => `已保存在 ${name} 的文件中`,
+        saved: "已保存在本对话中",
         savedAs: (file) => `已保存为 ${file}`,
         refused: (file) => `${file} 未能保存。请重试。`,
         noAccess: (name) => `您已无法向 ${name} 提供文件。`,
@@ -3125,12 +3133,12 @@ export function createZhCN(product: string): Translations {
         count: ({ name, connected, people }) =>
           connected === 0
             ? `还没有人为 ${name} 连接 Telegram 机器人。`
-            : `可与 ${name} 聊天的 ${people} 人中，有 ${connected} 人已连接 Telegram 机器人。`,
+            : `可以使用 ${name} 的 ${people} 人中，有 ${connected} 人已连接 Telegram 机器人。`,
         label: ({ name }) => `允许大家在 Telegram 上与 ${name} 聊天吗？`,
         allowed: {
           title: "是",
           help: ({ name }) =>
-            `所有可与 ${name} 聊天的人都可以连接 Telegram 机器人。${name} 发送的内容可以像普通 Telegram 消息一样转发和保存。`,
+            `所有可以使用 ${name} 的人都可以连接 Telegram 机器人。${name} 发送的内容可以像普通 Telegram 消息一样转发和保存。`,
         },
         protected: {
           title: "是，但不允许转发或保存",
@@ -3163,12 +3171,13 @@ export function createZhCN(product: string): Translations {
       chatName: `${product}`,
       list: {
         title: "你的 Telegram 机器人",
-        intro: `${product}、AI 助理、AI 员工和自定义智能体都可以在你的 Telegram 中拥有独立的机器人。机器人只回答你。`,
+        intro: `${product}、每个 Synth 和每个自定义智能体都可以在你的 Telegram 中拥有单独的机器人。机器人只回答你。`,
         count: ({ used, limit }) => `${used} / ${limit} 个机器人`,
       },
       kind: {
-        assistant: ({ owner }) => (owner ? `${owner} 的 AI 助理` : "AI 助理"),
-        employee: "AI 员工",
+        synth: "你的 Synth",
+        synthOwned: ({ owner }) => `Synth，所有者：${owner}`,
+        synthOwnerless: "Synth，无所有者",
         custom_agent: "自定义智能体",
       },
       row: {
@@ -3233,7 +3242,7 @@ export function createZhCN(product: string): Translations {
       },
       setup: {
         protected: ({ name }) =>
-          `管理员已为 ${name} 设置 Telegram 保护：发送的内容不能转发或保存，主动发送的消息需要点按后才显示详情。`,
+          `${name} 的所有者已为 ${name} 在 Telegram 上关闭转发和保存。${name} 主动发送的消息需要点按后才显示详情。`,
         title: ({ name }) => `将 ${name} 连接到 Telegram`,
         intro: ({ name }) =>
           `${name} 会在你的 Telegram 中拥有一个机器人：一个只回答你的聊天。你需要用 Telegram 自己的工具 BotFather 创建这个机器人，大约需要几分钟。`,
@@ -3242,8 +3251,8 @@ export function createZhCN(product: string): Translations {
         onPhoneLink: "在手机上继续",
         onPhoneQr: "用手机相机扫描并登录，此设置会在手机上打开。",
         before: {
-          company: ({ name }) =>
-            `公司中可查看 ${name} 全部工作的人，也能在 ${product} 中阅读这段对话，就像在网页上开始的对话一样。你发送的文件保存在 ${name} 的文件中，可查看其全部工作的人都能打开。`,
+          synth: ({ name }) =>
+            `只有你和 ${name} 可以阅读此对话，无论在这里还是在 ${product} 网页版。任何人都无法被添加到此对话。${name} 保存到资料库的文件，共享给 ${name} 的每个人都可以打开。`,
           title: "连接之前",
           body: `这些聊天由 Telegram 传输。你和 ${product} 在那里发送的所有内容，包括文件和语音消息，都会经过 Telegram 的服务器，并保留在你的 Telegram 账号中，直到你删除。机器人聊天并非端到端加密，因此 Telegram 可以读取内容，${product} 无法代你删除。锁屏通知可能显示消息开头；Telegram 和手机都可以隐藏预览。任何能打开你的 Telegram 的人都可以以你的身份给机器人发消息。请使用屏幕锁。如果手机丢失，请在其他设备上结束该会话（Telegram、设置、设备），并在这里断开机器人的连接。`,
           voice: ({ transcriber }) =>
@@ -3302,7 +3311,7 @@ export function createZhCN(product: string): Translations {
           locale: ({ language, timezone }) =>
             `机器人消息使用${language}；时间使用 ${timezone}。`,
           quiet: ({ start, end }) =>
-            `有事需要你处理时，AI 助理和 AI 员工可能会主动发消息：${start} 到 ${end} 静音送达，但你在过去 30 分钟内发过消息或按过按钮的聊天除外。`,
+            `有事需要你处理时，你的 Synth 可能会主动发消息：${start} 到 ${end} 静音送达，但你在过去 30 分钟内发过消息或按过按钮的聊天除外。`,
           change: "更改",
           profileLater: `名称和头像暂时无法设置。${product} 会再次尝试。`,
           next: ({ nextName }) => `下一个：${nextName}`,
@@ -3336,11 +3345,11 @@ export function createZhCN(product: string): Translations {
       },
       state: {
         notAllowed: ({ name }) =>
-          `${name} 的管理员已关闭 Telegram。机器人会保留，重新开启 Telegram 后即可恢复。`,
-        notAllowedConnect: ({ name }) => `${name} 的管理员已关闭 Telegram。`,
+          `${name} 的所有者已为 ${name} 关闭 Telegram。机器人会保留，重新开启 Telegram 后即可恢复。`,
+        notAllowedConnect: ({ name }) =>
+          `${name} 的所有者已为 ${name} 关闭 Telegram。`,
         noAccess: ({ name }) =>
           `你已失去对 ${name} 的访问权限，因此此机器人不再回复。`,
-        retired: ({ name }) => `${name} 已退役，因此此机器人不再回复。`,
         paused: ({ name }) => `已连接。${name} 已暂停，恢复后会继续回复。`,
         cannotWork: ({ name }) => `已连接。${name} 目前无法工作。`,
         connectedProtected: ({ name, telegramName }) =>
@@ -3489,7 +3498,7 @@ export function createZhCN(product: string): Translations {
         intro:
           "这些设置适用于你的所有 Telegram 机器人。对你发送的消息的回复始终会送达。",
         notify: {
-          label: "AI 助理和 AI 员工可以主动向你发送哪些消息",
+          label: "你的 Synth 可以主动向你发送哪些消息",
           all: "问题、结果和故障",
           questions: "仅需要你回答的问题",
           none: "不主动发送",
@@ -3505,7 +3514,7 @@ export function createZhCN(product: string): Translations {
         summary: {
           label: "晨间摘要",
           body: ({ time }) =>
-            `每天 ${time}，有事要报告的 AI 助理和 AI 员工会静音发送一条摘要：已完成的工作和等待你处理的事项。没有内容时不会发送。`,
+            `每天 ${time}，有事要报告的 Synth 会静音发送一条摘要：已完成的工作和等待你处理的事项。没有内容时不会发送。`,
           at: "时间",
         },
         mute: "要让某个机器人静音，请在 Telegram 中将该聊天设为静音。",
@@ -3530,11 +3539,10 @@ export function createZhCN(product: string): Translations {
           `这里尚未开启语音消息。当这里设置的某个 AI 模型直接来自 OpenAI 或 Google 时，${provider} 可以开启。`,
       },
       webPage: {
-        work: "工作",
+        work: "任务",
         memory: "打开记忆",
         conversations: "打开对话列表",
-        addAssistant: "添加 AI 助理",
-        addEmployee: "添加 AI 员工",
+        addSynth: "新建 Synth",
         telegram: "打开 Telegram 设置",
         scheduled: "打开定时任务",
         account: "打开账号",

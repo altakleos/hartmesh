@@ -344,7 +344,17 @@ export function abandonInstanceLifecycle(
 
 export type WorkPriority = "low" | "normal" | "high" | "urgent";
 export type WorkSource = { kind: "space_file"; space_id: string; path: string };
-export type VisibleWorkSource = WorkSource | { kind: "unavailable" };
+export type VisibleWorkSource =
+  | (WorkSource & {
+      /** Chosen before the upgrade; only the owner opens it. */
+      before_upgrade?: boolean;
+    })
+  | { kind: "unavailable" };
+/** Files of a conversation that are copied to a new assignment. */
+export interface ConversationFiles {
+  thread_id: string;
+  paths: string[];
+}
 export interface WorkAssignment {
   objective: string;
   success_criteria: string;
@@ -397,6 +407,8 @@ export interface WorkRecord extends Omit<WorkAssignment, "sources"> {
       | "failed"
       | "cancelled";
     thread_id?: string;
+    /** Whether the reader may open the conversation the attempt ran in. */
+    conversation_readable?: boolean;
     run_id?: string | null;
     activation_id?: string;
     activation_request?: WorkActivation;
@@ -497,7 +509,10 @@ export function getWork(instance: string, work: string, signal?: AbortSignal) {
 }
 export function delegateWork(
   instance: string,
-  body: WorkAssignment & { operation_id: string },
+  body: WorkAssignment & {
+    operation_id: string;
+    conversation_files?: ConversationFiles;
+  },
   signal?: AbortSignal,
 ) {
   return write<WorkRecord>(workBase(instance), "POST", body, signal);
@@ -528,7 +543,6 @@ export interface WorkActivation {
   operation_id: string;
   expected_revision: number;
   expected_assignment_revision: number;
-  thread_id: string;
 }
 export function activateWork(
   instance: string,

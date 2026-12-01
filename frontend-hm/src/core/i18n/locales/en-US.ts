@@ -362,10 +362,11 @@ export function createEnUS(product: string): Translations {
       allowed: (host, minutes, name) =>
         `${host} is allowed for ${minutes} minutes. Ask ${name} to try again, or press Resume on an assignment that needed ${host}.`,
       kept: (host) => `${host} stays blocked.`,
-      managersOnly: (name) =>
-        `Only people who can manage ${name} can allow a site.`,
-      deniedAsk: (name, host, supervisor, support) =>
-        `${name} could not reach ${host}, which is not on the list of sites allowed here. Ask ${supervisor} to allow ${host} for a short time, or ask ${support} to have ${host} added to the list.`,
+      managersOnly: (name) => `Only ${name}'s owner can allow a site.`,
+      deniedAsk: (name, host, owner, support) =>
+        `${name} could not reach ${host}, which is not on the list of sites allowed here. Ask ${owner} to allow ${host} for a short time, or ask ${support} to have ${host} added to the list.`,
+      deniedAskOwnerless: (name, host, support) =>
+        `${name} could not reach ${host}, which is not on the list of sites allowed here. Ask an administrator to assign an owner to ${name}, or ask ${support} to have ${host} added to the list.`,
       denied: (name, host, provider) =>
         `${name} could not reach ${host}, which is not on the list of sites allowed here. To allow ${host} for a short time, ask ${name} to reach ${host} in a conversation of your own and allow the site when asked. Then ask ${name} to try again, or, for an assignment that has ended, press Resume. The permanent list is set by ${provider}.`,
     },
@@ -486,8 +487,12 @@ export function createEnUS(product: string): Translations {
         "This adds a separate AI employee with the same brief. Files and memory are not copied; add the files you want on the new AI employee's Files tab.",
       files: {
         recovery: {
-          reader: (name, supervisor) =>
-            `${name}'s files are waiting for a change to be settled. If this does not clear, ask ${supervisor}.`,
+          reader: (name, owner) =>
+            `${name}'s files are waiting for a change to be settled. If this does not clear, ask ${owner}.`,
+          readerOwnerless: (name) =>
+            `${name}'s files are waiting for a change to be settled. If this does not clear, ask an administrator to assign an owner to ${name}.`,
+          otherConversation:
+            "A file change in a conversation you are not in did not finish. You can accept the files as they are.",
           pending: (name) =>
             `A change to ${name}'s files is still pending. New work that needs these files may have to wait.`,
           lifecycle: (name, support) =>
@@ -500,7 +505,7 @@ export function createEnUS(product: string): Translations {
           copy: (path) => `Unfinished: copying a file to ${path}`,
           accept: "Accept the files as they are",
           confirm: (name) =>
-            `${product} cannot confirm whether this change happened. Accepting closes ${name}'s workspace and keeps the files as they are. A running program stops and may leave a file unfinished. A reply already in progress may still arrive. For an assignment, check its status before continuing.`,
+            `${product} cannot confirm whether this change happened. Accepting stops what ${name} is doing now and keeps the files as they are. A running program stops and may leave a file unfinished. A reply already in progress may still arrive. For an assignment, check its status before continuing.`,
           inspect: (folder, file) =>
             `Look in ${folder} for ${file}. An upload may have a numbered filename.`,
           acknowledge: "I understand that the file change may be unfinished.",
@@ -531,6 +536,8 @@ export function createEnUS(product: string): Translations {
         newFolder: "New folder",
         folderName: "Folder name",
         newName: "New name",
+        move: "Move",
+        moveTo: "Folder to move it to (empty for the top level)",
         deleteConfirm: (file) => `Delete ${file}? This cannot be undone.`,
         needsInspect: (name, supervisor) =>
           `To see ${name}'s files you need “Can see all work”. Ask ${supervisor}.`,
@@ -1695,9 +1702,9 @@ export function createEnUS(product: string): Translations {
         menu: "From a conversation",
         device: "Upload from device",
         sources: "Choose a conversation",
-        browseAgents: "Browse agent conversations",
-        backToAgents: "Back to agents",
-        noAgents: "No agents with “Can see all work” on this page.",
+        browseAgents: "Browse your conversations with synths",
+        backToAgents: "Back to synths",
+        noAgents: "You have no conversations with synths on this page.",
         noSources: "No other conversations on this page.",
         noFiles: "No files were presented on this page.",
         unavailable: "This file is no longer available.",
@@ -1715,19 +1722,19 @@ export function createEnUS(product: string): Translations {
         tooLarge: "The file exceeds the attachment limit.",
         from: (title) => `From ${title}`,
         giveTitle: (name) => `Give this file to ${name}?`,
-        disclosure: (file, name) =>
-          `${file} will be copied into ${name}’s files. ${name} can use it in any conversation. Anyone who can chat with ${name} can ask for it, and anyone who can see all of ${name}’s work can open it. If a manager gives ${name} a company connection, it can send this file to that service without asking you first. Managers can see that you gave the file. The record does not identify your source conversation. Your own copy stays where it is.`,
-        needsInspect: (name) =>
-          `This conversation or its files are unavailable. Opening ${name}’s files requires “Can see all work”.`,
+        disclosure: (file, people) =>
+          `${file} will be copied into this conversation. Everyone in it can open the copy: ${people}. Your own copy stays where it is.`,
+        disclosureAlone: (file) =>
+          `${file} will be copied into this conversation. Your own copy stays where it is.`,
         changed: (time) => `Changed ${time}`,
       },
       agentFile: {
         attach: (name) => `Attach a file for ${name}`,
         hint: (name) =>
-          `Files you attach are saved in ${name}'s files. Everyone who can see all of ${name}'s work can open them.`,
+          `Only the people in this conversation can open the files you attach here. ${name} itself can read all its files, and could pass on what is in them if someone asks it to.`,
         sendWaits: "Wait until the files are saved.",
         uploading: (percent) => `Uploading… ${percent}%`,
-        saved: (name) => `Saved in ${name}'s files`,
+        saved: "Saved in this conversation",
         savedAs: (file) => `Saved as ${file}`,
         refused: (file) => `${file} could not be saved. Try again.`,
         noAccess: (name) => `You can no longer give files to ${name}.`,
@@ -3339,12 +3346,12 @@ export function createEnUS(product: string): Translations {
         count: ({ name, connected, people }) =>
           connected === 0
             ? `Nobody has connected a Telegram bot to ${name} yet.`
-            : `${connected} of ${people} people who can chat with ${name} ${connected === 1 ? "has" : "have"} connected a Telegram bot.`,
+            : `${connected} of ${people} people who can use ${name} ${connected === 1 ? "has" : "have"} connected a Telegram bot.`,
         label: ({ name }) => `May people chat with ${name} on Telegram?`,
         allowed: {
           title: "Yes",
           help: ({ name }) =>
-            `Everyone who can chat with ${name} may connect a Telegram bot. What ${name} sends there can be forwarded and saved like any Telegram message.`,
+            `Everyone who can use ${name} may connect a Telegram bot. What ${name} sends there can be forwarded and saved like any Telegram message.`,
         },
         protected: {
           title: "Yes, without forwarding or saving",
@@ -3379,14 +3386,14 @@ export function createEnUS(product: string): Translations {
       chatName: `${product}`,
       list: {
         title: "Your Telegram bots",
-        intro: `${product}, AI assistants, AI employees and custom agents can each have a separate bot in your Telegram. A bot answers only you.`,
+        intro: `${product}, each synth and each custom agent can have a separate bot in your Telegram. A bot answers only you.`,
         count: ({ used, limit }) =>
           `${used} of ${limit} ${limit === 1 ? "bot" : "bots"}`,
       },
       kind: {
-        assistant: ({ owner }) =>
-          owner ? `${owner}'s AI assistant` : "AI assistant",
-        employee: "AI employee",
+        synth: "Your synth",
+        synthOwned: ({ owner }) => `Synth, owned by ${owner}`,
+        synthOwnerless: "Synth, no owner",
         custom_agent: "Custom agent",
       },
       row: {
@@ -3451,7 +3458,7 @@ export function createEnUS(product: string): Translations {
       },
       setup: {
         protected: ({ name }) =>
-          `A manager has set Telegram for ${name} so that what ${name} sends cannot be forwarded or saved, and messages ${name} sends first show their details only after a tap.`,
+          `${name}'s owner has switched off forwarding and saving for ${name} on Telegram. Messages ${name} sends first show their details only after a tap.`,
         title: ({ name }) => `Connect ${name} to Telegram`,
         intro: ({ name }) =>
           `${name} gets a bot in your Telegram: a chat that answers only you. You create the bot with BotFather, Telegram's own tool. This takes a few minutes.`,
@@ -3462,8 +3469,8 @@ export function createEnUS(product: string): Translations {
         onPhoneQr:
           "Scan with your phone's camera and sign in; this set-up opens there.",
         before: {
-          company: ({ name }) =>
-            `People at your company who can see all of ${name}'s work can read this conversation in ${product}, as they can read one started there. Files you send are kept in ${name}'s files, which everyone who can see all of ${name}'s work can open.`,
+          synth: ({ name }) =>
+            `Only you and ${name} can read this conversation, here and in ${product} on the web. Nobody can be added to it. Files ${name} saves to its library can be opened by everyone ${name} is shared with.`,
           title: "Before you connect",
           body: `Telegram carries these chats. Everything you and ${product} send there, including files and voice notes, passes through Telegram's servers and stays in your Telegram account until you delete it. Bot chats are not end-to-end encrypted, so Telegram can read them, and ${product} cannot delete them for you. A notification can show the start of a message on a locked phone; Telegram and your phone can hide previews. Anyone who can open your Telegram can write to your bots as you. Use a screen lock. If you lose your phone, end its session from another device (Telegram, Settings, Devices) and disconnect your bots here.`,
           voice: ({ transcriber }) =>
@@ -3525,7 +3532,7 @@ export function createEnUS(product: string): Translations {
           locale: ({ language, timezone }) =>
             `Bot messages are in ${language}; times are in ${timezone}.`,
           quiet: ({ start, end }) =>
-            `Your AI assistants and AI employees may write first when something needs you: without sound from ${start} to ${end}, except in a chat where you wrote or pressed a button in the last 30 minutes.`,
+            `Your synths may write first when something needs you: without sound from ${start} to ${end}, except in a chat where you wrote or pressed a button in the last 30 minutes.`,
           change: "Change",
           profileLater: `The name and picture could not be set yet. ${product} will try again.`,
           next: ({ nextName }) => `Next: ${nextName}`,
@@ -3560,13 +3567,11 @@ export function createEnUS(product: string): Translations {
       },
       state: {
         notAllowed: ({ name }) =>
-          `Telegram is turned off for ${name} by the people who manage ${name}. The bot is kept and works again when Telegram is turned on.`,
+          `Telegram is turned off for ${name} by ${name}'s owner. The bot is kept and works again when Telegram is turned on.`,
         notAllowedConnect: ({ name }) =>
-          `Telegram is turned off for ${name} by the people who manage ${name}.`,
+          `Telegram is turned off for ${name} by ${name}'s owner.`,
         noAccess: ({ name }) =>
           `You no longer have access to ${name}, so this bot no longer answers.`,
-        retired: ({ name }) =>
-          `${name} is retired, so this bot no longer answers.`,
         paused: ({ name }) =>
           `Connected. ${name} is paused and answers again when resumed.`,
         cannotWork: ({ name }) => `Connected. ${name} cannot work right now.`,
@@ -3726,8 +3731,7 @@ export function createEnUS(product: string): Translations {
         intro:
           "These apply to all your Telegram bots. An answer to your own message always arrives.",
         notify: {
-          label:
-            "What your AI assistants and AI employees may write to you about first",
+          label: "What your synths may write to you about first",
           all: "Questions, results and problems",
           questions: "Only questions that need you",
           none: "Nothing",
@@ -3743,7 +3747,7 @@ export function createEnUS(product: string): Translations {
         summary: {
           label: "Morning summary",
           body: ({ time }) =>
-            `At ${time}, each AI assistant and AI employee with something to report sends one message without sound: what was finished and what waits for you. Nothing is sent on a day with nothing to say.`,
+            `At ${time}, each synth with something to report sends one message without sound: what was finished and what waits for you. Nothing is sent on a day with nothing to say.`,
           at: "At",
         },
         mute: "To silence one of them, mute that chat in Telegram.",
@@ -3768,11 +3772,10 @@ export function createEnUS(product: string): Translations {
           `Voice notes are not switched on here. They can be switched on by ${provider} when one of the AI models set up here comes directly from OpenAI or Google.`,
       },
       webPage: {
-        work: "Work",
+        work: "Assignments",
         memory: "Open Memory",
         conversations: "Open conversations",
-        addAssistant: "Add AI assistant",
-        addEmployee: "Add AI employee",
+        addSynth: "New synth",
         telegram: "Open Telegram settings",
         scheduled: "Open scheduled tasks",
         account: "Open Account",

@@ -1,38 +1,28 @@
 "use client";
 
 import { useConversationFiles } from "@/components/workspace/chats/conversation-files";
-import { ProviderSupportLink } from "@/components/workspace/instances/execution-notice";
-import { useSupervisorName } from "@/components/workspace/person-name";
-import { INSPECT, MANAGE } from "@/core/agent-instances/presentation";
-import { useAuth } from "@/core/auth/AuthProvider";
+import { usePersonName } from "@/components/workspace/person-name";
+import { isOwner } from "@/core/agent-instances/synths";
 import { useI18n } from "@/core/i18n/hooks";
 
 export function NetworkDenials({ hosts }: { hosts: string[] }) {
   const { t } = useI18n();
-  const { user } = useAuth();
-  const { agent, detail, providerName, supportURL } = useConversationFiles();
-  const supervisor = useSupervisorName(detail?.supervisor.subject_id ?? "");
+  const { agent, detail, providerName } = useConversationFiles();
+  const owner = usePersonName(detail?.owner_id ?? "", true);
   if (!agent) return null;
-  const manager =
-    !!detail &&
-    (detail.permissions & (MANAGE | INSPECT)) === (MANAGE | INSPECT);
+  const copy = t.sandboxNetwork;
   const provider = providerName ?? t.agentInstances.providerFallback;
-  const support =
-    user?.system_role === "admin"
-      ? provider
-      : t.agentInstances.administratorSupport;
+  const sentence = (host: string) =>
+    detail && isOwner(detail)
+      ? copy.denied(agent.name, host, provider)
+      : detail?.owner_id === null
+        ? copy.deniedAskOwnerless(agent.name, host, provider)
+        : copy.deniedAsk(agent.name, host, owner ?? "…", provider);
   return (
     <div className="space-y-2 px-4 pb-2 text-sm" data-testid="network-denials">
       {hosts.map((host) => (
-        <p key={host}>
-          {manager
-            ? t.sandboxNetwork.denied(agent.name, host, provider)
-            : t.sandboxNetwork.deniedAsk(agent.name, host, supervisor, support)}
-        </p>
+        <p key={host}>{sentence(host)}</p>
       ))}
-      {!manager && user?.system_role === "admin" && (
-        <ProviderSupportLink provider={providerName} supportURL={supportURL} />
-      )}
     </div>
   );
 }

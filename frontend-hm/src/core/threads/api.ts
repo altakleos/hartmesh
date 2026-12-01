@@ -82,6 +82,19 @@ export async function fetchThreadTokenUsage(
   return (await response.json()) as ThreadTokenUsageResponse;
 }
 
+/** A refused branch, with the code that selects what the person reads. */
+export class ThreadBranchError extends Error {
+  constructor(
+    /** The server's own sentence, or an empty one when it sent none. */
+    public detail: string,
+    public status: number,
+    public reason?: string,
+  ) {
+    super(detail || "Failed to branch conversation.");
+    this.name = "ThreadBranchError";
+  }
+}
+
 export async function branchThreadFromTurn(
   threadId: string,
   input: BranchThreadFromTurnInput,
@@ -102,8 +115,18 @@ export async function branchThreadFromTurn(
   );
 
   if (!response.ok) {
-    throw new Error(
-      await readThreadAPIError(response, "Failed to branch conversation."),
+    const body: unknown = await response
+      .clone()
+      .json()
+      .catch(() => null);
+    const reason =
+      typeof body === "object" && body !== null && "reason" in body
+        ? body.reason
+        : undefined;
+    throw new ThreadBranchError(
+      await readThreadAPIError(response, ""),
+      response.status,
+      typeof reason === "string" ? reason : undefined,
     );
   }
 

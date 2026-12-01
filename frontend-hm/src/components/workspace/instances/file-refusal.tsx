@@ -1,59 +1,53 @@
 "use client";
 
-import { useSupervisorName } from "@/components/workspace/person-name";
-import type { AgentInstance } from "@/core/agent-instances/api";
 import { readRefusal } from "@/core/agent-instances/errors";
+import {
+  filesFull,
+  synthRefusal,
+  type RefusalReader,
+} from "@/core/agent-instances/refusals";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useBranding, useStorage } from "@/core/features";
 import { EXECUTION_REASONS } from "@/core/features/api";
 import { useI18n } from "@/core/i18n/hooks";
 import { formatUploadSize } from "@/core/uploads/file-validation";
 
-import { ExecutionNotice, ProviderSupportLink } from "./execution-notice";
+import { ExecutionNotice } from "./execution-notice";
 
 export function AgentFileRefusal({
-  instance,
+  reader,
   error,
   file,
   action = false,
-  manager = true,
   place = "files",
 }: {
-  instance: Pick<AgentInstance, "name" | "custody"> & {
-    supervisor?: AgentInstance["supervisor"];
-  };
+  reader: RefusalReader;
   error: unknown;
   file?: string;
   action?: boolean;
-  manager?: boolean;
   place?: "files" | "conversation";
 }) {
   const { t } = useI18n();
   const { user } = useAuth();
   const branding = useBranding();
   const storage = useStorage();
-  const supervisor = useSupervisorName(instance.supervisor?.subject_id ?? "");
+  const name = reader.name;
   const copy =
     place === "conversation"
       ? { ...t.agentInstances.files, ...t.inputBox.agentFile }
       : t.agentInstances.files;
   const refusal = readRefusal(error);
-  const administrator = user?.system_role === "admin";
-  const support = administrator
-    ? (branding.providerName ?? t.agentInstances.providerFallback)
-    : t.agentInstances.administratorSupport;
   if (refusal?.reason === "execution-unavailable")
     return (
       <ExecutionNotice
         area="agent"
-        kind={instance.custody}
-        name={instance.name}
+        name={name}
         reason={
           EXECUTION_REASONS.find(
             (reason) => reason === refusal.executionReason,
           ) ?? null
         }
-        administrator={administrator}
+        administrator={user?.system_role === "admin"}
         provider={branding.providerName}
         supportURL={branding.supportURL}
         storageReason={storage?.reason}
@@ -74,18 +68,16 @@ export function AgentFileRefusal({
       break;
     }
     case "files-full":
-      message = manager
-        ? copy.full(instance.name, support)
-        : copy.fullAsk(instance.name, supervisor, support);
+      message = filesFull(t, reader);
       break;
     case "storage-busy":
-      message = t.agentInstances.filesBusy(instance.name);
+      message = t.agentInstances.filesBusy(name);
       break;
     case "file-write-failed":
       message =
         refusal.extra.file_outcome === "unconfirmed"
           ? place === "conversation"
-            ? copy.unconfirmedUpload(file ?? "", instance.name)
+            ? copy.unconfirmedUpload(file ?? "", name)
             : copy.unconfirmedChange
           : action
             ? copy.actionFailed
@@ -95,7 +87,7 @@ export function AgentFileRefusal({
       message = copy.invalidName;
       break;
     case "reserved-path":
-      message = copy.reserved(instance.name);
+      message = copy.reserved(name);
       break;
     case "name-collision":
       message = copy.nameTaken;
@@ -106,33 +98,26 @@ export function AgentFileRefusal({
     case "directory-not-empty":
       message = copy.folderNotEmpty;
       break;
-    case "agent-not-active":
-      message = copy.notActive(instance.name);
-      break;
     case "not-found":
       message = copy.notFound;
       break;
     default:
-      message = refusal
-        ? t.agentInstances.operationError
-        : error &&
-            typeof error === "object" &&
-            "status" in error &&
-            (error.status === 403 || error.status === 404)
-          ? copy.noAccess(instance.name)
-          : action
-            ? copy.actionFailed
-            : copy.refused(file ?? "");
+      message =
+        synthRefusal(t, refusal?.reason, reader, { file: file ?? "" }) ??
+        (refusal
+          ? t.agentInstances.operationError
+          : error &&
+              typeof error === "object" &&
+              "status" in error &&
+              (error.status === 403 || error.status === 404)
+            ? copy.noAccess(name)
+            : action
+              ? copy.actionFailed
+              : copy.refused(file ?? ""));
   }
   return (
     <div role="alert">
       <p>{message}</p>
-      {administrator && refusal?.reason === "files-full" && (
-        <ProviderSupportLink
-          provider={branding.providerName}
-          supportURL={branding.supportURL}
-        />
-      )}
     </div>
   );
 }

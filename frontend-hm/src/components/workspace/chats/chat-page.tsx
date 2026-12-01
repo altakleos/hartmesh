@@ -1,7 +1,6 @@
 "use client";
 
 import { useQueryClient } from "@tanstack/react-query";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -28,10 +27,7 @@ import {
   MESSAGE_LIST_DEFAULT_PADDING_BOTTOM,
 } from "@/components/workspace/messages";
 import { ThreadContext } from "@/components/workspace/messages/context";
-import {
-  useSupervisorName,
-  usePersonName,
-} from "@/components/workspace/person-name";
+import { usePersonName } from "@/components/workspace/person-name";
 import { SharedHistoryBoundary } from "@/components/workspace/shared-conversations/history";
 import { ShareConversationTrigger } from "@/components/workspace/shared-conversations/share-trigger";
 import {
@@ -49,17 +45,23 @@ import { TokenUsageIndicator } from "@/components/workspace/token-usage-indicato
 import { useActiveGoal } from "@/components/workspace/use-active-goal";
 import { Welcome } from "@/components/workspace/welcome";
 import { useConversationAttachments } from "@/core/agent-instances/conversation-attachments";
-import { useConversationDetails } from "@/core/agent-instances/conversation-details";
+import {
+  useConversationDetails,
+  useConversationPeople,
+} from "@/core/agent-instances/conversation-details";
+import { additionsOf } from "@/core/agent-instances/conversation-notices";
 import {
   conversationIdentity,
   conversationSendBlock,
+  isSomeoneElses,
 } from "@/core/agent-instances/conversation-presentation";
 import {
   hasFinalAgentAnswer,
   useNewestAgentRun,
 } from "@/core/agent-instances/newest-run";
-import { hasCeiling } from "@/core/agent-instances/presentation";
-import { agentBlock, INSPECT } from "@/core/agent-instances/presentation";
+import { agentBlock, hasCeiling } from "@/core/agent-instances/presentation";
+import { filesFull, pausedNotice } from "@/core/agent-instances/refusals";
+import { isOwner } from "@/core/agent-instances/synths";
 import { useAuth } from "@/core/auth/AuthProvider";
 import {
   useAgentInstances,
@@ -97,11 +99,14 @@ import { env } from "@/env";
 import { cn } from "@/lib/utils";
 
 import { AgentWelcome } from "./agent-welcome";
+import { branchRefusal } from "./branch-refusal";
 import { ChatBox } from "./chat-box";
 import { ConversationAgentHeader } from "./conversation-agent-header";
 import { ConversationAttachmentChips } from "./conversation-attachment-chips";
 import { ConversationFileDropHint } from "./conversation-file-drop-hint";
 import { ConversationFilesContext } from "./conversation-files";
+import { ConversationFilesPanel } from "./conversation-files-panel";
+import { ConversationPeople } from "./conversation-people";
 import { FilesStateNotice } from "./files-state-notice";
 import { InstanceRunNotice } from "./instance-run-notice";
 import { useSpecificChatMode } from "./use-chat-mode";
@@ -173,9 +178,7 @@ export default function ChatPage() {
   }, [isNewThread]);
 
   const { showNotification } = useNotification();
-  const [localSender, setLocalSender] = useState<string | null>(null);
   const stopCallbacks = useRef<{ clear: () => void } | null>(null);
-  const wasStreaming = useRef(false);
   const newestRunCallbacks = useRef<Pick<
     ReturnType<typeof useNewestAgentRun>,
     "sent" | "admitted"
@@ -190,6 +193,7 @@ export default function ChatPage() {
     editAndRegenerateMessage,
     isUploading,
     isHistoryLoading,
+    messageTimes,
     hasMoreHistory,
     loadMoreHistory,
     runRefusal,
@@ -213,7 +217,6 @@ export default function ChatPage() {
     onSend: () => {
       newestRunCallbacks.current?.sent();
       stopCallbacks.current?.clear();
-      setLocalSender(threadId);
       setIsWelcomeMode(false);
     },
     onAdmitted: (createdThreadId, runId) => {
@@ -259,28 +262,26 @@ export default function ChatPage() {
         kind: "agent",
         id: instance.id,
         name: instance.name,
-        permissions: instance.permissions,
+        access: instance.access,
       }
     : binding
       ? undefined
       : { kind: "chat" };
+  const people = useConversationPeople(
+    binding?.id ?? null,
+    threadId,
+    feature.known && feature.enabled && !!binding && !isMock,
+  );
   const stop = useConversationStop({
     threadId,
     binding,
     detail: instance,
+    kind: people.kind,
     legacy: legacyCapabilities,
     streaming: thread.isLoading,
-    sentHere: localSender === threadId,
     stopStream: () => thread.stop(),
-    changed: () => {
-      void resident.refresh();
-    },
   });
   stopCallbacks.current = stop;
-  useEffect(() => {
-    if (wasStreaming.current && !thread.isLoading) setLocalSender(null);
-    wasStreaming.current = thread.isLoading;
-  }, [thread.isLoading]);
   const newestRun = useNewestAgentRun({
     threadId,
     enabled: !!binding && !isMock,
@@ -288,8 +289,28 @@ export default function ChatPage() {
     finalAnswer: hasFinalAgentAnswer(thread.messages),
   });
   newestRunCallbacks.current = newestRun;
-  const supervisor = useSupervisorName(instance?.supervisor.subject_id ?? "");
-  const requesterName = usePersonName(binding?.requester_id ?? "", true);
+  const ownerName = usePersonName(instance?.owner_id ?? "", true);
+  const reader = {
+    name: binding?.name ?? "",
+    isOwner: instance !== null && isOwner(instance),
+    owner: instance?.owner_id === null ? null : (ownerName ?? "…"),
+  };
+  const refusedFull =
+    agentRunRefusal?.refusal.reason === "files-full"
+      ? agentRunRefusal.sequence
+      : null;
+  // Room is made outside this box, so it opens again when the person returns.
+  const [roomMade, setRoomMade] = useState<number | null>(null);
+  useEffect(() => {
+    if (refusedFull === null) return;
+    const release = () => setRoomMade(refusedFull);
+    const timer = setTimeout(release, 30_000);
+    window.addEventListener("focus", release);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener("focus", release);
+    };
+  }, [refusedFull]);
   const sendBlock = binding
     ? conversationSendBlock({
         binding,
@@ -297,6 +318,9 @@ export default function ChatPage() {
         feature,
         detailStatus: resident.status,
         pendingLifecycle: resident.pending,
+        kind: people.kind,
+        left: people.left,
+        filesFull: refusedFull !== null && roomMade !== refusedFull,
       })
     : legacyCapabilities
       ? null
@@ -313,32 +337,26 @@ export default function ChatPage() {
       void resident.refresh();
     },
   });
-  const fileSentence =
-    binding && resident.status === "not-found"
-      ? t.agentInstances.accessWithdrawn(binding.name)
-      : binding && instance && !(instance.permissions & INSPECT)
-        ? t.agentInstances.fileNeedsInspect(binding.name, supervisor)
-        : null;
+  const withdrawn =
+    !!binding && (resident.status === "not-found" || people.left);
+  const fileSentence = withdrawn ? t.synths.conversation.unavailable : null;
   const fileLocked =
-    !legacyCapabilities &&
-    (!binding || !instance || !(instance.permissions & INSPECT));
+    !legacyCapabilities && (!binding || !instance || withdrawn);
   const availability = instance ? agentBlock(instance, feature) : null;
   const sendNotice =
     binding && sendBlock ? (
-      sendBlock === "deleted" ? (
-        t.agentInstances.deletedNotice(binding.name)
-      ) : sendBlock === "archived" ? (
-        t.agentInstances.retiredNotice(binding.name)
-      ) : sendBlock === "suspended" ? (
-        t.agentInstances.pausedNotice(binding.name)
+      sendBlock === "suspended" ? (
+        pausedNotice(t, reader)
       ) : sendBlock === "changing" ? (
         t.agentInstances.pending(binding.name)
       ) : sendBlock === "withdrawn" ? (
-        t.agentInstances.accessWithdrawn(binding.name)
+        t.synths.conversation.unavailable
+      ) : sendBlock === "assignment" ? (
+        t.synths.conversation.assignment
+      ) : sendBlock === "files-full" ? (
+        filesFull(t, reader)
       ) : sendBlock === "model-off" ? (
-        t.sidebar.agentsUnavailable
-      ) : sendBlock === "no-use" ? (
-        t.agentInstances.conversations.noUse(supervisor)
+        t.sidebar.synthsUnavailable
       ) : sendBlock === "loading" ? null : instance && availability ? (
         <AgentAvailabilityNotice instance={instance} block={availability} />
       ) : (
@@ -494,11 +512,37 @@ export default function ChatPage() {
         router.push(`/workspace/chats/${response.thread_id}`);
       } catch (error) {
         toast.error(
-          error instanceof Error ? error.message : t.conversation.branchFailed,
+          binding
+            ? branchRefusal(t, error, reader)
+            : error instanceof Error
+              ? error.message
+              : t.conversation.branchFailed,
         );
       }
     },
-    [branchThread, isMock, isNewThread, router, t, threadId],
+    // The refusal's reader is read when the refusal arrives.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [branchThread, isMock, isNewThread, router, t, threadId, binding],
+  );
+  const synthConversation = !!binding && !isMock;
+  // While someone else's reply runs, nothing can be added to it from here.
+  const lastSent = synthConversation
+    ? [...thread.messages]
+        .reverse()
+        .find(
+          (message) =>
+            message.type === "human" && !isHiddenFromUIMessage(message),
+        )
+    : undefined;
+  const runOfSomeoneElse =
+    thread.isLoading && !!lastSent && isSomeoneElses(lastSent, user?.id);
+  const notices = useMemo(
+    () => additionsOf(people.people ?? []),
+    [people.people],
+  );
+  const participantIds = useMemo(
+    () => people.people?.map((person) => person.user_id),
+    [people.people],
   );
 
   const tokenUsageInlineMode = tokenUsageEnabled
@@ -564,15 +608,30 @@ export default function ChatPage() {
                       binding={binding}
                       showConnections={!isMock && feature.connections === true}
                       detail={instance}
+                      people={
+                        instance &&
+                        people.people &&
+                        people.kind && (
+                          <ConversationPeople
+                            key={threadId}
+                            synth={instance}
+                            threadId={threadId}
+                            kind={people.kind}
+                            requesterId={people.requesterId}
+                            people={people.people}
+                            changed={() => void people.refresh()}
+                            removed={() =>
+                              router.replace("/workspace/chats/new")
+                            }
+                          />
+                        )
+                      }
                       alsoWorking={
                         !!instance &&
-                        instance.activity.running_runs >
-                          Math.max(
-                            instance.activity.running.filter(
-                              (run) => run.thread_id === threadId,
-                            ).length,
-                            thread.isLoading ? 1 : 0,
-                          )
+                        (thread.isLoading
+                          ? people.kind !== "assignment" &&
+                            instance.activity.assignments.length > 0
+                          : instance.working)
                       }
                       title={
                         <ThreadTitle
@@ -628,15 +687,16 @@ export default function ChatPage() {
                     <ContextUsageBadge contextUsage={contextUsage} />
                   )}
                   {legacyCapabilities && <SidecarTrigger />}
-                  {binding &&
+                  {synthConversation &&
                     instance &&
-                    (instance.permissions & INSPECT) !== 0 && (
-                      <Link
-                        className="text-sm underline"
-                        href={`/workspace/instances?instance=${binding.id}&tab=files`}
-                      >
-                        {t.agentInstances.home}
-                      </Link>
+                    !withdrawn &&
+                    people.kind !== "assignment" && (
+                      <ConversationFilesPanel
+                        synth={instance}
+                        threadId={threadId}
+                        reader={reader}
+                        changed={() => setRoomMade(refusedFull)}
+                      />
                     )}
                   {browserEnabled && <BrowserTrigger />}
                   {!isNewThread &&
@@ -644,28 +704,13 @@ export default function ChatPage() {
                     user &&
                     threadMetadata.isSuccess &&
                     !threadMetadata.isError &&
-                    ((threadMetadata.data?.agent_instance === null &&
-                      threadMetadata.data.owner_user_id === user.id &&
-                      hasCeiling(user.permissions, "threads:write")) ||
-                      !!binding) && (
+                    threadMetadata.data?.agent_instance === null &&
+                    threadMetadata.data.owner_user_id === user.id &&
+                    hasCeiling(user.permissions, "threads:write") && (
                       <ShareConversationTrigger
                         canExport={canExportTranscript(thread.messages.length)}
                         thread={threadId}
                         company={branding.companyName}
-                        agent={
-                          binding
-                            ? {
-                                id: binding.id,
-                                name: binding.name,
-                                supervisor,
-                                permissions:
-                                  resident.status === "ready" &&
-                                  instance?.id === binding.id
-                                    ? instance.permissions
-                                    : null,
-                              }
-                            : undefined
-                        }
                       />
                     )}
                   <ExportTrigger threadId={threadId} />
@@ -746,7 +791,15 @@ export default function ChatPage() {
                             ? undefined
                             : handleSubmitHumanInput
                         }
+                        synthReader={
+                          synthConversation ? (user?.id ?? "") : undefined
+                        }
+                        notices={notices}
+                        messageTimes={messageTimes}
                         canBranch={
+                          (!binding ||
+                            (people.kind === "conversation" &&
+                              sendBlock === null)) &&
                           !isNewThread &&
                           !isMock &&
                           env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true" &&
@@ -754,7 +807,12 @@ export default function ChatPage() {
                           !thread.isLoading &&
                           !branchThread.isPending
                         }
-                        onBranchTurn={handleBranchTurn}
+                        onBranchTurn={
+                          !binding ||
+                          (people.kind === "conversation" && sendBlock === null)
+                            ? handleBranchTurn
+                            : undefined
+                        }
                       />
                     </SharedHistoryBoundary>
                   )}
@@ -822,13 +880,15 @@ export default function ChatPage() {
                         {binding && <div ref={setBatchNoticeContainer} />}
                         {sendNotice && <div role="alert">{sendNotice}</div>}
                         {stop.message && <div role="alert">{stop.message}</div>}
-                        {binding && agentRunRefusal && (
-                          <InstanceRunNotice
-                            binding={binding}
-                            detail={instance}
-                            refusal={agentRunRefusal.refusal}
-                          />
-                        )}
+                        {binding &&
+                          agentRunRefusal &&
+                          sendBlock !== "files-full" && (
+                            <InstanceRunNotice
+                              binding={binding}
+                              detail={instance}
+                              refusal={agentRunRefusal.refusal}
+                            />
+                          )}
                         {binding &&
                           !agentRunRefusal &&
                           newestRun.notice &&
@@ -843,28 +903,22 @@ export default function ChatPage() {
                               refusal={newestRun.notice.refusal}
                             />
                           ))}
-                        {binding && binding.requester_id !== user?.id && (
-                          <p>
-                            {t.agentInstances.chat.colleagues(
-                              requesterName ?? "…",
-                              binding.name,
-                            )}
-                          </p>
-                        )}
                         {fileNotice && (
                           <FilesStateNotice refusal={fileNotice} area="chat" />
                         )}
-                        <ThreadRunInputs
-                          account={user?.id}
-                          inputs={runInputs}
-                          threadId={
-                            isNewThread || isMock ? undefined : threadId
-                          }
-                          isRunning={thread.isLoading}
-                        />
+                        {!runOfSomeoneElse && (
+                          <ThreadRunInputs
+                            account={user?.id}
+                            inputs={runInputs}
+                            threadId={
+                              isNewThread || isMock ? undefined : threadId
+                            }
+                            isRunning={thread.isLoading}
+                          />
+                        )}
                         <InputBox
                           allowStop={stop.allowed}
-                          stopDisabled={stop.busy || stop.pending}
+                          stopDisabled={stop.busy}
                           allowAttachments={legacyCapabilities || !!binding}
                           conversationFilePicker={
                             legacyCapabilities ||
@@ -878,19 +932,20 @@ export default function ChatPage() {
                               ? {
                                   name: binding.name,
                                   id: binding.id,
+                                  private: instance?.sharing === "private",
+                                  people: participantIds,
                                   homeScope: JSON.stringify([
                                     instance?.home_id,
                                     instance?.home_generation ??
                                       instance?.generation,
-                                    instance?.permissions,
+                                    instance?.access,
                                   ]),
                                   uploading: attachedFiles.uploading,
                                   restoredCount: attachedFiles.restored.length,
                                   restoreFiles: attachedFiles.restoreFiles,
                                   content: (
                                     <ConversationAttachmentChips
-                                      binding={binding}
-                                      detail={instance}
+                                      reader={reader}
                                       files={attachedFiles}
                                       disabled={agentDisabled}
                                     />
@@ -939,8 +994,21 @@ export default function ChatPage() {
                           onGoalChange={setLocalGoal}
                           onSubmit={handleSubmit}
                           onStop={stop.stop}
-                          onBusySubmit={canSendInput ? sendInput : undefined}
+                          onBusySubmit={
+                            canSendInput && !runOfSomeoneElse
+                              ? sendInput
+                              : undefined
+                          }
                         />
+                        {binding &&
+                          instance &&
+                          people.kind !== "assignment" && (
+                            <p className="text-muted-foreground mt-2 text-center text-xs">
+                              {instance.sharing === "private"
+                                ? t.synths.privateNotice(binding.name)
+                                : t.synths.conversation.privacy(binding.name)}
+                            </p>
+                          )}
                       </>
                     ) : (
                       <div
