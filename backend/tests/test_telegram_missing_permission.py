@@ -160,6 +160,26 @@ async def test_a_press_the_account_may_not_make_says_so_and_the_question_stands(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["hi_choice", "decide_choice"])
+async def test_a_person_with_access_who_does_not_own_the_synth_is_told_the_same(work_delivery, monkeypatch, kind):
+    """The permission is asked before who owns the synth, as it is for Stop: the owner's name is never the reason given."""
+    from uuid import uuid4
+
+    from deerflow.persistence.user.model import UserRow
+
+    chat = await Chat.open(work_delivery, monkeypatch)
+    e = work_delivery
+    request, control = await chat.ready(kind)
+    successor = str(uuid4())
+    async with e.db.sessions.begin() as writer:
+        writer.add(UserRow(id=successor, email="next-owner@example.com", system_role="user"))
+        await e.db.hold(writer, e.link.agent_ref, e.link.owner_user_id, "shared", next_owner=successor)
+    chat.lose_write()
+    assert await chat.tap(control) == [DENIED]
+    await chat.untouched(request)
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("kind", ACTIONS)
 @pytest.mark.parametrize("moment", ["before-admission", "at-admission", "before-effect"])
 async def test_a_permission_taken_away_while_the_press_is_handled_says_the_same(work_delivery, monkeypatch, kind, moment):
@@ -222,14 +242,16 @@ def stopping(kind, *, missing):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("kind,missing", [("stop_answer", "runs:cancel"), ("stop_which", "runs:cancel"), ("stop_which", "agents:write")])
-async def test_stopping_what_the_account_may_not_cancel_says_so(monkeypatch, kind, missing):
-    ceilings, decide = stopping(kind, missing=missing)
+@pytest.mark.parametrize("kind", ["stop_answer", "stop_which"])
+async def test_stopping_what_the_account_may_not_cancel_says_so(monkeypatch, kind):
+    ceilings, decide = stopping(kind, missing="runs:cancel")
     monkeypatch.setattr("app.telegram_bots.press_permissions.ceilings", ceilings)
     assert await decide() == "denied.permission"
-    ceilings, decide = stopping(kind, missing="threads:write")
-    monkeypatch.setattr("app.telegram_bots.press_permissions.ceilings", ceilings)
-    assert await decide() is None
+    # Choosing the chat answer to stop does not need the permission to write; an assignment's own Stop asks for it.
+    for kept in ("agents:write", "threads:write"):
+        ceilings, decide = stopping(kind, missing=kept)
+        monkeypatch.setattr("app.telegram_bots.press_permissions.ceilings", ceilings)
+        assert await decide() is None
 
 
 @pytest.mark.asyncio
