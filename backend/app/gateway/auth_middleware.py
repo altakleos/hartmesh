@@ -59,6 +59,8 @@ _PUBLIC_EXACT_PATHS: frozenset[str] = frozenset(
         # The product's name heads the sign-in page; see routers/product.py.
         "/api/v1/auth/product",
         "/api/v1/auth/product-identity",
+        # An expired browser session still gets a safe redirect from the service return.
+        "/api/connections/callback",
     }
 )
 

@@ -1,4 +1,36 @@
 export const connectionRefusalsEn = {
+  "service-off":
+    "{service} is switched off for your company. Ask an administrator to switch it on.",
+  "service-offForAdmin":
+    "{service} is switched off. Switch it on under Services first.",
+  "kind-not-offered":
+    "{service} can only be connected for the company, by an administrator.",
+  "kind-not-offeredForAdmin":
+    "{service} cannot be connected this way. Its row under Services says how it can be connected.",
+  "registration-refused":
+    "{service} did not accept {product} right now, so nothing was connected. Ask an administrator.",
+  "registration-refusedForAdmin":
+    "{service} refused to register this installation, so nobody can connect it. Ask {provider} to fix this.",
+  "state-invalid":
+    "This sign-in could not be completed here, so nothing was changed. If you were connecting a service, press Connect again.",
+  "state-expired":
+    "The sign-in took longer than 15 minutes, so it was stopped and nothing was connected. Press Connect again and finish within 15 minutes.",
+  declined:
+    "You did not allow {product} to use {service}, so nothing was connected. Press Connect again if you want to.",
+  "service-refused":
+    "{service} did not allow the connection, or its answer could not be trusted, so nothing was connected. Check that you signed in with your work account and try again. If it happens again, ask an administrator.",
+  "service-refusedForAdmin":
+    "{service} did not allow the connection, or its answer named another service than {service} and could not be trusted, so nothing was connected. Check that the account belongs to your company and that the setup of {service} is complete, then try again. If the answer named another service, tell {provider}.",
+  "exchange-failed":
+    "{service} did not finish the sign-in, so nothing was connected. Press Connect again.",
+  "exchange-failedForAdmin":
+    "{service} did not finish the sign-in, so nothing was connected. If it happens again, check the setup of {service} under Services.",
+  unreachable:
+    "{product} could not reach {service}, so nothing was changed. Try again in a few minutes.",
+  "not-connected":
+    "There is no {service} connection to change. The page now shows the current state.",
+  "no-longer-offered":
+    "{product} no longer offers {service}, so it cannot be connected again. You can disconnect it.",
   "service-unknown": "This service is not offered here. Reload the page.",
   "setup-needed":
     "{service} is not set up for your company right now, so it cannot be connected. Ask an administrator to set it up, then connect it again.",
@@ -17,6 +49,34 @@ export const connectionRefusalsEn = {
 } as const;
 
 export const connectionRefusalsZh = {
+  "service-off": "{service} 已对公司关闭。请联系管理员开启。",
+  "service-offForAdmin": "{service} 已关闭。请先在「服务」中开启。",
+  "kind-not-offered": "{service} 只能由管理员为公司连接。",
+  "kind-not-offeredForAdmin":
+    "{service} 不能以这种方式连接。请查看「服务」中它的说明。",
+  "registration-refused":
+    "{service} 暂未接受 {product}，因此未建立连接。请联系管理员。",
+  "registration-refusedForAdmin":
+    "{service} 拒绝为当前系统注册，因此任何人都无法连接它。请联系 {provider} 修复此问题。",
+  "state-invalid":
+    "此次登录无法在此完成，未做任何更改。如果你正在连接服务，请重新点击“连接”。",
+  "state-expired":
+    "登录超过了 15 分钟，已被终止，未建立连接。请重新点击“连接”，并在 15 分钟内完成。",
+  declined:
+    "你没有允许 {product} 使用 {service}，因此未建立连接。如需连接，请重新点击“连接”。",
+  "service-refused":
+    "{service} 未允许此连接，或其响应无法信任，因此未建立连接。请确认你使用的是工作账号并重试。如果再次出现，请联系管理员。",
+  "service-refusedForAdmin":
+    "{service} 未允许此连接，或其响应标明的服务不是 {service} 而无法信任，因此未建立连接。请确认该账号属于公司，且 {service} 的设置已完成，然后重试。如果响应标明的是其他服务，请告知 {provider}。",
+  "exchange-failed":
+    "{service} 未能完成登录，因此未建立连接。请重新点击“连接”。",
+  "exchange-failedForAdmin":
+    "{service} 未能完成登录，因此未建立连接。如果再次出现，请在「服务」中检查 {service} 的设置。",
+  unreachable:
+    "{product} 无法访问 {service}，因此未做任何更改。请几分钟后重试。",
+  "not-connected": "没有可更改的 {service} 连接。页面已显示当前状态。",
+  "no-longer-offered":
+    "{product} 已不再提供 {service}，因此无法再次连接。你可以断开它。",
   "service-unknown": "此处不提供该服务。请刷新页面。",
   "setup-needed":
     "公司目前未完成 {service} 的设置，因此无法连接。请联系管理员完成设置，然后重新连接。",

@@ -1629,7 +1629,12 @@ This gateway provides runtime endpoints for agent runs plus custom endpoints for
     app.include_router(capabilities.router)
     app.include_router(mcp.router)
     app.include_router(personal_mcp.router)
+    from app.connections import sign_in_routes
+    from app.connections.access_log import install_callback_log_filter
+
+    install_callback_log_filter()
     app.include_router(connections.router)
+    app.include_router(sign_in_routes.router, prefix="/api/connections", tags=["connections"])
 
     # Durable MCP tasks are scoped to their owning thread.
     app.include_router(mcp_tasks.router)
