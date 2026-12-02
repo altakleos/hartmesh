@@ -23,16 +23,7 @@ on:
       - "skills/public/business-report/**"
       - "backend/tests/skills/**"
       - ".github/workflows/sandbox-image-smoke.yml"
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
-    paths:
-      - "docker/sandbox/**"
-      - "backend/packages/harness/deerflow/community/aio_sandbox/**"
-      - "backend/tests/test_aio_sandbox_local_backend.py"
-      - "skills/public/data-analysis/**"
-      - "skills/public/business-report/**"
-      - "backend/tests/skills/**"
-      - ".github/workflows/sandbox-image-smoke.yml"
+  workflow_call:
 
 concurrency:
   group: sandbox-image-smoke-${{ github.event.pull_request.number || github.ref }}

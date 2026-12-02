@@ -7,6 +7,8 @@ import re
 import subprocess
 from pathlib import Path
 
+from support.ci_paths import trigger_paths
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SU_SHIM = REPO_ROOT / "docker/sandbox/su-shim.sh"
 SANDBOX_DOCKERFILE = REPO_ROOT / "docker/sandbox/Dockerfile"
@@ -265,11 +267,9 @@ def test_sandbox_smoke_builds_and_renders_a_business_report_on_the_built_image()
 
 
 def test_sandbox_smoke_runs_when_a_public_skill_script_changes() -> None:
-    workflow = SANDBOX_SMOKE_WORKFLOW.read_text(encoding="utf-8")
-
-    # Both the push and the pull_request trigger list the skill paths the job exercises.
-    for path in ('"skills/public/data-analysis/**"', '"skills/public/business-report/**"', '"backend/tests/skills/**"'):
-        assert workflow.count(path) == 2, path
+    for event in ("push", "pull_request"):
+        paths = trigger_paths(SANDBOX_SMOKE_WORKFLOW.name, event)
+        assert {"skills/public/data-analysis/**", "skills/public/business-report/**", "backend/tests/skills/**"} <= set(paths)
 
 
 def test_sandbox_smoke_runs_the_slim_services_profile_at_the_tenant_limits() -> None:

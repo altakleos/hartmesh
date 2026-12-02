@@ -3,8 +3,7 @@ name: Unit Tests
 on:
   push:
     branches: [ 'main', '*-dev' ]
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_call:
 
 concurrency:
   group: unit-tests-${{ github.event.pull_request.number || github.ref }}
@@ -18,7 +17,7 @@ jobs:
     # The main job installs --extra postgres; this job proves the documented
     # contributor path (uv sync --group dev, no extras) still collects the
     # whole suite, so optional-dependency imports must stay lazy.
-    if: github.event.pull_request.draft == false
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
@@ -46,7 +45,7 @@ jobs:
         run: uv run pytest --collect-only -q
 
   backend-unit-tests:
-    if: github.event.pull_request.draft == false
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     # Collection, tests and cleanup share this deadline. The twelve-shard
     # qualification run reached 95% before one job timed out, and another
