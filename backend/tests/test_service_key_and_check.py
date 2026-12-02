@@ -27,7 +27,7 @@ async def test_key_probe_before_storage_and_public_host_outage(installation, mon
         assert service_id == "stripe" and provided == values
         return ["read"]
 
-    monkeypatch.setattr(probes, "probe_key", check)
+    monkeypatch.setattr(probes, "probe_service_key", check)
     view = await probes.put_key(service, "stripe", "ana", values)
     assert seen == [0] and view["method"] == "key" and view["state"] == "connected"
     assert not any(v in json.dumps(view) for v in values.values())
@@ -48,7 +48,7 @@ async def test_check_selects_only_the_owner_and_verification_never_leaks_names(i
         _seed(db, "a" * 32, owner="ana")
         _seed(db, "b" * 32, owner="ben")
     check = AsyncMock(return_value={"state": "connected", "tool_count": 2, "tool_names": ["read", "write"], "problem": None})
-    monkeypatch.setattr(probes, "probe_saved", check)
+    monkeypatch.setattr(probes, "probe_connection", check)
     result = await probes.check(service, "gmail", "personal", "ana")
     assert result["tool_names"] == ["read", "write"]
     check.assert_awaited_once_with("a" * 32, verification=True)

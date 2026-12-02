@@ -7,6 +7,7 @@ from sqlalchemy import select
 
 from app.connections.store import ConnectionRefusal, unavailable
 from app.gateway.persistent_writes import run_drained_write
+from deerflow.mcp.service_connections import ServiceConnectionUnavailable, probe_connection, probe_service_key
 from deerflow.persistence.service_connections.model import ConnectionServiceRow, ServiceConnectionRow
 from deerflow.persistence.service_connections.sql import ServiceConnectionRepository
 from deerflow.utils.file_io import run_file_io
@@ -51,18 +52,6 @@ def _key_name(service, service_id):
         return _key_target(service, db, service_id).name
 
 
-async def probe_key(service_id, values):
-    from deerflow.mcp.service_connections import probe_service_key
-
-    return await probe_service_key(service_id, values)
-
-
-async def probe_saved(row_id, *, verification):
-    from deerflow.mcp.service_connections import probe_connection
-
-    return await probe_connection(row_id, verification=verification)
-
-
 def _save_key(service, service_id, actor, values):
     with service.store.transaction(write=True) as db:
         _key_target(service, db, service_id, writing=True)
@@ -87,15 +76,11 @@ async def put_key(service, service_id, actor, values):
         raise unavailable(service.reason)
     name = await run_file_io(_key_name, service, service_id)
     try:
-        await probe_key(service_id, values)
+        await probe_service_key(service_id, values)
     except ValueError:
         raise InvalidConnectionFields("Invalid connection fields.") from None
-    except Exception as exc:
-        from deerflow.mcp.service_connections import ServiceConnectionUnavailable
-
-        if isinstance(exc, ServiceConnectionUnavailable):
-            raise _refusal(exc.reason, name) from None
-        raise
+    except ServiceConnectionUnavailable as exc:
+        raise _refusal(exc.reason, name) from None
     return await run_drained_write("save checked company key", _save_key, (ConnectionRefusal,), service, service_id, actor, values)
 
 
@@ -112,15 +97,11 @@ async def check(service, service_id, scope, owner):
         raise unavailable(service.reason)
     row_id, name = await run_file_io(_check_target, service, service_id, scope, owner)
     try:
-        result = await probe_saved(row_id, verification=service.verification)
-    except Exception as exc:
-        from deerflow.mcp.service_connections import ServiceConnectionUnavailable
-
-        if isinstance(exc, ServiceConnectionUnavailable):
-            if exc.reason == "removed":
-                raise ConnectionRefusal("not-connected", "There is no such connection.", status=404) from None
-            raise _refusal(exc.reason, name) from None
-        raise
+        result = await probe_connection(row_id, verification=service.verification)
+    except ServiceConnectionUnavailable as exc:
+        if exc.reason == "removed":
+            raise ConnectionRefusal("not-connected", "There is no such connection.", status=404) from None
+        raise _refusal(exc.reason, name) from None
     if not service.verification:
         result = {key: value for key, value in result.items() if key != "tool_names"}
     return result

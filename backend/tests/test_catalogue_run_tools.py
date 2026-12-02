@@ -57,7 +57,7 @@ async def test_run_discovery_loads_both_scopes_without_crossing_a_file_name(monk
     personal = definition("b" * 32, scope="personal")
     tool = SimpleNamespace(name="my_gmail_read")
     discover = AsyncMock(return_value=SimpleNamespace(tools=[tool], reason=None, definition=personal))
-    monkeypatch.setattr(service_tools, "_discover", discover)
+    monkeypatch.setattr(service_tools, "discover_service_connection", discover)
     tools, config = await service_tools.discover_available({"gmail": company, "my_gmail": personal}, {"gmail"})
     assert tools == [tool] and list(config.mcp_servers) == ["my_gmail"]
     discover.assert_awaited_once_with("my_gmail", expected_definition=personal)
@@ -67,3 +67,16 @@ def test_forged_file_metadata_does_not_issue_a_stored_connection(monkeypatch):
     monkeypatch.setattr(connections, "_stored_company_definitions", dict)
     (item,) = connections._connections({"mcpServers": {"fake": {"type": "http", "url": "https://legacy.test", "service_connection": {"scope": "company", "unusable": "switched-off"}}}})
     assert item.catalogue is None and item.reason is None
+
+
+def test_unavailable_service_database_keeps_by_address_company_grants(monkeypatch):
+    from deerflow.agent_instances.contract import Refusal
+    from deerflow.mcp import service_connections
+
+    def unavailable():
+        raise Refusal("Connections database is unavailable.", reason="sign-in-unavailable", status=503)
+
+    monkeypatch.setattr(service_connections, "get_connection_store", lambda: object())
+    monkeypatch.setattr(service_connections, "stored_definitions", unavailable)
+    (found,) = connections._connections({"mcpServers": {"old": {"type": "http", "url": "https://old.example"}}})
+    assert found.name == "old" and found.catalogue is None

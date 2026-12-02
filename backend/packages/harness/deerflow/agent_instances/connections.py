@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from urllib.parse import urlsplit
 
-from deerflow.agent_instances.contract import AgentConflict
+from deerflow.agent_instances.contract import AgentConflict, Refusal
 from deerflow.capabilities.runtime import installation_id
 from deerflow.config.extensions_config import (
     ExtensionsConfig,
@@ -156,13 +156,15 @@ def _selector(name, identity, binding):
 
 
 def _stored_company_definitions():
-    from deerflow.mcp.service_connections import get_connection_store
-
-    if get_connection_store() is None:
-        return {}
     from deerflow.mcp.service_connections import stored_definitions
 
-    return stored_definitions()
+    try:
+        return stored_definitions()
+    except Refusal as exc:
+        if exc.reason != "sign-in-unavailable":
+            raise
+        # Existing by-address grants have no database dependency.
+        return {}
 
 
 def _connections(raw, *, include_stored=True):
