@@ -1,0 +1,81 @@
+"""Session-scoped configuration of services from the packaged catalogue."""
+
+from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi.exceptions import RequestValidationError
+from fastapi.routing import APIRoute
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictBool
+
+from app.connections.store import unavailable
+from app.gateway.auth_disabled import AUTH_SOURCE_SESSION
+from app.gateway.deps import get_current_user_from_request, is_admin_user
+from app.gateway.persistent_writes import run_drained_write
+from deerflow.agent_instances.company import NotAdministrator
+from deerflow.agent_instances.contract import Refusal
+
+
+class ConnectionRoute(APIRoute):
+    def get_route_handler(self):
+        original = super().get_route_handler()
+
+        async def handler(request: Request):
+            try:
+                response = await original(request)
+            except RequestValidationError:
+                # Default request-validation responses can include the submitted credentials.
+                raise HTTPException(422, "Invalid connection settings.") from None
+            response.headers["Cache-Control"] = "private, no-store"
+            return response
+
+        return handler
+
+
+router = APIRouter(prefix="/api/connections", tags=["connections"], route_class=ConnectionRoute)
+
+
+class SwitchRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    enabled: StrictBool
+
+
+class ClientRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    client_id: str = Field(min_length=1, max_length=255)
+    client_secret: SecretStr | None = Field(default=None, min_length=1, max_length=1000)
+
+
+async def connection_caller(request: Request):
+    if getattr(request.state, "auth_source", AUTH_SOURCE_SESSION) != AUTH_SOURCE_SESSION:
+        raise HTTPException(401, "Sign in to manage connections.")
+    return await get_current_user_from_request(request)
+
+
+async def _administrator(request: Request, *, needs_host: bool = False):
+    caller = await connection_caller(request)
+    service = getattr(request.app.state, "connection_service", None)
+    if service is None:
+        raise unavailable("no-database")
+    if service.reason in {"no-secret", "no-database"} or (needs_host and service.reason == "no-public-host"):
+        raise unavailable(service.reason)
+    if not await is_admin_user(request):
+        raise NotAdministrator()
+    return service, str(caller.id)
+
+
+@router.put("/services/{service_id}")
+async def switch_service(service_id: str, body: SwitchRequest, request: Request):
+    service, actor = await _administrator(request)
+    return await run_drained_write("set connection service switch", service.set_enabled, (Refusal,), service_id, body.enabled, actor=actor)
+
+
+@router.put("/clients/{client_key}")
+async def set_client(client_key: str, body: ClientRequest, request: Request):
+    service, actor = await _administrator(request, needs_host=True)
+    secret = body.client_secret.get_secret_value() if body.client_secret is not None else None
+    return await run_drained_write("save connection client", service.set_client, (Refusal,), client_key, body.client_id, secret, actor=actor)
+
+
+@router.delete("/clients/{client_key}", status_code=204)
+async def clear_client(client_key: str, request: Request):
+    service, _ = await _administrator(request)
+    await run_drained_write("clear connection client", service.clear_client, (Refusal,), client_key)
+    return Response(status_code=204)

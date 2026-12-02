@@ -1321,8 +1321,17 @@ def _commit_mcp_config_write(
     transition even if another writer is waiting to re-add an identical server.
     """
     from deerflow.agent_instances.connections import preserve_registry_bindings
+    from deerflow.mcp.service_catalog import load_service_catalog
 
-    preserve_registry_bindings(_raw_mcp_servers(previous_raw), _raw_mcp_servers(raw_data))
+    previous_servers = _raw_mcp_servers(previous_raw)
+    servers = _raw_mcp_servers(raw_data)
+    new_names = servers.keys() - previous_servers.keys()
+    if new_names:
+        reserved = {entry.id for entry in load_service_catalog().valid_entries()}
+        for name in sorted(new_names):
+            if name.startswith("my_") or name in reserved:
+                raise HTTPException(409, f'A connection added by address is already called {name}. Remove it under "Add by address", or add it again under another name, then try again.')
+    preserve_registry_bindings(previous_servers, servers)
     candidate = _validate_extensions_config_candidate(
         raw_data,
         check_installation_ids=check_installation_ids,

@@ -95,6 +95,7 @@ EMPTY_DEFAULT_KEYS = {"HARTMESH_PRIVATE_ENDPOINTS"}
 # scripts. See tests/test_compose_operator_models.py.
 PASSTHROUGH_KEYS = {
     "HARTMESH_AGENT_CONNECTIONS",
+    "HARTMESH_CONNECTION_VERIFY",
     "HARTMESH_SYNTHS_PER_USER",
     "HARTMESH_BATCHES",
     "HARTMESH_TELEGRAM",
@@ -1958,7 +1959,9 @@ def test_summary_line_reports_missing_secret(render_config: ModuleType, tmp_path
     args = ["--template", str(TEMPLATE), "--catalog", str(CATALOG), "--output", str(output), *(["--check"] if check else [])]
     assert render_config.main(args) == 0
     captured = capsys.readouterr()
-    assert f"agents=on; {fragment}; sign-in=" in captured.out
+    before_sign_in, separator, _ = captured.out.partition("; sign-in=")
+    assert separator
+    assert f"agents=on; {fragment}; connections=" in before_sign_in
     assert "x" * 31 not in captured.out + captured.err
     assert output.exists() is not check
 
@@ -2050,3 +2053,24 @@ def test_deployment_wide_telegram_routes_refused_in_bundle(render_config: Module
             assert response.json()["detail"] == "Channel provider is not enabled"
     assert not path.exists()
     assert repo.mock_calls == []
+
+
+@pytest.mark.parametrize(("host", "expected"), [("company.example.com", "https://company.example.com"), ("127.0.0.1", None), ("host", None), ("", None), ("123.456", None)])
+def test_connections_use_the_public_host_and_an_explicit_verification_setting(render_config, host, expected):
+    """Only a public hostname permits sign-in and only an explicit test setting offers undated entries."""
+    env = {**_base_environ(), "HARTMESH_PUBLIC_HOST": host, "HARTMESH_CONNECTION_VERIFY": "on"}
+    document, _ = render_config.render(yaml.safe_load(TEMPLATE.read_text(encoding="utf-8")), (), env)
+    assert document["connection_sign_in"] == {"public_base_url": expected, "verification": True}
+    assert "not set" in render_config.connection_summary(document, env)
+    summary = render_config.connection_summary(document, {**env, "HARTMESH_PROVIDER_KEYS_SECRET": "a" * 32})
+    assert summary == ("connections=on; " if expected else "connections=on, no sign-in (HARTMESH_PUBLIC_HOST is not a public host name); ")
+
+
+def test_connections_refuse_template_overrides_and_invalid_verification_values(render_config):
+    """A customer template cannot opt into test services or replace the callback origin."""
+    template = yaml.safe_load(TEMPLATE.read_text(encoding="utf-8"))
+    with pytest.raises(render_config.RenderError, match="HARTMESH_CONNECTION_VERIFY must be `on` or absent"):
+        render_config.render(template, (), {**_base_environ(), "HARTMESH_CONNECTION_VERIFY": "true"})
+    template["connection_sign_in"] = {"verification": True}
+    with pytest.raises(render_config.RenderError, match="template `connection_sign_in`"):
+        render_config.render(template, (), _base_environ())

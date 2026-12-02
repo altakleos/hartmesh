@@ -245,6 +245,18 @@ class AgentConnectionsConfig(BaseModel):
         return value is True
 
 
+class ConnectionSignInConfig(BaseModel):
+    """Public browser return origin and installation-only verification setting."""
+
+    public_base_url: str | None = None
+    verification: bool = False
+
+    @field_validator("verification", mode="before")
+    @classmethod
+    def _explicit_verification(cls, value):
+        return value is True
+
+
 class AppConfig(BaseModel):
     """Config for the DeerFlow application"""
 
@@ -346,6 +358,7 @@ class AppConfig(BaseModel):
         description="Provider-agnostic knowledge capability and custom-agent scope-selection configuration",
     )
     agent_connections: AgentConnectionsConfig = Field(default_factory=AgentConnectionsConfig)
+    connection_sign_in: ConnectionSignInConfig = Field(default_factory=ConnectionSignInConfig)
     agents_api: AgentsApiConfig = Field(default_factory=AgentsApiConfig, description="Custom-agent management API configuration")
     acp_agents: dict[str, ACPAgentConfig] = Field(default_factory=dict, description="ACP-compatible agent configuration")
     subagents: SubagentsAppConfig = Field(default_factory=SubagentsAppConfig, description="Subagent runtime configuration")
