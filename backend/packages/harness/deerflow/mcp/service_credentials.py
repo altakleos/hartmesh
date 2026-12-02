@@ -18,7 +18,7 @@ from deerflow.mcp.service_http import ServiceTransportError, access_expiry, post
 from deerflow.persistence.channel_leases.sql import db_now
 from deerflow.persistence.service_connections.model import ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow
 from deerflow.persistence.service_connections.sql import ServiceConnectionRepository
-from deerflow.persistence.user.access import RoleLimitRow, issuer_key, limited_role
+from deerflow.persistence.user.access import holds_admin_role
 from deerflow.persistence.user.model import UserRow
 
 logger = logging.getLogger("deerflow.mcp.service_connections")
@@ -56,12 +56,7 @@ class Access:
 
 def _needs(store, db, definition, row, entry, reason=None):
     user = db.get(UserRow, row.owner_user_id) if row.owner_user_id else None
-    administrator = bool(user and user.system_role == "admin")
-    if administrator and user.oauth_id and user.oauth_provider:
-        limits = select(RoleLimitRow.role).where(RoleLimitRow.subject == user.oauth_id)
-        if user.oauth_issuer:
-            limits = limits.where(RoleLimitRow.issuer == issuer_key(user.oauth_issuer))
-        administrator = all(limited_role(user.system_role, limit) == "admin" for limit in db.scalars(limits))
+    administrator = holds_admin_role(db, user)
     client = db.get(ConnectionClientRow, entry.client_key) if entry.client == "provided" and user else None
     needs_setup = entry.client == "provided" and (not client or client.refused_at is not None or store.inspect_client(client) is None or getattr(store, "return_address", client.redirect_uri) != client.redirect_uri)
     return ConnectionNeedsReconnect(definition, reason or row.state_reason, administrator=administrator, setup_needed=needs_setup)

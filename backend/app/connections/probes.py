@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 
 from sqlalchemy import select
 
+from app.connections.authority import lock_company_administrator
 from app.connections.store import ConnectionRefusal, unavailable
 from app.gateway.persistent_writes import run_drained_write
 from deerflow.mcp.service_connections import ServiceConnectionUnavailable, probe_connection, probe_service_key
@@ -54,6 +55,8 @@ def _key_name(service, service_id):
 
 def _save_key(service, service_id, actor, values):
     with service.store.transaction(write=True) as db:
+        if not lock_company_administrator(db, actor):
+            raise ConnectionRefusal("not-administrator", "Only an administrator can do this.", status=403)
         _key_target(service, db, service_id, writing=True)
         ServiceConnectionRepository(db).save_connection(
             service_id=service_id,

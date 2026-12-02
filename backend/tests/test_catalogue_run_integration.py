@@ -121,6 +121,8 @@ async def test_checked_key_gateway_routes_fence_admin_owner_fields_and_connectio
     from deerflow.agent_instances.contract import Refusal
 
     env = installation("highlevel")
+    with env.store.transaction(write=True) as db:
+        db.add(UserRow(id="reader", email="reader@example.test", system_role="admin"))
     service = ConnectionService(env.store, verification=True, return_address=None, secret="set", read_extensions=lambda: {})
     app = FastAPI()
     app.state.connection_service = service

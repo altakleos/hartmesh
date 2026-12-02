@@ -25,7 +25,12 @@ import type {
 } from "@/core/connections/types";
 import type { Translations } from "@/core/i18n/locales/types";
 
-import { ActionDialog, CompanyWarning, ServiceName } from "./parts";
+import {
+  ActionDialog,
+  CompanyWarning,
+  ServiceLimit,
+  ServiceName,
+} from "./parts";
 
 export function stateHelp(
   copy: Translations["connections"],
@@ -107,10 +112,13 @@ export function AccountRow({
   const reconnect = c && canReconnect(row, c, admin);
   const help = c ? stateHelp(copy, row, c, admin) : "";
   const connectHelp = c ? copy.reconnectHelp : copy.connectHelp;
-  const removalGuidance =
-    row.service_id === "gmail" || row.service_id === "google-calendar"
-      ? copy.disconnect.removeAtGoogle
-      : copy.disconnect.removeThere;
+  let removalGuidance = copy.disconnect.removeThere;
+  if (row.service_id === "gmail" || row.service_id === "google-calendar") {
+    removalGuidance =
+      scope === "company"
+        ? copy.company.removeAtGoogle
+        : copy.disconnect.removeAtGoogle;
+  }
   const label = c
     ? copy.reconnect
     : method === "key"
@@ -144,9 +152,7 @@ export function AccountRow({
         )}
       </div>
       {row.description && <p>{row.description[language]}</p>}
-      {row.limited[scope] &&
-        row.service_id === "gmail" &&
-        scope === "company" && <p>{copy.limits.gmail.company}</p>}
+      <ServiceLimit row={row} scope={scope} />
       {c?.state === "connected" && (
         <>
           {scope === "personal" ? (
@@ -222,7 +228,7 @@ export function AccountRow({
       {error && !dialog && <p role="alert">{error}</p>}
       {dialog === "company" && (
         <CompanyWarning
-          name={row.name}
+          row={row}
           busy={busy}
           onClose={close}
           onConfirm={start}

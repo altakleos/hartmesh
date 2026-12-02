@@ -34,6 +34,8 @@ def test_published_operator_guide_covers_setup_and_restoring_authority():
         "connections.cancelled",
     ):
         assert text in section
+    for removed, remaining in (("Gmail", "Google Calendar"), ("Google Calendar", "Gmail")):
+        assert any(f"Disconnect {removed}" in step and f"renew {remaining}" in step for step in section.splitlines())
     assert "#HARTMESH_CONNECTION_VERIFY=on" in (ROOT / "deploy/compose/.env.example").read_text(encoding="utf-8")
 
 
