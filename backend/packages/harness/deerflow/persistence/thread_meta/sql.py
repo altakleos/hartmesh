@@ -432,6 +432,8 @@ class ThreadMetaRepository(ThreadMetaStore):
         metadata: dict,
         *,
         touch: bool = True,
+        display_name: str | None = None,
+        remove_metadata_keys: tuple[str, ...] = (),
         user_id: str | None | _AutoSentinel = AUTO,
     ) -> None:
         """Merge ``metadata`` into ``metadata_json``.
@@ -475,11 +477,15 @@ class ThreadMetaRepository(ThreadMetaStore):
                         mine.pinned = own[THREAD_PINNED_METADATA_KEY] is True
                     if THREAD_ARCHIVED_METADATA_KEY in own:
                         mine.archived = own[THREAD_ARCHIVED_METADATA_KEY] is True
-                if not metadata:
+                if not metadata and display_name is None and not remove_metadata_keys:
                     await session.commit()
                     return
             merged = dict(row.metadata_json or {})
             merged.update(metadata)
+            for key in remove_metadata_keys:
+                merged.pop(key, None)
+            if display_name is not None:
+                row.display_name = display_name
             row.metadata_json = merged
             if touch:
                 row.updated_at = datetime.now(UTC)

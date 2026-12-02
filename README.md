@@ -1576,6 +1576,10 @@ version requires configuration changes, run `make config-upgrade` before restart
 See [the development guide](CONTRIBUTING.md#development-environment-setup)
 for the commands for each mode.
 
+Participants can rename a synth conversation even while the synth is paused.
+The web client sends the title to `PATCH /api/threads/{thread_id}`. The title
+changes for everyone in the conversation. Pins and archive choices are personal.
+
 To continue a thread paused at a static `interrupt_before` or `interrupt_after`
 breakpoint, submit `input: null` (or omit `input`) to its `/runs`, `/runs/wait`,
 or `/runs/stream` endpoint. This continues pending graph work with the source

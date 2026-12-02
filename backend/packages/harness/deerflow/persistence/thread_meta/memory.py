@@ -195,13 +195,17 @@ class MemoryThreadMetaStore(ThreadMetaStore):
             record["updated_at"] = now_iso()
             await self._store.aput(THREADS_NS, thread_id, record)
 
-    async def update_metadata(self, thread_id: str, metadata: dict, *, touch: bool = True, user_id: str | None | _AutoSentinel = AUTO) -> None:
+    async def update_metadata(self, thread_id: str, metadata: dict, *, touch: bool = True, display_name: str | None = None, remove_metadata_keys: tuple[str, ...] = (), user_id: str | None | _AutoSentinel = AUTO) -> None:
         async with self._thread_locks.hold(thread_id):
             record = await self._get_owned_record(thread_id, user_id, "MemoryThreadMetaStore.update_metadata")
             if record is None:
                 return
             merged = dict(record.get("metadata") or {})
             merged.update(metadata)
+            for key in remove_metadata_keys:
+                merged.pop(key, None)
+            if display_name is not None:
+                record["display_name"] = display_name
             record["metadata"] = merged
             if touch:
                 record["updated_at"] = now_iso()

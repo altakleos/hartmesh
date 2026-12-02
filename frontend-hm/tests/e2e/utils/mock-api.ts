@@ -955,13 +955,16 @@ export function mockLangGraphAPI(page: Page, options?: MockAPIOptions) {
       );
       const body = route.request().postDataJSON() as {
         metadata?: Record<string, unknown>;
+        title?: string;
       };
       const matchingThread = threads.find(
         (thread) => thread.thread_id === threadId,
       );
       const updated = body.metadata
         ? patchThreadMetadata(threadId, body.metadata)
-        : matchingThread;
+        : typeof body.title === "string"
+          ? patchThreadTitle(threadId, body.title)
+          : matchingThread;
       if (!updated) {
         return route.fulfill({
           status: 404,
