@@ -108,8 +108,9 @@ answer. A confirmation shows the copied filename, and the copy stays in the
 receiving chat's uploads. Giving a file
 to a synth asks for confirmation. The copy stays in the receiving conversation’s
 folder. Only its participants can open it. Save to library makes a copy available
-to everyone with access to the synth. If the owner enables a company connection,
-the synth can send files it reads to that service. The owner can update the brief
+to everyone with access to the synth. If the library is unavailable, the save
+button reports which file could not be saved. If the owner enables a company
+connection, the synth can send files it reads to that service. The owner can update the brief
 and sharing, pause, resume or delete the synth.
 Messages that supply a valid time zone give the model the person's current local
 date and UTC offset without adding that context to the saved conversation.
