@@ -47,7 +47,7 @@ async def test_partial_result_refresh_keeps_real_file_ack_and_updates_card(work_
         assert "已完成" in calls[-1].parameters["text"]
     else:
         assert "result.txt" not in calls[-1].parameters["text"]
-    assert e.native_reads == ["library/result.txt"]
+    assert e.native_reads == [e.result_path]
     async with e.db.sessions() as reader:
         assert (await reader.get(TelegramOutboxRow, identity)).state == "sent"
 
@@ -212,7 +212,7 @@ async def test_partial_album_refresh_survives_restart_and_keeps_unsent_hash(work
             space_id=e.source_space.id,
             expected_generation=e.source_space.generation,
             operation_id=uuid4().hex,
-            path="library/picture.png",
+            path="shared/picture.png",
             content=png_header(3, 3),
             expected_sha256=hashlib.sha256(png_header(2, 2)).hexdigest(),
         )

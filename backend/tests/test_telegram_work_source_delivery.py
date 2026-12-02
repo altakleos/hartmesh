@@ -248,7 +248,7 @@ async def test_reference_access_is_rechecked_with_the_claim_before_sdk_dispatch(
     await e.human.respond(
         actor=e.actor,
         request_id=request["id"],
-        request=Respond(operation_id=uuid4().hex, expected_request_revision=1, expected_assignment_revision=1, text="Review this reference.", sources=[WorkSource(space_id=space_id, path="private-guide.txt")]),
+        request=Respond(operation_id=uuid4().hex, expected_request_revision=1, expected_assignment_revision=1, text="Review this reference.", sources=[WorkSource(space_id=space_id, path="shared/guide.txt")]),
     )
     e.identity = await e.plans.plan(e.link, request_id=request["id"], dedupe_key="ev:" + uuid4().hex)
     sources = WorkRequestSources(reader=e.reader, outbox=e.channel._services.outbox, callbacks=e.channel._services.callbacks)

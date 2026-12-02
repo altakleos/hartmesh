@@ -221,7 +221,7 @@ async def test_comment_card_rechecks_referenced_space_before_sdk(work_delivery, 
             expected_request_revision=body["expected_request_revision"],
             expected_assignment_revision=body["expected_assignment_revision"],
             text="Referenced comment",
-            sources=[WorkSource(space_id=space_id, path="private-guide.txt")],
+            sources=[WorkSource(space_id=space_id, path="shared/guide.txt")],
         ),
     )
     e.identity = e.outcome_identity = await plans.plan(e.link, act_id, guard=await guard_for(e))

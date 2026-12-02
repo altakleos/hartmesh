@@ -9,6 +9,7 @@ from deerflow.agent_instances.human_input import HumanInput
 from deerflow.agent_instances.human_input_contract import CreateRequest
 from deerflow.agent_instances.work import AgentWork
 from deerflow.agent_instances.work_contract import DelegateWork
+from deerflow.features.resources import StorageFeatureLinkRow
 from deerflow.persistence.agent_instances.human_input import HumanInputEventRow, HumanInputReadRow, HumanInputRequestRow, HumanInputResponseRow
 from deerflow.persistence.agent_instances.model import AgentDefinitionRevisionRow, AgentInstanceRow, AgentLifecycleRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow, AgentWorkRow
@@ -45,7 +46,7 @@ async def previous_owner(e, person):
 
 
 async def other_space(e, *people):
-    """A Space that is no synth's Home, which these people may read."""
+    """The linked Company shared Space with grants for the supplied people."""
     from uuid import uuid4
 
     from deerflow.persistence.spaces.model import SpaceGrantRow, SpaceRow
@@ -54,8 +55,9 @@ async def other_space(e, *people):
     async with e.db.sessions.begin() as writer:
         home = await writer.get(SpaceRow, e.instance.home_id)
         values = {column.name: getattr(home, column.name) for column in SpaceRow.__table__.columns}
-        writer.add(SpaceRow(**{**values, "id": identity, "backing_handle": uuid4().hex, "name": "Evidence"}))
+        writer.add(SpaceRow(**{**values, "id": identity, "backing_handle": uuid4().hex, "name": "Evidence", "custody_kind": "company", "custodian_id": None, "custodian_kind": None}))
         await writer.flush()
+        writer.add(StorageFeatureLinkRow(namespace="hm.company-space", key="company", space_id=identity))
         for person in people:
             writer.add(SpaceGrantRow(space_id=identity, principal_kind="human", subject_id=person, permissions=1))
     return identity
@@ -68,7 +70,7 @@ async def work_environment(db, monkeypatch):
     from deerflow.config import app_config
 
     monkeypatch.setattr(app_config, "peek_loaded_app_config", lambda: e.live.config)
-    models = (AgentLifecycleRow, AgentWorkRow, AgentWorkAttemptRow, AgentWorkEventRow, HumanInputRequestRow, HumanInputResponseRow, HumanInputEventRow, HumanInputReadRow)
+    models = (AgentLifecycleRow, AgentWorkRow, AgentWorkAttemptRow, AgentWorkEventRow, HumanInputRequestRow, HumanInputResponseRow, HumanInputEventRow, HumanInputReadRow, StorageFeatureLinkRow)
     async with db.engine.begin() as connection:
         await connection.run_sync(lambda sync: Base.metadata.create_all(sync, tables=[model.__table__ for model in models]))
     snapshot = DefinitionSnapshot.capture(owner_id=e.live.id, config={"name": "analyst", "work_policy": {"enabled": True}}, soul="Review documentation.")

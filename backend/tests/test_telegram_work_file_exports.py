@@ -1,7 +1,6 @@
 """Work result files use canonical outcome sources and current human grants."""
 
 from dataclasses import replace
-from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
@@ -59,23 +58,26 @@ async def work_exports(work_delivery, tmp_path, monkeypatch, request):
     await e.files.write(actor=e.instance.principal, space_id=e.home.id, expected_generation=e.home.generation, operation_id=uuid4().hex, path="library/result.txt", content=b"verified result", create=True)
     e.source_space = e.home
     if external or album or mode in {"external", "review_album"}:
-        from deerflow.spaces.contract import Custody, MutationMode
+        from deerflow.persistence.spaces.model import SpaceGrantRow
+        from deerflow.spaces.contract import Custody, MutationMode, Permission
 
-        e.source_space = await e.files.create(actor=e.actor, name="Shared evidence", custody=Custody.personal(e.actor), mode=MutationMode.NATIVE)
-        await e.files.mkdir(actor=e.actor, space_id=e.source_space.id, expected_generation=e.source_space.generation, operation_id=uuid4().hex, path="library")
-        await e.files.write(actor=e.actor, space_id=e.source_space.id, expected_generation=e.source_space.generation, operation_id=uuid4().hex, path="library/result.txt", content=b"external result", create=True)
-    sources = [WorkSource(space_id=e.source_space.id, path="library/result.txt")]
+        shared = await e.files.assign(kind="company", actor=None, name="Shared evidence", custody=Custody.company(), mode=MutationMode.NATIVE)
+        async with e.db.sessions.begin() as writer:
+            writer.add(SpaceGrantRow(space_id=shared, principal_kind="human", subject_id=e.actor.subject_id, permissions=int(Permission.READ | Permission.WRITE | Permission.EXPORT)))
+        e.source_space = await e.files.registry.get(actor=e.actor, space_id=shared)
+        await e.files.write(actor=e.actor, space_id=e.source_space.id, expected_generation=e.source_space.generation, operation_id=uuid4().hex, path="shared/result.txt", content=b"external result", create=True)
+    e.result_path = "library/result.txt" if e.source_space.id == e.home.id else "shared/result.txt"
+    sources = [WorkSource(space_id=e.source_space.id, path=e.result_path)]
     if album or mode == "review_album":
         from test_telegram_output_planning import png_header
 
         sources = []
         for space, actor in ((e.home, e.instance.principal), (e.source_space, e.actor)):
-            await e.files.write(actor=actor, space_id=space.id, expected_generation=space.generation, operation_id=uuid4().hex, path="library/picture.png", content=png_header(2, 2), create=True)
-            sources.append(WorkSource(space_id=space.id, path="library/picture.png"))
+            path = "library/picture.png" if space == e.home else "shared/picture.png"
+            await e.files.write(actor=actor, space_id=space.id, expected_generation=space.generation, operation_id=uuid4().hex, path=path, content=png_header(2, 2), create=True)
+            sources.append(WorkSource(space_id=space.id, path=path))
     if mode == "review_empty":
         sources = []
-    # A result reported before sources were limited to shared places; these tests deliver its files.
-    e.human.work._admit_sources = AsyncMock()
     review = {"review_required": True} if mode in {"review", "review_album", "review_empty", "waiting", "unrouted"} else {"review_required": False} if mode == "done" else {}
     record = await e.human.work.delegate(actor=e.actor, instance_id=e.instance.id, request=DelegateWork(operation_id=uuid4().hex, objective="Report the findings", success_criteria="Provide evidence", **review))
     conversations = e.http_app.state.agent_conversations
@@ -382,5 +384,5 @@ async def test_result_source_outside_agent_home_never_substitutes_home_bytes(wor
     e = work_exports
     access = await prepare(e)
     assert await access.read(max_bytes=50) == b"external result"
-    assert e.export_calls == [(e.actor, e.source_space.id, "library/result.txt", 50)]
+    assert e.export_calls == [(e.actor, e.source_space.id, "shared/result.txt", 50)]
     assert e.source_space.id != e.instance.home_id
