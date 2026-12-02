@@ -20,7 +20,8 @@ export function serviceGroups(
   scope: Scope | "services",
   reason: Unavailability,
 ) {
-  const groups = new Map<string, ServiceView[]>();
+  const available = new Map<string, ServiceView[]>();
+  const retained = new Map<string, ServiceView[]>();
   for (const row of services) {
     if (
       scope !== "services" &&
@@ -29,13 +30,17 @@ export function serviceGroups(
     )
       continue;
     const key = row.category ?? "";
+    const groups =
+      scope === "company" && row.status !== "on" ? retained : available;
     const group = groups.get(key) ?? [];
     group.push(row);
     groups.set(key, group);
   }
   const rank = (key: string) =>
     categories.includes(key) ? categories.indexOf(key) : categories.length;
-  return Array.from(groups).sort(([a], [b]) => rank(a) - rank(b));
+  return [available, retained].flatMap((groups) =>
+    Array.from(groups).sort(([a], [b]) => rank(a) - rank(b)),
+  );
 }
 export function canReconnect(
   service: ServiceView,

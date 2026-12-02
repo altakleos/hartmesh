@@ -135,6 +135,62 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 describe("Connections settings", () => {
+  it.each(["en-US", "zh-CN"] as const)(
+    "shows company authority and Gmail limits in both %s confirmations",
+    async (locale) => {
+      mock.role = "admin";
+      const zh = locale === "zh-CN";
+      const company = {
+        ...c,
+        state: "needs-reconnect" as const,
+        state_reason: "token-refused" as const,
+      };
+      for (const fromConversation of [false, true]) {
+        mock.load.mockResolvedValue(
+          catalog([{ ...gmail, company: fromConversation ? company : null }]),
+        );
+        mount(
+          fromConversation ? (
+            <ReconnectCards
+              cards={[
+                {
+                  kind: "reconnect",
+                  scope: "company",
+                  owner_user_id: null,
+                  service_id: "gmail",
+                  service_name: "Gmail",
+                },
+              ]}
+            />
+          ) : (
+            <ConnectionsSettingsPage />
+          ),
+          locale,
+        );
+        const action = fromConversation
+          ? zh
+            ? "重新连接"
+            : "Reconnect"
+          : zh
+            ? "为公司连接"
+            : "Connect for the company";
+        fireEvent.click(await screen.findByRole("button", { name: action }));
+        const lines = [...screen.getByRole("dialog").querySelectorAll("p")].map(
+          (p) => p.textContent,
+        );
+        expect(lines.at(-2)).toMatch(
+          zh ? /属于公司的账号/ : /account that belongs to the company/,
+        );
+        expect(lines.at(-1)).toBe(
+          zh
+            ? "公司的 Gmail 连接可以读取邮件、添加标签和撰写草稿，但不能发送、回复或转发。"
+            : "The company's Gmail connection can read mail, label it and write drafts. It cannot send, reply or forward.",
+        );
+        expect(mock.start).not.toHaveBeenCalled();
+        cleanup();
+      }
+    },
+  );
   it("keeps read-only company status and protects a personal account needing administrator repair", async () => {
     mock.load.mockResolvedValue(
       catalog([

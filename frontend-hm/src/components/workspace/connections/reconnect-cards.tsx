@@ -121,9 +121,9 @@ function Card({
         </Button>
       )}
       {error && !confirm && <p role="alert">{error}</p>}
-      {confirm && action && (
+      {confirm && action && row && (
         <CompanyWarning
-          name={name}
+          row={row}
           busy={busy}
           error={error}
           onConfirm={start}
