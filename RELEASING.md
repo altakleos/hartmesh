@@ -363,8 +363,10 @@ version number. Two jobs run per dispatch:
 `way_back=snapshot` restores the disk copy with the older bundle and its own `.env`:
 `ai list`, `ai status`, the pending operations, every Home and the conversations must
 be as saved, and a file must open. An upgrade that turns agents into synths refuses
-`way_back=bundle` before it starts; between two releases with synths, `bundle` puts the
-older bundle on the upgraded data. Read `upgrade-rehearsal.json` in each job's
+`way_back=bundle` before it starts. Between two releases with synths, `bundle`
+confirms Gateway shutdown and runs `ai check-rollback` with PostgreSQL and the
+Space mounts still available. It then puts the older bundle on the upgraded
+data. Read `check-rollback.json` and `upgrade-rehearsal.json` in each job's
 artifact: every check is `passed`, `failed`, `not-run` or `not-applicable`, and only
 `passed` counts.
 

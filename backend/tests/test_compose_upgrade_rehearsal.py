@@ -44,6 +44,7 @@ import pytest
 if os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("HARTMESH_VERIFY_UPGRADE_REHEARSAL") != "1":
     pytest.skip("requires the hosted upgrade rehearsal", allow_module_level=True)
 
+from _compose_gateway_restart import start_gateway, stop_gateway
 from _compose_upgrade_rehearsal import (
     ACCESS,
     AGENTS,
@@ -930,12 +931,46 @@ def new_runs(r):
 # The ways back -----------------------------------------------------------------------------------------------------
 
 
+def check_bundle_rollback(r):
+    """Run the current bundle's offline check with its database and Space mounts available."""
+    bundle = r.candidate
+    # An operator close retains a journal for the next Gateway startup to reconcile.
+    stop_gateway(bundle)
+    start_gateway(bundle, r.person("admin"))
+    agents_ready(r)
+    stop_gateway(bundle)
+    result = bundle.run(
+        "run",
+        "--rm",
+        "--no-deps",
+        "-T",
+        "--entrypoint",
+        "sh",
+        "gateway",
+        "/opt/hartmesh/gateway/as-user.sh",
+        "/app/backend/.venv/bin/python",
+        "-m",
+        "app.gateway.agent_instances",
+        "check-rollback",
+        check=False,
+        timeout=300,
+    )
+    (r.directory / "check-rollback.log").write_text(result.stdout + result.stderr, encoding="utf-8")
+    assert result.returncode == 0 and result.stdout.strip(), result.stdout[-2000:] + result.stderr[-2000:]
+    document = json.loads(result.stdout.splitlines()[-1])
+    assert document["command"] == "check-rollback" and document["returncode"] == 0, document
+    assert document["checked"] == document["total"] and document["blocked"] == 0 and document["blockers"] == [], document
+    r.write("check-rollback.json", document)
+    return document
+
+
 def way_back_by_bundle(r, phase):
     """The older bundle on the upgraded data, between two releases of the same kind."""
-    stop_and_quiesce(r, r.candidate, "candidate")
     heads = r.evidence.document["database_head"]
 
     def older_starts():
+        phase["rollback_check"] = check_bundle_rollback(r)
+        stop_and_quiesce(r, r.candidate, "candidate", close=False)
         try:
             bring_up(r, r.older, "older-on-upgraded-data", wait_timeout=180 if heads["before"] != heads["after"] else 900)
         except AssertionError:
@@ -1176,7 +1211,11 @@ def test_phase_4_the_way_back_restores_the_older_release(rehearsal):
     phase["fstab"] = fstab()
     # Use the older release again where nothing was left paused.
     agents_ready(r)
-    phase["runs"] = {label: run_and_present(r.person(r.readers[label]), r.threads[label]) for label in OBSERVED[r.data]}
+    phase["runs"] = {}
+    for label in OBSERVED[r.data]:
+        thread = r.threads[label]
+        presented = synth_path(thread, "outputs", "acceptance.txt") if r.data == "synths" else PRESENTED
+        phase["runs"][label] = run_and_present(r.person(r.readers[label]), thread, presented=presented)
     phase["completed"] = True
     r.checks.require_none_failed(failed)
     phase["passed"] = True
