@@ -1,13 +1,7 @@
 name: Jev Plugin Package
 
 on:
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
-    paths:
-      - 'examples/deerflow-extension-jev-context/**'
-      - 'backend/packages/extension-api/**'
-      - 'backend/packages/harness/deerflow/extensions/**'
-      - '.github/workflows/jev-plugin-package.yml'
+  workflow_call:
   push:
     branches: [main, "*-dev"]
     paths:
@@ -25,7 +19,7 @@ concurrency:
 
 jobs:
   installed-package:
-    if: github.event.pull_request.draft == false
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

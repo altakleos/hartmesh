@@ -6,14 +6,17 @@ on:
     paths:
       - "backend/**"
       - ".github/workflows/backend-blocking-io-tests.yml"
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
-    paths:
-      - "backend/**"
-      - ".github/workflows/backend-blocking-io-tests.yml"
+  workflow_call:
+  workflow_dispatch:
+    inputs:
+      shards:
+        description: Number of duration-balanced shards for a hosted comparison
+        type: choice
+        options: ["6", "28"]
+        default: "6"
 
 concurrency:
-  group: blocking-io-${{ github.event.pull_request.number || github.ref }}
+  group: blocking-io-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -22,13 +25,12 @@ permissions:
 jobs:
   blocking-io-shard:
     name: backend-blocking-io (${{ matrix.shard }})
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28]
+        shard: ${{ fromJSON(inputs.shards == '28' && '[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28]' || '[1,2,3,4,5,6]') }}
 
     steps:
       - name: Checkout
@@ -49,14 +51,49 @@ jobs:
         working-directory: backend
         run: uv sync --group dev
 
+      - name: Collect the unsharded test inventory
+        if: matrix.shard == 1
+        working-directory: backend
+        env:
+          PYTHONPATH: .
+          BLOCKING_IO_REPORT: expected.json
+        run: uv run pytest -p scripts.blocking_io_evidence --collect-only -q tests/blocking_io
+
       - name: Run blocking IO regression tests
         working-directory: backend
-        run: make test-blocking-io SPLITS=28 GROUP=${{ matrix.shard }}
+        env:
+          PYTEST_ADDOPTS: -p scripts.blocking_io_evidence
+          BLOCKING_IO_REPORT: shard-${{ matrix.shard }}.json
+        run: make test-blocking-io SPLITS=${{ strategy.job-total }} GROUP=${{ matrix.shard }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: strict-io-shard-${{ matrix.shard }}
+          path: |
+            backend/expected.json
+            backend/shard-${{ matrix.shard }}.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
 
   backend-blocking-io:
     needs: [blocking-io-shard]
-    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
+    if: always()
     runs-on: ubuntu-latest
     steps:
       - name: Require every strict IO shard
         run: test "${{ needs.blocking-io-shard.result }}" = success
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: strict-io-shard-*
+          path: strict-io-results
+          merge-multiple: true
+      - name: Compare all reported node IDs with the unsharded collection
+        run: python3 backend/scripts/blocking_io_evidence.py verify strict-io-results "${{ inputs.shards == '28' && 28 || 6 }}" --write-summary outcomes.json >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: strict-io-outcomes-${{ github.run_attempt }}
+          path: outcomes.json
+          if-no-files-found: error
+          retention-days: 7
