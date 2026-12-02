@@ -382,6 +382,14 @@ checks operator, administrator and member views, and attempts to enable each
 undated service on the running Gateway. Its normal configuration must refuse
 every undated service and keep newly introduced switches off.
 
+The `agents` job also opens a separate populated SQLite database using the
+older, candidate, then older backend image. Each runs its installed migrations
+with networking disabled. For a snapshot return, the older image reads a
+SQLite backup made before the upgrade. For a bundle return, it reads the
+candidate's written data. The artifact `sqlite-connections.json` records the
+image digests, schema revisions, row counts and content hashes for all three
+phases. The database and fixture credentials stay outside the artifact.
+
 `way_back=snapshot` restores the disk copy with the older bundle and its own `.env`:
 `ai list`, `ai status`, the pending operations, every Home and the conversations must
 be as saved, and a file must open. An upgrade that turns agents into synths refuses
