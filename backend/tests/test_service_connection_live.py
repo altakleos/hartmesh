@@ -56,3 +56,15 @@ async def test_public_google_tool_inventory_contains_the_packaged_allowlists(ser
     for inventory in (entry.tools.personal, entry.tools.company, entry.tools.shared_synth):
         if inventory:
             assert set(inventory) <= names
+
+
+@pytest.mark.parametrize("service_id", GOOGLE)
+async def test_google_rejects_an_unissued_bearer_during_tool_discovery(service_id):
+    entry = CATALOGUE.entry(service_id)
+    # Check uses credentialed discovery. Anonymous listing alone cannot establish
+    # whether the provider will detect an unusable credential at that point.
+    headers = {"Accept": "application/json, text/event-stream", "Authorization": "Bearer hartmesh-unissued-qualification-value"}
+    request = {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}
+    async with personal_httpx_client_factory(timeout=httpx.Timeout(15)) as client:
+        async with client.stream("POST", entry.mcp_url, headers=headers, json=request) as response:
+            assert response.status_code == 401
