@@ -107,10 +107,13 @@ export function AccountRow({
   const reconnect = c && canReconnect(row, c, admin);
   const help = c ? stateHelp(copy, row, c, admin) : "";
   const connectHelp = c ? copy.reconnectHelp : copy.connectHelp;
-  const removalGuidance =
-    row.service_id === "gmail" || row.service_id === "google-calendar"
-      ? copy.disconnect.removeAtGoogle
-      : copy.disconnect.removeThere;
+  let removalGuidance = copy.disconnect.removeThere;
+  if (row.service_id === "gmail" || row.service_id === "google-calendar") {
+    removalGuidance =
+      scope === "company"
+        ? copy.company.removeAtGoogle
+        : copy.disconnect.removeAtGoogle;
+  }
   const label = c
     ? copy.reconnect
     : method === "key"
