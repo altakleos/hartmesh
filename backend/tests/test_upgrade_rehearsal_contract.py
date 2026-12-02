@@ -783,6 +783,18 @@ def test_bundle_way_back_names_the_refusal_of_a_gateway_that_does_not_know_the_h
     source = source_of("way_back_by_bundle")
     assert "is not known to this build" in source and "rehearse way_back=snapshot" in source
     assert "database_head(r.older) == heads['after']" in source
+    assert source.index("check_bundle_rollback(r)") < source.index("stop_and_quiesce(") < source.index("bring_up(")
+
+
+def test_bundle_way_back_checks_rollback_on_the_stopped_candidate_before_quiescing_the_mounts():
+    source = source_of("check_bundle_rollback")
+    assert source.index("stop_gateway(bundle)") < source.index("start_gateway(") < source.index("agents_ready(r)") < source.rindex("stop_gateway(bundle)")
+    assert source.rindex("stop_gateway(bundle)") < source.index("'run', '--rm', '--no-deps', '-T'")
+    assert "'/opt/hartmesh/gateway/as-user.sh'" in source and "'check-rollback'" in source
+    assert "document['blocked'] == 0" in source
+    restored = source_of(PHASE_TESTS[3])
+    assert "synth_path(thread, 'outputs', 'acceptance.txt') if r.data == 'synths' else PRESENTED" in restored
+    assert "presented=presented" in restored
 
 
 def test_only_a_run_waits_for_agent_execution_and_an_installation_without_agents_never_does():
