@@ -10,7 +10,7 @@ from test_telegram_work_status import status_attempt
 from test_telegram_work_status_delivery import prepare
 from test_work_attention_pages import work_pages as work_pages
 
-from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramCallbackRow, TelegramOutboxRow
+from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramCallbackRow, TelegramOutboxRow, TelegramPersonSettingsRow
 
 
 @pytest.mark.asyncio
@@ -249,6 +249,12 @@ async def test_status_replacement_clears_only_the_previous_actual_keyboard(work_
 
 async def stopped_status(e, *, mode="update"):
     from test_agent_work_records import command
+
+    # Keep materialization and dispatch on the same local date without changing lease ages.
+    # Status plans refresh on a calendar change, which is not part of the Stop proof.
+    timezone = "UTC" if 6 <= e.sender.outbox.clock().hour < 18 else "Etc/GMT-12"
+    async with e.db.sessions.begin() as writer:
+        (await writer.get(TelegramPersonSettingsRow, e.link.owner_user_id)).timezone = timezone
 
     if mode in {"root", "revealed"}:
         from _telegram_bot_test_support import ManualClock

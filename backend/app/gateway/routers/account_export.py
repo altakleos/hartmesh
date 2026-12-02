@@ -15,7 +15,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.responses import JSONResponse, StreamingResponse
 
-from app.gateway.account_export import AccountExportService, ExportRefused
+from app.gateway.account_export import AccountExportService, ExportAccessChanged, ExportRefused
 from app.gateway.auth.mode import require_live_account
 from app.gateway.routers.auth import require_session_source
 from deerflow.utils.file_io import await_drained, run_file_io
@@ -58,21 +58,29 @@ async def start_export(request: Request) -> Any:
                 sources = await NativeFileSources.prepare(request, actor)
         except _ERRORS as exc:
             raise _http_error(exc) from None
+    service = _service(request)
     try:
-        job = _service(request).start(person, native_sources=sources) if sources is not None else _service(request).start(person)
+        for _ in range(2):
+            job = service.start(person, native_sources=sources)
+            document = job.document()
+            if await service.retain_synth_access(job):
+                return document
     except ExportRefused as exc:
         return JSONResponse(status_code=status.HTTP_429_TOO_MANY_REQUESTS, content={"detail": exc.detail, "code": exc.code}, headers={"Retry-After": "60"})
-    return job.document()
+    raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=ExportAccessChanged().detail)
 
 
 @router.get("")
 async def export_status(request: Request) -> Any:
     """How the caller's export is going, and its parts once ready."""
     person = _person(request)
-    job = _service(request).status(str(person.id))
-    if job is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No export in progress")
-    return job.document()
+    service = _service(request)
+    job = service.status(str(person.id))
+    if job is not None:
+        document = job.document()
+        if await service.retain_synth_access(job):
+            return document
+    raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No export in progress")
 
 
 class _PartResponse(StreamingResponse):
@@ -108,7 +116,9 @@ async def download_part(number: int, request: Request) -> StreamingResponse:
         from deerflow.spaces.backings import BackingUnavailable
 
         try:
-            await service.validate_job(download.job)
+            await service.validate_download(download.job)
+        except ExportAccessChanged as exc:
+            raise HTTPException(status_code=409, detail=exc.detail) from None
         except BackingUnavailable:
             raise files_unavailable("space-unverified") from None
         except _ERRORS as exc:
@@ -153,6 +163,8 @@ async def download_part(number: int, request: Request) -> StreamingResponse:
                 return
             if not chunk:
                 complete = True
+                return
+            if not await service.retain_synth_access(download.job) or not current():
                 return
             yield chunk
 

@@ -34,7 +34,13 @@ async def test_account_download_open_read_and_close_leave_the_event_loop(monkeyp
     job = SimpleNamespace(user_id="alice", parts=[Source()], native_sources=None, cancel=threading.Event())
     download = SimpleNamespace(job=job, path=job.parts[0], number=1, size=4)
     ended = []
-    service = SimpleNamespace(open_part=lambda *_args: download, validate_job=AsyncMock(), status=lambda _owner: job, close_part=lambda _download, **kwargs: ended.append(kwargs["complete"]))
+    service = SimpleNamespace(
+        open_part=lambda *_args: download,
+        validate_download=AsyncMock(),
+        retain_synth_access=AsyncMock(return_value=True),
+        status=lambda _owner: job,
+        close_part=lambda _download, **kwargs: ended.append(kwargs["complete"]),
+    )
     request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(account_export=service)), state=SimpleNamespace())
     monkeypatch.setattr(account_export, "_person", lambda _request: SimpleNamespace(id="alice"))
     response = await account_export.download_part(1, request)
