@@ -2,17 +2,27 @@
 
 import asyncio
 import json
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from urllib.parse import parse_qs
+from uuid import uuid4
 
+import httpx
 import pytest
 from sqlalchemy import select
-from support.service_gateway import PROFILES, ROOT, local_gateway
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from support.service_gateway import ORIGIN, PROFILES, ROOT, local_gateway
 from test_service_connection_setup import installation as installation
 
+from app.gateway import deps
+from app.gateway.auth import config as auth_config
+from app.gateway.auth.jwt import create_access_token
+from app.gateway.auth.local_provider import LocalAuthProvider
+from app.gateway.auth.repositories.sqlite import SQLiteUserRepository
 from deerflow.mcp import service_connections as runtime
 from deerflow.mcp.personal_network import personal_httpx_client_factory
-from deerflow.persistence.service_connections.model import ConnectionClientRow, ServiceConnectionRow
+from deerflow.persistence.service_connections.model import ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow
+from deerflow.persistence.user.model import UserRow
 from deerflow.runtime.user_context import reset_current_user, set_current_user
 from deerflow.tools.tools import get_available_tools
 
@@ -70,6 +80,75 @@ async def ordinary_tool(entry, provider, scope="company"):
 
 def counts(provider):
     return len(provider.bodies("/mcp")), len(provider.bodies("/token"))
+
+
+def assert_recorded_action(row, projection, prefix, actor, start, end):
+    assert getattr(row, f"{prefix}_by") == projection[f"{prefix}_by"] == actor
+    stored = getattr(row, f"{prefix}_at")
+    if stored.tzinfo is None:  # SQLite returns UTC without an offset.
+        stored = stored.replace(tzinfo=UTC)
+    assert start <= stored <= end
+    assert datetime.fromisoformat(projection[f"{prefix}_at"]) == stored
+
+
+@pytest.mark.asyncio
+async def test_authenticated_switch_setup_and_reconnect_persist_each_actor_and_action_time(installation, monkeypatch, tmp_path):
+    build, sessions, _ = installation
+    first, second = str(uuid4()), str(uuid4())
+    with local_gateway(sessions, build().store.cipher, tmp_path, monkeypatch, actor_id=None) as configure:
+        env = configure("gmail")
+        entry = env.entries[0]
+        provider = env.providers[entry.id]
+        with sessions.begin() as db:
+            url = db.get_bind().url
+            for actor, email in [(first, "ana@example.com"), (second, "ben@example.com")]:
+                db.add(UserRow(id=actor, email=email, system_role="admin"))
+        auth_db = create_async_engine(url.set(drivername="sqlite+aiosqlite") if url.get_backend_name() == "sqlite" else url)
+        try:
+            accounts = LocalAuthProvider(SQLiteUserRepository(async_sessionmaker(auth_db)))
+            monkeypatch.setattr(deps, "get_local_provider", lambda: accounts)
+            monkeypatch.setattr(auth_config, "_auth_config", auth_config.AuthConfig(jwt_secret="fixture-only-connection-audit-secret"))
+            async with env.client as ana, httpx.AsyncClient(transport=httpx.ASGITransport(app=env.app), base_url=ORIGIN) as ben:
+                assert (await ana.get(ROOT)).status_code == 401
+                ana.cookies.set("access_token", create_access_token(first))
+                ben.cookies.set("access_token", create_access_token(second))
+
+                before_switch = datetime.now(UTC)
+                assert (await ana.put(f"{ROOT}/services/gmail", json={"enabled": True})).status_code == 200
+                before_setup = datetime.now(UTC)
+                assert (await ben.put(f"{ROOT}/clients/google", json={"client_id": provider.client_id, "client_secret": provider.client_secret})).status_code == 200
+                before_connection = datetime.now(UTC)
+                await connect(ana, entry, provider)
+                before_reconnect = datetime.now(UTC)
+                [view] = (await ben.get(ROOT)).json()["services"]
+                with sessions() as db:
+                    original = db.scalars(select(ServiceConnectionRow)).one()
+                    connection_id = original.id
+                    assert_recorded_action(original, view["company"], "connected", first, before_connection, before_reconnect)
+
+                await connect(ben, entry, provider, "reconnected")
+                after_reconnect = datetime.now(UTC)
+                [view] = (await ana.get(ROOT)).json()["services"]
+                with sessions() as db:
+                    switch = db.get(ConnectionServiceRow, "gmail")
+                    setup = db.get(ConnectionClientRow, "google")
+                    connection = db.scalars(select(ServiceConnectionRow)).one()
+                    assert connection.id == connection_id
+                    assert_recorded_action(switch, view, "enabled", first, before_switch, before_setup)
+                    assert_recorded_action(setup, view["setup"], "set", second, before_setup, before_connection)
+                    assert_recorded_action(connection, view["company"], "connected", second, before_reconnect, after_reconnect)
+
+                before_disable = datetime.now(UTC)
+                assert (await ben.put(f"{ROOT}/services/gmail", json={"enabled": False})).status_code == 200
+                before_rotation = datetime.now(UTC)
+                assert (await ana.put(f"{ROOT}/clients/google", json={"client_id": provider.client_id, "client_secret": "replacement"})).status_code == 200
+                after_rotation = datetime.now(UTC)
+                [view] = (await ben.get(ROOT)).json()["services"]
+                with sessions() as db:
+                    assert_recorded_action(db.get(ConnectionServiceRow, "gmail"), view, "enabled", second, before_disable, before_rotation)
+                    assert_recorded_action(db.get(ConnectionClientRow, "google"), view["setup"], "set", first, before_rotation, after_rotation)
+        finally:
+            await auth_db.dispose()
 
 
 @pytest.mark.asyncio

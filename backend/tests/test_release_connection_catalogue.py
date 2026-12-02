@@ -1,9 +1,12 @@
 """A release lists every shipped service, including services awaiting verification."""
 
 import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -48,3 +51,34 @@ def test_packaged_release_report_matches_the_gateways_catalogue():
     pending = ", ".join(entry.id for entry in catalog.valid_entries() if not entry.verified) or "none"
     report = subprocess.check_output([sys.executable, ROOT / "scripts/report_connection_catalogue.py"], text=True)
     assert report.splitlines() == [f"Offered services: {offered}", f"Awaiting verification: {pending}"]
+
+
+@pytest.mark.parametrize(("disclosure", "passes"), [("Calendar remains available.", False), ("Removed Legacy Mail. Existing connections may be disconnected.", True)])
+def test_release_compares_removed_services_with_this_versions_notes(tmp_path, disclosure, passes):
+    def git(*args):
+        subprocess.run(["git", "-c", "user.name=Release Test", "-c", "user.email=release@example.test", *args], cwd=tmp_path, check=True, capture_output=True)
+
+    git("init", "--quiet")
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    for script in ("release_notes.py", "report_connection_catalogue.py"):
+        shutil.copy(ROOT / "scripts" / script, scripts / script)
+    catalog = tmp_path / "backend/packages/harness/deerflow/mcp/service_catalog.json"
+    catalog.parent.mkdir(parents=True)
+    catalog.write_text(json.dumps({"version": 1, "services": [{"id": "legacy-mail", "name": "Legacy Mail", "verified": None}]}), encoding="utf-8")
+    git("add", ".")
+    git("commit", "-m", "Previous service catalogue")
+    git("tag", "v2.1.0+hartmesh.1")
+    catalog.write_text(json.dumps({"version": 1, "services": []}), encoding="utf-8")
+    (tmp_path / "CHANGELOG.md").write_text(f"## [2.1.0+hartmesh.2]\n\n{disclosure}\n\n### Schema changes\n\nNone.\n\n## [2.1.0+hartmesh.1]\n\nLegacy Mail was added.\n", encoding="utf-8")
+    git("add", ".")
+    git("commit", "-m", "Remove a service")
+    command = [sys.executable, scripts / "report_connection_catalogue.py", "--version", "2.1.0+hartmesh.2"]
+    candidate = subprocess.run(command, capture_output=True, text=True)
+    git("tag", "v2.1.0+hartmesh.2")
+    tagged = subprocess.run(command, capture_output=True, text=True)
+    assert (tagged.stdout, tagged.stderr, tagged.returncode) == (candidate.stdout, candidate.stderr, candidate.returncode)
+    assert (candidate.returncode == 0) is passes, candidate.stderr
+    assert "Removed services: legacy-mail" in candidate.stdout
+    if not passes:
+        assert "legacy-mail" in candidate.stderr

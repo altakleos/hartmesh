@@ -59,6 +59,11 @@ workflow requires a nonempty schema section and publishes that release's
 changelog entry as the GitHub Release notes; rerunning it updates those notes
 from the same tagged source.
 
+Run `python3 scripts/report_connection_catalogue.py --version <version>` before
+building the images. It lists offered, pending and removed services and checks
+that this release's notes name each removal by ID or display name. Explain the
+effect on existing connections, and tell users when new scopes require reconnecting.
+
 1. **Choose the version** and write it to every source:
    ```bash
    bash scripts/bump_version.sh 2.1.0+hartmesh.1
