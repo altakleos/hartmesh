@@ -382,6 +382,14 @@ checks operator, administrator and member views, and attempts to enable each
 undated service on the running Gateway. Its normal configuration must refuse
 every undated service and keep newly introduced switches off.
 
+The `agents` job also opens a separate populated SQLite database using the
+older, candidate, then older backend image. Each runs its installed migrations
+with networking disabled. For a snapshot return, the older image reads a
+SQLite backup made before the upgrade. For a bundle return, it reads the
+candidate's written data. The artifact `sqlite-connections.json` records the
+image digests, schema revisions, row counts and content hashes for all three
+phases. The database and fixture credentials stay outside the artifact.
+
 `way_back=snapshot` restores the disk copy with the older bundle and its own `.env`:
 `ai list`, `ai status`, the pending operations, every Home and the conversations must
 be as saved, and a file must open. An upgrade that turns agents into synths refuses
@@ -519,6 +527,15 @@ run starts with the shipped default, then exercises the operator's off/on
 switch. Both use one shared synth's mounted Home, which its owner switches the
 connection on for, a synthetic model and three isolated HTTPS fixtures. A temporary CA is added to each disposable Gateway's trusted
 roots. Two service addresses appear in its private endpoint list.
+
+With both signed image digests, this dispatch also opens the candidate Settings
+in Chromium against a disposable Gateway connection fixture. It signs in to a
+synthetic Gmail account and enters a synthetic Stripe company key, checks and
+uses one read-only tool for each, then disconnects and verifies that both tools
+are unavailable. The browser, packaged applications and provider stubs share
+only loopback. Download `catalogue-lifecycle.json` for the verified build SHA,
+image digests and tool names. Provider accounts and live verification dates
+require the separate checks in the operator's connections runbook.
 
 Read the workflow attempt's `connections.json` and JUnit results for browser,
 assignment, and revocation outcomes. No older bundle is started on the data:

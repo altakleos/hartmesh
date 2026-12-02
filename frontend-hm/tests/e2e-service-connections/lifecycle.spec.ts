@@ -1,3 +1,6 @@
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
+
 import { expect, test } from "@playwright/test";
 
 import { mockLangGraphAPI } from "../e2e/utils/mock-api";
@@ -103,6 +106,21 @@ for (const { profile, scope } of journeys) {
     await expect(row.getByText("Connected", { exact: true })).toBeVisible();
     await row.getByRole("button", { name: "Check", exact: true }).click();
     await expect(row.getByText("It works.", { exact: true })).toBeVisible();
+    const evidence = process.env.CONNECTION_CANDIDATE_EVIDENCE;
+    let operation: { service: string; scope: string; tool: string } | undefined;
+    if (evidence) {
+      const response = await request.post(
+        fixtureURL + "/fixture/call/" + profile.id,
+      );
+      expect(response.status()).toBe(200);
+      operation = (await response.json()) as typeof operation;
+      expect(operation).toEqual({
+        service: profile.id,
+        scope,
+        tool:
+          profile.id === "gmail" ? "get_message" : "get_stripe_account_info",
+      });
+    }
     await row.getByRole("button", { name: "Disconnect", exact: true }).click();
     const confirmation = page.getByRole("dialog", { name: /Disconnect/ });
     if (profile.id === "gmail" || profile.id === "google-calendar") {
@@ -114,5 +132,15 @@ for (const { profile, scope } of journeys) {
       .getByRole("button", { name: "Disconnect", exact: true })
       .click();
     await expect(connect).toBeVisible();
+    if (evidence && operation) {
+      const removed = await request.post(
+        fixtureURL + "/fixture/call/" + profile.id,
+      );
+      expect(removed.status()).toBe(409);
+      await writeFile(
+        join(evidence, profile.id + ".json"),
+        JSON.stringify(operation),
+      );
+    }
   });
 }
