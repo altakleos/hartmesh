@@ -11,13 +11,12 @@ for component in backend frontend; do
   [[ $revision == "$GITHUB_SHA" ]]
 done
 
-scratch=$(mktemp -d)
+scratch=$(mktemp -d "${RUNNER_TEMP:?}/catalogue-lifecycle.XXXXXXXX")
 gateway=''
 frontend=''
 cleanup() {
   if [[ -n $frontend ]]; then docker rm -f "$frontend" >/dev/null; fi
   if [[ -n $gateway ]]; then docker rm -f "$gateway" >/dev/null; fi
-  rm -rf "$scratch"
 }
 trap cleanup EXIT
 gateway=$(docker run -d --pull never --network none --cap-drop ALL --security-opt no-new-privileges \
@@ -39,10 +38,18 @@ done
   cd frontend-hm
   "${namespace[@]}" env -i PATH="$PATH" HOME="$HOME" CONNECTION_FIXTURE_PORT=8001 E2E_FRONTEND_PORT=3000 \
     CONNECTION_CANDIDATE_EVIDENCE="$scratch" ./node_modules/.bin/playwright test \
-    -c playwright.service-connections.config.ts --output="$scratch/browser" --reporter=line \
+    -c playwright.service-connections.config.ts --output="$scratch/browser" --reporter=json \
     --grep '^(.* )?(Gmail|Stripe) connects, checks and disconnects a company account in Settings$' \
-    > "$scratch/browser.log" 2>&1
-) || { echo 'Signed catalogue browser lifecycle failed; no credential-bearing browser output was published.' >&2; exit 1; }
+    > "$scratch/browser.json" 2> "$scratch/browser.log"
+) || {
+  echo 'Signed catalogue browser lifecycle failed.' >&2
+  # Publish the fixed profile name and source line. Keep URLs, browser logs and test data on the ephemeral runner.
+  jq -r '.. | objects | select(has("tests") and has("title")) |
+    (if (.title | startswith("Gmail ")) then "Gmail" elif (.title | startswith("Stripe ")) then "Stripe" else empty end) as $service |
+    .tests[].results[] | select(.status != "passed" and .status != "skipped") |
+    "\($service) failed; reported source line \(.errors[0].location.line // "unknown")"' "$scratch/browser.json" >&2 || true
+  exit 1
+}
 
 jq -es --arg revision "$GITHUB_SHA" --arg backend "$BACKEND_IMAGE" --arg frontend "$FRONTEND_IMAGE" \
   'select(. == [{"service":"gmail","scope":"company","tool":"get_message"},{"service":"stripe","scope":"company","tool":"get_stripe_account_info"}]) |
