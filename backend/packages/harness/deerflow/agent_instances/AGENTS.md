@@ -33,11 +33,10 @@ returns `not-owner`, `ownerless` or `unavailable`. Other readers see switched-on
 names and hosts. Only an administrator who owns the synth sees its account labels.
 Resolve the live file or stored definition and binding before and after the sending receipt.
 
-Synth assembly excludes personal MCP files with `include_mcp=False`.
-Foreground replies admit the sender’s granted catalogue accounts, checking
-membership, grant, service and account at dispatch. Shared synths apply the
-catalogue’s shared tool limit. Helpers, packages, assignments and batch
-follow-ups receive no personal tools.
+Synths exclude personal MCP files (`include_mcp=False`). Only foreground
+replies use the sender’s grants. Recheck membership, grant, service and account
+at dispatch. Shared synths apply the shared tool limit. On denied human admission,
+report `account-off` only for the sender’s own issued tool and confirmed account state.
 
 Idle-only withdrawal shares the resident Home admission lock from the idle
 check through the committed generation change. Release it before physical

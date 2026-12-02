@@ -183,22 +183,30 @@ async def test_refused_call_names_only_its_owner_and_sets_admin_flag(conversatio
 
 
 @pytest.mark.asyncio
-async def test_departure_from_real_shared_conversation_stops_cached_tool(instances, installation, tmp_path, monkeypatch):
-    from _conversation_people_test_support import CAROL, people_case
-    from _storage_spaces_test_support import BOB
+@pytest.mark.parametrize("withdrawal", ["leave", "disable"])
+async def test_departure_or_disabled_sender_stops_cached_tool(instances, installation, tmp_path, monkeypatch, withdrawal):
+    import asyncio
+    from uuid import uuid4
+
+    import _conversation_people_test_support as people
     from sqlalchemy import create_engine, text
     from sqlalchemy.orm import sessionmaker
 
     from app.connections.store import ConnectionStore
+    from app.gateway.auth.repositories.sqlite import SQLiteUserRepository
+    from app.gateway.storage_spaces import human_lookup
     from deerflow.agent_instances.contract import LeftConversation
+    from deerflow.agent_instances.middleware import InstanceAuthorityMiddleware
     from deerflow.mcp.service_connections import get_connection_store, set_connection_store
     from deerflow.persistence.user.access import RoleLimitRow
 
     env = installation("gmail")
-    case = await people_case(instances, monkeypatch)
-    chat = await case.conversation(BOB)
-    await case.add(BOB, chat, CAROL)
-    bound = replace(await case.authority.execution(actor=BOB, thread_id=chat), connection_origin=ConnectionOrigin("message"))
+    sender = PrincipalRef("human", str(uuid4()))
+    monkeypatch.setattr(people, "BOB", sender)
+    case = await people.people_case(instances, monkeypatch, shared_with=(sender, people.CAROL))
+    chat = await case.conversation(sender)
+    await case.add(sender, chat, people.CAROL)
+    bound = replace(await case.authority.execution(actor=sender, thread_id=chat), connection_origin=ConnectionOrigin("message"))
     sf = instances[2]
     url = sf.kw["bind"].url
     if url.get_backend_name() == "postgresql":
@@ -218,34 +226,59 @@ async def test_departure_from_real_shared_conversation_stops_cached_tool(instanc
             id_, _ = ServiceConnectionRepository(db).save_connection(
                 service_id="gmail",
                 scope="personal",
-                owner_user_id=BOB.subject_id,
+                owner_user_id=sender.subject_id,
                 method="sign-in",
                 client_id=env.stub.client_id,
-                connected_by=BOB.subject_id,
+                connected_by=sender.subject_id,
                 connected_at=now,
                 account_label=None,
                 scopes_granted=[],
                 access_expires_at=None,
                 wrap_for_id=lambda id_: (store.cipher.wrap(f"service-connection:{id_}:access", "access-seed"), None),
             )
-            db.add(SynthConnectionGrantRow(agent_instance_id=bound.instance.id, connection_id=id_, user_id=BOB.subject_id, granted_at=now))
+            db.add(SynthConnectionGrantRow(agent_instance_id=bound.instance.id, connection_id=id_, user_id=sender.subject_id, granted_at=now))
         set_connection_store(store)
         _file(tmp_path, monkeypatch)
         monkeypatch.setattr(connection_tools, "connections_enabled", lambda: True)
 
+        events = []
+
         class Journal(RunJournal):
             async def record_connection_call(self, changes):
-                pass
+                events.append(changes)
 
         context = {AGENT_EXECUTION_CONTEXT_KEY: bound, "__run_journal": object.__new__(Journal)}
         monkeypatch.setattr(connection_tools, "_execution_context", lambda: context)
         tools, _ = await connection_tools.issue_connection_tools(bound)
         assert tools
-        assert (await case.leave(BOB, chat)).status_code == 204
+        if withdrawal == "leave":
+            assert (await case.leave(sender, chat)).status_code == 204
+            refusal, reason = LeftConversation, "not-participant"
+        else:
+            accounts = SQLiteUserRepository(sf)
+            case.agents.directory.human = human_lookup(accounts)
+            await accounts.disable_identity(LOCAL_ACCOUNT_ISSUER, sender.subject_id)
+            refusal, reason = connection_tools.ConnectionRefused, "account-off"
         count = len(env.stub.requests)
-        with pytest.raises(LeftConversation) as stopped:
-            await tools[0].ainvoke({"id": "left", "name": tools[0].name, "args": {}, "type": "tool_call"})
-        assert stopped.value.reason == "not-participant" and len(env.stub.requests) == count
+        tool = tools[0]
+        call = {"id": "after", "name": tool.name, "args": {}, "type": "tool_call"}
+        with pytest.raises(refusal) as stopped:
+            await tool.ainvoke(call)
+        assert stopped.value.reason == reason and len(env.stub.requests) == count
+
+        middleware = InstanceAuthorityMiddleware(allowed_tool_names={tool.name}, lead=True)
+        request = SimpleNamespace(runtime=SimpleNamespace(context=context), tool=tool, tool_call=call)
+        unexpected = AsyncMock(side_effect=AssertionError("A refused call cannot be dispatched"))
+        with pytest.raises(refusal) as stopped:
+            await middleware.awrap_tool_call(request, unexpected)
+        assert stopped.value.reason == reason
+        with pytest.raises(refusal) as stopped:
+            await asyncio.to_thread(middleware.wrap_tool_call, request, unexpected)
+        assert stopped.value.reason == reason
+        unexpected.assert_not_called()
+        assert len(env.stub.requests) == count
+        if withdrawal == "disable":
+            assert [(e["outcome"], e["reason"], e["owner_user_id"]) for e in events] == [("refused", "account-off", sender.subject_id)] * 3
     finally:
         set_connection_store(previous)
         engine.dispose()

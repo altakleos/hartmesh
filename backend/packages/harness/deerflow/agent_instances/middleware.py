@@ -9,6 +9,7 @@ from deerflow_extension_api import ContentKind, provenance_kwargs
 from langchain.agents.middleware import AgentMiddleware
 from langchain_core.messages import HumanMessage
 
+from deerflow.agent_instances.contract import AgentDenied, HumanIdentityUnavailable
 from deerflow.agent_instances.conversations import AGENT_EXECUTION_CONTEXT_KEY, AgentExecution
 from deerflow.agents.middlewares.input_sanitization_middleware import neutralize_untrusted_tags
 from deerflow.agents.middlewares.message_utils import insert_after_leading_system_messages
@@ -108,8 +109,6 @@ class InstanceAuthorityMiddleware(AgentMiddleware):
     def _execution(runtime):
         value = (runtime.context or {}).get(AGENT_EXECUTION_CONTEXT_KEY)
         if not isinstance(value, AgentExecution):
-            from deerflow.agent_instances.contract import AgentDenied
-
             raise AgentDenied("The host instance binding is unavailable")
         return value
 
@@ -139,17 +138,38 @@ class InstanceAuthorityMiddleware(AgentMiddleware):
     def _check_tool(self, request):
         name = request.tool_call.get("name")
         if not isinstance(name, str) or name not in self.allowed_tool_names:
-            from deerflow.agent_instances.contract import AgentDenied
-
             raise AgentDenied("This tool is unavailable in the current instance run")
 
+    def _denied_personal_tool(self, request):
+        from deerflow.agent_instances.connection_tools import InstanceConnectionTool
+
+        tool = getattr(request, "tool", None)
+        if isinstance(tool, InstanceConnectionTool) and tool.owner_user_id and tool.name in self.allowed_tool_names and request.tool_call.get("name") == tool.name:
+            return tool
+        return None
+
     def wrap_tool_call(self, request, handler):
-        self._validate_sync(request.runtime)
+        try:
+            self._validate_sync(request.runtime)
+        except HumanIdentityUnavailable:
+            if tool := self._denied_personal_tool(request):
+                from deerflow.agent_instances.memory import _bridge
+
+                try:
+                    _bridge(self._execution(request.runtime).owner_loop, tool.refuse_disabled_sender(request.runtime.context, request.tool_call))
+                except AgentDenied:
+                    pass  # Preserve the original authority refusal if the host loop stopped.
+            raise
         self._check_tool(request)
         return handler(request)
 
     async def awrap_tool_call(self, request, handler):
-        await self._validate_async(request.runtime)
+        try:
+            await self._validate_async(request.runtime)
+        except HumanIdentityUnavailable:
+            if tool := self._denied_personal_tool(request):
+                await tool.refuse_disabled_sender(request.runtime.context, request.tool_call)
+            raise
         self._check_tool(request)
         return await handler(request)
 

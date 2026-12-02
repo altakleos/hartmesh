@@ -356,12 +356,17 @@ async def owned_retry_observation(e):
         yield
 
 
-async def propose(e):
+async def finish_turn(e):
     update = Update.de_json(update_payload(2701, message_id=2701, account=PERSON, text="Review the guide and give me a result to review."), e.channel.bot)
     assert await e.channel.handle_update(update)
     await e.channel._drain_ingress()
     turn = next(iter(e.host.turns._turns.values()))
     await asyncio.wait_for(_finish(turn, e.clock), 45)
+    return turn
+
+
+async def propose(e):
+    turn = await finish_turn(e)
     if e.held_errors:
         raise e.held_errors[0]
     await asyncio.wait_for(_delivered(e.e, e.host, e.clock), 30)

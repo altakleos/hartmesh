@@ -154,6 +154,16 @@ def account_active(db, owner):
     return db.scalar(query.limit(1)) is None
 
 
+def personal_connection_owner_off(row_id, owner):
+    """Classify a denied call without opening credentials or authorizing an operation."""
+    store = get_connection_store()
+    if store is None:
+        return False
+    with store.transaction() as db:
+        row_owner = db.scalar(select(ServiceConnectionRow.owner_user_id).where(ServiceConnectionRow.id == row_id, ServiceConnectionRow.scope == "personal"))
+        return row_owner == owner and not account_active(db, owner)
+
+
 def credentials_unreadable(store, db, row, entry, *, row_open=None):
     if row_open is None:
         row_open = all(opened is not None for _, _, opened in store.inspect_credentials(row))

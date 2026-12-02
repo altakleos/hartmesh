@@ -8,7 +8,7 @@ from _config_singleton_guard import restore_config_singletons  # noqa: F401 -- a
 from _run_output_capture_test_support import capture_environment as capture_environment
 from _run_output_capture_test_support import output_store as output_store
 from _telegram_compose_turn_support import chat_completions_stream, install_provider_wire, render_compose_config
-from _telegram_work_worker_support import WorkerProviderWire, installed_worker, propose
+from _telegram_work_worker_support import WorkerProviderWire, finish_turn, installed_worker, propose
 from sqlalchemy import select
 from support.mcp_endpoint_stubs import EndpointStub
 from test_telegram_supervisor import _supervisor_logging as _supervisor_logging
@@ -73,7 +73,8 @@ async def test_telegram_employee_connection_inventory(capture_environment, monke
 
 
 @pytest.mark.asyncio
-async def test_shared_telegram_synth_uses_only_senders_limited_gmail_and_delivers_no_tool_line(capture_environment, monkeypatch, tmp_path):
+@pytest.mark.parametrize("disable_sender", [False, True])
+async def test_shared_telegram_synth_uses_only_senders_limited_gmail_and_delivers_no_tool_line(capture_environment, monkeypatch, tmp_path, disable_sender):
     from datetime import UTC, datetime
     from types import SimpleNamespace
 
@@ -84,11 +85,13 @@ async def test_shared_telegram_synth_uses_only_senders_limited_gmail_and_deliver
 
     from app.connections.cipher import connections_cipher
     from app.connections.store import ConnectionStore
+    from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
     from deerflow.mcp import personal_network
     from deerflow.mcp.service_catalog import ServiceCatalog, load_service_catalog
     from deerflow.mcp.service_connections import set_connection_store
     from deerflow.persistence.service_connections.model import ConnectionServiceRow, SynthConnectionGrantRow
     from deerflow.persistence.service_connections.sql import ServiceConnectionRepository
+    from deerflow.persistence.user.access import DisabledIdentityRow
 
     await asyncio.to_thread(render_compose_config, tmp_path, monkeypatch, keys={"OPENAI_API_KEY": "sk-synthetic", "HARTMESH_AGENT_CONNECTIONS": "on"}, tweak=lambda config: config.setdefault("agent_connections", {"enabled": True}))
     (tmp_path / "extensions_config.json").write_text('{"mcpServers":{}}', encoding="utf-8")
@@ -131,17 +134,42 @@ async def test_shared_telegram_synth_uses_only_senders_limited_gmail_and_deliver
                         wrap_for_id=lambda row_id: (store.cipher.wrap(f"service-connection:{row_id}:access", "telegram-access"), None),
                     )
                     db.add(SynthConnectionGrantRow(agent_instance_id=worker.instance.id, connection_id=row_id, user_id=owner, granted_at=now))
-                turn = await propose(worker)
+                if disable_sender:
+                    # The first model response requests a tool that was already issued to this sender.
+                    planned = wire.replies[0]
+
+                    def disable_and_reply():
+                        with store.sessions.begin() as db:
+                            db.add(DisabledIdentityRow(issuer=LOCAL_ACCOUNT_ISSUER, subject=owner, disabled_at=now))
+                            db.delete(db.get(SynthConnectionGrantRow, (worker.instance.id, row_id)))
+                        return planned
+
+                    wire.replies[0] = disable_and_reply
+                    await finish_turn(worker)
+                    # Turning off the account can end Telegram's observation before the worker finishes.
+                    async with asyncio.timeout(15):
+                        while True:
+                            async with env.sf() as db:
+                                run_id = await db.scalar(select(RunEventRow.run_id).where(RunEventRow.event_type == "middleware:connection_call"))
+                            if run_id:
+                                break
+                            await asyncio.sleep(0.05)
+                else:
+                    run_id = (await propose(worker)).run_id
                 async with env.sf() as db:
-                    row = await db.get(RunRow, turn.run_id)
-                    assert row.status == "success", row.error
-                    receipts = await db.scalars(select(RunEventRow.content).where(RunEventRow.run_id == turn.run_id, RunEventRow.event_type == "middleware:connection_call").order_by(RunEventRow.seq))
+                    row = await db.get(RunRow, run_id)
+                    receipts = await db.scalars(select(RunEventRow.content).where(RunEventRow.run_id == run_id, RunEventRow.event_type == "middleware:connection_call").order_by(RunEventRow.seq))
                     changes = [json.loads(content)["changes"] for content in receipts]
                 inventory = {tool["function"]["name"] for tool in json.loads(wire.lead_bodies[0])["tools"]}
                 assert "my_gmail_get_message" in inventory and not inventory.intersection({"my_gmail_send_message", "my_gmail_reply", "my_gmail_forward"})
-                assert [(event["outcome"], event["scope"], event["owner_user_id"]) for event in changes] == [("sending", "personal", owner), ("made", "personal", owner)]
                 delivered = [call.parameters.get("text", "") for call in worker.normal.calls if call.endpoint in {"sendMessage", "editMessageText"}]
-                assert any(final in message for message in delivered)
+                if disable_sender:
+                    assert not any(b'"tools/call"' in body for body in stub.bodies("/mcp"))
+                    assert [(e["outcome"], e["reason"], e["scope"], e["owner_user_id"]) for e in changes] == [("refused", "account-off", "personal", owner)]
+                else:
+                    assert row.status == "success", row.error
+                    assert [(e["outcome"], e["scope"], e["owner_user_id"]) for e in changes] == [("sending", "personal", owner), ("made", "personal", owner)]
+                    assert any(final in message for message in delivered)
                 assert all("Gmail" not in message and "my_gmail_" not in message for message in delivered)
             finally:
                 set_connection_store(previous)

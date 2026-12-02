@@ -14,7 +14,22 @@ from sqlalchemy.exc import IntegrityError
 
 from deerflow.agent_instances import agent_access, ownership
 from deerflow.agent_instances.brief import first_revision
-from deerflow.agent_instances.contract import PRIVATE, SHARED, AgentConflict, AgentDenied, AgentInstance, DefinitionSnapshot, InstanceIdentity, LifecyclePending, NotOwner, Ownerless, Refusal, SynthLimit, SynthNoneFree
+from deerflow.agent_instances.contract import (
+    PRIVATE,
+    SHARED,
+    AgentConflict,
+    AgentDenied,
+    AgentInstance,
+    DefinitionSnapshot,
+    HumanIdentityUnavailable,
+    InstanceIdentity,
+    LifecyclePending,
+    NotOwner,
+    Ownerless,
+    Refusal,
+    SynthLimit,
+    SynthNoneFree,
+)
 from deerflow.agent_instances.directory import InstanceDirectory
 from deerflow.config.agents_api_config import company_synth_limit, per_person_synth_limit
 from deerflow.persistence.agent_instances.model import AgentDefinitionRevisionRow, AgentInstanceGrantRow, AgentInstanceRow, AgentLifecycleRow
@@ -73,7 +88,7 @@ class AgentInstances:
         borrowed = getattr(self.directory.human, "in_session", None)
         resolved = await borrowed(actor, session) if session is not None and callable(borrowed) else await self.directory.human(actor)
         if resolved is None or resolved.reference != actor:
-            raise AgentDenied("Agent management requires a current human identity")
+            raise HumanIdentityUnavailable("Agent management requires a current human identity")
         return resolved
 
     async def space_owner(self, space_id):

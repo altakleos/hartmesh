@@ -9,6 +9,7 @@ import logging
 import threading
 from collections import Counter
 from contextvars import ContextVar
+from functools import partial
 
 from langchain.agents.middleware import AgentMiddleware
 from langchain_core.messages import HumanMessage
@@ -16,7 +17,7 @@ from langchain_core.tools import BaseTool
 from langgraph.runtime import get_runtime
 
 from deerflow.agent_instances.connections import current_grant, granted_connections
-from deerflow.agent_instances.contract import AgentConflict, AgentDenied, Refusal
+from deerflow.agent_instances.contract import AgentConflict, AgentDenied, HumanIdentityUnavailable, Refusal
 from deerflow.agent_instances.conversations import AGENT_EXECUTION_CONTEXT_KEY, AgentExecution, ConnectionOrigin
 from deerflow.config.app_config import agent_connections_enabled
 from deerflow.runtime.journal import RunJournal
@@ -191,6 +192,41 @@ class InstanceConnectionTool(BaseTool):
             return ConnectionRefused(reason, guidance=ServiceConnectionUnavailable(reason, service=name).guidance)
         return ConnectionRefused(reason)
 
+    async def _record_call(self, journal, origin, call_id, outcome, reason=None, refused=None):
+        event = {"scope": "company", "call_id": call_id, "connection_id": self.connection_id, "connection_name": self.connection_name, "instance_id": self.instance_id, "origin": origin.kind, "outcome": outcome, "reason": reason}
+        if self.owner_user_id:
+            event.update(scope="personal", owner_user_id=self.owner_user_id)
+            if getattr(refused, "ask_administrator", False):
+                event["ask_administrator"] = True
+        if self.service_id:
+            event.update(service_id=self.service_id, service_name=self.service_name)
+        if origin.package:
+            event["package"] = origin.package
+        try:
+            await journal.record_connection_call(event)
+        except Exception:
+            raise ConnectionRefused("audit-unavailable") from None
+
+    async def refuse_disabled_sender(self, context, call):
+        """Explain a failed host admission only for the requester's own issued tool."""
+        execution = context.get(AGENT_EXECUTION_CONTEXT_KEY)
+        if not self.owner_user_id or not _foreground(execution) or context.get("is_subagent") or self.instance_id != execution.instance.id or self.owner_user_id != execution.requester.subject_id:
+            return
+        from deerflow.mcp.service_connections import personal_connection_owner_off
+
+        try:
+            account_off = await run_file_io(personal_connection_owner_off, self.row_id, self.owner_user_id)
+        except Refusal:
+            return  # An unreadable store cannot establish why the host denied admission.
+        if not account_off:
+            return
+        journal = context.get("__run_journal")
+        call_id = call.get("id")
+        if not isinstance(journal, RunJournal) or not isinstance(call_id, str) or not call_id:
+            raise ConnectionRefused("audit-unavailable")
+        await self._record_call(journal, execution.connection_origin, call_id, "refused", "account-off")
+        raise self._refusal("account-off") from None
+
     def _run(self, *args, **kwargs):
         raise ConnectionRefused("not-available")
 
@@ -218,20 +254,7 @@ class InstanceConnectionTool(BaseTool):
         journal = context.get("__run_journal")
         if not isinstance(journal, RunJournal) or not isinstance(input, dict) or input.get("type") != "tool_call" or not isinstance(input.get("id"), str) or not input["id"]:
             raise ConnectionRefused("audit-unavailable")
-        origin = execution.connection_origin
-        event = {"scope": "company", "call_id": input["id"], "connection_id": self.connection_id, "connection_name": self.connection_name, "instance_id": self.instance_id, "origin": origin.kind}
-        if self.owner_user_id:
-            event.update(scope="personal", owner_user_id=self.owner_user_id)
-        if self.service_id:
-            event.update(service_id=self.service_id, service_name=self.service_name)
-        if origin.package:
-            event["package"] = origin.package
-
-        async def record(outcome, reason=None, refused=None):
-            try:
-                await journal.record_connection_call({**event, "outcome": outcome, "reason": reason, **({"ask_administrator": True} if self.owner_user_id and getattr(refused, "ask_administrator", False) else {})})
-            except Exception:
-                raise ConnectionRefused("audit-unavailable") from None
+        record = partial(self._record_call, journal, execution.connection_origin, input["id"])
 
         async def resolve():
             if not await run_file_io(connections_enabled):
@@ -283,6 +306,8 @@ class InstanceConnectionTool(BaseTool):
             if (await resolve()).server != result.definition:
                 raise ConnectionRefused("changed")
         except (ConnectionRefused, AgentDenied) as exc:
+            if isinstance(exc, HumanIdentityUnavailable):
+                await self.refuse_disabled_sender(context, input)
             # A refusal that is no reason of a call, such as the person having left
             # the conversation, is told as the connection not being available.
             if self.owner_user_id and isinstance(exc, AgentDenied) and exc.reason == "not-participant":
@@ -311,6 +336,8 @@ class InstanceConnectionTool(BaseTool):
         except asyncio.CancelledError:
             raise
         except AgentDenied as exc:
+            if isinstance(exc, HumanIdentityUnavailable):
+                await self.refuse_disabled_sender(context, input)
             if self.owner_user_id and exc.reason == "not-participant":
                 await record("refused", "not-available")
                 raise
