@@ -124,3 +124,6 @@ transport failure can leave the outcome of a call uncertain. The caller
 receives the error without repeating the action. The focused runtime tests
 exercise the MCP transport and rotate a shared grant from independent worker
 processes on SQLite and PostgreSQL.
+
+Personal definitions saved under ordinary-user policy before address writes
+became administrator-only keep their original owner and public-network checks.

@@ -219,7 +219,8 @@ def test_catalog_listing_and_installation_respect_owner(personal_client, monkeyp
         assert "Bearer alice" not in response.text
 
 
-def test_tool_assembly_combines_platform_and_only_current_owner(personal_client, monkeypatch, tmp_path):
+@pytest.mark.parametrize("previous_member_connection", [False, True])
+def test_tool_assembly_combines_platform_and_only_current_owner(personal_client, monkeypatch, tmp_path, previous_member_connection):
     from langchain_core.tools import StructuredTool
 
     from deerflow.tools.mcp_metadata import tag_mcp_tool
@@ -243,6 +244,10 @@ def test_tool_assembly_combines_platform_and_only_current_owner(personal_client,
     config = SimpleNamespace(tools=[], models=[], get_model_config=lambda _: None)
     for user in ("alice", "bob"):
         create(personal_client, user)
+        if previous_member_connection:
+            servers = read_user_mcp_config(user)["mcpServers"]
+            servers["github"]["personal_public_network"] = True
+            _plant_personal(user, servers)
         identity = set_current_user(SimpleNamespace(id=user))
         try:
             tools = get_available_tools(app_config=config)
