@@ -45,6 +45,7 @@ _HOST_PUBLIC_PATH_PREFIXES = (
 )
 _HOST_PUBLIC_EXACT_PATHS = frozenset(
     {
+        "/api/connections/callback",
         "/api/v1/auth/login/local",
         "/api/v1/auth/register",
         "/api/v1/auth/logout",
