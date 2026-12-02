@@ -60,6 +60,11 @@ export function selectConversationReferenceLimit(
 }
 
 export interface FeaturesResponse {
+  connection_sign_in?: {
+    enabled: boolean;
+    reason: string | null;
+    attention: number;
+  };
   conversation_references?: {
     enabled?: unknown;
     max_references?: unknown;

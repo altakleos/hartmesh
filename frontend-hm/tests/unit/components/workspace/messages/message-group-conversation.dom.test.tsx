@@ -7,6 +7,11 @@ const state = rs.hoisted(() => ({
   setOpen: rs.fn(),
   role: "user",
 }));
+rs.mock("@/components/workspace/connections/reconnect-cards", () => ({
+  ReconnectCards: ({ cards }: { cards: { service_name: string }[] }) => (
+    <aside>{cards.map((c) => c.service_name).join(", ")}</aside>
+  ),
+}));
 rs.mock("@/components/workspace/artifacts", () => ({
   useArtifacts: () => ({
     select: state.select,
@@ -294,3 +299,33 @@ test("an inspector opens the historical screenshot as a file without opening a b
     screen.getByRole("link", { name: "Saved view" }).getAttribute("href"),
   ).toContain("/artifacts/mnt/user-data/outputs/view.png");
 });
+
+test.each([null, binding])(
+  "places reconnect cards below both ordinary and synth conversation steps",
+  (agent) => {
+    show(
+      { agent, locked: false, sentence: null },
+      [
+        write,
+        {
+          type: "tool",
+          tool_call_id: "call",
+          id: "refused",
+          name: "write_file",
+          content: "Refused",
+          artifact: {
+            connection_card: {
+              kind: "reconnect",
+              scope: "company",
+              owner_user_id: null,
+              service_id: "crm",
+              service_name: "CRM",
+            },
+          },
+        },
+      ],
+      false,
+    );
+    expect(screen.getByText("CRM").closest("[hidden]")).toBeNull();
+  },
+);

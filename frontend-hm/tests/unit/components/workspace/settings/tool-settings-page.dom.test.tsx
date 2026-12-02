@@ -51,6 +51,7 @@ rs.mock("@/core/i18n/hooks", () => ({
         delete: "Delete",
         edit: "Edit",
       },
+      connections: enUS.connections,
       settings: {
         providerEnablement: "Customization requires provider enablement.",
         tools: {

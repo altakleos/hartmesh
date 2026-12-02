@@ -1945,7 +1945,14 @@ still retain their error or partial-result status.
 
 #### MCP Server
 
-Administrators can open **Settings → Tools → Add connection** to enter a
+Open **Settings → Connections** to sign in to an available service with your own
+account. Use **Check**, **Reconnect**, or **Disconnect** to manage it. The same
+page shows which company connections are working. Administrators can switch
+services on, set up sign-in, and connect an account for the company. A company
+connection can be used in everyone’s chats and in the synths whose owners
+switch it on.
+
+Administrators can open **Settings → Connections → Add by address** to enter a
 remote MCP service’s HTTPS address and optional service-account token.
 **Save and check** reports how many tools the service offers. A failed check
 leaves the connection saved for editing. Use **Check** to try again, or

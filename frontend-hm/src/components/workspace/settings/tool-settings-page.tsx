@@ -64,10 +64,10 @@ export function ToolSettingsPage() {
     error instanceof MCPConfigRequestError && error.isAdminRequired;
   return (
     <SettingsSection
-      title={t.settings.tools.title}
+      title={t.connections.byAddress.heading}
       description={
         <>
-          <p>{t.settings.tools.description}</p>
+          <p>{t.connections.byAddress.help}</p>
           {feature.connections && (
             <p className="mt-2">{t.settings.tools.agentGrantScope}</p>
           )}

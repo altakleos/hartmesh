@@ -1,9 +1,11 @@
 import { DEFAULT_PRODUCT_NAME } from "@/core/product";
 
+import { connectionsZh } from "./connections-zh";
 import type { Translations } from "./types";
 
 export function createZhCN(product: string): Translations {
   return {
+    connections: connectionsZh,
     people: {
       you: "你",
       youInline: "你",
@@ -335,7 +337,7 @@ export function createZhCN(product: string): Translations {
         intro: (name) =>
           `开启公司连接后，${name} 可以在每个对话和任务中使用它。它使用公司的账号。`,
         adminControl: "管理员可以随时更改连接使用的服务和账号。",
-        empty: "公司还没有 MCP 连接。管理员可以在设置中的「工具」里添加。",
+        empty: "公司还没有连接。管理员可以在设置中的「连接」里添加。",
         loadFailed: "无法加载当前连接。",
         writeFailed: "无法确认更改。请先检查当前连接，再决定是否重试。",
         giveTitle: (name, connection) => `为 ${name} 开启 ${connection}？`,
@@ -360,6 +362,11 @@ export function createZhCN(product: string): Translations {
           `${name} 使用这些连接前不会征求任何人的同意。${name} 资料库中的任何内容也可能通过它们发出。`,
         packageOrigin: (source, person) => `由${source}为${person}发起`,
         reasons: {
+          "needs-reconnect": (name) =>
+            `需要重新连接。在管理员于“设置 > 连接”中重新连接之前，${name}无法使用它。`,
+          "no-longer-offered": (name) =>
+            `已不再提供。${name}无法使用它；管理员只能在“设置 > 连接”中断开它。`,
+
           "switched-off": "管理员已关闭此连接。",
           "not-remote": "此连接会启动程序而不是连接到服务，因此无法开启。",
           "per-person-credentials":
@@ -883,12 +890,19 @@ export function createZhCN(product: string): Translations {
           `${name} 使用的公司连接：${names}。`,
         companyNone: (name) => `${name} 未使用任何公司连接。`,
         callRefused: {
+          noLongerOffered: (connection) =>
+            `未使用 ${connection}：${product} 已不再提供该服务。`,
+          busy: (connection) =>
+            `未使用 ${connection}：该连接正在续期且等待超时，因此未发送任何内容。请稍后重试。`,
+          toolNotOffered: (connection) =>
+            `未使用 ${connection}：它不提供该操作。`,
+
           changed: (connection) =>
             `未使用 ${connection}：管理员已关闭或移除它。`,
           notSwitchedOn: (connection, name) =>
             `未使用 ${connection}：${name} 的所有者已为 ${name} 关闭它。`,
           token: (connection) =>
-            `未使用 ${connection}：它的令牌需要更换。管理员可以在“设置 > 工具”中更换。`,
+            `未使用 ${connection}：该服务不再接受它的访问凭据。管理员可以在“设置 > 连接”中处理。`,
           address: (connection) =>
             `未使用 ${connection}：此处不允许使用它的地址。`,
           notConnection: (connection) =>
@@ -1564,11 +1578,11 @@ export function createZhCN(product: string): Translations {
     backgroundTasks: {
       label: "后台任务",
       title: "后台任务",
-      description: "当前对话中的 MCP 长程任务。",
+      description: "当前对话中连接的长时间任务。",
       active: "进行中",
       recent: "最近任务",
       empty: "暂无后台任务",
-      emptyHint: "在当前对话中启动的 MCP 长程任务会显示在这里。",
+      emptyHint: "在当前对话中通过连接启动的长时间任务会显示在这里。",
       loadFailed: "无法加载后台任务",
       retry: "重试",
       cancel: "取消任务",
@@ -2352,7 +2366,7 @@ export function createZhCN(product: string): Translations {
         agentGrantScope:
           "Synth 的所有者可以在该 Synth 的设置标签页为它开启公司连接。开启后，该连接可用于该 Synth 的每个对话和任务。",
         adminRequired: "需要管理员权限才能管理 MCP 工具。",
-        empty: "暂无 MCP 工具。",
+        empty: "尚未按地址添加任何连接。",
         addServer: "添加服务器",
         addServerDescription:
           "粘贴 MCP 服务器提供的 JSON 定义。直接的服务器映射和带 `mcpServers` 外层的写法都可以。已有名称请通过“编辑”修改。",
@@ -2379,7 +2393,7 @@ export function createZhCN(product: string): Translations {
         serverAlreadyExists: "MCP 服务器“{name}”已存在，请使用“编辑”。",
         removeServer: "移除 MCP 服务器",
         removeServerDescription:
-          "确定从 MCP 配置中移除“{name}”吗？它的工具将不再提供给智能体。",
+          "确定移除“{name}”吗？聊天、自定义智能体和 Synth 将无法再使用它的工具。",
         unnamedServer: "（空名称）",
       },
       subagents: {
