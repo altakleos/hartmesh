@@ -360,6 +360,19 @@ version number. Two jobs run per dispatch:
   conversation and file, settles the waiting moves as the runbook says, and runs again.
 - `no-agents`: an installation that offered no agents gets synths from absent keys.
 
+Between two releases with synths, both jobs also create an enabled company
+connection by address, a switched-off company connection and a personal
+definition. The job with synths grants the enabled connection to a shared synth.
+The older and candidate Gateways call its authenticated local MCP tool. If the
+older image includes the sign-in schema, the rehearsal seeds switches, a client,
+company and personal accounts and a pending sign-in with the installation's
+wrapping key. The candidate must open the existing ciphertext and preserve each
+row. Newly added connection or grant tables must start empty. Use
+`way_back=snapshot` when either schema is introduced. The candidate then writes
+new credential data and, where applicable, a personal synth grant. The restored
+older image must recover exactly the saved rows, definitions and grants. The
+evidence includes counts and digests.
+
 `way_back=snapshot` restores the disk copy with the older bundle and its own `.env`:
 `ai list`, `ai status`, the pending operations, every Home and the conversations must
 be as saved, and a file must open. An upgrade that turns agents into synths refuses

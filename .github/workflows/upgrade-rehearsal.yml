@@ -147,7 +147,7 @@ jobs:
           # Gateway port checks run in its namespace; keep this host listener
           # outside the shipped sandbox's host-port allocation range.
           export HARTMESH_MODEL_BARRIER_DIR="$EVIDENCE"
-          nohup python3 -c 'from http.server import ThreadingHTTPServer; from runpy import run_path; ThreadingHTTPServer(("0.0.0.0", 18080), run_path("docker/acceptance/provider.py")["Handler"]).serve_forever()' > "$EVIDENCE/provider.log" 2>&1 &
+          nohup python3 backend/tests/_compose_upgrade_provider.py > "$EVIDENCE/provider.log" 2>&1 &
           for _ in $(seq 1 20); do curl -fsS http://127.0.0.1:18080/health && break; sleep 0.5; done
           curl -fsS -o /dev/null http://127.0.0.1:18080/health
 

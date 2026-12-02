@@ -97,7 +97,7 @@ DEFAULT_SYNTHS, DEFAULT_SYNTHS_PER_USER, DEFAULT_SYNTH_GIB = 10, 5, 1
 def scenario_env(scenario: str) -> dict[str, str]:
     if scenario not in SCENARIOS:
         raise ValueError(f"unknown scenario {scenario!r}")
-    return {**BASE_ENV, **SCENARIO_ENV[scenario]}
+    return {**BASE_ENV, **SCENARIO_ENV[scenario], "HARTMESH_PROVIDER_KEYS_SECRET": "rehearsal-only-connection-wrapping-secret", "HARTMESH_PRIVATE_ENDPOINTS": "host.docker.internal:18080"}
 
 
 def render_env(values: Mapping[str, str]) -> str:
@@ -1095,6 +1095,8 @@ CHECKS = {
     "waiting-moves-finish": CheckSpec(UPGRADE, AGENTS_ONLY, "ai settle and an offline resize let every waiting move finish"),
     "new-runs-work": CheckSpec(ALL_PAIRS, EVERY_SCENARIO, "new runs on the candidate present their file"),
     "agents-keep-their-identity": CheckSpec(SAME, EVERY_SCENARIO, "ai list names each synth, its owner and its Space as before"),
+    "connection-data-through-upgrade": CheckSpec(SAME, EVERY_SCENARIO, "old by-address definitions, tokens and grants work, encrypted rows survive and new tables are empty"),
+    "connection-data-after-restore": CheckSpec(SAME, EVERY_SCENARIO, "the restored older image has its exact saved connection data and no candidate-only changes", frozenset({"snapshot"})),
     "existing-data-unchanged": CheckSpec(ALL_PAIRS, EVERY_SCENARIO, "conversations and the files their runs presented open unchanged before any new run; Homes the upgrade does not move are unchanged"),
     "older-bundle-on-upgraded-data": CheckSpec(SAME, EVERY_SCENARIO, "the older bundle starts on the upgraded data", frozenset({"bundle"})),
     "restored-older-release": CheckSpec(ALL_PAIRS, EVERY_SCENARIO, "the restored disk with the older bundle: ai list, ai status, pending operations, files and Homes are what was saved", frozenset({"snapshot"})),
