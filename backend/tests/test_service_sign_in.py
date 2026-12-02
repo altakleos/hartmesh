@@ -117,9 +117,13 @@ async def test_sign_in_reconnect_and_disconnect_keep_the_proof_and_credentials_a
             assert refresh not in row.refresh_token_enc
         assert read_connections(service, "ana", False, returned=True)["returned"]["outcome"] == outcome
         assert read_connections(service, "ana", False, returned=True)["returned"] is None
-    assert await disconnect(service, install.slug, scope="personal", user="ana", administrator=False) is True
-    revoked = parse_qs(provider.bodies(urlsplit(provider.endpoint("revoke")).path)[-1].decode())
-    assert revoked["token"] == [refresh]
+    cancelled = await disconnect(service, install.slug, scope="personal", user="ana", administrator=False)
+    requests = provider.bodies(urlsplit(provider.endpoint("revoke")).path)
+    if install.slug == "gmail":
+        assert cancelled is None and not requests
+    else:
+        assert cancelled is True
+        assert parse_qs(requests[-1].decode())["token"] == [refresh]
     # Exercise the actual database file as well as the public settings view.
     public_outputs = [repr(read_connections(service, "ana", True)), caplog.text, url]
     files = [file.read_bytes() for file in tmp_path.rglob("*") if file.is_file()]
@@ -239,7 +243,7 @@ async def test_endpoint_redirects_and_transport_refusal_leave_existing_credentia
     assert not any("well-known" in path for _, path in provider.calls())
     provider.redirects.clear()
     provider.revocation_status = 500
-    assert await disconnect(service, install.slug, scope="personal", user="ana", administrator=False) is False
+    assert await disconnect(service, install.slug, scope="personal", user="ana", administrator=False) is (None if install.slug == "gmail" else False)
     with install.sessions() as db:
         assert db.scalars(sa.select(ServiceConnectionRow)).all() == []
 
@@ -296,7 +300,7 @@ async def test_settings_and_direct_removal_only_reveal_the_callers_personal_conn
     path.write_text(json.dumps(raw), encoding="utf-8")
     svc.read_extensions = lambda: json.loads(path.read_text(encoding="utf-8"))
     assert read_connections(svc, "manager", True)["services"][0]["company"]["agent_count"] == 1
-    assert await disconnect(svc, install.slug, scope="company", user="manager", administrator=True) is True
+    assert await disconnect(svc, install.slug, scope="company", user="manager", administrator=True) is (None if install.slug == "gmail" else True)
     remaining = path.read_text(encoding="utf-8")
     assert key not in remaining and unrelated in remaining
     assert read_connections(svc, "ana", False)["services"][0]["personal"]["state"] == "connected"
@@ -353,7 +357,8 @@ async def test_gateway_callback_always_redirects_and_only_exposes_server_recorde
         notice = await browser.get(path, headers={"test-user": "ana"}, params={"returned": "1"})
         assert notice.json()["returned"] == {"outcome": "connected", "service_id": install.slug, "scope": "personal", "detail": None}
         assert (await browser.get(path, headers={"test-user": "ana"}, params={"returned": "1"})).json()["returned"] is None
-        assert (await browser.delete(f"{path}/{install.slug}", params={"scope": "personal"}, headers={"test-user": "ana"})).json() == {"revoked": True}
+        removed = await browser.delete(f"{path}/{install.slug}", params={"scope": "personal"}, headers={"test-user": "ana"})
+        assert removed.json() == {"revoked": None if install.slug == "gmail" else True}
 
 
 @pytest.mark.asyncio

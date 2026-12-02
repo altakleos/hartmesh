@@ -4870,11 +4870,15 @@ cn enable google-calendar
 cn enable gmail
 ```
 
-`cn services` shows each entry's `status`; one that reads `unverified` is not offered in this release and cannot be switched on. Notion, Atlassian, Linear and Canva need nothing else: the installation registers itself the first time somebody connects. Gmail and Google Calendar need the client of § “Google: Gmail and Google Calendar”, HubSpot the one of § “HubSpot”. Stripe and HighLevel are company connections that the customer's administrator connects with a key on the page; they need no setup here.
+`cn services` shows which entries the release offers. An entry marked `unverified` is unavailable on a customer installation. For eligible Notion, Atlassian and Linear entries, the installation registers itself the first time someone connects. Gmail and Google Calendar use the shared client in § “Google: Gmail and Google Calendar”. HubSpot uses the client in § “HubSpot”. Stripe takes an agent API key with the permissions the company needs. HighLevel takes a private integration token and location ID.
+
+Canva is awaiting verification. Canva's documented integration for third-party assistants requires a Developer Portal client and individual consent from every Canva user. The shipped candidate uses automatic registration and includes a company connection. Keep Canva unavailable until a supported setup and account model have been qualified. [Canva access and permissions](https://www.canva.dev/docs/apps/mcp/access/)
 
 #### Google: Gmail and Google Calendar
 
 Gmail and Google Calendar share one client, `client_key` `google`, made inside the customer's own Google Workspace. Only accounts of that Workspace can then connect; an ordinary Gmail account is refused by Google. The provider never owns this client. Work with two people at the customer: one who can create projects in the company's Google Cloud organization, and a Workspace administrator with the Service Settings privilege. The administrator's setup form on **Settings → Connections** shows the same steps; the labels in bold are those Google's pages carried on 30 November 2026.
+
+Disconnecting Gmail or Google Calendar deletes that connection locally. The other connection can continue to renew. Removing the app from the person's Google account revokes the entire project's grant and affects both services. [Google's token revocation guide](https://developers.google.com/identity/protocols/oauth2/web-server#tokenrevoke)
 
 1. `cn status` and note `return_address`.
 2. At console.cloud.google.com, signed in with an account of the customer's Workspace: create a project that belongs to the customer's organization.

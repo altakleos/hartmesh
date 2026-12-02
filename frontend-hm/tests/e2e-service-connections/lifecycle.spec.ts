@@ -4,13 +4,24 @@ import { mockLangGraphAPI } from "../e2e/utils/mock-api";
 
 const fixtureURL = `http://127.0.0.1:${process.env.CONNECTION_FIXTURE_PORT ?? "3913"}`;
 
-for (const profile of [
+const profiles = [
   { id: "gmail", name: "Gmail", kind: "provided" },
+  { id: "google-calendar", name: "Google Calendar", kind: "provided" },
+  { id: "hubspot", name: "HubSpot", kind: "provided" },
   { id: "notion", name: "Notion", kind: "registered" },
+  { id: "atlassian", name: "Atlassian", kind: "registered" },
+  { id: "linear", name: "Linear", kind: "registered" },
+  { id: "canva", name: "Canva", kind: "registered" },
   { id: "stripe", name: "Stripe", kind: "key" },
   { id: "highlevel", name: "HighLevel", kind: "key" },
-]) {
-  test(`${profile.name} connects, checks and disconnects in Settings`, async ({
+];
+const journeys = profiles.flatMap((profile) =>
+  (profile.kind === "key" ? ["company"] : ["company", "personal"]).map(
+    (scope) => ({ profile, scope }),
+  ),
+);
+for (const { profile, scope } of journeys) {
+  test(`${profile.name} connects, checks and disconnects a ${scope} account in Settings`, async ({
     page,
     baseURL,
     request,
@@ -40,20 +51,26 @@ for (const profile of [
       });
     });
     await page.goto("/workspace/chats/new?settings=connections");
-    const company = page
+    const section = page
       .locator("section")
       .filter({
         has: page.getByRole("heading", {
-          name: "Company connections",
+          name:
+            scope === "company" ? "Company connections" : "Your connections",
           exact: true,
         }),
       })
       .last();
-    const row = company
+    const row = section
       .getByRole("listitem")
       .filter({ has: page.getByText(profile.name, { exact: true }) });
     const connect = row.getByRole("button", {
-      name: profile.kind === "key" ? "Enter key" : "Connect for the company",
+      name:
+        scope === "personal"
+          ? "Connect"
+          : profile.kind === "key"
+            ? "Enter key"
+            : "Connect for the company",
       exact: true,
     });
     await connect.click();
@@ -68,17 +85,32 @@ for (const profile of [
         await modal.locator('input[type="text"]').fill("test-location");
       }
       await modal.getByRole("button", { name: "Save and check" }).click();
-    } else {
+    } else if (scope === "company") {
       await modal
         .getByRole("button", { name: "Continue to " + profile.name })
         .click();
+    }
+    if (profile.kind !== "key") {
+      await expect(
+        page
+          .getByRole("main")
+          .getByRole("status")
+          .filter({
+            hasText: profile.name + " is connected",
+          }),
+      ).toBeVisible({ timeout: 30_000 });
     }
     await expect(row.getByText("Connected", { exact: true })).toBeVisible();
     await row.getByRole("button", { name: "Check", exact: true }).click();
     await expect(row.getByText("It works.", { exact: true })).toBeVisible();
     await row.getByRole("button", { name: "Disconnect", exact: true }).click();
-    await page
-      .getByRole("dialog", { name: /Disconnect/ })
+    const confirmation = page.getByRole("dialog", { name: /Disconnect/ });
+    if (profile.id === "gmail" || profile.id === "google-calendar") {
+      await expect(confirmation).toContainText(
+        "both Gmail and Google Calendar",
+      );
+    }
+    await confirmation
       .getByRole("button", { name: "Disconnect", exact: true })
       .click();
     await expect(connect).toBeVisible();

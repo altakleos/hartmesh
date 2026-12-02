@@ -19,6 +19,7 @@ from support.service_endpoint_stub import ServiceAuthority, ServiceEndpointStub,
 
 ROOT = "/api/connections"
 ORIGIN = "https://workspace.example"
+PROFILES = ("gmail", "google-calendar", "hubspot", "notion", "atlassian", "linear", "canva", "stripe", "highlevel")
 
 
 @contextmanager
@@ -88,16 +89,21 @@ def main():
 
     from app.connections.cipher import connections_cipher
     from deerflow.persistence.service_connections.model import ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow, ServiceSignInRow
+    from deerflow.persistence.user.access import DisabledIdentityRow
+    from deerflow.persistence.user.model import UserRow
 
     with TemporaryDirectory() as temporary, pytest.MonkeyPatch.context() as patches:
         root = Path(temporary)
         engine = create_engine(f"sqlite:///{root / 'browser.db'}")
         try:
-            for model in (ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow, ServiceSignInRow):
+            for model in (ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow, ServiceSignInRow, UserRow, DisabledIdentityRow):
                 model.__table__.create(engine)
+            sessions = sessionmaker(engine)
+            with sessions.begin() as db:
+                db.add(UserRow(id="admin", email="admin@example.test", system_role="admin"))
             cipher = connections_cipher({"HARTMESH_PROVIDER_KEYS_SECRET": "a" * 40})
-            with local_gateway(sessionmaker(engine), cipher, root, patches) as configure:
-                env = configure("gmail", "notion", "stripe", "highlevel")
+            with local_gateway(sessions, cipher, root, patches) as configure:
+                env = configure(*PROFILES)
                 service = env.app.state.connection_service
                 for entry in env.entries:
                     provider = env.providers[entry.id]

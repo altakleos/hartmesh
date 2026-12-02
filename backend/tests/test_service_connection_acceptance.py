@@ -7,7 +7,7 @@ from urllib.parse import parse_qs
 
 import pytest
 from sqlalchemy import select
-from support.service_gateway import ROOT, local_gateway
+from support.service_gateway import PROFILES, ROOT, local_gateway
 from test_service_connection_setup import installation as installation
 
 from deerflow.mcp import service_connections as runtime
@@ -17,8 +17,6 @@ from deerflow.persistence.user.access import DisabledIdentityRow
 from deerflow.persistence.user.model import UserRow
 from deerflow.runtime.user_context import reset_current_user, set_current_user
 from deerflow.tools.tools import get_available_tools
-
-PROFILES = ("gmail", "google-calendar", "hubspot", "notion", "atlassian", "linear", "canva", "stripe", "highlevel")
 
 
 @pytest.fixture
@@ -149,8 +147,9 @@ async def exercise_lifecycle(env, scope, runtime_name):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("removed", ["gmail", "google-calendar"])
 @pytest.mark.parametrize("coupled", [False, True], ids=["independent-revocation", "coupled-revocation"])
-async def test_shared_google_client_keeps_the_other_local_connection(gateway, coupled):
+async def test_shared_google_client_keeps_the_other_local_connection(gateway, coupled, removed):
     env = gateway("gmail", "google-calendar")
     gmail, calendar = env.entries
     mail, agenda = env.providers.values()
@@ -160,18 +159,16 @@ async def test_shared_google_client_keeps_the_other_local_connection(gateway, co
         await enable(client, calendar, agenda, configure_client=False)
         await connect(client, gmail, mail)
         await connect(client, calendar, agenda)
-        calendar_tool = await ordinary_tool(calendar, agenda)
-        assert (await client.delete(ROOT + "/gmail?scope=company")).json() == {"revoked": True}
+        remaining = calendar if removed == gmail.id else gmail
+        tool = await ordinary_tool(remaining, env.providers[remaining.id])
+        assert (await client.delete(f"{ROOT}/{removed}?scope=company")).json() == {"revoked": None}
+        assert not mail.bodies("/revoke")
         mail.authority.access.clear()
-        if coupled:
-            with pytest.raises(runtime.ConnectionNeedsReconnect):
-                await calendar_tool.ainvoke({})
-        else:
-            assert await calendar_tool.ainvoke({}) is not None
+        assert await tool.ainvoke({}) is not None
         refreshes = [parse_qs(body.decode()).get("grant_type") for body in mail.bodies("/token")]
         assert refreshes.count(["refresh_token"]) == 1
         states = {row["service_id"]: row["company"] for row in (await client.get(ROOT)).json()["services"]}
-        assert states["gmail"] is None
-        assert states["google-calendar"]["state"] == ("needs-reconnect" if coupled else "connected")
+        assert states[removed] is None
+        assert states[remaining.id]["state"] == "connected"
         with env.sessions() as session:
             assert session.scalars(select(ConnectionClientRow.client_key)).all() == ["google"]

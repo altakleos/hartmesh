@@ -76,6 +76,8 @@ export const connectionsEn = {
     revokes: "{product} also asks {service} to cancel the access you gave it.",
     removeThere:
       "{service} keeps a record that you allowed {product}. To remove it there too, open your {service} account's settings for connected apps and remove {product}.",
+    removeAtGoogle:
+      "Disconnecting here keeps your other Google connection working. Removing {product} from your Google account ends its access to both Gmail and Google Calendar.",
     notConfirmed:
       "{service} is disconnected here, but {service} did not confirm that it cancelled the access. To be sure, remove {product} in your {service} account's settings for connected apps.",
     done: "{service} is disconnected.",
