@@ -344,6 +344,36 @@ async def remove_instance_connection(instance_id: str, connection_id: str, reque
     return await _change_instance_connection(request, instance_id, connection_id, give=False)
 
 
+@router.get("/{instance_id}/my-connections")
+@require_permission("agents", "read")
+async def my_instance_connections(instance_id: str, request: Request):
+    from app.connections.personal_grants import list_personal_grants
+
+    rows = await list_personal_grants(await _service(request), getattr(request.app.state, "connection_service", None), await _actor(request), instance_id)
+    return {"connections": rows}
+
+
+async def _my_connection(request, instance_id, service_id, *, give):
+    from app.connections.personal_grants import change_personal_grant
+
+    await change_personal_grant(await _service(request), getattr(request.app.state, "connection_service", None), await _actor(request), instance_id, service_id, give=give)
+    return Response(status_code=204)
+
+
+@router.put("/{instance_id}/my-connections/{service_id}", status_code=204)
+@require_permission("agents", "write")
+@require_permission("agents", "read")
+async def give_my_connection(instance_id: str, service_id: str, request: Request):
+    return await _my_connection(request, instance_id, service_id, give=True)
+
+
+@router.delete("/{instance_id}/my-connections/{service_id}", status_code=204)
+@require_permission("agents", "write")
+@require_permission("agents", "read")
+async def remove_my_connection(instance_id: str, service_id: str, request: Request):
+    return await _my_connection(request, instance_id, service_id, give=False)
+
+
 @router.get("/{instance_id}/sharing")
 @require_permission("agents", "read")
 async def instance_people(instance_id: str, request: Request):

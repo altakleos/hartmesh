@@ -99,7 +99,7 @@ Thread→project membership and the standalone LangGraph Studio principal:
 |--------|-----------|
 | **Managed Models** (`/api/managed-models`) | Admin-only GET/PUT with revisions; streaming POST `/test` (DeepSeek thinking off). Clients/storage off-loop; YAML names reserved; keys private. |
 | **Models** (`/api/models`) | `GET /` - list models; `GET /{name}` - model details |
-| **Instances** (`/api/agent-instances`) | GET/POST/PATCH; [identity, grants and home rules](../../../docs/AGENT_EXECUTION.md). |
+| **Instances** (`/api/agent-instances`) | [Access, sharing and connection switches](../../../docs/AGENT_EXECUTION.md). |
 | **Features** (`/api/features`) | `GET /` - UI capabilities: hot-reloaded agents, guarded browser, startup MCP tasks, separate batch repository/worker states so history stays readable without a worker, `conversation_references` (`read_conversation` configured, per-run reference cap), knowledge scope selection, `scheduled_tasks`, and `thread_activity` |
 | **Thread Activity** (`/api/thread-activity`) | `GET /?cursor=` - per-user feed over `runs.change_seq`: no cursor seeds; lists threads of the caller's server-originated runs, passes interactive rows; `read_version`. `POST /api/threads/{id}/read` and search `unread` use `thread_read_markers`. SQL only |
 | **Knowledge** (`/api/knowledge`) | Authenticated, capability-driven read-only retrieval catalog and per-assistant `/capabilities`; provider adapters own resource authorization and mapping. Unsupported filters fail admission/execution without widening scope; management stays outside core |

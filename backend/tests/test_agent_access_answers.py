@@ -65,6 +65,9 @@ ROUTES = {
     "conversations": ("GET", AGENT + "/conversations", {}),
     "definition": ("GET", AGENT + "/definition", {}),
     "connections": ("GET", AGENT + "/connections", {}),
+    "my-connections": ("GET", AGENT + "/my-connections", {}),
+    "give-my-connection": ("PUT", AGENT + "/my-connections/gmail", {}),
+    "remove-my-connection": ("DELETE", AGENT + "/my-connections/gmail", {}),
     "people": ("GET", AGENT + "/sharing", {}),
     "lifecycle": ("GET", AGENT + "/lifecycle", {}),
     "memory": ("GET", AGENT + "/memory", {}),
@@ -162,6 +165,7 @@ ANSWERS = {
     "no-write": (403, {"detail": "You do not have permission to change these files."}),
     "not-found": (404, {"detail": "That file or folder is no longer there.", "reason": "not-found"}),
     "set-up": (409, {"detail": "Only a synth whose setting up did not finish can be removed this way.", "reason": "not-removable"}),
+    "not-connected": (404, {"detail": "There is no such connection.", "reason": "not-connected"}),
     "no-conns": (409, {"detail": "Connections for synths are switched off for this installation.", "reason": "not-available"}),
     "stale": (409, {"detail": "Stale generation or incomplete agent provisioning"}),
     "changed": (409, {"detail": "Agent lifecycle changed; resolve its current intent"}),
@@ -428,14 +432,24 @@ async def test_a_person_reads_and_writes_their_own_conversation_whatever_they_ho
     assert found == {name: _expected(name, held + "-in", own["thread_id"]) for name in names}
 
 
-def test_every_route_that_names_an_agent_is_recorded(surface):
-    recorded = {
+def _recorded_routes():
+    return {
         (
             method,
-            path.partition("?")[0].replace(WORK, "{work_id}").replace(OPERATION, "{operation_id}").replace("/notices", "/{connection_id}").replace("/facts/missing", "/facts/{fact_id}").replace("/sharing/carol", "/sharing/{user_id}"),
+            path.partition("?")[0]
+            .replace(WORK, "{work_id}")
+            .replace(OPERATION, "{operation_id}")
+            .replace("/notices", "/{connection_id}")
+            .replace("/gmail", "/{service_id}")
+            .replace("/facts/missing", "/facts/{fact_id}")
+            .replace("/sharing/carol", "/sharing/{user_id}"),
         )
         for method, path, _ in ROUTES.values()
     }
+
+
+def test_every_route_that_names_an_agent_is_recorded(surface):
+    recorded = _recorded_routes()
     named = {(method, route.path) for route in surface.app.routes if isinstance(route, APIRoute) and "{instance_id}" in route.path for method in route.methods}
     assert named <= recorded
 
@@ -444,10 +458,7 @@ def test_every_route_of_the_gateway_that_names_a_synth_is_recorded():
     """The whole Gateway, so that a route added to a router this file does not mount fails here too."""
     from app.gateway.app import create_app
 
-    recorded = {
-        (method, path.partition("?")[0].replace(WORK, "{work_id}").replace(OPERATION, "{operation_id}").replace("/notices", "/{connection_id}").replace("/facts/missing", "/facts/{fact_id}").replace("/sharing/carol", "/sharing/{user_id}"))
-        for method, path, _ in ROUTES.values()
-    }
+    recorded = _recorded_routes()
     # Asked by test_each_telegram_agent_route_gives_its_recorded_answer, on the Telegram router's own fixture.
     telegram = {(method, "/api/telegram-bots/instances/{instance_id}/policy") for method in ("GET", "PUT")}
     named = {(method, route.path) for route in create_app().routes if isinstance(route, APIRoute) and "{instance_id}" in route.path for method in route.methods}
