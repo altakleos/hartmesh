@@ -36,6 +36,8 @@ disables `/docs`, `/redoc` and `/openapi.json`.
 
 ## Browser transport and credentials
 
+Seat release deletes personal service connections and all pending sign-ins for the account under the existing person lock. Open each cancellable credential through the borrowed account writer. Send provider cancellations only after commit and count confirmations in the operator result.
+
 CORS defaults to same-origin behind nginx on 2026. Split-origin and port-forwarded
 browser clients must set exact `GATEWAY_CORS_ORIGINS`, shared by `CORSMiddleware`
 and `CSRFMiddleware`. Expose `Content-Location` through `CORS_EXPOSED_HEADERS`

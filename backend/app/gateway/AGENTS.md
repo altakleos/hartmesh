@@ -78,8 +78,7 @@ takes precedence; invalid values fall back to that default, and
 
 Durable MCP notification trust and retry rules: [run admission](../../docs/run-admission.md).
 
-CORS origins, browser session cookies, Personal Access Tokens and localhost
-persistence: [details](../../docs/gateway-guidance-details.md#browser-transport-and-credentials).
+CORS, cookies, PATs, local persistence and seat-release credentials: [details](../../docs/gateway-guidance-details.md#browser-transport-and-credentials).
 
 Channel proof: [input](../../docs/channel-execution.md) and
 [output](../../docs/RUN_OUTPUT_EVIDENCE.md); status alone is insufficient.
@@ -227,5 +226,3 @@ remain unregistered. Project memory requires explicit enablement; its legacy SQL
 API passes `hm.projects` storage admission and returns 501 for plugin-owned
 projects until their memory adapter exists. A from-chat Goal refreshes Manage
 before model disclosure and after synthesis, before its checkpoint CAS.
-
-Seat release deletes personal service connections and all pending sign-ins for the account under the existing person lock. Open each cancellable credential through the borrowed account writer. Send provider cancellations only after commit and count confirmations in the operator result.
