@@ -35,6 +35,7 @@ async def test_release_is_atomic_retryable_and_keeps_account_provenance(account_
     await command.run("disable", email=person.email)
     result = await command.run("release-seat", email=person.email)
     assert result["released"] == str(person.id) and result["returncode"] == 0
+    assert result["connections"] == {"deleted": 0, "cancelled": 0}
     stored = await repo.get_user_by_id(str(person.id))
     assert stored.released_at is not None and stored.email == released_email_for(str(person.id))
     assert stored.email_released_from == "person@example.com"

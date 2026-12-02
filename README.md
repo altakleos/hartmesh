@@ -1333,6 +1333,9 @@ The [Compose runbook](deploy/compose/README.md#storage-and-agents) describes
 account assignment, seat release, pending cleanup and whole-disk snapshot restore.
 Turning an account off retains its seat and files; permanent release uses the
 operator account tool, and storage becomes reusable only after verified cleanup.
+Releasing a seat also deletes the person's service connections and pending
+sign-ins. The command reports how many connections it deleted and how many
+cancellations the services confirmed. Company connections stay with the company.
 
 `/api/features` reports storage readiness, account seats, synth allowances and the caller's file readiness. `/health` reports storage and agent
 status without exposing counts or paths. Deployments can disable generic Space

@@ -3067,6 +3067,8 @@ retry the same account ID. The documents count what each command did to synths:
 | `disable` | `synths.ownerless` | The person's shared synths that now have no owner. A repeat prints the same number. |
 | `disable` | `synths.operations_abandoned` | Pending changes this run gave up: every one of each synth it left without an owner, and every other one the person began. |
 | `enable` | `synths.owner_again` | Synths the person owns again. |
+| `release-seat` | `connections.deleted` | The person's service connections removed. The command also removes their pending sign-ins. Company connections they created retain their access. |
+| `release-seat` | `connections.cancelled` | Services that confirmed cancellation after the account change committed. Unreadable credentials, withdrawn services and services without a cancellation endpoint can still be removed locally. |
 | `release-seat` | `synths.deleted` | The person's private synths, and their shared synths still being set up, deleted with their files and memory. |
 | `release-seat` | `synths.ownerless_final` | Shared synths that stay without an owner for good. |
 | `release-seat` | `synths.sharing_removed` | The synths of others the person no longer has access to. |
