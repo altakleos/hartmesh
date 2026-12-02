@@ -3071,8 +3071,6 @@ retry the same account ID. The documents count what each command did to synths:
 | `release-seat` | `connections.cancelled` | Services that confirmed cancellation after the account change committed. Unreadable credentials, withdrawn services and services without a cancellation endpoint can still be removed locally. |
 | `release-seat` | `synths.deleted` | The person's private synths, and their shared synths still being set up, deleted with their files and memory. |
 | `release-seat` | `synths.ownerless_final` | Shared synths that stay without an owner for good. |
-| `release-seat` | `connections.deleted` | Personal service connections removed in the release transaction. |
-| `release-seat` | `connections.cancelled` | Cancellations confirmed by the provider after removal. |
 | `release-seat` | `synths.sharing_removed` | The synths of others the person no longer has access to. |
 | `release-seat` | `conversations.to_delete` | Conversations in which the person was the last one remaining, which the Gateway deletes with their files within a minute. A repeat counts those not yet deleted. |
 
