@@ -265,6 +265,15 @@ class ConnectionService:
         snap = self._snapshot(user_id, service_id=service_id)
         return self._view(service_id, user_id, administrator, snap)
 
+    def suggestible_entries(self, user_id):
+        if self.reason or not user_id:
+            return ()
+        snap = self._snapshot(user_id, company=False)
+        return tuple(
+            entry for entry in self._offered.values()
+            if entry.kinds.personal == "sign-in" and not snap.by_service.get(entry.id) and self._service_status(entry.id, snap) == "on"
+        )
+
     def feature(self, user_id, administrator):
         snap = self._snapshot(user_id, company=administrator)
         attention = 0
