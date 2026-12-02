@@ -152,6 +152,13 @@ NGINX_VARIABLES = {
     "$loopback_port",
     "$request_method",
     "$request_uri",
+    # Protect the callback query while logging safe upstream failure diagnostics.
+    "$uri",
+    "$log_connection_request",
+    "$server_protocol",
+    "$upstream_status",
+    "$time_local",
+    "$status",
 }
 _BARE_VARIABLE = re.compile(r"\$[a-z_]+")
 _ENV_REFERENCE = re.compile(r"\$\{([A-Z_][A-Z0-9_]*)")
@@ -929,7 +936,7 @@ def test_profile_nginx_conf_is_a_verbatim_copy_of_the_compose_nginx_conf() -> No
     source = (PROFILE / "nginx" / "nginx.conf").read_text(encoding="utf-8")
     assert "${" not in source
     assert set(_BARE_VARIABLE.findall(source)) == NGINX_VARIABLES
-    assert len(_BARE_VARIABLE.findall(source)) == 123
+    assert len(_BARE_VARIABLE.findall(source)) == 138
 
 
 def test_agent_upload_routes_have_a_streaming_65_mebibyte_proxy_limit() -> None:
