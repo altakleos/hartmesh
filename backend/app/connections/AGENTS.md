@@ -10,3 +10,7 @@ The public GET callback resolves the session cookie and redirects with a return
 marker. The signed-in person reads the recorded outcome through the private
 connection list. Registration, exchange and cancellation use the restricted
 HTTP client outside database transactions. Keep callback queries out of access logs.
+
+After a key probe or company OAuth exchange, lock the administrator’s account row
+and person key before storing credentials. Read account eligibility and the current
+role ceiling in that transaction. A provider response confers no local authority.
