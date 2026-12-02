@@ -114,8 +114,19 @@ Blocking-IO runtime gate (`tests/blocking_io/`):
 - Coverage boundary: the gate only sees code that test execution actually
   touches. Static AST coverage is a separate concern (out of scope for
   this PR).
-- CI: runs on every PR via `.github/workflows/backend-blocking-io-tests.yml`,
-  hard-fail.
+- For changes affecting backend behavior, CI runs six duration-balanced shards.
+  The required gate compares reported pytest node IDs with independent unsharded
+  collection and counts runtime skips separately. Rerunning failed jobs replaces
+  only those shards' reports in the same workflow run.
+- To benchmark, dispatch `backend-blocking-io-tests.yml` twice on the same
+  unchanged ref, first with `-f shards=28` and then with `-f shards=6`. Wait for
+  the first dispatch to finish before starting the second. After both succeed,
+  run `python3 backend/scripts/blocking_io_evidence.py compare SIX_RUN_ID TWENTY_EIGHT_RUN_ID`
+  from the checkout. The comparison requires matching counts and SHA256 digests
+  of the sorted test IDs and their passed or skipped outcomes. Each report gives the maximum individual job creation-to-start
+  delay, maximum job runtime, total runner seconds, and wall time from the first
+  shard's creation to the last shard's completion. Runner availability can differ
+  between samples.
 
 ## Release artifact admission
 

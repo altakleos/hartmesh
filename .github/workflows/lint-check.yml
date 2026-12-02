@@ -3,7 +3,14 @@ name: Lint Check
 on:
   push:
     branches: [ 'main', '*-dev' ]
-  pull_request:
+  workflow_call:
+    inputs:
+      backend:
+        type: boolean
+        default: true
+      frontend:
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -22,11 +29,11 @@ jobs:
           python-version: '3.12'
 
       - name: Check agent guidance on pull requests
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         run: >-
           python scripts/check_agent_guidance.py
-          --base-ref "${{ github.event.pull_request.base.sha }}"
-          --head-ref "${{ github.event.pull_request.head.sha }}"
+          --base-ref "${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}"
+          --head-ref "${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}"
           --github-annotations
 
       - name: Check agent guidance on pushes
@@ -51,6 +58,7 @@ jobs:
         run: python scripts/check_label_declarations.py
 
   lint-backend:
+    if: github.event_name == 'push' || inputs.backend
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -80,6 +88,7 @@ jobs:
         run: make lint
 
   lint-frontend:
+    if: github.event_name == 'push' || inputs.frontend
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6

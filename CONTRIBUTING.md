@@ -362,6 +362,27 @@ CI on the exact published head, preserving every existing required gate. An
 optional broad local run need not delay publication; retain its ownership,
 report failures and drain owned work.
 
+Mark a PR ready for review to start its required **PR gate**. The target
+branch's policy selects checks from the complete Git diff, including deleted
+paths and both sides of renames. The allowlisted documentation paths run
+repository guidance and label checks. Changes confined to the listed UI
+primitives and styles also run frontend lint, type checking, build, unit,
+browser and replay checks. Other product changes run the full component
+suites, plus the specialized checks selected by
+`.github/pr-check-paths.json`. Changes to the selection policy exercise all
+checks. The gate verifies each selected result before reporting success.
+
+Triage labels open, ready pull requests when GitHub requests their checks.
+Every four hours it revisits up to twelve open PRs in creation order, rotating
+pages to include forks waiting for approval and PRs with merge conflicts.
+It reads GitHub's current file list, labels and contributor association.
+
+For PRs that need mounted Compose acceptance, GitHub runs storage and agent
+tests on one stack and recovery tests on another. Main and signed acceptance
+use the full rehearsal on one stack. See the
+[strict I/O benchmark instructions](docs/scripts-guidance-details.md) to compare
+runner wait, execution and elapsed time using the same commit.
+
 Full local suites before/after every change are not required. Use broader runs
 for a concrete failure or cross-cutting risk, following the
 [backend test restrictions](backend/tests/AGENTS.md), including native/Compose

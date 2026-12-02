@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from support.ci_paths import trigger_paths
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURE = ROOT / "docker/acceptance/message-search"
@@ -93,7 +94,7 @@ def test_off_config_replay_and_partial_observations(tmp_path, monkeypatch):
 
 def test_source_and_signed_workflows_publish_the_actual_evidence_directory():
     workflow = yaml.safe_load((ROOT / ".github/workflows/message-search-measurement.yml").read_text())
-    assert set(workflow[True]) == {"workflow_dispatch", "pull_request"}
+    assert set(workflow[True]) == {"workflow_dispatch", "workflow_call"}
     assert {
         "backend/app/gateway/routers/threads.py",
         "docker/acceptance/provider.py",
@@ -101,7 +102,7 @@ def test_source_and_signed_workflows_publish_the_actual_evidence_directory():
         "backend/app/gateway/search_corpus.py",
         "backend/packages/harness/deerflow/runtime/events/store/db.py",
         "frontend-hm/src/core/threads/conversation-search.ts",
-    } <= set(workflow[True]["pull_request"]["paths"])
+    } <= set(trigger_paths("message-search-measurement.yml", "pull_request"))
     job = workflow["jobs"]["measure"]
     active_dir = '"$RUNNER_TEMP/message-search"'
     probes = [s for s in job["steps"] if "--measure-messages" in s.get("run", "")]
