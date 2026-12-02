@@ -157,7 +157,7 @@ async def test_rehearsal_data_survives_the_actual_upgrade_and_native_snapshot_re
     from contextlib import ExitStack, closing
 
     import sqlalchemy as sa
-    from _compose_connection_fixture import candidate_change
+    from _compose_connection_fixture import PERSONAL_ID, candidate_change, compare_candidate_write, compare_restore, digest
     from alembic import command
     from test_migration_0060_connection_sign_in import database
 
@@ -225,13 +225,24 @@ async def test_rehearsal_data_survives_the_actual_upgrade_and_native_snapshot_re
                     sqlite_copy(url.database, backup)
                 command.upgrade(config, after)
                 candidate = {"files": saved["files"], "tables": stored_snapshot(engine, cipher)}
-                evidence = compare_upgrade(saved, candidate)
-                assert evidence["new_empty_tables"] == ([GRANTS] if before == "0060_connection_sign_in" else sorted(CONNECTION_TABLES))
+                new_tables = compare_upgrade(saved, candidate)["new_empty_tables"]
+                assert new_tables == ([GRANTS] if before == "0060_connection_sign_in" else sorted(CONNECTION_TABLES))
                 assert candidate_change(engine, cipher, "participant", instance)
                 changed = stored_snapshot(engine, cipher)
                 assert changed != candidate["tables"]
+                grant = compare_candidate_write(candidate["tables"], changed, "participant", instance)
                 if GRANTS in changed:
-                    assert changed[GRANTS]["count"] == 1
+                    assert grant["count"] == 1
+                    assert grant["bindings_sha256"] == digest([[instance, PERSONAL_ID, "participant"]])
+                    for other, synth in (("another-person", instance), ("participant", "another-synth"), ("participant", None)):
+                        with pytest.raises(AssertionError, match="personal grant"):
+                            compare_candidate_write(candidate["tables"], changed, other, synth)
+                    with pytest.raises(AssertionError, match="personal grant"):
+                        compare_candidate_write(candidate["tables"], {**changed, GRANTS: candidate["tables"][GRANTS]}, "participant", instance)
+                    with pytest.raises(AssertionError, match="candidate-only"):
+                        compare_restore(saved, candidate, [GRANTS])
+                else:
+                    assert grant is None
                 if schema:
                     with engine.begin() as db:
                         db.execute(sa.schema.DropSchema(schema, cascade=True))
@@ -242,6 +253,7 @@ async def test_rehearsal_data_survives_the_actual_upgrade_and_native_snapshot_re
                     sqlite_copy(backup, url.database)
                 with engine.connect() as db:
                     assert db.scalar(sa.text("SELECT version_num FROM alembic_version")) == before
-                assert stored_snapshot(engine, cipher) == saved["tables"]
+                restored = {"files": saved["files"], "tables": stored_snapshot(engine, cipher)}
+                assert compare_restore(saved, restored, new_tables)["candidate_tables_absent"] == new_tables
 
         await asyncio.to_thread(rehearse)

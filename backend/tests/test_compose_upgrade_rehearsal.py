@@ -44,7 +44,7 @@ import pytest
 if os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("HARTMESH_VERIFY_UPGRADE_REHEARSAL") != "1":
     pytest.skip("requires the hosted upgrade rehearsal", allow_module_level=True)
 
-from _compose_connection_fixture import compare_upgrade
+from _compose_connection_fixture import compare_candidate_write, compare_restore, compare_upgrade
 from _compose_gateway_restart import start_gateway, stop_gateway
 from _compose_upgrade_rehearsal import (
     ACCESS,
@@ -394,14 +394,17 @@ def check_connection_upgrade(r):
         detail["default_catalogue"] = check_default_catalogue(r, catalogue, fresh=not r.saved["connections"]["tables"])
     if r.way_back == "snapshot" and candidate["tables"]:
         assert connection_fixture(r, r.candidate, "candidate-write")["changed"]
-        assert connection_fixture(r, r.candidate, "inspect") != candidate, "the candidate left no observable change"
+        after = connection_fixture(r, r.candidate, "inspect")
+        shared = r.instances["shared"]["id"] if r.scenario == "agents" else None
+        grant = compare_candidate_write(candidate["tables"], after["tables"], r.user_ids["member"], shared)
+        if grant is not None:
+            detail["candidate_personal_grants"] = grant
     return detail
 
 
 def check_restored_connections(r):
     restored = connection_fixture(r, r.older, "inspect")
-    assert restored == r.saved["connections"], "the older snapshot did not restore its exact connection data"
-    return {"tables": restored["tables"], "by_address": "restored"}
+    return compare_restore(r.saved["connections"], restored, r.saved.get("new_connection_tables", ()))
 
 
 def agent_columns(bundle):
