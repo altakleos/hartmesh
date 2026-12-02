@@ -1138,8 +1138,8 @@ def ready(template):
     return database
 
 
-def migrated_once(database):
-    assert database.version() == [(REVISION,)]
+def migrated_once(database, expected_revision=REVISION):
+    assert database.version() == [(expected_revision,)]
     assert {row["generation"] for row in database.rows("storage_spaces")} == {5}
     assert Counter(row["space_id"] for row in database.rows("storage_space_events") if row["action"] == "synth-upgrade") == Counter(["home-one", "home-two", "home-three"])
     assert {row["id"]: (row["sharing"], row["owner_id"], row["ownerless_reason"], row["status"]) for row in database.rows("agent_instances")} == {
@@ -1380,7 +1380,7 @@ def test_entering_the_revision_again_changes_nothing(template, ready):
         apply(database, "upgrade")
     assert (database.contents(), schema(database), lines) == (after, shape, [])
     database.upgrade("head")
-    migrated_once(database)
+    migrated_once(database, bootstrap._get_head_revision())
 
 
 def test_an_upgrade_that_was_rolled_back_is_never_announced(template, ready):

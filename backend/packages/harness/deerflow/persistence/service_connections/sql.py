@@ -1,0 +1,214 @@
+"""Synchronous connection writes on a caller-owned application database transaction.
+
+The Gateway owns session creation, commit, rollback and encryption. A worker can
+use a fresh sync session, or an existing transaction can compose these operations
+through its synchronous session. No network operation belongs inside a write.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
+from uuid import uuid4
+
+from sqlalchemy import or_, select, text, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from sqlalchemy.orm import Session
+
+from deerflow.persistence.channel_leases.sql import db_now
+from deerflow.persistence.service_connections.model import ConnectionClientRow, ServiceConnectionRow, ServiceSignInRow
+
+_REFRESH_LEASE_SECONDS = 15
+
+
+class ServiceConnectionRepository:
+    """Mutations of stored credentials, registrations and pending sign-ins."""
+
+    def __init__(self, session: Session):
+        self.session = session
+        self.dialect = session.get_bind().dialect.name
+        if self.dialect not in ("sqlite", "postgresql"):
+            raise ValueError(f"Unsupported service connection database dialect: {self.dialect}")
+        self._insert = sqlite_insert if self.dialect == "sqlite" else pg_insert
+
+    def save_connection(
+        self,
+        *,
+        service_id: str,
+        scope: str,
+        owner_user_id: str | None,
+        method: str,
+        client_id: str | None,
+        connected_by: str,
+        connected_at: datetime,
+        account_label: str | None,
+        scopes_granted: list[str],
+        access_expires_at: float | None,
+        wrap_for_id: Callable[[str], tuple[str, str | None]],
+    ) -> tuple[str, bool]:
+        """Save new access, returning (persistent id, reconnected).
+
+        Only call wrap_for_id to seal locally held credentials. A racing first
+        insert may have to call it again for the other writer's winning id.
+        """
+        row = ServiceConnectionRow.__table__
+        key = (row.c.service_id == service_id, row.c.scope == scope, row.c.owner_user_id == owner_user_id)
+        if self.dialect == "sqlite":
+            connection = self.session.connection()
+            if not connection.connection.driver_connection.in_transaction:
+                connection.exec_driver_sql("BEGIN IMMEDIATE")
+            else:
+                # A borrowed transaction may already have started. Acquire the
+                # writer before selecting, or propagate a stale-snapshot failure.
+                self.session.execute(update(row).where(text("1 = 0")).values(version=row.c.version))
+        locked_id = select(row.c.id).where(*key).with_for_update()
+        row_id = self.session.scalar(locked_id)
+        values = dict(
+            method=method,
+            client_id=client_id,
+            connected_by=connected_by,
+            connected_at=connected_at,
+            scopes_granted=scopes_granted,
+            account_label=account_label,
+            state="connected",
+            state_reason=None,
+            state_since=connected_at,
+            access_expires_at=access_expires_at,
+            refresh_lease_owner=None,
+            refresh_lease_until=None,
+        )
+        if row_id is None:
+            candidate = uuid4().hex
+            access, refresh = wrap_for_id(candidate)
+            insert = self._insert(row).values(
+                **values,
+                id=candidate,
+                service_id=service_id,
+                scope=scope,
+                owner_user_id=owner_user_id,
+                access_token_enc=access,
+                refresh_token_enc=refresh,
+                version=1,
+            )
+            # Target the natural key only. Other errors, including a primary
+            # key collision, belong to the caller's transaction.
+            if scope == "company":
+                index_columns = [row.c.service_id]
+                predicate = text("scope = 'company'")
+            else:
+                index_columns = [row.c.service_id, row.c.owner_user_id]
+                predicate = text("scope = 'personal'")
+            inserted = self.session.scalar(insert.on_conflict_do_nothing(index_elements=index_columns, index_where=predicate).returning(row.c.id))
+            if inserted is not None:
+                return inserted, False
+            row_id = self.session.execute(locked_id).scalar_one()
+        access, refresh = wrap_for_id(row_id)
+        self.session.execute(update(row).where(row.c.id == row_id).values(**values, access_token_enc=access, refresh_token_enc=refresh, version=row.c.version + 1))
+        return row_id, True
+
+    def claim_refresh(self, row_id: str, *, version: int, lease_owner: str) -> bool:
+        """Claim only the same version and judge lease expiry against the database clock."""
+        row = ServiceConnectionRow.__table__
+        now = db_now(self.dialect)
+        claim = (
+            update(row).where(row.c.id == row_id, row.c.version == version, or_(row.c.refresh_lease_owner.is_(None), row.c.refresh_lease_until < now)).values(refresh_lease_owner=lease_owner, refresh_lease_until=now + _REFRESH_LEASE_SECONDS)
+        )
+        return self.session.execute(claim).rowcount == 1
+
+    def renew_refresh(self, row_id: str, lease_owner: str) -> bool:
+        """Extend only a lease this caller still owns and which has not expired."""
+        row = ServiceConnectionRow.__table__
+        now = db_now(self.dialect)
+        renew = update(row).where(row.c.id == row_id, row.c.refresh_lease_owner == lease_owner, row.c.refresh_lease_until > now).values(refresh_lease_until=now + _REFRESH_LEASE_SECONDS)
+        return self.session.execute(renew).rowcount == 1
+
+    def release_refresh(self, row_id: str, lease_owner: str) -> bool:
+        row = ServiceConnectionRow.__table__
+        release = update(row).where(row.c.id == row_id, row.c.refresh_lease_owner == lease_owner).values(refresh_lease_owner=None, refresh_lease_until=None)
+        return self.session.execute(release).rowcount == 1
+
+    def finish_refresh(self, row_id: str, lease_owner: str, *, access_token_enc: str, refresh_token_enc: str | None, access_expires_at: float | None) -> bool:
+        """Store the rotated tokens only while the row still holds this lease."""
+        row = ServiceConnectionRow.__table__
+        finish = (
+            update(row)
+            .where(row.c.id == row_id, row.c.refresh_lease_owner == lease_owner)
+            .values(
+                access_token_enc=access_token_enc,
+                refresh_token_enc=refresh_token_enc,
+                access_expires_at=access_expires_at,
+                version=row.c.version + 1,
+                refresh_lease_owner=None,
+                refresh_lease_until=None,
+            )
+        )
+        return self.session.execute(finish).rowcount == 1
+
+    def rewrap_connection(self, row_id: str, *, version: int, access_token_enc: str, refresh_token_enc: str | None) -> bool:
+        """Replace ciphertext only for the credential version that was opened."""
+        row = ServiceConnectionRow.__table__
+        rewrap = update(row).where(row.c.id == row_id, row.c.version == version).values(access_token_enc=access_token_enc, refresh_token_enc=refresh_token_enc, version=row.c.version + 1)
+        return self.session.execute(rewrap).rowcount == 1
+
+    def record_success(self, row_id: str, now: datetime) -> bool:
+        row = ServiceConnectionRow.__table__
+        record = update(row).where(row.c.id == row_id, or_(row.c.last_ok_at.is_(None), row.c.last_ok_at < now - timedelta(minutes=5))).values(last_ok_at=now)
+        return self.session.execute(record).rowcount == 1
+
+    def register_client(self, client_key: str, *, client_id: str, redirect_uri: str, set_at: datetime, expected_client_id: str | None = None) -> str | None:
+        """Adopt the winner of a first registration or a replacement; a concurrent clear stays cleared."""
+        row = ConnectionClientRow.__table__
+        values = dict(client_id=client_id, client_secret_enc=None, source="registered", redirect_uri=redirect_uri, set_at=set_at, set_by="system:registration", refused_at=None)
+        if expected_client_id is None:
+            statement = self._insert(row).values(client_key=client_key, **values).on_conflict_do_nothing(index_elements=[row.c.client_key])
+        else:
+            statement = update(row).where(row.c.client_key == client_key, row.c.client_id == expected_client_id).values(**values)
+        self.session.execute(statement)
+        return self.session.scalar(select(row.c.client_id).where(row.c.client_key == client_key))
+
+    def mark_client_refused(self, client_key: str, used_client_id: str, now: datetime) -> bool:
+        row = ConnectionClientRow.__table__
+        mark = update(row).where(row.c.client_key == client_key, row.c.client_id == used_client_id, row.c.refused_at.is_(None)).values(refused_at=now)
+        return self.session.execute(mark).rowcount == 1
+
+    def rewrap_client(self, client_key: str, *, expected: str, ciphertext: str) -> bool:
+        row = ConnectionClientRow.__table__
+        rewrap = update(row).where(row.c.client_key == client_key, row.c.client_secret_enc == expected).values(client_secret_enc=ciphertext)
+        return self.session.execute(rewrap).rowcount == 1
+
+    def consume_sign_in(self, state_hash: str, user_id: str, now: datetime) -> bool:
+        row = ServiceSignInRow.__table__
+        consume = update(row).where(row.c.state_hash == state_hash, row.c.user_id == user_id, row.c.consumed_at.is_(None), row.c.expires_at > now).values(consumed_at=now)
+        return self.session.execute(consume).rowcount == 1
+
+    def record_outcome(self, state_hash: str, user_id: str, *, outcome: str, detail: str | None, now: datetime) -> bool:
+        row = ServiceSignInRow.__table__
+        record = update(row).where(row.c.state_hash == state_hash, row.c.user_id == user_id, row.c.outcome.is_(None)).values(outcome=outcome, outcome_detail=detail, outcome_at=now)
+        return self.session.execute(record).rowcount == 1
+
+    def take_outcome(self, user_id: str, now: datetime) -> dict[str, str | None] | None:
+        """Mark every unseen outcome seen atomically and return only the newest recent one."""
+        row = ServiceSignInRow.__table__
+        take = (
+            update(row)
+            .where(row.c.user_id == user_id, row.c.outcome.is_not(None), row.c.outcome_seen_at.is_(None))
+            .values(outcome_seen_at=now)
+            .returning(
+                row.c.outcome_at,
+                row.c.state_hash,
+                row.c.service_id,
+                row.c.scope,
+                row.c.outcome,
+                row.c.outcome_detail,
+            )
+        )
+        latest = max(self.session.execute(take), key=lambda item: (item.outcome_at, item.state_hash), default=None)
+        if latest is None:
+            return None
+        observed = latest.outcome_at
+        if observed.tzinfo is None:
+            observed = observed.replace(tzinfo=UTC)
+        if observed < now - timedelta(minutes=10):
+            return None
+        return {"service_id": latest.service_id, "scope": latest.scope, "outcome": latest.outcome, "detail": latest.outcome_detail}

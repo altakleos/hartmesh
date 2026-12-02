@@ -1,0 +1,91 @@
+"""Installation settings, connected accounts and pending browser sign-ins."""
+
+from datetime import datetime
+from uuid import uuid4
+
+from sqlalchemy import JSON, BigInteger, Boolean, CheckConstraint, DateTime, Double, Index, String, Text, text
+from sqlalchemy.orm import Mapped, mapped_column
+
+from deerflow.persistence.base import Base
+
+
+class ConnectionServiceRow(Base):
+    __tablename__ = "connection_services"
+
+    service_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    enabled: Mapped[bool] = mapped_column(Boolean)
+    enabled_by: Mapped[str] = mapped_column(String(128))
+    enabled_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class ConnectionClientRow(Base):
+    __tablename__ = "connection_clients"
+    __table_args__ = (CheckConstraint("source IN ('registered', 'provided')", name="ck_connection_clients_source"),)
+
+    client_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    client_id: Mapped[str] = mapped_column(String(255))
+    client_secret_enc: Mapped[str | None] = mapped_column(Text)
+    source: Mapped[str] = mapped_column(String(16))
+    redirect_uri: Mapped[str] = mapped_column(String(512))
+    refused_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    set_by: Mapped[str] = mapped_column(String(128))
+    set_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class ServiceConnectionRow(Base):
+    __tablename__ = "service_connections"
+    __table_args__ = (
+        CheckConstraint("scope IN ('company', 'personal') AND ((scope = 'company') = (owner_user_id IS NULL))", name="ck_service_connections_scope"),
+        CheckConstraint("method IN ('sign-in', 'key') AND ((method = 'sign-in') = (client_id IS NOT NULL))", name="ck_service_connections_method"),
+        CheckConstraint("state IN ('connected', 'needs-reconnect') AND ((state = 'connected') = (state_reason IS NULL))", name="ck_service_connections_state"),
+        CheckConstraint("state_reason IS NULL OR state_reason IN ('token-refused', 'renewal-refused', 'key-refused', 'client-replaced')", name="ck_service_connections_reason"),
+        Index("uq_service_connections_company", "service_id", unique=True, sqlite_where=text("scope = 'company'"), postgresql_where=text("scope = 'company'")),
+        Index("uq_service_connections_personal", "service_id", "owner_user_id", unique=True, sqlite_where=text("scope = 'personal'"), postgresql_where=text("scope = 'personal'")),
+        Index("ix_service_connections_owner", "owner_user_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=lambda: uuid4().hex)
+    service_id: Mapped[str] = mapped_column(String(64))
+    scope: Mapped[str] = mapped_column(String(16))
+    owner_user_id: Mapped[str | None] = mapped_column(String(64))
+    method: Mapped[str] = mapped_column(String(8))
+    client_id: Mapped[str | None] = mapped_column(String(255))
+    connected_by: Mapped[str] = mapped_column(String(128))
+    connected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    account_label: Mapped[str | None] = mapped_column(String(200))
+    scopes_granted: Mapped[list[str]] = mapped_column(JSON)
+    state: Mapped[str] = mapped_column(String(24))
+    state_reason: Mapped[str | None] = mapped_column(String(24))
+    state_since: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    access_token_enc: Mapped[str] = mapped_column(Text)
+    refresh_token_enc: Mapped[str | None] = mapped_column(Text)
+    access_expires_at: Mapped[float | None] = mapped_column(Double)
+    last_ok_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_error_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    version: Mapped[int] = mapped_column(BigInteger, default=1)
+    refresh_lease_owner: Mapped[str | None] = mapped_column(String(36))
+    refresh_lease_until: Mapped[float | None] = mapped_column(Double)
+
+
+class ServiceSignInRow(Base):
+    __tablename__ = "service_sign_ins"
+    __table_args__ = (
+        CheckConstraint("scope IN ('company', 'personal')", name="ck_service_sign_ins_scope"),
+        Index("ix_service_sign_ins_user", "user_id", "created_at"),
+        Index("ix_service_sign_ins_outcome", "user_id", "outcome_at"),
+    )
+
+    state_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[str] = mapped_column(String(64))
+    service_id: Mapped[str] = mapped_column(String(64))
+    scope: Mapped[str] = mapped_column(String(16))
+    client_id: Mapped[str] = mapped_column(String(255))
+    code_verifier_enc: Mapped[str] = mapped_column(Text)
+    return_to: Mapped[str] = mapped_column(String(512))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    outcome: Mapped[str | None] = mapped_column(String(32))
+    outcome_detail: Mapped[str | None] = mapped_column(String(200))
+    outcome_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    outcome_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

@@ -100,3 +100,11 @@ server-admitted authority and keeps existing owner/account/instance fences.
 Bound names can collide across different server prefixes. Flatten discovery in
 enabled declaration order and warn when dropping a later duplicate; never
 publish two declarations whose bound names match.
+## Catalogue service connections
+
+The packaged `service_catalog.json` pins catalogue service addresses, allowed scopes,
+connection kinds and tool limits. Load it through `load_service_catalog()`.
+Normal lookups return entries with a verification date. The operator's verification
+installation can include undated entries. Invalid definitions are omitted with
+a diagnostic naming just the service and field. The capability catalogue and
+file-based MCP configuration have separate loaders.

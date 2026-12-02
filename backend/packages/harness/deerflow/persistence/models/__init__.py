@@ -53,6 +53,7 @@ from deerflow.persistence.run.model import RunChangeClockRow, RunRow
 from deerflow.persistence.scheduled_task_events.model import ScheduledTaskEventRow
 from deerflow.persistence.scheduled_task_runs.model import ScheduledTaskRunRow
 from deerflow.persistence.scheduled_tasks.model import ScheduledTaskRow
+from deerflow.persistence.service_connections.model import ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow, ServiceSignInRow
 from deerflow.persistence.shared_publications.model import SharedPublicationRow
 from deerflow.persistence.skill_mutations.model import SkillAssetRow, SkillOperationRow, SkillOwnerRow, SkillProposalRow
 from deerflow.persistence.spaces.files import SpaceBackingRow, SpaceFileOperationRow
@@ -151,6 +152,10 @@ __all__ = [
     "ScheduledTaskEventRow",
     "ScheduledTaskRow",
     "ScheduledTaskRunRow",
+    "ConnectionClientRow",
+    "ConnectionServiceRow",
+    "ServiceConnectionRow",
+    "ServiceSignInRow",
     "SharedPublicationRow",
     "StorageFeatureLinkRow",
     "SpaceRow",
