@@ -1629,6 +1629,7 @@ def _assemble_lead_agent_body(config: RunnableConfig, *, app_config: AppConfig) 
     channel_name = cfg.get("channel_name")
     is_webhook_channel = channel_name in _WEBHOOK_CHANNELS
     extra_tools = [update_agent] if agent_name and not is_webhook_channel and not instance_execution else []
+    suggestion = None
     suggestion_prompt = ""
     if resolved_user_id and interaction_policy.allows_clarification and not instance_execution and not cfg.get("is_subagent") and getattr(agent_config, "mcp_plugins", None) is None:
         from deerflow.config.ui_config import product_name
@@ -1785,7 +1786,8 @@ def _assemble_lead_agent_body(config: RunnableConfig, *, app_config: AppConfig) 
         system_prompt += CONNECTION_GUIDANCE
     if resolved_user_id and not instance_execution and not is_bootstrap and not cfg.get("is_subagent"):
         system_prompt += _reconnect_prompt(resolved_user_id)
-        system_prompt += suggestion_prompt
+        if suggestion is not None and any(tool is suggestion for tool in authorized_tools):
+            system_prompt += suggestion_prompt
     if instance_execution:
         graph_middlewares[0].allowed_tool_names = instance_tool_names(final_tools, graph_middlewares, external_positions)
         if instance_execution.execution_allowed:

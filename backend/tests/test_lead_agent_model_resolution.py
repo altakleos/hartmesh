@@ -1624,6 +1624,7 @@ def test_connection_guidance_distinguishes_own_company_and_administrator_repair(
         ({}, None, True),
         ({"channel_name": "telegram"}, None, True),
         ({"non_interactive": True}, None, False),
+        ({"is_bootstrap": True}, None, False),
         ({"is_subagent": True}, None, False),
         ({"agent_name": "researcher"}, [], False),
     ],
@@ -1642,3 +1643,26 @@ def test_chat_assembly_offers_the_suggestion_tool_only_alongside_its_service_lis
     names = [tool.name for tool in compiled["tools"]]
     assert ("suggest_connection" in names) is offered
     assert ("<connections_available>" in compiled["system_prompt"]) is offered
+
+
+def test_role_denied_suggestion_is_absent_from_both_tools_and_instructions(model_control_assembly):
+    from deerflow.config.authorization_config import AuthorizationConfig
+    from deerflow.mcp.service_catalog import load_service_catalog
+    from deerflow.tools.builtins.suggest_connection_tool import suggestion_source
+
+    config, *_ = model_control_assembly
+    config.authorization = AuthorizationConfig.model_validate(
+        {
+            "enabled": True,
+            "provider": {
+                "use": "deerflow.authz.rbac:RbacAuthorizationProvider",
+                "config": {"roles": {"user": {"models": {"allow": "*"}, "tools": {"allow": "*", "deny": ["suggest_connection"]}}}},
+            },
+        }
+    )
+    entry = load_service_catalog(verification=True).entry("notion")
+    with suggestion_source(lambda owner: [entry] if owner == "ana" else []):
+        compiled = lead_agent_module._make_lead_agent({"context": {"user_id": "ana", "user_role": "user"}}, app_config=config)
+
+    assert all(tool.name != "suggest_connection" for tool in compiled["tools"])
+    assert "<connections_available>" not in compiled["system_prompt"]
