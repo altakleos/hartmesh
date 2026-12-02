@@ -12,7 +12,8 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { useConnectionCopy } from "@/core/connections/hooks";
-import type { ServiceView } from "@/core/connections/types";
+import { valueIn } from "@/core/connections/presentation";
+import type { Scope, ServiceView } from "@/core/connections/types";
 import { useI18n } from "@/core/i18n/hooks";
 
 const icons = new Set([
@@ -102,20 +103,35 @@ export function ActionDialog({
     </Dialog>
   );
 }
+export function ServiceLimit({
+  row,
+  scope,
+}: {
+  row: ServiceView;
+  scope: Scope;
+}) {
+  const { copy } = useConnectionCopy(row.name);
+  const limit = valueIn<Partial<Record<Scope, string>>>(
+    copy.limits,
+    row.service_id,
+  )?.[scope];
+  return row.limited[scope] && limit ? <p>{limit}</p> : null;
+}
+
 export function CompanyWarning({
-  name,
+  row,
   busy,
   error,
   onConfirm,
   onClose,
 }: {
-  name: string;
+  row: ServiceView;
   busy: boolean;
   error: string;
   onConfirm: () => void;
   onClose: () => void;
 }) {
-  const { copy, fmt } = useConnectionCopy(name);
+  const { copy, fmt } = useConnectionCopy(row.name);
   return (
     <ActionDialog
       title={fmt(copy.company.warnTitle)}
@@ -131,6 +147,7 @@ export function CompanyWarning({
       ].map((line) => (
         <p key={line}>{fmt(line)}</p>
       ))}
+      <ServiceLimit row={row} scope="company" />
       {error && <p role="alert">{error}</p>}
     </ActionDialog>
   );

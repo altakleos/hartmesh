@@ -4874,11 +4874,13 @@ cn enable gmail
 
 Canva is awaiting verification. Canva's documented integration for third-party assistants requires a Developer Portal client and individual consent from every Canva user. The shipped candidate uses automatic registration and includes a company connection. Keep Canva unavailable until a supported setup and account model have been qualified. [Canva access and permissions](https://www.canva.dev/docs/apps/mcp/access/)
 
+The Atlassian candidate uses the v2 MCP endpoint and its separate OAuth issuer. Verify consent and renewal against the customer's intended Jira or Confluence workspace before offering it. [Atlassian setup](https://support.atlassian.com/atlassian-ai-gateway/docs/get-started-with-the-atlassian-remote-mcp-server/)
+
 #### Google: Gmail and Google Calendar
 
 Gmail and Google Calendar share one client, `client_key` `google`, made inside the customer's own Google Workspace. Only accounts of that Workspace can then connect; an ordinary Gmail account is refused by Google. The provider never owns this client. Work with two people at the customer: one who can create projects in the company's Google Cloud organization, and a Workspace administrator with the Service Settings privilege. The administrator's setup form on **Settings → Connections** shows the same steps; the labels in bold are those Google's pages carried on 30 November 2026.
 
-Disconnecting Gmail or Google Calendar deletes that connection locally. The other connection can continue to renew. Removing the app from the person's Google account revokes the entire project's grant and affects both services. [Google's token revocation guide](https://developers.google.com/identity/protocols/oauth2/web-server#tokenrevoke)
+Disconnecting Gmail or Google Calendar deletes that connection locally. The other connection can continue to renew. Removing the app in Google revokes the project's grant for that Google account across both services. For a company connection, the holder of the Google account used to connect the service for the company makes that change. An administrator disconnecting someone else's company connection can remove it locally and ask the granting account holder to revoke access in Google. [Google's token revocation guide](https://developers.google.com/identity/protocols/oauth2/web-server#tokenrevoke)
 
 1. `cn status` and note `return_address`.
 2. At console.cloud.google.com, signed in with an account of the customer's Workspace: create a project that belongs to the customer's organization.
@@ -4948,7 +4950,10 @@ The catalogue is part of the release. A release may change an entry (a new addre
    3. withdraw the key at the service, call a tool, and see the row show **Needs reconnecting**. If the row stays connected, because the service answers the withdrawn key with a refusal that changes no state (a 403), press **Disconnect**, then **Enter key**, type a new key made at the service, press **Save and check**, call a tool, and go on with step 4.5;
    4. press **Reconnect**, type a new key made at the service, press **Save and check**, and call a tool;
    5. **Disconnect**.
-5. For entries that share a client (Gmail and Google Calendar share `google`): connect both with the same account, **Disconnect** one, then let the other's access expire and see in `cn status` that it still renews. If it does not, the service's cancellation ended both: both entries are offered with `revocation_endpoint` null, so that **Disconnect** tells the person to remove the product at the service themselves.
+5. Gmail and Google Calendar share the `google` client. Test both removal orders for each scope the pair offers. Use the same Google test account for both services within each pair.
+   1. Connect both services and call a read-only tool on each. Disconnect Gmail in **Settings → Connections**, then renew Google Calendar by letting its access expire and calling a read-only Calendar tool. Confirm the call succeeds and the connection stays connected in `cn status`.
+   2. Connect Gmail again with the same Google account. Disconnect Google Calendar, then renew Gmail by letting its access expire and calling a read-only Gmail tool. Confirm the call succeeds and the connection stays connected in `cn status`.
+   3. If either check fails, keep both entries unverified and investigate the renewal failure. Where the provider cancels both grants together, both entries must use `revocation_endpoint` null and both local disconnect checks must pass. Remove the app in the granting Google account only after both checks, since that action ends access for both services.
 6. Correct in `service_catalog.json`, in the product's repository, every value the service showed to be different from the entry, and write the tool lists from the names of step 3.2 or 4.2. The Gateway reads only the catalogue inside its image, so build an image with the corrected file, start the test installation on it with `hm up -d --wait gateway`, and repeat the steps the correction affects.
 7. Write the day into the entry's `verified`, in the product's repository, for the next release.
 8. Remove `HARTMESH_CONNECTION_VERIFY` from `.env` and `hm up -d --wait gateway`; the verification line is gone.

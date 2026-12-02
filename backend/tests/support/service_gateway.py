@@ -15,6 +15,8 @@ from app.gateway.routers import product
 from deerflow.agent_instances.contract import Refusal
 from deerflow.mcp import service_connections as runtime
 from deerflow.mcp.service_catalog import ServiceCatalog, load_service_catalog
+from deerflow.persistence.user.access import DisabledIdentityRow
+from deerflow.persistence.user.model import UserRow
 from support.service_endpoint_stub import ServiceAuthority, ServiceEndpointStub, route_service_stubs
 
 ROOT = "/api/connections"
@@ -23,7 +25,12 @@ PROFILES = ("gmail", "google-calendar", "hubspot", "notion", "atlassian", "linea
 
 
 @contextmanager
-def local_gateway(sessions, cipher, tmp_path, monkeypatch):
+def local_gateway(sessions, cipher, tmp_path, monkeypatch, *, actor_id="admin"):
+    with sessions.begin() as db:
+        for model in (UserRow, DisabledIdentityRow):
+            model.__table__.create(db.connection(), checkfirst=True)
+        if db.get(UserRow, actor_id) is None:
+            db.add(UserRow(id=actor_id, email=f"{actor_id}@example.test", system_role="admin"))
     file = tmp_path / "extensions.json"
     file.write_text('{"mcpServers":{}}', encoding="utf-8")
     monkeypatch.setenv("DEER_FLOW_EXTENSIONS_CONFIG_PATH", str(file))
@@ -39,7 +46,7 @@ def local_gateway(sessions, cipher, tmp_path, monkeypatch):
 
     @app.middleware("http")
     async def session(request: Request, call_next):
-        request.state.user = SimpleNamespace(id="admin", system_role="admin")
+        request.state.user = SimpleNamespace(id=actor_id, system_role="admin")
         request.state.auth_source = "session"
         return await call_next(request)
 
@@ -89,18 +96,14 @@ def main():
 
     from app.connections.cipher import connections_cipher
     from deerflow.persistence.service_connections.model import ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow, ServiceSignInRow
-    from deerflow.persistence.user.access import DisabledIdentityRow
-    from deerflow.persistence.user.model import UserRow
 
     with TemporaryDirectory() as temporary, pytest.MonkeyPatch.context() as patches:
         root = Path(temporary)
         engine = create_engine(f"sqlite:///{root / 'browser.db'}")
         try:
-            for model in (ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow, ServiceSignInRow, UserRow, DisabledIdentityRow):
+            for model in (ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow, ServiceSignInRow):
                 model.__table__.create(engine)
             sessions = sessionmaker(engine)
-            with sessions.begin() as db:
-                db.add(UserRow(id="admin", email="admin@example.test", system_role="admin"))
             cipher = connections_cipher({"HARTMESH_PROVIDER_KEYS_SECRET": "a" * 40})
             with local_gateway(sessions, cipher, root, patches) as configure:
                 env = configure(*PROFILES)
