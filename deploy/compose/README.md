@@ -4874,6 +4874,8 @@ cn enable gmail
 
 Canva is awaiting verification. Canva's documented integration for third-party assistants requires a Developer Portal client and individual consent from every Canva user. The shipped candidate uses automatic registration and includes a company connection. Keep Canva unavailable until a supported setup and account model have been qualified. [Canva access and permissions](https://www.canva.dev/docs/apps/mcp/access/)
 
+The Atlassian candidate uses the v2 MCP endpoint and its separate OAuth issuer. Verify consent and renewal against the customer's intended Jira or Confluence workspace before offering it. [Atlassian setup](https://support.atlassian.com/atlassian-ai-gateway/docs/get-started-with-the-atlassian-remote-mcp-server/)
+
 #### Google: Gmail and Google Calendar
 
 Gmail and Google Calendar share one client, `client_key` `google`, made inside the customer's own Google Workspace. Only accounts of that Workspace can then connect; an ordinary Gmail account is refused by Google. The provider never owns this client. Work with two people at the customer: one who can create projects in the company's Google Cloud organization, and a Workspace administrator with the Service Settings privilege. The administrator's setup form on **Settings → Connections** shows the same steps; the labels in bold are those Google's pages carried on 30 November 2026.
