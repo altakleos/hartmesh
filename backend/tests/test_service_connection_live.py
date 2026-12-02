@@ -33,6 +33,25 @@ AUTHORIZATION_METADATA = {
     "linear": "https://mcp.linear.app/.well-known/oauth-authorization-server",
     "canva": "https://mcp.canva.com/.well-known/oauth-authorization-server",
 }
+RESOURCE_METADATA = {
+    "hubspot": "https://mcp.hubspot.com/.well-known/oauth-protected-resource",
+    "notion": "https://mcp.notion.com/.well-known/oauth-protected-resource/mcp",
+    "atlassian": "https://mcp.atlassian.com/.well-known/oauth-protected-resource/v2/mcp",
+    "linear": "https://mcp.linear.app/.well-known/oauth-protected-resource/mcp",
+    "canva": "https://mcp.canva.com/.well-known/oauth-protected-resource/mcp",
+}
+
+
+@pytest.mark.parametrize(("service_id", "url"), RESOURCE_METADATA.items(), ids=RESOURCE_METADATA)
+async def test_provider_protects_the_packaged_resource_with_the_expected_issuer(service_id, url):
+    entry = CATALOGUE.entry(service_id)
+    async with asyncio.timeout(20), personal_httpx_client_factory(timeout=httpx.Timeout(15)) as client:
+        response = await client.get(url, headers={"Accept": "application/json"})
+    assert response.status_code == 200
+    metadata = response.json()
+    assert metadata["resource"] == entry.resource
+    assert entry.issuer in metadata["authorization_servers"]
+    assert set(entry.scopes) <= set(metadata.get("scopes_supported", []))
 
 
 @pytest.mark.parametrize(("service_id", "url"), AUTHORIZATION_METADATA.items(), ids=AUTHORIZATION_METADATA)
