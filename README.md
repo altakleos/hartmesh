@@ -2068,6 +2068,12 @@ For catalogue services, an operator can inspect the installation with
 The commands report the HTTPS return address, service switches and client setup.
 Services start switched off. A release with no verified entries offers none to users.
 The `set-client` command accepts the client secret on standard input.
+
+When a service is enabled and its client is ready, sign in at the service
+in the same browser session that started the connection. The browser returns
+to the workspace, where the Gateway reports whether the connection succeeded.
+Reconnecting updates the saved connection and keeps its existing assignments.
+Disconnecting removes access from HartMesh even if the service is unreachable.
 Personal MCP HTTP/SSE connections admitted under the public-network policy load TLS trust off the Gateway event loop, while retaining public-address checks, certificate verification and per-origin connection isolation.
 Unexpected failures when changing deployment or personal MCP configuration return fixed error messages; exception details stay in server logs.
 Deployment tools remain shared. Administrators can add, edit, enable, disable and delete shared MCP servers under **Platform provided**; ordinary users see their status without controls. An administrator can check a saved, enabled HTTP or SSE connection to see how many tools it currently offers. The check has a 20-second limit and uses the deployment’s usual address restrictions. Personal plugin switches affect only the signed-in user's connections. See [connection ownership](docs/capability-center.md#personal-and-deployment-mcp-configuration).

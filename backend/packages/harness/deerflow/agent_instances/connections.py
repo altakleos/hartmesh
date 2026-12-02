@@ -38,6 +38,21 @@ def binding_id(definition):
     return None
 
 
+def catalogue_binding_secret(row_id):
+    """Reconnect preserves the stored connection's id, while a new connection receives its own binding."""
+    return hashlib.sha256(f"hartmesh-service-connection:{row_id}".encode("ascii")).hexdigest()
+
+
+def catalogue_binding(row_id):
+    return binding_id({"capability": {BINDING_SECRET: catalogue_binding_secret(row_id)}})
+
+
+def catalogue_recipients(raw, row_id):
+    key = catalogue_binding(row_id)
+    agents = _object(_object(raw, "agentConnections"), "agents")
+    return {instance for instance, grants in agents.items() if isinstance(grants, dict) and _known_grant(grants.get(key))}
+
+
 def preserve_registry_bindings(previous_servers, servers):
     """Preserve the registry-owned field on edits. Discard a client-supplied value on create."""
     if not isinstance(previous_servers, dict) or not isinstance(servers, dict):

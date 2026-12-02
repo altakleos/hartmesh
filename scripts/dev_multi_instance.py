@@ -305,7 +305,12 @@ events {{
 }}
 
 http {{
-    access_log {_nginx_path(log_dir / "nginx-access.log")};
+    map $uri $log_connection_request {{
+        default 1;
+        /api/connections/callback 0;
+        /api/connections/callback/ 0;
+    }}
+    access_log {_nginx_path(log_dir / "nginx-access.log")} combined if=$log_connection_request;
     client_body_temp_path {_nginx_path(temp_dir / "client_body")};
     proxy_temp_path {_nginx_path(temp_dir / "proxy")};
     fastcgi_temp_path {_nginx_path(temp_dir / "fastcgi")};

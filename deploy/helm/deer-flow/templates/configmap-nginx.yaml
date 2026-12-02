@@ -18,7 +18,12 @@ data:
         keepalive_timeout 65;
         types_hash_max_size 2048;
 
-        access_log /dev/stdout;
+        map $uri $log_connection_request {
+            default 1;
+            /api/connections/callback 0;
+            /api/connections/callback/ 0;
+        }
+        access_log /dev/stdout combined if=$log_connection_request;
         error_log /dev/stderr;
 
         # Preserve an upstream proxy's X-Forwarded-Proto so the Gateway sees the

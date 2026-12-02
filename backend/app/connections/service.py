@@ -199,13 +199,13 @@ class ConnectionService:
         }
 
     def _agent_count(self, row):
-        from deerflow.agent_instances.connections import connection_recipients
+        from deerflow.agent_instances.connections import catalogue_recipients
         from deerflow.persistence.agent_instances.model import AgentInstanceRow
 
         raw = self.read_extensions()
         if not raw.get("agentConnections", {}).get("agents"):
             return 0
-        ids = connection_recipients(raw).get(row.service_id, set())
+        ids = catalogue_recipients(raw, row.id)
         if not ids:
             return 0
         with self.store.transaction() as session:
