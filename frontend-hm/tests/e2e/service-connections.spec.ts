@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 
+import { dismissSavedOffer, gmailOffer } from "./utils/connection-offer";
 import { mockLangGraphAPI } from "./utils/mock-api";
 
 const gmail = {
@@ -81,22 +82,14 @@ test("a saved chat offer signs in to the same conversation and dismisses only th
     route.fulfill({ status: 409, json: { reason: "setup-needed" } }),
   );
   await page.goto(path);
-  const offer = page
-    .getByRole("complementary")
-    .filter({ has: page.getByRole("heading", { name: "Connect Gmail?" }) });
+  const offer = gmailOffer(page);
   const start = page.waitForRequest("**/api/connections/gmail/sign-in");
   await offer.getByRole("button", { name: "Connect", exact: true }).click();
   expect((await start).postDataJSON()).toEqual({
     scope: "personal",
     return_to: path,
   });
-  await offer.getByRole("button", { name: "Not now" }).click();
-  await expect(offer).toHaveCount(0);
-  await page.reload();
-  await expect(
-    page.getByText("Connect Gmail and ask me again.", { exact: true }),
-  ).toBeVisible();
-  await expect(offer).toHaveCount(0);
+  await dismissSavedOffer(page);
 });
 
 for (const lang of [

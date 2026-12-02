@@ -85,6 +85,50 @@ def local_gateway(sessions, cipher, tmp_path, monkeypatch, *, actor_id="admin"):
         yield configure
 
 
+def attach_browser_probe(env):
+    """Observe a read-only ordinary tool in the disposable browser installation."""
+    import asyncio
+    import json
+
+    from fastapi import HTTPException
+    from sqlalchemy import select
+
+    from deerflow.persistence.service_connections.model import ServiceConnectionRow
+    from deerflow.tools.tools import get_available_tools
+
+    allowed = {"gmail": "get_message", "stripe": "get_stripe_account_info"}
+
+    @env.app.post("/fixture/call/{profile}")
+    async def call(profile: str):
+        if profile not in allowed or profile not in env.providers:
+            raise HTTPException(404)
+        name = allowed[profile]
+        provider = env.providers[profile]
+
+        def discover():
+            with env.sessions() as db:
+                connection = db.scalar(select(ServiceConnectionRow.id).where(ServiceConnectionRow.service_id == profile, ServiceConnectionRow.scope == "company"))
+            if connection is None:
+                return None
+            config = SimpleNamespace(tools=[], models=[], get_model_config=lambda _: None)
+            tools = get_available_tools(app_config=config, mcp_plugins=[f"service-connection:{connection}"])
+            return next((tool for tool in tools if tool.name == f"{profile}_{name}"), None)
+
+        tool = await asyncio.to_thread(discover)
+        if tool is None:
+            raise HTTPException(409, "Tool unavailable")
+        start = len(provider.bodies("/mcp"))
+        try:
+            result = await tool.ainvoke({})
+        except Exception:
+            raise HTTPException(409, "Tool call refused") from None
+        messages = [json.loads(body) for body in provider.bodies("/mcp")[start:] if body]
+        calls = [message["params"]["name"] for message in messages if message.get("method") == "tools/call"]
+        if calls != [name] or f"{profile}: {name}" not in str(result):
+            raise HTTPException(409, "Missing tool response")
+        return {"service": profile, "scope": "company", "tool": name}
+
+
 def main():
     """Serve the dedicated browser acceptance configuration, binding only to loopback."""
     import os
@@ -98,6 +142,7 @@ def main():
 
     from app.connections.cipher import connections_cipher
     from deerflow.persistence.service_connections.model import ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow, ServiceSignInRow
+    from support.service_suggestion_chat import saved_suggestion_chats
 
     with TemporaryDirectory() as temporary, pytest.MonkeyPatch.context() as patches:
         root = Path(temporary)
@@ -109,6 +154,7 @@ def main():
             cipher = connections_cipher({"HARTMESH_PROVIDER_KEYS_SECRET": "a" * 40})
             with local_gateway(sessions, cipher, root, patches) as configure:
                 env = configure(*PROFILES)
+                attach_browser_probe(env)
                 service = env.app.state.connection_service
                 for entry in env.entries:
                     provider = env.providers[entry.id]
@@ -120,7 +166,8 @@ def main():
                 async def browser_services():
                     return {provider.host: provider.port for provider in env.providers.values()}
 
-                uvicorn.run(env.app, host="127.0.0.1", port=int(os.environ.get("CONNECTION_FIXTURE_PORT", "3913")), access_log=False)
+                with saved_suggestion_chats(env, root / "chats.db"):
+                    uvicorn.run(env.app, host="127.0.0.1", port=int(os.environ.get("CONNECTION_FIXTURE_PORT", "3913")), access_log=False)
         finally:
             engine.dispose()
 

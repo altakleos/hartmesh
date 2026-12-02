@@ -4,7 +4,7 @@ const fixturePort = process.env.CONNECTION_FIXTURE_PORT ?? "3913";
 const frontendPort = process.env.E2E_FRONTEND_PORT ?? "3914";
 const baseURL = `http://127.0.0.1:${frontendPort}`;
 
-export default defineConfig({
+const config = defineConfig({
   testDir: "./tests/e2e-service-connections",
   workers: 1,
   timeout: 90_000,
@@ -34,3 +34,9 @@ export default defineConfig({
     },
   ],
 });
+
+if (process.env.CONNECTION_CANDIDATE_EVIDENCE) {
+  config.webServer = [];
+}
+
+export default config;
