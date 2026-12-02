@@ -212,6 +212,36 @@ jobs:
             done < "$directory/images.txt"
           done
 
+      - name: Rehearse populated SQLite connections on the signed images
+        if: matrix.scenario == 'agents'
+        run: |
+          candidate="${REHEARSAL_CANDIDATE_COMMIT:-$GITHUB_SHA}"
+          catalogue=$(git ls-tree --name-only "$candidate" -- backend/packages/harness/deerflow/mcp/service_catalog.json)
+          if [[ -z "$catalogue" ]]; then
+            echo "Candidate predates the service catalogue."
+            exit 0
+          fi
+          older=$(awk '$1 == "backend" {print $2}' "$EVIDENCE/older-images.txt")
+          [[ "$older" =~ ^ghcr\.io/altakleos/hartmesh-backend@sha256:[0-9a-f]{64}$ ]]
+          data=$(mktemp -d "$TMPDIR/connection-sqlite.XXXXXX")
+          support="$GITHUB_WORKSPACE/backend/tests"
+          phase() {
+            local operation="$1" image="$2"
+            docker run --rm --pull never --network none --user "$(id -u):$(id -g)" \
+              --workdir /app/backend -e PYTHONPATH=/app/backend -e HOME=/tmp -e PYTHONDONTWRITEBYTECODE=1 \
+              --mount "type=bind,src=$data,dst=/data" \
+              --mount "type=bind,src=$support/_compose_connection_fixture.py,dst=/proof/_compose_connection_fixture.py,readonly" \
+              --mount "type=bind,src=$support/_signed_sqlite_connection_upgrade.py,dst=/proof/_signed_sqlite_connection_upgrade.py,readonly" \
+              --entrypoint /app/backend/.venv/bin/python "$image" /proof/_signed_sqlite_connection_upgrade.py "$operation" /data "$REHEARSAL_WAY_BACK"
+          }
+          phase older "$older"
+          phase candidate "$REHEARSAL_BACKEND_IMAGE"
+          phase return "$older"
+          jq -n --arg older "$older" --arg candidate "$REHEARSAL_BACKEND_IMAGE" --arg commit "$candidate" --arg way_back "$REHEARSAL_WAY_BACK" \
+            --slurpfile before "$data/older.json" --slurpfile upgrade "$data/candidate.json" --slurpfile restored "$data/return.json" \
+            '{older_image:$older, candidate_image:$candidate, candidate_commit:$commit, way_back:$way_back,
+              before:$before[0], upgrade:$upgrade[0], returned:$restored[0]}' > "$EVIDENCE/sqlite-connections.json"
+
       - name: Write the data directory, the model file and the .env contract
         run: |
           sudo install -d -o 1000 -g 1000 -m 0750 /srv/hartmesh/postgres /srv/hartmesh/redis /srv/hartmesh/home /srv/hartmesh/uploads /srv/hartmesh/artifacts

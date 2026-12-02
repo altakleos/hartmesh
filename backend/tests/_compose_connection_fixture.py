@@ -114,14 +114,17 @@ def stored_snapshot(engine, cipher):
     return snapshot
 
 
+def new_empty_tables(saved, tables):
+    for name, old in saved.items():
+        assert tables.get(name) == old, f"existing {name} data changed"
+    new = sorted(tables.keys() - saved.keys())
+    assert all(tables[name]["count"] == 0 for name in new), f"new tables did not start empty: {new}"
+    return new
+
+
 def compare_upgrade(saved, candidate):
     assert saved["files"] == candidate["files"], "existing by-address configuration, token or grant changed"
-    tables = candidate["tables"]
-    for name, old in saved["tables"].items():
-        assert tables.get(name) == old, f"existing {name} data changed"
-    new = sorted(tables.keys() - saved["tables"].keys())
-    assert all(tables[name]["count"] == 0 for name in new), f"new tables did not start empty: {new}"
-    return {"preserved_tables": sorted(saved["tables"]), "new_empty_tables": new, "by_address": "preserved"}
+    return {"preserved_tables": sorted(saved["tables"]), "new_empty_tables": new_empty_tables(saved["tables"], candidate["tables"]), "by_address": "preserved"}
 
 
 def compare_candidate_write(before, after, owner, instance):

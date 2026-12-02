@@ -556,6 +556,22 @@ jobs:
             -q --tb=short --maxfail=1 -p no:randomly --junitxml="$EVIDENCE/connections.xml"
           jq -e '.complete == true' "$EVIDENCE/connections.json"
 
+      - uses: actions/setup-node@v4
+        if: github.event_name == 'workflow_dispatch' && inputs.connections == 'bundle-default' && inputs.backend_image != '' && inputs.frontend_image != ''
+        with:
+          node-version: '22'
+      - name: Exercise signed Settings sign-in, key entry and catalogue tools
+        if: github.event_name == 'workflow_dispatch' && inputs.connections == 'bundle-default' && inputs.backend_image != '' && inputs.frontend_image != ''
+        env:
+          BACKEND_IMAGE: ${{ inputs.backend_image }}
+          FRONTEND_IMAGE: ${{ inputs.frontend_image }}
+        run: |
+          corepack enable
+          corepack prepare pnpm@10.26.2 --activate
+          pnpm --dir frontend-hm install --frozen-lockfile
+          pnpm --dir frontend-hm exec playwright install --with-deps chromium
+          bash docker/acceptance/connections/catalogue.sh
+
       - name: Qualify personal connection senders on the installed signed pair
         if: github.event_name == 'workflow_dispatch' && inputs.connections == 'bundle-default' && inputs.backend_image != '' && inputs.frontend_image != ''
         env:
