@@ -68,10 +68,9 @@ union destination rights, borrowed SQL guards, fresh pinned-root admission.
 Stages/`NativeDirectoryChanges` remove owned files/empty dirs only. Shared receipts
 pin inodes; project placement borrows its writer, with file-before-row outcomes.
 Retain ZIP budgets/private-skill delegation. Browser REST/tools use the Gateway;
-Synths cannot use human User storage. Account exports select owned chats,
-My Files/live shelf rows plus legacy skills; exclude Company/Homes/control/orphans.
-Refresh exact job/authority before ready/headers; drain builders/download work.
-NoUser has no legacy fallback.
+Synths cannot use human User storage. Account exports omit Company/Homes/control/orphans.
+Recheck exact job, storage, synth threads and Telegram synth access before ready/headers.
+Discard revoked archives. Drain builders/download work. NoUser has no legacy fallback.
 
 Malformed/oversized/unsupported projections retain bounded source preview;
 authority/path denials do not. Unsupported descriptor reads return 501.

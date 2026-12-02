@@ -73,12 +73,17 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from functools import cache
+from itertools import batched
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+from sqlalchemy import select
+
 from app.gateway import transcript
 from app.gateway.artifact_archive import ArtifactArchiveError, copy_file, reserved_dir_names, unsafe_entry_parts
+from deerflow.agent_instances import agent_access
+from deerflow.agent_instances.conversations import AgentConversations
 from deerflow.config import agents_config
 from deerflow.config.account_export_config import AccountExportConfig
 from deerflow.config.agents_api_config import get_agents_api_config
@@ -163,8 +168,6 @@ async def preferences_export_document(user_id: str) -> dict[str, Any] | None:
 
 async def telegram_export_document(user_id: str) -> dict[str, Any] | None:
     """A person's Telegram rows. Tokens and act bodies never enter this document."""
-    from sqlalchemy import select
-
     from deerflow.persistence.engine import get_session_factory
     from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramBotLinkRow, TelegramPersonSettingsRow
 
@@ -178,15 +181,14 @@ async def telegram_export_document(user_id: str) -> dict[str, Any] | None:
     def stamp(value: Any) -> str | None:
         return None if value is None else value.isoformat()
 
-    from deerflow.agent_instances import agent_access
-
     async with sessions() as session:
         settings = await session.get(TelegramPersonSettingsRow, user_id)
         links = list(await session.scalars(select(TelegramBotLinkRow).where(TelegramBotLinkRow.owner_user_id == user_id).order_by(TelegramBotLinkRow.created_at, TelegramBotLinkRow.id)))
         acts = list(await session.scalars(select(TelegramActRow).where(TelegramActRow.owner_user_id == user_id).order_by(TelegramActRow.created_at, TelegramActRow.id)))
         # A synth is named only to a person who has access to it: an unshare takes its id away from what they
         # download. One that was deleted while they had access stays named, as it does in the bot's own notice.
-        named = {ref for ref in {link.agent_ref for link in links if link.agent_kind == "instance"} | {act.instance_id for act in acts if act.instance_id} if await agent_access.access(session, ref, user_id, deleted=True) is not None}
+        references = {link.agent_ref for link in links if link.agent_kind == "instance"} | {act.instance_id for act in acts if act.instance_id}
+        named = await _telegram_synths(session, user_id, references)
     if settings is None and not links:
         return None
     return {
@@ -225,6 +227,15 @@ async def telegram_export_document(user_id: str) -> dict[str, Any] | None:
             if act.instance_id is None or act.instance_id in named
         ],
     }
+
+
+async def _telegram_synths(session, user_id, references):
+    """Current access to the named synths, including retained Telegram history for deleted synths."""
+    people = agent_access.people()
+    allowed = set()
+    for batch in batched(references, 500):
+        allowed.update(await session.scalars(select(people.c.instance_id).where(people.c.user_id == user_id, people.c.instance_id.in_(batch))))
+    return allowed
 
 
 MANIFEST_NAME = "manifest.json"
@@ -285,6 +296,13 @@ class ExportRefused(Exception):
 
 class ExportBusy(ExportRefused):
     code = "busy"
+
+
+class ExportAccessChanged(ExportRefused):
+    code = "access_changed"
+
+    def __init__(self) -> None:
+        super().__init__("Access changed. Prepare your export again.")
 
 
 class NoSpace(ExportRefused):
@@ -353,6 +371,8 @@ class ExportJob:
     streams: int = 0
     stage: str = "listing"
     native_sources: Any = field(default=None, repr=False)
+    synth_threads: frozenset[str] = field(default_factory=frozenset, repr=False)
+    telegram_synths: frozenset[str] = field(default_factory=frozenset, repr=False)
 
     def document(self) -> dict[str, Any]:
         """What the page shows: the state, how far it got, and each part to download."""
@@ -840,6 +860,7 @@ class AccountExportService:
                     await job.native_sources.refresh()
                     await self._build(job, user, config)
                     await self.validate_job(job)
+            await self._validate_synth_access(job)
         except ExportRefused as exc:
             self._settle_failure(job, exc.code, exc.detail, config)
             logger.info("Account export for user %s refused while %s: %s", job.user_id, job.stage, exc.code)
@@ -907,6 +928,44 @@ class AccountExportService:
             with storage_actor_scope(job.native_sources.actor):
                 await job.native_sources.refresh()
             current()
+
+    async def _validate_synth_access(self, job: ExportJob) -> None:
+        threads, telegram = job.synth_threads, job.telegram_synths
+        if threads:
+            authority = getattr(self._app.state, "agent_conversations", None)
+            if not isinstance(authority, AgentConversations):
+                raise ExportAccessChanged()
+            for batch in batched(threads, 500):
+                if await authority.open_threads(job.user_id, batch) != set(batch):
+                    raise ExportAccessChanged()
+        if telegram:
+            from app.gateway.auth.repositories.sqlite import SQLiteUserRepository
+            from app.gateway.storage_spaces import human_lookup
+            from deerflow.persistence.engine import get_session_factory
+            from deerflow.spaces.contract import PrincipalRef
+
+            sessions = get_session_factory()
+            if sessions is None:
+                raise ExportAccessChanged()
+            async with sessions() as session:
+                actor = PrincipalRef("human", job.user_id)
+                if await human_lookup(SQLiteUserRepository(sessions))(actor, session=session) is None or await _telegram_synths(session, job.user_id, telegram) != telegram:
+                    raise ExportAccessChanged()
+
+    async def retain_synth_access(self, job: ExportJob) -> bool:
+        """Discard the exact export if the caller lost access to any included synth content."""
+        try:
+            await self._validate_synth_access(job)
+        except ExportAccessChanged:
+            if self.status(job.user_id) is job:
+                self.discard(job.user_id)
+            return False
+        return self.status(job.user_id) is job and not job.cancel.is_set()
+
+    async def validate_download(self, job: ExportJob) -> None:
+        await self.validate_job(job)
+        if not await self.retain_synth_access(job):
+            raise ExportAccessChanged()
 
     def _fit(self, job: ExportJob, plan: _Plan, config: AccountExportConfig, others_to_write: int) -> None:
         """Leave out what can never fit, and refuse an export the disk has no room for now."""
@@ -1141,6 +1200,12 @@ class AccountExportService:
         user_id = job.user_id
         progress = job.progress
         records = await self._conversations(user_id)
+        authority = getattr(self._app.state, "agent_conversations", None)
+        if isinstance(authority, AgentConversations):
+            synth_threads = set()
+            for threads in batched((str(record["thread_id"]) for record in records), 500):
+                synth_threads.update(await authority.bindings(threads))
+            job.synth_threads = frozenset(synth_threads)
         projects = await self._projects(user_id)
         job.stage = "finding files"
         native = None
@@ -1151,14 +1216,7 @@ class AccountExportService:
 
             await self.validate_job(job)
             native = NativeAccountFiles(job.native_sources, self._spill_dir_name())
-            authority = getattr(self._app.state, "agent_conversations", None)
-            from deerflow.agent_instances.conversations import AgentConversations
-
-            ordinary = []
-            for record in records:
-                if isinstance(authority, AgentConversations) and await authority.binding(str(record["thread_id"])) is not None:
-                    continue
-                ordinary.append(record)
+            ordinary = [record for record in records if str(record["thread_id"]) not in job.synth_threads]
             plan = await self._off_loop(job, native.plan, ordinary, job.cancel)
             # Skills have independent storage; no legacy chat directory is required.
             skills = self._paths.user_custom_skills_dir(user_id)
@@ -1236,6 +1294,9 @@ class AccountExportService:
                 written.append(await self._off_loop(job, parts.add_bytes, "preferences.json", _json(preferences)))
             telegram = await telegram_export_document(user_id)
             if telegram is not None:
+                job.telegram_synths = frozenset(bot["agent_ref"] for bot in telegram["bots"] if bot.get("agent_kind") == "instance" and bot.get("agent_ref")) | frozenset(
+                    act["instance_id"] for act in telegram["acts"] if act.get("instance_id")
+                )
                 written.append(await self._off_loop(job, parts.add_bytes, "telegram.json", _json(telegram)))
             memory = await self._memory(user_id, None, skipped)
             if memory is not None:

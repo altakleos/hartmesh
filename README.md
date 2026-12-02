@@ -438,6 +438,8 @@ These accompany conversations, personal files, custom skills, memory, schedules
 and agents. If you used Telegram, `telegram.json` holds your settings, your bots
 without their tokens, and a list of what you did from them without its content;
 a synth appears there only while you have access to it.
+Each download checks your current access to included synth conversations and
+Telegram synths. If you lose access, prepare a new export.
 Deleted projects, trashed documents and other users' work are excluded. The
 archive's README and manifest identify skipped files and the contents of each
 download part.

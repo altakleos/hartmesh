@@ -123,7 +123,9 @@ class _Deployment:
         self.agents: dict[str, list[dict]] = {}
         self.config = config or _config()
         monkeypatch.setattr(
-            transcript, "build_checkpoint_state_accessor", lambda scope, *, thread_id, assistant_id=None, checkpoint_id=None: (_RawAccessor(self.checkpointer), {"configurable": {"thread_id": thread_id, "checkpoint_ns": ""}})
+            transcript,
+            "build_checkpoint_state_accessor",
+            lambda scope, *, thread_id, assistant_id=None, checkpoint_id=None, agent_inspection=None: (_RawAccessor(self.checkpointer), {"configurable": {"thread_id": thread_id, "checkpoint_ns": ""}}),
         )
         monkeypatch.setattr(account_export, "memory_export_document", self._memory)
         monkeypatch.setattr(account_export, "owned_agent_documents", lambda user_id: self.agents.get(user_id))
@@ -1347,6 +1349,103 @@ def test_a_person_starts_follows_and_downloads_their_export(tmp_path, monkeypatc
     assert again.status_code == 200 and again.content == download.content
     assert gone.status_code == 404
     assert deployment.left() == []
+
+
+@pytest.mark.parametrize("source", ["conversation", "telegram"])
+@pytest.mark.parametrize("read", ["status", "start", "download"])
+def test_a_prepared_export_rechecks_synth_access_before_disclosing_it(tmp_path, monkeypatch, source, read):
+    from deerflow.agent_instances.conversations import AgentConversations
+
+    app, deployment = _routes_app(tmp_path, monkeypatch, PERSON_A)
+    revoked = False
+    thread_id, synth_id = "shared-synth-thread", "shared-synth"
+
+    if source == "conversation":
+        authority = AgentConversations(None)
+        authority.binding = AsyncMock(return_value=synth_id)
+        authority.bindings = AsyncMock(side_effect=lambda ids: {thread_id: {"id": synth_id}} if thread_id in ids else {})
+        authority.inspection = AsyncMock(return_value=object())
+        authority.open_threads = AsyncMock(side_effect=lambda user_id, thread_ids: set() if revoked else set(thread_ids))
+        app.state.agent_conversations = authority
+        search = deployment.threads.search
+
+        async def current_search(**kwargs):
+            return [record for record in await search(**kwargs) if not revoked or record["thread_id"] != thread_id]
+
+        monkeypatch.setattr(deployment.threads, "search", current_search)
+    else:
+        telegram = {"settings": None, "bots": [{"agent_kind": "instance", "agent_ref": synth_id}], "acts": [{"instance_id": synth_id}]}
+        redacted = {"settings": None, "bots": [{"agent_kind": "instance", "agent_ref": None}], "acts": []}
+        monkeypatch.setattr(account_export, "telegram_export_document", AsyncMock(side_effect=lambda _user_id: redacted if revoked else telegram))
+
+        @contextlib.asynccontextmanager
+        async def session():
+            yield None
+
+        monkeypatch.setattr("deerflow.persistence.engine.get_session_factory", lambda: session)
+        monkeypatch.setattr(account_export, "preferences_export_document", AsyncMock(return_value=None))
+        monkeypatch.setattr("app.gateway.storage_spaces.human_lookup", lambda _store: AsyncMock(return_value=object()))
+        monkeypatch.setattr(account_export, "_telegram_synths", AsyncMock(side_effect=lambda _session, _user_id, refs: set() if revoked else set(refs)))
+
+    with TestClient(app) as client:
+        client.portal.call(deployment.conversation, PERSON_A, thread_id, "Shared synth conversation", [("human", "Only for participants")])
+        assert client.post("/api/account/export").status_code == 202
+        job = _built(client, deployment, PERSON_A)
+        assert job.state == "ready"
+        entry = f"conversations/{thread_id}/transcript.json" if source == "conversation" else "telegram.json"
+        expected = b"Only for participants" if source == "conversation" else synth_id.encode()
+        assert expected in _archive(job)[entry]
+        revoked = True
+        if read == "start":
+            response = client.post("/api/account/export")
+            assert response.status_code == 202
+            assert response.json()["state"] == "building" and response.json()["parts"] == []
+            fresh = _built(client, deployment, PERSON_A)
+            assert fresh is not job and fresh.state == "ready"
+            assert expected not in _archive(fresh).get(entry, b"")
+        elif read == "status":
+            assert client.get("/api/account/export").status_code == 404
+        else:
+            response = client.get("/api/account/export/parts/1")
+            assert response.status_code == 409
+            assert response.json()["detail"] == "Access changed. Prepare your export again."
+            assert client.get("/api/account/export").status_code == 404
+        client.portal.call(deployment.service.settled)
+        assert not job.directory.exists()
+        client.portal.call(deployment.service.close)
+
+    assert deployment.left() == []
+
+
+@pytest.mark.anyio
+async def test_an_export_already_streaming_stops_when_a_participant_loses_access(tmp_path, monkeypatch):
+    from deerflow.agent_instances.conversations import AgentConversations
+
+    deployment = _Deployment(tmp_path, monkeypatch)
+    deployment.app.state.account_export = deployment.service
+    thread_id = "shared-synth-thread"
+    await deployment.conversation(PERSON_A, thread_id, "Shared synth conversation", [("human", "Only for participants")])
+    authority = AgentConversations(None)
+    authority.binding = AsyncMock(return_value="shared-synth")
+    authority.bindings = AsyncMock(return_value={thread_id: {"id": "shared-synth"}})
+    authority.inspection = AsyncMock(return_value=object())
+    authority.open_threads = AsyncMock(side_effect=lambda user_id, thread_ids: set() if bodies else set(thread_ids))
+    deployment.app.state.agent_conversations = authority
+    bodies = []
+    job = await deployment.export(PERSON_A)
+    assert job.state == "ready"
+    monkeypatch.setattr(account_export_router, "_CHUNK_BYTES", 64)
+    request = SimpleNamespace(app=deployment.app, state=SimpleNamespace(user=PERSON_A))
+    response = await account_export_router.download_part(1, request)
+
+    async def send(message):
+        if message["type"] == "http.response.body" and message.get("body"):
+            bodies.append(message["body"])
+
+    await response({"type": "http", "asgi": {"spec_version": "2.4"}, "method": "GET", "headers": []}, AsyncMock(), send)
+    await deployment.service.settled()
+    assert len(bodies) == 1
+    assert job.streams == 0 and job.sent == set() and deployment.left() == []
 
 
 def test_a_split_download_names_its_part_and_length(tmp_path, monkeypatch) -> None:
