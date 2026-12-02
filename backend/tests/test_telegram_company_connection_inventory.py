@@ -70,3 +70,79 @@ async def test_telegram_employee_connection_inventory(capture_environment, monke
             assert calls[0]["call_id"] == calls[1]["call_id"]
             assert all(call["instance_id"] == worker.instance.id and call["origin"] == "message" for call in calls)
             assert any("echo:" + marker in body for body in wire.lead_bodies[1:])
+
+
+@pytest.mark.asyncio
+async def test_shared_telegram_synth_uses_only_senders_limited_gmail_and_delivers_no_tool_line(capture_environment, monkeypatch, tmp_path):
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+
+    import httpx
+    from sqlalchemy import create_engine, text
+    from sqlalchemy.orm import sessionmaker
+    from support.service_endpoint_stub import Grant, ServiceEndpointStub, route_service_stubs
+
+    from app.connections.cipher import connections_cipher
+    from app.connections.store import ConnectionStore
+    from deerflow.mcp import personal_network
+    from deerflow.mcp.service_catalog import ServiceCatalog, load_service_catalog
+    from deerflow.mcp.service_connections import set_connection_store
+    from deerflow.persistence.service_connections.model import ConnectionServiceRow, SynthConnectionGrantRow
+    from deerflow.persistence.service_connections.sql import ServiceConnectionRepository
+
+    await asyncio.to_thread(render_compose_config, tmp_path, monkeypatch, keys={"OPENAI_API_KEY": "sk-synthetic", "HARTMESH_AGENT_CONNECTIONS": "on"}, tweak=lambda config: config.setdefault("agent_connections", {"enabled": True}))
+    (tmp_path / "extensions_config.json").write_text('{"mcpServers":{}}', encoding="utf-8")
+    final = "The requested message has been read."
+    wire = WorkerProviderWire([chat_completions_stream(tool=("my_gmail_get_message", {})), chat_completions_stream(text_value=final, identity="chatcmpl-done")], chat_completions_stream(text_value="Reading"))
+    env = capture_environment
+    with ServiceEndpointStub("gmail") as stub:
+        entry = load_service_catalog(verification=True).entry("gmail").model_copy(update={"mcp_url": stub.endpoint("mcp"), "token_endpoint": stub.endpoint("token")})
+        install_provider_wire(monkeypatch, wire, loopback_port=stub.port)
+        # Keep the localhost service adapter scoped to the public-only client. Model traffic has its own fake transport.
+        monkeypatch.setattr(personal_network, "httpx", SimpleNamespace(**vars(httpx)))
+        route_service_stubs(monkeypatch, stub)
+        async with installed_worker(env, monkeypatch, tmp_path, custody="company") as worker:
+            url = env.engine.url
+            if url.get_backend_name() == "postgresql":
+                async with env.sf() as session:
+                    schema = await session.scalar(text("SELECT current_schema()"))
+                engine = create_engine(url.set(drivername="postgresql+psycopg"), connect_args={"options": "-c search_path=" + schema})
+            else:
+                engine = create_engine(url.set(drivername="sqlite"))
+            store = ConnectionStore(sessionmaker(engine), connections_cipher({"HARTMESH_PROVIDER_KEYS_SECRET": "A" * 40}), ServiceCatalog([entry], (), verification=True))
+            previous = set_connection_store(store)
+            try:
+                owner = worker.link.owner_user_id
+                stub.authority.access["telegram-access"] = Grant(stub.client_id, None)
+                with store.transaction(write=True) as db:
+                    now = datetime.now(UTC)
+                    db.add(ConnectionServiceRow(service_id="gmail", enabled=True, enabled_by="admin", enabled_at=now))
+                    row_id, _ = ServiceConnectionRepository(db).save_connection(
+                        service_id="gmail",
+                        scope="personal",
+                        owner_user_id=owner,
+                        method="sign-in",
+                        client_id=stub.client_id,
+                        connected_by=owner,
+                        connected_at=now,
+                        account_label=None,
+                        scopes_granted=[],
+                        access_expires_at=None,
+                        wrap_for_id=lambda row_id: (store.cipher.wrap(f"service-connection:{row_id}:access", "telegram-access"), None),
+                    )
+                    db.add(SynthConnectionGrantRow(agent_instance_id=worker.instance.id, connection_id=row_id, user_id=owner, granted_at=now))
+                turn = await propose(worker)
+                async with env.sf() as db:
+                    row = await db.get(RunRow, turn.run_id)
+                    assert row.status == "success", row.error
+                    receipts = await db.scalars(select(RunEventRow.content).where(RunEventRow.run_id == turn.run_id, RunEventRow.event_type == "middleware:connection_call").order_by(RunEventRow.seq))
+                    changes = [json.loads(content)["changes"] for content in receipts]
+                inventory = {tool["function"]["name"] for tool in json.loads(wire.lead_bodies[0])["tools"]}
+                assert "my_gmail_get_message" in inventory and not inventory.intersection({"my_gmail_send_message", "my_gmail_reply", "my_gmail_forward"})
+                assert [(event["outcome"], event["scope"], event["owner_user_id"]) for event in changes] == [("sending", "personal", owner), ("made", "personal", owner)]
+                delivered = [call.parameters.get("text", "") for call in worker.normal.calls if call.endpoint in {"sendMessage", "editMessageText"}]
+                assert any(final in message for message in delivered)
+                assert all("Gmail" not in message and "my_gmail_" not in message for message in delivered)
+            finally:
+                set_connection_store(previous)
+                engine.dispose()

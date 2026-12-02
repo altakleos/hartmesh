@@ -107,6 +107,7 @@ class StoredConnectionDefinition(McpServerConfig):
 
     _generation: int = PrivateAttr(default=-1)
     _shared_synth: bool = PrivateAttr(default=False)
+    _synth_id: str | None = PrivateAttr(default=None)
 
     def bind(self, store):
         with _cache_lock:
@@ -222,7 +223,48 @@ def stored_definitions(*, owner_user_id=None, company=True, shared_synth=False):
         return {_name(item): item for item in definitions}
 
 
-def _current(row_id, *, shared_synth=False):
+def granted_personal_connections(instance_id, requester_id):
+    """The sender's own explicitly granted rows, including ones that are currently unusable."""
+    from deerflow.persistence.agent_instances.model import AgentInstanceRow
+    from deerflow.persistence.service_connections.model import SynthConnectionGrantRow
+
+    store = get_connection_store()
+    if not store:
+        return {}
+    with store.transaction() as db:
+        stmt = (
+            select(ServiceConnectionRow, AgentInstanceRow.sharing)
+            .join(SynthConnectionGrantRow, SynthConnectionGrantRow.connection_id == ServiceConnectionRow.id)
+            .join(AgentInstanceRow, AgentInstanceRow.id == SynthConnectionGrantRow.agent_instance_id)
+            .where(AgentInstanceRow.id == instance_id, AgentInstanceRow.status == "active", SynthConnectionGrantRow.user_id == requester_id, ServiceConnectionRow.scope == "personal", ServiceConnectionRow.owner_user_id == requester_id)
+            .order_by(ServiceConnectionRow.service_id)
+        )
+        result = {}
+        for row, sharing in db.execute(stmt):
+            definition = _build(store, db, row, shared_synth=sharing == "shared")
+            definition._synth_id = instance_id
+            result[_name(definition)] = definition
+        return result
+
+
+def check_synth_grant(db, row, instance_id, requester_id):
+    from deerflow.persistence.agent_instances.model import AgentInstanceRow
+    from deerflow.persistence.service_connections.model import SynthConnectionGrantRow
+
+    if row.scope != "personal" or row.owner_user_id != requester_id:
+        raise ServiceConnectionUnavailable("not-requester")
+    if not account_active(db, requester_id):
+        raise ServiceConnectionUnavailable("account-off")
+    grant = db.get(SynthConnectionGrantRow, (instance_id, row.id))
+    if grant is None or grant.user_id != requester_id:
+        raise ServiceConnectionUnavailable("not-granted")
+    sharing = db.scalar(select(AgentInstanceRow.sharing).where(AgentInstanceRow.id == instance_id, AgentInstanceRow.status == "active"))
+    if sharing is None:
+        raise ServiceConnectionUnavailable("not-granted")
+    return sharing
+
+
+def _current(row_id, *, shared_synth=False, synth_id=None, requester_id=None):
     store = get_connection_store()
     if store is None:
         raise ServiceConnectionUnavailable("removed")
@@ -230,7 +272,21 @@ def _current(row_id, *, shared_synth=False):
         row = db.get(ServiceConnectionRow, row_id)
         if row is None:
             raise ServiceConnectionUnavailable("removed")
-        return _build(store, db, row, shared_synth=shared_synth)
+        if synth_id is not None:
+            shared_synth = check_synth_grant(db, row, synth_id, requester_id) == "shared"
+        definition = _build(store, db, row, shared_synth=shared_synth)
+        definition._synth_id = synth_id
+        return definition
+
+
+def current_personal_definition(instance_id, requester_id, row_id):
+    definition = _current(row_id, synth_id=instance_id, requester_id=requester_id)
+    if not definition.enabled:
+        from deerflow.mcp.service_credentials import _read
+
+        _read(definition, None, requester_id)
+        raise ServiceConnectionUnavailable("account-off")
+    return definition
 
 
 def key_headers(entry, values):
@@ -291,11 +347,27 @@ def service_connection_interceptor(definition):
         from deerflow.mcp.service_credentials import authorized_operation
         from deerflow.runtime.user_context import resolve_runtime_user_id
 
+        execution = None
+        owner = resolve_runtime_user_id(request.runtime)
+        if definition._synth_id:
+            from deerflow.agent_instances.connection_tools import personal_call_execution
+
+            execution = personal_call_execution.get()
+            if execution is None or execution.instance.id != definition._synth_id or execution.requester.kind != "human" or execution.connection_origin is None or execution.connection_origin.kind != "message":
+                raise ServiceConnectionUnavailable("not-requester")
+            owner = execution.requester.subject_id
+
         async def send(headers):
+            if execution is not None:
+                # A refresh can yield to removal of a participant or their grant.
+                await execution.validate()
+                latest = await asyncio.to_thread(current_personal_definition, execution.instance.id, owner, definition.service_connection["connection_id"])
+                if latest != definition:
+                    raise ServiceConnectionUnavailable("changed")
             return await handler(request.override(headers=apply_header_overrides(request.headers, headers)))
 
         try:
-            return await authorized_operation(definition, send, tool=request.name, user_id=resolve_runtime_user_id(request.runtime))
+            return await authorized_operation(definition, send, tool=request.name, user_id=owner)
         except ServiceConnectionUnavailable:
             raise
         except Exception as exc:
@@ -332,7 +404,7 @@ async def discover_service_connection(name, *, expected_definition, fresh=False)
     try:
         async with asyncio.timeout(DISCOVERY_SECONDS):
             data = expected_definition.service_connection
-            definition = await asyncio.to_thread(_current, data["connection_id"], shared_synth=expected_definition._shared_synth)
+            definition = await asyncio.to_thread(_current, data["connection_id"], shared_synth=expected_definition._shared_synth, synth_id=expected_definition._synth_id, requester_id=data["owner_user_id"])
             if name != _name(definition) or definition != expected_definition:
                 return CompanyServerTools(reason="changed")
             if not definition.enabled:
@@ -341,7 +413,7 @@ async def discover_service_connection(name, *, expected_definition, fresh=False)
 
                     await asyncio.to_thread(_read, definition, None, None)
                 raise ServiceConnectionUnavailable(data["unusable"] or "account-off")
-            cache_key = (definition._generation, definition.model_dump_json(), definition._shared_synth)
+            cache_key = (definition._generation, definition.model_dump_json(), definition._shared_synth, definition._synth_id)
             with _cache_lock:
                 cached = _cache.get(cache_key)
                 if not fresh and cached and time.monotonic() < cached[0]:
@@ -352,7 +424,7 @@ async def discover_service_connection(name, *, expected_definition, fresh=False)
                 return await _list_tools(definition, headers)
 
             tools, _ = await authorized_operation(definition, discover, deadline=time.monotonic() + DISCOVERY_SECONDS)
-            latest = await asyncio.to_thread(_current, data["connection_id"], shared_synth=definition._shared_synth)
+            latest = await asyncio.to_thread(_current, data["connection_id"], shared_synth=definition._shared_synth, synth_id=definition._synth_id, requester_id=data["owner_user_id"])
             if latest != definition:
                 return CompanyServerTools(reason="changed")
             result = CompanyServerTools(tools=tools, definition=definition)

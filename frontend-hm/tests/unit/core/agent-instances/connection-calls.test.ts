@@ -76,3 +76,58 @@ test("uses the catalogue name for a company call", () => {
     ]).get("c")?.connection,
   ).toBe("Gmail");
 });
+
+test("a personal use and reconnect refusal are relative to the reader", () => {
+  const changes = {
+    call_id: "c",
+    connection_name: "my_gmail",
+    service_name: "Gmail",
+    scope: "personal",
+    owner_user_id: "ben",
+    outcome: "completed",
+  };
+  const read = (more = {}) =>
+    connectionCallsOf([{ content: { changes: { ...changes, ...more } } }]).get(
+      "c",
+    )!;
+  expect(
+    connectionCallText(enUS, read(), "Research", {
+      viewer: "ben",
+      person: "Ben",
+      product: "HartMesh",
+    }),
+  ).toBe("Used your Gmail");
+  expect(
+    connectionCallText(enUS, read(), "Research", {
+      viewer: "ana",
+      person: "Ben",
+      product: "HartMesh",
+    }),
+  ).toBe("Used Ben's Gmail");
+  const failed = read({
+    outcome: "refused",
+    reason: "needs-reconnect",
+    ask_administrator: true,
+  });
+  expect(
+    connectionCallText(enUS, failed, "Research", {
+      viewer: "ana",
+      person: "Ben",
+      product: "HartMesh",
+    }),
+  ).toContain("An administrator must act first");
+  expect(
+    connectionCallText(enUS, failed, "Research", {
+      viewer: "ben",
+      person: "Ben",
+      product: "HartMesh",
+    }),
+  ).toBe("");
+  expect(
+    connectionCallText(zhCN, read(), "Research", {
+      viewer: "ana",
+      person: "Ben",
+      product: "HartMesh",
+    }),
+  ).toContain("Ben 的 Gmail");
+});

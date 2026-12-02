@@ -20,6 +20,7 @@ import {
   isManaged,
   setConnection,
   useInstanceConnections,
+  usePersonalGrants,
   type ManagedConnection,
 } from "@/core/agent-instances/connections";
 import { dateText } from "@/core/agent-instances/dates";
@@ -51,7 +52,15 @@ export function ConnectionDisclosure({
 }) {
   const { t } = useI18n();
   const { data } = useInstanceConnections(instance, true);
-  const names = activeConnectionNames(data?.connections ?? []);
+  const own = usePersonalGrants(instance, true);
+  const names = [
+    ...activeConnectionNames(data?.connections ?? []),
+    ...own.rows
+      .filter((item) => item.granted && item.state === "connected")
+      .map((item) =>
+        fill(t.connections.synth.activeOwn, { service: item.name }),
+      ),
+  ];
   const [open, setOpen] = useState(false);
   if (!names.length) return null;
   const copy = t.agentInstances.connections;

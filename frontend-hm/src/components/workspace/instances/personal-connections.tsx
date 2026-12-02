@@ -1,0 +1,156 @@
+"use client";
+
+import { useQueryClient } from "@tanstack/react-query";
+import { useEffect, useRef, useState } from "react";
+
+import { Switch } from "@/components/ui/switch";
+import { InstanceApiError } from "@/core/agent-instances/api";
+import {
+  changePersonalGrant,
+  usePersonalGrants,
+} from "@/core/agent-instances/connections";
+import type { SynthView } from "@/core/agent-instances/synths";
+import { fill, valueIn } from "@/core/connections/presentation";
+import { useAgentInstances } from "@/core/features";
+import { useI18n } from "@/core/i18n/hooks";
+
+type Synth = Pick<
+  SynthView,
+  "id" | "name" | "generation" | "access" | "sharing"
+>;
+
+export function PersonalConnections({ instance }: { instance: Synth }) {
+  const grants = usePersonalGrants(instance);
+  return (
+    <Controls
+      key={JSON.stringify(grants.key)}
+      instance={instance}
+      grants={grants}
+    />
+  );
+}
+function Controls({
+  instance,
+  grants,
+}: {
+  instance: Synth;
+  grants: ReturnType<typeof usePersonalGrants>;
+}) {
+  const { t } = useI18n();
+  const feature = useAgentInstances();
+  const client = useQueryClient();
+  const copy = t.connections.synth;
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const live = useRef<AbortController | null>(null);
+  useEffect(() => () => live.current?.abort(), []);
+  async function change(service: string, name: string, enable: boolean) {
+    if (live.current) return;
+    const owner = new AbortController();
+    live.current = owner;
+    setPending(true);
+    setError(null);
+    try {
+      await changePersonalGrant(instance.id, service, enable, owner.signal);
+      if (!owner.signal.aborted)
+        await client.invalidateQueries({ queryKey: grants.key });
+    } catch (cause) {
+      if (owner.signal.aborted) return;
+      const reason = cause instanceof InstanceApiError ? cause.reason : null;
+      if (reason === "not-available" || reason === "unavailable")
+        setError(t.synths.refusals[reason]);
+      else if (reason && Object.hasOwn(t.connections.refusals, reason))
+        setError(
+          fill(
+            t.connections.refusals[
+              reason
+            ] ?? t.agentInstances.connections.loadFailed,
+            { service: name },
+          ),
+        );
+      else setError(t.agentInstances.connections.loadFailed);
+    } finally {
+      if (!owner.signal.aborted) {
+        live.current = null;
+        setPending(false);
+      }
+    }
+  }
+  return (
+    <div className="space-y-3">
+      <p>{fill(copy.intro, { name: instance.name })}</p>
+      {instance.sharing === "shared" && (
+        <p>{fill(copy.memory, { name: instance.name })}</p>
+      )}
+      {!feature.connections && <p>{t.synths.refusals["not-available"]}</p>}
+      {grants.query.isPending ? (
+        <p role="status">{t.common.loading}</p>
+      ) : grants.query.isError ? (
+        <p role="alert">{t.agentInstances.connections.loadFailed}</p>
+      ) : grants.rows.length === 0 ? (
+        <p>{copy.empty}</p>
+      ) : (
+        <ul className="divide-y">
+          {grants.rows.map((row) => {
+            const state = {
+              connected: "connected",
+              "needs-reconnect": "needsReconnect",
+              "switched-off": "switchedOff",
+              "no-longer-offered": "noLongerOffered",
+            } as const;
+            const limits = valueIn<{ sharedSynth?: string; personal?: string }>(
+              t.connections.limits,
+              row.service_id,
+            );
+            const limit =
+              row.limited &&
+              (instance.sharing === "shared"
+                ? (limits?.sharedSynth ?? limits?.personal)
+                : limits?.personal);
+            return (
+              <li
+                key={row.service_id}
+                className="flex items-center justify-between gap-4 py-3"
+              >
+                <div>
+                  <span className="font-medium">{row.name}</span>
+                  {row.account_label && (
+                    <div className="text-sm">{row.account_label}</div>
+                  )}
+                  <div className="text-muted-foreground text-sm">
+                    {t.connections.state[state[row.state]]}
+                  </div>
+                  {limit && (
+                    <p className="text-sm">
+                      {fill(limit, { name: instance.name })}
+                    </p>
+                  )}
+                </div>
+                <Switch
+                  aria-label={fill(copy.switchLabel, {
+                    name: instance.name,
+                    service: row.name,
+                  })}
+                  checked={row.granted}
+                  disabled={
+                    pending ||
+                    row.state === "switched-off" ||
+                    row.state === "no-longer-offered" ||
+                    (!feature.connections && !row.granted)
+                  }
+                  onCheckedChange={(value) =>
+                    void change(row.service_id, row.name, value)
+                  }
+                />
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {error && <p role="alert">{error}</p>}
+      <p className="text-muted-foreground text-sm">
+        {fill(copy.removedNote, { name: instance.name })}
+      </p>
+    </div>
+  );
+}

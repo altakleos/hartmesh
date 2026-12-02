@@ -74,7 +74,12 @@ def _read(definition, tool, user_id, *, check=False):
         row = db.get(ServiceConnectionRow, data["connection_id"], with_for_update=True)
         if row is None or (row.service_id, row.scope, row.owner_user_id) != (data["service_id"], data["scope"], data["owner_user_id"]):
             raise ServiceConnectionUnavailable("removed")
-        if row.owner_user_id and tool is not None and user_id != row.owner_user_id:
+        shared_synth = definition._shared_synth
+        if definition._synth_id:
+            from deerflow.mcp.service_connections import check_synth_grant
+
+            shared_synth = check_synth_grant(db, row, definition._synth_id, user_id if tool is not None else row.owner_user_id) == "shared"
+        elif row.owner_user_id and tool is not None and user_id != row.owner_user_id:
             raise ServiceConnectionUnavailable("not-owner")
         entry = store.catalog.entry(row.service_id)
         if entry is None or entry.mcp_url != definition.url or getattr(entry.kinds, row.scope) != row.method:
@@ -86,7 +91,7 @@ def _read(definition, tool, user_id, *, check=False):
             raise ServiceConnectionUnavailable("account-off")
         if tool is not None:
             allowed = getattr(entry.tools, row.scope)
-            if row.scope == "personal" and definition._shared_synth and entry.tools.shared_synth is not None:
+            if row.scope == "personal" and shared_synth and entry.tools.shared_synth is not None:
                 allowed = entry.tools.shared_synth
             if allowed is not None and tool not in allowed:
                 raise ServiceConnectionUnavailable("tool-not-offered")

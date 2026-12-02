@@ -1,6 +1,56 @@
 import { connectionRefusalsEn } from "./connection-refusals";
 
 export const connectionsEn = {
+  synth: {
+    heading: "Your connections",
+    intro:
+      "Switch on one of your own connections to let {name} use it when you send a message, and only then. It acts as your account. Nobody else sees or changes your switches.",
+    memory:
+      "The other people in the conversation, now or later, see what your connections bring back. What {name} learns from it is treated like something you told it: it joins its memory, and {name} may use it with anyone it is shared with, now or later.",
+    empty:
+      "You have no connections of your own. Connect a service in Settings > Connections, then switch it on here.",
+    switchLabel: "Let {name} use your {service}",
+    removedNote:
+      "Switches are removed when you lose access to {name}, when your account is turned off, or when you disconnect the service, and are not restored.",
+    activeOwn: "your {service}",
+    usedOwn: "Used your {service}",
+    usedOther: "Used {person}'s {service}",
+    otherNeedsReconnect:
+      "{person}'s {service} needs reconnecting, so it was not used. Only {person} can reconnect it.",
+    otherAskAdministrator:
+      "{person}'s {service} needs reconnecting, so it was not used. An administrator must act first.",
+    callRefused: {
+      "not-granted":
+        "{person}'s {service} was not used: it is switched off for {name}.",
+      "not-requester":
+        "{person}'s {service} was not used: {name} uses a person's own connection only when that person sends the message.",
+      "account-off":
+        "{person}'s {service} was not used: {person}'s account is turned off.",
+      removed: "{person}'s {service} was not used: it was disconnected.",
+      "switched-off":
+        "{person}'s {service} was not used: an administrator switched {service} off for the company.",
+      "no-longer-offered":
+        "{person}'s {service} was not used: {product} no longer offers {service}.",
+      busy: "{person}'s {service} was not used: it was being renewed and the wait ran out, so nothing was sent. Try again in a moment.",
+      other:
+        "{person}'s {service} did not give a result {name} could use. Check the service before trying again.",
+    },
+    ownCallRefused: {
+      "not-granted":
+        "Your {service} was not used: it is switched off for {name}.",
+      "not-requester":
+        "Your {service} was not used: {name} uses a person's own connection only when that person sends the message.",
+      "account-off": "Your {service} was not used: your account is turned off.",
+      removed: "Your {service} was not used: it was disconnected.",
+      "switched-off":
+        "Your {service} was not used: an administrator switched {service} off for the company.",
+      "no-longer-offered":
+        "Your {service} was not used: {product} no longer offers {service}.",
+      busy: "Your {service} was not used: it was being renewed and the wait ran out, so nothing was sent. Try again in a moment.",
+      other:
+        "Your {service} did not give a result {name} could use. Check the service before trying again.",
+    },
+  },
   refusals: connectionRefusalsEn,
   suggest: {
     line: "Suggested connecting {service}",
@@ -43,7 +93,7 @@ export const connectionsEn = {
   page: {
     title: "Connections",
     description:
-      "Connect the services you work with, so that {product} can use them for you in your chats and custom agents. You sign in at the service; you never type a password here.",
+      "Connect the services you work with, so that {product} can use them for you in your chats, with your custom agents, and with each synth you switch them on for. You sign in at the service; you never type a password here.",
   },
   category: {
     "mail-and-calendar": "Mail and calendar",
@@ -80,7 +130,7 @@ export const connectionsEn = {
   disconnect: {
     button: "Disconnect",
     title: "Disconnect {service}?",
-    body: "{product} deletes this connection and stops using your {service} account in your chats and custom agents.",
+    body: "{product} deletes this connection and stops using your {service} account in your chats, with your custom agents, and with each synth you switched it on for.",
     revokes: "{product} also asks {service} to cancel the access you gave it.",
     removeThere:
       "{service} keeps a record that you allowed {product}. To remove it there too, open your {service} account's settings for connected apps and remove {product}.",
@@ -124,7 +174,7 @@ export const connectionsEn = {
   admin: {
     yourHeading: "Your connections",
     yourHelp:
-      "Your own accounts. Only you use them, in your chats and custom agents.",
+      "Your own accounts, used for you in your chats, with your custom agents, and with each synth you switch them on for.",
     yourEmpty:
       "No service is ready to connect yet. Switch one on under Services.",
   },

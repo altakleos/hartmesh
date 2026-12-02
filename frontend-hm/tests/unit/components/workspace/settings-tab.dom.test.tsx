@@ -66,7 +66,7 @@ const copy = enUS.synths;
 const UNCONFIRMED =
   "It is not confirmed that the change was saved. Press Try again; nothing is done twice.";
 const REMOVED =
-  /Retire|Bring back|Can chat|Can see all work|Can manage|supervisor|Access|proposal|custom agent|AI employee|AI assistant|accepts assignments/i;
+  /Retire|Can chat|Can see all work|Can manage|supervisor|proposal|custom agent|AI employee|AI assistant|accepts assignments/i;
 function show(overrides: Partial<SynthDetail> = {}) {
   const instance = synthDetail({
     name: "Researcher",
@@ -344,14 +344,16 @@ test("a shared synth has its list of people and Hand over, also while nobody was
   ).toBeDefined();
   expect(screen.queryByText(copy.private.note)).toBeNull();
 });
-test("a person it is shared with reads the people and the connections and changes nothing", async () => {
+test("a person with shared access can read company connections but cannot manage them", async () => {
   rs.mocked(synths.getSharing).mockResolvedValue({
     owner_id: "kim",
     people: [{ user_id: "owner-1" }],
   });
-  rs.mocked(api.request).mockResolvedValue({
-    connections: [{ name: "Notes", host: null }],
-  });
+  rs.mocked(api.request).mockImplementation(async (url) => ({
+    connections: String(url).endsWith("/my-connections")
+      ? []
+      : [{ name: "Notes", host: null }],
+  }));
   show({ access: "shared", owner_id: "kim" });
   await screen.findByText(copy.people.readOnly("Kim", "Researcher"));
   await screen.findByText(
@@ -368,9 +370,11 @@ test("says that nobody can change a synth without an owner until one is assigned
     owner_id: null,
     people: [{ user_id: "owner-1" }],
   });
-  rs.mocked(api.request).mockResolvedValue({
-    connections: [{ name: "Notes", host: null }],
-  });
+  rs.mocked(api.request).mockImplementation(async (url) => ({
+    connections: String(url).endsWith("/my-connections")
+      ? []
+      : [{ name: "Notes", host: null }],
+  }));
   show({ access: "shared", owner_id: null });
   await screen.findByText(copy.people.readOnlyOwnerless("Researcher"));
   await screen.findByText(
@@ -385,7 +389,84 @@ test.each(["owner", "shared"] as const)(
     if (access === "owner")
       await screen.findByRole("textbox", { name: copy.create.brief });
     expect(document.body.textContent).not.toMatch(REMOVED);
+    expect(screen.queryByText(/^Access$/i)).toBeNull();
     for (const button of screen.queryAllByRole("button"))
       expect(button.textContent).not.toMatch(/Retire|Bring back|Leave/);
   },
 );
+
+test.each(["shared", "private"] as const)(
+  "the reader sees and changes only their %s synth switches",
+  async (sharing) => {
+    let granted = false;
+    rs.mocked(api.request).mockImplementation(async (url, init) => {
+      if (String(url).endsWith("/my-connections/gmail")) {
+        granted = init?.method === "PUT";
+        return undefined;
+      }
+      if (String(url).endsWith("/my-connections"))
+        return {
+          connections: [
+            {
+              service_id: "gmail",
+              name: "Gmail",
+              state: "connected",
+              granted,
+              account_label: "reader@example.test",
+              limited: sharing === "shared",
+            },
+          ],
+        };
+      return { connections: [] };
+    });
+    show({ sharing, access: sharing === "shared" ? "shared" : "owner" });
+    const toggle = await screen.findByRole("switch", {
+      name: "Let Researcher use your Gmail",
+    });
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    expect(
+      Boolean(
+        screen.queryByText(
+          /The other people in the conversation, now or later/,
+        ),
+      ),
+    ).toBe(sharing === "shared");
+    expect(Boolean(screen.queryByText(/cannot send, reply or forward/))).toBe(
+      sharing === "shared",
+    );
+    expect(screen.getByText("reader@example.test")).toBeTruthy();
+    fireEvent.click(toggle);
+    await waitFor(() =>
+      expect(toggle.getAttribute("aria-checked")).toBe("true"),
+    );
+  },
+);
+
+test("switches belonging to a reader remain removable during an installation hold", async () => {
+  state.connections = false;
+  const row = {
+    name: "Gmail",
+    state: "connected",
+    granted: true,
+    account_label: null,
+    limited: false,
+  };
+  rs.mocked(api.request).mockImplementation(async (url) => ({
+    connections: String(url).endsWith("/my-connections")
+      ? [
+          { ...row, service_id: "gmail" },
+          { ...row, name: "Notes", service_id: "notion", granted: false },
+        ]
+      : [],
+  }));
+  show({ access: "shared", owner_id: null });
+  const mine = await screen.findByRole("switch", {
+    name: "Let Researcher use your Gmail",
+  });
+  expect(mine.hasAttribute("disabled")).toBe(false);
+  expect(
+    screen
+      .getByRole("switch", { name: "Let Researcher use your Notes" })
+      .hasAttribute("disabled"),
+  ).toBe(true);
+});
