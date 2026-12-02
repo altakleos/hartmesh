@@ -528,19 +528,20 @@ test("saving to the library asks first on a shared synth and not on a private on
   expect(screen.queryByRole("dialog")).toBeNull();
   await waitFor(() => expect(calls(route)).toHaveLength(2));
 });
-test("an unavailable private library save names the file instead of repeating the chat warning", async () => {
-  routes[`GET ${CONVERSATION}`] = listing(file("draft.md"));
-  routes[`POST ${CONVERSATION}/save-to-library`] = () =>
-    refused(409, "execution-unavailable", {
-      execution_reason: "space-not-assigned",
-    });
-  await openPlanning({ sharing: "private", shared_count: 0 });
-  fireEvent.click(
-    await screen.findByRole("button", { name: copy.files.saveToLibrary }),
-  );
-  await screen.findByText("Couldn't save draft.md to the library right now.");
-  expect(screen.queryByText(enUS.sidebar.synthsUnavailable)).toBeNull();
-});
+test.each(["storage-unavailable", "space-not-assigned"])(
+  "a private library save refused with %s names the file",
+  async (reason) => {
+    routes[`GET ${CONVERSATION}`] = listing(file("draft.md"));
+    routes[`POST ${CONVERSATION}/save-to-library`] = () =>
+      refused(409, "execution-unavailable", { execution_reason: reason });
+    await openPlanning({ sharing: "private", shared_count: 0 });
+    fireEvent.click(
+      await screen.findByRole("button", { name: copy.files.saveToLibrary }),
+    );
+    await screen.findByText("Couldn't save draft.md to the library right now.");
+    expect(screen.queryByText(enUS.sidebar.synthsUnavailable)).toBeNull();
+  },
+);
 test("a save whose answer was lost is sent again as the same request", async () => {
   routes[`GET ${CONVERSATION}`] = listing(file("draft.md"));
   const route = `POST ${CONVERSATION}/save-to-library`;
