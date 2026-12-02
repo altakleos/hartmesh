@@ -12,11 +12,8 @@ import {
   DialogFooter,
   DialogTitle,
 } from "@/components/ui/dialog";
-import type { AgentInstance } from "@/core/agent-instances/api";
-import {
-  canManageInstance,
-  hasCeiling,
-} from "@/core/agent-instances/presentation";
+import { hasCeiling } from "@/core/agent-instances/presentation";
+import { isOwner, type SynthView } from "@/core/agent-instances/synths";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useTelegram } from "@/core/features/hooks";
 import { useFileActionLifetime } from "@/core/file-areas/file-action-lifetime";
@@ -33,20 +30,14 @@ import {
   useRefreshTelegramBots,
 } from "@/core/telegram-bots/hooks";
 
-/** Employee Access policy; the service still checks current Manage. */
-export function TelegramPolicySection({
-  instance,
-}: {
-  instance: AgentInstance;
-}) {
+/** The owner's setting; the service still checks that it is the owner's. */
+export function TelegramPolicySection({ instance }: { instance: SynthView }) {
   const { user } = useAuth();
   const { known } = useTelegram();
   if (
     !known ||
     !user ||
-    instance.custody !== "company" ||
-    instance.status === "deleted" ||
-    !canManageInstance(instance.permissions) ||
+    !isOwner(instance) ||
     !hasCeiling(user.permissions, "agents:read")
   )
     return null;
@@ -56,7 +47,7 @@ export function TelegramPolicySection({
     user.permissions,
     instance.id,
     instance.generation,
-    instance.permissions,
+    instance.access,
     instance.status,
   ]);
   return (
@@ -74,7 +65,7 @@ function PolicyControls({
   scope,
   writable,
 }: {
-  instance: AgentInstance;
+  instance: SynthView;
   scope: string;
   writable: boolean;
 }) {
@@ -120,7 +111,7 @@ function PolicyControls({
       lifetime.toasts.add(toast.error(copy.failed));
       if (
         error instanceof TelegramRefusal &&
-        error.reason === "manage-required"
+        (error.reason === "not-owner" || error.reason === "ownerless")
       )
         void queryClient.invalidateQueries({ queryKey: ["agent-instances"] });
       await policy.refetch();

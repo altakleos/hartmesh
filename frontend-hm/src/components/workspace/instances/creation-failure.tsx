@@ -1,6 +1,7 @@
 "use client";
 
-import type { Custody, InstanceApiError } from "@/core/agent-instances/api";
+import type { InstanceApiError } from "@/core/agent-instances/api";
+import { creationRefusal } from "@/core/agent-instances/refusals";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useAgentInstances, useStorage } from "@/core/features";
 import { EXECUTION_REASONS } from "@/core/features/api";
@@ -9,25 +10,30 @@ import { useI18n } from "@/core/i18n/hooks";
 import { ExecutionNotice, ProviderSupportLink } from "./execution-notice";
 
 export interface CreationFailure {
-  type: "unconfirmed" | "brief" | "refused";
+  type: "unconfirmed" | "refused";
   error?: InstanceApiError;
+}
+
+/** A refusal no further press of the same button can change. */
+export function isFinalRefusal(error: InstanceApiError | undefined) {
+  return (
+    error?.reason === "synth-limit" ||
+    error?.reason === "synth-owner-limit" ||
+    error?.reason === "synth-none-free" ||
+    error?.reason === "agents-none" ||
+    error?.reason === "execution-unavailable"
+  );
 }
 
 /** Setup dialogs and browser-remembered resumptions use the same refusal copy. */
 export function CreationFailureNotice({
   failure,
-  kind,
   name,
-  ownName = "",
-  unfinishedName,
   providerName,
   supportURL,
 }: {
   failure: CreationFailure;
-  kind: Custody;
   name: string;
-  ownName?: string;
-  unfinishedName?: string;
   providerName?: string | null;
   supportURL?: string | null;
 }) {
@@ -35,16 +41,9 @@ export function CreationFailureNotice({
   const { user } = useAuth();
   const feature = useAgentInstances();
   const storage = useStorage();
-  const copy = t.agentInstances;
   const error = failure.error;
-  const administrator = user?.system_role === "admin";
-  const provider = providerName ?? copy.providerFallback;
-  const count = (key: string, fallback: number) =>
-    typeof error?.extra[key] === "number" &&
-    Number.isSafeInteger(error.extra[key]) &&
-    error.extra[key] >= 0
-      ? error.extra[key]
-      : fallback;
+  const administrator =
+    error?.extra.administrator === true || feature.administrator === true;
   if (error?.reason === "execution-unavailable") {
     const reason =
       EXECUTION_REASONS.find((value) => value === error.executionReason) ??
@@ -52,48 +51,32 @@ export function CreationFailureNotice({
     return (
       <ExecutionNotice
         area="agent"
-        kind={kind}
         name={name}
         reason={reason}
-        administrator={administrator}
+        administrator={user?.system_role === "admin"}
         provider={providerName}
         supportURL={supportURL}
         storageReason={storage?.reason}
       />
     );
   }
-  const perUser = count("per_user", feature.assistants?.perUser ?? 0);
-  const max = count("allowed", feature.employees?.allowed ?? 0);
-  const message =
+  const sentences =
     failure.type === "unconfirmed"
-      ? copy.create.unconfirmed(name)
-      : failure.type === "brief"
-        ? copy.create.briefFailed
-        : error?.reason === "ai-assistant-limit"
-          ? perUser === 0
-            ? copy.assistants.notOffered
-            : unfinishedName && !ownName
-              ? copy.assistants.limitUnfinished(unfinishedName)
-              : copy.assistants.limitReached(
-                  count("mine", feature.assistants?.mine ?? 0),
-                  perUser,
-                  ownName,
-                )
-          : error?.reason === "ai-assistant-none-free"
-            ? copy.assistants.noneFree(administrator, provider)
-            : error?.reason === "ai-employee-limit"
-              ? max === 0
-                ? copy.employees.notOffered
-                : copy.employees.limitReached(max, provider)
-              : kind === "company" && error?.status === 403
-                ? copy.create.companyRefused
-                : copy.create.failed(name);
+      ? [t.synths.create.lost(name)]
+      : (creationRefusal(
+          t,
+          error?.reason,
+          error?.extra ?? {},
+          providerName ?? t.agentInstances.providerFallback,
+        ) ?? [t.synths.create.failed(name)]);
   return (
     <div role="alert">
-      <p>{message}</p>
+      {sentences.map((sentence) => (
+        <p key={sentence}>{sentence}</p>
+      ))}
       {administrator &&
-        (error?.reason === "ai-assistant-none-free" ||
-          error?.reason === "ai-employee-limit") && (
+        (error?.reason === "synth-limit" ||
+          error?.reason === "synth-none-free") && (
           <ProviderSupportLink
             provider={providerName}
             supportURL={supportURL}

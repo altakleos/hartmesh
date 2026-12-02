@@ -37,16 +37,19 @@ def test_interruption_wording_and_protected_form(locale, reason, kept, not_start
 
 
 @pytest.mark.parametrize("reason", ["busy", "run-limit", "restarting", "starting-elsewhere", "start-failed", "files-full", "storage-busy", "unknown"])
-def test_failure_wording_uses_closed_reason_and_reader_form(reason):
+@pytest.mark.parametrize("named", ["owner", "supervisor"])  # A notice queued earlier names the owner as the supervisor.
+def test_failure_wording_uses_closed_reason_and_reader_form(reason, named):
     from app.telegram_bots.work_news import present_news
 
-    values = {"objective": "Check facts", "name": "Maya", "reason": reason, "supervisor": "Sam", "reader_is_manager": False}
+    values = {"objective": "Check facts", "name": "Maya", "reason": reason, named: "Sam", "reader_is_manager": False}
     text = present_news("attempt.failed", values=values, locale="en", protected=False).parts[0]["visible_text"]
     assert text.startswith('Failed: "Check facts"' if reason == "unknown" else 'Did not start: "Check facts"')
     if reason == "files-full":
-        assert "Ask Sam to delete files" in text
+        assert "or ask Sam to remove files from the library" in text
         managed = present_news("attempt.failed", values={**values, "reader_is_manager": True}, locale="en", protected=False).parts[0]["visible_text"]
-        assert "Delete files on the web" in managed
+        assert "delete files on Maya's Files tab" in managed
+        ownerless = present_news("attempt.failed", values={**values, named: None}, locale="en", protected=False).parts[0]["visible_text"]
+        assert "On the web, delete a conversation's files or a conversation only you are in." in ownerless and "ask" not in ownerless.lower()
 
 
 def test_no_result_keeps_full_progress_and_bounds_only_verified_excerpt():

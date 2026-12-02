@@ -223,7 +223,6 @@ async def test_proposal_full_ack_save_keeps_the_same_primary_and_one_command(pro
 @pytest.mark.asyncio
 @pytest.mark.parametrize("damage", ["input", "inspect", "source", "draft"])
 async def test_final_proposal_sdk_fence_rechecks_original_input_and_source(proposal_cards, monkeypatch, damage):
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 
     e = proposal_cards
     e.identity = await e.proposals.plan_terminal(e.proposal_record, e.link, guard=e.proposal_guard)
@@ -250,7 +249,7 @@ async def test_final_proposal_sdk_fence_rechecks_original_input_and_source(propo
                         body["draft"]["objective"] = "Different assignment absent from the original proposal"
                         row.body = body
                     else:
-                        (await writer.get(AgentInstanceGrantRow, (e.link.agent_ref, e.link.owner_user_id))).permissions = 1
+                        await e.db.hold(writer, e.link.agent_ref, e.link.owner_user_id, None)
         return result
 
     monkeypatch.setattr(sources.settings, "get", retire)

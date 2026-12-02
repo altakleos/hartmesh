@@ -24,8 +24,13 @@ let agentsEnabled = true;
 rs.mock("@/core/features", () => ({
   useAgentInstances: () => ({ known: true, enabled: agentsEnabled }),
 }));
+rs.mock("@/components/workspace/person-name", () => ({
+  usePersonNames: (ids: string[]) =>
+    new Map(ids.map((id) => [id, id === "kim" ? "Kim" : "Lee"])),
+}));
 const digest = "b".repeat(64);
-const home = { id: "a".repeat(32), name: "Library" };
+const home = { id: "a".repeat(32), name: "Nova" };
+const UPLOADS = "/mnt/spaces/home/conversations/destination/uploads";
 const note: PresentedFile = {
   filename: "notes.txt",
   run_id: "answer",
@@ -173,56 +178,102 @@ test("own chats page past empty deliveries; missing files stay disabled and a sa
     create_destination: true,
   });
 });
-test("a Home lists personal sources, discloses both audiences, and cancellation writes nothing", async () => {
+test("a synth's conversation lists the reader's own chats and the conversations with that synth, and cancellation writes nothing", async () => {
   const { calls, onSaved, close } = mount(
     { threadId: "destination", instance: home },
     () => Response.json(page([note])),
   );
   await screen.findByRole("button", { name: "Planning" });
+  expect(screen.getByRole("button", { name: /Indexing/ })).toBeTruthy();
   expect(
     screen.queryByRole("button", {
-      name: /Indexing|Current chat|Other chat|Sidebar|Browse agent conversations/,
+      name: /Current chat|Other chat|Sidebar|Browse your conversations/,
     }),
   ).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Planning" }));
   fireEvent.click(await screen.findByRole("button", { name: /notes.txt/ }));
-  expect(screen.getByRole("dialog").textContent).toContain(
-    "Anyone who can chat with Library can ask for it",
-  );
-  expect(screen.getByRole("dialog").textContent).toContain(
-    "anyone who can see all of Library’s work can open it",
-  );
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
   expect(close).toHaveBeenCalledOnce();
   expect(onSaved).not.toHaveBeenCalled();
   expect(calls.some((x) => x.url.includes("from-conversation"))).toBe(false);
 });
-test.each([
-  [
-    "en-US",
-    /If a manager gives Library a company connection, it can send this file to that service without asking you first\./,
-  ],
-  [
-    "zh-CN",
-    /如果管理者给 Library 分配了公司连接，它就可以将此文件发送到相应的服务，无需事先询问你。/,
-  ],
-] as const)(
-  "the %s copy confirmation discloses access through company connections",
-  async (language, warning) => {
+test.each(["en-US", "zh-CN"] as const)(
+  "the %s confirmation names everyone else who can open the copy",
+  async (language) => {
     locale = language;
-    const { calls } = mount({ threadId: "destination", instance: home }, () =>
-      Response.json(page([note])),
-    );
-    fireEvent.click(await screen.findByRole("button", { name: "Planning" }));
-    fireEvent.click(await screen.findByRole("button", { name: /notes.txt/ }));
-    expect(screen.getByRole("dialog", { description: warning })).toBeTruthy();
-    expect(
-      calls.some(
-        (x) => x.init.method === "POST" && x.url.includes("from-conversation"),
-      ),
-    ).toBe(false);
+    const copy = translations[language].inputBox.conversationFile;
+    for (const [people, text] of [
+      [["reader", "kim", "lee"], copy.disclosure("notes.txt", "Kim, Lee")],
+      [["reader"], copy.disclosureAlone("notes.txt")],
+      [undefined, copy.disclosureAlone("notes.txt")],
+    ] as const) {
+      const { calls, view } = mount(
+        { threadId: "destination", instance: home, people },
+        () => Response.json(page([note])),
+      );
+      fireEvent.click(await screen.findByRole("button", { name: "Planning" }));
+      fireEvent.click(await screen.findByRole("button", { name: /notes.txt/ }));
+      expect(screen.getByRole("dialog", { description: text })).toBeTruthy();
+      expect(document.body.textContent).not.toMatch(/connection|连接/);
+      expect(calls.some((x) => x.url.includes("from-conversation"))).toBe(
+        false,
+      );
+      view.unmount();
+    }
   },
 );
+test("the library is a place to copy from, folder by folder", async () => {
+  const stored = `${UPLOADS}/guide.md`;
+  const entry = (name: string, path: string, kind: "file" | "directory") => ({
+    name,
+    path,
+    kind,
+    size: 5,
+    modified: 1740000000,
+    accessible: true,
+  });
+  const { calls, onSaved } = mount(
+    { threadId: "destination", instance: home },
+    (url, init) => {
+      if (init.method === "POST")
+        return Response.json({
+          filename: "guide.md",
+          size: 5,
+          sha256: digest,
+          virtual_path: stored,
+        });
+      return Response.json({
+        files: url.includes("reports")
+          ? [entry("guide.md", "reports/guide.md", "file")]
+          : [
+              entry("reports", "reports", "directory"),
+              entry(".hidden", ".hidden", "file"),
+            ],
+      });
+    },
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: enUS.synths.library.switch }),
+  );
+  fireEvent.click(await screen.findByRole("button", { name: /^reports/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /guide\.md/ }));
+  expect(screen.queryByText(".hidden")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Give the file" }));
+  await waitFor(() =>
+    expect(onSaved).toHaveBeenCalledWith(
+      { filename: "guide.md", path: stored, size: 5, status: "uploaded" },
+      undefined,
+    ),
+  );
+  const post = calls.find((x) => x.url.includes("/files/from-library"))!;
+  expect(post.url).toContain(
+    `/agent-instances/${home.id}/conversations/destination/files/from-library`,
+  );
+  expect(JSON.parse(post.init.body as string)).toEqual({
+    operation_id: expect.stringMatching(/^[a-f0-9]{32}$/),
+    path: "reports/guide.md",
+  });
+});
 test("a dropped Home write reconciles its original ID and picked filename, returning the stored numbered copy", async () => {
   let checks = 0;
   const { calls, onSaved } = mount(
@@ -278,14 +329,12 @@ test("a dropped Home write reconciles its original ID and picked filename, retur
     ),
   ).toHaveLength(2);
 });
-test("an instance source unavailable to the viewer shows the access requirement without a filename", async () => {
+test("a conversation the reader is no longer in shows that access changed without a filename", async () => {
   mount({ threadId: "destination" }, () =>
     Response.json({ detail: "Not found" }, { status: 404 }),
   );
   fireEvent.click(await screen.findByRole("button", { name: /Indexing/ }));
-  await screen.findByText(
-    /Opening Library’s files requires “Can see all work”/,
-  );
+  await screen.findByText(enUS.inputBox.conversationFile.refused);
   expect(screen.queryByText("notes.txt")).toBeNull();
 });
 
@@ -346,7 +395,9 @@ test.each(["post", "lookup"])(
     fireEvent.click(await screen.findByRole("button", { name: "Planning" }));
     fireEvent.click(await screen.findByRole("button", { name: /notes.txt/ }));
     fireEvent.click(screen.getByRole("button", { name: "Give the file" }));
-    await screen.findByText(/Ask Library whether it has the file/);
+    await screen.findByText(
+      enUS.agentInstances.files.unconfirmedUpload("notes.txt", "Nova"),
+    );
     expect(
       screen.queryByRole("button", {
         name: /retry|check again|check copy status/i,
@@ -422,18 +473,17 @@ test("closing a pending Home copy keeps its scoped receipt available without ano
   );
 });
 
-test("inspectors browse agents and older conversations on demand and attach a colleague’s presented file", async () => {
+test("a person browses synths and older conversations with them on demand and attaches a presented file", async () => {
   const { calls, onSaved } = mount({ threadId: "destination" }, (url) => {
     const query = new URL(url, "http://localhost");
     if (query.pathname.endsWith("/agent-instances")) {
       const instances =
         query.searchParams.get("offset") === "100"
-          ? [{ id: home.id, name: "Library", permissions: 3, status: "active" }]
+          ? [{ id: home.id, name: "Nova", status: "active" }]
           : Array.from({ length: 100 }, (_, i) => ({
               id: String(i),
-              name: "Chat only",
-              permissions: 1,
-              status: "active",
+              name: "Unfinished",
+              status: "provisioning",
             }));
       return Response.json({ instances });
     }
@@ -463,11 +513,13 @@ test("inspectors browse agents and older conversations on demand and attach a co
   await screen.findByRole("button", { name: "Planning" });
   expect(calls.some(({ url }) => url.includes("agent-instances"))).toBe(false);
   fireEvent.click(
-    screen.getByRole("button", { name: "Browse agent conversations" }),
+    screen.getByRole("button", {
+      name: enUS.inputBox.conversationFile.browseAgents,
+    }),
   );
-  expect(screen.queryByRole("button", { name: "Chat only" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Unfinished" })).toBeNull();
   fireEvent.click(await screen.findByRole("button", { name: "Load more" }));
-  fireEvent.click(await screen.findByRole("button", { name: "Library" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Nova" }));
   fireEvent.click(await screen.findByRole("button", { name: "Load more" }));
   fireEvent.click(await screen.findByRole("button", { name: "Team minutes" }));
   fireEvent.click(await screen.findByRole("button", { name: /notes.txt/ }));
@@ -492,7 +544,9 @@ test("a viewer without agent read access sees only personal conversations", asyn
   );
   await screen.findByRole("button", { name: "Planning" });
   expect(
-    screen.queryByRole("button", { name: "Browse agent conversations" }),
+    screen.queryByRole("button", {
+      name: enUS.inputBox.conversationFile.browseAgents,
+    }),
   ).toBeNull();
   expect(screen.queryByRole("button", { name: /Indexing/ })).toBeNull();
   expect(calls.some(({ url }) => url.includes("/agent-instances"))).toBe(false);

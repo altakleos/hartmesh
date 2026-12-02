@@ -13,7 +13,7 @@ from deerflow.utils.file_io import run_file_io
 
 async def native_screenshot_writer(thread_id):
     if current_environment() is not None:
-        raise StorageUnsupported("Browser captures are unavailable for AI employee execution; use Home Space resources")
+        raise StorageUnsupported("Browser captures are unavailable for synth runs. Use the synth's files.")
     host = get_chat_storage_host()
     if host is None:
         scoped = peek_scoped_paths()

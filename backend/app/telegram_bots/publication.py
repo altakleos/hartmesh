@@ -213,6 +213,25 @@ def _try_again(record):
     return [[{"label": "label.try_again", "kind": "retry_message", "target_kind": "attempt", "target_id": record.publication_id}]]
 
 
+# Sentences a press is answered with that name the synth, so the reply carries its name at delivery.
+PRESS_REPLIES = frozenset(
+    {
+        "denied.respond",
+        "denied.decide",
+        "denied.accept",
+        "denied.changes",
+        "denied.other",
+        "start.already",
+        "start.not_settled",
+        "start.needs_review",
+        "start.closed",
+        "start.brief_changed",
+        "start.settings_changing",
+        "unavailable.fix",
+    }
+)
+
+
 async def fixed_source(host, link, key):
     """A fixed sentence with the values it needs. `host` is the supervisor or anything shaped like it."""
     values = {}
@@ -226,17 +245,15 @@ async def fixed_source(host, link, key):
         from app.telegram_bots.authority import is_administrator
 
         view = await await_drained(host.authority.instance_view(link))
-        values = {"name": view.name, "custody": view.custody, "reader_is_administrator": await await_drained(is_administrator(link.owner_user_id))}
+        values = {"name": view.name, "reader_is_administrator": await await_drained(is_administrator(link.owner_user_id))}
     elif link.agent_kind == "instance" and key in {
+        *PRESS_REPLIES,
         "start.ws_1",
-        "assign.no_work",
-        "assign.no_access",
         "denied.start",
-        "denied.other",
+        "denied.permission",
         "denied.change",
         "denied.withdraw",
         "stop.not_yours",
-        "work.need_inspect",
         "start.ws_30",
         "busy.two_conversations",
         "busy.starting_elsewhere",
@@ -251,13 +268,14 @@ async def fixed_source(host, link, key):
         "file.files_full",
         "file.files_busy",
         "file.not_active",
+        "file.out_busy",
         "file.same",
         "file.saved_ask",
         "file.saved",
         "file.too_large_in",
-        "file.no_access",
     }:
-        from app.telegram_bots.authority import get_local_provider, is_administrator
+        from app.telegram_bots.authority import is_administrator
+        from app.telegram_bots.presentation import owner_values
 
         view = await await_drained(host.authority.instance_view(link))
         values = {"name": view.name, "reader_is_administrator": await await_drained(is_administrator(link.owner_user_id))}
@@ -267,22 +285,13 @@ async def fixed_source(host, link, key):
             "net.blocked",
             "file.files_full",
             "file.too_large_in",
-            "file.no_access",
-            "assign.no_access",
             "denied.start",
-            "denied.other",
+            "denied.permission",
             "denied.change",
             "denied.withdraw",
             "stop.not_yours",
-            "work.need_inspect",
         }:
-            manager = agent_access.manages(view.permissions)
-            person = (
-                await await_drained(get_local_provider().get_user(view.supervisor.subject_id))
-                if not manager or key in {"net.blocked_ask", "file.no_access", "assign.no_access", "denied.start", "denied.other", "denied.change", "denied.withdraw", "stop.not_yours", "work.need_inspect"}
-                else None
-            )
-            values.update(reader_is_manager=manager, supervisor=person.email if person is not None else None)
+            values.update(await owner_values(view))
     elif key == "refused.interrupted":
         values = {"name": (await host.prepare_ingress_values(link))["name"]}
     if link.agent_kind == "instance" and values:
@@ -433,11 +442,12 @@ class PublicationCoordinator:
 
         await await_drained(join())
 
-    async def _attempt(self, link, record_scope, control):
+    async def _attempt(self, link, record_scope, control, *, retained_file=False):
         control.check_budget()
         if self._http_owner.endpoint_id != record_scope.endpoint_id:
             _refuse()
-        actual = await self._capture_attempt(link, thread_id=record_scope.thread_id, endpoint_id=record_scope.endpoint_id)
+        options = {"retained_file": True} if retained_file else {}
+        actual = await self._capture_attempt(link, thread_id=record_scope.thread_id, endpoint_id=record_scope.endpoint_id, **options)
         control.check_budget()
         if type(actual.thread_id) is not str or actual.thread_id != record_scope.thread_id or type(actual.endpoint_id) is not str or actual.endpoint_id != record_scope.endpoint_id:
             _refuse()
@@ -682,7 +692,7 @@ class PublicationCoordinator:
         proof, scope = run.receipt, record.scope
         return proof is not None and (proof.owner_user_id, proof.thread_id, proof.publication_id, proof.assistant_id, proof.agent_name) == (scope.owner_user_id, scope.thread_id, record.publication_id, scope.assistant_id, scope.agent_name)
 
-    async def read_output(self, record: PublicationRecord, current_link: BotLink) -> RunOutputProjectionV2 | None:
+    async def read_output(self, record: PublicationRecord, current_link: BotLink, *, retained_file: bool = False) -> RunOutputProjectionV2 | None:
         try:
             self._check_open(creating=False)
             record, current_link = deepcopy(record), deepcopy(current_link)
@@ -693,7 +703,7 @@ class PublicationCoordinator:
             _refuse()
 
         async def perform(control):
-            admission, _, _ = await self._attempt(current_link, record.scope, control)
+            admission, _, _ = await self._attempt(current_link, record.scope, control, retained_file=retained_file)
             control.final_check = lambda: admission.check("source_read")
             try:
                 result = await self._facade(record, admission).get_run_output(record.run_id)
@@ -708,6 +718,10 @@ class PublicationCoordinator:
             return result
 
         return await self._call(perform, timeout=OUTPUT_READ_TIMEOUT_SECONDS)
+
+    async def read_retained_file_output(self, record: PublicationRecord, current_link: BotLink) -> RunOutputProjectionV2 | None:
+        """Read the original output receipt for a previously presented file."""
+        return await self.read_output(record, current_link, retained_file=True)
 
     async def newest_run_id(self, record: PublicationRecord, current_link: BotLink) -> str | None:
         """The conversation's newest run, which is how a card learns it was passed by on the web."""

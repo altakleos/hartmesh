@@ -21,7 +21,11 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
+from app.gateway.agent_conversations import _authority
 from app.gateway.authz import require_permission
+from deerflow.agent_instances.conversations import AgentConversations
+from deerflow.persistence.run.model import RunRow
+from deerflow.persistence.run.sql import RunRepository
 from deerflow.runtime.user_context import get_effective_user_id
 
 router = APIRouter(prefix="/api/thread-activity", tags=["threads"])
@@ -89,14 +93,21 @@ async def list_thread_activity(
     read_repo = state.thread_read_repo
     # Always an explicit owner id: None would disable the owner filter.
     user_id = str(get_effective_user_id())
+    authority = _authority(request)
+    selection = {}
+    if isinstance(authority, AgentConversations):
+        if not isinstance(run_store, RunRepository):
+            raise HTTPException(status_code=503, detail="Thread activity is not available")
+        # Filter before computing the cursor or counting a page.
+        selection["visibility"] = await authority.open_to(user_id, RunRow.thread_id)
 
     if cursor is None:
-        head = await run_store.latest_change(user_id=user_id)
+        head = await run_store.latest_change(user_id=user_id, **selection)
         next_cursor = _format_cursor(*head) if head is not None else _SEED_CURSOR
         return ThreadActivityResponse(cursor=next_cursor, read_version=await read_repo.read_version(user_id=user_id))
 
     after_change_seq, after_run_id = _parse_cursor(cursor)
-    rows = await run_store.list_changed(after_change_seq=after_change_seq, after_run_id=after_run_id, user_id=user_id, limit=limit + 1)
+    rows = await run_store.list_changed(after_change_seq=after_change_seq, after_run_id=after_run_id, user_id=user_id, limit=limit + 1, **selection)
     truncated = len(rows) > limit
     used = rows[:limit]
     # Advance to the last row used, never to the head: a truncated page

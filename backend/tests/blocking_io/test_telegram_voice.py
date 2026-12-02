@@ -7,6 +7,7 @@ import httpx
 import pytest
 
 from app.telegram_bots import voice
+from app.telegram_bots.config import TelegramBotsConfig
 
 
 @pytest.mark.asyncio
@@ -18,7 +19,8 @@ async def test_openai_note_keeps_sdk_setup_off_the_gateway_loop(monkeypatch):
 
     actual = openai.AsyncOpenAI
     monkeypatch.setattr(openai, "AsyncOpenAI", lambda **kwargs: actual(http_client=httpx.AsyncClient(transport=httpx.MockTransport(respond)), **kwargs))
-    assert await voice.OpenAITranscriber(api_key="synthetic-key", model="synthetic-model").transcribe(b"audio", timeout=5) == "heard"
+    timeout = TelegramBotsConfig().voice.timeout_seconds
+    assert await voice.OpenAITranscriber(api_key="synthetic-key", model="synthetic-model").transcribe(b"audio", timeout=timeout) == "heard"
 
 
 @pytest.mark.asyncio
@@ -30,7 +32,8 @@ async def test_gemini_note_keeps_sdk_setup_off_the_gateway_loop(monkeypatch):
 
     actual = types.HttpOptions
     monkeypatch.setattr(types, "HttpOptions", lambda **kwargs: actual(httpx_async_client=httpx.AsyncClient(transport=httpx.MockTransport(respond)), **kwargs))
-    assert await voice.GeminiTranscriber(api_key="synthetic-key", model="synthetic-model").transcribe(b"audio", timeout=5) == "heard"
+    timeout = TelegramBotsConfig().voice.timeout_seconds
+    assert await voice.GeminiTranscriber(api_key="synthetic-key", model="synthetic-model").transcribe(b"audio", timeout=timeout) == "heard"
 
 
 def test_local_midnight_is_the_persons_own_day():

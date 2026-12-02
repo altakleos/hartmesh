@@ -12,7 +12,7 @@ import {
   Trash2,
 } from "lucide-react";
 import Link from "next/link";
-import { useParams, usePathname } from "next/navigation";
+import { useParams, usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
@@ -44,6 +44,7 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
 } from "@/components/ui/sidebar";
+import { RemoveConversationDialog } from "@/components/workspace/chats/remove-conversation";
 import { AgentAvatar } from "@/components/workspace/instances/agent-avatar";
 import { usePersonName } from "@/components/workspace/person-name";
 import { useAuth } from "@/core/auth/AuthProvider";
@@ -153,6 +154,12 @@ export function RecentChatList() {
   ]);
 
   const requestDelete = useThreadDeleteDialog();
+  const router = useRouter();
+  const [removing, setRemoving] = useState<{
+    synth: { id: string; name: string };
+    threadId: string;
+    path: string;
+  } | null>(null);
   const { mutate: renameThread } = useRenameThread();
   const { mutate: updatePinnedThread } = usePinThread();
 
@@ -429,14 +436,24 @@ export function RecentChatList() {
                             <DropdownMenuSeparator />
                             <DropdownMenuItem
                               onSelect={() =>
-                                requestDelete({
-                                  thread,
-                                  recentThreadId: threads[0]?.thread_id,
-                                })
+                                thread.agent_instance
+                                  ? setRemoving({
+                                      synth: thread.agent_instance,
+                                      threadId: thread.thread_id,
+                                      path: pathOfThread(thread),
+                                    })
+                                  : requestDelete({
+                                      thread,
+                                      recentThreadId: threads[0]?.thread_id,
+                                    })
                               }
                             >
                               <Trash2 className="text-muted-foreground" />
-                              <span>{t.common.delete}</span>
+                              <span>
+                                {thread.agent_instance
+                                  ? t.synths.conversation.removeFromList
+                                  : t.common.delete}
+                              </span>
                             </DropdownMenuItem>
                           </DropdownMenuContent>
                         </DropdownMenu>
@@ -471,6 +488,20 @@ export function RecentChatList() {
           </SidebarMenu>
         </SidebarGroupContent>
       </SidebarGroup>
+
+      {/* Outside the changing rows, so a failed removal keeps its question. */}
+      {removing && (
+        <RemoveConversationDialog
+          instance={removing.synth}
+          threadId={removing.threadId}
+          onClose={() => setRemoving(null)}
+          removed={() => {
+            setRemoving(null);
+            if (removing.path === pathname)
+              router.replace("/workspace/chats/new");
+          }}
+        />
+      )}
 
       {/* Rename Dialog */}
       <Dialog open={renameDialogOpen} onOpenChange={setRenameDialogOpen}>

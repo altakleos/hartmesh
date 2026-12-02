@@ -862,7 +862,7 @@ wheels = [
 
 [[package]]
 name = "deer-flow"
-version = "2.2.0+hartmesh.89"
+version = "2.2.0+hartmesh.90"
 source = { virtual = "." }
 dependencies = [
     { name = "bcrypt" },
@@ -937,7 +937,6 @@ extensions = [
     { name = "hartmesh-legacy-report" },
     { name = "hartmesh-message-search" },
     { name = "hartmesh-office-preview" },
-    { name = "hartmesh-work-proposals" },
 ]
 
 [package.metadata]
@@ -997,7 +996,6 @@ extensions = [
     { name = "hartmesh-legacy-report", directory = "extensions/sources/hartmesh-legacy-report" },
     { name = "hartmesh-message-search", directory = "extensions/sources/hartmesh-message-search" },
     { name = "hartmesh-office-preview", directory = "extensions/sources/hartmesh-office-preview" },
-    { name = "hartmesh-work-proposals", directory = "extensions/sources/hartmesh-work-proposals" },
 ]
 
 [[package]]
@@ -1007,7 +1005,7 @@ source = { editable = "packages/extension-api" }
 
 [[package]]
 name = "deerflow-harness"
-version = "2.2.0+hartmesh.89"
+version = "2.2.0+hartmesh.90"
 source = { editable = "packages/harness" }
 dependencies = [
     { name = "agent-client-protocol" },
@@ -1754,17 +1752,6 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [{ name = "deerflow-extension-api", specifier = ">=0.2.5,<0.3" }]
-
-[[package]]
-name = "hartmesh-work-proposals"
-version = "0.1.0"
-source = { directory = "extensions/sources/hartmesh-work-proposals" }
-dependencies = [
-    { name = "deerflow-extension-api" },
-]
-
-[package.metadata]
-requires-dist = [{ name = "deerflow-extension-api", specifier = ">=0.2.15,<0.3" }]
 
 [[package]]
 name = "hpack"

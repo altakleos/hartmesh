@@ -60,19 +60,13 @@ def test_documented_offline_check_and_hosted_helpers_use_the_shipped_gateway_lau
     assert {"--name", "--label", "com.docker.compose.oneoff", "hartmesh.acceptance.cleanup"} <= constants
     assert any(isinstance(node, ast.Try) and node.finalbody for node in ast.walk(cleanup))
     home = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == STORAGE_TESTS[10])
-    rollback = ast.parse((ROOT / "backend/tests/test_compose_home_rollback.py").read_text(encoding="utf-8"))
-    offline = next(node for node in rollback.body if isinstance(node, ast.FunctionDef) and node.name == "offline_check")
     launcher = "/opt/hartmesh/gateway/as-user.sh"
     prefix = ["--entrypoint", "sh", "gateway", launcher, "/app/backend/.venv/bin/python"]
-    docs = (ROOT / "deploy/compose/README.md").read_text(encoding="utf-8").replace("\\\n", " ")
-    command = next(line for line in docs.splitlines() if "hm run" in line and "check-rollback" in line)
-    for helper in (cleanup, home, offline):
+    for helper in (cleanup, home):
         (call,) = (node for node in ast.walk(helper) if isinstance(node, ast.Call) and any(isinstance(arg, ast.Constant) and arg.value == launcher for arg in node.args))
         args = [arg.value if isinstance(arg, ast.Constant) else None for arg in call.args]
         start = args.index("--entrypoint")
         assert args[start : start + len(prefix)] == prefix
-        if helper is offline:
-            assert shlex.split(command) == ["hm", *args]
     compose = yaml.safe_load((ROOT / "deploy/compose/compose.yaml").read_text(encoding="utf-8"))
     assert "./gateway:/opt/hartmesh/gateway:ro" in compose["services"]["gateway"]["volumes"]
 
@@ -254,15 +248,16 @@ def test_bundle_gate_requires_disk_backed_fixtures_and_exact_named_cases():
     assert "storage-init quiesce" in shutdown
 
 
-def test_manual_home_rollback_gate_checks_both_immutable_older_bundles():
-    workflow = yaml.safe_load((ROOT / ".github/workflows/compose-instances.yml").read_text(encoding="utf-8"))
-    gate = next(step for step in workflow["jobs"]["bundle-instances"]["steps"] if "test_compose_home_rollback.py" in step.get("run", ""))
-    assert gate["if"] == "github.event_name == 'workflow_dispatch' && inputs.verify_home_rollback"
-    assert "git rev-parse" in gate["run"] and 'git archive "$commit:deploy/compose"' in gate["run"]
-    for version in (61, 60):
-        assert f"test_reuse_checked_home_data_on_older_build[{version}]" in gate["run"]
-    assert "rollback.xml" in gate["run"]
-    assert '["skipped", "failure", "error"]' in gate["run"]
+def test_no_manual_mode_starts_an_older_bundle_on_the_pool_of_synth_slots():
+    """The older releases refuse a synth slot, so no qualification starts one on this data: the way back is the snapshot."""
+    text = (ROOT / ".github/workflows/compose-instances.yml").read_text(encoding="utf-8")
+    workflow = yaml.safe_load(text)
+    assert "verify_home_rollback" not in workflow[True]["workflow_dispatch"]["inputs"]
+    for step in workflow["jobs"]["bundle-instances"]["steps"]:
+        assert "hartmesh-rollback-" not in step.get("run", "") and "git archive" not in step.get("run", ""), step["name"]
+    for older in ("hartmesh-rollback-", "hartmesh-conversation-reader", "SNAPSHOT_FLOOR_DIR", "test_compose_home_rollback.py"):
+        assert older not in text
+    assert not (ROOT / "backend/tests/test_compose_home_rollback.py").exists()
 
 
 def test_rollback_reloads_the_shipped_nginx_master_and_checks_the_public_route():
@@ -280,27 +275,24 @@ def test_rollback_reloads_the_shipped_nginx_master_and_checks_the_public_route()
     assert "eventually(through_proxy" in ast.unparse(start)
 
 
-def test_rollback_finishes_operator_closure_on_the_current_gateway_before_the_final_check():
-    source = (ROOT / "backend/tests/test_compose_home_rollback.py").read_text(encoding="utf-8")
-    final_steps = source.split("assert writer.drained", 1)[1].split("entry = start_gateway(older", 1)[0]
-    steps = ["start_gateway(compose, session)", "await_execution_ready(session)", "stop_gateway(compose)", "offline_check(compose, expected=0)"]
-    positions = [final_steps.index(step) for step in steps]
-    assert positions == sorted(positions)
-
-
 def test_candidate_browser_rehearsal_uses_the_built_product_ui_and_real_file_action():
     workflow = yaml.safe_load((ROOT / ".github/workflows/compose-instances.yml").read_text(encoding="utf-8"))
     steps = workflow["jobs"]["bundle-instances"]["steps"]
     build = next(step for step in steps if "frontend-hm/Dockerfile" in step.get("run", ""))
-    gate = next(step for step in steps if "attachment-browser.json" in step.get("run", ""))
-    assert gate["if"] == "github.event_name == 'workflow_dispatch' && inputs.verify_home_rollback"
-    assert build["if"] == "github.event_name == 'workflow_dispatch' && (inputs.verify_home_rollback || ((inputs.verify_file_browser || inputs.verify_agent_jobs || inputs.verify_configuration_proposals) && inputs.backend_image == ''))"
+    assert build["if"] == "github.event_name == 'workflow_dispatch' && (inputs.verify_file_browser || inputs.verify_agent_jobs || inputs.connections != 'skip') && inputs.backend_image == ''"
+    # A connection rehearsal checks signed candidates only when they are given.
+    verification = next(step for step in steps if step.get("name") == "Verify connection candidate images")
+    assert verification["if"] == "github.event_name == 'workflow_dispatch' && inputs.connections != 'skip' && inputs.backend_image != ''"
     assert 'echo "HARTMESH_BROWSER_FRONTEND=$frontend_ref" >> "$GITHUB_ENV"' in build["run"]
     assert "uv sync --frozen --group dev --extra browser" in build["run"]
-    assert "attachment-browser-interrupted.png" in gate["run"] and "attachment-browser-recovered.png" in gate["run"]
     source = (ROOT / "backend/tests/_compose_attachment_browser.py").read_text(encoding="utf-8")
     assert ".expect_file_chooser()" in source and ".set_files(" in source
     assert ".route(" not in source and ".fulfill(" not in source
+    # The browser mode, source-built or signed, sends the attachment from the product UI under a killed Gateway.
+    attachment = next(step for step in steps if step.get("name") == "Observe a lost conversation attachment in the product UI")
+    assert attachment["if"] == "github.event_name == 'workflow_dispatch' && inputs.verify_file_browser"
+    assert STORAGE_TESTS[0] in attachment["run"] and STORAGE_TESTS[15] in attachment["run"] and "-p no:randomly" in attachment["run"]
+    assert "attachment-browser.json" in attachment["run"] and "interrupted-conversation-upload.json" in attachment["run"]
 
 
 def test_operator_helper_uses_the_image_environment_and_actual_socket_group():
@@ -321,7 +313,7 @@ def test_work_qualification_uses_one_shared_assistant_and_exact_recovery_evidenc
     tree = ast.parse((ROOT / "backend/tests/test_compose_instance_acceptance.py").read_text(encoding="utf-8"))
     functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
     fixture = ast.unparse(functions["employee"])
-    assert "scope='module'" in fixture and "work_policy" in fixture and "personal" in fixture
+    assert "scope='module'" in fixture and "work_policy" in fixture and "'sharing': 'private'" in fixture
     killed = ast.unparse(functions[STORAGE_TESTS[15]])
     assert "'kill', '-s', 'KILL', 'gateway'" in killed
     assert "'run-orphaned'" in killed and "'attempt_contained'" in killed

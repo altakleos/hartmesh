@@ -2,15 +2,23 @@
 import { expect, type Page } from "@playwright/test";
 
 import type {
-  AgentInstanceDetail,
-  InstanceList,
   LifecycleChange,
   WorkRecord,
   WorkCapacity,
 } from "../../../src/core/agent-instances/api";
+import type {
+  PendingFileOperation,
+  LibraryFile,
+} from "../../../src/core/agent-instances/synth-files";
+import type {
+  Participants,
+  Sharing,
+  SynthDetail,
+  UnfinishedSynth,
+} from "../../../src/core/agent-instances/synths";
 import type { FeaturesResponse } from "../../../src/core/features/api";
-import type { SpaceFile } from "../../../src/core/spaces/api";
 import { MOCK_THREAD_ID, mockLangGraphAPI } from "../../e2e/utils/mock-api";
+import { synthDetail } from "../../fixtures/synth";
 
 export { MOCK_THREAD_ID };
 export const AGENT_ID = "a".repeat(32);
@@ -23,32 +31,27 @@ export const COLLEAGUE = {
   email: "alex@example.test",
   active: true,
 };
-export function agent(
-  overrides: Partial<AgentInstanceDetail> = {},
-): AgentInstanceDetail {
-  return {
+const NO_SUMMARY = { summary: "", updatedAt: "" };
+/** What a person it is shared with receives in place of the owner's view. */
+export const SHARED: Partial<SynthDetail> = {
+  access: "shared",
+  owner_id: COLLEAGUE.id,
+};
+export function agent(overrides: Partial<SynthDetail> = {}): SynthDetail {
+  return synthDetail({
     id: AGENT_ID,
     name: "Researcher",
-    custody: "personal",
     owner_id: "default",
     creator_id: "default",
-    supervisor: { kind: "human", subject_id: "default" },
-    principal: { kind: "nonhuman", subject_id: `agent:${AGENT_ID}` },
+    owner_set_by: "default",
     definition_revision: "d".repeat(64),
     generation: 1,
-    status: "active",
     home_id: HOME_ID,
-    permissions: 7,
-    activity: {
-      running_runs: 0,
-      running: [],
-      last_active_at: null,
-      open_conversations: 1,
-    },
-    home: { state: "available", workspace: "absent" },
-    execution: { execution: "ready", reason: null },
+    home_generation: 1,
+    shared_count: 0,
+    activity: { assignments: [], last_active_at: null, open_conversations: 1 },
     ...overrides,
-  };
+  });
 }
 export function assignment(overrides: Partial<WorkRecord> = {}): WorkRecord {
   return {
@@ -73,7 +76,6 @@ export function assignment(overrides: Partial<WorkRecord> = {}): WorkRecord {
     attempt: null,
     execution_available: true,
     availability: "explicit_activation",
-    work_enabled: true,
     needs_mandate_reconciliation: false,
     current_contents: "not_checked",
     created_at: NOW,
@@ -88,8 +90,16 @@ export function features(): FeaturesResponse {
       enabled: true,
       execution: "ready",
       reason: null,
-      ai_assistants: { per_user: 3, allowed: 8, in_use: 1, mine: 1 },
-      ai_employees: { allowed: 4, in_use: 0 },
+      synths: { allowed: 8, in_use: 1, per_user: 3, mine: 1 },
+    },
+    file_browser: {
+      versions: [1],
+      storage_mode: "spaces",
+      operations: {
+        personal: ["select"],
+        shared: ["select"],
+        agent: ["select", "folder", "content", "text"],
+      },
     },
     storage_spaces: {
       enabled: true,
@@ -108,10 +118,48 @@ export function features(): FeaturesResponse {
     },
   };
 }
+/** The rows directly inside a folder; a folder's rows come from its files' paths. */
+function rowsOf(files: LibraryFile[], folder: string): LibraryFile[] {
+  const prefix = folder ? `${folder}/` : "";
+  const rows = new Map<string, LibraryFile>();
+  for (const file of files) {
+    if (!file.path.startsWith(prefix)) continue;
+    const [name = "", ...rest] = file.path.slice(prefix.length).split("/");
+    const path = prefix + name;
+    rows.set(
+      path,
+      rest.length
+        ? {
+            name,
+            path,
+            kind: "directory",
+            size: 0,
+            modified: 1,
+            accessible: true,
+          }
+        : file,
+    );
+  }
+  return [...rows.values()];
+}
+export function storedFile(
+  path: string,
+  overrides: Partial<LibraryFile> = {},
+): LibraryFile {
+  return {
+    name: path.split("/").at(-1)!,
+    path,
+    kind: "file",
+    size: 5,
+    modified: 1730000000,
+    accessible: true,
+    ...overrides,
+  };
+}
 export async function setupAgents(
   page: Page,
   options: {
-    instance?: AgentInstanceDetail;
+    instance?: SynthDetail;
     messages?: unknown[];
     empty?: boolean;
     role?: "admin" | "user";
@@ -129,16 +177,26 @@ export async function setupAgents(
     },
     visible: !options.empty,
     withdrawn: false,
-    unfinished: [] as InstanceList["unfinished"],
-    grants: [{ user_id: "default", permissions: 7 }],
+    unfinished: [] as UnfinishedSynth[],
+    people: [] as string[],
+    participants: {
+      kind: "conversation",
+      requester_id: "default",
+      participants: [{ user_id: "default", added_by: null, added_at: NOW }],
+    } as Participants,
+    brief: "Research carefully and explain evidence.",
     work: [] as WorkRecord[],
     capacity: undefined as WorkCapacity | undefined,
     history: [] as object[],
     lifecycle: [] as LifecycleChange[],
     creations: [] as Record<string, unknown>[],
-    definitions: [] as Record<string, unknown>[],
     writes: [] as { path: string; method: string; operation: string | null }[],
-    files: [] as SpaceFile[],
+    /** Files of the library, of the conversation and of the assignment. */
+    files: [] as LibraryFile[],
+    conversationFiles: [] as LibraryFile[],
+    workFiles: [] as LibraryFile[],
+    recovery: [] as PendingFileOperation[],
+    saved: [] as { path: string }[],
     uploadRefusal: null as null | "files-full" | "file-too-large",
     uploadGate: null as Promise<void> | null,
     pending: false,
@@ -159,18 +217,18 @@ export async function setupAgents(
       state.executionStarts.push({ method: request.method(), path });
     }
   });
+  const binding = () => ({
+    id: state.instance.id,
+    name: state.instance.name,
+    status: state.instance.status,
+    requester_id: state.participants.requester_id,
+  });
   mockLangGraphAPI(page, {
     threads: [
       {
         thread_id: MOCK_THREAD_ID,
         title: "Guide discussion",
-        agent_instance: {
-          id: state.instance.id,
-          name: state.instance.name,
-          custody: state.instance.custody,
-          status: state.instance.status,
-          requester_id: "default",
-        },
+        agent_instance: binding(),
         messages: options.messages ?? [],
       },
     ],
@@ -204,13 +262,7 @@ export async function setupAgents(
       created_at: NOW,
       updated_at: NOW,
       values: { title: "Guide discussion" },
-      agent_instance: {
-        id: state.instance.id,
-        name: state.instance.name,
-        custody: state.instance.custody,
-        status: state.instance.status,
-        requester_id: "default",
-      },
+      agent_instance: binding(),
     };
   }
   await page.route(`**/api/langgraph/threads/${MOCK_THREAD_ID}`, (route) =>
@@ -221,14 +273,9 @@ export async function setupAgents(
   await page.route("**/api/langgraph/threads/search", (route) =>
     route.fulfill({ json: state.withdrawn ? [] : [threadRow()] }),
   );
-  await page.route("**/api/agents**", (route) => {
-    if (route.request().method() === "POST") {
-      const body = route.request().postDataJSON() as Record<string, unknown>;
-      state.definitions.push(body);
-      return route.fulfill({ json: body });
-    }
-    return route.fulfill({ json: { agents: [] } });
-  });
+  await page.route("**/api/agents**", (route) =>
+    route.fulfill({ json: { agents: [] } }),
+  );
   await page.route("**/api/human-input**", (route) => {
     const path = new URL(route.request().url()).pathname;
     if (/\/(responses|history)$/.test(path))
@@ -242,57 +289,122 @@ export async function setupAgents(
         requests: state.withdrawn ? [] : state.humanInputs,
         counts: {
           pending: state.withdrawn ? 0 : state.humanInputs.length,
-          routing: 0,
           answered: 0,
         },
         has_more: false,
       },
     });
   });
-  await page.route("**/api/spaces**", (route) => {
+  await page.route("**/api/spaces**", (route) =>
+    route.fulfill({ json: { spaces: [] } }),
+  );
+  await page.route("**/api/file-browser/v1/agents/**", (route) => {
     const url = new URL(route.request().url());
-    const space = {
-      id: HOME_ID,
-      name: "Researcher files",
-      backing_handle: "fixture",
-      mode: "native",
-      generation: 1,
-      status: "active",
-      permissions: 31,
-      custody: { kind: "company", principal: null },
-    };
-    if (url.pathname.endsWith("/files")) {
-      const dir = url.searchParams.get("path") ?? "";
-      const files = dir
-        ? state.files.filter(
-            (f) =>
-              f.path.startsWith(dir + "/") &&
-              !f.path.slice(dir.length + 1).includes("/"),
-          )
-        : ["outputs", "uploads"].map((name) => ({
-            name,
-            path: name,
-            kind: "directory",
-            size: 0,
-            modified: 0,
-            accessible: true,
-          }));
-      return route.fulfill({ json: { files, path: dir } });
-    }
-    if (url.pathname.endsWith("/content"))
+    const path = url.searchParams.get("path") ?? "";
+    if (url.pathname.endsWith("/folder"))
       return route.fulfill({
-        body: "Fixture contents",
-        contentType: "text/plain",
+        json: { files: rowsOf(state.files, path), truncated: false },
       });
-    if (url.pathname.endsWith("/" + HOME_ID))
-      return route.fulfill({ json: space });
-    return route.fulfill({ json: { spaces: [space] } });
+    if (url.pathname.endsWith("/text"))
+      return route.fulfill({
+        json: {
+          text: "Fixture contents",
+          sha256: "f".repeat(64),
+          concurrency: "exclusive-host-window",
+        },
+      });
+    return route.fulfill({
+      body: "Fixture contents",
+      contentType: "text/plain",
+    });
   });
   await page.route("**/api/agent-instances**", async (route) => {
     const request = route.request(),
       url = new URL(request.url()),
       path = url.pathname,
-      post = request.method() === "POST";
+      post = request.method() === "POST",
+      place = url.searchParams.get("path") ?? "";
+    const base = `/api/agent-instances/${state.instance.id}`;
+    if (path.endsWith("/notices"))
+      return route.fulfill({ json: { new_for_me: 0, ownerless: null } });
+    if (path.endsWith("/notices/seen")) return route.fulfill({ status: 204 });
+    if (path === `${base}/files/recovery`) {
+      if (!post) return route.fulfill({ json: { operations: state.recovery } });
+      state.recovery = [];
+      return route.fulfill({
+        json: { complete: true, resolution: "accepted" },
+      });
+    }
+    if (path === `${base}/sharing`)
+      return route.fulfill({
+        json: {
+          owner_id: state.instance.owner_id,
+          people: state.people.map((user_id) => ({ user_id })),
+        },
+      });
+    if (path === "/api/agent-instances/sharing" && post) {
+      const body = request.postDataJSON() as {
+        instance_ids: string[];
+        add: string[];
+        remove: string[];
+      };
+      state.people = [
+        ...state.people.filter((id) => !body.remove.includes(id)),
+        ...body.add,
+      ];
+      state.instance = { ...state.instance, shared_count: state.people.length };
+      return route.fulfill({
+        json: {
+          results: body.instance_ids.map((instance_id) => ({
+            instance_id,
+            outcome: "done",
+            people: [
+              ...body.add.map((user_id) => ({ user_id, change: "add" })),
+              ...body.remove.map((user_id) => ({ user_id, change: "remove" })),
+            ].map((change) => ({ ...change, outcome: "done" })),
+          })),
+        },
+      });
+    }
+    if (path.startsWith(`${base}/sharing/`)) {
+      state.people = state.people.filter((id) => !path.endsWith(`/${id}`));
+      return route.fulfill({ json: { outcome: "done" } });
+    }
+    if (path.endsWith("/participants"))
+      return state.withdrawn
+        ? route.fulfill({ status: 404, json: { reason: "unavailable" } })
+        : route.fulfill({ json: state.participants });
+    if (path.endsWith("/save-to-library")) {
+      const body = request.postDataJSON() as { path: string };
+      state.saved.push({ path: body.path });
+      const name = body.path.split("/").at(-1)!;
+      state.files.push(
+        storedFile(name, {
+          saved_by: state.user.id,
+          saved_at: NOW,
+          source_kind: "conversation",
+        }),
+      );
+      return route.fulfill({
+        json: { library_path: name, saved_by: state.user.id, saved_at: NOW },
+      });
+    }
+    if (!post && path.endsWith(`/conversations/${MOCK_THREAD_ID}/files`))
+      return route.fulfill({
+        json: {
+          files: rowsOf(state.conversationFiles, place),
+          truncated: false,
+        },
+      });
+    if (!post && /\/work\/[^/]+\/files$/.test(path))
+      return route.fulfill({
+        json: { files: rowsOf(state.workFiles, place), truncated: false },
+      });
+    if (!post && path.endsWith("/files/content"))
+      return route.fulfill({
+        body: "Fixture contents",
+        contentType: "text/plain",
+      });
     if (
       /\/(files|content|home\/operations|files\/operations)$/.test(path) &&
       request.method() !== "GET"
@@ -308,19 +420,15 @@ export async function setupAgents(
           status: state.uploadRefusal === "files-full" ? 507 : 413,
           json: { reason: state.uploadRefusal, detail: "PRIVATE DIAGNOSTIC" },
         });
-      const filePath = url.searchParams.get("path") ?? "uploads/note.txt";
-      state.files.push({
-        name: filePath.split("/").at(-1)!,
-        path: filePath,
-        kind: "file",
-        size: 5,
-        modified: 1,
-        accessible: true,
-      });
+      const inConversation = path.includes("/conversations/");
+      const filePath = inConversation ? "uploads/note.txt" : place;
+      (inConversation ? state.conversationFiles : state.files).push(
+        storedFile(filePath),
+      );
       return route.fulfill({
         json: {
           path: filePath,
-          sandbox_path: `/mnt/user-data/${filePath}`,
+          sandbox_path: `/mnt/spaces/home/conversations/${MOCK_THREAD_ID}/${filePath}`,
           size: 5,
           sha256: "f".repeat(64),
           deduplicated: false,
@@ -357,33 +465,25 @@ export async function setupAgents(
         });
       const body = request.postDataJSON() as LifecycleChange;
       state.lifecycle.push(body);
-      if (
-        state.idleConflict &&
-        body.only_if_idle &&
-        state.instance.activity.running_runs > 0
-      )
+      const running = state.instance.activity.assignments;
+      if (state.idleConflict && body.only_if_idle && running.length > 0)
         return route.fulfill({
           status: 409,
           json: {
             reason: "work-in-flight",
-            run_ids: state.instance.activity.running.map((r) => r.run_id),
+            run_ids: running.map((run) => run.work_id),
           },
         });
-      if (body.action === "grant")
-        state.grants = [
-          ...state.grants.filter((g) => g.user_id !== body.member_id),
-          { user_id: body.member_id!, permissions: body.permissions! },
-        ];
+      if (body.action === "adopt" && body.brief !== undefined)
+        state.brief = body.brief;
       const status =
         body.action === "suspend"
           ? "suspended"
-          : body.action === "archive"
-            ? "archived"
-            : body.action === "delete"
-              ? "deleted"
-              : body.action === "restore"
-                ? "active"
-                : state.instance.status;
+          : body.action === "delete"
+            ? "deleted"
+            : body.action === "restore"
+              ? "active"
+              : state.instance.status;
       state.instance = {
         ...state.instance,
         status,
@@ -391,11 +491,10 @@ export async function setupAgents(
       };
       if (status === "deleted") {
         state.visible = false;
-        const counts = state.feature.agent_instances!;
-        if (state.instance.custody === "personal") {
-          counts.ai_assistants!.mine = 0;
-          counts.ai_assistants!.in_use = 0;
-        } else counts.ai_employees!.in_use = 0;
+        Object.assign(state.feature.agent_instances!.synths!, {
+          mine: 0,
+          in_use: 0,
+        });
       }
       return route.fulfill({
         status: state.pending ? 202 : 200,
@@ -419,6 +518,10 @@ export async function setupAgents(
                   requester_id: "default",
                   updated_at: NOW,
                   running: false,
+                  participant_count: state.participants.participants.length,
+                  participant_ids: state.participants.participants.map(
+                    (person) => person.user_id,
+                  ),
                 },
               ],
             },
@@ -427,18 +530,10 @@ export async function setupAgents(
       return route.fulfill({
         json: {
           revision: state.instance.definition_revision,
-          config: {
-            name: "research",
-            work_policy: { enabled: true, review_required: true },
-          },
-          soul:
-            typeof state.definitions.at(-1)?.soul === "string"
-              ? state.definitions.at(-1)!.soul
-              : "Research carefully and explain evidence.",
+          brief: state.brief,
+          settings: { work_policy: { review_required: true } },
         },
       });
-    if (path.endsWith("/grants"))
-      return route.fulfill({ json: { grants: state.grants } });
     if (path.endsWith("/history"))
       return route.fulfill({ json: { events: state.history } });
     if (path.endsWith("/work"))
@@ -485,41 +580,58 @@ export async function setupAgents(
       return route.fulfill({ json: record });
     }
     if (path.endsWith("/memory"))
-      return route.fulfill({ json: { facts: [], summaries: [] } });
-    if (path.endsWith("/" + state.instance.id))
+      return route.fulfill({
+        json: {
+          version: "1.0",
+          lastUpdated: NOW,
+          user: {
+            workContext: NO_SUMMARY,
+            personalContext: NO_SUMMARY,
+            topOfMind: NO_SUMMARY,
+          },
+          history: {
+            recentMonths: NO_SUMMARY,
+            earlierContext: NO_SUMMARY,
+            longTermBackground: NO_SUMMARY,
+          },
+          facts: [],
+        },
+      });
+    if (path === base)
       return state.withdrawn
-        ? route.fulfill({ status: 404, json: { detail: "Missing" } })
+        ? route.fulfill({ status: 404, json: { reason: "unavailable" } })
         : route.fulfill({ json: state.instance });
     if (post && path.endsWith("/agent-instances")) {
-      const body = request.postDataJSON() as Record<string, unknown>;
+      const body = request.postDataJSON() as {
+        name: string;
+        sharing: Sharing;
+        brief: string;
+      };
       state.creations.push(body);
+      state.brief = body.brief;
       state.instance = {
         ...state.instance,
-        name: String(body.name),
-        custody: body.custody as "personal" | "company",
-        owner_id: body.custody === "personal" ? "default" : null,
-        supervisor: {
-          kind: "human",
-          subject_id:
-            typeof body.supervisor_id === "string"
-              ? body.supervisor_id
-              : "default",
-        },
+        name: body.name,
+        sharing: body.sharing,
+        owner_id: "default",
+        access: "owner",
       };
       state.visible = true;
       state.unfinished = [];
       return route.fulfill({ status: 201, json: state.instance });
     }
+    const filter = url.searchParams.get("filter");
+    const listed =
+      state.visible &&
+      !state.withdrawn &&
+      (filter === null ||
+        (filter === "mine") === (state.instance.access === "owner"));
     return route.fulfill({
       json: {
-        instances:
-          state.visible &&
-          !state.withdrawn &&
-          state.instance.custody === url.searchParams.get("custody")
-            ? [state.instance]
-            : [],
-        ai_assistants: state.feature.agent_instances!.ai_assistants,
+        instances: listed ? [state.instance] : [],
+        synths: state.feature.agent_instances!.synths,
         unfinished: state.unfinished,
+        loaded_at: NOW,
       },
     });
   });
@@ -529,27 +641,10 @@ export async function detail(page: Page, tab: string) {
   await page.goto(`/workspace/instances?instance=${AGENT_ID}&tab=${tab}`);
   await expect(
     page
-      .locator("header")
-      .getByRole("heading", { name: "Researcher", exact: true }),
+      .getByRole("heading", { level: tab === "files" ? 2 : 1 })
+      .filter({ hasText: /^Researcher$/ })
+      .first(),
   ).toBeVisible();
-}
-export async function addBrief(page: Page, kind: "personal" | "company") {
-  await page.goto(
-    kind === "personal" ? "/workspace/assistants" : "/workspace/employees",
-  );
-  await page
-    .getByRole("button", {
-      name: kind === "personal" ? "Add AI assistant" : "Add AI employee",
-      exact: true,
-    })
-    .click();
-  const dialog = page.getByRole("dialog");
-  await dialog.getByRole("button", { name: /Research Explore/ }).click();
-  await dialog.getByLabel("Name", { exact: true }).fill("Researcher");
-  await dialog
-    .locator("textarea")
-    .fill("Research carefully. Ask before changing shared files.");
-  return dialog;
 }
 
 /** Refresh the real AuthProvider after SSR starts with the auth-disabled fixture. */

@@ -1,60 +1,37 @@
-import { expect, type Page, test, type TestInfo } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 
-import { workInstance } from "../fixtures/agent-work";
+import { enUS } from "../../src/core/i18n/locales/en-US";
+import {
+  agent as synth,
+  setupAgents,
+  SHARED,
+} from "../e2e-real-backend/utils/compose-agents";
 
 import { mockLangGraphAPI, MOCK_THREAD_ID } from "./utils/mock-api";
 
-async function exerciseManagerAccess(
-  page: Page,
-  testInfo: TestInfo,
-  custody: "company" | "personal",
-) {
-  const agent = {
-    ...workInstance(),
-    custody,
-    ...(custody === "personal" && {
-      owner_id: "default",
-      creator_id: "default",
-      supervisor: { kind: "human", subject_id: "default" },
-    }),
-    permissions: custody === "personal" ? 7 : 4,
-  };
-  const base = "/api/agent-instances/" + agent.id;
-  mockLangGraphAPI(page, { features: { agentInstancesEnabled: true } });
-  await page.route("**/api/features", (route) =>
-    route.fulfill({
-      json: {
-        agents_api: { enabled: true },
-        agent_instances: {
-          enabled: true,
-          execution: "ready",
-          connections: true,
-          ai_assistants: { per_user: 1, allowed: 5, in_use: 1, mine: 1 },
-        },
-      },
-    }),
-  );
-  await page.route(
-    (url) => url.pathname === base,
-    (route) => route.fulfill({ json: agent }),
-  );
-  await page.route("**" + base + "/lifecycle", (route) =>
-    route.fulfill({ json: { operations: [] } }),
-  );
-  let granted = false;
+const copy = enUS.agentInstances.connections;
+
+test("the owner reviews who can use a company connection, switches it on and off", async ({
+  page,
+}, testInfo) => {
+  const state = await setupAgents(page, {
+    instance: synth({ shared_count: 2 }),
+  });
+  state.feature.agent_instances!.connections = true;
+  const base = "/api/agent-instances/" + state.instance.id;
+  let given = false;
   const writes: string[] = [];
   await page.route("**" + base + "/connections", (route) =>
     route.fulfill({
       json: {
-        chat_member_count: 3,
         connections: [
           {
             id: "notes",
             name: "Notes",
             host: "notes.example.test",
             description: "Weekly schedules",
-            given: granted,
-            given_at: granted ? "2026-01-15T10:00:00Z" : null,
+            given,
+            given_at: given ? "2026-01-15T10:00:00Z" : null,
             given_by: null,
             reason: null,
             can_give: true,
@@ -66,34 +43,23 @@ async function exerciseManagerAccess(
   await page.route("**" + base + "/connections/notes", (route) => {
     const method = route.request().method();
     writes.push(method);
-    granted = method === "PUT";
+    given = method === "PUT";
     return route.fulfill({ status: 204 });
   });
-  if (custody === "personal") {
-    await page.route(
-      (url) =>
-        url.pathname === "/api/agent-instances" &&
-        url.searchParams.get("custody") === "personal",
-      (route) =>
-        route.fulfill({ json: { instances: [agent], unfinished: [] } }),
-    );
-    await page.goto("/workspace/assistants");
-    await page.getByRole("link", { name: agent.name, exact: true }).click();
-    await page.getByRole("tab", { name: "Access", exact: true }).click();
-  } else {
-    await page.goto(
-      "/workspace/instances?instance=" + agent.id + "&tab=access",
-    );
-  }
+  await page.goto("/workspace/synths");
+  await page
+    .getByRole("main")
+    .getByRole("link", { name: "Researcher", exact: true })
+    .click();
+  await page.getByRole("tab", { name: "Settings", exact: true }).click();
   const control = page.getByRole("switch", { name: "Notes", exact: true });
   await expect(control).toBeVisible();
   await control.click();
   const dialog = page.getByRole("dialog", {
-    name: "Give Notes to Researcher?",
+    name: copy.giveTitle("Researcher", "Notes"),
   });
-  await expect(dialog).toContainText("3 people can chat");
-  await expect(dialog).toContainText("Shared folder");
-  await expect(dialog).toContainText("final reply for an unattended large job");
+  await expect(dialog).toContainText(copy.members(3, "Researcher"));
+  await expect(dialog).toContainText(copy.giveData("Researcher"));
   expect(writes).toEqual([]);
   const photo = testInfo.outputPath("give-connection.png");
   await page.screenshot({ path: photo, animations: "disabled" });
@@ -101,111 +67,71 @@ async function exerciseManagerAccess(
     path: photo,
     contentType: "image/png",
   });
-  await dialog
-    .getByRole("button", { name: "Give connection", exact: true })
-    .click();
+  await dialog.getByRole("button", { name: copy.give, exact: true }).click();
   await expect(control).toBeChecked();
-  const disclosure = page.getByRole("button", {
-    name: /Researcher can use: Notes/,
-  });
-  await disclosure.click();
-  await expect(page.getByRole("dialog", { name: "Connections" })).toContainText(
-    "without asking",
-  );
-  await page.keyboard.press("Escape");
   await control.click();
   await expect(control).not.toBeChecked();
-  await expect(disclosure).toHaveCount(0);
   expect(writes).toEqual(["PUT", "DELETE"]);
-}
+});
 
-test("a manager can review the audience, give a connection, and remove it", async ({
-  page,
-}, testInfo) => exerciseManagerAccess(page, testInfo, "company"));
-
-test("an owner can select a personal assistant and manage its connections from Access", async ({
-  page,
-}, testInfo) => exerciseManagerAccess(page, testInfo, "personal"));
-
-test("a chat member sees active connections on the employee and conversation, including a manager change while reading", async ({
+test("a person it is shared with sees the connections in use, also when the owner changes them meanwhile", async ({
   page,
 }, testInfo) => {
-  const agent = { ...workInstance(), permissions: 1 };
-  const base = "/api/agent-instances/" + agent.id;
-  let enabled = true,
-    names = ["Weekly notes"],
-    reads = 0;
-  mockLangGraphAPI(page, {
-    features: { agentInstancesEnabled: true },
-    threads: [
-      {
-        thread_id: MOCK_THREAD_ID,
-        title: "Weekly schedule",
-        messages: [
-          { id: "note-1", type: "human", content: "Show the weekly notes." },
-        ],
-        agent_instance: {
-          id: agent.id,
-          name: agent.name,
-          custody: agent.custody,
-          status: agent.status,
-          requester_id: "default",
-        },
-      },
+  const state = await setupAgents(page, {
+    instance: synth(SHARED),
+    role: "user",
+    messages: [
+      { id: "note-1", type: "human", content: "Show the weekly notes." },
     ],
   });
-  await page.route("**/api/features", (route) =>
-    route.fulfill({
-      json: {
-        agents_api: { enabled: true },
-        agent_instances: {
-          enabled: true,
-          execution: "ready",
-          connections: enabled,
-        },
-      },
-    }),
-  );
+  state.feature.agent_instances!.connections = true;
+  let names = ["Weekly notes"],
+    reads = 0;
   await page.route(
-    (url) => url.pathname === base,
-    (route) => route.fulfill({ json: agent }),
+    "**/api/agent-instances/" + state.instance.id + "/connections",
+    (route) => {
+      reads++;
+      return route.fulfill({
+        json: {
+          connections: names.map((name) => ({
+            name,
+            host: "notes.example.test",
+          })),
+        },
+      });
+    },
   );
-  await page.route("**" + base + "/connections", (route) => {
-    reads++;
-    return route.fulfill({
-      json: {
-        connections: names.map((name) => ({
-          name,
-          host: "notes.example.test",
-        })),
-      },
-    });
-  });
-  await page.goto("/workspace/instances?instance=" + agent.id);
+  await page.goto(
+    "/workspace/instances?instance=" + state.instance.id + "&tab=settings",
+  );
   await expect(
-    page.getByRole("button", { name: /Researcher can use: Weekly notes/ }),
+    page.getByText(
+      enUS.synths.connections.companyReadOnly(
+        "Researcher",
+        "Alex Rivera",
+        "Weekly notes",
+      ),
+    ),
   ).toBeVisible();
-  await expect(
-    page.getByRole("tab", { name: "Access", exact: true }),
-  ).toHaveCount(0);
+  await expect(page.getByRole("switch")).toHaveCount(0);
   await page.clock.install();
   await page.goto("/workspace/chats/" + MOCK_THREAD_ID);
   const active = page.getByRole("button", { name: /Researcher can use:/ });
   await expect(active).toContainText("Weekly notes");
   const photo = testInfo.outputPath("chat-connections.png");
   await page.screenshot({ path: photo });
-  await testInfo.attach("Chat member sees current connections", {
+  await testInfo.attach("The conversation shows current connections", {
     path: photo,
     contentType: "image/png",
   });
-  // Keep this tab open while another person changes the grant.
+  // Keep this tab open while the owner changes the connections.
   names = ["Team calendar"];
   await page.clock.fastForward(31_000);
   await expect(active).toContainText("Team calendar");
   names = [];
   await page.clock.fastForward(31_000);
   await expect(active).toHaveCount(0);
-  enabled = false;
+  state.feature.agent_instances!.connections = false;
   names = ["Hidden connection"];
   const before = reads;
   await page.reload();
@@ -224,7 +150,7 @@ for (const [scenario, failures, cached] of [
   test(`the bound conversation recovers before editing when ${scenario}`, async ({
     page,
   }) => {
-    const agent = { ...workInstance(), permissions: 1 };
+    const agent = synth(SHARED);
     mockLangGraphAPI(page, {
       features: { agentInstancesEnabled: true },
       threads: [
@@ -235,7 +161,6 @@ for (const [scenario, failures, cached] of [
           agent_instance: {
             id: agent.id,
             name: agent.name,
-            custody: agent.custody,
             status: agent.status,
             requester_id: "default",
           },

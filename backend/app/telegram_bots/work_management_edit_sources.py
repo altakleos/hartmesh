@@ -31,7 +31,7 @@ class ManagementEditFrame:
     def __init__(self, reader, link, parent_id, editor, detail, *, opening_intent, topic, history, dedupe_key, opening=False, replacement=None):
         self.reader, self.link, self.parent_id, self.editor = reader, link, parent_id, editor
         self.opening, self.replacement = opening, replacement
-        self.detail = WorkDetailProjection(reader, link, detail.record, detail.request, reusable=detail.can_reuse_conversation, expected=detail)
+        self.detail = WorkDetailProjection(reader, link, detail.record, detail.request, expected=detail)
         self.origin = ManagementOpening(link, SimpleNamespace(id=parent_id, message_thread_id=topic), opening_intent)
         from app.telegram_bots.work_management_edit_lineage import ManagementEditLineage
 
@@ -82,7 +82,7 @@ class ManagementEditFrame:
                 allowed = closed_edit(normalized, _snapshot(native), {(event.instance_id, event.operation_id): event} if event is not None else {}, {}) and native.state == "refused" and native.reason == "unchanged" and native.attempts == 0
             active = editor_for(parent)
             if (
-                not agent_access.manages(rows[0][2], agent_access.MANAGE_WORK)
+                not agent_access.manages(rows[0][2])
                 or "agents:write" not in held
                 or control.kind != "assign_edit"
                 or source["key"] != "management.edit"

@@ -155,7 +155,6 @@ async def test_status_refresh_cannot_replace_an_already_frozen_progress_event(wo
 @pytest.mark.asyncio
 @pytest.mark.parametrize("change", ["event", "claim", "grant", "preferences"])
 async def test_status_final_sdk_check_revalidates_source_and_authority(work_delivery, monkeypatch, change):
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
     from deerflow.persistence.agent_instances.work import AgentWorkEventRow
     from deerflow.persistence.telegram_bots.model import TelegramPersonSettingsRow
 
@@ -174,7 +173,7 @@ async def test_status_final_sdk_check_revalidates_source_and_authority(work_deli
                 elif change == "claim":
                     (await writer.get(TelegramOutboxRow, item.id)).claim_id = "different-claim"
                 elif change == "grant":
-                    (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.actor.subject_id))).permissions = 1
+                    await e.db.hold(writer, e.instance.id, e.actor.subject_id, None)
                 else:
                     (await writer.get(TelegramPersonSettingsRow, e.link.owner_user_id)).notify = "none"
             changed.append(True)

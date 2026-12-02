@@ -4,7 +4,9 @@ import pytest
 import pytest_asyncio
 from _storage_spaces_test_support import operation
 from _telegram_repository_test_support import db as db
+from _telegram_work_test_support import work_environment
 from sqlalchemy import func, select
+from test_telegram_threads import close
 
 from app.telegram_bots.acts import Acts
 from app.telegram_bots.producer import Outbox
@@ -15,9 +17,6 @@ from deerflow.persistence.telegram_bots.model import TelegramActRow
 
 @pytest_asyncio.fixture
 async def actions(db, monkeypatch):
-    from _telegram_work_test_support import work_environment
-    from test_telegram_threads import close
-
     e = await work_environment(db, monkeypatch)
     e.acts = Acts(db.sessions, settings=db.settings, callbacks=None, outbox=Outbox(db.sessions), work=e.human.work, authority=e.live.authority, links=db.links)
     try:
@@ -69,10 +68,12 @@ async def test_lost_response_recovers_exact_receipt_without_another_mutation(act
 
 @pytest.mark.asyncio
 async def test_changed_request_refuses_original_revision_without_rewriting_the_journal(actions):
-    from deerflow.agent_instances.human_input_contract import RequestCommand
+    from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow
 
     e = actions
-    await e.human.command(actor=e.actor, request_id=e.request["id"], request=RequestCommand(operation_id=operation(), action="route", expected_revision=1, expected_request_revision=1, recipient_id=e.actor.subject_id))
+    async with e.db.sessions.begin() as writer:
+        row = await writer.get(HumanInputRequestRow, e.request["id"])
+        row.revision = row.request_revision = 2
     identity = operation()
     result = await e.acts.respond(e.link, operation_id=identity, request_id=e.request["id"], request_revision=1, assignment_revision=1, text="Old answer.")
     assert result.state == "conflict"
@@ -102,7 +103,6 @@ async def management_request(e, purpose):
             question="Review the current result",
             reason="A human decision is required",
             expected_response="An explicit decision",
-            recipient_id=e.link.owner_user_id,
         ),
     )
     current = await e.human.work.get(actor=e.actor, instance_id=e.instance.id, work_id=record["id"])

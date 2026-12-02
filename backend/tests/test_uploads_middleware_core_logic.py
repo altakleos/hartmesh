@@ -58,7 +58,9 @@ async def _agent_upload(instances, tmp_path, monkeypatch, *, present=True, forbi
 async def test_instance_run_lists_uploads_found_in_the_agents_space(instances, tmp_path, monkeypatch):
     result, original = await _agent_upload(instances, tmp_path, monkeypatch)
     assert result["uploaded_files"][0]["size"] == 13
-    assert "/mnt/user-data/uploads/report.txt" in message_content_to_text(result["messages"][-1].content)
+    # The run is told the real path of the upload in its own conversation's folder.
+    text = message_content_to_text(result["messages"][-1].content)
+    assert re.search(r"/mnt/spaces/home/conversations/[0-9a-f]{32}/uploads/report\.txt", text), text
     assert result["messages"][-1] is not original and original.content == "Read this"
 
 

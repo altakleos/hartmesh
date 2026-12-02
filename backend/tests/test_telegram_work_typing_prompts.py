@@ -57,9 +57,8 @@ async def test_prompt_requires_full_delivery_and_preserves_request_basis(work_de
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("kind,purpose", [("hi_cannot", "cannot_provide"), ("hi_wrong", "wrong_recipient")])
-async def test_reason_prompt_from_cannot_menu_has_no_service_effect(work_delivery, kind, purpose):
-    e = work_delivery
+async def test_reason_prompt_from_cannot_menu_has_no_service_effect(work_delivery):
+    e, kind, purpose = work_delivery, "hi_cannot", "cannot_provide"
     install(e)
     await dispatch(e, 801)
     first = await open_view(e, await selected(e, "hi_cant_open"))
@@ -211,7 +210,6 @@ async def test_decision_note_prompt_keeps_the_exact_unsubmitted_choice(work_deli
             question="Which option?",
             reason="Choose a direction",
             expected_response="A decision",
-            recipient_id=e.link.owner_user_id,
             choices=["Choose <A>"],
         ),
     )

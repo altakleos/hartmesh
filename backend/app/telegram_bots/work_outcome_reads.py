@@ -33,7 +33,6 @@ class WorkOutcomeRead:
     attempt_status: str | None
     continued: bool
     supervisor: str | None
-    recipient: str | None
     file_answer: object = None
     primary_work_revision: int | None = None
     detail: object = None
@@ -103,7 +102,6 @@ class WorkOutcomeReader:
                 (source.work.get("attempt") or {}).get("status"),
                 projection.continued,
                 projection.supervisor,
-                projection.recipient,
                 file_answer,
                 primary_work_revision=projection.primary_work_revision,
                 decided_at=projection.decided_at,
@@ -124,15 +122,15 @@ class _OutcomeProjection:
         self.act, self.source, self.receipt = act, source, receipt
         self.file_answer = file_answer
         self.continued = False
-        self.supervisor = self.recipient = None
+        self.supervisor = None
         self.primary_work_revision = self.decided_at = None
         self.native, self.proof = native, None
 
     def extend(self, query):
         act, work, request = TelegramActRow, AgentWorkRow, HumanInputRequestRow
-        event = HumanInputEventRow if self.act.kind in {"respond", "route"} else AgentWorkEventRow
+        event = HumanInputEventRow if self.act.kind == "respond" else AgentWorkEventRow
         effect = aliased(AgentWorkEventRow)
-        supervisor, recipient = aliased(UserRow), aliased(UserRow)
+        supervisor = aliased(UserRow)
         other, attempt = aliased(AgentWorkAttemptRow), AgentWorkAttemptRow
         latest = select(other.id).where(other.work_id == work.id).order_by(other.created_at.desc(), other.id.desc()).limit(1).scalar_subquery()
         # A conclusive old operation transfers presentation ownership when its
@@ -153,9 +151,9 @@ class _OutcomeProjection:
             .correlate(act)
             .exists()
         )
-        self.file_evidence_column = len(query.column_descriptions) + 8
+        self.file_evidence_column = len(query.column_descriptions) + 7
         result = (
-            query.add_columns(act, work, request, event, attempt, effect, supervisor.email, recipient.email, self.file_answer.expression() if self.file_answer else literal(None).label("work_file_evidence"))
+            query.add_columns(act, work, request, event, attempt, effect, supervisor.email, self.file_answer.expression() if self.file_answer else literal(None).label("work_file_evidence"))
             .join(act, act.id == self.act.id)
             .where(~and_(act.state.in_(("conflict", "refused")), transferred))
             .join(work, work.id == self.act.work_id)
@@ -163,8 +161,7 @@ class _OutcomeProjection:
             .outerjoin(event, and_(event.instance_id == act.instance_id, event.operation_id == act.id))
             .outerjoin(attempt, attempt.id == latest)
             .outerjoin(effect, and_(effect.instance_id == act.instance_id, effect.operation_id == act.id))
-            .outerjoin(supervisor, supervisor.id == AgentInstanceRow.supervisor_id)
-            .outerjoin(recipient, recipient.id == self.act.body.get("recipient_id"))
+            .outerjoin(supervisor, supervisor.id == AgentInstanceRow.owner_id)
         )
         if self.native:
             answer = aliased(HumanInputResponseRow)
@@ -183,7 +180,7 @@ class _OutcomeProjection:
             self.file_answer.check(rows[0][self.file_evidence_column])
         bot, target, permissions, policy = rows[0][:4]
         saved, work, request, event, attempt, effect = rows[0][8:14]
-        self.supervisor, self.recipient = rows[0][14:16]
+        self.supervisor = rows[0][14]
         # Journal transitions during read must be observed before wording is
         # chosen. This also covers a completed callback replay after restart.
         if _snapshot(saved) != self.act or not same_body(saved.body, self.act.body) or not same_body(saved.result, self.act.result):
@@ -196,7 +193,7 @@ class _OutcomeProjection:
             or request.revision != self.source.request["revision"]
             or target.name != self.source.request["instance_name"]
             or (attempt.id if attempt else None, attempt.status if attempt else None) != (previous_attempt.get("id"), previous_attempt.get("status"))
-            or (target.custody == "company" and policy == "protected") != self.source.protected
+            or (policy == "protected") != self.source.protected
         ):
             raise DeliveryRetry(timedelta(seconds=5))
         if self.act.state != "done":
@@ -205,13 +202,13 @@ class _OutcomeProjection:
             return
         if event is None or (event.actor_kind, event.actor_id, event.action) != ("human", bot.owner_user_id, self.act.kind) or not same_body(event.request, self.act.body):
             raise ProductSourceRetired()
-        if self.act.kind in {"respond", "route"}:
+        if self.act.kind == "respond":
             if event.request_id != request.id or not same_body(event.receipt, self.receipt.get("receipt")):
                 raise ProductSourceRetired()
         elif event.work_id != work.id or self.act.kind == "accept" and not same_body(event.result.get("review"), self.receipt.get("review")):
             raise ProductSourceRetired()
 
-        action = {"respond": "human_response", "route": "request_route"}.get(self.act.kind, self.act.kind)
+        action = {"respond": "human_response"}.get(self.act.kind, self.act.kind)
         if effect is None or (effect.work_id, effect.actor_kind, effect.actor_id, effect.action) != (work.id, "human", bot.owner_user_id, action) or not same_body(effect.request, self.act.body):
             raise ProductSourceRetired()
         if self.native:

@@ -25,15 +25,16 @@ from sqlalchemy.exc import IntegrityError
 
 from deerflow.persistence.spaces.files import SpaceBackingRow, SpaceFileOperationRow
 from deerflow.persistence.spaces.model import SpaceGrantRow, SpaceRow
-from deerflow.spaces import directory_creation
-from deerflow.spaces.backings import BackingUnavailable, PreparedVolumeCatalog
-from deerflow.spaces.contract import Custody, FeatureBinding, InvalidPrincipal, MutationMode, Permission, PrincipalRef, Space, SpaceConflict, SpaceDenied
+from deerflow.spaces import directory_creation, trees, upgrade_record
+from deerflow.spaces.backings import BackingUnavailable, PreparedVolumeCatalog, slot_serves
+from deerflow.spaces.contract import Custody, FeatureBinding, InvalidPrincipal, MutationMode, Permission, PrincipalRef, Space, SpaceConflict, SpaceDenied, SpaceNotFound
 from deerflow.spaces.file_import import MAX_NAME_SUFFIX as MAX_NAME_SUFFIX
-from deerflow.spaces.file_import import FileImport, numbered_paths
+from deerflow.spaces.file_import import FileImport, numbered_paths, same_numbered_request
 from deerflow.spaces.filesystem import FileConflict, FileStepRefused, FileTooLarge, UnsafeSpacePath, _path
 from deerflow.spaces.incarnations import prepare_marker, verify_bound
 from deerflow.spaces.provision import LAYOUT
 from deerflow.spaces.registry import SpaceRegistry, _stored_permissions
+from deerflow.spaces.trees import stage_name
 from deerflow.utils.file_io import await_drained, run_file_io
 
 MAX_TRANSFER_BYTES = 64 * 1024 * 1024
@@ -83,6 +84,11 @@ class SpaceFiles:
         self.attachment_guard = None
         self.home_lookup = None
         self.workflow_settlers = {}
+        # Called in the transaction that confirms a file operation, whoever
+        # confirms it: the writer itself, or the settlement of its receipt.
+        self.operation_confirmed = None
+        # What an upgrade did to each Home, once it is done for good.
+        self.moved_homes, self.emptied_homes = {}, set()
 
     async def _guard(self, session, admitted, requests, operation_id, *, confirmation_pending=None):
         from deerflow.spaces.workflows import _owner, probe
@@ -109,7 +115,7 @@ class SpaceFiles:
             if operation.space_id in unverified_admin or (operation.space_id, operation.operation_id) == operation_id:
                 continue
             action = operation.request.get("action") if isinstance(operation.request, dict) else None
-            file_action = isinstance(action, str) and action in {"write", "put", "mkdir", "rename", "remove", "feature-workflow"}
+            file_action = isinstance(action, str) and action in {"write", "put", "mkdir", "rename", "remove", "feature-workflow"} or stage_name(operation.request, operation.operation_id) is not None
             if not file_action or requests[operation.space_id][0] & (Permission.WRITE | Permission.OPERATE | Permission.ADMIN):
                 cause = "lifecycle" if action in ("backup", "restore", "archive", "delete", "accept") else "workflow"
                 raise SpaceOperationPending("A file operation has an unconfirmed outcome; recovery is required", cause=cause)
@@ -147,7 +153,8 @@ class SpaceFiles:
                 used = set((await session.execute(select(SpaceBackingRow.slot_id))).scalars())
                 volume = None
                 for slot_id, candidate_spec in self.catalog.volumes.items():
-                    if slot_id in used or getattr(candidate_spec, "kind", None) not in (kind, None):
+                    # A free slot of the wanted kind, of an older name for it, or with no kind.
+                    if slot_id in used or not slot_serves(getattr(candidate_spec, "kind", None), kind):
                         continue
                     expected = self._claim(slot_id)
                     try:
@@ -203,6 +210,8 @@ class SpaceFiles:
                     filesystem.mkdir(name)
                 except FileConflict:
                     filesystem.list_directory(name, limit=1)
+            if set(upgrade_record.FOLDERS) <= set(LAYOUT[kind][0]):
+                upgrade_record.bind(filesystem)
             fd = os.dup(filesystem._control_fd)
             try:
                 owner = os.fstat(fd)
@@ -423,11 +432,11 @@ class SpaceFiles:
     def assignable_slots(self, kind, *, unverified=()):
         """A host snapshot of unbound, empty qualified capacity; never an admission."""
         excluded = set(unverified).union(*self.bound_slots.values(), *self.unclaimed_slots.values())
-        return {slot for slot, spec in self.catalog.volumes.items() if getattr(spec, "kind", None) in (kind, None) and slot not in excluded}
+        return {slot for slot, spec in self.catalog.volumes.items() if slot_serves(getattr(spec, "kind", None), kind) and slot not in excluded}
 
     def failed_slots(self, kind, *, unverified):
         """A host snapshot of capacity failing its proof, whoever it is still bound to."""
-        return {slot for slot, spec in self.catalog.volumes.items() if getattr(spec, "kind", None) in (kind, None) and slot in unverified}
+        return {slot for slot, spec in self.catalog.volumes.items() if slot_serves(getattr(spec, "kind", None), kind) and slot in unverified}
 
     async def binding_verified(self, space_id):
         """Project backing facts without holding SQL across filesystem proof."""
@@ -460,7 +469,7 @@ class SpaceFiles:
                 return call(filesystem)
             except (OSError, FileConflict, UnsafeSpacePath, FileTooLarge) as exc:
                 published = filesystem.published_action
-                if published is not None and not (published == "mkdir" and action == "put"):
+                if published is not None:
                     raise
                 if isinstance(exc, PermissionError) and exc.errno in (errno.EACCES, errno.EPERM):
                     refusal = FileStepRefused("The file step was refused; nothing was changed")
@@ -495,16 +504,17 @@ class SpaceFiles:
     async def read_regular(self, *, actor, space_id, path, max_bytes, controller_admission):
         return await self._read(actor=actor, space_id=space_id, permission=Permission.READ, call=lambda fs: fs.read_named_regular(path, max_bytes)[0], controller_admission=controller_admission)
 
-    async def export_file(self, *, actor: PrincipalRef, space_id: str, path: str, max_bytes: int = MAX_TRANSFER_BYTES, controller_admission=None) -> bytes:
-        return await self._bounded_read(actor=actor, space_id=space_id, permission=Permission.READ | Permission.EXPORT, path=path, max_bytes=max_bytes, controller_admission=controller_admission)
+    async def export_file(self, *, actor: PrincipalRef, space_id: str, path: str, max_bytes: int = MAX_TRANSFER_BYTES, controller_admission=None, follow_symlinks=True) -> bytes:
+        return await self._bounded_read(actor=actor, space_id=space_id, permission=Permission.READ | Permission.EXPORT, path=path, max_bytes=max_bytes, controller_admission=controller_admission, follow_symlinks=follow_symlinks)
 
     async def export_regular(self, *, actor, space_id, path, maximum_bytes=None, controller_admission):
         return await self._read(actor=actor, space_id=space_id, permission=Permission.READ | Permission.EXPORT, call=lambda fs: fs.read_named_regular(path, maximum_bytes), controller_admission=controller_admission)
 
-    async def _bounded_read(self, *, actor, space_id, permission, path, max_bytes, controller_admission=None):
+    async def _bounded_read(self, *, actor, space_id, permission, path, max_bytes, controller_admission=None, follow_symlinks=True):
+        options = {} if follow_symlinks else {"follow_symlinks": False}
         for attempt in range(2):
             try:
-                return await self._read(actor=actor, space_id=space_id, permission=permission, call=lambda fs: fs.read_bytes(path, max_bytes=max_bytes), controller_admission=controller_admission)
+                return await self._read(actor=actor, space_id=space_id, permission=permission, call=lambda fs: fs.read_bytes(path, max_bytes=max_bytes, **options), controller_admission=controller_admission)
             except FileConflict as exc:
                 if attempt or str(exc) != "File changed during its bounded read; retry":
                     raise
@@ -517,6 +527,10 @@ class SpaceFiles:
             controller_admission=controller_admission,
             call=lambda fs: fs.list_directory(path, limit=limit, follow_symlinks=follow_symlinks, excluded_names=excluded_names),
         )
+
+    async def directory_names(self, *, actor: PrincipalRef, space_id: str, path: str, after: str = "", limit: int = 500, controller_admission=None):
+        """One page of a directory's folder names, in order, after ``after``; and whether more follow."""
+        return await self._read(actor=actor, space_id=space_id, permission=Permission.READ, controller_admission=controller_admission, call=lambda fs: fs.directory_names(path, after=after, limit=limit))
 
     async def entry_stat(self, *, actor: PrincipalRef, space_id: str, path: str, controller_admission):
         return await self._read(actor=actor, space_id=space_id, permission=Permission.READ, controller_admission=controller_admission, call=lambda fs: fs.entry_stat(path))
@@ -543,7 +557,31 @@ class SpaceFiles:
         if (operation.actor_kind, operation.actor_id, operation.generation, operation.request) != (actor.kind, actor.subject_id, generation, request):
             raise SpaceConflict("The operation ID already identifies a different request")
 
-    async def _mutate(self, *, actor, requests, destination_id, operation_id, request, call, controller_admission=None, prepare_import_path=None):
+    @asynccontextmanager
+    async def _host_admitted(self, requests, operation_id):
+        """The host's own step on a resource: no actor and no grant, the same exclusion."""
+        async with self.registry.host_locked(list(requests)) as (session, rows):
+            admitted = {}
+            for key, (_permission, generation) in requests.items():
+                row = rows.get(key)
+                if row is None or row.status != "active" or row.mode != MutationMode.NATIVE.value:
+                    raise SpaceNotFound("Space is unavailable")
+                if row.generation != generation:
+                    raise SpaceConflict("Stale space generation")
+                pending = select(SpaceFileOperationRow.operation_id).where(SpaceFileOperationRow.space_id == key, SpaceFileOperationRow.phase == "pending")
+                if key == operation_id[0]:
+                    pending = pending.where(SpaceFileOperationRow.operation_id != operation_id[1])
+                if await session.scalar(pending.limit(1)) is not None:
+                    raise SpaceOperationPending("A file operation has an unconfirmed outcome; recovery is required")
+                admitted[key] = (row, None)
+            yield session, admitted
+
+    async def _confirm(self, session, operation, result):
+        operation.phase, operation.result = "complete", {"value": result}
+        if self.operation_confirmed is not None:
+            await self.operation_confirmed(session, operation)
+
+    async def _mutate(self, *, actor, requests, destination_id, operation_id, request, call, controller_admission=None, prepare_import_path=None, host=False):
         self._operation_id(operation_id)
         generation = requests[destination_id][1]
         if generation is None:
@@ -553,6 +591,12 @@ class SpaceFiles:
 
         descriptors = []
         token = None
+        stage = stage_name(request, operation_id)
+
+        def admit():
+            if host:
+                return self._host_admitted(requests, (destination_id, operation_id))
+            return self.registry.admitted(actor=actor, requests=requests, operation_id=(destination_id, operation_id))
 
         async def own(volumes):
             nonlocal descriptors, token
@@ -584,12 +628,12 @@ class SpaceFiles:
                 raise SpaceOperationPending("File refusal could not be confirmed; inspect recovery status") from exc
 
         async def mutate():
-            async with self.registry.admitted(actor=actor, requests=requests, operation_id=(destination_id, operation_id)) as (session, rows):
+            async with admit() as (session, rows):
                 if controller_admission is not None:
                     await controller_admission(session, rows)
                 existing = await session.get(SpaceFileOperationRow, (destination_id, operation_id))
                 if existing is not None:
-                    if prepare_import_path is not None and FileImport.same_request(existing.request, request):
+                    if prepare_import_path is not None and same_numbered_request(existing.request, request):
                         request["path"] = existing.request["path"]
                     self._same_operation(existing, actor, generation, request)
                     if existing.phase == "complete":
@@ -600,18 +644,18 @@ class SpaceFiles:
                 await own(volumes)
                 if prepare_import_path is not None:
                     request["path"] = await run_file_io(self._io, volumes[destination_id], prepare_import_path)
-                if request["action"] == "copy":
+                if request["action"] == "copy" and stage is None:
                     await self._transfer_audience(session, rows, actor, request)
                 # Only native resources use host settlement. A mediated
                 # resource keeps its controller's recovery and file protocol.
                 native = rows[destination_id][0].mode == MutationMode.NATIVE
-                staged_directory = native and request["action"] == "mkdir"
+                staged_directory = native and stage is not None
                 intent = SpaceFileOperationRow(space_id=destination_id, operation_id=operation_id, actor_kind=actor.kind, actor_id=actor.subject_id, generation=generation, phase="pending", request=request)
                 session.add(intent)
                 preparation_refusal = None
                 if staged_directory:
                     try:
-                        intent.result = await run_file_io(self._direct_io, volumes[destination_id], "mkdir", directory_creation.prepare)
+                        intent.result = await run_file_io(self._direct_io, volumes[destination_id], "mkdir", lambda fs: directory_creation.prepare(fs, stage))
                     except _BeforePublication as failure:
                         intent.phase = "failed"
                         preparation_refusal = failure.refusal
@@ -619,7 +663,7 @@ class SpaceFiles:
                 raise preparation_refusal
             admitted_effect, committing = False, False
             try:
-                async with self.registry.admitted(actor=actor, requests=requests, operation_id=(destination_id, operation_id)) as (session, rows):
+                async with admit() as (session, rows):
                     admitted_effect = True
                     operation = await session.get(SpaceFileOperationRow, (destination_id, operation_id))
                     self._same_operation(operation, actor, generation, request)
@@ -629,7 +673,7 @@ class SpaceFiles:
                     try:
                         if controller_admission is not None:
                             await controller_admission(session, rows)
-                        if request["action"] == "copy":
+                        if request["action"] == "copy" and stage is None:
                             await self._transfer_audience(session, rows, actor, request)
                     except Exception as exc:
                         if not native:
@@ -639,8 +683,7 @@ class SpaceFiles:
                         result = await run_file_io(call, volumes, operation.result)
                     else:
                         result = await run_file_io(call, volumes)
-                    operation.phase = "complete"
-                    operation.result = {"value": result}
+                    await self._confirm(session, operation, result)
                     committing = True
                 return result
             except _BeforePublication as failure:
@@ -869,6 +912,7 @@ class SpaceFiles:
         expected_sha256: str | None = None,
         create: bool = False,
         on_behalf_of: str | None = None,
+        record: dict | None = None,
         controller_admission=None,
     ) -> str:
         _path(path)
@@ -880,6 +924,8 @@ class SpaceFiles:
         if on_behalf_of is not None:
             request = {key: value for key, value in request.items() if key not in ("expected_sha256", "create")}
         request = self._provenance(request, on_behalf_of, size=len(content))
+        if record is not None:
+            request["library"] = record
         return await self._mutate(
             actor=actor,
             requests={space_id: (Permission.WRITE, expected_generation)},
@@ -890,7 +936,7 @@ class SpaceFiles:
             controller_admission=controller_admission,
         )
 
-    async def put_unique(self, *, actor, space_id, expected_generation, operation_id, path, content: bytes, on_behalf_of: str, controller_admission=None, file_import: FileImport | None = None):
+    async def put_unique(self, *, actor, space_id, expected_generation, operation_id, path, content: bytes, on_behalf_of: str, controller_admission=None, file_import: FileImport | None = None, folders=()):
         _path(path)
         if not isinstance(content, bytes) or len(content) > MAX_TRANSFER_BYTES:
             raise ValueError("File import must contain at most64MiB")
@@ -899,35 +945,27 @@ class SpaceFiles:
 
         if file_import is not None:
             request.update(file_import.request_fields(path))
+        # A copy of one's own never stands on a file somebody else put there.
+        own_copy = getattr(file_import, "own_copy", False)
 
         def prepare_import_path(filesystem):
             for candidate in numbered_paths(path):
                 match = self._matches_existing_upload(filesystem, candidate, content, digest)
-                if match is not False:
+                if match is None or match is True and not own_copy:
                     return candidate
             raise FileConflict("Destination already exists")
 
         def publish(filesystem):
-            parent = path.rpartition("/")[0]
             # An upload can precede the first workspace. Keep directory creation
             # confined and inside this one durable file operation.
-            if parent == "uploads":
-                try:
-                    descriptor = filesystem._open(parent, os.O_RDONLY | os.O_DIRECTORY, follow_symlinks=False)
-                except FileNotFoundError:
-                    try:
-                        filesystem.mkdir(parent)
-                    except FileConflict:
-                        descriptor = filesystem._open(parent, os.O_RDONLY | os.O_DIRECTORY, follow_symlinks=False)
-                        os.close(descriptor)
-                else:
-                    os.close(descriptor)
+            for folder in folders:
+                trees.ensure_directories(filesystem, folder)
             if file_import is not None:
                 # Resident writers may use the Home after the intent was saved.
                 # Only this recorded name can ever receive these bytes.
                 chosen = request["path"]
                 match = self._matches_existing_upload(filesystem, chosen, content, digest)
-                if match is False:
+                if match is False or match is True and own_copy:
                     raise FileConflict("Destination already exists")
                 if match is None:
                     filesystem.write_atomic(chosen, content, expected_sha256=None, create=True)
@@ -1011,9 +1049,10 @@ class SpaceFiles:
                     os.close(named)
         return False
 
-    async def mkdir(self, *, actor, space_id, expected_generation, operation_id, path, on_behalf_of: str | None = None, controller_admission=None):
+    async def mkdir(self, *, actor, space_id, expected_generation, operation_id, path, on_behalf_of: str | None = None, controller_admission=None, host=False):
         _path(path)
         return await self._mutate(
+            host=host,
             actor=actor,
             requests={space_id: (Permission.WRITE, expected_generation)},
             destination_id=space_id,
@@ -1023,10 +1062,11 @@ class SpaceFiles:
             controller_admission=controller_admission,
         )
 
-    async def rename(self, *, actor, space_id, expected_generation, operation_id, path, destination, on_behalf_of: str | None = None, controller_admission=None):
+    async def rename(self, *, actor, space_id, expected_generation, operation_id, path, destination, on_behalf_of: str | None = None, controller_admission=None, host=False):
         _path(path)
         _path(destination)
         return await self._mutate(
+            host=host,
             actor=actor,
             requests={space_id: (Permission.WRITE, expected_generation)},
             destination_id=space_id,
@@ -1046,6 +1086,50 @@ class SpaceFiles:
             request=self._provenance({"action": "remove", "path": path}, on_behalf_of),
             call=lambda volumes: self._direct_io(volumes[space_id], "remove", lambda fs: fs.remove(path)),
             controller_admission=controller_admission,
+        )
+
+    async def remove_tree(self, *, actor, space_id, expected_generation, operation_id, path, prune: str | None = None, on_behalf_of: str | None = None, controller_admission=None, host=False):
+        """Remove an entry with everything in it, and the folder *prune* when that leaves it empty."""
+        _path(path)
+        if prune is not None:
+            _path(prune)
+        return await self._mutate(
+            host=host,
+            actor=actor,
+            requests={space_id: (Permission.WRITE, expected_generation)},
+            destination_id=space_id,
+            operation_id=operation_id,
+            request=self._provenance({"action": "remove", "path": path, "tree": True}, on_behalf_of),
+            call=lambda volumes: self._direct_io(volumes[space_id], "remove", lambda fs: trees.remove(fs, path, operation_id, prune=prune)),
+            controller_admission=controller_admission,
+        )
+
+    async def copy_tree(self, *, actor, space_id, expected_generation, operation_id, source_path, path, on_behalf_of: str, copy: FileImport | None = None, controller_admission=None):
+        """Copy a folder inside one resource to a free name; nothing is seen of it before it is whole."""
+        _path(source_path)
+        _path(path)
+        stage = trees.stage_name({"action": "copy", "tree": True}, operation_id)
+        request = self._provenance({"action": "copy", "tree": True, "source_path": source_path, "path": path}, on_behalf_of)
+        if copy is not None:
+            request.update(copy.request_fields(path))
+
+        def free_path(filesystem):
+            for candidate in numbered_paths(path):
+                try:
+                    filesystem.entry_stat(candidate)
+                except FileNotFoundError:
+                    return candidate
+            raise FileConflict("Destination already exists")
+
+        return await self._mutate(
+            actor=actor,
+            requests={space_id: (Permission.WRITE, expected_generation)},
+            destination_id=space_id,
+            operation_id=operation_id,
+            request=request,
+            call=lambda volumes, identity: self._direct_io(volumes[space_id], "copy", lambda fs: trees.copy(fs, source_path, request["path"], stage, identity)),
+            controller_admission=controller_admission,
+            prepare_import_path=free_path if copy is not None else None,
         )
 
     async def _transfer_audience(self, session, rows, actor, request):

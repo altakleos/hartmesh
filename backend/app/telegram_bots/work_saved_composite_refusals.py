@@ -22,7 +22,7 @@ from app.telegram_bots.work_request_continuation_sources import RequestPrimaryPr
 from app.telegram_bots.work_request_continuations import request_activation
 from app.telegram_bots.work_result_identity import digest
 from app.telegram_bots.work_saved_refusals import _UNAVAILABLE, SavedStartProof
-from app.telegram_bots.work_views import work_start_permissions
+from app.telegram_bots.work_views import START_PERMISSIONS
 from deerflow.agent_instances import agent_access
 from deerflow.agent_instances.contract import AgentDenied
 from deerflow.persistence.agent_instances.work import AgentWorkEventRow, AgentWorkRow
@@ -104,16 +104,15 @@ class SavedCompositeProof(SavedStartProof):
             view = await owner.host.authority.instance_view(link)
         except (AgentDenied, CeilingRefused, AccessOff):
             view = None
-        if view is not None and view.status == "active" and agent_access.meets(view.permissions, agent_access.TAKE_PART):
+        if view is not None and view.status == "active" and agent_access.meets(view.access):
             try:
                 detail = await owner.chat.views.reader.detail(link, proof.state["work_id"])
             except (AgentDenied, CeilingRefused, AccessOff):
                 pass
             else:
-                proof.required_routes = frozenset({"agents:read", *work_start_permissions(detail.record, can_reuse_conversation=detail.can_reuse_conversation)})
-                proof.detail = WorkDetailProjection(owner.chat.views.reader, link, detail.record, detail.request, reusable=detail.can_reuse_conversation, expected=detail)
-                proof.work_enabled = detail.record["work_enabled"]
-                if proof.work_enabled and proof.required_routes.issubset(detail.held):
+                proof.required_routes = frozenset({"agents:read", *START_PERMISSIONS})
+                proof.detail = WorkDetailProjection(owner.chat.views.reader, link, detail.record, detail.request, expected=detail)
+                if proof.required_routes.issubset(detail.held):
                     proof.execution_failure = await current_execution_failure(owner.chat.views.reader, link)
                     proof.readiness_checked = True
         return proof
@@ -124,14 +123,14 @@ class SavedCompositeProof(SavedStartProof):
         self.signature = source_signature(root, effective)
         self.required_routes = frozenset({"agents:read", "agents:write", "runs:create"})
         self.detail = None
-        self.work_enabled, self.execution_failure = None, None
+        self.execution_failure = None
         self.readiness_checked = False
         self.consent = DelegationConsent(link, root) if root.kind == "delegate" else None
         self.family = DelegateFamily(effective.id, root.id) if self.consent is not None else None
         self.request = RequestPrimaryProof(owner.host.acts, link, root) if self.consent is None else None
 
     def metadata_options(self):
-        return {**super().metadata_options(), "work_enabled": self.work_enabled, "execution_failure": self.execution_failure}
+        return {**super().metadata_options(), "execution_failure": self.execution_failure}
 
     def check_primary_ack(self, canonical, root):
         if self.captured is None:

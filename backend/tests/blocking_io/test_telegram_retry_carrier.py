@@ -10,4 +10,4 @@ from test_telegram_supervisor import _supervisor_logging as _supervisor_logging
 
 @pytest.mark.asyncio
 async def test_missing_retry_origin_keeps_source_authority(capture_environment, monkeypatch, tmp_path):
-    await execution(capture_environment, monkeypatch, tmp_path, "stop", "inspect", carrier=True)
+    await execution(capture_environment, monkeypatch, tmp_path, "stop", "capability", carrier=True)

@@ -9,16 +9,13 @@ for (const entry of [
     personal:
       "Personal chats, custom agents and schedules use their configured connections.",
     grants:
-      "Personal AI assistants and AI employees use the company connections granted on their Access tab.",
-    final: "the final reply for an unattended large job",
+      "A synth's owner switches company connections on for that synth on its Settings tab.",
   },
   {
     locale: "zh-CN",
     settings: "设置",
     personal: "个人对话、自定义智能体和定时任务使用各自配置的连接。",
-    grants:
-      "个人 AI 助理和 AI 员工使用在各自的“访问权限”选项卡中授予的公司连接。",
-    final: "无人值守的大型任务的最终回复",
+    grants: "Synth 的所有者可以在该 Synth 的设置标签页为它开启公司连接。",
   },
 ] as const) {
   test(`explains connection grants in Settings in ${entry.locale}`, async ({
@@ -47,7 +44,6 @@ for (const entry of [
     const settings = page.getByRole("dialog", { name: entry.settings });
     await expect(settings).toContainText(entry.personal);
     await expect(settings).toContainText(entry.grants);
-    await expect(settings).toContainText(entry.final);
   });
 }
 

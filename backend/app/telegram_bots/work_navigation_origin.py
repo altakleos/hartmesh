@@ -57,7 +57,6 @@ class NavigationTarget:
     request_id: str | None
     event_id: str | None
     review: bool = False
-    routing: bool = False
     intent: dict | None = None
 
 
@@ -84,7 +83,6 @@ class NavigationRead:
             item.request_id,
             item.event_id,
             review="result_files" in basis,
-            routing=family == "work_request_basis" and basis["version"] in {5, 6},
             intent={key: deepcopy(item.payload[key]) for key in ("work_event_intent", "work_event_source") if key in item.payload},
         )
 

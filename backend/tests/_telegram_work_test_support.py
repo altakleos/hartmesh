@@ -1,5 +1,7 @@
 """Real account, instance and Work services without a filesystem effect fixture."""
 
+from contextlib import asynccontextmanager
+
 from test_telegram_instance import instance_environment
 
 from deerflow.agent_instances.contract import DefinitionSnapshot
@@ -8,10 +10,55 @@ from deerflow.agent_instances.human_input_contract import CreateRequest
 from deerflow.agent_instances.work import AgentWork
 from deerflow.agent_instances.work_contract import DelegateWork
 from deerflow.persistence.agent_instances.human_input import HumanInputEventRow, HumanInputReadRow, HumanInputRequestRow, HumanInputResponseRow
-from deerflow.persistence.agent_instances.model import AgentDefinitionRevisionRow, AgentInstanceGrantRow, AgentInstanceRow, AgentLifecycleRow
+from deerflow.persistence.agent_instances.model import AgentDefinitionRevisionRow, AgentInstanceRow, AgentLifecycleRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow, AgentWorkRow
 from deerflow.persistence.base import Base
 from deerflow.spaces.contract import PrincipalRef
+
+
+@asynccontextmanager
+async def previous_owner(e, person):
+    """Let ``person`` own the synth inside the block; the actor owns it again after, and ``person`` keeps access.
+
+    What ``person`` does in the block is what an owner did before handing the
+    synth over, so a decision they ask for there is for the next owner.
+    """
+    if person == e.actor:
+        yield
+        return
+    eligible = e.human._eligible
+
+    async def next_owner(session, parent, user_id, *, owner=False):
+        return await eligible(session, parent, user_id, owner=owner and user_id != e.actor.subject_id)
+
+    async with e.db.sessions.begin() as writer:
+        await e.db.hold(writer, e.link.agent_ref, e.actor.subject_id, "shared")
+        await e.db.hold(writer, e.link.agent_ref, person.subject_id, "owner")
+    e.human._eligible = next_owner
+    try:
+        yield
+    finally:
+        del e.human._eligible
+        async with e.db.sessions.begin() as writer:
+            await e.db.hold(writer, e.link.agent_ref, e.actor.subject_id, "owner")
+            await e.db.hold(writer, e.link.agent_ref, person.subject_id, "shared")
+
+
+async def other_space(e, *people):
+    """A Space that is no synth's Home, which these people may read."""
+    from uuid import uuid4
+
+    from deerflow.persistence.spaces.model import SpaceGrantRow, SpaceRow
+
+    identity = uuid4().hex
+    async with e.db.sessions.begin() as writer:
+        home = await writer.get(SpaceRow, e.instance.home_id)
+        values = {column.name: getattr(home, column.name) for column in SpaceRow.__table__.columns}
+        writer.add(SpaceRow(**{**values, "id": identity, "backing_handle": uuid4().hex, "name": "Evidence"}))
+        await writer.flush()
+        for person in people:
+            writer.add(SpaceGrantRow(space_id=identity, principal_kind="human", subject_id=person, permissions=1))
+    return identity
 
 
 async def work_environment(db, monkeypatch):
@@ -29,7 +76,6 @@ async def work_environment(db, monkeypatch):
         writer.add(AgentDefinitionRevisionRow(revision=snapshot.revision, owner_id=snapshot.owner_id, config=snapshot.config, soul=snapshot.soul))
         await writer.flush()
         (await writer.get(AgentInstanceRow, e.link.agent_ref)).definition_revision = snapshot.revision
-        (await writer.get(AgentInstanceGrantRow, (e.link.agent_ref, e.live.id))).permissions = 7
     e.actor = PrincipalRef("human", e.live.id)
     e.instance = await e.http_app.state.agent_instances.get(actor=e.actor, instance_id=e.link.agent_ref)
     e.human = HumanInput(AgentWork(e.http_app.state.agent_instances))
@@ -38,9 +84,7 @@ async def work_environment(db, monkeypatch):
         actor=e.actor,
         instance_id=e.instance.id,
         work_id=e.work["id"],
-        request=CreateRequest(
-            operation_id=uuid4().hex, expected_work_revision=1, expected_assignment_revision=1, purpose="information", question="Which guide?", reason="The source is missing", expected_response="A reference", recipient_id=e.actor.subject_id
-        ),
+        request=CreateRequest(operation_id=uuid4().hex, expected_work_revision=1, expected_assignment_revision=1, purpose="information", question="Which guide?", reason="The source is missing", expected_response="A reference"),
     )
     e.db = db
     return e

@@ -143,11 +143,11 @@ async def test_input_completion_waits_for_outcome_ack(work_delivery):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("damage", ["grant", "journal", "supervisor"])
+@pytest.mark.parametrize("damage", ["access", "journal", "owner_name"])
 async def test_final_result_authority_rejects_late_changes(work_delivery, monkeypatch, damage):
     import app.telegram_bots.work_outcome_delivery as module
     from app.telegram_bots.producer import DeliveryRetry, ProductSourceRetired
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentInstanceRow
+    from deerflow.persistence.agent_instances.model import AgentInstanceRow
 
     e = work_delivery
     _plans, act_id, identity = await outcome(e)
@@ -156,16 +156,15 @@ async def test_final_result_authority_rejects_late_changes(work_delivery, monkey
 
     async def changed(*args, **kwargs):
         async with e.db.sessions.begin() as writer:
-            if damage == "grant":
-                grant = await writer.scalar(select(AgentInstanceGrantRow).where(AgentInstanceGrantRow.instance_id == e.link.agent_ref, AgentInstanceGrantRow.user_id == e.link.owner_user_id))
-                grant.permissions = 1
+            if damage == "access":
+                await e.db.hold(writer, e.link.agent_ref, e.link.owner_user_id, None)
             elif damage == "journal":
                 (await writer.get(TelegramActRow, act_id)).state = "uncertain"
             else:
                 from deerflow.persistence.user.model import UserRow
 
                 instance = await writer.get(AgentInstanceRow, e.link.agent_ref)
-                (await writer.get(UserRow, instance.supervisor_id)).email = "renamed-supervisor@example.com"
+                (await writer.get(UserRow, instance.owner_id)).email = "renamed-owner@example.com"
         return await original(*args, **kwargs)
 
     monkeypatch.setattr(module, "current_attention", changed)

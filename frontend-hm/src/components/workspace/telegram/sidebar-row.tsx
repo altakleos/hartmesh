@@ -30,12 +30,14 @@ export function TelegramSidebarRow() {
   const now = useTelegramClock();
 
   const bots = data?.bots ?? [];
-  const instanceBots = bots.filter((bot) => bot.agent_kind === "instance");
-  const details = useTelegramInstanceDetails(
-    instanceBots.map((bot) => ({ id: bot.agent_ref })),
+  const instanceIds = bots.flatMap((bot) =>
+    bot.agent_kind === "instance" && bot.agent_ref !== null
+      ? [bot.agent_ref]
+      : [],
   );
+  const details = useTelegramInstanceDetails(instanceIds.map((id) => ({ id })));
   const instances = new Map(
-    instanceBots.map((bot, index) => [bot.agent_ref, details[index]?.data]),
+    instanceIds.map((id, index) => [id, details[index]?.data]),
   );
   const rows = bots.map(
     (bot) =>
@@ -46,7 +48,7 @@ export function TelegramSidebarRow() {
         reader,
         now,
         instance:
-          bot.agent_kind === "instance"
+          bot.agent_kind === "instance" && bot.agent_ref !== null
             ? instances.get(bot.agent_ref)
             : undefined,
       }).row,

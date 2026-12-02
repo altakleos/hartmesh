@@ -105,6 +105,7 @@ class DeerMem(MemoryManager):
     _llm: Any = PrivateAttr(default=None)
     _updater: Any = PrivateAttr(default=None)
     _queue: Any = PrivateAttr(default=None)
+    _synth: bool = PrivateAttr(default=False)
 
     # DeerMem implements search() (case-insensitive substring over stored facts),
     # so it is valid for mode="tool" (the base invariant validator requires this
@@ -113,22 +114,28 @@ class DeerMem(MemoryManager):
     supports_search: ClassVar[bool] = True
     supports_agent_scoped_management: ClassVar[bool] = True
 
-    def with_storage(self, storage):
+    def with_storage(self, storage, *, synth: bool = False, brief: str | None = None):
         """Bind an isolated portable port without initializing file storage.
 
         No updater, queue, watermark, cache or retrieval connection is reused.
         The host owns scope admission. Model hooks are preserved; the ambient
         legacy-project hook cannot write outside an explicitly bound storage port.
+
+        ``synth`` binds a synth's memory, which many people use: the run is given no
+        summary of anyone, and the step that writes it labels each turn with its sender,
+        writes no summary, and is told the synth's ``brief``. A caller that only reads
+        or edits the memory, as its owner does, passes neither.
         """
         if not isinstance(storage, MemoryStorage):
             raise TypeError("An explicit MemoryStorage port is required")
         instance = self.model_copy()
+        instance._synth = synth
         instance._config = self._config.model_copy(update={"project_memory": None})
         configure = getattr(storage, "configure", None)
         if callable(configure):
             configure(instance._config)
         instance._storage = storage
-        instance._updater = MemoryUpdater(instance._config, storage, instance._llm, prompts_dir=instance._config.prompts_dir, callbacks=instance.callbacks)
+        instance._updater = MemoryUpdater(instance._config, storage, instance._llm, prompts_dir=instance._config.prompts_dir, callbacks=instance.callbacks, synth=synth, brief=brief)
         instance._queue = MemoryUpdateQueue(instance._config, instance._updater)
         instance._retrieval_lock = threading.RLock()
         instance._retrieval_warmed_scopes = set()
@@ -349,6 +356,9 @@ class DeerMem(MemoryManager):
         """
         injection_agent = None if self.mode == "tool" else _resolve_agent_name(agent_name)
         memory_data = _call_backend(lambda: self._updater.get_memory_data(agent_name=injection_agent, user_id=user_id))
+        if self._synth:
+            # An earlier profile of one person, kept for its owner to read and remove, is in front of no run.
+            memory_data = {**memory_data, "user": {}, "history": {}}
         relevance_enabled = self._config.retrieval_relevance_enabled and bool(query and query.strip())
         corpus_idf = None
         if relevance_enabled and self._config.retrieval_relevance_weight > 0:

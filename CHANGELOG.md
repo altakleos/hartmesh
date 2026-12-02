@@ -7,6 +7,64 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.2.0+hartmesh.90] - 2026-12-02
+
+### Synths
+
+AI assistants and AI employees are now **synths**. Each synth has a name, a brief, a memory and its own files. **Going back requires a snapshot of the data disk taken before the upgrade.** Read "Upgrade notes", "Operators" and "Schema changes" before installing.
+
+- Anybody can create a synth and becomes its owner. They give it a name and a brief and choose **Only me** (a private synth) or **Me and colleagues** (a shared synth). The choice can never be changed.
+- Only its owner can use a private synth. It cannot be shared or handed to anyone else.
+- A shared synth's owner adds and removes people, for one synth or several at once, and can hand it to someone else. Changing access no longer restarts it or interrupts other people. A removed person's running reply stops, and their conversations come back if access is given again.
+- People with access see its name, brief, owner, who else it is shared with, its library, its assignments and whether it is working. Only the owner changes, pauses or deletes it.
+- Conversations are private to their participants, including when the synth's owner or an administrator wants to read them. Participants can add a colleague who has access. That colleague can read the entire conversation and its files. Each participant can leave by choosing **Remove from my list**. The conversation is deleted when the last person leaves.
+- A synth conversation cannot be published to Company shared. **Branch conversation** starts a new one for you alone, with a copy of its files.
+- Each synth has a **library** for everyone with access, and separate files for each conversation, opened only by its people. Anyone in a conversation can save a file to the library, or ask the synth to. Otherwise only the owner changes the library, except that you can delete a file you saved. The synth reads all its files and could repeat what is in them if asked.
+- A synth has one memory. A shared synth may draw on what it learns from one person when speaking with anyone it is shared with. Only its owner reads, edits or switches off the memory. The brief can instruct the synth to keep details private or omit them from memory. The profile an AI assistant kept of its owner is no longer used. The owner may still read or remove it.
+- A synth uses only the company connections its owner switches on. Personal connections and memory stay with their owners. Attach any private files the synth needs.
+- **Assignments** (formerly Work) need no switch. Everyone with access sees them all, with notes, results and files, and can give one and start work. Questions, decisions and acceptance go to the owner only.
+- If an owner's account is turned off or their seat released, their shared synths keep working without an owner. Changing their settings requires an administrator to assign one. A private synth is unavailable while the account is off, returns when it is turned on, and is deleted when the seat is released.
+- Administrators see each shared synth's name and owner. For private synths they see only the counts per person. They can change a shared synth's owner. The new owner can read its memory and library, and everyone it is shared with sees who made the change.
+- On Telegram, `/synths` replaces `/assistants` and `/employees`. A Telegram conversation belongs to one person. While a synth is paused, Telegram can still deliver files already presented in that conversation to the current participant.
+- The release removes supervisors, the three former access levels, Retire and Bring back, company copies, proposals to switch assignments on or off, protected conversations, and question delegation. The sidebar has one **Synths** entry, and custom agents move to **Settings**.
+
+### Upgrade notes
+
+Upgrade from 2.2.0+hartmesh.89. An installation on an earlier release installs .89 first. Check these permanent changes first.
+
+- Each AI employee becomes a shared synth owned by its supervisor. Check each supervisor beforehand.
+- Each AI assistant becomes private, or shared if anyone besides its owner has access. Before upgrading, add a colleague to one that should be shared, or remove everyone else from one that should stay private.
+- A shared synth whose owner's account is off, and any agent whose owner's seat was released, becomes a shared synth without an owner.
+- Everyone who has access keeps it. You are in the conversations you started, and those you wrote in if you still have access, including ones a lowered access had hidden. Nobody keeps reading colleagues' conversations or managing a synth they do not own.
+- Everyone with access can now read the brief and see all assignments. Briefs are kept as written. Add anything a shared synth must keep to itself. What a shared AI assistant already learned is used with its colleagues.
+- Existing files move to **Before the upgrade**, which only the owner opens. The owner saves to the library what others need. Files shown in old conversations stay open to their participants until the owner deletes them.
+- Nothing saved is deleted. An agent still being set up does not finish and is removed after 24 hours.
+- A script with a fixed `/mnt/user-data` path inside it still fails. The synth's file tools and commands now translate these names to the current conversation's or assignment's folder.
+
+### Operators
+
+- Use `hm up -d --wait` to apply the new keys. An empty value counts as absent.
+  - `HARTMESH_SYNTHS` accepts 0–100 and defaults to 10. Synths the company may have and synth storage slots prepared. Set 0 to turn synths off.
+  - `HARTMESH_SYNTHS_PER_USER` accepts 0–100 and defaults to 5. Synths one person may own, administrators included. Set 0 to stop creation and hand-over. Assigning an owner may exceed it.
+  - `HARTMESH_SYNTH_STORAGE_GIB` accepts 1–1024 whole GiB and defaults to 1. Size of each new synth slot.
+- The removed keys are `HARTMESH_AI_ASSISTANTS_PER_USER`, `HARTMESH_AI_EMPLOYEES`, `HARTMESH_AI_ASSISTANT_STORAGE_GIB` and `HARTMESH_AI_EMPLOYEE_STORAGE_GIB`. The configuration renderer ignores these values and warns when it sees them. Remove them.
+- **An installation with both old counts (`HARTMESH_AI_ASSISTANTS_PER_USER` and `HARTMESH_AI_EMPLOYEES`) at 0 gets synths after the upgrade unless `HARTMESH_SYNTHS=0` is written first.**
+- Existing agent slots become synth slots and keep their sizes. Missing ones are prepared if the disk has room. Extra slots are kept. Existing synths count toward the limit, and creation resumes when the count drops below it.
+- `ai supervise` is removed. `ai assign-owner <id>` gives a synth without an owner one. `ai delete <id>` deletes a synth without an owner, or a private one whose owner's account is off. `si resize --kind` takes `user`, `synth` or `company`.
+- `ai list` drops `custody`, `kind`, `owner_live` and `supervisor`, and adds `sharing`, `previous_owner_id`, `ownerless_reason`, `ownerless_since`, `shared_with` and `upgrade_moved`. `ai status` reports `instances` as one object. It drops `archived` and adds `ownerless`, `private`, `shared`, `owners_over_limit` and `upgrade_moves_pending`. Space kinds are `user`, `synth` and `company`. `accounts release-seat` replaces `assistants` with `synths` and adds `conversations`. `disable` and `enable` add `synths`.
+- After the first start, expect `storage-init: relabelled … spaces as synth`, `agents: upgrade to synths applied (0059_synths)` and, per synth with files, `agents: files of synth … moved into its before-upgrade folder`. `ai status` should show `upgrade_moves_pending` 0. A pending move logs its reason. The synth becomes available when its move completes.
+- The configuration format is now 67. In a custom `config.yaml`, replace `agents_api.ai_assistants_per_user` and `ai_employees` with `synths` and `synths_per_user`, and remove the `work-proposals` plugin entry. `work_policy.enabled` in a roles file is ignored.
+
+### Schema changes
+
+Since v2.2.0+hartmesh.89, migration `0059_synths` runs when the Gateway starts.
+
+- Adds the tables `agent_conversation_participants` and `synth_library_entries`. Adds `sharing`, `previous_owner_id`, `ownerless_since`, `ownerless_reason`, `owner_since`, `owner_set_by`, `owner_set_how` and `owner_seen_at` to `agent_instances`, `shared_by`, `shared_at` and `seen_at` to `agent_instance_grants`, and `kind` and `work_id` to `agent_conversations`.
+- Drops `agent_instances.custody` and `supervisor_id`, `agent_instance_grants.permissions` and the table `agent_protected_contexts`. It also turns retired agents into paused ones, removes people's direct rights on agent storage and sends open questions to the owner.
+- **The upgrade is one-way.** The migration's downgrade refuses while the database holds any synth. The first start also relabels storage and moves each synth's existing files into its `before-upgrade` folder, so an earlier bundle cannot start on this data.
+- **Snapshot the data disk before the upgrade.** To return to an earlier release, restore that snapshot with the earlier bundle and its `.env`. Restoring discards any changes made after the snapshot.
+- The oldest release to upgrade from is 2.2.0+hartmesh.89.
+
 ## [2.2.0+hartmesh.89] - 2026-12-01
 
 ### AI assistants and AI employees

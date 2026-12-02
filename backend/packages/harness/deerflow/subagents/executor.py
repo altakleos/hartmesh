@@ -1718,7 +1718,7 @@ class SubagentExecutor:
         ordinary_extras = build_ordinary_file_context(app_config=resolved_app_config, tools=runtime_scope.tools) if runtime_scope.mode == "conversation" else ""
         system_parts.append(runtime_scope.working_directory(delegated=True, ordinary_extras=ordinary_extras))
         if self.agent_execution is not None and getattr(getattr(resolved_app_config, "agent_connections", None), "enabled", False) is True:
-            system_parts.append("Helpers cannot use the AI employee's company connections.")
+            system_parts.append("Helpers cannot use the synth's company connections.")
         if self.context_snapshot is not None:
             system_parts.append(SNAPSHOT_SYSTEM_NOTE)
         # RFC #4651 PR3: every subagent — built-in or custom — gets the same

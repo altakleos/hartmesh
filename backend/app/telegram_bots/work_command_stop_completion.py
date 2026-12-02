@@ -115,7 +115,7 @@ async def fixed_stop_delivery(writer, link, canonical, act, mark):
     for row in candidates:
         item = _item(row)
         intent = WorkSavedRefusals.intent(item)
-        if "gesture" in intent or intent["key"] not in {"agent.paused", "agent.retired", "access.agent_off", "work.need_inspect"}:
+        if "gesture" in intent or intent["key"] not in {"agent.paused", "access.agent_off"}:
             raise ProductSourceRetired()
         WorkSavedRefusals.validate_item(link, item, _item(canonical), act_id=act.id, signature=readiness_signature(captured, captured), key=intent["key"])
         return row

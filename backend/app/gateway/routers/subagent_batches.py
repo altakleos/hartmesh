@@ -15,7 +15,6 @@ from app.gateway.deps import (
     get_subagent_batch_repo,
     get_subagent_batch_service,
 )
-from deerflow.agent_instances.contract import AgentPermission
 from deerflow.utils.thread_id import ThreadId
 
 router = APIRouter(prefix="/api/threads/{thread_id}/subagent-batches", tags=["subagent-batches"])
@@ -52,7 +51,7 @@ async def _visible_controls(request: Request, thread_id: str, batches: list[dict
     can_cancel = getattr(request.app.state, "subagent_batches_available", False) and (auth is None or (auth.has_permission("threads", "write") and auth.has_permission("runs", "cancel")))
     if can_cancel:
         try:
-            can_cancel = await require_conversation(request, thread_id, permission=AgentPermission.USE)
+            can_cancel = await require_conversation(request, thread_id)
         except HTTPException as error:
             if error.status_code != 404:
                 raise

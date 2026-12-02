@@ -15,6 +15,7 @@ from sqlalchemy.schema import CreateSchema, DropSchema
 
 from deerflow.persistence.base import Base
 from deerflow.persistence.spaces.model import SpaceEventRow, SpaceGrantRow, SpaceRow
+from deerflow.spaces import upgrade_record
 from deerflow.spaces.contract import Custody, MutationMode, PrincipalRef, ResolvedPrincipal
 from deerflow.spaces.filesystem import ConfinedFilesystem
 from deerflow.spaces.principals import HostPrincipalResolver
@@ -31,6 +32,13 @@ def assert_host_settlement(result, expected):
     moment = datetime.fromisoformat(result["host_settled_at"])
     assert moment.tzinfo is not None and moment.utcoffset() == UTC.utcoffset(moment)
     assert {key: value for key, value in result.items() if key != "host_settled_at"} == expected
+
+
+class EveryHomeMoved(dict):
+    """The moves of a stand-in for the files service: no Home has anything from before the upgrade."""
+
+    def get(self, key, default=None):
+        return upgrade_record.complete()
 
 
 @dataclass
@@ -129,6 +137,28 @@ async def make_storage_fixture(tmp_path, request):
                     await c.execute(DropSchema(schema, cascade=True))
             finally:
                 await admin.dispose()
+
+
+async def create_synth_tables(connection):
+    """The tables an account command changes the synths of a person in."""
+    from deerflow.persistence.agent_instances import model
+    from deerflow.persistence.agent_instances.work import AgentWorkRow
+    from deerflow.persistence.thread_meta.model import ThreadMetaRow
+
+    rows = (
+        SpaceRow,
+        ThreadMetaRow,
+        AgentWorkRow,
+        model.AgentDefinitionRevisionRow,
+        model.AgentInstanceRow,
+        model.AgentInstanceGrantRow,
+        model.AgentLifecycleRow,
+        model.AgentConversationRow,
+        model.AgentConversationParticipantRow,
+        model.AgentMemoryRow,
+        model.SynthLibraryEntryRow,
+    )
+    await connection.run_sync(Base.metadata.create_all, tables=[row.__table__ for row in rows])
 
 
 async def home(service, name="Home", actor=ALICE):

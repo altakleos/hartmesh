@@ -6,7 +6,7 @@ from string import Formatter
 import pytest
 
 from app.telegram_bots.render import render_plain
-from app.telegram_bots.texts import FIRST_KEYS, catalog
+from app.telegram_bots.texts import FIRST_KEYS, catalog, forms, words
 
 STAGE_ONE_KEYS = frozenset(
     """
@@ -17,7 +17,7 @@ STAGE_ONE_KEYS = frozenset(
     busy.followup busy.followup_full busy.queued busy.cancelled busy.gave_up busy.thread error.generic refused.interrupted
     chat.restarted chat.conversation_deleted chat.files_full stop.answer stop.nothing stop.failed file.saved_ask_plain file.saved_ask_photo
     file.saved_ask_many answer.on_web file.too_large_in file.not_saved file.own_full file.own_preparing file.own_no_seat file.own_unchecked file.own_unavailable
-    file.too_large_out file.out_failed voice.unavailable voice.too_long voice.daily_limit voice.first_notice
+    file.too_large_out file.out_failed file.out_busy voice.unavailable voice.too_long voice.daily_limit voice.first_notice
     voice.agreed voice.not_used voice.writing voice.heard voice.failed voice.unclear media.unsupported
     update.refused edit.ignored token.pasted token.pasted_kept clarify.options clarify.more_choices clarify.answer_line
     clarify.other_prompt clarify.form_field clarify.form_yes clarify.form_no clarify.form_done clarify.form_review clarify.form_answer
@@ -28,44 +28,43 @@ STAGE_ONE_KEYS = frozenset(
     stale.other_person stale.not_waiting tap.failed form.required delivery.failed delivery.gone prompt.closed prompt.unavailable
     prompt.discarded profile.name.chat profile.short.chat profile.short.custom_agent
     profile.description.chat profile.description.custom_agent profile.removed
-    web.list web.memory web.conversations web.conversation web.addAssistant web.addEmployee web.telegram
+    web.list web.memory web.conversations web.conversation web.addSynth web.telegram
     web.timezone web.scheduled web.account web.fileTooLarge web.resultTooLarge
     """.split()
 )
 INSTANCE_FILE_KEYS = frozenset(
     {"file.saving", "file.waiting", "file.saved_ask", "file.saved", "file.saved_as", "file.same", "file.files_full", "file.files_full_ask", "file.files_busy", "file.unconfirmed", "file.not_active", "file.bad_name"}
 )
-INSTANCE_FILE_KEYS |= {"file.no_access"}
 INSTANCE_AVAILABILITY_KEYS = frozenset("unavailable.off unavailable.paused unavailable.moved unavailable.files_unchecked unavailable.fix".split())
 INSTANCE_FAILURE_KEYS = frozenset("busy.two_conversations busy.starting_elsewhere refused.restarting refused.files_busy start.ws_1 start.ws_30 start.ws_failed refused.files_full refused.files_full_ask".split())
 INSTANCE_FAILURE_KEYS |= {"start.ws_failed_again", "refused.interrupted_manager", "refused.interrupted_recovery", "net.blocked_ask", "net.blocked"}
-LIFECYCLE_KEYS = frozenset("access.agent_off agent.paused agent.retired agent.deleted".split())
+LIFECYCLE_KEYS = frozenset("access.agent_off agent.paused agent.deleted".split())
 INSTANCE_PRESENTATION_KEYS = frozenset(
-    "hello.assistant hello.employee hello.connections privacy.connections privacy.connections_more privacy.connections_unavailable help.agent privacy.company privacy.protected "
+    "hello.synth hello.connections privacy.connections privacy.connections_more privacy.connections_unavailable help.agent privacy.synth privacy.memory privacy.protected "
     "new.confirm new.done_instance profile.short.agent profile.description.agent".split()
 )
 INSTANCE_PRESENTATION_KEYS |= {"net.ask_instance"}
 POLICY_KEYS = frozenset({"policy.off", "policy.on", "policy.on_protected", "policy.protected", "policy.unprotected"})
 
 
-AGENT_LIST_KEYS = frozenset("cmd.other_chat assistants.list assistants.none assistants.colleagues employees.list employees.none agents.line_work agents.line_idle agents.line_plain agents.more agents.presentation".split())
+AGENT_LIST_KEYS = frozenset("cmd.other_chat synths.list synths.shared synths.none agents.line_work agents.line_idle agents.line_plain agents.more agents.presentation".split())
 
 
 WORK_REQUEST_KEYS = frozenset(
     (
         "ask.info ask.decision ask.comment_line review.ready result.files_above result.done result.waiting_review result.suggestion concealed.result concealed.question concealed.decision concealed.review "
-        "request.unrouted request.route_ask request.route_none request.routed ask.type_prompt ask.cant_prompt ask.is_this_answer "
+        "ask.type_prompt ask.cant_prompt ask.is_this_answer "
         "decide.confirm decide.confirm_note decide.own_prompt decide.note_prompt review.accept_confirm review.changes_prompt review.changes_confirm "
         "voice.confirm_answer voice.discarded voice.transcript_part voice.answer_too_long ask.answer_too_long "
         "decide.done_line concealed.place_free "
         "ask.saved decide.saved review.changes_recorded ask.saved_echo ask.saved_file ask.saved_next ask.saved_running ask.saved_waiting ask.cant_saved ask.cant_saved_manager decide.saved_next decide.wait decide.comment_saved "
-        "review.done_line review.changes_saved denied.respond denied.decide denied.accept denied.changes denied.route denied.other stale.changed_resend stale.closed stale.replaced stale.withdrawn act.unconfirmed"
+        "review.done_line review.changes_saved denied.respond denied.decide denied.accept denied.changes denied.other denied.permission stale.changed_resend stale.closed stale.replaced stale.withdrawn act.unconfirmed"
     ).split()
 )
 
 
 WORK_NEWS_KEYS = frozenset(
-    "request.answered_elsewhere request.answered_by request.assessed request.rerouted request.withdrawn "
+    "request.answered_elsewhere request.answered_by request.assessed request.withdrawn "
     "request.answered decision.recorded decision.note result.accepted result.changes "
     "work.cancelled work.changed work.reopened attempt.stopped attempt.stopped_changed "
     "attempt.stopped_withdrawn work.proposed remind.ready_to_resume concealed.info concealed.proposed".split()
@@ -102,7 +101,7 @@ WORK_NEWS_KEYS |= frozenset("summary.button.resume summary.button.start summary.
 
 WORK_VIEW_KEYS = frozenset(
     (
-        "work.list work.list.working work.list.waiting work.list.other work.list.row work.list_page work.list_more work.empty work.need_inspect "
+        "work.list work.list.working work.list.waiting work.list.other work.list.row work.list_page work.list_more work.empty "
         "work.needs.answer work.needs.decision work.needs.review work.needs.resume work.detail work.detail.latest work.detail.criteria work.detail.due work.detail.given "
         "work.status.not_started work.status.starting work.status.working work.status.stopping work.status.stopped work.status.interrupted work.status.did_not_start work.status.failed work.status.no_result work.status.checking "
         "work.status.waiting_you_answer work.status.waiting_you_decision work.status.review_you work.status.waiting_answer work.status.waiting_decision "
@@ -115,15 +114,15 @@ EXECUTION_KEYS = frozenset(
     (
         "start.saved_expired start.changed start.already start.not_settled start.needs_review start.closed start.brief_changed start.settings_changing start.source_missing "
         "start.busy_wait start.busy_gave_up start.cancelled start.cancel_unconfirmed start.refused.run-limit start.refused.restarting start.refused.storage-busy start.refused.files-full "
-        "start.wait_seconds start.wait_two_minutes busy.work_limit busy.work_limit_many busy.work_limit_which busy.place_free assign.no_work denied.start stop.not_yours stop.unconfirmed "
-        "start.superseded busy.work_limit_over busy.work_limit_which_no_time busy.work_limit_which_no_person busy.work_limit_which_basic stop.which"
+        "start.wait_seconds start.wait_two_minutes busy.work_limit busy.work_limit_many busy.work_limit_which busy.place_free stop.not_yours stop.unconfirmed "
+        "start.superseded busy.work_limit_over busy.work_limit_which_no_time busy.work_limit_which_no_person busy.work_limit_which_basic stop.which denied.start"
     ).split()
 )
 
 ASSIGNMENT_KEYS = frozenset(
     (
         "assign.prompt assign.resend assign.ask_done assign.too_long assign.suggestion_too_long assign.card assign.due assign.card_title assign.card_title_proposed "
-        "assign.due_note assign.edit_prompt assign.no_access assign.original_request "
+        "assign.due_note assign.edit_prompt assign.original_request "
         "assign.replaced assign.started_line assign.saved_line assign.discarded assign.answering assign.just_answer_message assign.draft_failed stale.draft assign.saving assign.not_saved assign.save_cancelled assign.save_unconfirmed"
     ).split()
 )
@@ -162,6 +161,23 @@ def test_text_catalog_locales_have_equal_keys():
         catalog("en")["new.key"] = "changed"
 
 
+@pytest.mark.parametrize(
+    ("key", "en", "zh"),
+    [
+        ("denied.start", "Permission to start this assignment is missing. Ask an administrator.", "没有开始此任务的权限。请联系管理员。"),
+        ("denied.permission", "Your account does not have the permission for this. Ask an administrator.", "你的账号没有执行此操作的权限。请联系管理员。"),
+        (
+            "file.out_busy",
+            "Nova's files are being changed right now, so a.txt could not be sent here. Open it in Example on the web in a few minutes.",
+            "Nova 的文件正在更改，因此未能在这里发送 a.txt。请过几分钟在 Example 网页版打开。",
+        ),
+    ],
+)
+def test_permission_and_busy_file_texts(key, en, zh):
+    values = {"name": "Nova", "file": "a.txt", "product": "Example"}
+    assert (render_plain(key, "en", **values), render_plain(key, "zh-CN", **values)) == (en, zh)
+
+
 def test_chat_texts_never_say_i():
     forbidden = re.compile(r"\b(?:I|I'm|I'll|I've|me|my)\b", re.I)
     assert not [(key, text) for key, text in catalog("en").items() if not key.startswith("label.") and forbidden.search(text)]
@@ -175,8 +191,38 @@ def test_two_sentences_of_a_stop_join_as_the_language_joins_them(locale, expecte
     assert render_plain("stop.answer", locale, written=True, waiting=True) == expected
 
 
-def test_chat_texts_use_no_pronoun_after_name():
-    assert not [key for key, text in catalog("en").items() if "{name}" in text and re.search(r"\b(?:its|his|her|she|he)\b", text, re.I)]
+def test_chat_texts_use_no_personal_pronoun_after_name():
+    assert not [key for key, text in catalog("en").items() if "{name}" in text and re.search(r"\b(?:his|her|she|he)\b", text, re.I)]
+
+
+@pytest.mark.parametrize("locale", ["en", "zh-CN"])
+def test_every_text_says_synth_for_what_used_to_have_two_kinds(locale):
+    texts = [*catalog(locale).values(), *(text for variants in forms(locale).values() for text in variants.values()), *words(locale).values()]
+    retired = re.compile(
+        r"AI (?:assistant|employee)s?|AI ?(?:助理|助手|员工)|监督者|\bsupervisor\b|\bcan (?:chat|see all work|manage)\b|\bretire\b|\bbring back\b|company copy|configuration proposal|/(?:assistants|employees)",
+        re.IGNORECASE,
+    )
+    assert not [text for text in texts if retired.search(text)]
+
+
+def test_telegram_refusal_text_tables_drop_removed_reasons():
+    from app.telegram_bots.execution_notices import _ACCESS_REASONS, _START_REASONS
+    from app.telegram_bots.file_outcomes import _REFUSED
+
+    removed = {
+        "ai-assistant-limit",
+        "ai-assistant-none-free",
+        "ai-employee-limit",
+        "owned-space",
+        "managers-only",
+        "manage-required",
+        "grant-required",
+        "agent-personal",
+        "work-off",
+        "different-definition-owner",
+        "managers-active",
+    }
+    assert removed.isdisjoint(_ACCESS_REASONS.keys() | _START_REASONS.keys() | _REFUSED.keys())
 
 
 def test_chat_texts_use_no_internal_term():
@@ -207,17 +253,17 @@ def test_localized_templates_keep_the_same_placeholders_and_current_commands():
         assert "!" not in english
     for locale in ("en", "zh-CN"):
         for key in ("hello.chat", "help.chat"):
-            assert "/assistants" in catalog(locale)[key] and "/employees" in catalog(locale)[key]
-    assert "- /settings sets when your AI assistants and AI employees may message you, and the language" in catalog("en")["help.chat"]
+            assert "/synths" in catalog(locale)[key]
+    assert "- /settings sets when your synths may message you, and the language" in catalog("en")["help.chat"]
     assert "writes here first" in catalog("en")["help.agent"]
     assert "Deciding, accepting, allowing" in catalog("en")["link.conflict_over.agent"]
     assert "changing or withdrawing an assignment" in catalog("en")["link.conflict_over.agent"]
     for locale in ("en", "zh-CN"):
-        for key in ("hello.assistant", "hello.employee", "help.agent", "settings.messages_questions", "settings.messages_off"):
+        for key in ("hello.synth", "help.agent", "settings.messages_questions", "settings.messages_off"):
             assert "/work" in catalog(locale)[key]
         assert "/assign" in catalog(locale)["help.agent"]
         for key in ("help.agent", "help.custom_agent"):
-            assert "/assistants" not in catalog(locale)[key] and "/employees" not in catalog(locale)[key]
+            assert "/synths" not in catalog(locale)[key]
 
 
 def test_chat_texts_name_no_storage_term_and_no_size():
@@ -271,22 +317,52 @@ def test_no_text_sends_a_user_to_the_provider():
 
 
 @pytest.mark.parametrize("locale", ["en", "zh-CN"])
-@pytest.mark.parametrize("custody", ["personal", "company"])
-def test_instance_help_and_hello_hide_missing_roles_and_keep_kind(locale, custody):
-    values = {"name": "A & B", "product": "HartMesh", "email": "reader@example.test", "role": None, "role_description": None, "custody": custody, "voice_enabled": False}
-    hello = render_plain("hello.assistant" if custody == "personal" else "hello.employee", locale, **values)
+@pytest.mark.parametrize("sharing", ["private", "shared"])
+def test_synth_help_and_hello_hide_missing_roles(locale, sharing):
+    values = {"name": "A & B", "product": "HartMesh", "email": "reader@example.test", "role": None, "role_description": None, "sharing": sharing, "owner": "owner@example.test", "reader_is_manager": True, "voice_enabled": False}
+    hello = render_plain("hello.synth", locale, **values)
     help_ = render_plain("help.agent", locale, **values)
-    kind = ("AI assistant" if custody == "personal" else "AI employee") if locale == "en" else ("AI 助理" if custody == "personal" else "AI 员工")
-    assert kind in hello and kind in help_
+    assert "A & B" in hello and "A & B" in help_
     assert all(text not in hello + help_ for text in ("None", "()", "（）", "voice note", "语音消息"))
     assert "/work" in hello and "/work" in help_ and "/assign" in help_
-    shared = render_plain("hello.assistant" if custody == "personal" else "hello.employee", locale, read_by_others=True, **values)
-    disclosure = render_plain("privacy.company", locale, **values)
-    assert disclosure in shared and disclosure not in hello
-    full = render_plain("privacy.full", locale, read_by_others=True, protected=True, **values)
-    assert disclosure in full and render_plain("privacy.protected", locale, **values) in full
+    full = render_plain("privacy.full", locale, protected=True, **values)
+    assert render_plain("privacy.protected", locale, **values) in full
 
 
-def test_colleague_hello_names_the_owner_without_an_empty_role():
-    text = render_plain("hello.assistant", "en", name="Helper", owner="colleague@example.test", email="reader@example.test", product="HartMesh", role=None, read_by_others=True)
-    assert "colleague@example.test's AI assistant" in text and "People who can see all" in text and "()" not in text
+ENGLISH = {
+    "private": "Only you can use Robin. It can never be shared.",
+    "conversation": "Only you and Robin can read this conversation, here and in HartMesh on the web. Nobody can be added to it.",
+    "owner": "Robin remembers what it learns in every conversation and assignment, and may use it with anyone it is shared with, now or later. You can see and change what it remembers.",
+    "other": "Robin remembers what it learns in every conversation and assignment, and may use it with anyone it is shared with, now or later. owner@example.test can see and change what it remembers.",
+    "ownerless": "Robin remembers what it learns in every conversation and assignment, and may use it with anyone it is shared with, now or later. Its next owner will be able to see what it remembers.",
+}
+CHINESE = {
+    "private": "只有你能使用 Robin，它永远无法共享。",
+    "conversation": "只有你和 Robin 可以阅读此对话，无论在这里还是在 HartMesh 网页版。",
+    "owner": "你可以查看和修改这些记忆。",
+    "other": "owner@example.test 可以查看和修改这些记忆。",
+    "ownerless": "它的下一位所有者将能查看这些记忆。",
+}
+
+
+@pytest.mark.parametrize("key", ["hello.synth", "privacy.full"])
+@pytest.mark.parametrize("locale,expected", [("en", ENGLISH), ("zh-CN", CHINESE)])
+@pytest.mark.parametrize("reader", ["owner", "other", "ownerless"])
+def test_a_shared_synth_says_what_it_remembers_in_the_readers_form(key, locale, expected, reader):
+    owner = None if reader == "ownerless" else "owner@example.test"
+    text = render_plain(key, locale, name="Robin", product="HartMesh", email="reader@example.test", role=None, sharing="shared", owner=owner, reader_is_manager=reader == "owner", protected=False)
+    assert expected["conversation"] in text and expected[reader] in text
+    assert not [form for form in {"private", "owner", "other", "ownerless"} - {reader} if expected[form] in text]
+
+
+@pytest.mark.parametrize("key", ["hello.synth", "privacy.full"])
+@pytest.mark.parametrize("locale,expected", [("en", ENGLISH), ("zh-CN", CHINESE)])
+def test_a_private_synth_says_only_that_nobody_else_can_use_it(key, locale, expected):
+    text = render_plain(key, locale, name="Robin", product="HartMesh", email="reader@example.test", role=None, sharing="private", owner="owner@example.test", reader_is_manager=True, protected=False)
+    assert expected["private"] in text
+    assert not [form for form in ("conversation", "owner", "other", "ownerless") if expected[form] in text]
+
+
+@pytest.mark.parametrize("locale", ["en", "zh-CN"])
+def test_a_lost_chat_names_neither_the_synth_nor_its_owner(locale):
+    assert not [name for _, name, _, _ in Formatter().parse(catalog(locale)["access.agent_off"]) if name]

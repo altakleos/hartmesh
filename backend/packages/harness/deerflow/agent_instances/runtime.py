@@ -14,7 +14,7 @@ from uuid import uuid4
 import httpx
 
 from deerflow.agent_instances import agent_access
-from deerflow.agent_instances.contract import RESIDENT_INTERRUPTED, AgentDenied, Refusal
+from deerflow.agent_instances.contract import RESIDENT_INTERRUPTED, AgentDenied, NotOwner, Ownerless, Refusal
 from deerflow.agent_instances.conversations import AGENT_EXECUTION_CONTEXT_KEY, AgentExecution
 from deerflow.runtime.turn_phases import TurnPhase, phase_span
 from deerflow.sandbox.exceptions import SandboxCapacityExceededError
@@ -34,7 +34,8 @@ class ExecutionEnvironment:
     recycle_required: bool = False
     bound_batch_items: object | None = None
     run_record: object | None = None
-    proposal_calls: dict[tuple[str, str], tuple[str, str]] = field(default_factory=dict)
+    # Where the files this conversation had before each had a folder of its own lie now, by their old names.
+    earlier_files: dict[str, str] = field(default_factory=dict)
 
 
 _environment = ContextVar("agent_execution_environment", default=None)
@@ -217,7 +218,7 @@ def requester_can_manage(context: Mapping[str, object] | None) -> bool | None:
     execution = context.get(AGENT_EXECUTION_CONTEXT_KEY) if isinstance(context, Mapping) else None
     if not isinstance(execution, AgentExecution):
         return None
-    return agent_access.manages(getattr(execution.instance, "permissions", None))
+    return agent_access.manages(getattr(execution.instance, "access", None))
 
 
 def network_card_allowed(context: Mapping[str, object] | None) -> bool | None:
@@ -229,9 +230,14 @@ def network_card_allowed(context: Mapping[str, object] | None) -> bool | None:
 
 def check_network_decision(context: Mapping[str, object] | None, decision: str) -> None:
     allowed = network_card_allowed(context)
-    if allowed is not None and (decision == "allow_sandbox" or (decision != "deny" and not allowed)):
-        name = context[AGENT_EXECUTION_CONTEXT_KEY].instance.name
-        raise Refusal(f"Only a person who can manage {name} can allow a site.", reason="managers-only")
+    if allowed is None or decision == "deny":
+        return
+    execution = context[AGENT_EXECUTION_CONTEXT_KEY]
+    instance = execution.instance
+    # The run began for its owner; a hand-over or a change of owner since then is read here.
+    owner_id = execution.owner_now_sync() if allowed and decision != "allow_sandbox" else instance.owner_id
+    if decision == "allow_sandbox" or not allowed or owner_id != instance.owner_id:
+        raise Ownerless(instance.name) if owner_id is None else NotOwner(instance.name, owner_id)
 
 
 def network_denial_artifact(provider, sandbox_id: str, result):
@@ -459,12 +465,18 @@ async def qualified_attachments(files, *, baseline_provider=None):
 
 
 async def prepare_environment(execution, *, baseline_provider=None, app_config=None, run_id=None):
+    from deerflow.agent_instances.earlier_files import of_conversation
+
     residents = getattr(execution.authority.instances, "residents", None)
-    if residents is None:
-        return await _prepare_environment_legacy(execution, baseline_provider=baseline_provider, app_config=app_config)
     environment = current_environment()
+    if residents is None:
+        client = await _prepare_environment_legacy(execution, baseline_provider=baseline_provider, app_config=app_config)
+        if environment is not None:
+            environment.earlier_files = await of_conversation(execution)
+        return client
     if environment is None or environment.execution is not execution:
         raise AgentDenied("Instance preparation requires its exact host environment")
+    environment.earlier_files = await of_conversation(execution)
     from deerflow.agent_instances.resident_preparation import prepare_resident
 
     # Publish the client inside the owned operation. Cancellation drains that

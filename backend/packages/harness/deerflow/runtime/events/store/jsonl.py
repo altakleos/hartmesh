@@ -438,6 +438,9 @@ class JsonlRunEventStore(RunEventStore):
             events = [e for e in events if e.get("seq", 0) > after_seq]
         return events[:limit]
 
+    async def list_thread_events(self, thread_id, event_type):
+        return [event for event in await asyncio.to_thread(self._read_thread_events, thread_id) if event.get("event_type") == event_type]
+
     async def list_messages_by_run(self, thread_id, run_id, *, limit=50, before_seq=None, after_seq=None, user_id: str | None | _AutoSentinel = AUTO):
         events = await asyncio.to_thread(self._read_run_events, thread_id, run_id)
         filtered = [e for e in events if e.get("category") == "message"]

@@ -82,7 +82,7 @@ async def test_review_change_after_admission_cannot_apply_note_to_new_basis(work
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("purpose", ["answer", "cannot_provide", "wrong_recipient"])
+@pytest.mark.parametrize("purpose", ["answer", "cannot_provide"])
 async def test_captured_answer_or_reason_is_applied_once_while_actions_paused(work_delivery, purpose):
     from datetime import UTC, datetime
 
@@ -101,7 +101,7 @@ async def test_captured_answer_or_reason_is_applied_once_while_actions_paused(wo
         e.identity = await open_view(e, await selected(e, "hi_cant_open"))
         await clear_old(e)
         await dispatch(e, 802)
-    kind = {"answer": "hi_answer", "cannot_provide": "hi_cannot", "wrong_recipient": "hi_wrong"}[purpose]
+    kind = {"answer": "hi_answer", "cannot_provide": "hi_cannot"}[purpose]
     e.identity = await open_view(e, await selected(e, kind))
     await clear_old(e)
     await dispatch(e, 803)
@@ -124,8 +124,7 @@ async def test_captured_answer_or_reason_is_applied_once_while_actions_paused(wo
 
 @pytest.mark.asyncio
 async def test_late_permission_change_rolls_back_only_action_admission(work_delivery, monkeypatch):
-    from deerflow.agent_instances.contract import AgentDenied
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
+    from app.telegram_bots.producer import ProductSourceRetired
 
     e = work_delivery
     _request, prompt_id, _seen = await prompt(e)
@@ -138,13 +137,14 @@ async def test_late_permission_change_rolls_back_only_action_admission(work_deli
     async def withdraw(*args, **kwargs):
         result = await original(*args, **kwargs)
         writer = kwargs["session"]
-        (await writer.get(AgentInstanceGrantRow, (e.link.agent_ref, e.link.owner_user_id))).permissions = 3
+        await e.db.hold(writer, e.link.agent_ref, e.link.owner_user_id, "shared")
         await writer.flush()
         changed.append(True)
         return result
 
     monkeypatch.setattr(host.controls.acts, "_stage_work_act", withdraw)
-    with pytest.raises(AgentDenied):
+    # Once the person no longer owns the synth, the question no longer waits for them.
+    with pytest.raises(ProductSourceRetired):
         await stage_input(e, host, mark)
     assert changed and (await capture(e, inbox, mark, prompt_id)).route_basis == saved.route_basis
     async with e.db.sessions() as reader:

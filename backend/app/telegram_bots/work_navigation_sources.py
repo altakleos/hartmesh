@@ -27,9 +27,7 @@ async def qualify_navigation(navigation, captured, basis, source, projection, *,
         raise ProductSourceRetired()
     original = origin.target.source
     if family == "work_request_basis":
-        if origin.target.review != ("result_files" in basis) or origin.target.routing != (basis["version"] in {5, 6}):
-            raise ProductSourceRetired()
-        if basis["version"] in {5, 6} and basis["routing"].get("response_id") != original.routing.get("response_id"):
+        if origin.target.review != ("result_files" in basis):
             raise ProductSourceRetired()
         require_request_origin(original, source)
     elif family == "work_news_basis":

@@ -38,7 +38,7 @@ After deliberate workspace destruction/replacement, the bundle journey waits for
 public `agent_instances.execution` readiness before the next independent journey.
 The shared wait retains a hard 90-second deadline and bounded GETs; it never
 retries an activation or substitutes Gateway liveness for resident qualification.
-Cases 11 and 12 also capture the exact current attachment, personal AI assistant
+Cases 11 and 12 also capture the exact current attachment, private synth
 and Home scope, primary and paired relay before each deliberate removal. The
 read-only retirement barrier requires that exact host's `container-absent` fenced
 record, both containers' ID AND name absence, then fresh public readiness within
@@ -80,7 +80,7 @@ mappings. Keep file contents and credentials out; physical failures must remain
 diagnosable without relaxing admission or repairing an image during the test.
 Full-files HTTP 507 uses the central root-level `reason` and fallback `detail`
 sentence; feature unavailable/busy responses have separate nested envelopes.
-Stage-three cases share one AI assistant and use authenticated Space WRITE before
+Stage-three cases share one synth and use authenticated Space WRITE before
 execution. They require idle-restart CID reuse, workspace loss recovery, actual
 runtime/probe facts, Work outcomes/capacity and graceful/forced restart settlement.
 The Docker event observer starts before preparation and drains on every exit.

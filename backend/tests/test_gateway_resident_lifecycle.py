@@ -197,7 +197,7 @@ async def test_capacity_result_cannot_substitute_for_current_workspace_readiness
     from deerflow.agent_instances.bootstrap import BootstrapResult
 
     monkeypatch.setattr(module, "storage_state", AsyncMock(return_value=module.StorageState("ready")))
-    monkeypatch.setattr(module, "get_agents_api_config", lambda: SimpleNamespace(enabled=True, ai_assistants_per_user=1, ai_employees=1))
+    monkeypatch.setattr(module, "get_agents_api_config", lambda: SimpleNamespace(enabled=True, synths=2, synths_per_user=1))
     runtime = SimpleNamespace(coordinator=SimpleNamespace(result=BootstrapResult(False)), workspace_qualified=False)
     app = SimpleNamespace(state=SimpleNamespace(chat_storage_host=SimpleNamespace(admission=object()), resident_runtime=runtime))
     assert (await module.execution_state(app)).execution == "unavailable"
@@ -214,7 +214,7 @@ async def test_operator_hold_refuses_new_agent_execution_and_lifts_without_resta
     held = tmp_path / "agents-hold"
     monkeypatch.setattr(module, "AGENTS_HOLD_PATH", held)
     monkeypatch.setattr(module, "storage_state", AsyncMock(return_value=module.StorageState("ready")))
-    monkeypatch.setattr(module, "get_agents_api_config", lambda: SimpleNamespace(enabled=True, ai_assistants_per_user=1, ai_employees=1))
+    monkeypatch.setattr(module, "get_agents_api_config", lambda: SimpleNamespace(enabled=True, synths=2, synths_per_user=1))
     app = SimpleNamespace(state=SimpleNamespace())
     held.write_text("Operator maintenance\n", encoding="utf-8")
     assert (await module.execution_state(app)).reason == "operator-hold"

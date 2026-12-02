@@ -21,6 +21,7 @@ from app.telegram_bots.instance_file_authority import prepare_file_write
 from app.telegram_bots.links import prepare_publication_guard
 from app.telegram_bots.producer import keyboard_cleanup_row
 from deerflow.agent_instances.agent_files import AGENT_FILE_REFUSALS, AgentFileRefusal, AgentFileResult
+from deerflow.agent_instances.areas import BEFORE_UPGRADE, HOME_ROOT
 from deerflow.agent_instances.contract import ResidentFilesBusy
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.spaces.model import SpaceRow
@@ -29,6 +30,20 @@ from deerflow.runtime.keyed_lock import AsyncKeyedLockTable
 from deerflow.utils.file_io import await_drained
 
 _BODY = {"name", "size", "sha256", "path", "file_id", "file_unique_id", "message_id"}
+# A file lies in its conversation's folder; one given before conversations had
+# folders of their own is recorded as it was then.
+_UPLOAD = re.compile(r"(conversations/[A-Za-z0-9_-]+/)?uploads/([^/]+)", re.DOTALL)
+
+
+def synth_path(path):
+    """Where the synth's workspace sees a saved file."""
+    named = _UPLOAD.fullmatch(path)
+    return f"{HOME_ROOT}/{path if named[1] else BEFORE_UPGRADE + '/' + path}"
+
+
+def answer_path(path):
+    """How an answer names a saved file. One recorded before conversations had folders keeps its words."""
+    return synth_path(path) if _UPLOAD.fullmatch(path)[1] else path
 
 
 def file_act_id(link, file):
@@ -74,9 +89,8 @@ def _file_result(value, *, max_bytes=None):
         or type(value["sha256"]) is not str
         or re.fullmatch(r"[0-9a-f]{64}", value["sha256"]) is None
         or type(value["path"]) is not str
-        or not value["path"].startswith("uploads/")
-        or value["path"][8:] in {"", ".", ".."}
-        or "/" in value["path"][8:]
+        or (named := _UPLOAD.fullmatch(value["path"])) is None
+        or named[2] in {".", ".."}
         or "\\" in value["path"]
         or type(value["deduplicated"]) is not bool
     ):
@@ -194,7 +208,7 @@ def _file_journal(row, *, max_bytes=None):
         row.state in {"draft", "pending", "done"}
         and row.reason is not None
         or row.state == "refused"
-        and row.reason not in {*AGENT_FILE_REFUSALS, "storage-busy"}
+        and row.reason not in {*AGENT_FILE_REFUSALS, "storage-busy", "agent-not-active"}
         or row.state == "waiting"
         and row.reason not in {"file-write-failed", "storage-busy", "invalid-name"}
         or row.state == "uncertain"
@@ -564,6 +578,7 @@ class FilePuts:
             if len(lease.data) > self.config.max_inbound_bytes:
                 return await self._transition(link, row, access, state="refused", reason="file-too-large")
             with io.BytesIO(lease.data) as content:
+                thread = await access.conversation(row.continuation.get("input", {}).get("topic"))
                 deadline, repeated_workflow, waiting = self._time() + self.config.retry_max_seconds, False, False
                 while True:
                     try:
@@ -578,7 +593,7 @@ class FilePuts:
                             else:
                                 projection = WorkFileWriteProjection(link, row)
                             write_access = replace(access, input_projection=projection)
-                        result = await write_access.apply(operation_id=row.operation_ids[-1], name=row.body["name"], content=content, size=len(lease.data))
+                        result = await write_access.apply(operation_id=row.operation_ids[-1], name=row.body["name"], content=content, size=len(lease.data), thread=thread)
                     except (AgentFileRefusal, ResidentFilesBusy) as exc:
                         reason = exc.reason
                         rename = reason == "invalid-name" and "rename" not in row.continuation["labels"]
@@ -629,7 +644,7 @@ class FileReceiptReader:
                 result = []
                 for file in files:
                     saved = await self.completed(file, session=writer)
-                    result.append(dict(filename=saved.result["path"].rsplit("/", 1)[-1], size=saved.result["size"], path="/mnt/user-data/" + saved.result["path"], status="uploaded"))
+                    result.append(dict(filename=saved.result["path"].rsplit("/", 1)[-1], size=saved.result["size"], path=synth_path(saved.result["path"]), status="uploaded"))
                 self.access._current()
                 return result
 

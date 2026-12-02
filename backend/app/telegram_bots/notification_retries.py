@@ -21,7 +21,6 @@ _REASONS = {
     "work-question-refresh-required",
     "work-news-refresh-required",
     "work-result-refresh-required",
-    "work-routing-refresh-required",
     "work-outcome-refresh-required",
 }
 
@@ -47,11 +46,8 @@ class NotificationRetries:
             return host.work_question_edit_sources.repair
         if reason == "work-news-refresh-required" and "work_news_basis" in payload:
             return (host.work_status_sources if row.dedupe_key.startswith("progress:") else host.work_news_sources).recovery.repair
-        if "work_request_basis" in payload:
-            if reason == "work-result-refresh-required":
-                return host.work_callbacks.result_recovery.repair
-            if reason == "work-routing-refresh-required":
-                return host.work_callbacks.routing_recovery.repair
+        if reason == "work-result-refresh-required" and "work_request_basis" in payload:
+            return host.work_callbacks.result_recovery.repair
         if reason == "work-outcome-refresh-required" and "work_outcome_basis" in payload:
             act_id = payload["work_outcome_basis"]["context"]["act"]["id"]
 

@@ -12,16 +12,17 @@ from sqlalchemy.orm import load_only
 
 from app.gateway.agent_operator_actions import OperatorActions
 from app.gateway.agent_operator_contract import CommandRefused
+from app.gateway.agent_operator_owners import OperatorOwners
 from app.gateway.agent_operator_pending import pending_count, pending_page
 from app.gateway.agent_operator_settlement import OperatorSettlement
-from app.gateway.agent_operator_supervision import OperatorSupervision
-from app.gateway.auth.mode import account_refusal
-from deerflow.persistence.agent_instances.model import AgentInstanceRow
+from app.gateway.synth_owner_lines import owner_counts
+from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentInstanceRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow, AgentWorkRow
 from deerflow.persistence.run.model import RunRow
 from deerflow.persistence.spaces.files import SpaceBackingRow, SpaceFileOperationRow
 from deerflow.persistence.spaces.lifecycle import SpaceAttachmentRow, SpaceMountRow, StorageHostReplacementRow
 from deerflow.persistence.spaces.model import SpaceRow
+from deerflow.spaces.backings import canonical_kind
 from deerflow.spaces.incarnations import verify_bound
 from deerflow.spaces.provision import KINDS, plan_capacities, storage_fit
 from deerflow.spaces.settlement import HOST_RESOLUTIONS, host_settlement_time
@@ -59,7 +60,19 @@ def inspect_operator_volume(files, binding=None, *, slot=None, managed_home=Fals
     return volume, (usage.f_blocks - usage.f_bfree) * usage.f_frsize, empty
 
 
-class OperatorCommands(OperatorActions, OperatorSettlement, OperatorSupervision):
+def upgrade_moved(volume) -> bool:
+    """Whether a synth Home's earlier files are in its before-upgrade folder; an unreadable record is not moved."""
+    from deerflow.spaces import upgrade_record
+
+    try:
+        with volume.filesystem() as filesystem:
+            found = upgrade_record.read(filesystem)
+    except upgrade_record.RecordUnreadable:
+        return False
+    return found is not None and found["phase"] == upgrade_record.COMPLETE
+
+
+class OperatorCommands(OperatorActions, OperatorSettlement, OperatorOwners):
     def __init__(self, *, files, agents, repository, runs, config, adapter=None, adapter_error=None, probe_error=None, fit=None, storage_reason=None, storage_text=None, home):
         self.files, self.agents, self.repository, self.runs, self.config = files, agents, repository, runs, config
         self.adapter, self.adapter_error, self.probe_error = adapter, adapter_error, probe_error
@@ -98,7 +111,8 @@ class OperatorCommands(OperatorActions, OperatorSettlement, OperatorSupervision)
             for name, model in (("instances", AgentInstanceRow), ("spaces", SpaceRow), ("bindings", SpaceBackingRow), ("links", StorageFeatureLinkRow)):
                 query = select(model)
                 if model is AgentInstanceRow:
-                    query = query.options(load_only(model.id, model.name, model.custody, model.owner_id, model.supervisor_id, model.home_id, model.status, model.generation, model.created_at, raiseload=True))
+                    columns = ("id", "name", "sharing", "owner_id", "previous_owner_id", "ownerless_reason", "ownerless_since", "home_id", "status", "generation", "created_at")
+                    query = query.options(load_only(*(getattr(model, name) for name in columns), raiseload=True))
                 result[name] = list((await session.scalars(query)).all())
             result["allowances"] = {kind: await storage_allowance(self.config.storage_spaces, self.files.catalog, self.files.registry._sf, kind, session=session) for kind in KINDS}
             if mode == "verify":
@@ -109,6 +123,7 @@ class OperatorCommands(OperatorActions, OperatorSettlement, OperatorSupervision)
                 result["mounts"] = list((await session.scalars(select(SpaceMountRow).join(SpaceAttachmentRow, SpaceAttachmentRow.id == SpaceMountRow.attachment_id).where(active))).all())
                 unresolved = select(AgentWorkRow.instance_id, func.count()).join(AgentWorkAttemptRow, AgentWorkAttemptRow.work_id == AgentWorkRow.id).where(AgentWorkAttemptRow.status.in_(UNRESOLVED)).group_by(AgentWorkRow.instance_id)
                 result["attempt_counts"] = dict((await session.execute(unresolved)).all())
+                result["shared_with"] = dict((await session.execute(select(AgentInstanceGrantRow.instance_id, func.count()).group_by(AgentInstanceGrantRow.instance_id))).all())
                 instance = RunRow.metadata_json["agent_instance_id"].as_string()
                 last = select(instance, func.max(RunRow.created_at)).where(RunRow.operation_kind == "run", instance.is_not(None)).group_by(instance)
                 result["last_runs"] = {identifier: utc_isoformat(at) for identifier, at in (await session.execute(last)).all()}
@@ -118,6 +133,8 @@ class OperatorCommands(OperatorActions, OperatorSettlement, OperatorSupervision)
                 result["file_operations_pending"] = await pending_count(session)
                 result["pending_operations"], cursor = await pending_page(session)
                 result["pending_operations_truncated"] = cursor is not None
+                _ownerless, above = await owner_counts(session, self.config.agents_api.synths_per_user)
+                result["owners_over_limit"] = len(above)
                 result["work_attempts_settled"] = await session.scalar(select(func.count()).select_from(AgentWorkEventRow).where(AgentWorkEventRow.action == "attempt_contained", AgentWorkEventRow.created_at >= since))
                 resolution = SpaceFileOperationRow.result["resolution"].as_string()
                 stamp = SpaceFileOperationRow.result["host_settled_at"].as_string()
@@ -125,7 +142,8 @@ class OperatorCommands(OperatorActions, OperatorSettlement, OperatorSupervision)
                 result["file_operations_settled"] = sum(host_settlement_time({"resolution": value, "host_settled_at": at}) >= since for value, at in (await session.execute(terminal)).all())
         return result
 
-    async def _slots(self, snapshot):
+    async def _slots(self, snapshot, moves=None):
+        """The slots as ``verify`` shows them; ``moves`` receives, per synth Home that verifies, whether its move is complete."""
         bindings = {row.slot_id: row for row in snapshot["bindings"]}
         spaces = {row.id: row for row in snapshot["spaces"]}
         agents = {row.home_id: row for row in snapshot["instances"]}
@@ -133,13 +151,15 @@ class OperatorCommands(OperatorActions, OperatorSettlement, OperatorSupervision)
         free = Counter()
         output = []
         allowances = snapshot["allowances"]
-        bound_counts = Counter(getattr(self.files.catalog.volumes.get(row.slot_id), "kind", None) for row in bindings.values())
+        bound_counts = Counter(canonical_kind(getattr(self.files.catalog.volumes.get(row.slot_id), "kind", None)) for row in bindings.values())
         for slot in sorted(set(self.files.catalog.volumes) | set(bindings)):
             spec, binding = self.files.catalog.volumes.get(slot), bindings.get(slot)
             space = spaces.get(binding.space_id) if binding is not None else None
             agent = agents.get(space.id) if space is not None else None
             link = links.get(space.id) if space is not None else None
+            # `kind` is what the inventory records; a slot not yet relabelled serves as a synth slot.
             kind = getattr(spec, "kind", None)
+            served = canonical_kind(kind)
             holder = agent.id if agent else "company" if link and link.namespace == "hm.company-space" else space.custodian_id if space else None
             entry = dict(
                 slot_id=slot,
@@ -147,7 +167,7 @@ class OperatorCommands(OperatorActions, OperatorSettlement, OperatorSupervision)
                 listed=spec is not None,
                 state="verified",
                 reason=None,
-                use=kind or ("assistant" if agent and agent.custody == "personal" else "employee" if agent else "company" if holder == "company" else "user"),
+                use=served or ("synth" if agent else "company" if holder == "company" else "user"),
                 holder_id=holder,
                 space_id=space.id if space else None,
                 space_status=space.status if space else None,
@@ -156,7 +176,9 @@ class OperatorCommands(OperatorActions, OperatorSettlement, OperatorSupervision)
                 empty=None,
             )
             try:
-                _proven, entry["used_bytes"], entry["empty"] = await run_file_io(inspect_operator_volume, self.files, binding, slot=slot, managed_home=agent is not None)
+                proven, entry["used_bytes"], entry["empty"] = await run_file_io(inspect_operator_volume, self.files, binding, slot=slot, managed_home=agent is not None)
+                if moves is not None and agent is not None:
+                    moves[agent.id] = await run_file_io(upgrade_moved, proven)
             except Exception as exc:
                 entry.update(state="unverified", reason=str(exc))
             if binding is not None:
@@ -167,8 +189,8 @@ class OperatorCommands(OperatorActions, OperatorSettlement, OperatorSupervision)
             elif entry["state"] == "unverified" or not entry["empty"]:
                 entry["use"] = "unclaimed"
             else:
-                free[kind] += 1
-                entry["use"] = "surplus" if kind in allowances and bound_counts[kind] + free[kind] > allowances[kind].allowed_key else "free"
+                free[served] += 1
+                entry["use"] = "surplus" if served in allowances and bound_counts[served] + free[served] > allowances[served].allowed_key else "free"
             output.append(entry)
         return output, allowances
 
@@ -197,7 +219,8 @@ class OperatorCommands(OperatorActions, OperatorSettlement, OperatorSupervision)
     async def _list(self, *, all=False):
         await self._require_daemon()
         snapshot = await self._snapshot()
-        slots, _allowances = await self._slots(snapshot)
+        moves = {}
+        slots, _allowances = await self._slots(snapshot, moves)
         by_space = {row["space_id"]: row for row in slots if row["space_id"] is not None}
         homes = {row.id: row for row in snapshot["spaces"]}
         unresolved = snapshot["attempt_counts"]
@@ -210,8 +233,6 @@ class OperatorCommands(OperatorActions, OperatorSettlement, OperatorSupervision)
             deleted_released += int(released)
             if released and not all:
                 continue
-            supervisor = await self.repository.get_user_by_id(row.supervisor_id)
-            owner = await self.repository.get_user_by_id(row.owner_id) if row.owner_id else None
             space = (
                 None
                 if home is None
@@ -229,7 +250,7 @@ class OperatorCommands(OperatorActions, OperatorSettlement, OperatorSupervision)
             )
             open_rows = [item for item in snapshot["attachments"] if item.phase != "fenced" and any(mount.space_id == row.home_id and mount.attachment_id == item.id for mount in snapshot["mounts"])]
             if len(open_rows) > 1:
-                raise RuntimeError("The AI agent has multiple open workspace records")
+                raise RuntimeError("The synth has multiple open workspace records")
             workspace = await self._workspace(open_rows[0]) if open_rows else None
             execution = reason = None
             if row.status not in ("provisioning", "deleted"):
@@ -248,13 +269,15 @@ class OperatorCommands(OperatorActions, OperatorSettlement, OperatorSupervision)
                 dict(
                     id=row.id,
                     name=row.name,
-                    custody=row.custody,
-                    kind="assistant" if row.custody == "personal" else "employee",
+                    sharing=row.sharing,
                     status=row.status,
                     created_at=utc_isoformat(row.created_at),
                     owner_id=row.owner_id,
-                    owner_live=None if row.custody == "company" else owner is not None and account_refusal(owner) is None,
-                    supervisor={"id": row.supervisor_id, "email": supervisor.email if supervisor else None, "live": supervisor is not None and account_refusal(supervisor) is None},
+                    previous_owner_id=row.previous_owner_id,
+                    ownerless_reason=row.ownerless_reason,
+                    ownerless_since=utc_isoformat(row.ownerless_since) if row.ownerless_since is not None else None,
+                    shared_with=snapshot["shared_with"].get(row.id, 0),
+                    upgrade_moved=moves.get(row.id, False),
                     space=space,
                     workspace=workspace,
                     execution=execution,
@@ -265,7 +288,7 @@ class OperatorCommands(OperatorActions, OperatorSettlement, OperatorSupervision)
                 )
             )
         await self._require_daemon()
-        return self._answer("list", f"{len(instances)} AI agents listed; {deleted_released} deleted and released", count=len(instances), deleted_released=deleted_released, instances=instances)
+        return self._answer("list", f"{len(instances)} synths listed; {deleted_released} deleted and released", count=len(instances), deleted_released=deleted_released, instances=instances)
 
     async def _verify(self):
         if self.storage_reason == "storage-pool-missing":
@@ -302,7 +325,8 @@ class OperatorCommands(OperatorActions, OperatorSettlement, OperatorSupervision)
 
         observed = await run_file_io(read, self.home)
         snapshot = await self._snapshot(mode="status", since=observed.started_at)
-        slots, allowances = await self._slots(snapshot)
+        moves = {}
+        slots, allowances = await self._slots(snapshot, moves)
         reason, text = self.storage_reason, self.storage_text
         host, workspaces, chats = None, None, None
         try:
@@ -333,12 +357,14 @@ class OperatorCommands(OperatorActions, OperatorSettlement, OperatorSupervision)
         storage = "unavailable" if reason else "incomplete" if failing or any(fit.missing.values()) else "ready"
         hold = await run_file_io(_hold)
         plan = self.config.storage_spaces.plan
-        execution, execution_reason = (
-            ("unavailable", "storage-unavailable") if storage == "unavailable" else ("none", "agents-none") if plan.ai_assistants_per_user == plan.ai_employees == 0 else ("held", "operator-hold") if hold else ("ready", None)
-        )
-        instances = {kind: dict.fromkeys(("provisioning", "active", "suspended", "archived", "deleted"), 0) for kind in ("assistant", "employee")}
+        execution, execution_reason = ("unavailable", "storage-unavailable") if storage == "unavailable" else ("none", "agents-none") if plan.synths == 0 else ("held", "operator-hold") if hold else ("ready", None)
+        instances = dict.fromkeys(("provisioning", "active", "suspended", "deleted", "ownerless", "private", "shared"), 0)
         for row in snapshot["instances"]:
-            instances["assistant" if row.custody == "personal" else "employee"][row.status] += 1
+            instances[row.status] += 1
+            if row.status != "deleted":
+                instances[row.sharing] += 1
+            if row.owner_id is None and row.status in ("active", "suspended"):
+                instances["ownerless"] += 1
         active = [row for row in snapshot["attachments"] if row.phase != "fenced"]
         foreign = Counter(row.host_id for row in active if host is not None and row.host_id != host)
         adopted = {(row.old_host_id, row.new_host_id) for row in snapshot["replacements"]}
@@ -350,16 +376,16 @@ class OperatorCommands(OperatorActions, OperatorSettlement, OperatorSupervision)
         await run_file_io(observed.require_current, self.home)
         return self._answer(
             "status",
-            f"storage {storage}; AI agents {execution}; {len(runs)} runs in flight",
+            f"storage {storage}; synths {execution}; {len(runs)} runs in flight",
             storage=storage,
             storage_reason=reason,
             execution=execution,
             reason=execution_reason,
             reason_text=text,
-            spaces={kind: {**asdict(value), "unverified": sum(row["kind"] == kind and row["state"] == "unverified" for row in slots), "capacity_bytes": capacities[kind]} for kind, value in allowances.items()},
-            per_user=plan.ai_assistants_per_user,
-            unclaimed={kind: sum(row["kind"] == kind and row["use"] == "unclaimed" for row in slots) for kind in KINDS},
-            surplus={kind: sum(row["kind"] == kind and row["use"] == "surplus" for row in slots) for kind in KINDS},
+            spaces={kind: {**asdict(value), "unverified": sum(canonical_kind(row["kind"]) == kind and row["state"] == "unverified" for row in slots), "capacity_bytes": capacities[kind]} for kind, value in allowances.items()},
+            per_user=self.config.agents_api.synths_per_user,
+            unclaimed={kind: sum(canonical_kind(row["kind"]) == kind and row["use"] == "unclaimed" for row in slots) for kind in KINDS},
+            surplus={kind: sum(canonical_kind(row["kind"]) == kind and row["use"] == "surplus" for row in slots) for kind in KINDS},
             reserved_bytes=sum(spec.max_bytes for spec in self.files.catalog.volumes.values()),
             required_bytes=sum(fit.required[kind] * capacities[kind] for kind in KINDS),
             headroom_bytes=fit.headroom_bytes,
@@ -367,6 +393,9 @@ class OperatorCommands(OperatorActions, OperatorSettlement, OperatorSupervision)
             shortfall={"missing": fit.missing, "missing_bytes": fit.missing_bytes, "fits": fit.fits} if any(fit.missing.values()) else None,
             hold=hold,
             instances=instances,
+            owners_over_limit=snapshot["owners_over_limit"],
+            # A Home that cannot be read now counts as not yet moved, as the Gateway treats it.
+            upgrade_moves_pending=sum(row.status != "deleted" and row.home_id is not None and not moves.get(row.id, False) for row in snapshot["instances"]),
             releases={"pending": sum(row["use"] == "releasing" for row in slots)},
             sandbox_slots={"limit": self.config.sandbox.replicas, "workspaces_running": workspaces, "chat_sandboxes_running": chats},
             runs_in_flight=len(runs),
@@ -491,7 +520,7 @@ async def operator_services(config, *, command, session_factory, discard=False):
             storage_text=text,
             home=get_paths().base_dir,
         )
-        if adapter is not None and command in ("close-workspace", "export", "supervise", "delete"):
+        if adapter is not None and command in ("close-workspace", "export", "delete"):
 
             @asynccontextmanager
             async def containment(attachments, captured):

@@ -34,7 +34,7 @@ from app.telegram_bots.work_stop_controls import WorkStopAdmissions
 from app.telegram_bots.work_view_delivery import WorkViewPlans
 from app.telegram_bots.work_view_reviews import WorkViewReviews
 from app.telegram_bots.work_view_sources import WorkViewReader
-from deerflow.agent_instances.contract import AgentConflict, AgentDenied
+from deerflow.agent_instances.contract import AgentConflict, AgentDenied, NotOwner, Ownerless
 from deerflow.utils.file_io import await_drained
 
 logger = logging.getLogger(__name__)
@@ -156,17 +156,22 @@ class WorkChatRuntime:
             guard = self.guard(channel, link)
             await guard.prepare()
             if word == "assign":
-                await self.assignment_commands.handle(channel, update, link, guard=guard)
-                return True
-            origin, _created = await self.host.outbox.inbox.accept(link, update, sanitized_input={"command": "work"})
+                origin = await self.assignment_commands.accept(update, link)
+            else:
+                origin, _created = await self.host.outbox.inbox.accept(link, update, sanitized_input={"command": "work"})
             if origin.route_complete:
                 return True
             try:
-                await self.views.command(link, origin, guard=guard)
+                if word == "assign":
+                    await self.assignment_commands.submit(link, origin, guard=guard)
+                else:
+                    await self.views.command(link, origin, guard=guard)
             except AgentDenied:
-                if origin.route_kind is not None:
+                # The synth was paused, or no longer shared with this person, since the message was taken in.
+                notice = getattr(self.host, "notice_instance_unavailable", None)
+                if origin.route_kind is not None or notice is None:
                     raise
-                await self.assignment_commands.notice(link, origin, "work.need_inspect", guard=guard)
+                await notice(link)
             return True
 
         result = await await_drained(perform())
@@ -218,7 +223,7 @@ class WorkChatRuntime:
         if row.kind not in {"work_start", "assign_start", "assign_save"} or notice is None:
             return False
         key, _identity = await self.host.authority.instance_lifecycle(link)
-        if key not in {"agent.paused", "agent.retired", "access.agent_off"}:
+        if key not in {"agent.paused", "access.agent_off"}:
             return False
         async with self.host.outbox.sessions() as reader:
             selected = await reader.get(TelegramCallbackRow, row.id)
@@ -386,7 +391,7 @@ class WorkChatRuntime:
                 controller = self.assignment_admissions if assignment else self.stops if row.kind == "stop_attempt" else self.starts
                 try:
                     act = await controller.stage(link, row.id, **scope)
-                except (AgentDenied, CeilingRefused):
+                except (AgentDenied, NotOwner, Ownerless, CeilingRefused):
                     if await self.denials.offer(link, row, guard=guard, query_id=query_id):
                         return True
                     raise

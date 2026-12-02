@@ -11,6 +11,7 @@ import secrets
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
@@ -20,7 +21,7 @@ import httpx
 from _storage_spaces_test_support import FixtureCatalog
 from _telegram_bot_test_support import ManualClock, RecordingRequest, update_payload
 from _telegram_compose_turn_support import BOT, OWNER, PERSON, ProviderWire, _answer_every_call, _delivered, _finish
-from _telegram_repository_test_support import code_of
+from _telegram_repository_test_support import code_of, hold
 from fastapi import FastAPI
 from langgraph.checkpoint.memory import InMemorySaver
 from sqlalchemy import select
@@ -44,7 +45,7 @@ from app.telegram_bots.config import load_config
 from app.telegram_bots.deployment import CopyGuard
 from app.telegram_bots.gateway_client import GatewayClientOwner
 from app.telegram_bots.supervisor import TelegramSupervisor
-from deerflow.agent_instances.contract import DefinitionSnapshot, Refusal
+from deerflow.agent_instances.contract import Refusal
 from deerflow.agent_instances.conversations import AgentConversations
 from deerflow.agent_instances.directory import InstanceDirectory
 from deerflow.agent_instances.runtime import InstanceSandboxProvider
@@ -54,6 +55,7 @@ from deerflow.config.paths import Paths, paths_scope
 from deerflow.extensions import get_loaded_extensions, load_extensions, set_loaded_extensions
 from deerflow.features.plugins import with_default_features
 from deerflow.persistence import models  # noqa: F401 -- register complete SQL metadata
+from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.base import Base
 from deerflow.persistence.channel_connections.sql import ChannelConnectionRepository
 from deerflow.persistence.spaces.files import SpaceBackingRow
@@ -138,6 +140,15 @@ class WorkerProviderWire(ProviderWire):
         )
 
 
+COLLEAGUE = "00000000-0000-4000-8000-000000000c01"
+
+
+async def _owner_account(sessions, instance_id):
+    """The account of the synth's owner now."""
+    async with sessions() as reader:
+        return await reader.scalar(select(UserRow).join(AgentInstanceRow, AgentInstanceRow.owner_id == UserRow.id).where(AgentInstanceRow.id == instance_id))
+
+
 @asynccontextmanager
 async def installed_worker(e, monkeypatch, tmp_path, *, custody="personal"):
     config = await asyncio.to_thread(app_config.get_app_config)
@@ -146,6 +157,7 @@ async def installed_worker(e, monkeypatch, tmp_path, *, custody="personal"):
     users = SQLiteUserRepository(e.sf)
     async with e.sf.begin() as writer:
         writer.add(UserRow(id=OWNER, email="work-worker@example.com", password_hash="unusable-fixture", system_role="admin" if custody == "company" else "user"))
+        writer.add(UserRow(id=COLLEAGUE, email="work-colleague@example.com", password_hash="unusable-fixture", system_role="user"))
     monkeypatch.setattr(deps, "_cached_repo", users)
     monkeypatch.setattr(deps, "_cached_local_provider", LocalAuthProvider(users))
     human = storage_spaces.human_lookup(users)
@@ -161,9 +173,9 @@ async def installed_worker(e, monkeypatch, tmp_path, *, custody="personal"):
         actor=owner,
         creation_id=uuid4().hex,
         name="Documentation assistant",
-        custody=custody,
-        supervisor=owner,
-        definition=DefinitionSnapshot.capture(owner_id=OWNER, config={"name": "analyst", "skills": [], "mcp_plugins": [], "work_policy": {"enabled": True}}, soul="Review documentation and report verified findings."),
+        sharing="private" if custody == "personal" else "shared",
+        brief="Review documentation and report verified findings.",
+        settings={"skills": [], "work_policy": {"enabled": True}},
     )
     async with e.sf() as reader:
         backing = await reader.scalar(select(SpaceBackingRow).where(SpaceBackingRow.space_id == instance.home_id))
@@ -173,6 +185,10 @@ async def installed_worker(e, monkeypatch, tmp_path, *, custody="personal"):
         # Actual execution authority supplies every binding and output root.
         assert bound.instance.id == instance.id and bound.authority.instances.files is files
         await bound.validate()
+        # As the real preparation does, make the run's own folders before it starts.
+        for key in ("workspace_path", "uploads_path", "outputs_path"):
+            folder = home / bound.thread_paths[key].removeprefix("/mnt/spaces/home/")
+            await asyncio.to_thread(folder.mkdir, parents=True, exist_ok=True)
         sandbox = SimpleNamespace(id="directory-prepared", close=lambda: None, release_command_scope=lambda _owner: None, requires_container_recycle=False, execution_outcome_uncertain=False)
         return InstanceSandboxProvider(bound, sandbox, app_config=app_config, skill_revision="directory-fixture")
 
@@ -298,6 +314,8 @@ async def installed_worker(e, monkeypatch, tmp_path, *, custody="personal"):
             link = await host.links.get(link.id)
             assert link.state == "connected" and link.telegram_user_id == PERSON, link.state
             result = SimpleNamespace(e=e, app=app, host=host, manager=manager, link=link, channel=channel, clock=clock, normal=normal, home=home, instance=instance, gateway=gateway, http_errors=errors, held_errors=held_errors)
+            result.hold = partial(hold, next_owner=COLLEAGUE)
+            result.owner_account = partial(_owner_account, e.sf, instance.id)
             await asyncio.wait_for(_delivered(e, host, clock), 30)
             yield result
         finally:

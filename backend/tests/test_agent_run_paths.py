@@ -20,10 +20,13 @@ from deerflow.agent_instances.conversations import AGENT_EXECUTION_CONTEXT_KEY, 
 from deerflow.agent_instances.run_paths import run_paths, translate_command, translate_path
 
 HOME = "/mnt/spaces/home"
-OTHER = {"workspace_path": f"{HOME}/elsewhere", "uploads_path": f"{HOME}/elsewhere/uploads", "outputs_path": f"{HOME}/elsewhere/outputs"}
+LIBRARY = f"{HOME}/library"
+# The folder of the conversation the default execution runs in.
+WORK = f"{HOME}/conversations/chat"
+OTHER = {"workspace_path": f"{HOME}/elsewhere", "uploads_path": f"{HOME}/elsewhere/uploads", "outputs_path": f"{HOME}/elsewhere/outputs", "library_path": LIBRARY}
 FOLDERS = {
-    "one": {"workspace_path": f"{HOME}/one", "uploads_path": f"{HOME}/one/uploads", "outputs_path": f"{HOME}/one/outputs"},
-    "two": {"workspace_path": f"{HOME}/two", "uploads_path": f"{HOME}/two/in", "outputs_path": f"{HOME}/two/out"},
+    "one": {"workspace_path": f"{HOME}/one", "uploads_path": f"{HOME}/one/uploads", "outputs_path": f"{HOME}/one/outputs", "library_path": LIBRARY},
+    "two": {"workspace_path": f"{HOME}/two", "uploads_path": f"{HOME}/two/in", "outputs_path": f"{HOME}/two/out", "library_path": LIBRARY},
 }
 
 
@@ -90,6 +93,18 @@ def the_runs_client(monkeypatch):
     monkeypatch.setattr(sandbox_tools, "ensure_sandbox_initialized", lambda runtime: runtime.client)
 
 
+def test_each_conversation_and_each_attempt_works_in_its_own_folder_beside_the_library():
+    base = make_execution()
+    other = replace(base, thread_id="other")
+    attempt = replace(base, work=SimpleNamespace(work_id="w" * 32))
+    assert base.thread_paths == {"workspace_path": WORK, "uploads_path": f"{WORK}/uploads", "outputs_path": f"{WORK}/outputs", "library_path": LIBRARY}
+    assert other.thread_paths["workspace_path"] == f"{HOME}/conversations/other" and other.thread_paths["library_path"] == LIBRARY
+    folder = f"{HOME}/assignments/{'w' * 32}"
+    assert attempt.thread_paths == {"workspace_path": folder, "uploads_path": folder, "outputs_path": f"{folder}/outputs", "library_path": LIBRARY}
+    # A helper carries its parent's execution, and so its folder.
+    assert base.for_helper().thread_paths == base.thread_paths
+
+
 def _calls(runtime, name):
     """One call of each file tool on the compatibility name *name*."""
     base = f"/mnt/user-data/{name}"
@@ -101,7 +116,7 @@ def _calls(runtime, name):
     sandbox_tools.grep_tool.func(runtime, "x", base)
 
 
-@pytest.mark.parametrize("name,folder", [("workspace", HOME), ("uploads", f"{HOME}/uploads"), ("outputs", f"{HOME}/outputs")])
+@pytest.mark.parametrize("name,folder", [("workspace", WORK), ("uploads", f"{WORK}/uploads"), ("outputs", f"{WORK}/outputs")])
 def test_every_file_tool_reaches_the_file_the_link_led_to(name, folder):
     client = Client()
     _calls(_runtime(_execution(), client), name)
@@ -117,9 +132,9 @@ def test_a_real_path_and_the_shared_mount_are_sent_as_they_are():
 
 
 def test_the_gate_that_reads_before_a_write_reads_the_same_file():
-    client = Client({f"{HOME}/outputs/a.txt": "current"})
+    client = Client({f"{WORK}/outputs/a.txt": "current"})
     assert sandbox_tools.read_current_file_content(_runtime(_execution(), client), "/mnt/user-data/outputs/a.txt") == "current"
-    assert client.sent == [f"{HOME}/outputs/a.txt"]
+    assert client.sent == [f"{WORK}/outputs/a.txt"]
 
 
 def test_two_runs_of_one_workspace_each_resolve_their_own_folder_on_every_interleaved_call():
@@ -146,7 +161,7 @@ def test_saved_thread_state_naming_another_folder_changes_nothing():
         _calls(runtime, "workspace")
         sandbox_tools.bash_tool.func(runtime, "cat /mnt/user-data/outputs/a", "", None, "call")
         assert all("elsewhere" not in sent and "/etc" not in sent for sent in client.sent)
-        assert f"cat {HOME}/outputs/a" in client.sent[-1]
+        assert f"cat {WORK}/outputs/a" in client.sent[-1]
 
 
 def test_the_async_tools_take_the_same_path(monkeypatch):
@@ -158,7 +173,7 @@ def test_the_async_tools_take_the_same_path(monkeypatch):
 
     monkeypatch.setattr(sandbox_tools, "_run_sync_tool_after_async_sandbox_init", direct)
     asyncio.run(sandbox_tools.read_file_tool.coroutine(runtime, "/mnt/user-data/uploads/a.txt"))
-    assert client.sent == [f"{HOME}/uploads/a.txt"]
+    assert client.sent == [f"{WORK}/uploads/a.txt"]
 
 
 # ---------------------------------------------------------------------------
@@ -169,19 +184,19 @@ def test_the_async_tools_take_the_same_path(monkeypatch):
 @pytest.mark.parametrize(
     "command,sent",
     [
-        ("ls /mnt/user-data/workspace", f"ls {HOME}"),
-        ("ls /mnt/user-data/workspace/", f"ls {HOME}/"),
-        ("python a.py --in='/mnt/user-data/uploads/a b.csv'", f"python a.py --in='{HOME}/uploads/a b.csv'"),
-        ('cat "/mnt/user-data/outputs/r.md"; echo ok', f'cat "{HOME}/outputs/r.md"; echo ok'),
-        ("x=/mnt/user-data/outputs/a:/mnt/user-data/uploads/b", f"x={HOME}/outputs/a:{HOME}/uploads/b"),
-        ("cat <<'E' > /mnt/user-data/outputs/s.sh\ncp /mnt/user-data/uploads/a .\nE", f"cat <<'E' > {HOME}/outputs/s.sh\ncp {HOME}/uploads/a .\nE"),
-        ("(cd /mnt/user-data/workspace)", f"(cd {HOME})"),
-        ("echo `ls /mnt/user-data/outputs` $(ls /mnt/user-data/uploads)", f"echo `ls {HOME}/outputs` $(ls {HOME}/uploads)"),
-        ('python -c "print(\\"/mnt/user-data/outputs\\")"', f'python -c "print(\\"{HOME}/outputs\\")"'),
-        ("cat /mnt/user-data/uploads/a\\ b.csv /mnt/user-data/uploads/*.csv", f"cat {HOME}/uploads/a\\ b.csv {HOME}/uploads/*.csv"),
-        ("sed 's#/mnt/user-data/outputs#x#' a", f"sed 's#{HOME}/outputs#x#' a"),
-        ("cat file:///mnt/user-data/uploads/a", f"cat file://{HOME}/uploads/a"),
-        ("tar czf /mnt/user-data/outputs/x.tgz -C /mnt/user-data/workspace .", f"tar czf {HOME}/outputs/x.tgz -C {HOME} ."),
+        ("ls /mnt/user-data/workspace", f"ls {WORK}"),
+        ("ls /mnt/user-data/workspace/", f"ls {WORK}/"),
+        ("python a.py --in='/mnt/user-data/uploads/a b.csv'", f"python a.py --in='{WORK}/uploads/a b.csv'"),
+        ('cat "/mnt/user-data/outputs/r.md"; echo ok', f'cat "{WORK}/outputs/r.md"; echo ok'),
+        ("x=/mnt/user-data/outputs/a:/mnt/user-data/uploads/b", f"x={WORK}/outputs/a:{WORK}/uploads/b"),
+        ("cat <<'E' > /mnt/user-data/outputs/s.sh\ncp /mnt/user-data/uploads/a .\nE", f"cat <<'E' > {WORK}/outputs/s.sh\ncp {WORK}/uploads/a .\nE"),
+        ("(cd /mnt/user-data/workspace)", f"(cd {WORK})"),
+        ("echo `ls /mnt/user-data/outputs` $(ls /mnt/user-data/uploads)", f"echo `ls {WORK}/outputs` $(ls {WORK}/uploads)"),
+        ('python -c "print(\\"/mnt/user-data/outputs\\")"', f'python -c "print(\\"{WORK}/outputs\\")"'),
+        ("cat /mnt/user-data/uploads/a\\ b.csv /mnt/user-data/uploads/*.csv", f"cat {WORK}/uploads/a\\ b.csv {WORK}/uploads/*.csv"),
+        ("sed 's#/mnt/user-data/outputs#x#' a", f"sed 's#{WORK}/outputs#x#' a"),
+        ("cat file:///mnt/user-data/uploads/a", f"cat file://{WORK}/uploads/a"),
+        ("tar czf /mnt/user-data/outputs/x.tgz -C /mnt/user-data/workspace .", f"tar czf {WORK}/outputs/x.tgz -C {WORK} ."),
     ],
 )
 def test_the_names_are_translated_in_the_text_of_a_command(command, sent):
@@ -258,20 +273,28 @@ def test_a_helper_works_in_its_parents_folder():
 # ---------------------------------------------------------------------------
 
 
-def test_presenting_accepts_both_names_of_the_runs_outputs_and_stores_the_same_form():
+@pytest.mark.parametrize(
+    "path,stored",
+    [
+        ("/mnt/user-data/outputs/r/a.md", f"{HOME}/two/out/r/a.md"),
+        (f"{HOME}/two/out/r/a.md", f"{HOME}/two/out/r/a.md"),
+        ("/mnt/user-data/uploads/a.md", f"{HOME}/two/in/a.md"),
+        (f"{HOME}/two/a.md", f"{HOME}/two/a.md"),
+        (f"{LIBRARY}/plans/a.md", f"{LIBRARY}/plans/a.md"),
+    ],
+)
+def test_presenting_accepts_any_file_of_the_runs_folder_or_the_library_and_stores_its_real_path(path, stored):
     from deerflow.tools.builtins.present_file_tool import resolve_presented_filepath
 
-    runtime = _runtime(_execution("two"), Client())
-    for path in ("/mnt/user-data/outputs/r/a.md", f"{HOME}/two/out/r/a.md"):
-        virtual, actual = resolve_presented_filepath(runtime, path)
-        assert virtual == "/mnt/user-data/outputs/r/a.md" and str(actual) == f"{HOME}/two/out/r/a.md"
+    virtual, actual = resolve_presented_filepath(_runtime(_execution("two"), Client()), path)
+    assert virtual == stored and str(actual) == stored
 
 
-@pytest.mark.parametrize("path", [f"{HOME}/one/outputs/a.md", f"{HOME}/two/a.md", f"{HOME}/two/out/../a.md", f"{HOME}/two/out", "/mnt/user-data/outputs/", "/mnt/user-data/uploads/a.md", "/mnt/user-data/shared/a.md"])
-def test_presenting_refuses_what_is_not_in_the_runs_outputs(path):
+@pytest.mark.parametrize("path", [f"{HOME}/one/outputs/a.md", f"{HOME}/before-upgrade/outputs/a.md", f"{HOME}/two/out/../a.md", f"{HOME}/two", f"{LIBRARY}", "/mnt/user-data/outputs/", "/mnt/user-data/shared/a.md", f"{HOME}/a.md"])
+def test_presenting_refuses_what_is_not_in_the_runs_folder_or_the_library(path):
     from deerflow.tools.builtins.present_file_tool import resolve_presented_filepath
 
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match=f"Only files in {HOME}/two or the library can be presented"):
         resolve_presented_filepath(_runtime(_execution("two"), Client()), path)
 
 
@@ -301,8 +324,17 @@ def test_view_image_reads_the_runs_file_and_keeps_the_name_the_model_gave(image_
     assert client.sent == [f"{HOME}/one/uploads/a.png"]
 
 
-@pytest.mark.parametrize("path", ["/mnt/user-data/uploads/../../one/a.png", "/mnt/user-data/shared/a.png", f"{HOME}/one/uploads/a.png"])
-def test_view_image_accepts_no_more_than_it_did(image_run, path):
+def test_view_image_accepts_the_real_path_of_the_runs_own_file(image_run):
+    from deerflow.tools.builtins.view_image_tool import _view_image_authorized
+
+    runtime, client = image_run
+    command = _view_image_authorized(runtime, f"{HOME}/one/uploads/a.png", "call")
+    assert f"{HOME}/one/uploads/a.png" in command.update["viewed_images"]
+    assert client.sent == [f"{HOME}/one/uploads/a.png"]
+
+
+@pytest.mark.parametrize("path", ["/mnt/user-data/uploads/../../one/a.png", "/mnt/user-data/shared/a.png", f"{HOME}/two/in/a.png", f"{HOME}/before-upgrade/a.png", f"{HOME}/one/uploads/../../two/a.png"])
+def test_view_image_accepts_no_more_than_the_runs_folder_and_the_library(image_run, path):
     from deerflow.tools.builtins.view_image_tool import _view_image_authorized
 
     runtime, client = image_run

@@ -16,7 +16,7 @@ from test_work_execution import activation
 from test_work_execution import execution as execution
 
 from deerflow.agent_instances.contract import AgentDenied, ExecutionUnavailable
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
+from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow
 
 
@@ -24,7 +24,7 @@ from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow
 def enabled_api(monkeypatch, request):
     from deerflow.config import agents_api_config
 
-    monkeypatch.setattr(agents_api_config, "_agents_api_config", agents_api_config.AgentsApiConfig(enabled=True, ai_assistants_per_user=10, ai_employees=10))
+    monkeypatch.setattr(agents_api_config, "_agents_api_config", agents_api_config.AgentsApiConfig(enabled=True, synths=10, synths_per_user=10))
     if "single_connection" in request.node.name:
         import _storage_spaces_test_support as support
 
@@ -70,7 +70,7 @@ async def test_late_reply_admission_rechecks_grants_then_execution_before_storag
     service, admitted, _row, sf = execution
     if revoked:
         async with sf() as session, session.begin():
-            await session.delete(await session.get(AgentInstanceGrantRow, (admitted.instance.id, "alice")))
+            (await session.get(AgentInstanceRow, admitted.instance.id)).owner_id = "bob"
     probe = AsyncMock(return_value=SimpleNamespace(execution="unavailable", reason="operator-hold"))
     service.agents.execution_probe = probe
     storage = AsyncMock(side_effect=AssertionError("Unavailable or hidden runs must not reach storage"))
@@ -113,7 +113,7 @@ async def test_http_new_work_activation_refuses_before_storage_attempt_and_launc
     service, admitted, row, sf = execution
     if revoked:
         async with sf() as session, session.begin():
-            await session.delete(await session.get(AgentInstanceGrantRow, (admitted.instance.id, "alice")))
+            (await session.get(AgentInstanceRow, admitted.instance.id)).owner_id = "bob"
     service.agents.execution_probe = AsyncMock(return_value=SimpleNamespace(execution="unavailable", reason="operator-hold"))
     storage = AsyncMock(side_effect=AssertionError("Must refuse before storage"))
     monkeypatch.setattr("deerflow.agent_instances.runtime.admit_storage", storage)
@@ -202,6 +202,18 @@ async def test_work_capacity_counts_hidden_attempts_but_projects_only_inspectabl
     capacity = response.json()["work_capacity"]
     assert capacity["max"] == 3 and capacity["in_use"] == 2
     assert capacity["running"] == [{"instance_id": admitted.instance.id, "instance_name": admitted.instance.name, "work_id": row["id"], "objective": row["objective"], "started_at": None, "requester_id": "alice"}]
+
+
+@pytest.mark.asyncio
+async def test_work_capacity_shows_nobody_the_work_of_a_deleted_synth_that_is_still_stopping(execution):
+    from app.gateway.routers.agent_work import _work_capacity
+
+    service, admitted, row, sf = execution
+    service.agents.residents = SimpleNamespace(work_max=lambda: 3, attempts_in_flight=lambda: [{"attempt_id": None, "instance_id": admitted.instance.id, "work_id": row["id"], "requester_id": "alice", "started_at": None}])
+    assert len((await _work_capacity(service.agents, admitted.requester))["running"]) == 1
+    async with sf() as session, session.begin():
+        (await session.get(AgentInstanceRow, admitted.instance.id)).status = "deleted"
+    assert await _work_capacity(service.agents, admitted.requester) == {"max": 3, "in_use": 1, "running": []}
 
 
 @pytest.mark.asyncio

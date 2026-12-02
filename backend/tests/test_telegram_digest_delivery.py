@@ -110,7 +110,6 @@ async def test_digest_final_provider_read_refuses_any_changed_member_or_authorit
     from app.gateway import authz
     from app.telegram_bots import work_digest_delivery as module
     from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
     from deerflow.persistence.agent_instances.work import AgentWorkEventRow
     from deerflow.persistence.telegram_bots.model import TelegramCallbackRow, TelegramPersonSettingsRow
 
@@ -155,7 +154,7 @@ async def test_digest_final_provider_read_refuses_any_changed_member_or_authorit
                     control = await writer.scalar(select(TelegramCallbackRow).where(TelegramCallbackRow.group_id == parent.parts[0]["callback_group_id"]))
                     control.target_id = "f" * 32
                 else:
-                    (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.link.owner_user_id))).permissions = 1
+                    await e.db.hold(writer, e.instance.id, e.link.owner_user_id, None)
             changed.append(True)
         return held
 

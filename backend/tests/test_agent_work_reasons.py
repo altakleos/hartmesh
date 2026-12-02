@@ -13,7 +13,7 @@ from test_work_execution import activation, run_record
 from test_work_execution import execution as execution
 
 from app.gateway.routers.agent_instances import InstanceRoute
-from deerflow.agent_instances.contract import AgentConflict, AgentDenied
+from deerflow.agent_instances.contract import AgentConflict, AgentDenied, NotOwner, WorkRefused
 from deerflow.agent_instances.work_execution_contract import ReportWork
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow
 
@@ -34,7 +34,7 @@ def test_reason_preserves_exception_arguments(exception):
     [
         (AgentConflict, "work-changed", 409, {"detail": "Existing sentence", "reason": "work-changed"}),
         (AgentConflict, None, 409, {"detail": "Existing sentence"}),
-        (AgentDenied, "grant-required", 404, {"detail": "Agent instance is unavailable"}),
+        (AgentDenied, "grant-required", 404, {"detail": "This synth is not available.", "reason": "unavailable"}),
     ],
 )
 async def test_http_reason_preserves_denial_privacy(kind, reason, status, body):
@@ -162,13 +162,9 @@ async def test_latest_terminal_event_clears_note_even_after_unrelated_events(exe
         ({"generation": 99, "definition_revision": "changed"}, "execution-stale"),
         ({"definition_revision": "changed"}, "execution-stale"),
         ({"work_definition": "changed"}, "brief-changed"),
-        ({"enabled": False}, "work-off"),
     ],
 )
-async def test_activation_mandate_refusal_precedence(execution, monkeypatch, changes, reason):
-    from types import SimpleNamespace
-    from unittest.mock import AsyncMock
-
+async def test_activation_mandate_refusal_precedence(execution, changes, reason):
     from deerflow.persistence.agent_instances.model import AgentInstanceRow
     from deerflow.persistence.agent_instances.work import AgentWorkRow
 
@@ -179,13 +175,13 @@ async def test_activation_mandate_refusal_precedence(execution, monkeypatch, cha
         for key, value in changes.items():
             if key == "work_definition":
                 record.definition_revision = value
-            elif key != "enabled":
+            else:
                 setattr(parent, key, value)
-        monkeypatch.setattr(service.work, "_policy", AsyncMock(return_value=SimpleNamespace(enabled=changes.get("enabled", True))))
         with pytest.raises(AgentDenied) as caught:
             await service._admit(session, admitted, parent, record)
     assert caught.value.reason == reason
-    assert str(caught.value) == "Work requires an active reconciled mandate"
+    paused = "Analyst is paused, so its assignments cannot start or change until alice resumes it."
+    assert str(caught.value) == (paused if reason == "agent-not-active" else "Work requires an active reconciled mandate")
 
 
 @pytest.mark.asyncio
@@ -221,11 +217,16 @@ async def test_activation_revision_and_identity_reasons(execution):
 
 
 @pytest.mark.asyncio
-async def test_activation_requires_exact_conversation(execution):
+async def test_no_attempt_runs_in_another_assignments_conversation(execution):
+    from test_agent_work_records import delegate
+
     service, admitted, row, _ = execution
+    other = await delegate(service.work, admitted.instance)
+    elsewhere = await admitted.authority.assignment(actor=ALICE, instance_id=admitted.instance.id, work_id=other["id"])
+    execution_there = await admitted.authority.execution(actor=ALICE, thread_id=elsewhere["thread_id"])
     with pytest.raises(AgentDenied) as caught:
-        await service.reserve(execution=admitted, work_id=row["id"], request=activation(admitted, row).model_copy(update={"thread_id": operation()}))
-    assert caught.value.reason == "conversation-mismatch"
+        await service.reserve(execution=execution_there, work_id=row["id"], request=activation(admitted, row))
+    assert caught.value.reason == "conversation-changed"
 
 
 def test_revision_exhaustion_reason():
@@ -241,10 +242,7 @@ def test_revision_exhaustion_reason():
 
 
 @pytest.mark.asyncio
-async def test_delegation_codes_keep_existing_authority_and_sentences(work, monkeypatch):
-    from types import SimpleNamespace
-    from unittest.mock import AsyncMock
-
+async def test_delegation_codes_keep_existing_authority_and_sentences(work):
     from _storage_spaces_test_support import BOB
 
     from deerflow.agent_instances.work_contract import DelegateWork, WorkSource
@@ -264,19 +262,15 @@ async def test_delegation_codes_keep_existing_authority_and_sentences(work, monk
     await refused(ALICE, body.model_copy(update={"objective": "Another guide"}), AgentConflict, "operation-mismatch", "Operation identity belongs to another actor, Work or request")
     await refused(ALICE, body.model_copy(update={"operation_id": operation(), "responsibility": "missing"}), AgentConflict, "responsibility-unknown", "Responsibility is absent from the adopted mandate")
     await refused(ALICE, body.model_copy(update={"operation_id": operation(), "review_required": False}), AgentConflict, "review-required", "The adopted policy requires review")
-    await refused(ALICE, body.model_copy(update={"operation_id": operation(), "sources": [WorkSource(space_id=operation(), path="guide.txt")]}), AgentDenied, "source-unavailable", "Source is unavailable")
+    not_shared = "Only files from Analyst's library, from its assignments or from Company shared can be given to an assignment. Save the file to the library first."
+    await refused(ALICE, body.model_copy(update={"operation_id": operation(), "sources": [WorkSource(space_id=operation(), path="guide.txt")]}), WorkRefused, "source-not-shared", not_shared)
+    await refused(BOB, body.model_copy(update={"operation_id": operation(), "priority": "urgent"}), NotOwner, "not-owner", "Only alice, who owns Analyst, can do this.")
     async with sf() as session, session.begin():
-        (await session.get(AgentInstanceGrantRow, (instance.id, "bob"))).permissions = 3
-    await refused(BOB, body.model_copy(update={"operation_id": operation(), "priority": "urgent"}), AgentDenied, "manage-required", "Assignment overrides require Manage plus Inspect")
+        await session.delete(await session.get(AgentInstanceGrantRow, (instance.id, "bob")))
+    await refused(BOB, body.model_copy(update={"operation_id": operation()}), AgentDenied, "not-visible", "Work requires current instance visibility")
     async with sf() as session, session.begin():
-        (await session.get(AgentInstanceGrantRow, (instance.id, "bob"))).permissions = 1
-    await refused(BOB, body.model_copy(update={"operation_id": operation()}), AgentDenied, "grant-required", "Work requires Inspect and the relevant Use or Manage grant")
-    with monkeypatch.context() as patch:
-        patch.setattr(service, "_policy", AsyncMock(return_value=SimpleNamespace(enabled=False)))
-        await refused(ALICE, body.model_copy(update={"operation_id": operation()}), AgentConflict, "work-off", "New Work requires an active AI employee with an enabled adopted Work policy")
-        async with sf() as session, session.begin():
-            (await session.get(AgentInstanceRow, instance.id)).status = "suspended"
-        await refused(ALICE, body.model_copy(update={"operation_id": operation()}), AgentConflict, "agent-not-active", "New Work requires an active AI employee with an enabled adopted Work policy")
+        (await session.get(AgentInstanceRow, instance.id)).status = "suspended"
+    await refused(ALICE, body.model_copy(update={"operation_id": operation()}), WorkRefused, "agent-not-active", "Analyst is paused, so its assignments cannot start or change until alice resumes it.")
     assert first["revision"] == 1
 
 
@@ -332,17 +326,4 @@ async def test_pending_lifecycle_refuses_delegation_and_activation(execution):
     with pytest.raises(AgentDenied) as caught:
         await service.reserve(execution=admitted, work_id=row["id"], request=activation(admitted, row))
     assert caught.value.reason == "lifecycle-pending"
-    assert str(caught.value) == "Lifecycle containment is pending"
-
-
-@pytest.mark.asyncio
-async def test_first_work_context_requires_inspect_with_code(execution):
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
-
-    _service, admitted, _row, sf = execution
-    async with sf() as session, session.begin():
-        (await session.get(AgentInstanceGrantRow, (admitted.instance.id, "alice"))).permissions = 1
-    with pytest.raises(AgentDenied) as caught:
-        await admitted.authority.context_admission(admitted, mark_work=True)
-    assert caught.value.reason == "grant-required"
-    assert str(caught.value) == "Work context requires current Inspect"
+    assert str(caught.value) == "Something else is being done to Analyst right now. Try again when it has finished."

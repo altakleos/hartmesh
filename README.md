@@ -74,55 +74,55 @@ host restores or finishes the removal from its journal and publication record.
 For a legacy Shared directory, preserve its private `.shared-state` folder
 together with Shared storage and the publication database when backing up or restoring.
 
-[Persistent agent instances](docs/AGENT_EXECUTION.md) add resident non-login
-identities, personal/company custody, adopted custom definition revisions and
-stable Storage Spaces homes, created before the first chat. The opt-in management
+[Synths](docs/AGENT_EXECUTION.md) have their own persistent storage and a brief.
+A private synth is for its owner. The owner of a shared synth can give colleagues
+access. A shared synth can keep working for those colleagues while it has no owner. The opt-in management
 API supports inspection, generation-checked rename and instance conversations.
 Those conversations use the adopted definition and one qualified Docker Home
-across chats, with current Use/Inspect/Manage grants. They inherit no requester
+across chats, for its owner and the people it is shared with. They inherit no requester
 files, private skills, memory or credentials. When the operator enables company
-connections, an instance manager can give an assistant or employee a selected
-company HTTP or SSE connection. People who can chat or inspect see its name and host.
-Employees can still propose and report work in Telegram with no company connections.
+connections, the owner of a synth can switch a selected company HTTP or SSE
+connection on for it. Everyone with access sees its name and host. No tool from a
+person's own connections reaches a synth, whoever is talking to it.
+Synths can still propose and report work in Telegram with no company connections.
 DeerMem facts and summaries use a
 separate instance scope, with current audience checks and stale-write fencing.
+A synth has one memory, used for everyone it answers; only its owner reads or
+changes it. The step that writes it is told the synth's brief and the name of
+the person each message came from.
 The direct Home file APIs accept uploads up to 64 MiB before or during a run,
 reuse identical files and preserve different files under numbered names. Authorized
 humans can edit a loaded revision, create folders, rename and remove files without
 starting a workspace. Writes retain human attribution and recheck current access.
 After an operator closes a workspace, the next message confirms its original
 containment before preparing a replacement; uncertain cleanup keeps it unavailable.
-See [the file API](docs/AGENT_EXECUTION.md#direct-agent-file-writes). My assistants
-and AI employees provide role-based setup and separate Conversations, Files, Work,
-Memory, Access and Settings tabs. Conversations show the AI identity and supervisor;
-attachments save immediately in the agent's files. **From a conversation** in
+See [the file API](docs/AGENT_EXECUTION.md#direct-agent-file-writes). Open **Synths**
+for Conversations, Files and Assignments. The owner also has Settings for its brief,
+people, connections, memory and Telegram. Attachments save to their conversation’s folder. **From a conversation** in
 the attach menu copies a file presented in another chat. In a personal chat,
-you can also browse an agent’s conversations when you have **Can see all work**,
-including conversations a colleague started. The composer shows the source
+you can also browse the agent conversations you are in. The composer shows the source
 conversation beside the attachment. You can also paste a conversation link
 into the composer and ask about that conversation on your next turn. In an
 ordinary personal chat, ask the assistant to bring over a file from a linked
 answer. A confirmation shows the copied filename, and the copy stays in the
 receiving chat's uploads. Giving a file
-to an AI assistant or employee asks for confirmation. The copy stays in the
-agent's files, and anyone who can chat with the agent can ask about it.
-If a manager gives the agent a company connection, it can send the copy to that
-service without asking you first.
-Colleagues with Can chat alone see produced filenames; opening files requires
-Can see all work. Managers can
-update the brief and access, pause, retire or delete the AI assistant or AI employee.
+to a synth asks for confirmation. The copy stays in the receiving conversation’s
+folder. Only its participants can open it. Save to library makes a copy available
+to everyone with access to the synth. If the owner enables a company connection,
+the synth can send files it reads to that service. The owner can update the brief
+and sharing, pause, resume or delete the synth.
 Messages that supply a valid time zone give the model the person's current local
 date and UTC offset without adding that context to the saved conversation.
-Normal AI assistant and AI employee conversations can offer a web-page link when
+Synth conversations can offer a web-page link when
 a task belongs in the web app; the receiving client resolves it with current access.
 Work shows starting, running, stopped and interrupted attempts, with explicit
 Resume. Attention routes questions to eligible people by name; a reply starts no run.
 Qualified workspaces support the provider's restricted network and read-only
 Shared binding alongside Home, without publishing a sandbox or relay port.
 The Compose bundle enables managed storage and agent creation by default: ten
-account seats, one AI assistant per person and ten company AI employee places.
-It prepares 31 GiB plus disk headroom; these are allowances, not created agents.
-Read the [upgrade preflight](deploy/compose/README.md#upgrading-from-release-45) before upgrading.
+account seats and ten places for agents, at most five of them owned by one person.
+It prepares 21 GiB plus disk headroom; these are allowances, not created agents.
+Read the [upgrade preflight](deploy/compose/README.md#upgrading-to-synths) before upgrading.
 Required CI now checks 27 shipped-bundle storage and agent journeys,
 including Work outcomes, concurrent ordinary chat, idle workspace reuse and
 interrupted-attempt containment. Native CI uses real resident admission and
@@ -151,43 +151,35 @@ The run API distinguishes a Gateway shutdown from a human Stop. Shutdown records
 its reason before cancelling active runs; a run that finishes during shutdown
 keeps its outcome.
 
-AI employees, AI assistants and their helpers use the tools authorized for each
+Synths and their helpers use the tools authorized for each
 run. Installed or configured middleware keeps its hooks. Its tool declarations
 apply to ordinary personal conversations. On deployments that use delta
 checkpoints, a middleware that restores tool declarations when copied can
 prevent an instance run from starting. Updating its copy behavior restores
 the run. Existing conversations remain readable.
 
-The AI employee's runtime guidance describes its admitted persistent Home and
+A synth’s runtime guidance describes its working folder, library and
 available file tools. Files survive conversations; clearing recalled memory does
 not remove them. Presenting an output registers a mutable reference: viewing and
-downloading it still require current access to see all the agent's work.
+downloading it still require current access to the conversation or file area.
 A registered reference does not certify a completed download or immutable bytes.
-Memory-bearing and cross-requester copied history require current Inspect;
-references and branches check their destination audience before copying context.
-`/workspace/instances` provides creation, conversations, adopted definitions,
-supervision, Use/Inspect/Manage access and scoped memory controls. Suspend, archive
-and remove retain Home data and human grants while qualified storage containment
-stops the environment; uncertain outcomes remain visibly pending. Restore rechecks
-current rights. Explicit company copies start with a separate empty Home and memory;
-transfer selected files through Spaces and memory through export/import. Existing
-default/custom-agent chats retain their behavior.
+A conversation with a synth is read only by the people in it. Anyone in it can add a
+colleague who has access, who then reads all of it, and can take it off their own list;
+the last person's removal deletes it. Each message records who sent it, and only that
+person edits it or has it answered again. It is not read into another conversation.
+`/workspace/synths` lists synths and offers creation. Pausing keeps files, sharing
+and readable conversations while the host stops the workspace. Uncertain outcomes
+remain pending. Resuming rechecks current rights. New synths start with their own
+empty files and memory.
 
-[Work records](docs/AGENT_WORK.md) let authorized humans delegate objectives,
-set success criteria and manage an AI employee’s shared commitments across
-conversations. Enable Work in a custom definition’s settings, then explicitly
-adopt that definition for the instance. **Work on this** and **Resume** explicitly
-start an AI employee attempt; saving an assignment or response never starts a run.
-If Work is switched off during a save, its private card explains the refusal and
-keeps the original retry; only current managers receive a settings link.
-The bundled `hartmesh-work-proposals` extension lets a company AI employee ask
-a manager to turn tracked assignments on or off during a web conversation.
-Open the employee’s **Settings** to review the proposed value, adopted revision
-and effective assignment rules. A manager who owns the source definition and
-has Home administration can adopt the change when the employee is idle.
-Adoption changes this employee's settings and creates zero assignments.
-Existing deployments can enable the extension using its entry in
-`config.example.yaml` and restarting the Gateway.
+[Assignments](docs/AGENT_WORK.md) let everyone with access to a synth give it
+objectives with success criteria, see them all, and start work on them; every synth
+takes them, with no switch. **Work on this** and **Resume** explicitly
+start an attempt, in the assignment's own conversation, which everyone with access
+reads; saving an assignment or response never starts a run. The owner edits,
+decides, accepts and answers the synth's questions. An assignment names files of the
+synth's library, of its assignments or of Company shared; files of a conversation
+are copied to it when it is given from there.
 
 The Work page separates progress, blockers, execution attempts and human review.
 A reviewer’s request-for-changes note stays in later attempts’ context until the
@@ -196,10 +188,10 @@ In an agent bot, Start on an assignment awaiting review opens the current full
 review, including permitted result files, even with proactive notifications off.
 Review controls become available after the complete reply arrives; accepting a
 result still requires confirmation.
-An unadmitted Start in an agent bot shows the agent's current paused or retired
+An unadmitted Start in an agent bot shows the agent's current paused
 status, with the existing access-loss notice taking precedence.
 Change and Withdraw explain lost permissions when pressed. A denied Stop keeps
-the original attempt and identifies its requester only with current Inspect.
+the original attempt and identifies its requester only with current access.
 If permissions change after a preview, Start and Save explain missing access
 without showing assignment contents. Restored access requires another press.
 Saved Starts report current lifecycle and execution-readiness refusals. When
@@ -211,30 +203,30 @@ reissuing the command. Typed Stop replies remain tied to every selected attempt.
 Restoring Stop access offers a full preview and requires a new press.
 A Retry on an unknown operation explains current permission loss while preserving
 that operation and its original execution. Known committed results remain visible.
-A requester can retry their own unfinished physical Stop without Manage access;
+A requester can retry their own unfinished physical Stop without being the owner;
 the original target and run-cancellation permission still apply.
-Retry also reports a paused or retired agent and lost chat/read access. A known
-receipt is recovered while paused only when current read access still permits it.
-Current Inspect grants control Work visibility. In Work and Attention, select a
+Retry also reports a paused agent and lost access. A known
+receipt is recovered while paused only when current access still permits it.
+Current access controls Work visibility. In Work and Attention, select a
 referenced filename to open that file if you still have read access to its Space.
 Uncertain execution requires qualified containment and explicit recovery.
 The Work command API can stop one exact running attempt without cancelling the
-assignment. It requires the run cancellation capability and current Inspect,
-plus Manage or Use as that attempt's requester. Delayed cancellation stays tied
+assignment. It requires the run cancellation capability, and the owner or
+that attempt's requester with current access. Delayed cancellation stays tied
 to the original attempt; its acknowledgment keeps Stop pending until that attempt
 settles. Work attempts run autonomously:
-questions go through `report_work` to the supervisor, and blocked workspace
+questions go through `report_work` to the owner, and blocked workspace
 connections are denied and marked on the tool result while the attempt continues.
 Bounded details added by tool middleware remain in saved conversation results;
 the terminal output inventory confirms the enriched artifact when it is retained.
-Interactive agent conversations offer human managers temporary site approval;
+Interactive agent conversations offer the owner temporary site approval;
 ordinary chats retain their existing network approval options.
-AI assistants and employees read blocked-site events through their prepared
+Synths read blocked-site events through their prepared
 workspace provider, so manager prompts and denied-result details reach the same
 conversation path without reading another workspace's events.
-[Attention](docs/HUMAN_INPUT_REQUESTS.md) gives human collaborators addressed
-requests for information, decisions and review, with current-access counts,
-routing recovery and attributed replies. Responses never start an AI employee
+[Attention](docs/HUMAN_INPUT_REQUESTS.md) gives a synth's owner its
+requests for information, decisions and review, and everyone with access a view of
+them, with current-access counts and attributed replies. Responses never start a
 run. Domain rules remain in skills and optional trusted plugins.
 
 The [Storage Spaces foundation](docs/STORAGE_SPACES.md) adds stable resource
@@ -403,7 +395,7 @@ hashes and saved figures, and requires an explicit rebuild when they differ.
 Default actions prioritize review of any computed warnings before acting on
 the figures; clean reports still offer business suggestions.
 See the [business-report guide](skills/public/business-report/SKILL.md). Saved report preferences now use validated, revision-checked
-read/save/patch/reset operations. Qualified AI employee Home retains them across
+read/save/patch/reset operations. A qualified synth’s storage retains them across
 conversations; one-report overrides preserve saved defaults. Open the saved preference count in a report preview to see which choices applied to that draft. Independent procedure
 and supplier examples plus an optional human-input plugin exercise the same
 platform capabilities. See [consumer qualification and its evidence limits](docs/AI_EMPLOYEE_QUALIFICATION.md).
@@ -444,7 +436,8 @@ project definitions, their conversation membership and active shelf documents,
 plus saved server-side notification, model, chat-mode and reasoning preferences.
 These accompany conversations, personal files, custom skills, memory, schedules
 and agents. If you used Telegram, `telegram.json` holds your settings, your bots
-without their tokens, and a list of what you did from them without its content.
+without their tokens, and a list of what you did from them without its content;
+a synth appears there only while you have access to it.
 Deleted projects, trashed documents and other users' work are excluded. The
 archive's README and manifest identify skipped files and the contents of each
 download part.
@@ -452,7 +445,7 @@ download part.
 With managed Compose storage enabled, the export reads conversation files,
 My Files and current project documents from your assigned personal storage.
 Custom skills and saved settings retain their existing storage. Company files,
-AI employee Home files, orphan folders and private processing files are excluded.
+Synth files, orphan folders and private processing files are excluded.
 The export requires current personal-storage access through preparation and
 download; missing or unverified storage refuses the export without using legacy
 file folders.
@@ -738,7 +731,7 @@ fences, including unclosed fences, in complete and streamed replies.
    `make support-bundle`. The command prints reporter next steps, writes a
    `*-issue-summary.md` file to paste into the issue, a `*-issue-draft.md` file
    for AI-assisted issue filing, and an optional evidence zip under
-   `.deer-flow/support-bundles/`. If an AI assistant files the issue, start from
+   `.deer-flow/support-bundles/`. If a coding agent files the issue, start from
    the draft and replace every REQUIRED placeholder instead of inventing missing
    facts. Attach the zip only if a maintainer asks for it, or if the summary
    alone is not enough. Maintainers and AI triage tools can start with
@@ -1077,12 +1070,11 @@ It does not start an unused sandbox provider solely for cleanup.
 
 Backend processes automatically pick up `config.yaml` changes on the next config access, so model metadata updates do not require a manual restart during development.
 
-Configuration version 54 accepts optional `storage_spaces.plan` counts and GiB
-capacities, AI assistant/AI employee counts under `agents_api`, and deployment-owned
-role briefs under `ui.roles`. The Compose bundle enables managed storage and
-agent provisioning at the defaults; other deployments configure their backing explicitly. Role
-briefs describe an AI employee's work through configuration and skills. They
-do not grant permissions. See `config.example.yaml` for the fields and
+Configuration version 67 accepts optional `storage_spaces.plan` counts and GiB
+capacities, synth limits under `agents_api`, and deployment-owned starting points
+under `ui.roles`. The Compose bundle enables managed storage and synth provisioning
+at the defaults. Other deployments configure their backing explicitly. A starting
+point supplies brief text and settings for the owner to edit. See `config.example.yaml` for the fields and
 [the changelog](CHANGELOG.md#unreleased) for the accompanying database schema changes.
 
 The backend image includes an operator CLI for preparing and maintaining
@@ -1105,35 +1097,33 @@ files. While an image fails verification, `/health` reads `incomplete` rather th
 
 With managed storage enabled, the backend also provides
 `python -m app.gateway.agent_instances` for operator inspection and recovery.
-Its commands list AI assistants and AI employees, report storage/execution
-status, verify slots, close a workspace, export files, recover an orphaned AI
-employee's supervisor, delete an orphaned AI agent, acknowledge a replaced Docker
-host, and settle one interrupted file operation. Every response is one JSON line;
+Its commands list synths, report storage and execution status, verify slots,
+close a workspace, export files, assign an owner, delete an eligible synth,
+acknowledge a replaced Docker host, and settle an interrupted file operation. Every response is one JSON line;
 exit 2 means recovery or Gateway settlement remains unfinished. See
 [the command guide](docs/STORAGE_SPACES.md#ai-agent-operator-commands) before recovery.
 
-When a Home file change is interrupted, other employees can keep working while
+When a Home file change is interrupted, other synths can keep working while
 the service checks the affected workspace. Once active work ends, maintenance
 can close that workspace and check whether the file change took effect. The
 next turn starts a fresh workspace. Closing stops background programs, which
 can leave a file unfinished. The service restores access to a Home root
-only after verifying its current employee, mounted volume, and private binding.
+only after verifying its current synth, mounted volume, and private binding.
 If an upload, edit, rename, or delete loses its response, **Check again** reads
 the original operation's status. An unknown outcome calls for inspecting the
 current files before submitting a new change.
 
-If a file change has been pending for five minutes, a manager with **Can see
-all work** can open the employee’s **Files** tab, inspect the affected path
+If a file change has been pending for five minutes, the owner can open the
+synth’s **Files** tab, inspect the affected path
 and choose **Accept the files as they are**. This closes the workspace and
 keeps the files in their current state. A running program can leave a file
 unfinished. A reply already in progress may still arrive. For an assignment,
 check its status before continuing. Check the destination folder before
-repeating the file change. The tab confirms when the employee can work again
+repeating the file change. The tab confirms when the synth can work again
 after checking both the Home and execution availability. An interrupted
 backup or restore needs support.
 
-If a workspace repeatedly loses access to its Home, AI assistants and AI
-employees can remain unavailable. Ask the provider to stop the affected
+If a workspace repeatedly loses access to its storage, the synth can remain unavailable. Ask the provider to stop the affected
 workspace and repair its Home.
 
 Preparation also publishes a private `.native-creates` directory outside storage
@@ -1203,8 +1193,8 @@ reserves capacity before committing a new attempt; exact retries reuse its recei
 A new activation waits for routine workspace checks to finish.
 Shutdown drains pending launches before stopping their workers. The existing
 minute-long maintenance cycle retries qualification, closes eligible workspaces
-and completes authorized releases for every Space kind. Explicit Compose AI
-assistant and AI employee counts now take effect when managed storage is enabled.
+and completes authorized releases for every Space kind. Compose controls the
+number of synths and their storage capacity.
 Startup logs distinguish prepared storage from agent execution readiness. Failed
 resident initialization logs bounded error types and source locations without
 exception values or tenant contents, while agent execution remains unavailable.
@@ -1228,11 +1218,9 @@ Creation respects the configured allowance, counts unfinished and paused agents,
 and assigns files from the matching kind of prepared slot. Exact creation retries
 retain their identity and files. Default activation remains staged separately.
 
-The management API supports separate AI assistant and AI employee lists, role
-templates, activity and execution status, and paginated conversations. Inspect
-permits shared conversation and running-work details; Use alone keeps conversation
-reads within the caller's existing access. Company administrators can inventory
-AI employees without gaining access to their files or conversations. Role templates
+The management API supports synth lists filtered by ownership, role starting
+points, activity and execution status, and paginated conversations. Access
+permits running-work details; a conversation is read by the people in it. Role templates
 come from the tenant bundle's optional `roles.json`, falling back to `ui.roles`;
 an empty list deliberately removes the templates. Only enabled public skills are
 offered. Templates carry no permissions.
@@ -1240,15 +1228,8 @@ offered. Templates carry no permissions.
 People lookup requires an interactive session. It searches literal address
 prefixes when registration is closed and exact addresses when registration is
 open. Unfinished setup attempts appear separately from the normal agent list.
-A manager can remove them, and maintenance removes attempts older than 24 hours,
+Their creator can remove them, and maintenance removes attempts older than 24 hours,
 reclaiming any assigned Space after containment and cleanup are confirmed.
-
-In a web conversation, a company employee can propose turning tracked assignments
-on or off. In the employee’s **Settings**, a manager with inspection access can
-review the proposed change, its definition revision and the resulting assignment
-policy. Adoption also requires the current definition owner and administrator
-access to the employee’s Home. The manager can decline an outdated proposal
-and ask for a new one.
 
 An operator hold or unavailable execution blocks new conversations, replies,
 Work activations and lifecycle changes before durable admission. Current grants
@@ -1257,21 +1238,19 @@ an agent or abandoning its lifecycle operation remains possible when only its
 files Space is unverified. Generic Space actions cannot archive or delete the
 files of an agent that still exists. Work records expose execution availability,
 workspace readiness and containment receipts; capacity counts include hidden
-assignments while their details require Inspect.
+assignments while their details require access.
 
-Deleting an AI assistant or AI employee marks its files deleted atomically, then
-tries to reclaim its typed storage slot. The response reports `space_released`;
-uncertain cleanup stays charged for maintenance to retry. Deleted agents cannot
-be restored. Access changes map Inspect to file reading/export, and Inspect plus
-Manage to file administration; chat-only members receive no file grant. Managers
-can send `only_if_idle: true` to refuse a change while a run is in flight.
+Deleting a synth marks its files deleted atomically, then tries to reclaim its
+storage slot. The response reports `space_released`. Uncertain cleanup stays
+charged for maintenance to retry. The owner can send `only_if_idle: true` to
+refuse deletion while a run is in flight.
 
-Releasing a disabled account also deletes its personal AI assistants and marks
-their bound files for cleanup, preserving company AI employees. An unfinished
+Releasing a disabled account deletes its private synths and marks their files for
+cleanup. Shared synths keep their files and remain available to their colleagues. An unfinished
 creation without a files Space is removed with its grants. Unknown cleanup
 outcomes keep capacity charged until containment and release are confirmed.
 
-Managed AI employee preparation records its original container, networks and
+Managed synth preparation records its original container, networks and
 qualified mounts before activation. Reuse checks that same prepared environment.
 If unrelated chat cleanup changes native accounting during that check, maintenance
 requalifies and retries once without replacing the workspace or interrupting its
@@ -1352,16 +1331,14 @@ account assignment, seat release, pending cleanup and whole-disk snapshot restor
 Turning an account off retains its seat and files; permanent release uses the
 operator account tool, and storage becomes reusable only after verified cleanup.
 
-`/api/features` reports storage readiness, account seats, AI assistant/AI employee
-allowances and the caller's file readiness. `/health` reports storage and agent
+`/api/features` reports storage readiness, account seats, synth allowances and the caller's file readiness. `/health` reports storage and agent
 status without exposing counts or paths. Deployments can disable generic Space
 creation while keeping host assignment available.
 
-The Compose profile reads seven optional storage settings and runs a bounded
-preparation one-shot from the same pinned backend image. An absent key means
-its default: ten seats, one AI assistant per person, ten company AI employees and
-1 GiB per slot. There is no storage-off key; setting both agent counts to zero
-keeps personal/company files enabled. The data disk must be a shared
+The Compose profile reads optional storage settings and runs a bounded
+preparation step from the same pinned backend image. The defaults are ten seats,
+ten synths overall, up to five owned by one person, and 1 GiB per slot. Setting
+`HARTMESH_SYNTHS=0` keeps personal and company files enabled. The data disk must be a shared
 mount even with those settings absent; see the
 [Compose pre-flight check](deploy/compose/README.md#storage-and-agents). Gateway
 startup uses the same image for a bounded mount-only call. Timed-out calls remain
@@ -2020,12 +1997,12 @@ requires Linux atomic directory exchange; unsupported hosts leave the old pack
 unchanged. Restart the
 Gateway after promotion or upgrade to refresh every worker's catalog.
 
-A new employee or personal assistant conversation can open before its first reply
-without waiting for the agent’s tools to finish loading.
+A new synth conversation can open before its first reply without waiting for
+its tools to finish loading.
 
-While signed in, you can leave an assistant’s or AI employee’s Files tab during an upload and return to its original folder to see the result. If the connection drops, HartMesh checks the original operation and shows the filename the Home saved. Changing accounts or losing access clears the transfer from view.
+While signed in, you can leave a synth’s Files tab during an upload and return to its original folder to see the result. If the connection drops, HartMesh checks the original operation and shows the filename the Home saved. Changing accounts or losing access clears the transfer from view.
 
-Personal chats, custom agents and schedules use the MCP connections configured for them. When company connections are enabled, a manager grants a connection to a specific personal AI assistant or AI employee on that agent’s **Access** tab. That agent can use the grant in conversations, assignments, work started by a package the operator has approved, and the final reply for an unattended large job. Each of those uses can call the service without asking for permission first. Anyone who can chat with the agent can ask it to send information it can read, including conversations, attachments, its files and the company’s Shared folder. The agent can also act on information returned by an outside service. Give only the connections the work needs and use a service account with limited rights. The service sees that account regardless of who asked. Helpers have no connection of their own. An administrator’s changes apply from the next action. Telegram shows the agent’s answers. Open the conversation on the web for connection activity.
+Personal chats, custom agents and schedules use their configured MCP connections. When company connections are enabled, a synth’s owner can switch selected company connections on under **Settings**. Everyone with access sees the connection names and hosts. The synth can use a company connection without asking first, using the service account configured for it. A person who uses the synth can ask it to send information it can read to the connected service. Helpers and personal connections are excluded. Open the conversation on the web for connection activity.
 
 Inline MCP audio results are not supported. Stdio tools report an explicit error, matching HTTP/SSE tools, rather than treating base64 audio as a successful text result.
 When durable MCP background tasks are enabled, agents can use `list_background_tasks(status="failed")` or `status="input_required"` to find failed tasks or tasks awaiting input in the current chat. Other supported statuses are `submitted`, `working`, `completed`, and `cancelled`; omitting the status preserves existing behavior. The database applies the filter before limiting results to the 20 most recent matching tasks. When combined with `active_only=true`, both filters apply: active statuses are `submitted`, `working`, and `input_required`, so terminal statuses return an empty list. `GET /api/threads/{thread_id}/mcp-tasks` supports the same `status` and `active_only` filters before its `limit` (default 50, range 1–100); for example, `?status=failed&limit=20`. Unknown statuses return 422, and omitting the filters preserves the existing response.
@@ -2065,7 +2042,7 @@ next to the composer while a chat runs, then **Send update**; **Stop current
 task** still stops the run. Pending updates are listed above the composer, where
 each can be removed while it waits or sent again after the run ends. The controls
 appear only when the Gateway stores run inputs and the running turn is an ordinary
-chat: a chat with an AI assistant or employee, a scheduled run and other autonomous
+chat: a chat with a synth, a scheduled run and other autonomous
 runs keep the usual wait. A run that a queued or re-sent update starts is followed
 in the open chat, as is one started from another tab, and **Stop current task**
 cancels it. Opening a chat later never replays a run that has already ended.
@@ -2148,49 +2125,51 @@ successful connection records the local Docker engine when its ID is available. 
 template can start on a new engine. An installation with current or previous
 bot connections keeps its host protection. See the [Compose operator guide](deploy/compose/README.md#a-copy-of-a-deployment).
 
-Assistant and employee pages offer Connect Telegram, Open in Telegram, or
+Synth pages offer Connect Telegram, Open in Telegram, or
 Telegram settings according to the current bot state. The header explains
 current access, policy and execution availability. A paused agent or busy files
 alone does not prevent connecting. Rename and delete dialogs explain the effects
 on connected bots; a new conversation offers the same connection flow.
 
-Settings lists the ordinary chat, assistants, employees and custom agents, with
+Settings lists the ordinary chat, synths and custom agents, with
 inaccessible owned bots retained at the end. Discovery waits for complete lists
 and current access before opening setup. Setup explains shared readers and
 protected delivery, retires late replies after access changes, and offers the
 first currently connectable next target. Deletion notices remain visible until
 Settings closes. Agent avatars share Telegram bot initials and colors.
 
-In an assistant or employee chat, starting a new conversation keeps the agent’s
+In a synth chat, starting a new conversation keeps the synth’s
 memory, files and assignments. After **Confirm** or **Confirm and resume**, the
 decision receipt shows what you chose and when you decided, in your Telegram
 settings timezone. A protected availability notice reveals the assignment after
 you tap **Show**. Starting it requires a separate press.
 
-On an employee's Access tab, managers can allow Telegram, prevent forwarding and
-saving, or turn it off after confirming the connected-bot count. This policy
-remains editable during an execution hold. Personal assistants follow their
-existing access settings.
+Every synth has a Telegram setting. Its owner can allow Telegram, prevent forwarding
+and saving, or turn it off after confirming the connected-bot count; the people it is
+shared with read the setting, and a synth without an owner keeps it. It remains
+editable during an execution hold.
 
-Assistant and employee list preparation reads the bound person’s discovery page,
-filters chat access and shows at most twenty agents, with the person’s own
-assistants first. Names link to the person’s bot or its Telegram settings row.
-Role and Work details require permission to inspect; waiting counts include only
-questions the person can answer. Queued lists recheck access before delivery,
-and obsolete lists retire without delaying later replies. The ordinary bot offers
-`/assistants` and `/employees`; `/work`, `/assign` and `/status` point to those
-chats without starting an assignment. Existing bots receive the updated command
-menu at their next start.
+The ordinary bot offers `/synths`, which lists at most twenty synths: those the person
+owns first, then those shared with them. Names link to the person’s bot or its Telegram
+settings row. Waiting counts include only questions the person can answer, which are
+those of the synths they own. Queued lists recheck access before delivery,
+and obsolete lists retire without delaying later replies. `/work`, `/assign` and
+`/status` point to those chats. Starting an assignment requires a separate action.
+Every bot receives the updated command menu at the next start.
+
+The first message and `/privacy` say who reads the conversation. On a shared synth they
+also say what it remembers and who can see that; a private synth says that nobody but
+its owner can use it. A person a synth is no longer shared with reads only that the
+synth is not available to them, and their chat works again when it is shared again.
 
 Account-policy checks and run configuration preparation keep file reads off the
 Gateway event loop so Telegram admission can continue serving other requests.
 When the Gateway stops, it waits for Telegram bot-link and delivery-queue
 writes to commit or roll back and return their database connections.
 
-Connected AI assistants and AI employees can now message you when a question,
-result or problem needs your attention. Reply to questions, review complete
-results and files, decide, accept results, request changes, or pass a question to
-an eligible colleague. Decisions and acceptance require explicit confirmation;
+Connected synths can message you when a question,
+result or problem needs your attention. The owner replies to questions, reviews complete
+results and files, decides, accepts results and requests changes. Decisions and acceptance require explicit confirmation;
 answering a question never starts or resumes an assignment. Type `/work` (or
 `/status`) to list assignments and open their details. Detail cards offer Start,
 Resume and Stop when your current access allows them. Use `/assign` followed by
@@ -2198,7 +2177,13 @@ your instructions, or answer its prompt with text or voice, to review a private
 draft before saving or starting it. A result's suggested next step, including
 on a reviewer’s result card, offers
 Make this an assignment: review and edit its private draft, then explicitly Save
-or Start it. Change and Withdraw open their own previews;
+or Start it. This works for everyone who has access to the synth, whoever owns it
+now, as long as the result on the card is still current: once the result has been
+accepted, the press tells everyone that nothing is waiting on it. Without access,
+the press says the synth is not available. When your account lacks the permission to
+start, change or withdraw, the reply says so; when it lacks the permission to answer,
+decide, accept, ask for changes or stop, the reply says the account does not have
+the permission and to ask an administrator. Neither names the owner. Change and Withdraw open their own previews;
 an Edit prompt also accepts a voice note and shows its transcript with the revised
 draft. Saving an edit or confirming withdrawal is a separate gesture. Stopping targets the selected attempt;
 a newer attempt cannot inherit an earlier cancellation request. An acknowledgement
@@ -2216,11 +2201,12 @@ part is delivered, and retains its original event through restart.
 If an assignment changes before you press Start, the bot shows its complete
 current preview and asks for a new Start press. An older button without a saved
 assignment version also refreshes the preview before it can start work.
-If execution or conversation context changes during admission, Start can make
-a bounded recovery while preserving the assignment you approved. An uncertain
-launch retains its original operation; Cancel fences its recovery too.
+Start runs the assignment in its own conversation. If the synth changes during
+admission, Start can make one bounded recovery while preserving the assignment you
+approved. An uncertain launch retains its original operation; Cancel fences its recovery
+too. A Start saved before the upgrade is not sent: the chat says so, and you start again.
 Eligible saved answers, decisions and requests for changes also offer Resume
-beneath the current preview. Managers can open Change after a cannot-help reply
+beneath the current preview. The owner can open Change after a cannot-help reply
 or an attempt that ended without a result; saving the edit remains a separate press.
 When an answer and running assignments are active, `/stop` offers The answer,
 an assignment, or Everything. With only assignments, choose one or Everything
@@ -2228,15 +2214,14 @@ when several can be stopped. Choices retain their original targets through
 restart; a later answer or attempt cannot inherit them. Expired choices require
 a new gesture, while an uncertain cancellation keeps its original receipt.
 Ordinary messages continue into the conversation when no assignment prompt is waiting.
-When Work is enabled and you can inspect the agent, a handover can produce a
-proposed assignment card. Start now, Save for later and Edit remain explicit
+A handover can produce a proposed assignment card. Start now, Save for later and Edit remain explicit
 choices; Just answer continues in the same conversation. The proposal itself
 saves no assignment and starts no work.
 Agent-bot menus put `/work` and `/assign` first; `/status` remains a typed alias.
 Existing connected bots receive the updated menu at their next start.
 
-Capacity counts include every occupied place. Running-assignment details require
-access to inspect the corresponding assistant or employee; missing start dates
+Capacity counts include every occupied place. Running assignment details require
+access to the corresponding synth. Missing start dates
 or requesters stay unknown.
 When a Start is waiting for a place, the bot offers a fresh Start button when
 capacity becomes available. This service message arrives even with proactive
@@ -2271,7 +2256,8 @@ prompt and displaying the heard text before the complete review card and its con
 
 ![Assignment proposal in a synthetic conversation](docs/images/assignment-proposal.png)
 
-Notifications follow current access and the employee's Telegram policy. Protected
+Notifications follow current access and the synth's Telegram policy. A question goes
+to the synth's owner, in the chat, the morning summary and the count of waiting items. Protected
 notifications reveal their details only after Show, and their files remain
 protected. Digests combine related notices, progress messages follow the current
 attempt, and optional morning summaries show completed work and items waiting
@@ -2295,9 +2281,9 @@ a baseline without announcing old questions or results. Later restarts preserve
 unread events and pending delivery. The first summary can include questions
 that still need you, subject to your preferences and current access.
 
-Instance site-permission cards require current Manage access when planned, sent
-and answered. Withdrawing Manage keeps an unsent card from appearing and prevents
-its buttons from submitting another answer; the person is directed to a manager.
+Site-permission cards of a synth go to its owner, checked when planned, sent
+and answered. Another owner keeps an unsent card from appearing and prevents
+its buttons from submitting another answer; the person is directed to the owner.
 Cards still come only from a verified pending network request.
 When a site is blocked without a card, the completed reply is followed by notices
 for at most three distinct sites. Each notice explains how the recipient can ask
@@ -2305,10 +2291,9 @@ for access; it grants no permission and creates no action record.
 If the turn ends with a question or permission card, its files and controls arrive
 first. Answering that question does not cancel an earlier blocked-site notice.
 
-Employee Telegram policy can be read and stored through the browser-session API
-by a person with both Manage and Inspect. Personal assistants use their access
-settings instead. The browser-session API now accepts instance bots after current
-chat access, employee policy and execution readiness checks, before validating
+A synth's Telegram policy is stored through the browser-session API by its owner.
+The browser-session API accepts a synth's bots after current
+access, policy and execution readiness checks, before validating
 the token. It rechecks access and policy in the atomic writer. The host publication
 path checks the
 connecting person's current access and original instance conversation binding,
@@ -2323,49 +2308,49 @@ reply. Unavailable execution closes the message without downloading its files
 or starting a conversation; withdrawn chat access takes precedence.
 After a restart, saved files keep their completion receipts and interrupted file
 writes offer an explicit retry. Recovery does not download or write them again.
-The instance file-export boundary requires the recipient's current Inspect and
-Space read/export permissions. It reads the original Home directly, without
+The instance file-export boundary requires the recipient's current access. It reads the original Home directly, without
 requiring a running workspace. Saved output plans reserve each unknown-size
 file's maximum before reading; albums split to fit the configured memory budget.
 The sender holds that reservation through export and Telegram delivery, rechecking
-file access and content protection after limiter waits. A person without Inspect
+file access and content protection after limiter waits. A person without access
 receives the text answer and a plain file-access explanation. Only Space
 contention retries automatically; other failures offer the appropriate saved
-notice or explicit Send again control.
-Instance presentation names the assistant or employee, explains who can read
+notice or explicit Send again control. If the synth's files are still being
+changed after those retries, the notice says so and asks you to open the file on
+the web in a few minutes.
+The chat names the synth, explains who can read
 the conversation, and offers web links according to the person's access.
-Role labels require permission to inspect the adopted definition.
-Stored employee policy also governs existing instance links: protected messages
+The stored policy also governs existing instance links: protected messages
 carry Telegram's content protection, and switching Telegram off stops polling.
 Restoring it discards messages accumulated while it was off.
-Instance links survive lost chat access, a pause, retirement, and temporary
+Synth bot links survive lost access, a pause, and temporary
 service failure. A confirmed deletion removes each link and leaves an owner-only
 unseen notice in Telegram settings (subject to event retention). Renames refresh each bot's public
 name and picture. Instance run failures distinguish capacity waits from restart,
 file-maintenance and startup failures. Full-files replies offer file navigation
-only to a current manager who can inspect the files. Before a run starts,
+to readers based on their current access. Before a run starts,
 unavailable execution keeps the message for an explicit retry; a conversation
 limit waits for up to two minutes and can be cancelled. Messages still waiting
-when chat access is withdrawn or the assistant is paused or retired are closed
+when access is withdrawn or the synth is paused are closed
 without starting a run; restoring access does not resend them. A busy response from
 the run service rechecks that same conversation and instance before selecting
 a wait or a manual-retry reply. While an instance workspace starts, the chat
 shows its starting status and updates the line after 30 seconds. A second
 consecutive startup failure adds guidance on whom to ask for help. Interrupted
-answers explain a manager's restart or a provider's file repair from the original
-run's structured error. Repair replies offer Files to readers who can inspect it,
+answers explain an owner’s restart or a provider’s file repair from the original
+run's structured error. Repair replies offer Files to readers with access,
 and keep the original message for an explicit retry. Provider names use the public
 product identity; native diagnostic text is never included.
 
 Each person can connect a Telegram bot of their own to the ordinary chat, their
-custom agents, and AI assistants or AI employees they can chat with. A bot answers only that person, and its conversations are
+custom agents, and the synths they own or are shared with them. A bot answers only that person, and its conversations are
 ordinary conversations that also appear on the web. The Compose bundle offers this
 unless `HARTMESH_TELEGRAM=off`. Its [README](deploy/compose/README.md#telegram-bots)
 covers the keys, the secret that protects bot tokens, the operator's commands, the log
 and what is kept.
 
 Bots are managed under **Settings → Telegram**, which lists the ordinary
-chat, accessible AI assistants and AI employees, and custom agents. **Connect Telegram** walks through BotFather, the token
+chat, the person's synths, and custom agents. **Connect Telegram** walks through BotFather, the token
 and pressing Start; the Telegram entry in the sidebar, a card on the new-chat page and
 a button on a custom agent's card lead to the same place. A link a bot sends can be
 opened signed out: after sign-in the person lands on the page it named. The
@@ -2395,22 +2380,22 @@ gets a plain answer instead.
 
 **Questions.** Bots present clarification choices, typed alternatives and forms with a
 review step before Send. Free-text questions accept an ordinary chat reply. A
-blocked-site request offers temporary permission or refusal. For an AI assistant or
-employee, the prompt explains that allowing the site covers all of its conversations
+blocked-site request offers temporary permission or refusal. For a synth, the prompt explains that allowing the site covers all of its conversations
 and assignments for the time shown. `/new` and `/stop` close
 the current input, while other commands leave forms and cards open. A reply to an old
 prompt asks first before it becomes new input, and a button press that cannot act says
 why.
 
 **Files.** Photos and documents are saved as a file added on the web is, in the
-person's own Space when Storage Spaces are on, or in the instance's Home for an
-AI assistant or AI employee. A caption sends the file with the
+person's own Space when Storage Spaces are on, or in the synth conversation’s folder. A caption sends the file with the
 message; a file without a caption waits for the next message in the same chat and topic
 for up to 24 hours. Albums, split long messages and forwarded material keep their
 order. Unavailable storage, oversized files and failed saves each get their own notice,
 and the message can go on without the file. Send again retries the original input.
 
-Files an agent produces are delivered in the same conversation: a short answer with a
+Files are delivered in the conversation that presented them. In a paused synth’s
+conversation, participants can still receive previously presented files. Delivery
+can include a short answer with a
 single document, longer answers before their files, and suitable images as photos or
 albums. A file over the limit stays available on the web, and a failed transfer offers
 Retry without running the agent again, which refuses a file whose contents changed.
@@ -3980,16 +3965,16 @@ The token budget counts separate accepted model calls even when their response m
 
 ### Sub-Agents
 
-In a signed-in web conversation with an AI employee, you can ask it to run up to
+In a signed-in web conversation with a synth, you can ask it to run up to
 50 checks on its own files and tell it what to do with the results. Open the
 Batches panel to see progress, read individual results or cancel the job. The
 conversation is busy until the job ends. If checks run out of time, the panel
 shows how many missed the deadline and the final reply uses the available results.
-The requester sees whether they or a manager stopped the job. Checks run in the
-employee’s workspace. Its final reply can use the company
-connections its manager granted. If HartMesh restarts after the checks finish
-and before the final reply is saved, the job stops and keeps the results.
-You can ask the employee to use them in a new message.
+The requester sees whether they or the synth’s owner stopped the job. Checks run
+in the conversation’s working folder. The final reply can use company connections
+the owner enabled. If HartMesh restarts after the checks finish and before the
+final reply is saved, the job stops and keeps the results. You can ask the synth
+to use them in a new message.
 
 Operators can enable jobs in the Compose bundle with `HARTMESH_BATCHES=on`.
 The default is off. See the [batch guide](backend/docs/BATCH_CONTINUATION.md)
@@ -4222,7 +4207,7 @@ Snapshots preserve whole excerpts, not freshly fetched provider content. They in
 Explicitly enabled nested `task` delegation propagates omitted opaque source IDs in its captured artifact. Each outer report filters and deduplicates those IDs, and independently captured evidence can restore an omitted source. The durable snapshot publishes only the final count. Legacy task artifacts without omission IDs cannot reconstruct earlier forwarding losses; unknown prose citations are not treated as captured evidence.
 
 The ordinary batch worker runs jobs from personal conversations. A conversation
-with an AI assistant or employee uses that agent's workspace and cannot submit
+with a synth uses its own working folder and cannot submit
 work to this worker. The assistant describes durable batch tools only when the
 run can use them. At startup, the Gateway cancels unfinished jobs it recognizes
 as bound to an agent, including when the ordinary worker is off. Completed
@@ -4794,13 +4779,14 @@ SDK clients that cannot add top-level request fields may send the same list as
 tool is enabled. When it is, the web composer shows a "Reference a conversation"
 button next to the attachment button: pick up to three of your recent
 conversations, and they are attached to the next message only, shown as chips
-in the composer and in the transcript. There is no automatic history search. See
+in the composer and in the transcript. A conversation with a synth can be
+neither read this way nor read others. There is no automatic history search. See
 [configuration](backend/docs/CONFIGURATION.md#reading-referenced-conversations)
 and the [request contract](backend/docs/API.md#referencing-a-previous-conversation).
 
 ### Share a conversation with your company
 
-Open the conversation and select **Share with everyone**. For a conversation with an AI assistant or AI employee, you need both **Can manage** and **Can see all work**. The confirmation lists the participants HartMesh can identify and which files the agent handed back in that conversation. Review their current names and sizes before confirming. A file in the agent’s Home can change after the message that first presented it.
+Open the conversation and select **Share with everyone**. The confirmation lists which files the assistant handed back in that conversation. Review their current names and sizes before confirming. A conversation with a synth is not shared this way: add a colleague to it instead. One that was published before stays, and is removed as before.
 
 Anyone with access to Company shared can read the published messages and download those files. Open and Download use the exact publication shown in the shared conversation. If someone removes or replaces the transcript or a file, its link reports that it is no longer available. Later messages and edits stay in the original conversation. You can remove the published copy from Company shared. If another operation is changing Shared, publishing and removal retry from the first storage check and share one wait budget of up to a minute.
 
@@ -4808,9 +4794,7 @@ If the published conversation cannot be read, its page lists the current content
 
 ### Continue a shared conversation
 
-Open a published conversation in Company shared. The **Continue** button names the assistant who will answer. If you can chat with the original AI assistant or employee and it is available, you can continue with it. Otherwise, your ordinary assistant can answer. The new conversation includes the published words and copies of the files that are still shared.
-
-When you continue with an employee, the copies go into its Home. People who can see the employee’s work can open them, and people who can chat with it can ask for their contents. The result shows the saved filenames and identifies any file that could not be copied. Removing the publication later leaves your chat and saved copies available.
+Open a published conversation in Company shared. **Continue** names who will answer. You can continue an earlier publication with its original synth when you still have access and it is available. Otherwise, your ordinary assistant can answer. The new conversation includes the published messages and copies of files that are still shared. In a synth conversation the copies go into its working folder, which only its participants can open. Removing the publication later leaves your chat and saved copies available.
 
 Automatic memory extraction skips copied turns and continues to process your subsequent conversation. A deployment configured with model-operated memory tools uses those tools under its existing policy.
 
@@ -5677,7 +5661,7 @@ Your unwavering commitment and expertise have been the driving force behind Deer
 
 [![Star History Chart](https://star-history.dera.page/svg?repos=bytedance/deer-flow&type=Date)](https://star-history.dera.page/#bytedance/deer-flow&Date)
 
-Managers who can see all work can abandon an obsolete pending lifecycle operation only after its exact captured environments are confirmed fenced. The intent and original actor remain recorded; grants are unchanged and the agent stays suspended until explicit restore. Existing-chat legacy uploads, browser and sidecar actions require a positive unbound lookup.
+The owner can abandon an obsolete pending lifecycle operation once the host confirms that the exact captured environments are fenced. The intent and original actor remain recorded. The synth stays paused until the owner resumes it. Existing-chat legacy uploads, browser and sidecar actions require a positive unbound lookup.
 
 ### Runtime product and provider identity
 

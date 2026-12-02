@@ -26,10 +26,10 @@ async def maintenance(seated_accounts):
     repo, sf, files, catalog = seated_accounts
     async with sf.kw["bind"].begin() as connection:
         await connection.run_sync(StorageFeatureLinkRow.__table__.create)
-    for spec, kind in zip(catalog.volumes.values(), ["user", "assistant", "employee", "company"], strict=True):
+    for spec, kind in zip(catalog.volumes.values(), ["user", "synth", "synth", "company"], strict=True):
         spec.kind = kind
     files.registry._resolver = HostPrincipalResolver(human=ss.human_lookup(repo))
-    config = StorageSpacesConfig(enabled=True, inventory_path="/fixture/inventory", plan=StoragePlan(users=1, user_gib=1, ai_assistants_per_user=1, ai_assistant_gib=1, ai_employees=1, ai_employee_gib=1, company_gib=1))
+    config = StorageSpacesConfig(enabled=True, inventory_path="/fixture/inventory", plan=StoragePlan(users=1, user_gib=1, synths=2, synth_gib=1, company_gib=1))
     app = SimpleNamespace(state=SimpleNamespace(storage_spaces=files, storage_spaces_config=config, storage_spaces_enabled=True, agent_execution=ss.ExecutionStatus(host_id="fixture-host")))
     try:
         yield app, repo, sf

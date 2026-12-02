@@ -12,7 +12,6 @@ from _telegram_repository_test_support import db as db
 from test_telegram_activation import seeded_attempt
 from test_telegram_work_actions import actions as actions
 
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow
 from deerflow.persistence.telegram_bots.model import TelegramActRow
 
@@ -24,11 +23,11 @@ async def test_requested_cancellation_stays_acknowledged_across_authority_loss(a
     result = await e.acts.stop(e.link, operation_id=operation(), work_id=e.work["id"], attempt_id=attempt_id)
     assert result.stop_dispatch["state"] == "requested"
     async with e.db.sessions.begin() as writer:
-        (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.link.owner_user_id))).permissions = 2
+        await e.db.hold(writer, e.instance.id, e.link.owner_user_id, None)
     held = await e.acts.resume_stop_dispatch(result)
     assert held.stop_dispatch["state"] == "requested"
     async with e.db.sessions.begin() as writer:
-        (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.link.owner_user_id))).permissions = 7
+        await e.db.hold(writer, e.instance.id, e.link.owner_user_id, "owner")
         row = await writer.get(AgentWorkAttemptRow, attempt_id)
         row.status, row.settled_at = "cancelled", datetime.now(UTC)
     settled = await e.acts.resume_stop_dispatch(held)
@@ -49,7 +48,7 @@ async def test_ended_unrequested_followup_requires_a_fresh_explicit_check(action
         if not changed:
             changed.append(True)
             async with e.db.sessions.begin() as writer:
-                (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.link.owner_user_id))).permissions = 2
+                await e.db.hold(writer, e.instance.id, e.link.owner_user_id, None)
         return result
 
     monkeypatch.setattr(e.acts, "_finish_stop", revoke_after_receipt)
@@ -58,7 +57,7 @@ async def test_ended_unrequested_followup_requires_a_fresh_explicit_check(action
     assert result.stop_dispatch.get("ended_from") == "ready"
     manager.cancel.assert_not_awaited()
     async with e.db.sessions.begin() as writer:
-        (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.link.owner_user_id))).permissions = 7
+        await e.db.hold(writer, e.instance.id, e.link.owner_user_id, "owner")
     await ActsWorker(e.acts).tick()
     manager.cancel.assert_not_awaited()
     resumed = await e.acts.check(result.id)

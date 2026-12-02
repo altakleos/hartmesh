@@ -1,36 +1,54 @@
 """Instance conversations use durable bindings and current grants, not metadata."""
 
 import asyncio
+from datetime import UTC, datetime
 
 import pytest
 from _storage_spaces_test_support import ALICE, BOB, operation
-from test_agent_instances import create
+from sqlalchemy import select
+from test_agent_instances import create, owned_by
 from test_agent_instances import instances as instances
+from test_agent_work_records import delegate
+from test_agent_work_records import work as work
 
-from deerflow.agent_instances.contract import AgentConflict, AgentDenied, AgentPermission
+from deerflow.agent_instances.contract import AgentConflict, AgentDenied
 from deerflow.agent_instances.conversations import AgentConversations
-from deerflow.persistence.agent_instances.model import AgentConversationRow, AgentInstanceGrantRow, AgentInstanceRow, AgentProtectedContextRow
+from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow, AgentConversationRow, AgentInstanceGrantRow, AgentInstanceRow
 from deerflow.persistence.base import Base
+from deerflow.persistence.run.model import RunRow
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.persistence.thread_meta.sql import ThreadMetaRepository
+from deerflow.persistence.user.model import UserRow
+from deerflow.spaces.contract import InvalidPrincipal
 
 
 async def conversations(instances):
     agents, files, sf, catalog = instances
     async with sf.kw["bind"].begin() as connection:
-        await connection.run_sync(Base.metadata.create_all, tables=[row.__table__ for row in (ThreadMetaRow, AgentConversationRow, AgentProtectedContextRow)])
+        await connection.run_sync(Base.metadata.create_all, tables=[row.__table__ for row in (UserRow, ThreadMetaRow, AgentConversationRow, AgentConversationParticipantRow, RunRow)])
     authority = AgentConversations(agents)
     threads = ThreadMetaRepository(sf, instance_authority=authority)
     return agents, authority, threads, sf
 
 
+async def join(sf, chat, person, *, left=False):
+    """Put a person in a conversation, or take them out of it."""
+    async with sf() as session, session.begin():
+        row = await session.get(AgentConversationParticipantRow, (chat["thread_id"], person.subject_id))
+        if row is None:
+            row = AgentConversationParticipantRow(thread_id=chat["thread_id"], user_id=person.subject_id)
+            session.add(row)
+        row.left_at = datetime.now(UTC) if left else None
+
+
 @pytest.mark.asyncio
 async def test_two_chats_bind_one_home_and_keep_human_requester(instances):
     agents, authority, threads, sf = await conversations(instances)
-    agent = await create(agents, custody="company", supervisor=BOB)
+    agent = await create(agents, custody="company", shared_with=BOB)
     one = await authority.create(actor=ALICE, instance_id=agent.id, thread_id=operation())
     two = await authority.create(actor=BOB, instance_id=agent.id, thread_id=operation())
     assert one["user_id"] == "alice" and two["user_id"] == "bob"
+    await join(sf, one, BOB)
     for record in (one, two):
         assert await threads.check_access(record["thread_id"], "bob", require_existing=True)
         execution = await authority.execution(actor=BOB, thread_id=record["thread_id"])
@@ -41,14 +59,76 @@ async def test_two_chats_bind_one_home_and_keep_human_requester(instances):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["conversation", "telegram"])
+async def test_a_conversation_is_made_with_its_kind_and_the_person_who_started_it(instances, kind):
+    agents, authority, _threads, sf = await conversations(instances)
+    agent = await create(agents, shared_with=BOB)
+    chat = await authority.create(actor=BOB, instance_id=agent.id, kind=kind, creation_id=operation())
+    async with sf() as session:
+        row = await session.get(AgentConversationRow, chat["thread_id"])
+        assert (row.kind, row.work_id) == (kind, None)
+        [person] = (await session.scalars(select(AgentConversationParticipantRow).where(AgentConversationParticipantRow.thread_id == chat["thread_id"]))).all()
+        assert (person.user_id, person.added_by, person.left_at) == ("bob", None, None) and person.added_at is not None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reader", ["owner", "shared"])
+async def test_a_person_reads_a_conversation_only_while_they_are_in_it_and_have_access(instances, reader):
+    """Owning the synth is access; it does not put the owner in other people's conversations."""
+    agents, authority, threads, sf = await conversations(instances)
+    starter, person = (BOB, ALICE) if reader == "owner" else (ALICE, BOB)
+    agent = await create(agents, shared_with=BOB)
+    chat = await authority.create(actor=starter, instance_id=agent.id, thread_id=operation())
+
+    async def reads():
+        seen = await threads.get(chat["thread_id"], user_id=person.subject_id) is not None
+        assert seen is await authority.allowed(actor=person, thread_id=chat["thread_id"])
+        assert seen is bool(await threads.search(user_id=person.subject_id))
+        assert seen is await threads.check_access(chat["thread_id"], person.subject_id)
+        return seen
+
+    assert not await reads()
+    await join(sf, chat, person)
+    assert await reads()
+    await join(sf, chat, person, left=True)
+    assert not await reads()
+    await join(sf, chat, person)
+    async with sf() as session, session.begin():
+        (await session.get(AgentInstanceRow, agent.id)).status = "suspended"
+    assert await reads()
+    async with sf() as session, session.begin():
+        if reader == "owner":
+            (await session.get(AgentInstanceRow, agent.id)).owner_id = "carol"
+        else:
+            await session.delete(await session.get(AgentInstanceGrantRow, (agent.id, "bob")))
+    assert not await reads()
+
+
+@pytest.mark.asyncio
+async def test_everyone_with_access_reads_an_assignments_conversation_and_nobody_else(work):
+    service, agent, sf = work
+    agents, authority, threads, sf = await conversations((service.agents, service.agents.files, sf, None))
+    record = await delegate(service, agent)
+    chat = await authority.create(actor=ALICE, instance_id=agent.id, thread_id=operation())
+    async with sf() as session, session.begin():
+        row = await session.get(AgentConversationRow, chat["thread_id"])
+        row.kind, row.work_id = "assignment", record["id"]
+    assert await threads.get(chat["thread_id"], user_id="bob") is not None
+    async with sf() as session, session.begin():
+        await session.delete(await session.get(AgentInstanceGrantRow, (agent.id, "bob")))
+    assert await threads.get(chat["thread_id"], user_id="bob") is None
+    assert await threads.get(chat["thread_id"], user_id="alice") is not None
+
+
+@pytest.mark.asyncio
 async def test_revocation_overrides_creator_owner_and_filter_precedes_pagination(instances):
     agents, authority, threads, sf = await conversations(instances)
-    hidden = await create(agents, custody="company", supervisor=BOB)
+    hidden = await create(agents, custody="company", shared_with=BOB)
     visible = await create(agents)
     hidden_chat = await authority.create(actor=ALICE, instance_id=hidden.id, thread_id=operation())
     visible_chat = await authority.create(actor=ALICE, instance_id=visible.id, thread_id=operation())
-    async with sf() as session, session.begin():
-        await session.delete(await session.get(AgentInstanceGrantRow, (hidden.id, "alice")))
+    await join(sf, hidden_chat, BOB)
+    await owned_by(agents, hidden, BOB, keep_access=False)
     assert not await threads.check_access(hidden_chat["thread_id"], "alice")
     assert await threads.get(hidden_chat["thread_id"], user_id="alice") is None
     assert [r["thread_id"] for r in await threads.search(user_id="alice", limit=1)] == [visible_chat["thread_id"]]
@@ -58,21 +138,19 @@ async def test_revocation_overrides_creator_owner_and_filter_precedes_pagination
 
 
 @pytest.mark.asyncio
-async def test_use_inspect_manage_are_checked_for_conversation_operations(instances):
+@pytest.mark.parametrize("person", [ALICE, BOB])
+async def test_a_person_outside_a_conversation_changes_nothing_of_it(instances, person):
     agents, authority, threads, sf = await conversations(instances)
-    agent = await create(agents, custody="company", supervisor=BOB)
-    chat = await authority.create(actor=ALICE, instance_id=agent.id, thread_id=operation())
-    async with sf() as session, session.begin():
-        (await session.get(AgentInstanceGrantRow, (agent.id, "bob"))).permissions = int(AgentPermission.INSPECT)
-    assert await threads.get(chat["thread_id"], user_id="bob") is not None
-    assert await authority.allowed(actor=BOB, thread_id=chat["thread_id"], permission=AgentPermission.INSPECT)
-    assert not await authority.allowed(actor=BOB, thread_id=chat["thread_id"], permission=AgentPermission.MANAGE)
+    agent = await create(agents, custody="company", shared_with=BOB)
+    starter = BOB if person == ALICE else ALICE
+    chat = await authority.create(actor=starter, instance_id=agent.id, thread_id=operation())
+    assert not await authority.allowed(actor=person, thread_id=chat["thread_id"])
     with pytest.raises(AgentDenied):
-        await authority.execution(actor=BOB, thread_id=chat["thread_id"])
-    await threads.update_metadata(chat["thread_id"], {"changed": True}, user_id="bob")
-    await threads.update_display_name(chat["thread_id"], "unauthorized", user_id="bob")
-    await threads.delete(chat["thread_id"], user_id="bob")
-    retained = await threads.get(chat["thread_id"], user_id="bob")
+        await authority.execution(actor=person, thread_id=chat["thread_id"])
+    await threads.update_metadata(chat["thread_id"], {"changed": True}, user_id=person.subject_id)
+    await threads.update_display_name(chat["thread_id"], "unauthorized", user_id=person.subject_id)
+    await threads.delete(chat["thread_id"], user_id=person.subject_id)
+    retained = await threads.get(chat["thread_id"], user_id=starter.subject_id)
     assert retained is not None and "changed" not in retained["metadata"] and retained["display_name"] is None
 
 
@@ -112,7 +190,7 @@ async def test_execution_fails_closed_if_resource_or_instance_changes(instances)
     agent = await create(agents)
     chat = await authority.create(actor=ALICE, instance_id=agent.id, thread_id=operation())
     execution = await authority.execution(actor=ALICE, thread_id=chat["thread_id"])
-    assert execution.thread_paths["workspace_path"] == "/mnt/spaces/home"
+    assert execution.thread_paths["workspace_path"] == f"/mnt/spaces/home/conversations/{execution.thread_id}"
     assert "files_path" not in execution.thread_paths and "shared_path" not in execution.thread_paths
     await agents.rename(actor=ALICE, instance_id=agent.id, expected_generation=agent.generation, name="Renamed")
     with pytest.raises(AgentDenied):
@@ -133,29 +211,30 @@ async def test_unavailable_adapter_does_not_restore_creator_owner_access(instanc
 @pytest.mark.asyncio
 async def test_malformed_persisted_identity_is_not_conversation_authority(instances):
     agents, authority, threads, sf = await conversations(instances)
-    agent = await create(agents, custody="company", supervisor=BOB)
-    chat = await authority.create(actor=ALICE, instance_id=agent.id, thread_id=operation())
+    agent = await create(agents, custody="company", shared_with=BOB)
+    chat = await authority.create(actor=BOB, instance_id=agent.id, thread_id=operation())
     async with sf() as session, session.begin():
-        (await session.get(AgentInstanceRow, agent.id)).supervisor_id = "invalid id"
-    assert await threads.get(chat["thread_id"], user_id="bob") is None
-    assert await threads.search(user_id="bob") == []
+        (await session.get(AgentInstanceRow, agent.id)).owner_id = "invalid id"
+    with pytest.raises(AgentDenied):
+        await authority.execution(actor=BOB, thread_id=chat["thread_id"])
+    await threads.update_metadata(chat["thread_id"], {"changed": True}, user_id="bob")
+    assert "changed" not in (await threads.get(chat["thread_id"], user_id=None))["metadata"]
 
 
 @pytest.mark.asyncio
-async def test_personal_custodian_departure_blocks_read_but_company_survives(instances):
+async def test_a_conversation_is_read_whatever_became_of_the_owners_account(instances):
     agents, authority, threads, sf = await conversations(instances)
-    personal = await create(agents, supervisor=BOB)
-    company = await create(agents, custody="company", supervisor=BOB)
-    private = await authority.create(actor=ALICE, instance_id=personal.id, thread_id=operation())
-    shared = await authority.create(actor=ALICE, instance_id=company.id, thread_id=operation())
+    agent = await create(agents, shared_with=BOB)
+    chat = await authority.create(actor=BOB, instance_id=agent.id, thread_id=operation())
     original = agents.directory.human
 
     async def remaining(reference):
         return None if reference == ALICE else await original(reference)
 
     agents.directory.human = remaining
-    assert await threads.get(private["thread_id"], user_id="bob") is None
-    assert await threads.get(shared["thread_id"], user_id="bob") is not None
+    assert await threads.get(chat["thread_id"], user_id="bob") is not None
+    with pytest.raises((AgentDenied, InvalidPrincipal)):
+        await authority.execution(actor=BOB, thread_id=chat["thread_id"])
 
 
 @pytest.mark.asyncio
@@ -175,12 +254,10 @@ async def test_server_mints_conversation_identity_and_retry_cannot_adopt_legacy_
 
 
 @pytest.mark.asyncio
-async def test_use_only_staff_can_converse_in_own_chat_but_not_inspect_other_chats(instances):
+async def test_a_person_a_synth_is_shared_with_converses_in_their_own_chat_and_not_in_others(instances):
     agents, authority, threads, sf = await conversations(instances)
-    agent = await create(agents, custody="company", supervisor=BOB)
+    agent = await create(agents, custody="company", shared_with=BOB)
     other = await authority.create(actor=ALICE, instance_id=agent.id, thread_id=operation())
-    async with sf() as session, session.begin():
-        (await session.get(AgentInstanceGrantRow, (agent.id, "bob"))).permissions = int(AgentPermission.USE)
     own = await authority.create(actor=BOB, instance_id=agent.id, creation_id=operation())
     assert await threads.get(own["thread_id"], user_id="bob") is not None
     assert await threads.get(other["thread_id"], user_id="bob") is None
@@ -192,10 +269,9 @@ async def test_use_only_staff_can_converse_in_own_chat_but_not_inspect_other_cha
 @pytest.mark.asyncio
 async def test_inspection_projects_the_adopted_definition_without_execution_authority(instances):
     agents, authority, threads, sf = await conversations(instances)
-    agent = await create(agents, custody="company", supervisor=BOB)
+    agent = await create(agents, custody="company", shared_with=BOB)
     chat = await authority.create(actor=ALICE, instance_id=agent.id, creation_id=operation())
-    async with sf() as session, session.begin():
-        (await session.get(AgentInstanceGrantRow, (agent.id, "bob"))).permissions = int(AgentPermission.INSPECT)
+    await join(sf, chat, BOB)
     projection = await authority.inspection(actor=BOB, thread_id=chat["thread_id"])
     assert projection.definition.revision == agent.definition_revision and not projection.execution_allowed
     with pytest.raises(AgentDenied, match="cannot execute"):
@@ -207,8 +283,9 @@ async def test_worker_bookkeeping_and_manager_edit_use_one_sql_lock_order(instan
     from sqlalchemy.ext.asyncio import AsyncSession
 
     agents, authority, threads, sf = await conversations(instances)
-    agent = await create(agents, custody="company", supervisor=BOB)
+    agent = await create(agents, custody="company", shared_with=BOB)
     chat = await authority.create(actor=BOB, instance_id=agent.id, creation_id=operation())
+    await join(sf, chat, ALICE)
     execution = await authority.execution(actor=BOB, thread_id=chat["thread_id"])
     if sf.kw["bind"].dialect.name == "sqlite":
         await authority.update_run_metadata(execution, status="running")

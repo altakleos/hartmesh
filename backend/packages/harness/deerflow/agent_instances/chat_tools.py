@@ -1,5 +1,6 @@
 """Artifact-only chat offers; clients own presentation and explicit consent."""
 
+import json
 from datetime import datetime
 from hashlib import sha256
 from typing import Annotated, Literal
@@ -8,28 +9,29 @@ from langchain.tools import ToolRuntime, tool
 from langchain_core.messages import AIMessage, ToolMessage
 from langgraph.graph import END
 from langgraph.types import Command
-from pydantic import StringConstraints, field_validator
+from pydantic import Field, StringConstraints, field_validator, model_serializer
 
 from deerflow.agent_instances.conversations import AGENT_EXECUTION_CONTEXT_KEY, AgentExecution
-from deerflow.agent_instances.work_contract import Statement, StrictModel
+from deerflow.agent_instances.run_paths import run_paths
+from deerflow.agent_instances.work_contract import Statement, StrictModel, WorkSource
 from deerflow.utils.messages import is_real_user_message
 
-WebPageKey = Literal["access", "files", "memory", "conversations", "work", "agentSettings", "addAssistant", "addEmployee", "telegram", "scheduled", "account", "timezone"]
+WebPageKey = Literal["files", "memory", "conversations", "work", "agentSettings", "addSynth", "telegram", "scheduled", "account", "timezone"]
 
 
 @tool
 def show_web_page(page: WebPageKey, runtime: ToolRuntime[dict | None]) -> ToolMessage:
     """Offer the person a link that opens one page of the web app.
 
-    Use it when the person asks for something that is done on a page: who has
-    access, the files, what is remembered, earlier conversations, assignment
-    history, settings, adding an AI assistant or an AI employee, Telegram bots,
+    Use it when the person asks for something that is done on a page: the files,
+    what is remembered, earlier conversations, assignment history, a synth's
+    settings and who it is shared with, creating a synth, Telegram bots,
     scheduled tasks, the account. Answer what you can answer yourself. Name the
     page; never write an address.
     """
     context = runtime.context or {}
     is_instance = isinstance(context.get(AGENT_EXECUTION_CONTEXT_KEY), AgentExecution)
-    if not is_instance and (page in {"access", "files", "work", "agentSettings"} or (page == "memory" and context.get("agent_name"))):
+    if not is_instance and (page in {"files", "work", "agentSettings"} or (page == "memory" and context.get("agent_name"))):
         return ToolMessage(name="show_web_page", tool_call_id=runtime.tool_call_id, content="That page does not exist in this chat.")
     return ToolMessage(
         name="show_web_page",
@@ -40,14 +42,87 @@ def show_web_page(page: WebPageKey, runtime: ToolRuntime[dict | None]) -> ToolMe
 
 
 def chat_tools(execution: AgentExecution) -> list:
-    """Tools for a normal conversation with an AI assistant or AI employee."""
-    from deerflow.config.agents_config import AgentConfig
+    """Tools for a normal conversation with a synth."""
+    return [show_web_page, save_to_library, propose_assignment] if execution.work is None else [show_web_page, save_to_library]
 
-    tools = [show_web_page]
-    policy = AgentConfig.model_validate(execution.definition.config).work_policy
-    if execution.work is None and policy is not None and policy.enabled:
-        tools.append(propose_assignment)
-    return tools
+
+_HELPER_REFUSAL = "Only the synth itself can save to the library, not a helper."
+
+
+def _refused(runtime, text):
+    return ToolMessage(name="save_to_library", tool_call_id=runtime.tool_call_id, content=f"Error: {text}", status="error")
+
+
+@tool
+async def save_to_library(path: str, runtime: ToolRuntime[dict | None], library_path: str | None = None) -> ToolMessage:
+    """Save a copy of one file of your working directory to the library.
+
+    Everyone you are shared with can then open the copy, and it stays when the
+    working file or this conversation is deleted. Use it when a person asks to
+    keep or share a file, never to put working files there. path: the absolute
+    path of one file in your working directory. library_path: where in the
+    library, relative to it; leave it empty to keep the file's own name at its
+    root. A name already taken gets a number.
+    """
+    from deerflow.agent_instances.contract import AgentConflict, AgentDenied, Refusal
+    from deerflow.agent_instances.conversations import HOME_ROOT
+    from deerflow.agent_instances.library import LibraryFile
+    from deerflow.agent_instances.library_save import save
+    from deerflow.agent_instances.run_paths import translate_path
+    from deerflow.agent_instances.work_tools import on_owner_loop
+    from deerflow.sandbox.lease import sandbox_command_scope
+    from deerflow.spaces.contract import SpaceConflict
+
+    context = runtime.context or {}
+    execution = context.get(AGENT_EXECUTION_CONTEXT_KEY)
+    if not isinstance(execution, AgentExecution):
+        return _refused(runtime, "This chat has no library.")
+    if sandbox_command_scope(context) is not None or context.get("is_subagent"):
+        return _refused(runtime, _HELPER_REFUSAL)
+    paths = execution.thread_paths
+    folder = paths["workspace_path"]
+    real = translate_path(path, paths) if isinstance(path, str) else ""
+    relative = real[len(folder) + 1 :] if real.startswith(folder + "/") else ""
+    if not relative or "\\" in relative or any(part in {"", ".", ".."} for part in relative.split("/")):
+        return _refused(runtime, f"Only files in this conversation's folder or in {execution.instance.name}'s library can be used here. Save a file of {folder}.")
+    work_id = getattr(execution.work, "work_id", None)
+    requester = execution.requester.subject_id
+    record = LibraryFile(requester, "assignment", work_id) if work_id is not None else LibraryFile(requester, "conversation", execution.thread_id)
+    scope = json.dumps(["save-to-library-v1", execution.instance.home_id, execution.thread_id, runtime.tool_call_id], separators=(",", ":"))
+    operation_id = sha256(scope.encode("utf-8")).hexdigest()[:32]
+
+    async def admission(session, _rows):
+        # The run's own rule: its requester still reads this conversation, and the synth is active.
+        await execution.authority.context_admission_in_session(session, execution)
+
+    try:
+        saved = await on_owner_loop(
+            execution,
+            save(
+                execution.authority.instances,
+                instance=execution.instance,
+                requester=execution.requester,
+                operation_id=operation_id,
+                source=real.removeprefix(HOME_ROOT + "/"),
+                record=record,
+                admission=admission,
+                library_path=library_path,
+            ),
+        )
+    except Refusal as refusal:
+        return _refused(runtime, refusal.detail)
+    except (AgentDenied, AgentConflict):
+        return _refused(runtime, "This conversation can no longer save files.")
+    except SpaceConflict:
+        # The call's identifier is the save's identity: an earlier save of this conversation may have used it for another file.
+        return _refused(runtime, "Nothing was saved: a different save already used this call's identifier, or the files changed meanwhile. Call save_to_library again.")
+    return ToolMessage(
+        name="save_to_library",
+        tool_call_id=runtime.tool_call_id,
+        content=f"Saved to the library as {HOME_ROOT}/library/{saved.library_path}. Everyone {execution.instance.name} is shared with can now open it.",
+        # The conversation reads this value, never the text.
+        artifact={"library_path": saved.library_path},
+    )
 
 
 class ProposeAssignment(StrictModel):
@@ -55,6 +130,25 @@ class ProposeAssignment(StrictModel):
     success_criteria: Statement
     due_text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)] | None = None
     due_at: datetime | None = None
+    files: list[Annotated[str, StringConstraints(min_length=2, max_length=1200, pattern=r"^/")]] = Field(default_factory=list, max_length=16)
+
+    @field_validator("files")
+    @classmethod
+    def canonical_files(cls, value):
+        # An unclear path, or one twice, could not be copied once confirmed.
+        if len(set(value)) != len(value):
+            raise ValueError("Each file is named once")
+        for path in value:
+            WorkSource.relative_path(path[1:])
+        return value
+
+    @model_serializer(mode="wrap")
+    def _without_no_files(self, handler):
+        # A card that names no file is stored as every card before it was.
+        values = handler(self)
+        if not values.get("files"):
+            values.pop("files", None)
+        return values
 
     @field_validator("due_at")
     @classmethod
@@ -76,7 +170,10 @@ def propose_assignment(proposal: ProposeAssignment, runtime: ToolRuntime[dict | 
     do not propose again. due_at: only when the person's words give a day. Work
     it out from the person's local date given in this conversation, with that
     zone's offset; a day without a time is 18:00. Otherwise leave it empty and
-    put the person's words in due_text.
+    put the person's words in due_text. files: the files of this conversation
+    the work needs, as absolute paths in your working directory. They are copied
+    to the assignment when the person confirms it, and everyone with access to
+    you can then open them.
     """
     marks = proposal_marks(runtime.state.get("messages", []))
     response = marks.get("assignment_card_response")
@@ -86,10 +183,16 @@ def propose_assignment(proposal: ProposeAssignment, runtime: ToolRuntime[dict | 
     cards = marks.get("shows_cards")
     if not isinstance(cards, list) or "assignment_card" not in cards:
         return ToolMessage(name="propose_assignment", tool_call_id=identity, content="This conversation cannot show an assignment card. Do the request here.")
+    if proposal.files:
+        workspace = (run_paths(runtime.context) or {}).get("workspace_path")
+        elsewhere = next((path for path in proposal.files if workspace is None or not path.startswith(workspace + "/")), None)
+        if elsewhere is not None:
+            return ToolMessage(name="propose_assignment", tool_call_id=identity, status="error", content=f"Only files in {workspace or 'a synth conversation'} can be named on the card: {elsewhere}")
     draft = proposal.model_dump(mode="json")
     lines = [proposal.objective, proposal.success_criteria]
     if proposal.due_text or proposal.due_at:
         lines.append(proposal.due_text or proposal.due_at.isoformat())
+    lines.extend(proposal.files)
     lines.append("Nothing is saved or started until the person confirms it.")
     return Command(
         update={

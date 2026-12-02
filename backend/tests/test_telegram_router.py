@@ -291,16 +291,16 @@ async def test_the_refused_person_limit_rolls_the_settings_back(api, monkeypatch
 
 
 @pytest.mark.asyncio
-async def test_a_custom_agent_must_be_the_callers_and_ai_employees_are_not_offered_yet(api, monkeypatch):
+async def test_a_custom_agent_must_be_the_callers_and_synths_are_not_offered_without_their_service(api, monkeypatch):
     from deerflow.config import agents_config
 
     def missing(name, *, user_id):
         raise FileNotFoundError(name)
 
     monkeypatch.setattr(agents_config, "load_agent_config", missing)
-    for kind in ("custom_agent", "instance"):
+    for kind, reason in (("custom_agent", "agent-not-found"), ("instance", "unavailable")):
         response = await api.client.post("/api/telegram-bots", json=added(agent_kind=kind, agent_ref="other"))
-        assert response.status_code == 404 and response.json()["reason"] == "agent-not-found"
+        assert response.status_code == 404 and response.json()["reason"] == reason
 
 
 @pytest.mark.asyncio
@@ -696,11 +696,19 @@ async def test_inspect_token_builds_its_own_client_without_an_injected_factory(d
 
 @pytest.mark.asyncio
 async def test_removed_notice_is_owner_scoped_and_read_does_not_mark_seen(api):
+    from deerflow.persistence.agent_instances.model import AgentDefinitionRevisionRow, AgentInstanceGrantRow, AgentInstanceRow
+    from deerflow.persistence.base import Base
+    from deerflow.persistence.spaces.model import SpaceRow
+
+    async with api.db.engine.begin() as connection:
+        # What a removed synth's notice reads to keep its name for the people who had access.
+        await connection.run_sync(Base.metadata.create_all, tables=[row.__table__ for row in (AgentDefinitionRevisionRow, SpaceRow, AgentInstanceRow, AgentInstanceGrantRow)])
     result = await add(api)
     link = await api.db.links.get(result["bot"]["id"])
     await api.db.links.remove(link.id, actor_id="host", action="agent_removed", detail={"agent_kind": "instance", "agent_ref": "a" * 32, "agent_name": "Fixture assistant", "bot_username": link.bot_username})
     first = (await api.client.get("/api/telegram-bots")).json()["removed_bots"]
     assert len(first) == 1 and first[0]["reason"] == "agent-deleted"
+    assert first[0]["agent_ref"] is None and first[0]["agent_name"] is None
     assert (await api.client.get("/api/telegram-bots")).json()["removed_bots"] == first
     api.state.owner = "different-owner"
     assert (await api.client.get("/api/telegram-bots")).json()["removed_bots"] == []
@@ -710,3 +718,25 @@ async def test_removed_notice_is_owner_scoped_and_read_does_not_mark_seen(api):
     assert (await api.client.post(path)).status_code == 204
     assert (await api.client.get("/api/telegram-bots")).json()["removed_bots"] == []
     assert (await api.client.post(path)).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_inaccessible_synth_bot_keeps_its_bot_identity_without_the_target(api):
+    from datetime import UTC, datetime
+
+    await api.db.settings.ensure(OWNER, timezone="America/New_York", locale="en-US")
+    identity = await api.db.links.add(
+        owner_user_id=OWNER,
+        agent_kind="instance",
+        agent_ref="a" * 32,
+        bot_id=9_000_000_109,
+        bot_username="unavailable_fixture_bot",
+        encrypted_token="wrapped-fixture",
+        actor_id=OWNER,
+    )
+    await api.db.links.finish_profile(identity.id, token_revision=identity.token_revision, version=1, bot_name="Saved display name", locale="en-US", at=datetime.now(UTC))
+    response = await api.client.get("/api/telegram-bots")
+    assert response.status_code == 200, response.text
+    (bot,) = response.json()["bots"]
+    assert bot["id"] == identity.id and bot["bot_username"] == "unavailable_fixture_bot"
+    assert bot["agent_ref"] is None and bot["agent_name"] is None and bot["bot_name"] is None

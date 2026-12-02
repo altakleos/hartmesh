@@ -3,13 +3,13 @@
 import { useCallback, useEffect, useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import { InstanceApiError } from "@/core/agent-instances/api";
 import {
-  InstanceApiError,
-  isFullInstance,
-  listInstanceConversations,
-  listInstances,
-} from "@/core/agent-instances/api";
-import { INSPECT } from "@/core/agent-instances/presentation";
+  CONVERSATION_PAGE,
+  listSynthConversations,
+  listSynths,
+  SYNTH_PAGE,
+} from "@/core/agent-instances/synths";
 import { useI18n } from "@/core/i18n/hooks";
 import {
   recentImportSources,
@@ -110,15 +110,12 @@ type AgentSource = { id: string; name: string };
 export type SourceBrowser = "recent" | "agents" | AgentSource;
 
 async function loadAgents(offset: number, signal: AbortSignal) {
-  const { instances } = await listInstances(undefined, offset, signal);
+  const { instances } = await listSynths(null, offset, signal);
   return {
-    items: instances.filter(
-      (entry) =>
-        isFullInstance(entry) &&
-        (entry.permissions & INSPECT) !== 0 &&
-        ["active", "suspended", "archived"].includes(entry.status),
+    items: instances.filter((entry) =>
+      ["active", "suspended"].includes(entry.status),
     ),
-    next: instances.length === 100 ? offset + 100 : null,
+    next: instances.length === SYNTH_PAGE ? offset + SYNTH_PAGE : null,
   };
 }
 function Agents({ select }: { select: (agent: AgentSource) => void }) {
@@ -179,7 +176,7 @@ export function ConversationFileSources({
           signal,
           agentSources,
         );
-      const { conversations } = await listInstanceConversations(
+      const { conversations } = await listSynthConversations(
         browse.id,
         offset,
         signal,
@@ -190,9 +187,13 @@ export function ConversationFileSources({
           .map((row) => ({
             thread_id: row.thread_id,
             title: row.title,
+            instanceId: browse.id,
             instanceName: browse.name,
           })),
-        next: conversations.length === 50 ? offset + 50 : null,
+        next:
+          conversations.length === CONVERSATION_PAGE
+            ? offset + CONVERSATION_PAGE
+            : null,
       };
     },
     [account, destination, browse, agentSources],
@@ -206,6 +207,24 @@ export function ConversationFileSources({
           onClick={() => setBrowse("agents")}
         >
           {copy.browseAgents}
+        </Button>
+      )}
+      {destination.instance && (
+        <Button
+          variant="outline"
+          type="button"
+          onClick={() => {
+            const { id, name } = destination.instance!;
+            select({
+              thread_id: "",
+              title: t.synths.library.switch,
+              instanceId: id,
+              instanceName: name,
+              library: "",
+            });
+          }}
+        >
+          {t.synths.library.switch}
         </Button>
       )}
       {typeof browse === "object" && <p>{browse.name}</p>}

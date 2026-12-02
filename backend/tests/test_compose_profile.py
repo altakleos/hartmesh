@@ -77,7 +77,8 @@ CONTRACT_KEYS = {
 }
 SERVICES = {"gateway", "frontend", "nginx", "postgres", "redis", "searxng", "storage-init"}
 ONE_SHOT_SERVICES = {"storage-init"}
-STORAGE_INIT_KEYS = {"HARTMESH_USERS", "HARTMESH_USER_STORAGE_GIB", "HARTMESH_AI_ASSISTANTS_PER_USER", "HARTMESH_AI_ASSISTANT_STORAGE_GIB", "HARTMESH_AI_EMPLOYEES", "HARTMESH_AI_EMPLOYEE_STORAGE_GIB", "HARTMESH_COMPANY_STORAGE_GIB"}
+# Storage preparation reads the first four counts and capacities; HARTMESH_SYNTHS_PER_USER concerns the Gateway alone.
+STORAGE_INIT_KEYS = {"HARTMESH_USERS", "HARTMESH_USER_STORAGE_GIB", "HARTMESH_SYNTHS", "HARTMESH_SYNTH_STORAGE_GIB", "HARTMESH_COMPANY_STORAGE_GIB"}
 # Optional keys compose.yaml itself interpolates; each must carry its own
 # default so an existing tenant .env that never heard of it still renders.
 OPTIONAL_KEYS = {"HARTMESH_APP_SUBNET", "HARTMESH_SANDBOX_RESOLV_CONF"}
@@ -94,6 +95,7 @@ EMPTY_DEFAULT_KEYS = {"HARTMESH_PRIVATE_ENDPOINTS"}
 # scripts. See tests/test_compose_operator_models.py.
 PASSTHROUGH_KEYS = {
     "HARTMESH_AGENT_CONNECTIONS",
+    "HARTMESH_SYNTHS_PER_USER",
     "HARTMESH_BATCHES",
     "HARTMESH_TELEGRAM",
     "HARTMESH_TELEGRAM_VOICE",
@@ -814,7 +816,7 @@ def test_env_example_lists_exactly_the_fixed_contract_keys() -> None:
     keys = {line.split("=", 1)[0] for line in lines if line and not line.startswith("#")}
     assert keys == CONTRACT_KEYS | SIGN_ON_KEYS, "the example shows sign-on-only mode"
     comments = [line for line in lines if line.startswith("#")]
-    assert len(comments) == 32
+    assert len(comments) == 31
     assert "sign-on-only" in comments[0] and LOCAL_PASSWORDS_KEY in comments[0] and "callback" in comments[0]
     assert "Membership follows the claim" in comments[1] and "HARTMESH_SIGN_ON_ROLES" in comments[1]
     assert [line.split("=", 1)[0] for line in comments[2:5]] == ["#HARTMESH_SIGN_ON_ACCESS_CLAIM", "#HARTMESH_SIGN_ON_ACCESS_VALUES", "#HARTMESH_SIGN_ON_ROLES"], "the optional access keys are shown commented out"
@@ -828,26 +830,25 @@ def test_env_example_lists_exactly_the_fixed_contract_keys() -> None:
     # Last: the provider keys onboarding appends follow it directly.
     assert "Storage and agents" in comments[9]
     assert "Needed =" in comments[10]
-    assert "31 GiB plus 5 GiB" in comments[11]
-    assert comments[12:19] == [
+    assert "21 GiB plus 5 GiB" in comments[11]
+    assert comments[12:18] == [
         "#HARTMESH_USERS=10",
         "#HARTMESH_USER_STORAGE_GIB=1",
-        "#HARTMESH_AI_ASSISTANTS_PER_USER=1",
-        "#HARTMESH_AI_ASSISTANT_STORAGE_GIB=1",
-        "#HARTMESH_AI_EMPLOYEES=10",
-        "#HARTMESH_AI_EMPLOYEE_STORAGE_GIB=1",
+        "#HARTMESH_SYNTHS=10",
+        "#HARTMESH_SYNTHS_PER_USER=5",
+        "#HARTMESH_SYNTH_STORAGE_GIB=1",
         "#HARTMESH_COMPANY_STORAGE_GIB=1",
     ]
-    assert "on when absent" in comments[19]
-    assert comments[20] == "#HARTMESH_TELEGRAM=on"
-    assert comments[22:25] == ["#HARTMESH_TELEGRAM_VOICE=auto", "#HARTMESH_TELEGRAM_MAX_BOTS=100", "#HARTMESH_TELEGRAM_MAX_BOTS_PER_PERSON=10"]
-    assert "MCP connections" in comments[25] and "host:port" in comments[25]
-    assert comments[26] == "#HARTMESH_PRIVATE_ENDPOINTS=", "optional, shown commented out and empty: absent means none"
-    assert "default to on" in comments[27] and "off" in comments[27]
-    assert comments[28] == "#HARTMESH_AGENT_CONNECTIONS=on"
-    assert "personal chats" in comments[29] and "agent conversations" in comments[29]
-    assert comments[30] == "#HARTMESH_BATCHES=off"
-    assert "verbatim" in comments[31] and "subset" in comments[31]
+    assert "on when absent" in comments[18]
+    assert comments[19] == "#HARTMESH_TELEGRAM=on"
+    assert comments[21:24] == ["#HARTMESH_TELEGRAM_VOICE=auto", "#HARTMESH_TELEGRAM_MAX_BOTS=100", "#HARTMESH_TELEGRAM_MAX_BOTS_PER_PERSON=10"]
+    assert "MCP connections" in comments[24] and "host:port" in comments[24]
+    assert comments[25] == "#HARTMESH_PRIVATE_ENDPOINTS=", "optional, shown commented out and empty: absent means none"
+    assert "default to on" in comments[26] and "off" in comments[26]
+    assert comments[27] == "#HARTMESH_AGENT_CONNECTIONS=on"
+    assert "personal chats" in comments[28] and "agent conversations" in comments[28]
+    assert comments[29] == "#HARTMESH_BATCHES=off"
+    assert "verbatim" in comments[30] and "subset" in comments[30]
     values = dict(line.split("=", 1) for line in lines if line and not line.startswith("#"))
     assert values["HARTMESH_TRUSTED_PROXIES"] == "192.0.2.10,192.0.2.11"
     assert values["HARTMESH_PUBLIC_HOST"] == "tenant.example.com"
@@ -898,7 +899,8 @@ def test_profile_consumes_no_key_outside_the_contract() -> None:
     seams = {"HARTMESH_RENDER_ONLY", "HARTMESH_NGINX_SOURCE", "HARTMESH_NGINX_TARGET"}
     for path in (PROFILE / "gateway" / "run.sh", PROFILE / "gateway" / "entrypoint.sh", PROFILE / "gateway" / "render_config.py", PROFILE / "nginx" / "render.sh"):
         names = set(contract_like.findall(path.read_text(encoding="utf-8"))) - seams
-        allowed = CONTRACT_KEYS | OPTIONAL_KEYS | PASSTHROUGH_KEYS | MODE_KEYS | STORAGE_INIT_KEYS | COMMAND_ENVIRONMENT_KEYS
+        # The renderer also names the four removed agent keys, only to warn that they are ignored.
+        allowed = CONTRACT_KEYS | OPTIONAL_KEYS | PASSTHROUGH_KEYS | MODE_KEYS | STORAGE_INIT_KEYS | COMMAND_ENVIRONMENT_KEYS | set(REMOVED_STORAGE_ENV_KEYS)
         assert names <= allowed, (path.name, names - allowed)
         assert not names & EMPTY_DEFAULT_KEYS, "the profile's own scripts never read it: only the Gateway does, under the name compose.yaml gives it"
 
@@ -1487,12 +1489,13 @@ def test_role_identifier_exception_does_not_allow_credentials(render_config: Mod
 STORAGE_ENV_KEYS = {
     "HARTMESH_USERS": ("users", 1, 100, ""),
     "HARTMESH_USER_STORAGE_GIB": ("user_gib", 1, 1024, " of GiB"),
-    "HARTMESH_AI_ASSISTANTS_PER_USER": ("ai_assistants_per_user", 0, 10, ""),
-    "HARTMESH_AI_ASSISTANT_STORAGE_GIB": ("ai_assistant_gib", 1, 1024, " of GiB"),
-    "HARTMESH_AI_EMPLOYEES": ("ai_employees", 0, 100, ""),
-    "HARTMESH_AI_EMPLOYEE_STORAGE_GIB": ("ai_employee_gib", 1, 1024, " of GiB"),
+    "HARTMESH_SYNTHS": ("synths", 0, 100, ""),
+    "HARTMESH_SYNTHS_PER_USER": ("synths_per_user", 0, 100, ""),
+    "HARTMESH_SYNTH_STORAGE_GIB": ("synth_gib", 1, 1024, " of GiB"),
     "HARTMESH_COMPANY_STORAGE_GIB": ("company_gib", 1, 1024, " of GiB"),
 }
+# The four keys the synth keys replaced: ignored, never validated, named by the renderer.
+REMOVED_STORAGE_ENV_KEYS = ("HARTMESH_AI_ASSISTANTS_PER_USER", "HARTMESH_AI_EMPLOYEES", "HARTMESH_AI_ASSISTANT_STORAGE_GIB", "HARTMESH_AI_EMPLOYEE_STORAGE_GIB")
 
 
 def test_template_carries_no_storage_spaces_and_no_agents_api_entry() -> None:
@@ -1508,7 +1511,8 @@ def test_render_config_mirrors_the_storage_constants(render_config: ModuleType) 
         tree = ast.parse(path.read_text(encoding="utf-8"))
         return next(ast.literal_eval(node.value) for node in tree.body if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == name for t in node.targets))
 
-    assert render_config.MAX_SPACES == assignment(REPO_ROOT / "backend/packages/harness/deerflow/spaces/provision.py", "MAX_SPACES") == 256
+    assert assignment(REPO_ROOT / "backend/packages/harness/deerflow/spaces/provision.py", "MAX_SPACES") == 256
+    assert not hasattr(render_config, "MAX_SPACES"), "no plan the keys allow exceeds it, so the renderer has no use for it"
     assert render_config.ABSENT_MEANS_DEFAULT == assignment(REPO_ROOT / "backend/app/gateway/storage_init.py", "ABSENT_MEANS_DEFAULT") is True
     assert render_config.AGENT_COUNTS_ACTIVE is True
 
@@ -1523,22 +1527,25 @@ def test_render_writes_the_default_plan_when_every_key_is_absent(render_config: 
         "enabled": True,
         "inventory_path": "/srv/hartmesh/spaces/inventory.v2.json",
         "user_spaces": False,
-        "plan": {"users": 10, "user_gib": 1, "ai_assistants_per_user": 1, "ai_assistant_gib": 1, "ai_employees": 10, "ai_employee_gib": 1, "company_gib": 1},
+        "plan": {"users": 10, "user_gib": 1, "synths": 10, "synth_gib": 1, "company_gib": 1},
     }
-    assert document["agents_api"] == {"enabled": True, "ai_assistants_per_user": 1, "ai_employees": 10}
+    assert document["agents_api"] == {"enabled": True, "synths": 10, "synths_per_user": 5}
 
 
-@pytest.mark.parametrize("extras,counts", [({}, (1, 10)), ({"HARTMESH_AI_ASSISTANTS_PER_USER": "2", "HARTMESH_AI_EMPLOYEES": "3"}, (2, 3)), ({"HARTMESH_AI_ASSISTANTS_PER_USER": "0", "HARTMESH_AI_EMPLOYEES": "0"}, (0, 0))])
-def test_render_writes_the_plan_from_the_seven_keys_with_their_defaults(render_config: ModuleType, extras: dict, counts: tuple) -> None:
+@pytest.mark.parametrize(
+    "extras,counts",
+    [({}, (10, 5)), ({"HARTMESH_SYNTHS": "3", "HARTMESH_SYNTHS_PER_USER": "2"}, (3, 2)), ({"HARTMESH_SYNTHS": "0", "HARTMESH_SYNTHS_PER_USER": "0"}, (0, 0)), ({"HARTMESH_SYNTHS": "100", "HARTMESH_SYNTHS_PER_USER": "100"}, (100, 100))],
+)
+def test_render_writes_the_plan_from_the_six_keys_with_their_defaults(render_config: ModuleType, extras: dict, counts: tuple) -> None:
     env = {**_base_environ(), "HARTMESH_USERS": " 10 ", **extras}
     document, _ = render_config.render(yaml.safe_load(TEMPLATE.read_text(encoding="utf-8")), (), env)
     assert document["storage_spaces"] == {
         "enabled": True,
         "inventory_path": "/srv/hartmesh/spaces/inventory.v2.json",
         "user_spaces": False,
-        "plan": {"users": 10, "user_gib": 1, "ai_assistants_per_user": counts[0], "ai_assistant_gib": 1, "ai_employees": counts[1], "ai_employee_gib": 1, "company_gib": 1},
+        "plan": {"users": 10, "user_gib": 1, "synths": counts[0], "synth_gib": 1, "company_gib": 1},
     }
-    assert document["agents_api"] == {"enabled": True, "ai_assistants_per_user": counts[0], "ai_employees": counts[1]}
+    assert document["agents_api"] == {"enabled": True, "synths": counts[0], "synths_per_user": counts[1]}
 
 
 def test_render_keeps_requested_capacities_and_inventory_host_path(render_config: ModuleType) -> None:
@@ -1554,17 +1561,20 @@ def test_render_keeps_requested_capacities_and_inventory_host_path(render_config
 def test_render_refuses_each_key_outside_its_range_with_its_text(render_config: ModuleType, key: str, raw: str) -> None:
     _field, low, high, unit = STORAGE_ENV_KEYS[key]
     expected = f"{key} must be a whole number{unit} from {low} to {high} (or absent)"
-    if key == "HARTMESH_AI_EMPLOYEES":
+    if key == "HARTMESH_SYNTHS":
         expected += "; on and off are not values of this key"
     with pytest.raises(render_config.RenderError) as exc:
         render_config.render(yaml.safe_load(TEMPLATE.read_text(encoding="utf-8")), (), {**_base_environ(), key: raw})
     assert str(exc.value) == expected
 
 
-def test_render_refuses_a_plan_above_256_spaces(render_config: ModuleType) -> None:
-    with pytest.raises(render_config.RenderError) as exc:
-        render_config.render(yaml.safe_load(TEMPLATE.read_text(encoding="utf-8")), (), {**_base_environ(), "HARTMESH_USERS": "100", "HARTMESH_AI_ASSISTANTS_PER_USER": "10", "HARTMESH_AI_EMPLOYEES": "100"})
-    assert str(exc.value) == "the keys call for 1201 Spaces (100 users, 100 x 10 AI assistants, 100 AI employees, the company); at most 256 can be prepared on one VM"
+def test_the_largest_keys_render_without_a_count_refusal(render_config: ModuleType) -> None:
+    """At most 201 Spaces can be called for, so no plan is refused for its count."""
+    document, _ = render_config.render(yaml.safe_load(TEMPLATE.read_text(encoding="utf-8")), (), {**_base_environ(), "HARTMESH_USERS": "100", "HARTMESH_SYNTHS": "100"})
+    from deerflow.spaces.provision import MAX_SPACES
+
+    plan = document["storage_spaces"]["plan"]
+    assert plan["users"] + plan["synths"] + 1 == 201 <= MAX_SPACES
 
 
 @pytest.mark.parametrize("key", list(STORAGE_ENV_KEYS))
@@ -1572,10 +1582,9 @@ def test_each_storage_selector_enforces_its_inclusive_bounds(render_config: Modu
     selectors = {
         "users": "users",
         "user_gib": "user_storage_gib",
-        "ai_assistants_per_user": "ai_assistants_per_user",
-        "ai_assistant_gib": "ai_assistant_storage_gib",
-        "ai_employees": "ai_employees",
-        "ai_employee_gib": "ai_employee_storage_gib",
+        "synths": "synths",
+        "synths_per_user": "synths_per_user",
+        "synth_gib": "synth_storage_gib",
         "company_gib": "company_storage_gib",
     }
     field, low, high, _unit = STORAGE_ENV_KEYS[key]
@@ -1593,10 +1602,10 @@ def test_template_checks_precede_storage_selectors(render_config: ModuleType) ->
     template.update(agents_api={}, storage_spaces={})
     with pytest.raises(render_config.RenderError) as exc:
         render_config.render(template, (), {**_base_environ(), "HARTMESH_USERS": "bad"})
-    assert str(exc.value) == "template `agents_api` must be absent; HARTMESH_AI_ASSISTANTS_PER_USER and HARTMESH_AI_EMPLOYEES select it"
+    assert str(exc.value) == "template `agents_api` must be absent; HARTMESH_SYNTHS and HARTMESH_SYNTHS_PER_USER select it"
 
 
-@pytest.mark.parametrize("section,keys", [("storage_spaces", "HARTMESH_USERS and the capacity keys"), ("agents_api", "HARTMESH_AI_ASSISTANTS_PER_USER and HARTMESH_AI_EMPLOYEES")])
+@pytest.mark.parametrize("section,keys", [("storage_spaces", "HARTMESH_USERS and the capacity keys"), ("agents_api", "HARTMESH_SYNTHS and HARTMESH_SYNTHS_PER_USER")])
 @pytest.mark.parametrize("value", [None, {}, {"enabled": False}])
 def test_render_refuses_a_template_that_names_storage_spaces_or_agents_api(render_config: ModuleType, section: str, keys: str, value: object) -> None:
     template = yaml.safe_load(TEMPLATE.read_text(encoding="utf-8"))
@@ -1614,13 +1623,57 @@ def test_summary_line_reports_the_spaces_and_the_agents(render_config: ModuleTyp
         monkeypatch.setenv(key, value)
     args = ["--template", str(TEMPLATE), "--catalog", str(CATALOG), *(["--check"] if check else ["--output", str(tmp_path / "config.yaml")])]
     assert render_config.main(args) == 0
-    expected = "egress=allowlist; spaces: users 10 x 1 GiB, assistants 1 per user x 1 GiB, employees 10 x 1 GiB, company 1 GiB; agents=on; "
+    expected = "egress=allowlist; spaces: users 10 x 1 GiB, synths 10 x 1 GiB, 5 per person, company 1 GiB; agents=on; "
     assert expected in capsys.readouterr().out
     monkeypatch.setenv("HARTMESH_USERS", "10")
-    monkeypatch.setenv("HARTMESH_AI_ASSISTANTS_PER_USER", "1")
-    monkeypatch.setenv("HARTMESH_AI_EMPLOYEES", "10")
+    monkeypatch.setenv("HARTMESH_SYNTHS", "10")
+    monkeypatch.setenv("HARTMESH_SYNTHS_PER_USER", "5")
     assert render_config.main(args) == 0
     assert expected in capsys.readouterr().out
+    monkeypatch.setenv("HARTMESH_SYNTHS", "0")
+    assert render_config.main(args) == 0
+    assert "spaces: users 10 x 1 GiB, synths 0 x 1 GiB, 5 per person, company 1 GiB; agents=none; " in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("check", [False, True])
+def test_the_renderer_names_the_removed_agent_keys_still_in_the_env_and_otherwise_stays_quiet(render_config: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], check: bool) -> None:
+    for key in (*STORAGE_ENV_KEYS, *REMOVED_STORAGE_ENV_KEYS):
+        monkeypatch.delenv(key, raising=False)
+    for key, value in _base_environ().items():
+        monkeypatch.setenv(key, value)
+    args = ["--template", str(TEMPLATE), "--catalog", str(CATALOG), *(["--check"] if check else ["--output", str(tmp_path / "config.yaml")])]
+    assert render_config.main(args) == 0
+    assert "no longer read" not in capsys.readouterr().err
+    # Neither the values nor their validity matter: the old keys set nothing and refuse nothing.
+    monkeypatch.setenv("HARTMESH_AI_ASSISTANTS_PER_USER", "99")
+    monkeypatch.setenv("HARTMESH_AI_EMPLOYEES", "on")
+    assert render_config.main(args) == 0
+    output = capsys.readouterr()
+    warning = (
+        "render_config: warning: HARTMESH_AI_ASSISTANTS_PER_USER, HARTMESH_AI_EMPLOYEES are no longer read and are ignored; "
+        "synths follow HARTMESH_SYNTHS (10), HARTMESH_SYNTHS_PER_USER (5) and HARTMESH_SYNTH_STORAGE_GIB (1); remove the old keys from /srv/hartmesh/.env"
+    )
+    assert output.err.splitlines().count(warning) == 1 and "refusing" not in output.err
+    assert "synths 10 x 1 GiB, 5 per person" in output.out and "agents=on" in output.out
+    # The warning shows the value the synth keys have, and names each removed key that is present.
+    monkeypatch.setenv("HARTMESH_SYNTHS", "4")
+    monkeypatch.setenv("HARTMESH_SYNTHS_PER_USER", "2")
+    monkeypatch.setenv("HARTMESH_SYNTH_STORAGE_GIB", "3")
+    monkeypatch.delenv("HARTMESH_AI_ASSISTANTS_PER_USER")
+    monkeypatch.setenv("HARTMESH_AI_EMPLOYEE_STORAGE_GIB", "")
+    assert render_config.main(args) == 0
+    narrowed = (
+        "render_config: warning: HARTMESH_AI_EMPLOYEES, HARTMESH_AI_EMPLOYEE_STORAGE_GIB are no longer read and are ignored; "
+        "synths follow HARTMESH_SYNTHS (4), HARTMESH_SYNTHS_PER_USER (2) and HARTMESH_SYNTH_STORAGE_GIB (3); remove the old keys from /srv/hartmesh/.env"
+    )
+    assert narrowed in capsys.readouterr().err.splitlines()
+
+
+def test_a_removed_key_with_a_value_no_old_rule_accepted_changes_nothing_in_the_rendered_config(render_config: ModuleType) -> None:
+    template = yaml.safe_load(TEMPLATE.read_text(encoding="utf-8"))
+    clean, _ = render_config.render(template, (), _base_environ())
+    noisy, _ = render_config.render(yaml.safe_load(TEMPLATE.read_text(encoding="utf-8")), (), {**_base_environ(), **dict.fromkeys(REMOVED_STORAGE_ENV_KEYS, "-3 on 5000")})
+    assert noisy["storage_spaces"] == clean["storage_spaces"] and noisy["agents_api"] == clean["agents_api"]
 
 
 def test_storage_init_is_pinned_outside_the_memory_equality(compose: dict) -> None:
@@ -1662,17 +1715,21 @@ def test_gateway_waits_for_storage_init_without_requiring_it(compose: dict) -> N
     assert compose["services"]["gateway"]["depends_on"]["storage-init"] == {"condition": "service_completed_successfully", "required": False}
 
 
-def test_storage_init_receives_the_data_directory_and_the_seven_keys_by_name(compose: dict) -> None:
+def test_storage_init_receives_the_data_directory_and_the_five_keys_it_reads_by_name_and_none_of_the_removed_ones(compose: dict) -> None:
     assert compose["services"]["storage-init"]["environment"] == {
         "PYTHONPATH": ".",
         "PYTHONDONTWRITEBYTECODE": "1",
         "UV_CACHE_DIR": "/tmp/uv-cache",
         "HARTMESH_DATA_DIR": "${HARTMESH_DATA_DIR}",
-        **{key: "${" + key + ":-}" for key in STORAGE_ENV_KEYS},
+        **{key: "${" + key + ":-}" for key in sorted(STORAGE_INIT_KEYS)},
     }
     source = COMPOSE.read_text(encoding="utf-8")
-    for key in STORAGE_ENV_KEYS:
+    for key in STORAGE_INIT_KEYS:
         assert len(re.findall(r"\$\{" + key + r"\b", source)) == source.count("${" + key + ":-}") == 1
+    # How many synths one person may own concerns the Gateway only, which reads the whole .env; storage preparation cannot see the removed keys.
+    assert set(STORAGE_ENV_KEYS) - STORAGE_INIT_KEYS == {"HARTMESH_SYNTHS_PER_USER"}
+    for key in ("HARTMESH_SYNTHS_PER_USER", *REMOVED_STORAGE_ENV_KEYS):
+        assert key not in source
 
 
 def test_readme_gives_the_pre_flight_check_for_the_shared_data_disk() -> None:
@@ -1686,8 +1743,8 @@ def test_readme_states_that_an_absent_key_means_its_default():
     text = (PROFILE / "README.md").read_text(encoding="utf-8")
     section = text.split("## Storage and agents\n", 1)[1].split("\n## ", 1)[0].lstrip()
     assert section.startswith("An absent key means its default.")
-    assert "31 GiB" in section and "31 slots" in section
-    assert "HARTMESH_AI_ASSISTANTS_PER_USER=0" in section and "HARTMESH_AI_EMPLOYEES=0" in section
+    assert "21 GiB" in section and "21 slots" in section
+    assert "`HARTMESH_SYNTHS=0`" in section
     assert "no key that turns storage off" in section
     assert '"storage": "ready"' in section and '"agents": "ready"' in section
     assert "ai()" in section and "release-seat" in section
@@ -1699,8 +1756,9 @@ def test_readme_documents_agent_commands_with_the_entrypoints_privilege_drop():
     assert '--reuid=1000 --regid=1000 --groups="$(stat -c %g /var/run/docker.sock)"' in function
     assert "--inh-caps=-all --no-new-privs" in function
     assert "HOME=/tmp/gateway-home DOCKER_CONFIG=/tmp/gateway-home/.docker PYTHONPATH=. uv run --no-sync python -m app.gateway.agent_instances" in function
-    for command in ("list", "status", "close-workspace", "verify", "export", "supervise", "delete", "adopt-host", "settle"):
+    for command in ("list", "status", "close-workspace", "verify", "export", "assign-owner", "delete", "adopt-host", "settle"):
         assert f"##### `{command}`" in section
+    assert "##### `supervise`" not in section
     assert "### Roles and the provider's name" in section
     assert "### What has been verified" in section
     assert "27 named acceptance cases" in section and "runc alias" in section
@@ -1745,8 +1803,50 @@ def test_readme_describes_current_chat_storage_and_reclamation_limits():
     assert "Partial paired cleanup survives restart" in section
     assert "94 seconds" in section and "illustrative" in section
     assert "bytes and inodes per conversation are unmeasured" in section
-    for key in {"HARTMESH_USERS", "HARTMESH_USER_STORAGE_GIB", "HARTMESH_AI_ASSISTANTS_PER_USER", "HARTMESH_AI_ASSISTANT_STORAGE_GIB", "HARTMESH_AI_EMPLOYEES", "HARTMESH_AI_EMPLOYEE_STORAGE_GIB", "HARTMESH_COMPANY_STORAGE_GIB"}:
+    for key in {"HARTMESH_USERS", "HARTMESH_USER_STORAGE_GIB", "HARTMESH_SYNTHS", "HARTMESH_SYNTHS_PER_USER", "HARTMESH_SYNTH_STORAGE_GIB", "HARTMESH_COMPANY_STORAGE_GIB"}:
         assert key + "=" in section
+    # The old keys are named only to say that they are no longer read.
+    for key in ("HARTMESH_AI_ASSISTANTS_PER_USER", "HARTMESH_AI_EMPLOYEES", "HARTMESH_AI_ASSISTANT_STORAGE_GIB", "HARTMESH_AI_EMPLOYEE_STORAGE_GIB"):
+        assert key + "=" not in section and key + "`" in section
+
+
+def test_the_runbook_quotes_the_renderers_synth_summary_warning_and_refusals_as_it_writes_them(render_config) -> None:
+    """What the operator reads in the runbook is what the renderer prints, byte for byte."""
+    section = (PROFILE / "README.md").read_text(encoding="utf-8").split("## Storage and agents\n", 1)[1].split("\n## ", 1)[0]
+    warning = render_config.removed_keys_warning({"HARTMESH_AI_ASSISTANTS_PER_USER": "1", "HARTMESH_AI_EMPLOYEES": "10"})
+    assert f"render_config: warning: {warning}\n" in section
+    document: dict = {}
+    render_config._storage_sections(document, {})
+    assert f"`{render_config.storage_summary(document).rstrip()}`" in section
+    for key, value in (("HARTMESH_SYNTHS", "on"), ("HARTMESH_SYNTHS_PER_USER", "101"), ("HARTMESH_SYNTH_STORAGE_GIB", "0"), ("HARTMESH_USERS", "0")):
+        with pytest.raises(render_config.RenderError) as refused:
+            render_config._storage_sections({}, {key: value})
+        assert f"| `{refused.value}` |" in section
+    with pytest.raises(render_config.RenderError) as refused:
+        render_config._storage_sections({"agents_api": {}}, {})
+    assert f"| ``{refused.value}`` |" in section
+    assert "the keys call for <n> Spaces" not in section
+
+
+def test_the_runbook_has_the_upgrade_to_synths_after_the_paths_and_the_owner_lines_the_gateway_writes() -> None:
+    from app.gateway.synth_owner_lines import over_limit_text
+
+    section = (PROFILE / "README.md").read_text(encoding="utf-8").split("## Storage and agents\n", 1)[1].split("\n## ", 1)[0]
+    assert section.index("### Paths under `/mnt/user-data`") < section.index("### Upgrading to synths") < section.index("### Rolling back")
+    upgrade = section.split("### Upgrading to synths\n", 1)[1].split("\n### ", 1)[0]
+    for step in (
+        "Snapshot the data disk at the platform, before `hm up`",
+        "`ai status` must show `upgrade_moves_pending` 0",
+        "`si resize --kind synth <GiB>`",
+        "`ai settle --space <id> --operation <id>`",
+        "Remove the old keys from `.env`.",
+    ):
+        assert step in upgrade
+    line = over_limit_text("account <id>", 7, 5)
+    assert f"`agents: {line}`" in section
+    assert "an earlier Gateway refuses to start on the database head `0059_synths`" in section
+    for verb in ("assign-owner", "delete", "list", "status"):
+        assert f"##### `{verb}`" in section
 
 
 # Telegram configuration is reserved until the complete first stage ships.
@@ -1895,8 +1995,8 @@ def test_show_web_page_tool_in_template(render_config: ModuleType) -> None:
     assert resolve_variable(entry["use"]).name == "show_web_page"
 
 
-def test_config_version_is_66() -> None:
-    assert yaml.safe_load(TEMPLATE.read_text(encoding="utf-8"))["config_version"] == yaml.safe_load(_example_config())["config_version"] == 66
+def test_config_version_is_67() -> None:
+    assert yaml.safe_load(TEMPLATE.read_text(encoding="utf-8"))["config_version"] == yaml.safe_load(_example_config())["config_version"] == 67
 
 
 def test_rendered_bundle_section_validates(render_config: ModuleType) -> None:

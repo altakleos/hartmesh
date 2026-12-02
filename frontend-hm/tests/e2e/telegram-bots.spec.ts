@@ -1,11 +1,12 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
 
-import type { AgentInstanceDetail } from "../../src/core/agent-instances/api";
+import type { SynthDetail } from "../../src/core/agent-instances/synths";
 import { enUS } from "../../src/core/i18n/locales/en-US";
 import type {
   RemovedBot,
   TelegramPolicy,
 } from "../../src/core/telegram-bots/api";
+import { synthDetail } from "../fixtures/synth";
 
 import { mockLangGraphAPI, type MockThread } from "./utils/mock-api";
 
@@ -868,56 +869,36 @@ test.describe("Telegram bots", () => {
   });
 });
 
-const EMPLOYEE_ID = "a".repeat(32);
-const ASSISTANT_ID = "c".repeat(32);
+const OWN_ID = "a".repeat(32);
+const SHARED_ID = "c".repeat(32);
 const INSTANCE_READY = {
   enabled: true,
   execution: "ready",
   reason: null as string | null,
-  ai_assistants: { per_user: 3, allowed: 8, in_use: 1, mine: 0 },
-  ai_employees: { allowed: 4, in_use: 1 },
+  synths: { allowed: 8, in_use: 2, per_user: 3, mine: 1 },
 };
-function telegramInstance(
-  overrides: Partial<AgentInstanceDetail> = {},
-): AgentInstanceDetail {
-  return {
-    id: EMPLOYEE_ID,
+function telegramInstance(overrides: Partial<SynthDetail> = {}): SynthDetail {
+  return synthDetail({
+    id: OWN_ID,
     name: "Mira",
-    principal: { kind: "nonhuman", subject_id: `agent:${EMPLOYEE_ID}` },
-    custody: "company",
-    owner_id: null,
-    creator_id: "default",
-    supervisor: { kind: "human", subject_id: "default" },
-    definition_revision: "d".repeat(64),
-    home_id: "e".repeat(32),
-    status: "active",
-    generation: 1,
-    permissions: 7,
-    activity: {
-      running_runs: 0,
-      running: [],
-      last_active_at: null,
-      open_conversations: 0,
-    },
-    home: { state: "available", workspace: "absent" },
-    execution: { execution: "ready", reason: null },
+    owner_id: "default",
     ...overrides,
-  };
+  });
 }
 async function mockInstanceTelegram(page: Page) {
   const state = Object.assign(await mockTelegram(page), {
     instances: [
       telegramInstance(),
       telegramInstance({
-        id: ASSISTANT_ID,
+        id: SHARED_ID,
         name: "Ada",
-        custody: "personal",
+        access: "shared",
         owner_id: "colleague",
       }),
     ],
     feature: structuredClone(INSTANCE_READY),
     policy: "allowed" as TelegramPolicy,
-    companyListFails: false,
+    listFails: false,
     detailGate: null as Promise<void> | null,
     detailReads: 0,
   });
@@ -955,38 +936,35 @@ async function mockInstanceTelegram(page: Page) {
     const url = new URL(route.request().url());
     const path = url.pathname;
     if (path.endsWith("/agent-instances")) {
-      if (
-        state.companyListFails &&
-        url.searchParams.get("custody") === "company"
-      )
-        return route.fulfill({ status: 503, json: {} });
-      const custody = url.searchParams.get("custody");
+      if (state.listFails) return route.fulfill({ status: 503, json: {} });
+      const filter = url.searchParams.get("filter");
       return route.fulfill({
         json: {
           instances: state.instances.filter(
-            (instance) => !custody || instance.custody === custody,
+            (instance) =>
+              !filter || (filter === "mine") === (instance.access === "owner"),
           ),
+          synths: state.feature.synths,
+          unfinished: [],
+          loaded_at: "2026-01-01T12:00:00Z",
         },
       });
     }
+    if (path.endsWith("/notices"))
+      return route.fulfill({ json: { new_for_me: 0, ownerless: null } });
     if (path.endsWith("/definition"))
       return route.fulfill({
         json: {
           revision: "d".repeat(64),
-          config: { name: "analyst", description: "Helps with documents." },
-          soul: "Read and summarize.",
+          brief: "Read and summarize.",
+          settings: { description: "Helps with documents." },
         },
       });
     if (path.endsWith("/lifecycle"))
       return route.fulfill({ json: { operations: [] } });
-    if (path.endsWith("/grants"))
+    if (path.endsWith("/sharing"))
       return route.fulfill({
-        json: {
-          grants: [
-            { user_id: "default", permissions: 7 },
-            { user_id: "colleague", permissions: 3 },
-          ],
-        },
+        json: { owner_id: "default", people: [{ user_id: "colleague" }] },
       });
     if (path.endsWith("/work")) return route.fulfill({ json: { work: [] } });
     if (path.endsWith("/conversations"))
@@ -1003,7 +981,7 @@ async function mockInstanceTelegram(page: Page) {
     }
     return route.fulfill({ status: 404, json: {} });
   });
-  const policyPath = `/instances/${EMPLOYEE_ID}/policy`;
+  const policyPath = `/instances/${OWN_ID}/policy`;
   state.answers[`GET ${policyPath}`] = () => [
     200,
     { policy: state.policy, people: 2, connected: 1 },
@@ -1013,9 +991,9 @@ async function mockInstanceTelegram(page: Page) {
     state.policies =
       state.policy === "allowed"
         ? []
-        : [{ instance_id: EMPLOYEE_ID, policy: state.policy }];
+        : [{ instance_id: OWN_ID, policy: state.policy }];
     state.bots = state.bots.map((entry) =>
-      entry.agent_ref === EMPLOYEE_ID
+      entry.agent_ref === OWN_ID
         ? {
             ...entry,
             policy: state.policy,
@@ -1027,15 +1005,15 @@ async function mockInstanceTelegram(page: Page) {
   };
   return state;
 }
-const instanceRow = (page: Page, id = EMPLOYEE_ID) =>
+const instanceRow = (page: Page, id = OWN_ID) =>
   page.locator(`[data-telegram-target="agent.${id}"]`);
 
-test.describe("Telegram instance bots", () => {
-  test("availability waits for complete reads and explains deployment and kind limits", async ({
+test.describe("Telegram synth bots", () => {
+  test("availability waits for complete reads and explains deployment limits", async ({
     page,
   }) => {
     const state = await mockInstanceTelegram(page);
-    state.companyListFails = true;
+    state.listFails = true;
     let finish!: () => void;
     state.detailGate = new Promise((resolve) => {
       finish = resolve;
@@ -1046,7 +1024,7 @@ test.describe("Telegram instance bots", () => {
     await expect(
       page.getByRole("button", { name: strings.action.tryAgain, exact: true }),
     ).toBeVisible();
-    state.companyListFails = false;
+    state.listFails = false;
     await page
       .getByRole("button", { name: strings.action.tryAgain, exact: true })
       .click();
@@ -1059,62 +1037,39 @@ test.describe("Telegram instance bots", () => {
     await expect(
       instanceRow(page).getByRole("button", { name: strings.action.connect }),
     ).toBeEnabled();
-    await expect(instanceRow(page, ASSISTANT_ID)).toContainText(
-      "Alex's AI assistant",
-    );
+    await expect(
+      instanceRow(page, SHARED_ID).getByRole("button", {
+        name: strings.action.connect,
+      }),
+    ).toBeEnabled();
     for (const reason of ["operator-hold", "agents-none", "host-replaced"]) {
       state.feature = {
         ...structuredClone(INSTANCE_READY),
         execution: "unavailable",
         reason,
       };
-      if (reason === "agents-none") {
-        state.feature.ai_assistants.per_user = 0;
-        state.feature.ai_employees.allowed = 0;
-      }
+      if (reason === "agents-none") state.feature.synths.allowed = 0;
       await page.reload();
       await expect(page.getByTestId("telegram-instance-notice")).toBeVisible();
-      await expect(
-        instanceRow(page).getByRole("button", { name: strings.action.connect }),
-      ).toBeDisabled();
-      await expect(
-        instanceRow(page, ASSISTANT_ID).getByRole("button", {
-          name: strings.action.connect,
-        }),
-      ).toBeDisabled();
+      for (const id of [OWN_ID, SHARED_ID])
+        await expect(
+          instanceRow(page, id).getByRole("button", {
+            name: strings.action.connect,
+          }),
+        ).toBeDisabled();
     }
-    state.feature = structuredClone(INSTANCE_READY);
-    state.feature.ai_assistants.per_user = 0;
-    await page.reload();
-    await expect(
-      instanceRow(page, ASSISTANT_ID).getByRole("button", {
-        name: strings.action.connect,
-      }),
-    ).toBeDisabled();
-    await expect(
-      instanceRow(page).getByRole("button", { name: strings.action.connect }),
-    ).toBeEnabled();
   });
 
-  test("instance page shows its bot, current access, and rename and delete effects", async ({
+  test("a synth's page shows its bot, current access, and rename and delete effects", async ({
     page,
   }) => {
     const state = await mockInstanceTelegram(page);
     state.bots = [
-      bot({
-        agent_kind: "instance",
-        agent_ref: EMPLOYEE_ID,
-        agent_name: "Mira",
-      }),
+      bot({ agent_kind: "instance", agent_ref: OWN_ID, agent_name: "Mira" }),
     ];
-    await page.goto(
-      `/workspace/instances?instance=${EMPLOYEE_ID}&tab=settings`,
-    );
+    await page.goto(`/workspace/instances?instance=${OWN_ID}&tab=settings`);
     await expect(
       page.getByRole("link", { name: strings.action.open, exact: true }),
-    ).toBeVisible();
-    await expect(
-      page.getByText("Connected as Rosa", { exact: true }),
     ).toBeVisible();
     await expect(
       page.getByText(strings.page.renameNote({ name: "Mira" })),
@@ -1129,28 +1084,21 @@ test.describe("Telegram instance bots", () => {
       .getByRole("dialog")
       .getByRole("button", { name: "Cancel", exact: true })
       .click();
-    state.instances[0]!.permissions = 2;
-    await page.reload();
-    await expect(
-      page.getByText(strings.state.noAccess({ name: "Mira" })),
-    ).toBeVisible();
-    await expect(
-      page.getByRole("link", { name: strings.action.open, exact: true }),
-    ).toHaveCount(0);
+    state.instances.shift();
+    await page.goto(DEEP_LINK);
+    await expect(instanceRow(page)).toContainText(
+      strings.state.noAccess({ name: "Mira" }),
+    );
   });
 
-  test("manager policy offers three choices and disables an employee connection for colleagues", async ({
+  test("the owner's setting offers three choices and disables a connection for the people it is shared with", async ({
     page,
   }) => {
     const state = await mockInstanceTelegram(page);
     state.bots = [
-      bot({
-        agent_kind: "instance",
-        agent_ref: EMPLOYEE_ID,
-        agent_name: "Mira",
-      }),
+      bot({ agent_kind: "instance", agent_ref: OWN_ID, agent_name: "Mira" }),
     ];
-    await page.goto(`/workspace/instances?instance=${EMPLOYEE_ID}&tab=access`);
+    await page.goto(`/workspace/instances?instance=${OWN_ID}&tab=settings`);
     await expect(
       page.getByRole("radio", { name: "Yes", exact: true }),
     ).toBeChecked();
@@ -1178,7 +1126,10 @@ test.describe("Telegram instance bots", () => {
       strings.state.notAllowed({ name: "Mira" }),
     );
     state.bots = [];
-    state.instances[0]!.permissions = 3;
+    state.instances[0] = telegramInstance({
+      access: "shared",
+      owner_id: "default",
+    });
     await page.route("**/api/v1/auth/me", (route) =>
       route.fulfill({
         json: {
@@ -1207,7 +1158,7 @@ test.describe("Telegram instance bots", () => {
         id: "deleted-event",
         reason: "agent-deleted",
         agent_kind: "instance",
-        agent_ref: EMPLOYEE_ID,
+        agent_ref: OWN_ID,
         agent_name: "Mira",
         bot_username: "fixture_bot",
         at: new Date().toISOString(),

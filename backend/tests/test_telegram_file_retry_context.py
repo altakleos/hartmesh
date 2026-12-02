@@ -120,11 +120,10 @@ async def test_retry_cannot_consume_control_in_another_topic(file_admission, mon
 
 
 async def test_final_writer_rolls_back_completion_and_pending_context_together(file_admission, monkeypatch):
-    from sqlalchemy import select, update
+    from sqlalchemy import select
 
     from app.telegram_bots.links import _PublicationGuard
     from deerflow.agent_instances.contract import AgentDenied
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 
     e = file_admission
     service, origin, file, args, *rest = await runner(e, monkeypatch)
@@ -133,7 +132,7 @@ async def test_final_writer_rolls_back_completion_and_pending_context_together(f
     async def revoke_after_pending(guard, writer):
         if not changed and await writer.scalar(select(TelegramPendingFileRow.link_id)):
             changed.append(True)
-            await writer.execute(update(AgentInstanceGrantRow).values(permissions=2))
+            await writer.execute(e.db.access_lost())
         return await original(guard, writer)
 
     monkeypatch.setattr(_PublicationGuard, "check", revoke_after_pending)

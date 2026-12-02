@@ -105,7 +105,6 @@ async def test_first_tap_refuses_unproven_or_stale_origin(work_delivery, damage)
 @pytest.mark.asyncio
 @pytest.mark.parametrize("damage", ["origin", "receipt", "seen", "claim", "grant"])
 async def test_final_sdk_snapshot_rechecks_origin_and_current_authority(work_delivery, monkeypatch, damage):
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 
     e = work_delivery
     install(e)
@@ -137,7 +136,7 @@ async def test_final_sdk_snapshot_rechecks_origin_and_current_authority(work_del
                 elif damage == "claim":
                     row.claim_id = "new-owner"
                 else:
-                    (await writer.get(AgentInstanceGrantRow, (e.link.agent_ref, e.link.owner_user_id))).permissions = 1
+                    await e.db.hold(writer, e.link.agent_ref, e.link.owner_user_id, None)
         return settings
 
     monkeypatch.setattr(sources.settings, "get", withdraw)
@@ -263,7 +262,6 @@ async def test_decision_preview_uses_saved_choice_without_recording_decision(wor
             question="Which option?",
             reason="Choose a direction",
             expected_response="A decision",
-            recipient_id=e.link.owner_user_id,
             choices=["Choose <A>", "Choose B"],
         ),
     )

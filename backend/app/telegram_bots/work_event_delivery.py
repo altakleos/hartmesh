@@ -88,7 +88,7 @@ class WorkEventDelivery:
             attempt = await event_attempt(writer, event)
             if (attempt.id if attempt else None) != intent.get("attempt_id"):
                 raise ProductSourceRetired()
-            if intent["key"] in {"ask.decision", "request.unrouted"} and attempt is not None and attempt.status in UNRESOLVED:
+            if intent["key"] == "ask.decision" and attempt is not None and attempt.status in UNRESOLVED:
                 deadline = datetime.fromisoformat(intent["hold_until"])
                 if deadline.tzinfo is None:
                     raise ProductSourceRetired()

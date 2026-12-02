@@ -1,6 +1,5 @@
 "use client";
 
-import type { Custody } from "@/core/agent-instances/api";
 import {
   STORAGE_REASONS,
   validateProviderSupportURL,
@@ -92,7 +91,6 @@ export function ExecutionNotice({
   supportURL,
   area = "files",
   name: agentName,
-  kind,
   storageReason,
   busy = false,
 }: {
@@ -103,7 +101,6 @@ export function ExecutionNotice({
   supportURL?: string | null;
   area?: "files" | "agent";
   name?: string;
-  kind?: Custody;
   storageReason?: StorageReason | null;
   busy?: boolean;
 }) {
@@ -124,12 +121,7 @@ export function ExecutionNotice({
       sentence = unavailable.agentsPaused(name);
       plain = true;
     } else if (reason === "agents-none") {
-      sentence =
-        kind === "personal"
-          ? t.agentInstances.assistants.notOffered
-          : kind === "company"
-            ? t.agentInstances.employees.notOffered
-            : t.sidebar.agentsUnavailable;
+      sentence = t.sidebar.synthsOff;
       plain = true;
     } else if (reason === "host-replaced" && agentName) {
       sentence = unavailable.serverMoved(agentName, name);
@@ -154,7 +146,7 @@ export function ExecutionNotice({
         underlying === "storage-pool-missing" ||
         underlying === "inventory-unreadable";
     } else {
-      sentence = t.sidebar.agentsUnavailable;
+      sentence = t.sidebar.synthsUnavailable;
       plain = true;
     }
   } else {

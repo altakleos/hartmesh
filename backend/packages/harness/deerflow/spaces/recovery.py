@@ -15,6 +15,7 @@ from deerflow.spaces.contract import MutationMode, Permission, SpaceConflict, Sp
 from deerflow.spaces.file_import import visible_source
 from deerflow.spaces.filesystem import FileConflict
 from deerflow.spaces.service import SpaceOperationPending, _reservation
+from deerflow.spaces.trees import stage_name
 from deerflow.utils.file_io import await_drained, run_file_io
 
 
@@ -149,9 +150,18 @@ class SpaceRecovery:
 
         return await self._run(actor=actor, space_id=space_id, expected_generation=expected_generation, operation_id=operation_id, request={"action": "backup", "backup_id": backup_id}, execute=execute)
 
+    async def _synth_home(self, session, space_id) -> bool:
+        lookup = getattr(self.files, "home_lookup", None)
+        return lookup is not None and space_id in await lookup(session, [space_id])
+
     async def restore(self, *, actor, space_id, expected_generation, operation_id, backup_id):
         if not isinstance(backup_id, str) or not re.fullmatch(r"[0-9a-f]{32}", backup_id):
             raise ValueError("A durable resource backup identity is required")
+        # A synth's files were moved into a new layout, whose record a restore
+        # would leave in place over the old folders. Nobody restores one, the host included.
+        async with self.registry._sf() as session:
+            if await self._synth_home(session, space_id):
+                raise SpaceDenied("A synth's files are never restored")
 
         async def execute(session, row, grant, volume):
             backup = await session.get(SpaceBackupRow, (space_id, backup_id))
@@ -223,7 +233,7 @@ class SpaceRecovery:
     def _operation_view(op):
         # SQLite returns stored UTC datetimes without their timezone.
         created = op.created_at if op.created_at.tzinfo else op.created_at.replace(tzinfo=UTC)
-        result = None if op.phase == "pending" and isinstance(op.request, dict) and op.request.get("action") == "mkdir" else op.result
+        result = None if op.phase == "pending" and stage_name(op.request, op.operation_id) is not None else op.result
         request = op.request
         if isinstance(request, dict) and request.get("action") == "put" and ("source" in request or "import_binding" in request):
             request = {key: value for key, value in request.items() if key not in {"source", "import_binding"}}

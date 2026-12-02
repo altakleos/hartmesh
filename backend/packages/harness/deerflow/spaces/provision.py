@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from deerflow.config.storage_spaces_config import StoragePlan
-from deerflow.spaces.backings import RESERVE_INODES, FixedVolumeSpec, PreparedVolumeCatalog
+from deerflow.spaces.backings import RESERVE_INODES, FixedVolumeSpec, PreparedVolumeCatalog, canonical_kind
 from deerflow.spaces.loop_reservation import protect_loop_reservation
 
 MAX_SPACES = 256
@@ -24,21 +24,23 @@ SPACE_MIN_FREE_BYTES = 16 << 20
 SPACE_MIN_FREE_INODES = 256
 HOST_WRITE_MARGIN_BYTES = 1 << 20
 HOST_WRITE_MIN_INODES = 2
-KINDS = ("company", "user", "assistant", "employee")
+# The kinds a plan prepares, in the order they are prepared. A slot an older
+# inventory labelled otherwise is counted by `canonical_kind`.
+KINDS = ("company", "user", "synth")
+SYNTH_FOLDERS = ("library", "conversations", "assignments", "uploads", "outputs", ".agent-skill-packages")
 LAYOUT = {
     "user": (("files", "projects", "conversations"), ("my-files", "project-staging", "project-conversion")),
     "company": (("shared", "projects"), ("shared",)),
-    "assistant": (("uploads", "outputs", ".agent-skill-packages"), ()),
-    "employee": (("uploads", "outputs", ".agent-skill-packages"), ()),
+    "synth": (SYNTH_FOLDERS, ()),
 }
 
 
 def plan_counts(plan: StoragePlan) -> dict[str, int]:
-    return dict(user=plan.users, assistant=plan.users * plan.ai_assistants_per_user, employee=plan.ai_employees, company=1)
+    return dict(user=plan.users, synth=plan.synths, company=1)
 
 
 def plan_capacities(plan: StoragePlan) -> dict[str, int]:
-    return dict(user=plan.user_gib << 30, assistant=plan.ai_assistant_gib << 30, employee=plan.ai_employee_gib << 30, company=plan.company_gib << 30)
+    return dict(user=plan.user_gib << 30, synth=plan.synth_gib << 30, company=plan.company_gib << 30)
 
 
 @dataclass(frozen=True)
@@ -55,16 +57,15 @@ class StorageFit:
 
 
 def storage_fit(pool: Path, plan: StoragePlan, inventory: PreparedVolumeCatalog | None, *, capacities: dict[str, int] | None = None, growth_bytes: int | None = None) -> StorageFit:
+    # The keys call for at most 201 Spaces, so the plan alone never exceeds MAX_SPACES.
     required = plan_counts(plan)
-    if sum(required.values()) > MAX_SPACES:
-        raise ValueError(
-            f"the keys call for {sum(required.values())} Spaces ({plan.users} users, {plan.users} x {plan.ai_assistants_per_user} AI assistants, {plan.ai_employees} AI employees, the company); at most {MAX_SPACES} can be prepared on one VM"
-        )
     present = dict.fromkeys(KINDS, 0)
     if inventory is not None:
         for spec in inventory.volumes.values():
-            if spec.kind in present:
-                present[spec.kind] += 1
+            # A slot not yet relabelled is a synth slot, so the plan reads the same before and after.
+            kind = canonical_kind(spec.kind)
+            if kind in present:
+                present[kind] += 1
     missing = {kind: max(0, required[kind] - present[kind]) for kind in KINDS}
     capacities = plan_capacities(plan) if capacities is None else capacities
     missing_bytes = sum(missing[kind] * capacities[kind] for kind in KINDS)

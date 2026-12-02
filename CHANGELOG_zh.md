@@ -150,6 +150,64 @@
   ——它先对整个 `config.yaml` 取摘要，再对 `extensions_config.json` 做同样的事——所以在有人打开
   会话视图前刚好改了配置，就会让运行、消息流与其他线程共用的网关事件循环整段停顿。响应内容不变。([#7727])
 
+## [2.2.0+hartmesh.90] - 2026-12-02
+
+### Synth
+
+AI 助理和 AI 员工现在统一为 **Synth**：每个 Synth 都是一位 AI 同事，有自己的名字、职责说明、记忆和文件。**要退回早期版本，必须有升级前制作的数据盘快照。** 安装前请阅读“升级说明”“运维”和“数据库架构变更”。
+
+- 任何人都可以创建 Synth，并成为它的所有者。填写名称和职责说明，再选择**只有我**（私有 Synth）或**我和同事**（共享 Synth）即可。此选择之后无法更改。
+- 私有 Synth 只有所有者能使用，不能共享，也不能移交给他人。
+- 共享 Synth 的所有者可以为一个或多个 Synth 添加和移除人员，也可以把它移交给他人。更改访问权限不再重启 Synth，也不会打断其他人的工作。被移除者正在运行的回复会停止；再次获得访问权限后，其对话会恢复。
+- 有访问权限的人可以看到它的名称、职责说明、所有者、共享名单、资料库、任务以及它是否正在工作。只有所有者可以修改、暂停或删除它。
+- 对话只属于对话中的人。所有者和管理员都不能阅读自己未参与的对话。对话中的任何人都可以添加有访问权限的同事；被添加者能看到整个对话及其文件，任何人都不能移除别人。**从我的列表中移除**取代了删除；最后一人移除时，对话会被删除。
+- Synth 的对话不能发布到公司共享区。**分叉**会生成一个只有你参与的新对话，并带有原对话文件的副本。
+- 每个 Synth 有一个供所有可访问者使用的**资料库**，每个对话另有只有对话中的人能打开的文件。对话中的任何人都可以把文件保存到资料库，或请 Synth 保存。除此之外只有所有者能更改资料库，但你可以删除自己保存的文件。Synth 本身能读取它的所有文件，如果有人要求，可能会透露其中的内容。
+- 每个 Synth 只有一份记忆。共享 Synth 可能把从某个人那里了解到的内容用于任何共享对象。只有所有者能查看、编辑或关闭记忆。职责说明可以写明哪些内容不外传或不要记住；这是指令，不能强制做到。AI 助理此前保存的所有者资料不再使用；所有者可以查看或移除它。
+- Synth 只使用所有者为它开启的公司连接。创建、共享或接收 Synth，都不会让它获得你的任何连接、个人文件或记忆；需要的文件请由你附加。
+- **任务**（原“工作”）不再需要开关。有访问权限的人能看到所有任务及其备注、结果和文件，也可以分配任务和开始工作。问题、决定和验收只交给所有者。
+- 当所有者的账号被停用或席位被释放时，其共享 Synth 继续工作但没有所有者；在管理员指定所有者之前，任何设置都无法更改。私有 Synth 在账号停用期间无法使用，账号恢复后一并恢复，席位释放时被删除。
+- 管理员能看到每个共享 Synth 的名称和所有者，以及每人拥有的 Synth 数量，但看不到私有 Synth 的其他信息。管理员可以更改共享 Synth 的所有者；新所有者能读取其记忆和资料库，所有共享对象都会看到是谁做了更改。
+- 在 Telegram 中，`/synths` 取代 `/assistants` 和 `/employees`。每个 Telegram 对话只属于一个人。Synth 暂停期间，Telegram 仍可将该对话中已展示的文件发送给当前参与者。
+- 已移除：监督者；“可对话”“可查看所有工作”和“可管理”；停用和重新启用；公司副本；启用或关闭任务的提议；受保护的对话；把问题转给其他人。侧边栏只保留一个 **Synth** 入口，自定义智能体移到**设置**中。
+
+### 升级说明
+
+请从 2.2.0+hartmesh.89 升级；版本更早的部署请先安装 .89。以下结果无法撤销，请事先检查：
+
+- 每个 AI 员工成为共享 Synth，所有者是其监督者。请事先逐一核对监督者。
+- 每个 AI 助理成为私有 Synth；如果除所有者外还有人能访问，则成为共享 Synth。升级前，应共享的请添加一位同事，应保持私有的请移除其他所有人。
+- 所有者账号已停用的共享 Synth，以及所有者席位已释放的任何智能体，都会成为没有所有者的共享 Synth。
+- 现有访问者都保留访问权限。你会参与自己发起的对话，以及自己发过言且仍有访问权限的对话，包括因权限被降低而看不到的对话。任何人都不再能阅读同事的对话，也不再能管理不属于自己的 Synth。
+- 所有可访问者现在都能阅读职责说明并看到全部任务。升级不修改职责说明：共享 Synth 需要保密的内容请自行补充。共享的 AI 助理此前学到的内容会用于它的共享对象。
+- 现有文件移入只有所有者能打开的**升级前的文件**。所有者把别人需要的文件保存到资料库。旧对话中展示过的文件仍对该对话中的人开放，直到所有者删除。
+- 已保存的内容不会被删除。尚未创建完成的智能体不会继续创建，并在 24 小时后移除。
+- 写在脚本内部的固定 `/mnt/user-data` 路径仍然会失败。Synth 的文件工具和命令现在把这些名称转换为当前对话或任务的目录。
+
+### 运维
+
+- 新增设置（空值视为未设置；用 `hm up -d --wait` 生效）：
+  - `HARTMESH_SYNTHS`：0–100，未设置时为 10。公司可拥有的 Synth 数量，也是准备的 Synth 存储槽位数；0 表示关闭 Synth。
+  - `HARTMESH_SYNTHS_PER_USER`：0–100，未设置时为 5。每人（含管理员）可拥有的数量；0 表示不能创建或移交。指定所有者时可超过此限。
+  - `HARTMESH_SYNTH_STORAGE_GIB`：1–1024 的整数 GiB，未设置时为 1。每个新 Synth 槽位的容量。
+- 删除设置：`HARTMESH_AI_ASSISTANTS_PER_USER`、`HARTMESH_AI_EMPLOYEES`、`HARTMESH_AI_ASSISTANT_STORAGE_GIB` 和 `HARTMESH_AI_EMPLOYEE_STORAGE_GIB`。如果仍然保留，它们会被忽略且不做换算，配置渲染器会发出警告并列出这些名称。请删除。
+- **两个旧数量设置（`HARTMESH_AI_ASSISTANTS_PER_USER` 和 `HARTMESH_AI_EMPLOYEES`）都为 0 的部署，升级后会提供 Synth，除非事先写入 `HARTMESH_SYNTHS=0`。**
+- 现有智能体槽位成为 Synth 槽位，容量不变。缺少的槽位在磁盘空间足够时准备，多出的保留。超过新上限的 Synth 全部保留，但低于上限前不能新增。
+- 移除 `ai supervise`。`ai assign-owner <id>` 为没有所有者的 Synth 指定所有者。`ai delete <id>` 删除没有所有者的 Synth，或所有者账号已停用的私有 Synth。`si resize --kind` 接受 `user`、`synth` 或 `company`。
+- `ai list` 删除 `custody`、`kind`、`owner_live` 和 `supervisor`，新增 `sharing`、`previous_owner_id`、`ownerless_reason`、`ownerless_since`、`shared_with` 和 `upgrade_moved`。`ai status` 的 `instances` 从按类型分组改为单个对象：去掉 `archived`，新增 `ownerless`、`private` 和 `shared`；另新增 `owners_over_limit` 和 `upgrade_moves_pending`。空间类型为 `user`、`synth` 和 `company`。`accounts release-seat` 用 `synths` 取代 `assistants` 并新增 `conversations`；`disable` 和 `enable` 新增 `synths`。
+- 首次启动后应看到 `storage-init: relabelled … spaces as synth`、`agents: upgrade to synths applied (0059_synths)`，每个有文件的 Synth 还有一行 `agents: files of synth … moved into its before-upgrade folder`。`ai status` 的 `upgrade_moves_pending` 应为 0；等待中的移动会记录原因，完成前任何人都不能打开或运行该 Synth。
+- 配置格式版本现为 67。自定义 `config.yaml` 请用 `synths` 和 `synths_per_user` 替换 `agents_api.ai_assistants_per_user` 和 `ai_employees`，并删除 `work-proposals` 插件条目。角色文件中的 `work_policy.enabled` 会被忽略。
+
+### 数据库架构变更
+
+相较于 v2.2.0+hartmesh.89，网关启动时运行迁移 `0059_synths`。
+
+- 新增表 `agent_conversation_participants` 和 `synth_library_entries`；为 `agent_instances` 新增 `sharing`、`previous_owner_id`、`ownerless_since`、`ownerless_reason`、`owner_since`、`owner_set_by`、`owner_set_how` 和 `owner_seen_at`，为 `agent_instance_grants` 新增 `shared_by`、`shared_at` 和 `seen_at`，为 `agent_conversations` 新增 `kind` 和 `work_id`。
+- 删除 `agent_instances.custody` 和 `supervisor_id`、`agent_instance_grants.permissions` 以及表 `agent_protected_contexts`。迁移还把已停用的智能体改为暂停，移除个人对智能体存储的直接权限，并把未关闭的问题交给所有者。
+- **升级是单向的。** 只要数据库中还有任何 Synth，迁移的降级就会被拒绝。首次启动还会重新标记存储，并把每个 Synth 的现有文件移入其 `before-upgrade` 目录，因此早期部署包无法在这些数据上启动。
+- **升级前必须为数据盘制作快照。** 退回早期版本需要恢复该快照，并使用早期部署包及其 `.env`；此后所做的一切都会丢失。
+- 可直接升级的最早版本是 2.2.0+hartmesh.89。
+
 ## [2.2.0+hartmesh.89] - 2026-12-01
 
 ### AI 助理和 AI 员工

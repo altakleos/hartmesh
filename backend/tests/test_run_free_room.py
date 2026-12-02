@@ -2,10 +2,12 @@
 
 import asyncio
 from dataclasses import replace
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from _storage_spaces_test_support import EveryHomeMoved
 from test_agent_execution_runtime import execution as make_execution
 from test_agent_instances import instances as instances
 from test_agent_work_records import work as work
@@ -26,7 +28,7 @@ BELOW = [{**ENOUGH, "available_bytes": SPACE_MIN_FREE_BYTES - 1}, {**ENOUGH, "av
 
 
 def _reply(residents, quota):
-    files = SimpleNamespace(quota=quota)
+    files = SimpleNamespace(quota=quota, moved_homes=EveryHomeMoved())
     authority = SimpleNamespace(instances=SimpleNamespace(residents=residents, files=files, execution_probe=None), admit=AsyncMock())
     return replace(make_execution(), authority=authority)
 
@@ -54,6 +56,31 @@ async def test_a_reply_into_a_full_home_is_refused_before_anything_is_written(re
     assert refused.value.reason == "files-full" and refused.value.status == 409
     assert not residents.entry(execution.instance).lock.locked()
     assert residents.slots == slots and residents.reservations == reservations and not records
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "owner,reader,said",
+    [
+        ("owner", "owner", "Delete files on Analyst's Files tab, or delete a conversation only you are in."),
+        ("owner", "requester", "Delete files of a conversation you are in, or a conversation only you are in, or ask owner to remove files from the library."),
+        (None, "requester", "Delete files of a conversation you are in, or a conversation only you are in."),
+    ],
+    ids=["owner", "anyone-else", "anyone-else-without-an-owner"],
+)
+async def test_a_full_home_says_what_frees_room_in_its_readers_form(registry, owner, reader, said):
+    """Each form names only what its reader can open or delete, and none names the earlier files."""
+    residents, _records = _warm(registry)
+    execution = _reply(residents, AsyncMock(return_value=BELOW[0]))
+    ownerless = {} if owner else {"previous_owner_id": "owner", "ownerless_since": datetime.now(UTC), "ownerless_reason": "account-off"}
+    execution = replace(execution, instance=replace(execution.instance, owner_id=owner, **ownerless), requester=replace(execution.requester, subject_id=reader))
+    with pytest.raises(ResidentFilesFull) as refused:
+        await require_free_room(execution.authority.instances.files, execution.instance, reader)
+    assert str(refused.value) == f"Analyst's storage is full, so Analyst cannot start. {said}"
+    assert refused.value.detail == str(refused.value) and refused.value.extra["owner_id"] == owner
+    assert "before" not in str(refused.value).lower() and not any("upgrade" in key for key in refused.value.extra)
+    if owner != reader:
+        assert "Files tab" not in str(refused.value)
 
 
 @pytest.mark.anyio

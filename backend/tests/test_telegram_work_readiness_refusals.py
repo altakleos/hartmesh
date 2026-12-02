@@ -49,7 +49,7 @@ async def test_saved_refusal_uses_current_read_only_execution_probe(work_deliver
     sent = [call.parameters for call in e.channel.bot.request.calls if call.endpoint == "sendMessage" and call.parameters.get("reply_to_message_id") != 3501]
     from app.telegram_bots.authority import is_administrator
 
-    assert sent and render(key, "en-US", name=e.instance.name, custody=e.instance.custody, reader_is_administrator=await is_administrator(e.link.owner_user_id)) in sent[-1]["text"]
+    assert sent and render(key, "en-US", name=e.instance.name, custody="company", reader_is_administrator=await is_administrator(e.link.owner_user_id)) in sent[-1]["text"]
     assert len(calls) >= 2 and set(calls) == {e.link.agent_ref}
     saved = await e.acts._work_record(original.id)
     assert saved.body == original.body and saved.attempts == 1 and not e.launches

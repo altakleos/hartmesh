@@ -21,6 +21,10 @@ https://github.com/user-attachments/assets/a8bcadc4-e040-4cf2-8fda-dd768b999c18
 
 Больше информации и живые демо на [**официальном сайте**](https://deerflow.tech).
 
+## Synths в HartMesh
+
+В разделе **Synths** можно создать синта с собственными файлами и памятью. Личным синтом пользуется только владелец. Владелец общего синта может пригласить коллег. Беседу и её файлы открывают только участники. Файлы библиотеки доступны всем, у кого есть доступ к синту. [Руководство по обновлению](deploy/compose/README.md#upgrading-to-synths)
+
 ## Родственные проекты
 
 <img width="446" height="280" alt="image" align="middle" src="https://github.com/user-attachments/assets/077edef4-d560-41af-bb0d-d0a5f14fcc20" />

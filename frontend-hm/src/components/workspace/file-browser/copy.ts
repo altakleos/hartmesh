@@ -4,8 +4,6 @@ export function useBrowserCopy() {
   const { locale } = useI18n();
   const zh = locale === "zh-CN";
   return {
-    uploads: zh ? "上传文件" : "Uploads",
-    outputs: zh ? "输出文件" : "Outputs",
     upload: zh ? "上传" : "Upload",
     locations: zh ? "位置" : "Locations",
     path: zh ? "完整路径" : "Full path",
@@ -17,11 +15,8 @@ export function useBrowserCopy() {
     myAudience: zh ? "仅你可见" : "Only you",
     companyAudience: zh ? "公司中的所有人" : "Everyone at the company",
     disclose: zh
-      ? "发布副本到公司共享区。公司中的所有人都可以打开，也可以通过其 AI 助理和员工访问。"
-      : "Publish a copy to Company shared. Everyone at the company can open it, including through its AI assistants and employees.",
-    agentAudience: zh
-      ? "可以查看其全部工作的人员可以浏览文件。可以与其聊天的人员也可以询问文件内容。"
-      : "People who can see all its work can browse these files. Anyone who can chat with it can ask about them.",
+      ? "发布副本到公司共享区。公司中的所有人都可以打开，包括通过 Synth。"
+      : "Publish a copy to Company shared. Everyone at the company can open it, including through synths.",
     folderFilter: zh ? "筛选当前文件夹" : "Filter this folder",
     limited: zh ? "搜索已加载的文件" : "Search loaded files",
     search: (s: string) => (zh ? `搜索${s}` : `Search ${s}`),

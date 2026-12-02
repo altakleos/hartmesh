@@ -3,6 +3,9 @@
  */
 import { expect, test } from "@playwright/test";
 
+import { inputRequest } from "../fixtures/attention";
+import { synthDetail } from "../fixtures/synth";
+
 import { mockLangGraphAPI } from "./utils/mock-api";
 
 test("a human reply starts no run; Open Work selects the exact assignment for explicit Resume", async ({
@@ -12,28 +15,12 @@ test("a human reply starts no run; Open Work selects the exact assignment for ex
   const instance = "a".repeat(32),
     work = "b".repeat(32),
     requestId = "c".repeat(32);
-  const resident = {
+  const resident = synthDetail({
     id: instance,
-    name: "Documentation AI employee",
-    principal: { kind: "nonhuman", subject_id: "agent:" + instance },
-    custody: "company",
-    owner_id: null,
-    creator_id: "default",
-    supervisor: { kind: "human", subject_id: "default" },
-    definition_revision: "d".repeat(64),
+    name: "Documentation",
+    owner_id: "default",
     home_id: "e".repeat(32),
-    status: "active",
-    generation: 1,
-    permissions: 7,
-    activity: {
-      running_runs: 0,
-      running: [],
-      last_active_at: null,
-      open_conversations: 1,
-    },
-    home: { state: "available", workspace: "absent" },
-    execution: { execution: "ready", reason: null },
-  };
+  });
   let record = {
     id: work,
     instance_id: instance,
@@ -67,46 +54,26 @@ test("a human reply starts no run; Open Work selects the exact assignment for ex
       id: "f".repeat(32),
       status: "succeeded",
       thread_id: "work-chat",
+      conversation_readable: true,
     },
     execution_available: true,
     availability: "explicit_activation",
-    work_enabled: true,
     needs_mandate_reconciliation: false,
     current_contents: "not_checked",
     created_at: "2026-10-09T00:00:00Z",
     updated_at: "2026-10-09T00:00:00Z",
     human_input_request_id: requestId,
   };
-  let input = {
+  let input = inputRequest({
     id: requestId,
     instance_id: instance,
     work_id: work,
     instance_name: resident.name,
     work_objective: record.objective,
-    assignment_revision: 1,
     basis_id: requestId,
-    basis_revision: 1,
-    revision: 1,
-    request_revision: 1,
-    purpose: "information",
     question: "Which guide should I review?",
-    reason: "A source is needed",
-    expected_response: "The guide name",
-    choices: [],
-    sources: [],
-    state: "pending",
-    closed_reason: null,
-    recipient_id: "default",
-    creator_id: resident.principal.subject_id,
-    creator_kind: "nonhuman",
-    needs_routing: false,
-    read_revision: 0,
-    can_respond: true,
-    can_manage: true,
-    can_recover_response: true,
-    can_recover_management: true,
-    updated_at: record.updated_at,
-  };
+    creator_id: "agent:" + instance,
+  });
   const responses: object[] = [];
   let activations = 0;
   await page.route("**/api/features", (route) =>
@@ -117,8 +84,7 @@ test("a human reply starts no run; Open Work selects the exact assignment for ex
           enabled: true,
           execution: "ready",
           reason: null,
-          ai_assistants: { per_user: 3, allowed: 8, in_use: 1, mine: 1 },
-          ai_employees: { allowed: 4, in_use: 1 },
+          synths: { allowed: 8, in_use: 1, per_user: 3, mine: 1 },
         },
         storage_spaces: { enabled: true },
       },
@@ -131,11 +97,10 @@ test("a human reply starts no run; Open Work selects the exact assignment for ex
     const path = new URL(route.request().url()).pathname;
     if (path.endsWith("/activate")) {
       const body = route.request().postDataJSON() as {
-        thread_id: string;
         expected_revision: number;
       };
       expect(path).toContain(`/work/${work}/activate`);
-      expect(body.thread_id).toBe("work-chat");
+      expect(body).not.toHaveProperty("thread_id");
       expect(body.expected_revision).toBe(2);
       activations++;
       record = {
@@ -162,17 +127,16 @@ test("a human reply starts no run; Open Work selects the exact assignment for ex
       return route.fulfill({
         json: {
           revision: resident.definition_revision,
-          config: {
-            name: "documentation",
-            work_policy: { enabled: true, review_required: true },
-          },
-          soul: "Maintain documentation.",
+          brief: "Maintain documentation.",
+          settings: { work_policy: { review_required: true } },
         },
       });
     if (path.endsWith("/lifecycle"))
       return route.fulfill({ json: { operations: [] } });
-    if (path.endsWith("/grants"))
-      return route.fulfill({ json: { grants: [] } });
+    if (path.endsWith("/files"))
+      return route.fulfill({ json: { files: [], truncated: false } });
+    if (path.endsWith("/files/recovery"))
+      return route.fulfill({ json: { operations: [] } });
     if (path.endsWith("/memory"))
       return route.fulfill({
         status: 501,
@@ -229,7 +193,6 @@ test("a human reply starts no run; Open Work selects the exact assignment for ex
         requests: [input],
         counts: {
           pending: input.state === "pending" ? 1 : 0,
-          routing: 0,
           answered: responses.length,
           all: 1,
         },

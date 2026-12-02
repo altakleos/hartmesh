@@ -499,7 +499,7 @@ issue filing, and writes an optional evidence zip under
 structure, git metadata, and redacted `make doctor` output.
 
 When filing the issue, paste the generated `*-issue-summary.md` into the issue
-body. If an AI assistant files the issue, start from `*-issue-draft.md` and
+body. If a coding agent files the issue, start from `*-issue-draft.md` and
 replace every REQUIRED placeholder before filing; the draft intentionally does
 not invent reproduction steps, expected behavior, or a problem summary. Attach
 the zip only if a maintainer asks for the evidence bundle, or if the summary

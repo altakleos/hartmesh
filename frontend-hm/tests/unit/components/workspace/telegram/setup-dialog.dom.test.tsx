@@ -158,7 +158,7 @@ function start({
     [LIST]: () => json(list()),
     ...(target.kind === "agent"
       ? {
-          [`GET /api/agent-instances/${target.id}?include_deleted=true`]: () =>
+          [`GET /api/agent-instances/${target.id}`]: () =>
             json(instance({ id: target.id, name: target.name })),
         }
       : {}),
@@ -850,26 +850,29 @@ describe("the set-up dialog", () => {
 });
 
 describe("instance setup privacy", () => {
-  it.each([false, true])(
-    "keeps the shared-reader notice visible with an existing bot=%s",
-    async (hasBot) => {
+  it.each([
+    ["shared", true],
+    ["private", false],
+  ] as const)(
+    "says who reads the conversation of a %s synth, and who opens its library only where others do",
+    async (sharing, library) => {
       start({
         target: {
           kind: "agent",
           id: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           name: "Mira",
         },
-        list: () =>
-          listOf(hasBot ? [bot()] : [], {
-            read_by_others: ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],
-          }),
+        routes: {
+          "GET /api/agent-instances/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": () =>
+            json(instance({ sharing })),
+        },
       });
       await screen.findByText(
-        /People at your company who can see all of Mira's work/,
+        library
+          ? /Only you and Mira can read this conversation.*library can be opened by everyone Mira is shared with\./
+          : "Only you can use Mira. It can never be shared.",
       );
-      expect(
-        screen.getByText(/Files you send are kept in Mira's files/),
-      ).toBeDefined();
+      expect(document.body.textContent.includes("library")).toBe(library);
     },
   );
   it("explains protected delivery only when the list carries that policy", async () => {
@@ -889,14 +892,11 @@ describe("instance setup privacy", () => {
           ],
         }),
     });
-    await screen.findByText(/A manager has set Telegram for Mira/);
-    expect(
-      screen.queryByText(
-        /People at your company who can see all of Mira's work/,
-      ),
-    ).toBeNull();
+    await screen.findByText(
+      /Mira's owner has switched off forwarding and saving/,
+    );
   });
-  it("does not infer sharing or protection merely from being an instance", async () => {
+  it("does not infer protection merely from being a synth", async () => {
     start({
       target: {
         kind: "agent",
@@ -905,8 +905,7 @@ describe("instance setup privacy", () => {
       },
     });
     await field();
-    expect(screen.queryByText(/People at your company/)).toBeNull();
-    expect(screen.queryByText(/A manager has set Telegram/)).toBeNull();
+    expect(screen.queryByText(/switched off forwarding/)).toBeNull();
   });
 });
 
@@ -926,8 +925,8 @@ it("shows current access refusal instead of success for a connected instance bot
         }),
       ]),
     routes: {
-      "GET /api/agent-instances/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa?include_deleted=true":
-        () => json(instance({ permissions: 2 })),
+      "GET /api/agent-instances/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": () =>
+        json({ reason: "unavailable" }, 404),
     },
   });
   await screen.findByText(
@@ -976,7 +975,7 @@ it("explains an execution refusal returned after a token was submitted", async (
   });
   const input = await field();
   fireEvent.paste(input, { clipboardData: { getData: () => token } });
-  await screen.findByText(/AI assistants and AI employees are paused by/i);
+  await screen.findByText(/Synths are paused by/i);
   expect(screen.queryByText(/never show provider internals/)).toBeNull();
 });
 
@@ -989,25 +988,22 @@ it("offers a currently connectable instance after finishing the ordinary bot", a
           telegram: { enabled: true, bots: "ready", reason: null },
           agent_instances: INSTANCE_FEATURE,
         }),
-      "GET /api/agent-instances?limit=100&offset=0&custody=personal": () =>
-        json({ instances: [] }),
-      "GET /api/agent-instances?limit=100&offset=0&custody=company": () =>
+      "GET /api/agent-instances?limit=100&offset=0": () =>
         json({ instances: [instance()] }),
-      [`GET /api/agent-instances/${"a".repeat(32)}?include_deleted=true`]: () =>
-        json(instance()),
+      [`GET /api/agent-instances/${"a".repeat(32)}`]: () => json(instance()),
     },
   });
   await screen.findByRole("button", { name: /Mira/ });
 });
 
-it("retires a submitted token when current Use disappears and drops its late answer", async () => {
-  let permissions = 7;
+it("retires a submitted token when access disappears and drops its late answer", async () => {
+  let available = true;
   let finish!: (answer: Response) => void;
   const { calls } = start({
     target: { kind: "agent", id: "a".repeat(32), name: "Mira" },
     routes: {
-      [`GET /api/agent-instances/${"a".repeat(32)}?include_deleted=true`]: () =>
-        json(instance({ permissions })),
+      [`GET /api/agent-instances/${"a".repeat(32)}`]: () =>
+        available ? json(instance()) : json({ reason: "unavailable" }, 404),
       "POST /api/telegram-bots": () =>
         new Promise((resolve) => {
           finish = resolve;
@@ -1019,7 +1015,7 @@ it("retires a submitted token when current Use disappears and drops its late ans
   const sent = rs
     .mocked(fetch)
     .mock.calls.find(([, init]) => init?.method === "POST")!;
-  permissions = 2;
+  available = false;
   await act(async () => {
     await queries().invalidateQueries({ queryKey: ["agent-instances"] });
   });
@@ -1042,7 +1038,7 @@ it("retires a submitted token when current Use disappears and drops its late ans
   expect(screen.queryByText("3. Open the chat and press Start")).toBeNull();
 });
 
-it("skips a next instance whose current Use was withdrawn", async () => {
+it("skips a next synth that is no longer available to the person", async () => {
   page.agents = [{ name: "Custom" }];
   start({
     list: () => listOf([bot()]),
@@ -1052,12 +1048,10 @@ it("skips a next instance whose current Use was withdrawn", async () => {
           telegram: { enabled: true, bots: "ready", reason: null },
           agent_instances: INSTANCE_FEATURE,
         }),
-      "GET /api/agent-instances?limit=100&offset=0&custody=personal": () =>
-        json({ instances: [] }),
-      "GET /api/agent-instances?limit=100&offset=0&custody=company": () =>
+      "GET /api/agent-instances?limit=100&offset=0": () =>
         json({ instances: [instance()] }),
-      [`GET /api/agent-instances/${"a".repeat(32)}?include_deleted=true`]: () =>
-        json(instance({ permissions: 2 })),
+      [`GET /api/agent-instances/${"a".repeat(32)}`]: () =>
+        json({ reason: "unavailable" }, 404),
     },
   });
   await screen.findByRole("button", { name: /Custom/ });
@@ -1080,8 +1074,7 @@ it("names an instance that disappeared before setup without offering a token", a
   start({
     target: { kind: "agent", id: "a".repeat(32), name: "Mira" },
     routes: {
-      [`GET /api/agent-instances/${"a".repeat(32)}?include_deleted=true`]: () =>
-        json({}, 404),
+      [`GET /api/agent-instances/${"a".repeat(32)}`]: () => json({}, 404),
     },
   });
   await screen.findByText(

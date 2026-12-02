@@ -16,6 +16,7 @@ const presentation = rs.hoisted(() => ({
   developerSurfacesVisible: true,
   isLoading: false,
   localSkillManagement: false,
+  agentsKnown: true,
 }));
 
 const channels = rs.hoisted(() => ({
@@ -27,6 +28,10 @@ rs.mock("@/core/features", () => ({
   useDeveloperSurfacesVisible: () => presentation.developerSurfacesVisible,
   useWorkspacePresentation: () => ({ isLoading: presentation.isLoading }),
   useBranding: () => ({ companyName: null, isLoading: false }),
+  useAgentInstances: () => ({
+    known: presentation.agentsKnown,
+    enabled: true,
+  }),
 }));
 
 rs.mock("@/core/features/hooks", () => ({
@@ -73,6 +78,20 @@ afterEach(() => {
 });
 
 describe("SettingsDialog", () => {
+  it("offers Custom agents to everyone, after Notification, while agents are available", () => {
+    presentation.developerSurfacesVisible = false;
+    renderDialog();
+    const names = tabNames();
+    expect(names.indexOf(sections.customAgents)).toBe(
+      names.indexOf(sections.notification) + 1,
+    );
+    cleanup();
+    presentation.agentsKnown = false;
+    renderDialog();
+    expect(tabNames()).not.toContain(sections.customAgents);
+    presentation.agentsKnown = true;
+  });
+
   it("names the channels section Telegram when nothing else is enabled", () => {
     channels.telegramKnown = true;
     renderDialog();

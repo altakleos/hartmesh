@@ -24,14 +24,14 @@ async def fixture_timezone():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("work_exports", ["review_suggestion_event"], indirect=True)
-@pytest.mark.parametrize("permissions", [7, 3, 1])
-async def test_private_draft(work_exports, monkeypatch, permissions):
-    await drafting(work_exports, monkeypatch, permissions)
+@pytest.mark.parametrize("held", ["owner", "shared", None])
+async def test_private_draft(work_exports, monkeypatch, held):
+    await drafting(work_exports, monkeypatch, held)
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("work_exports", ["review_suggestion_event"], indirect=True)
-@pytest.mark.parametrize("damage", ["resolved", "rerouted", "revision"])
+@pytest.mark.parametrize("damage", ["resolved", "owner", "revision"])
 async def test_last_guard(work_exports, monkeypatch, damage):
     await final_admission(work_exports, monkeypatch, damage)
 

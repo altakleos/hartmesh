@@ -429,7 +429,7 @@ class WorkStatusUpdates:
 class _SourceProjection(StatusProjection):
     def __init__(self, link, item, clock, source=None, *, reader=None, detail=None):
         super().__init__(link, item, clock, source)
-        self.detail = WorkDetailProjection(reader, link, detail.record, detail.request, reusable=detail.can_reuse_conversation, expected=detail) if detail is not None else None
+        self.detail = WorkDetailProjection(reader, link, detail.record, detail.request, expected=detail) if detail is not None else None
 
     def extend(self, query):
         result = super().extend(query)

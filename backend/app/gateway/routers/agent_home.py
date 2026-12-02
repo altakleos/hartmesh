@@ -15,20 +15,21 @@ from pydantic import Field, model_validator
 from starlette.datastructures import UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
 
-from app.gateway.agent_conversations import execution_for_run
+from app.gateway.agent_conversations import execution_for_run, refuse_typing
 from app.gateway.auth.config import existing_signing_key, get_auth_config
 from app.gateway.authz import require_permission
 from app.gateway.conversation_file_import import PresentedFileSelection, SharedPublicationSource, capture_source
+from app.gateway.refusals import SynthUnavailable, unavailable_response
 from app.gateway.routers.agent_instances import _service
 from app.gateway.routers.spaces import StrictRequest, _actor
 from app.gateway.storage_spaces import require_execution
-from deerflow.agent_instances import agent_access
+from app.gateway.synth_files import open_area
+from deerflow.agent_instances import agent_access, areas, upgrade_move
 from deerflow.agent_instances.agent_files import AgentFileRefusal
-from deerflow.agent_instances.contract import AgentConflict, AgentDenied, InstanceIdentity
-from deerflow.persistence.agent_instances.model import AgentInstanceRow
+from deerflow.agent_instances.contract import AgentConflict, AgentDenied
 from deerflow.spaces.contract import InvalidPrincipal, Permission, SpaceConflict, SpaceDenied, SpaceNotFound
 from deerflow.spaces.file_import import FileImport
-from deerflow.spaces.filesystem import FilesystemUnavailable
+from deerflow.spaces.filesystem import FilesystemUnavailable, UnsafeSpacePath
 from deerflow.spaces.service import MAX_TRANSFER_BYTES
 from deerflow.utils.file_io import await_drained, run_file_io
 from deerflow.utils.thread_id import ThreadId
@@ -41,10 +42,8 @@ class AgentHomeRoute(APIRoute):
         async def admitted(request):
             try:
                 return await handler(request)
-            except AgentDenied:
-                raise HTTPException(404, "Agent instance is unavailable") from None
-            except SpaceNotFound:
-                raise HTTPException(404, "Resource or file is unavailable") from None
+            except (AgentDenied, SynthUnavailable, SpaceNotFound):
+                return unavailable_response()
             except InvalidPrincipal:
                 raise HTTPException(401, "A current host identity is required") from None
             except SpaceDenied:
@@ -186,39 +185,51 @@ async def _body(request, *, multipart=False):
         await await_drained(run_file_io(_close, owned))
 
 
+async def _may_change(request, instance_id, kind, key=None):
+    """One place, for a person who may change it now. The change itself asks again."""
+    area = await open_area(request, instance_id, kind, key)
+    if kind == areas.CONVERSATION:
+        # Nothing is added to or taken from an assignment's conversation by hand.
+        await refuse_typing(request, key)
+    async with area.agents._sf() as session, session.begin():
+        await area.admit(session, change=True)
+    await require_execution(request.app, instance_id)
+    return area
+
+
 async def _conversation(request, instance_id, thread_id):
+    await _may_change(request, instance_id, areas.CONVERSATION, thread_id)
     execution = await execution_for_run(request, thread_id)
     if execution is None or execution.instance.id != instance_id:
-        raise HTTPException(404, "Agent conversation is unavailable")
+        raise SynthUnavailable()
     return execution
 
 
-async def _home(request, service, instance_id):
-    actor = await _actor(request)
-    async with service._sf() as session:
-        row = await session.get(AgentInstanceRow, instance_id)
-        instance = InstanceIdentity.from_row(row) if row is not None else None
-    if instance is None or instance.home_id is None:
-        raise HTTPException(404, "Resource or file is unavailable")
-    home = await service.files.registry.get(actor=agent_access.area(instance, actor), space_id=instance.home_id, permission=Permission.WRITE)
-    return instance, actor, home.generation
-
-
-def _human_admission(service, instance, actor, generation, operation_id):
-    async def admit(session, _rows):
-        await service.files.registry.admit_in_session(session, actor=agent_access.area(instance, actor), requests={instance.home_id: (Permission.WRITE, generation)}, operation_id=(instance.home_id, operation_id))
-
-    return admit
-
-
 def _conversation_admission(execution, operation_id):
-    async def admit(session, _rows):
+    place = areas.Area(execution.authority, execution.instance, execution.requester, execution.home_generation, areas.CONVERSATION, execution.thread_id, execution.thread_incarnation)
+
+    async def admit(session, rows):
         await execution.authority.instances.files.registry.admit_in_session(
             session, actor=execution.instance.principal, requests={execution.instance.home_id: (Permission.READ, execution.home_generation)}, operation_id=(execution.instance.home_id, operation_id)
         )
         await execution.authority.context_admission_in_session(session, execution)
+        await place.admission(change=True)(session, rows)
 
     return admit
+
+
+def _named(area, path):
+    """A path a request names inside a place, as a path of the Home."""
+    try:
+        return area.inside(path)
+    except UnsafeSpacePath:
+        raise AgentFileRefusal("invalid-name") from None
+
+
+def _in_conversation(thread_id, result):
+    """A written upload as its conversation's routes name it, and as the synth does."""
+    root = areas.root_of(areas.CONVERSATION, thread_id) + "/"
+    return {**asdict(result), "path": result.path.removeprefix(root), "sandbox_path": f"{areas.HOME_ROOT}/{result.path}"}
 
 
 @router.post("/{instance_id}/conversations/{thread_id}/files/operations", status_code=201, name="scoped_conversation_file")
@@ -226,7 +237,6 @@ def _conversation_admission(execution, operation_id):
 @require_permission("threads", "write")
 @require_permission("agents", "read")
 async def conversation_file(instance_id: str, thread_id: ThreadId, request: Request, operation_id: str = Query(pattern=r"^[0-9a-f]{32}$")):
-    await require_execution(request.app, instance_id)
     service = await _service(request)
     await _conversation(request, instance_id, thread_id)
     async with _body(request, multipart=True) as (content, size, name):
@@ -234,9 +244,16 @@ async def conversation_file(instance_id: str, thread_id: ThreadId, request: Requ
         if request.scope["route"].name == "scoped_conversation_file":
             operation_id = await _receipt_id(execution.instance, execution.requester, operation_id, conversation=execution)
         result = await service.agent_files.apply(
-            instance=execution.instance, requester=execution.requester, operation_id=operation_id, action="put", path="uploads/" + name, content=content, size=size, admission=_conversation_admission(execution, operation_id)
+            instance=execution.instance,
+            requester=execution.requester,
+            operation_id=operation_id,
+            action="put",
+            path=f"{areas.root_of(areas.CONVERSATION, thread_id)}/uploads/{name}",
+            content=content,
+            size=size,
+            admission=_conversation_admission(execution, operation_id),
         )
-        return {**asdict(result), "sandbox_path": "/mnt/user-data/" + result.path}
+        return _in_conversation(thread_id, result)
 
 
 class HomeFileSelection(PresentedFileSelection):
@@ -246,11 +263,10 @@ class HomeFileSelection(PresentedFileSelection):
 @require_permission("threads", "write")
 @require_permission("agents", "read")
 async def import_into_home(*, request: Request, instance_id, thread_id, operation_id, source, acknowledge_disclosure=False, capture=None):
-    await require_execution(request.app, instance_id)
     service = await _service(request)
     execution = await _conversation(request, instance_id, thread_id)
     if capture is None:
-        captured = await capture_source(request, source, maximum_bytes=MAX_TRANSFER_BYTES, home_destination=True, acknowledge_disclosure=acknowledge_disclosure)
+        captured = await capture_source(request, source, maximum_bytes=MAX_TRANSFER_BYTES, home_destination=instance_id, acknowledge_disclosure=acknowledge_disclosure)
     else:
         captured = await capture(request, source, maximum_bytes=MAX_TRANSFER_BYTES)
     name = _filename(captured.name)
@@ -270,9 +286,17 @@ async def import_into_home(*, request: Request, instance_id, thread_id, operatio
         await captured.admit_home_publication(session)
 
     result = await service.agent_files.apply(
-        instance=execution.instance, requester=execution.requester, operation_id=scoped_id, action="put", path="uploads/" + name, content=io.BytesIO(captured.content), size=len(captured.content), admission=admit, file_import=origin
+        instance=execution.instance,
+        requester=execution.requester,
+        operation_id=scoped_id,
+        action="put",
+        path=f"{areas.root_of(areas.CONVERSATION, thread_id)}/uploads/{name}",
+        content=io.BytesIO(captured.content),
+        size=len(captured.content),
+        admission=admit,
+        file_import=origin,
     )
-    return {"filename": result.path.rsplit("/", 1)[-1], "size": result.size, "sha256": result.sha256, "virtual_path": "/mnt/user-data/" + result.path}
+    return {"filename": result.path.rsplit("/", 1)[-1], "size": result.size, "sha256": result.sha256, "virtual_path": f"{areas.HOME_ROOT}/{result.path}"}
 
 
 @router.post("/{instance_id}/conversations/{thread_id}/files/from-conversation", status_code=201)
@@ -288,11 +312,14 @@ async def import_conversation_file(instance_id: str, thread_id: ThreadId, body: 
 async def home_operation(instance_id: str, request: Request, response: Response, operation_id: str = Path(pattern=r"^[0-9a-f]{32}$")):
     response.headers["Cache-Control"] = "private, no-store"
     service = await _service(request)
-    instance, actor, generation = await _home(request, service, instance_id)
-    receipt_id = await _receipt_id(instance, actor, operation_id, read_only=True)
+    area = await open_area(request, instance_id, areas.LIBRARY)
+    if not agent_access.manages(area.instance.access):
+        async with service._sf() as session:
+            raise await areas.not_owner(session, area.instance)
+    receipt_id = await _receipt_id(area.instance, area.person, operation_id, read_only=True)
     if receipt_id is None:
         return {"status": "unknown"}
-    return await service.agent_files.status(instance=instance, requester=actor, generation=generation, operation_id=receipt_id)
+    return await service.agent_files.status(instance=area.instance, requester=area.person, generation=area.home_generation, operation_id=receipt_id)
 
 
 @router.get("/{instance_id}/conversations/{thread_id}/files/operations/{operation_id}")
@@ -304,11 +331,12 @@ async def conversation_file_operation(instance_id: str, thread_id: ThreadId, fil
     actor = await _actor(request)
     authority = getattr(request.app.state, "agent_conversations", None)
     if authority is None or await authority.binding(thread_id) != instance_id:
-        raise HTTPException(404, "Agent conversation is unavailable")
+        raise SynthUnavailable()
     conversation = await authority.inspection(actor=actor, thread_id=thread_id)
     instance = conversation.instance
     if instance.id != instance_id:
-        raise HTTPException(404, "Agent conversation is unavailable")
+        raise SynthUnavailable()
+    await upgrade_move.require_moved(service.files, instance)
     if instance.status != "active" or _filename(filename) != filename:
         return {"status": "unknown"}
     receipt_id = await _receipt_id(instance, actor, operation_id, conversation=conversation, read_only=True)
@@ -322,26 +350,15 @@ async def conversation_file_operation(instance_id: str, thread_id: ThreadId, fil
 @require_permission("agents", "write")
 @require_permission("agents", "read")
 async def home_content(instance_id: str, request: Request, path: str, operation_id: str = Query(pattern=r"^[0-9a-f]{32}$"), expected_sha256: str | None = Query(default=None, pattern=r"^[0-9a-f]{64}$")):
-    await require_execution(request.app, instance_id)
-    service = await _service(request)
-    await _home(request, service, instance_id)
+    await _may_change(request, instance_id, areas.LIBRARY)
     async with _body(request) as (content, size, _name):
-        instance, actor, generation = await _home(request, service, instance_id)
+        area = await _may_change(request, instance_id, areas.LIBRARY)
         if request.scope["route"].name == "scoped_home_content":
-            operation_id = await _receipt_id(instance, actor, operation_id)
-        return asdict(
-            await service.agent_files.apply(
-                instance=instance,
-                requester=actor,
-                operation_id=operation_id,
-                action="put",
-                path=path,
-                content=content,
-                size=size,
-                expected_sha256=expected_sha256,
-                admission=_human_admission(service, instance, actor, generation, operation_id),
-            )
+            operation_id = await _receipt_id(area.instance, area.person, operation_id)
+        result = await area.agents.agent_files.apply(
+            instance=area.instance, requester=area.person, operation_id=operation_id, action="put", path=_named(area, path), content=content, size=size, expected_sha256=expected_sha256, admission=area.admission(change=True)
         )
+        return {**asdict(result), "path": area.relative(result.path)}
 
 
 class FileAction(StrictRequest):
@@ -362,9 +379,15 @@ class FileAction(StrictRequest):
 @require_permission("agents", "write")
 @require_permission("agents", "read")
 async def home_files(instance_id: str, body: FileAction, request: Request):
-    await require_execution(request.app, instance_id)
-    service = await _service(request)
-    instance, actor, generation = await _home(request, service, instance_id)
-    operation_id = await _receipt_id(instance, actor, body.operation_id) if request.scope["route"].name == "scoped_home_files" else body.operation_id
-    result = await service.agent_files.apply(instance=instance, requester=actor, admission=_human_admission(service, instance, actor, generation, operation_id), operation_id=operation_id, **body.model_dump(exclude={"operation_id"}))
-    return {"complete": True, "path": result.path}
+    area = await _may_change(request, instance_id, areas.LIBRARY)
+    operation_id = await _receipt_id(area.instance, area.person, body.operation_id) if request.scope["route"].name == "scoped_home_files" else body.operation_id
+    result = await area.agents.agent_files.apply(
+        instance=area.instance,
+        requester=area.person,
+        admission=area.admission(change=True),
+        operation_id=operation_id,
+        action=body.action,
+        path=_named(area, body.path),
+        destination=_named(area, body.destination) if body.destination is not None else None,
+    )
+    return {"complete": True, "path": area.relative(result.path)}

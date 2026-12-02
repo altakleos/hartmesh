@@ -9,7 +9,6 @@ from sqlalchemy import func, select
 from test_telegram_work_actions import actions as actions
 
 from app.telegram_bots.assign import DraftAssignment
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 from deerflow.persistence.agent_instances.work import AgentWorkRow
 from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramInboundMarkRow
 
@@ -45,7 +44,7 @@ async def test_draft_for_reader_preserves_deadline_words_without_due_field(actio
 
     e = actions
     async with e.db.sessions.begin() as writer:
-        (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.link.owner_user_id))).permissions = 3
+        await e.db.hold(writer, e.instance.id, e.link.owner_user_id, "shared")
     proposed = DraftAssignment(objective="Review the guide", success_criteria="Explain verified gaps", due_text="By Friday evening", due_at=datetime.now(UTC) + timedelta(days=2))
     _repo, _inbox, value = await draft(e, model=proposed)
     assert value.draft.due_at is None and value.due_note

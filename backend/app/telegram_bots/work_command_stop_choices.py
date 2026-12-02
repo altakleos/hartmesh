@@ -90,7 +90,7 @@ class CommandStopChoiceProjection:
         self.intent = choice_intent(item)
         self.basis = thaw(source.work["basis"]) if source is not None else basis
         details = [detail_read(value) for value in source.work["details"]] if source is not None else details
-        self.details = [WorkDetailProjection(reader, link, value.record, value.request, reusable=value.can_reuse_conversation, expected=value) for value in details]
+        self.details = [WorkDetailProjection(reader, link, value.record, value.request, expected=value) for value in details]
 
     def extend(self, query):
         first = self.details[0]

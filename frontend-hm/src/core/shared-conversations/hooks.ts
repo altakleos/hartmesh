@@ -19,16 +19,13 @@ export function useSharing() {
   const discovery = useFeatures(sharedConversationOperations);
   return {
     account: user?.id,
-    agentPublishing:
-      !discovery.isError && discovery.data?.includes("agent_publish") === true,
     canUndo: !!user && hasCeiling(user.permissions, "threads:delete"),
     scope: JSON.stringify([user?.id, user?.system_role, user?.permissions]),
     can: (action: SharingOperation) =>
       !!user &&
       hasCeiling(user.permissions, "threads:read") &&
       (action === "read" || hasCeiling(user.permissions, "threads:write")) &&
-      (!["publish", "agent_publish"].includes(action) ||
-        hasCeiling(user.permissions, "runs:read")) &&
+      (action !== "publish" || hasCeiling(user.permissions, "runs:read")) &&
       !discovery.isError &&
       Array.isArray(discovery.data) &&
       discovery.data.includes(action),

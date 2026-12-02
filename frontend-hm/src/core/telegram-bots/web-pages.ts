@@ -1,18 +1,24 @@
+import { synthURL } from "@/core/agent-instances/addresses";
+
 /** What a bot is connected to. The server names the same thing by `serverTargetOf`. */
 export type AgentTarget =
   | { kind: "chat" }
   | { kind: "custom_agent"; name: string }
-  | { kind: "agent"; id: string; name: string; permissions?: number };
+  | {
+      kind: "agent";
+      id: string;
+      name: string;
+      /** Absent while the person has no access to the synth. */
+      access?: "owner" | "shared";
+    };
 
 const WEB_PAGE_KEYS = [
-  "access",
   "files",
   "memory",
   "conversations",
   "work",
   "agentSettings",
-  "addAssistant",
-  "addEmployee",
+  "addSynth",
   "telegram",
   "scheduled",
   "account",
@@ -24,9 +30,6 @@ export type WebPageKey = (typeof WEB_PAGE_KEYS)[number];
 export function isWebPageKey(value: unknown): value is WebPageKey {
   return WEB_PAGE_KEYS.some((key) => key === value);
 }
-
-const CAN_MANAGE = 4;
-const CAN_SEE_ALL_WORK = 2;
 
 /** A dot and not a colon: the sign-in return refuses an address that holds a colon. */
 export function telegramTargetOf(target: AgentTarget): string {
@@ -51,39 +54,28 @@ export function serverTargetOf(target: AgentTarget): {
     : { agent_kind: "instance", agent_ref: target.id };
 }
 
-function agentTab(
-  target: AgentTarget,
-  tab: string,
-  needs: number,
-): string | null {
-  return target.kind === "agent" &&
-    ((target.permissions ?? 0) & needs) === needs
-    ? `/workspace/instances?instance=${target.id}&tab=${tab}`
-    : null;
-}
-
 function pageOf(key: WebPageKey, target: AgentTarget): string | null {
+  const synth =
+    target.kind === "agent" && target.access !== undefined ? target : null;
   switch (key) {
-    case "access":
-      return agentTab(target, "access", CAN_MANAGE);
     case "agentSettings":
-      return agentTab(target, "settings", CAN_MANAGE);
+      return synth && synthURL(synth.id, { tab: "settings" });
     case "files":
-      return agentTab(target, "files", CAN_SEE_ALL_WORK);
+      return synth && synthURL(synth.id, { tab: "files" });
     case "work":
-      return agentTab(target, "work", CAN_SEE_ALL_WORK);
+      return synth && synthURL(synth.id, { tab: "work" });
     case "memory":
       return target.kind === "chat"
         ? "?settings=memory"
-        : agentTab(target, "memory", CAN_SEE_ALL_WORK);
+        : synth?.access === "owner"
+          ? synthURL(synth.id, { tab: "settings", section: "memory" })
+          : null;
     case "conversations":
       return target.kind === "agent"
-        ? `/workspace/instances?instance=${target.id}&tab=conversations`
+        ? synthURL(target.id, { tab: "conversations" })
         : "/workspace/chats";
-    case "addAssistant":
-      return "/workspace/assistants";
-    case "addEmployee":
-      return "/workspace/employees";
+    case "addSynth":
+      return "/workspace/synths";
     case "telegram":
       return `?settings=channels&telegram=${telegramTargetOf(target)}`;
     case "timezone":

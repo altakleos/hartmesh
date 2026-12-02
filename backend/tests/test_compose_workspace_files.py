@@ -46,8 +46,8 @@ def image_pair(bundle):
 
 
 def prepare(bundle, user):
-    user.request("POST", "/api/agents", json={"name": "files-assistant", "model": "acceptance-model", "skills": [], "mcp_plugins": [], "allowed_subagents": [], "soul": "Assist with files."}, expected=201)
-    agent = user.request("POST", "/api/agent-instances", json={"creation_id": uuid.uuid4().hex, "name": TITLE, "custody": "personal", "definition_name": "files-assistant"}, expected=201).json()
+    settings = {"model": "acceptance-model", "skills": [], "allowed_subagents": []}
+    agent = user.request("POST", "/api/agent-instances", json={"creation_id": uuid.uuid4().hex, "name": TITLE, "sharing": "private", "brief": "Assist with files.", "settings": settings}, expected=201).json()
     bindings = bundle.bindings()
     mine = bundle.role(user.user["id"])
     company = bundle.psql("SELECT space_id FROM hm_storage_feature_links WHERE namespace='hm.company-space' AND key='company'")
@@ -56,7 +56,7 @@ def prepare(bundle, user):
         (binding,) = [b for b in bindings.values() if b["space_id"] == space]
         return [binding["slot_id"], binding["root_inode"], folder]
 
-    areas = {"personal": root(mine["space"], "files"), "shared": root(company, "shared"), "agent": root(agent["home_id"], "uploads")}
+    areas = {"personal": root(mine["space"], "files"), "shared": root(company, "shared"), "agent": root(agent["home_id"], "library/uploads")}
     script = Path(__file__).with_name("_compose_workspace_file_seed.py").resolve()
     counts = json.loads(bundle.invoke(["sudo", "-n", sys.executable, str(script), json.dumps(areas)]).stdout)
     return agent, counts
@@ -135,7 +135,9 @@ def measure(bundle, user, page, agent, evidence, record):
     start = time.monotonic()
     window = record["measurement_window"] = {"budget_seconds": 300}
     previous = "My files"
-    locations = (("shared", "Company shared", LIBRARY), ("agent", TITLE, "Uploads"), ("personal", "My files", LIBRARY))
+    # A synth is listed under its name with its two places; its library opens on
+    # the folder the seed made there.
+    locations = (("shared", "Company shared", LIBRARY), ("agent", TITLE, "uploads"), ("personal", "My files", LIBRARY))
     try:
         for _ in range(20):
             for key, title, first_folder in locations:
@@ -143,7 +145,11 @@ def measure(bundle, user, page, agent, evidence, record):
                 if key == "agent" or not source.get_by_role("link", name=title, exact=True).is_visible():
                     source.get_by_role("button", name="Locations", exact=True).click(timeout=10000)
                     source = page.get_by_role("dialog", name="Locations")
-                link = source.get_by_role("link", name=title, exact=True)
+                if key == "agent":
+                    source.locator("summary").filter(has_text=TITLE).click(timeout=10000)
+                    link = source.get_by_role("link", name=TITLE + " · Library", exact=True)
+                else:
+                    link = source.get_by_role("link", name=title, exact=True)
                 expect(link).to_be_visible(timeout=10000)
 
                 def visit():
@@ -162,7 +168,6 @@ def measure(bundle, user, page, agent, evidence, record):
     controls = (
         ("personal-list", "/api/files", None, 10000),
         ("shared-list", "/api/shared", None, 10000),
-        ("agent-legacy-folder", f"/api/spaces/{agent['home_id']}/files", {"path": "uploads/" + LIBRARY, "limit": 500}, 500),
         ("agent-current-folder", f"/api/file-browser/v1/agents/{agent['id']}/folder", {"path": "uploads/" + LIBRARY, "limit": 500}, 500),
     )
     folders = tuple((area + "-direct-" + label, f"/api/file-browser/v1/{area}/folder", {"path": folder}, count) for area in ("personal", "shared") for label, folder, count in (("root", "", None), ("child", LIBRARY, 500)))
@@ -187,7 +192,7 @@ def measure(bundle, user, page, agent, evidence, record):
             eventually(lambda: waiting.is_file() or run.done(), timeout=120, interval=0.25)
             assert waiting.is_file() and not run.done(), "normal chat did not reach its final model call"
             overlap = time.monotonic()
-            for key, path, params, count in (folders[0], folders[2], controls[0], controls[3]):
+            for key, path, params, count in (folders[0], folders[2], controls[0], controls[2]):
                 held["concurrent"][key] = {}
                 observe(held["concurrent"], key, lambda: http_sample(user, path, params, count))
                 assert not run.done() and time.monotonic() - overlap < 60
@@ -326,7 +331,7 @@ def check_upload(bundle, user, page, agent, evidence, result):
         status = user.request("GET", prefix + "/" + writes[0]).json()
         assert status["status"] == "complete" and status["file"] == actual
         matching = bundle.psql(
-            "SELECT count(*) FROM storage_space_file_operations WHERE space_id=" + sql(agent["home_id"]) + " AND phase='complete' AND request->>'path'=" + sql("uploads/" + UPLOAD) + " AND request->>'sha256'=" + sql(digest)
+            "SELECT count(*) FROM storage_space_file_operations WHERE space_id=" + sql(agent["home_id"]) + " AND phase='complete' AND request->>'requested_path'=" + sql("library/uploads/" + UPLOAD) + " AND request->>'sha256'=" + sql(digest)
         )
         assert matching == "1"
         verify_copies(user, agent, actual["path"], digest)

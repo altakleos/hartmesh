@@ -11,17 +11,17 @@ from app.telegram_bots.attention import AttentionReader
 from app.telegram_bots.attention_authority import current_attention, prepare_attention
 from app.telegram_bots.notifications import aware
 from app.telegram_bots.producer import ProductSourceRetired
+from app.telegram_bots.questions import waits_for
 from app.telegram_bots.summary import sections
 from app.telegram_bots.work_actions import same_body
 from app.telegram_bots.work_digest_projection import _EntityArray
-from deerflow.agent_instances import agent_access
 from deerflow.agent_instances.human_input import HumanInput
 from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkRow
 from deerflow.utils.file_io import await_drained
 
 _WORK = ("id", "instance_id", "creator_id", "objective", "status", "assignment_revision", "revision", "created_at", "outcome_id", "blocker", "outcome")
-_REQUEST = ("id", "instance_id", "work_id", "purpose", "state", "recipient_id", "created_at", "assignment_revision", "basis_id", "basis_revision", "revision", "request_revision")
+_REQUEST = ("id", "instance_id", "work_id", "purpose", "state", "created_at", "assignment_revision", "basis_id", "basis_revision", "revision", "request_revision")
 _ATTEMPT = ("id", "work_id", "status", "assignment_revision", "settled_at")
 _FIELDS = {"work": _WORK, "request": _REQUEST, "attempt": _ATTEMPT}
 
@@ -41,7 +41,7 @@ def selection_query(link, as_of):
     return union_all(works, attempts, requests)
 
 
-def _attention(facts, *, owner_user_id, permissions, can_write):
+def _attention(facts, *, answers):
     values = {key: {} for key in _FIELDS}
     for kind, body in facts:
         if kind is None and body is None:
@@ -63,13 +63,9 @@ def _attention(facts, *, owner_user_id, permissions, can_write):
     pending = []
     for row in values["request"].values():
         work = works.get(row["work_id"])
-        required = agent_access.TAKE_PART if row["purpose"] == "information" else agent_access.MANAGE_WORK
-        addressed = row["recipient_id"] == owner_user_id
-        eligible = addressed and agent_access.permits(permissions, required)
-        row["needs_routing"] = row["state"] != "closed" and not eligible
-        if work is not None and addressed and eligible and can_write and row["state"] == "pending" and HumanInput._source_current(SimpleNamespace(**row), SimpleNamespace(**work)):
+        if work is not None and answers and row["state"] == "pending" and HumanInput._source_current(SimpleNamespace(**row), SimpleNamespace(**work)):
             pending.append(row)
-    return {"work": list(works.values()), "requests": list(values["request"].values()), "pending": pending, "routing": []}
+    return {"work": list(works.values()), "requests": list(values["request"].values()), "pending": pending}
 
 
 @dataclass(frozen=True)
@@ -135,10 +131,11 @@ class SummaryProjection:
         return query.add_columns(facts.c.kind, facts.c.body).outerjoin(facts, true())
 
     def check_with_permissions(self, rows, held):
-        _bot, instance, permissions, policy = rows[0][:4]
-        if (instance.custody == "company" and policy == "protected") != self.source.protected:
+        _bot, instance, _permissions, policy = rows[0][:4]
+        if (policy == "protected") != self.source.protected:
             raise ProductSourceRetired()
-        attention = _attention([row[self.column : self.column + 2] for row in rows], owner_user_id=self.source.link.owner_user_id, permissions=permissions, can_write="agents:write" in held)
+        answers = "agents:write" in held and waits_for(instance.owner_id, self.source.link.owner_user_id)
+        attention = _attention([row[self.column : self.column + 2] for row in rows], answers=answers)
         current = sections(attention, owner_user_id=self.source.link.owner_user_id, since=self.source.since)
         if not same_body(current, self.source.sections):
             raise ProductSourceRetired()

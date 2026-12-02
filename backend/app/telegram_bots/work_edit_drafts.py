@@ -155,7 +155,7 @@ class EditDraftProjection:
         row, work = rows[0][self.column : self.column + 2]
         snapshot_edit(self.link, row)
         if (
-            not agent_access.manages(rows[0][2], agent_access.MANAGE_WORK)
+            not agent_access.manages(rows[0][2])
             or "agents:write" not in held
             or not same_binding(rows[0][0], self.saved)
             or any(getattr(row, key) != getattr(self.saved, key) for key in _ACT_SCOPE)

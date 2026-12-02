@@ -1243,13 +1243,15 @@ async def get_mcp_configuration(request: Request) -> McpAdminConfigResponse:
     if include_counts:
         from sqlalchemy import select
 
+        from deerflow.agent_instances.contract import SHARED
         from deerflow.persistence.agent_instances.model import AgentInstanceRow
 
         ids = sorted(set().union(*recipients.values()))
         active = set()
         async with service._sf() as session:
             for offset in range(0, len(ids), 500):
-                active.update(await session.scalars(select(AgentInstanceRow.id).where(AgentInstanceRow.id.in_(ids[offset : offset + 500]), AgentInstanceRow.status != "deleted")))
+                # An administrator is shown nothing of a private synth, not even that it uses a connection.
+                active.update(await session.scalars(select(AgentInstanceRow.id).where(AgentInstanceRow.id.in_(ids[offset : offset + 500]), AgentInstanceRow.status != "deleted", AgentInstanceRow.sharing == SHARED)))
         counts = {name: len(recipients.get(name, set()) & active) for name in servers}
     return McpAdminConfigResponse(mcp_servers=servers, given_agent_counts=counts)
 

@@ -19,6 +19,7 @@ from uuid import uuid4
 from sqlalchemy import and_, case, delete, func, literal, or_, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.sql.elements import ColumnElement
 
 from deerflow.persistence.run.model import CompletedRunSnapshotRow, RunChangeClockRow, RunRow
 from deerflow.runtime.run_origin import origin_kind_of
@@ -374,6 +375,7 @@ class RunRepository(RunStore):
         after_run_id: str,
         user_id: str | None | _AutoSentinel = AUTO,
         limit: int = 100,
+        visibility: ColumnElement[bool] | None = None,
     ) -> list[dict[str, Any]]:
         resolved_user_id = resolve_user_id(user_id, method_name="RunRepository.list_changed")
         stmt = select(RunRow).where(
@@ -385,18 +387,22 @@ class RunRepository(RunStore):
         )
         if resolved_user_id is not None:
             stmt = stmt.where(RunRow.user_id == resolved_user_id)
+        if visibility is not None:
+            stmt = stmt.where(visibility)
         stmt = stmt.order_by(RunRow.change_seq.asc(), RunRow.run_id.asc()).limit(limit)
         async with self._sf() as session:
             result = await session.execute(stmt)
             return [self._row_to_dict(row) for row in result.scalars()]
 
-    async def latest_change(self, *, user_id: str) -> tuple[int, str] | None:
+    async def latest_change(self, *, user_id: str, visibility: ColumnElement[bool] | None = None) -> tuple[int, str] | None:
         """The caller's newest run-change position ``(change_seq, run_id)``, or ``None``.
 
         Seeds the activity feed cursor: one backward seek on
         ``ix_runs_user_change_seq``. ``user_id`` is always an explicit owner id.
         """
         stmt = select(RunRow.change_seq, RunRow.run_id).where(RunRow.user_id == user_id).order_by(RunRow.change_seq.desc(), RunRow.run_id.desc()).limit(1)
+        if visibility is not None:
+            stmt = stmt.where(visibility)
         async with self._sf() as session:
             row = (await session.execute(stmt)).first()
         return (int(row.change_seq), str(row.run_id)) if row is not None else None

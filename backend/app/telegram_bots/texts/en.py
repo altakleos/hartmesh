@@ -13,15 +13,15 @@ TEXTS: dict[str, str] = {
     "start.not_settled": "{name}'s last work on this is still being closed. Resume when the status says Interrupted or Stopped.",
     "start.needs_review": "This assignment is waiting for a review, so it cannot be started.",
     "start.closed": "This assignment is finished or withdrawn. Reopening it is done in {product} on the web.",
-    "start.brief_changed": "{name}'s brief changed after this assignment was saved. A manager has to confirm on the web that the assignment still fits before {name} can work on it.",
+    "start.brief_changed": "{name}'s brief changed after this assignment was saved. {name}'s owner has to confirm on the web that the assignment still fits before {name} can work on it.",
     "start.settings_changing": "{name}'s settings are being changed. Start this again in a minute.",
     "start.source_missing": "A file this assignment refers to is no longer available. Correct the assignment on the web.",
     "start.busy_wait": 'Too much is running at once. "{objective}" starts as soon as there is room, within {wait}.',
     "start.busy_gave_up": 'Still busy after {wait}, so "{objective}" did not start.',
     "start.cancelled": "Not started.",
     "start.cancel_unconfirmed": "Further starts were cancelled, but the earlier start may have completed. Open the assignment to check.",
-    "start.refused.run-limit": '{name} is already working in two conversations. Start "{objective}" when one of them finishes.',
-    "start.refused.restarting": '{name}\'s workspace is restarting. Start "{objective}" again in a few minutes.',
+    "start.refused.run-limit": '{name} is already working on two things. Start "{objective}" when one of them finishes.',
+    "start.refused.restarting": '{name} has to restart. Start "{objective}" again in a few minutes.',
     "start.refused.storage-busy": '{name}\'s files are being changed right now. Start "{objective}" again in a few minutes.',
     "start.refused.files-full": '{name}\'s files are full. Start "{objective}" again when there is room.',
     "start.wait_seconds": "{n} seconds",
@@ -34,9 +34,6 @@ TEXTS: dict[str, str] = {
     "busy.work_limit_many": '"{objective}" is saved. {n} assignments are running, the most that can run at once here. A message arrives in this chat when this one can start.',
     "busy.work_limit_which": '{other} is working on "{objective}", started at {time} by {person}.',
     "busy.place_free": 'Can start now: "{objective}"\nA place is free.',
-    "assign.no_work": "Assignments are switched off for {name}. A manager of {name} can switch them on in {product} on the web.",
-    "assign.no_access": 'To give {name} assignments you need "Can see all work" as well as "Can chat". Ask {supervisor}.',
-    "work.need_inspect": 'To see {name}\'s assignments you need "Can see all work" as well as "Can chat". Ask {supervisor}.',
     "assign.prompt": "What should {name} do? Say it in your own words, with a deadline if there is one.",
     "assign.original_request": "Assignment: {words}",
     "assign.resend": "This message could not be answered. Please send it again.",
@@ -47,7 +44,7 @@ TEXTS: dict[str, str] = {
     "assign.due": "Due: {due}",
     "assign.card_title": "New assignment for {name}",
     "assign.card_title_proposed": "Assignment proposed by {name}",
-    "assign.due_note": "Only a manager of {name} can set a due date, so the deadline stays in the text.",
+    "assign.due_note": "Only {name}'s owner can set a due date, so the deadline stays in the text.",
     "assign.edit_prompt": "What should be different? Write it in your own words.",
     "assign.replaced": "Replaced by the card below.",
     "assign.started_line": "Assignment for {name}, started {time}",
@@ -68,6 +65,7 @@ TEXTS: dict[str, str] = {
     "work.change_saved": "Saved. The assignment now reads as above.",
     "work.change_saved_running": "Saved. {name} was working on the earlier version and is being stopped. Resume starts work on the new version.",
     "work.change_none": "Nothing was changed yet. Tap Edit first.",
+    "denied.start": "Permission to start this assignment is missing. Ask an administrator.",
     "denied.change": "Permission to change this assignment is missing.",
     "denied.withdraw": "Permission to withdraw this assignment is missing.",
     "work.action_waiting": "The result of this change is not confirmed yet.",
@@ -78,9 +76,8 @@ TEXTS: dict[str, str] = {
     "work.withdrawn": 'Withdrawn: "{objective_full}". Reopening is done in HartMesh on the web.',
     "label.edit": "Edit",
     "label.just_answer": "Just answer",
-    "denied.start": "Permission to start this assignment is missing. Ask {supervisor}.",
     "stop.unconfirmed": "The stop request is saved, but its outcome cannot be confirmed. Open the assignment to check.",
-    "stop.not_yours": "{person} started this. Only {person} or a manager of {name} can stop it.",
+    "stop.not_yours": "{person} started this. Only {person} or {name}'s owner can stop it.",
     "work.list": "{name}",
     "work.list.working": "Working now",
     "work.list.waiting": "Waiting for you",
@@ -119,7 +116,7 @@ TEXTS: dict[str, str] = {
     "work.status.review": "Ready for review by {person}",
     "work.status.done": "Done",
     "work.status.withdrawn": "Withdrawn",
-    "work.status.needs_confirmation": "Waiting for a manager to confirm it for the new brief",
+    "work.status.needs_confirmation": "Waiting for the owner to confirm it for the new brief",
     "label.start_now": "Start now",
     "label.resume": "Resume",
     "label.show_question": "Show the question",
@@ -127,11 +124,7 @@ TEXTS: dict[str, str] = {
     "link.token_rejected_other": "The bot for {name} stopped.\nTelegram no longer accepts that bot’s token. Paste a new token in {product} on the web.",
     "settings.state": "{body}",
     "settings.overview": (
-        "Your AI assistants and AI employees write first about: {value}.\n"
-        "{quiet}\n"
-        "Morning summary at {time}: {enabled}.\n"
-        "Language: {language}.\n"
-        "These settings apply to all your chats with AI assistants and AI employees. The time zone is changed in {product} on the web."
+        "Your synths write first about: {value}.\n{quiet}\nMorning summary at {time}: {enabled}.\nLanguage: {language}.\nThese settings apply to all your chats with synths. The time zone is changed in {product} on the web."
     ),
     "settings.quiet_on": "Quiet hours: {start} to {end}, {zone} time. In those hours messages arrive without sound, unless you wrote or tapped in that chat in the last 30 minutes.",
     "settings.quiet_off": "Quiet hours: off.",
@@ -147,13 +140,13 @@ TEXTS: dict[str, str] = {
     "settings.label_questions": "Only questions",
     "settings.label_none": "Nothing",
     "settings.other_hours": "Other hours",
-    "settings.messages_choose": "What your AI assistants and AI employees may write to you about first. An answer to your own message always arrives.",
-    "settings.messages_questions": ("Only questions, decisions and reviews that need you are sent first. Results and problems wait in /work in the relevant AI assistant's or AI employee's chat, and in {product} on the web."),
-    "settings.messages_off": ("No question, result or problem is sent first. Questions wait in /work in the relevant AI assistant's or AI employee's chat, and in {product} on the web until you look."),
+    "settings.messages_choose": "What your synths may write to you about first. An answer to your own message always arrives.",
+    "settings.messages_questions": ("Only questions, decisions and reviews that need you are sent first. Results and problems wait in /work in the relevant synth's chat, and in {product} on the web."),
+    "settings.messages_off": ("No question, result or problem is sent first. Questions wait in /work in the relevant synth's chat, and in {product} on the web until you look."),
     "settings.quiet_choose": "In quiet hours, messages arrive without sound. A message still sounds when you wrote or tapped in that chat in the last 30 minutes.",
     "settings.quiet_prompt": "Send the hours like this: 22:30-06:30",
     "settings.quiet_bad": "That was not understood. Send two different times like this: 22:30-06:30",
-    "settings.summary_choose": "The morning summary says what each of your AI assistants and AI employees did and what waits for you. Each sends one, without sound, and none on a day with nothing to say.",
+    "settings.summary_choose": "The morning summary says what each of your synths did and what waits for you. Each sends one, without sound, and none on a day with nothing to say.",
     "settings.language_choose": "The language of this chat’s fixed texts. Answers follow the language you write in.",
     "summary.header": "Good morning. Since yesterday {time}:",
     "summary.finished": 'Finished: "{objective}"',
@@ -167,7 +160,7 @@ TEXTS: dict[str, str] = {
     "summary.button.resume": 'Resume "{objective}"',
     "summary.button.start": 'Start "{objective}"',
     "summary.button.work_list": "Open work list",
-    "summary.off": "Summaries from all your AI assistants and AI employees are off. /settings turns them on again.",
+    "summary.off": "Summaries from all your synths are off. /settings turns them on again.",
     "concealed.summary": "Good morning. The summary is ready.",
     "digest.header": "{n} things need you:",
     "digest.header_news": "{n} new messages:",
@@ -192,7 +185,6 @@ TEXTS: dict[str, str] = {
     "request.answered_elsewhere": "Answered by you on the web, {time}.",
     "request.answered_by": "Answered by {person}, {time}.",
     "request.assessed": "{name} has read the answers and closed the question.",
-    "request.rerouted": "Passed on to {person}.",
     "request.withdrawn": "This question was withdrawn.",
     "interrupted": 'Interrupted: "{objective}"',
     "interrupted.title_not_started": 'Did not start: "{objective}"',
@@ -202,7 +194,7 @@ TEXTS: dict[str, str] = {
     "interrupted.reason.start-failed": "{name}'s workspace could not start, so no work was done.",
     "interrupted.reason.outcome-uncertain": "{name}'s last step did not report back, so {name}'s workspace was closed to keep the files safe. Check the files before you continue.",
     "interrupted.reason.idle": "The work was left unfinished, and {name}'s workspace closed after a period without activity.",
-    "interrupted.reason.lifecycle": "A manager of {name} paused or retired {name}, or changed {name}'s access, supervisor or brief. That closed {name}'s workspace.",
+    "interrupted.reason.lifecycle": "{name}'s owner paused {name} or changed its brief, which stopped this work.",
     "interrupted.reason.storage-recovery": "{name}'s workspace closed during this assignment. Check the files before continuing.",
     "interrupted.reason.operator": "{name}'s workspace was closed for maintenance by {provider}.",
     "interrupted.reason.host-replaced": "The service moved to a new server. {name}'s files are as of the last backup. Check the files before you continue.",
@@ -211,12 +203,12 @@ TEXTS: dict[str, str] = {
     "attempt.stopped_restart": 'Stopped: "{objective}"\nThe service was restarted or maintained. Work so far is kept.',
     "attempt.failed": 'Did not start: "{objective}"',
     "attempt.failed.busy": "Too much was running at once, so {name} could not start.",
-    "attempt.failed.run-limit": "{name} was already working in two conversations.",
-    "attempt.failed.restarting": "{name}'s workspace was restarting.",
-    "attempt.failed.starting-elsewhere": "Another conversation was starting {name}.",
+    "attempt.failed.run-limit": "{name} was already working on two things.",
+    "attempt.failed.restarting": "{name} had to restart.",
+    "attempt.failed.starting-elsewhere": "{name} was starting for other work.",
     "attempt.failed.start-failed": "{name}'s workspace could not start, so no work was done.",
-    "attempt.failed.files-full": "{name}'s files are full, so {name} cannot start. Delete files on the web, or ask {support} for more room.",
-    "attempt.failed.files-full_ask": "{name}'s files are full, so {name} cannot start. Ask {supervisor} to delete files, or ask {support} for more room.",
+    "attempt.failed.files-full": "{name}'s files are full, so {name} cannot start. On the web, delete files on {name}'s Files tab, or delete a conversation only you are in.",
+    "attempt.failed.files-full_ask": "{name}'s files are full, so {name} cannot start. On the web, delete a conversation's files or a conversation only you are in, or ask {owner} to remove files from the library.",
     "attempt.failed.storage-busy": "{name}'s files were being changed at that moment and could not be used.",
     "attempt.failed.other": 'Failed: "{objective}"\nThe work ended with an error. Work so far is kept.',
     "attempt.no_result": (
@@ -261,33 +253,27 @@ TEXTS: dict[str, str] = {
     "decide.comment_saved": "Added as a comment. Deciding and accepting need a tap.",
     "review.done_line": "Accepted by you, {time}.",
     "review.changes_saved": 'Changes requested: "{text}" {name} has not started on them.',
-    "denied.respond": "You can read this question but not answer it for {name}. Ask {supervisor}.",
-    "denied.decide": "Only a manager of {name} can decide this. Ask {supervisor}.",
-    "denied.accept": "Only a manager of {name} can accept this. Ask {supervisor}.",
-    "denied.changes": "Only a manager of {name} can ask for changes. Ask {supervisor}.",
-    "denied.route": "Only a manager of {name} can pass a question on. Ask {supervisor}.",
-    "denied.other": "You do not have the access for that. Ask {supervisor}.",
+    "denied.respond": "Only {name}'s owner can answer it.",
+    "denied.decide": "Only {name}'s owner can decide this.",
+    "denied.accept": "Only {name}'s owner can accept this.",
+    "denied.changes": "Only {name}'s owner can ask for changes.",
+    "denied.other": "Only {name}'s owner can do that.",
+    "denied.permission": "Your account does not have the permission for this. Ask an administrator.",
     "stale.changed_resend": "This changed since the message was sent. The current version is below.",
     "stale.closed": "This question is closed.",
     "stale.replaced": "This question was replaced. See the newer message.",
     "stale.withdrawn": "This question was withdrawn.",
     "act.unconfirmed": "The result is not confirmed. Retry action may complete it now. The same action will not be applied twice.",
     "label.retry_action": "Retry action",
-    "request.unrouted": 'A question has nobody to answer it\n"{objective}"\n{name} asks: {question}',
-    "request.route_ask": "Noted. Who should answer instead?",
-    "request.route_none": "Nobody else can answer this question yet. Whoever should answer needs access to {name}, which is given in {product} on the web.",
-    "request.routed": "Passed on to {person}.",
-    "label.choose_answerer": "Choose who answers",
     "file.saved": "{file} is saved in {name}'s files.",
     "file.saved_ask": "{file} is saved in {name}'s files. What should {name} do with it?",
     "file.saved_as": "Saved as {file}, because the name was taken or could not be used.",
     "file.same": "{name} already has this file.",
-    "file.files_full": "{name}'s files are full, so {file} was not saved. Delete files on the web, or ask {support} for more room.",
-    "file.files_full_ask": "{name}'s files are full, so {file} was not saved. Ask {supervisor} to delete files, or ask {support} for more room.",
+    "file.files_full": "{name}'s files are full, so {file} was not saved. On the web, delete files on {name}'s Files tab, or delete a conversation only you are in.",
+    "file.files_full_ask": "{name}'s files are full, so {file} was not saved. Delete this conversation's files or a conversation only you are in, or ask {owner} to remove files from the library.",
     "file.files_busy": "{name}'s files are being changed right now. The service cannot confirm whether {file} was saved. Try Send again in a few minutes.",
     "file.unconfirmed": "The service cannot confirm whether {file} was saved. Try Send again.",
-    "file.not_active": "{name} is paused or retired, so files cannot be added.",
-    "file.no_access": '{file} is ready. To open files that {name} produces you need "Can see all work". Ask {supervisor}.',
+    "file.not_active": "{name} is paused, so files cannot be added.",
     "result.files_above": "Files above:",
     "label.file": "File",
     "file.bad_name": "A file with that name cannot be saved. Rename it and send it again.",
@@ -295,24 +281,16 @@ TEXTS: dict[str, str] = {
     "file.waiting": "Still saving {file} for {name}…",
     "start.ws_1": "Starting {name}'s workspace…",
     "start.ws_30": "Still starting {name}'s workspace. After a quiet period this can take up to two minutes.",
-    "access.agent_off": "You no longer have access to {name}. Ask {supervisor} or an administrator.",
-    "agent.paused": "{name} is paused. A manager of {name} can resume {name} on the web.",
-    "agent.retired": "{name} is retired. Files and past conversations stay readable in {product} on the web.",
+    "access.agent_off": "This synth is not available to you.",
+    "agent.paused": "{name} is paused. {name}'s owner can resume it on the web.",
     "agent.deleted": "{name} was deleted.\n{name}'s files were deleted too, and {name} cannot be brought back. This chat will no longer answer. To remove this conversation from Telegram, delete the chat.",
-    "hello.assistant": (
-        "Connected as {email}. This chat is {name}, your AI assistant ({role}). No other Telegram account can"
-        " write here.\n\nWrite to {name} as to a colleague: ask a question, or say"
-        " what needs doing. /work shows what is going on. A file you send here is passed on to {name}.\n\n{name} is an AI and can be wrong. C"
-        "heck anything you will act on."
-    ),
-    "hello.employee": (
-        "Connected as {email}. This chat is {name}, an AI employee ({role}). No other Telegram account can wr"
-        "ite here.\n\nWrite to {name} as to a colleague: ask a question, or say wh"
-        "at needs doing. /work shows what is going on. A file you send here is passed on to {name}.\n\n{name} is an AI and can be wrong. Chec"
-        "k anything you will act on."
+    "hello.synth": (
+        "Connected as {email}. This chat is {name}, a synth ({role}). No other Telegram account can write here.\n\n"
+        "Write to {name} as to a colleague: ask a question, or say what needs doing. /work shows what is going on. A file you send here is passed on to {name}.\n\n"
+        "{name} is an AI and can be wrong. Check anything you will act on."
     ),
     "help.agent": (
-        "{name} is an AI assistant: {role}.\n"
+        "{name} is a synth: {role}.\n"
         "{role_description}\n"
         "\n"
         "In this chat:\n"
@@ -328,25 +306,25 @@ TEXTS: dict[str, str] = {
     "hello.connections": "{name} can use: {names}. Send /privacy for what that means.",
     "privacy.connections": "{name} can use: {names}. What you write or send here can be sent there. This chat shows {name}'s answers. To see the connection activity as well, open the conversation on the web.",
     "privacy.connections_more": "{count} more",
-    "privacy.connections_unavailable": "Connection details are temporarily unavailable. Check the agent’s page before sharing information.",
-    "privacy.company": ("People who can see all of {name}'s work can read this conversation in {product}. Files you send are kept in {name}'s files, which everyone who can see all of {name}'s work can open."),
-    "privacy.protected": "{name}'s managers have switched off forwarding and saving in this chat. Messages {name} sends first show their details after a tap on Show.",
-    "profile.short.agent": "AI assistant. Private: answers only the person who connected this bot.",
-    "profile.description.agent": ("{name} is an AI assistant. Only the person who connected this bot gets an answer, in this chat.\n\nIf this is your bot, use the Open chat button in your web app, then press Start."),
+    "privacy.connections_unavailable": "Connection details are temporarily unavailable. Check the synth’s page before sharing information.",
+    "privacy.synth": ("Only you and {name} can read this conversation, here and in {product} on the web. Nobody can be added to it. Files {name} saves to its library can be opened by everyone {name} is shared with."),
+    "privacy.memory": "{name} remembers what it learns in every conversation and assignment, and may use it with anyone it is shared with, now or later. {owner} can see and change what it remembers.",
+    "privacy.protected": "{name}'s owner has switched off forwarding and saving in this chat. Messages {name} sends first show their details after a tap on Show.",
+    "profile.short.agent": "Synth. This bot answers only the person who connected it.",
+    "profile.description.agent": ("{name} is a synth. Only the person who connected this bot gets an answer, in this chat.\n\nIf this is your bot, use the Open chat button in your web app, then press Start."),
     "label.open_assignment": "Open assignment",
     "label.open_work": "Open assignments",
-    "label.open_access": "Open access settings",
     "label.open_agent_settings": "Open settings",
-    "policy.protected": "Forwarding and saving are switched off here.\nWhat {name} sends here can no longer be forwarded or saved, and messages {name} sends first show their details after a tap on Show. A manager of {name} chose this.",
+    "policy.protected": "Forwarding and saving are switched off here.\nWhat {name} sends here can no longer be forwarded or saved, and messages {name} sends first show their details after a tap on Show. {name}'s owner chose this.",
     "policy.unprotected": "Forwarding and saving are back.\nWhat {name} sends here can be forwarded and saved again, and messages {name} sends first show their details at once. "
-    "Messages sent before now stay as they were. A manager of {name} chose this.",
-    "policy.off": "Telegram is turned off for {name}.\nA manager of {name} chose this. This chat will not answer. {name} is still there in {product} on the web.",
+    "Messages sent before now stay as they were. {name}'s owner chose this.",
+    "policy.off": "Telegram is turned off for {name}.\n{name}'s owner chose this. This chat will not answer. {name} is still there in {product} on the web.",
     "policy.on": "Telegram is on again for {name}.\nThis chat works again.",
     "policy.on_protected": "Telegram is on again for {name}.\nThis chat works again. What {name} sends here cannot be forwarded or saved, and messages {name} sends first show their details after a tap on Show.",
     "label.open_agent_web": "Open {name} on the web",
     "hello.chat": "Connected as {email}. This chat is {product}. No other Telegram account can write here.\n"
     "\n"
-    "Ask anything or send a file. Everything here is also kept in {product} on the web. /assistants shows your AI assistants, and /employees the AI employees you can chat with.\n"
+    "Ask anything or send a file. Everything here is also kept in {product} on the web. /synths shows your synths and the synths shared with you.\n"
     "\n"
     "Answers here come from an AI and can be wrong. Check anything you will act on.",
     "hello.custom_agent": "Connected as {email}. This chat is {agent}, one of your custom agents in {product}. No other Telegram account can write here.\n"
@@ -365,11 +343,10 @@ TEXTS: dict[str, str] = {
     "\n"
     "In this chat:\n"
     "- write, or send a file, a photo or a voice note\n"
-    "- /assistants shows your AI assistants and opens their chats\n"
-    "- /employees shows the AI employees you can chat with and opens their chats\n"
+    "- /synths shows your synths and the synths shared with you, and opens their chats\n"
     "- /new starts a new conversation\n"
     "- /stop stops the current answer\n"
-    "- /settings sets when your AI assistants and AI employees may message you, and the language\n"
+    "- /settings sets when your synths may message you, and the language\n"
     "- a skill's name after a slash uses that skill for one message",
     "help.custom_agent": "This is {agent}, one of your custom agents in {product}.\n"
     "\n"
@@ -407,14 +384,14 @@ TEXTS: dict[str, str] = {
     "answer.thinking": "Thinking…",
     "busy.followup": "Still answering. This message is next, and anything you add before then is answered with it.",
     "busy.followup_full": "Ten messages are already waiting. Send this one again after the answer.",
-    "busy.two_conversations": "{name} is already working in two conversations. Your message is in line.",
-    "busy.starting_elsewhere": "Another conversation is starting {name}. Your message is in line.",
-    "refused.restarting": "{name}'s workspace is restarting and waits for another conversation to finish. Your message is kept. Try again in a few minutes.",
+    "busy.two_conversations": "{name} is already working on two things. Your message is in line.",
+    "busy.starting_elsewhere": "{name} is starting for other work. Your message is in line.",
+    "refused.restarting": "{name} has to restart and waits for other work to finish. Your message is kept. Try again in a few minutes.",
     "refused.files_busy": "{name}'s files are being changed right now and cannot be used. Your message is kept. Try again in a few minutes.",
     "start.ws_failed_again": "If this keeps happening, ask {support}.",
     "start.ws_failed": "{name}'s workspace did not start, so nothing was done. Your message is kept.",
-    "refused.files_full": "{name}'s files are full, so {name} cannot start. Delete files on the web, or ask {support} for more room. Your message is kept.",
-    "refused.files_full_ask": "{name}'s files are full, so {name} cannot start. Ask {supervisor} to delete files, or ask {support} for more room. Your message is kept.",
+    "refused.files_full": "{name}'s files are full, so {name} cannot start. On the web, delete files on {name}'s Files tab, or delete a conversation only you are in. Your message is kept.",
+    "refused.files_full_ask": "{name}'s files are full, so {name} cannot start. Delete this conversation's files or a conversation only you are in, or ask {owner} to remove files from the library. Your message is kept.",
     "busy.queued": "Too much is running at once. Your message is in line for up to two minutes. No need to send it again.",
     "busy.cancelled": "Taken out of line. Nothing was answered.",
     "busy.gave_up": "Still busy after two minutes, so your message was not answered. It is kept.",
@@ -422,9 +399,9 @@ TEXTS: dict[str, str] = {
     "error.generic": "Something went wrong and the message was not answered. It is kept.",
     "error.model_refused": "The AI service refused this request, so the message was not answered. Ask {support} to check it.",
     "answer.on_web": "This answer cannot be shown here. It is in {product} on the web.",
-    "refused.interrupted_manager": "A manager of {name} changed {name}'s settings, which restarted {name}'s workspace and stopped this answer. Nothing saved in {name}'s files was lost. Your message is kept.",
+    "refused.interrupted_manager": "{name}'s owner changed {name}'s brief, which stopped what {name} was doing, this answer included. Nothing saved was lost. Your message is kept.",
     "refused.interrupted_recovery": "{name}'s workspace closed during this reply. Your message is kept. Check the files before continuing.",
-    "net.blocked_ask": "{name} could not reach {host}, which is not on the list of sites allowed here. Ask {supervisor} to allow {host} for a short time, or ask {support} to have {host} added to the list.",
+    "net.blocked_ask": "{name} could not reach {host}, which is not on the list of sites allowed here. Ask {owner} to allow {host} for a short time, or ask {support} to have {host} added to the list.",
     "net.blocked": (
         "{name} could not reach {host}, which is not on the list of sites allowed here. "
         "To allow {host} for a short time, ask {name} here to reach {host} and allow the site when asked. "
@@ -449,6 +426,7 @@ TEXTS: dict[str, str] = {
     "file.own_unavailable": "Files are not available right now, so {file} was not saved. This chat works without files until this is fixed.",
     "file.too_large_out": "{file} is over 50 MB, too large to send here. It is in {product} on the web.",
     "file.out_failed": "{file} is ready but could not be sent here.",
+    "file.out_busy": "{name}'s files are being changed right now, so {file} could not be sent here. Open it in {product} on the web in a few minutes.",
     "voice.unavailable": "Voice notes are not switched on in {product}. Type the message instead. The microphone key on your phone's keyboard turns speech into text.",
     "voice.too_long": "Voice notes of up to {n} minutes work here. Send a shorter one or type it.",
     "voice.daily_limit": "Today's {n} minutes of voice notes are used up. Type the message, or use voice again tomorrow.",
@@ -476,7 +454,7 @@ TEXTS: dict[str, str] = {
     "clarify.form_done": "Done",
     "clarify.form_review": "Send these answers?\n{label}: {value}",
     "clarify.form_answer": "{label}: {value}",
-    "net.ask_instance": "Allow the agent to reach {host} for {minutes} minutes? This would allow access from all its conversations and assignments.",
+    "net.ask_instance": "Allow the synth to reach {host} for {minutes} minutes? This would allow access from all its conversations and assignments.",
     "net.ask_plain": "A step tried to reach {host}, which is blocked. Allow {host} for {minutes} minutes, or keep {host} blocked.",
     "net.allowed": "{host} is allowed for {minutes} minutes. The step is being tried again.",
     "net.kept": "{host} stays blocked.",
@@ -489,7 +467,7 @@ TEXTS: dict[str, str] = {
     "new.kept": "Kept. This conversation goes on.",
     "new.in_topic": "/new works in the main chat, not in a topic.",
     "new.files_full": "Your files are full, so a new conversation cannot start. Delete files or old conversations in {product} on the web, then try again. If that is not enough, ask {support} for more room.",
-    "cmd.other_chat": "This is the ordinary chat. /assistants and /employees open the chats of AI assistants and AI employees. Start and manage assignments on the web.",
+    "cmd.other_chat": "This is the ordinary chat. /synths opens the chats of synths. Start and manage assignments on the web.",
     "cmd.unknown": "/{command} is not a command in this chat. Tap the menu button to see the commands.",
     "cmd.agent": "This chat is always {name}. Each custom agent has a separate chat.",
     "cmd.skill_off": "The skill /{skill} is switched off.",
@@ -511,12 +489,12 @@ TEXTS: dict[str, str] = {
     "access.back": "Your access to {product} is back.\nMessages sent while it was off were not received. Send them again.",
     "custom_agent.deleted": "{agent} no longer exists in {product}, so this chat cannot answer. Remove this bot on the web.",
     "update.refused": "That message could not be read, so it was not passed on. Send it another way.",
-    "unavailable.off": "AI assistants are not offered here. {name} and {name}'s files are kept. Ask an administrator.",
-    "unavailable.paused": "AI assistants and AI employees are paused by {provider}. {name} and {name}'s files are kept.",
+    "unavailable.off": "Synths are not offered here. {name} and its files are kept. Only {provider} can offer synths here.",
+    "unavailable.paused": "Synths are paused by {provider}. {name} and its files are kept.",
     "unavailable.moved": "{name} cannot work yet: the service moved to a new server, and {provider} has to confirm the move. {name}'s files are kept.",
     "unavailable.files_unchecked": "{name}'s files did not pass the safety check, so {name} cannot work. The files are kept. Nothing else is affected.",
     "unavailable.fix": "{name} cannot work right now. Nothing is lost.",
-    "unavailable.ask_admin": "Ask an administrator.",
+    "unavailable.ask_admin": "Ask your provider.",
     "unavailable.next": "Ask {provider} to fix this.",
     "unavailable.reference": "Reference for support: {code}",
     "stale.other_person": "These buttons work only for the person who connected this chat.",
@@ -538,8 +516,7 @@ TEXTS: dict[str, str] = {
     "web.memory": "What {name} remembers can be reviewed and corrected in {product} on the web.",
     "web.conversations": "All conversations with {name} are in {product} on the web.",
     "web.conversation": "This is easier to read on a larger screen.",
-    "web.addAssistant": "AI assistants are added in {product} on the web.",
-    "web.addEmployee": "AI employees are added in {product} on the web.",
+    "web.addSynth": "Synths are created in {product} on the web.",
     "web.telegram": "Bots are connected in {product} on the web, because a bot's token must never be typed into a chat.",
     "web.timezone": "The time zone is changed in {product} on the web.",
     "web.scheduled": "Scheduled tasks are set up in {product} on the web.",
@@ -571,19 +548,17 @@ TEXTS: dict[str, str] = {
     "label.open_memory": "Open Memory",
     "label.open_conversations": "Open conversations",
     "label.open_conversation": "Open conversation",
-    "label.add_assistant": "Add AI assistant",
-    "label.add_employee": "Add AI employee",
+    "label.add_synth": "New synth",
     "label.open_telegram": "Open Telegram settings",
     "label.open_scheduled": "Open scheduled tasks",
     "label.open_product": "Open {product}",
     "label.open_files": "Open Files",
     "label.form_field": "{label}",
     "label.choice": "{label}",
-    "menu.assistants": "Your AI assistants",
+    "menu.synths": "Your synths and those shared with you",
     "menu.work": "What {name} is working on",
     "menu.assign": "Hand over a piece of work",
     "menu.stop_work": "Stop what is in progress",
-    "menu.employees": "AI employees you can chat with",
     "menu.new": "Start a new conversation",
     "menu.stop": "Stop the current answer",
     "menu.settings": "Messages, quiet hours, summary, language",
@@ -594,7 +569,7 @@ FORMS: dict[str, dict[str, str]] = {
     "file.own_no_seat": {"administrator": "Files are not available for your account, so {file} was not saved, and this chat runs without files. More accounts exist here than seats. Ask {provider} for more seats."}
 }
 
-WORDS = {"administrator": "an administrator", "manager": "a manager", "colleague": "a colleague", "provider": "your service provider"}
+WORDS = {"administrator": "an administrator", "colleague": "a colleague", "provider": "your service provider"}
 
 FORMS.update(
     {
@@ -607,41 +582,32 @@ FORMS.update(
 
 FORMS.update(
     {
-        "hello.assistant": {
-            "colleague": (
-                "Connected as {email}. This chat is {name}, {owner}'s AI assistant ({role}). No other Telegram accoun"
-                "t can write here.\n\nWrite to {name} as to a colleague: ask a question, o"
-                "r say what needs doing. A file you send here is passed on to {name}.\n\n{name} is an AI and can be wro"
-                "ng. Check anything you will act on."
-            )
+        "help.agent": {"no_voice": TEXTS["help.agent"].replace(", a photo or a voice note", ", a photo")},
+        "privacy.synth": {"private": "Only you can use {name}. It can never be shared."},
+        "privacy.memory": {
+            "owner": "{name} remembers what it learns in every conversation and assignment, and may use it with anyone it is shared with, now or later. You can see and change what it remembers.",
+            "ownerless": "{name} remembers what it learns in every conversation and assignment, and may use it with anyone it is shared with, now or later. Its next owner will be able to see what it remembers.",
         },
-        "help.agent": {
-            "company": TEXTS["help.agent"].replace("AI assistant", "AI employee"),
-            "no_voice": TEXTS["help.agent"].replace(", a photo or a voice note", ", a photo"),
-            "company.no_voice": TEXTS["help.agent"].replace("AI assistant", "AI employee").replace(", a photo or a voice note", ", a photo"),
+        "attempt.failed.files-full_ask": {"ownerless": "{name}'s files are full, so {name} cannot start. On the web, delete a conversation's files or a conversation only you are in."},
+        "file.files_full_ask": {"ownerless": "{name}'s files are full, so {file} was not saved. Delete this conversation's files or a conversation only you are in."},
+        "refused.files_full_ask": {"ownerless": "{name}'s files are full, so {name} cannot start. Delete this conversation's files or a conversation only you are in. Your message is kept."},
+        "net.blocked_ask": {
+            "ownerless": (
+                "{name} could not reach {host}, which is not on the list of sites allowed here. Ask an administrator to assign an owner to {name}, who can allow {host} for a short time, or ask {support} to have {host} added to the list."
+            ),
+            "no_host": "{name} could not reach a site that is not on the list of sites allowed here. Ask {owner} to allow it for a short time, or ask {support} to have it added to the list.",
+            "no_host.ownerless": (
+                "{name} could not reach a site that is not on the list of sites allowed here. Ask an administrator to assign an owner to {name}, who can allow it for a short time, or ask {support} to have it added to the list."
+            ),
         },
-        "profile.short.agent": {"company": "AI employee. Private: answers only the person who connected this bot."},
-        "profile.description.agent": {"company": "{name} is an AI employee. Only the person who connected this bot gets an answer, in this chat.\n\nIf this is your bot, use the Open chat button in your web app, then press Start."},
     }
 )
 
-FORMS["access.agent_off"] = {"no_supervisor": "You no longer have access to {name}. Ask an administrator."}
-
-FORMS["unavailable.off"] = {
-    "company": "AI employees are not offered here. {name} and {name}'s files are kept. Ask an administrator.",
-    "administrator": "AI assistants are not offered here. {name} and {name}'s files are kept. Ask {provider} to offer AI assistants here.",
-    "company.administrator": "AI employees are not offered here. {name} and {name}'s files are kept. Ask {provider} to offer AI employees here.",
-}
-
-FORMS["net.blocked_ask"] = {"no_host": "{name} could not reach a site that is not on the list of sites allowed here. Ask {supervisor} to allow it for a short time, or ask {support} to have it added to the list."}
-
 TEXTS.update(
     {
-        "assistants.list": "Your AI assistants:\n{lines}",
-        "assistants.none": "You have no AI assistants yet.",
-        "assistants.colleagues": "AI assistants colleagues gave you access to:\n{lines}",
-        "employees.list": "AI employees you can chat with:\n{lines}",
-        "employees.none": "No AI employees you can chat with yet. Administrators add AI employees.",
+        "synths.list": "Your synths:\n{lines}",
+        "synths.shared": "Shared with you:\n{lines}",
+        "synths.none": "You have no synth yet, and none is shared with you. Synths are created in {product} on the web.",
         "agents.line_work": "{name}, {role}: working on {working}, {waiting} waiting for you",
         "agents.line_idle": "{name}, {role}: nothing in progress",
         "agents.line_plain": "{name}, {role}",
@@ -650,8 +616,6 @@ TEXTS.update(
         "label.connect_agent": "Connect {name}",
     }
 )
-FORMS["employees.none"] = {"administrator": "No AI employees you can chat with yet."}
-
 TEXTS["agents.presentation"] = "{lines}"
 
 TEXTS.update(
@@ -678,7 +642,7 @@ TEXTS.update(
     }
 )
 
-TEXTS.update({"label.cannot_provide": "I don't have this", "label.wrong_recipient": "I'm the wrong person"})
+TEXTS["label.cannot_provide"] = "I don't have this"
 
 TEXTS.update(
     {

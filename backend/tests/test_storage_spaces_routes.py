@@ -51,11 +51,11 @@ async def test_creation_flag_refuses_generic_route_and_keeps_host_assignment(spa
     assert response.status_code == 403
     assert response.json() == {"detail": "Creating Spaces is not enabled on this deployment"}
     for spec in catalog.volumes.values():
-        spec.kind = "assistant"
+        spec.kind = "synth"
         # Explicit quota facts for the HTTP projection; no kernel quota claim.
         catalog.verified[spec.slot_id].available_bytes = spec.max_bytes
         catalog.verified[spec.slot_id].available_inodes = spec.max_inodes
-    space_id = await files.assign(kind="assistant", actor=ALICE, name="Assigned", custody=Custody.personal(ALICE), mode=MutationMode.NATIVE)
+    space_id = await files.assign(kind="synth", actor=ALICE, name="Assigned", custody=Custody.personal(ALICE), mode=MutationMode.NATIVE)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
         quota = (await client.get(f"/api/spaces/{space_id}")).json()["quota"]
     assert quota["editor"] == "shared"

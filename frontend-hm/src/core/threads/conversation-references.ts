@@ -30,11 +30,8 @@ export function readableReference(
   instance?: string,
 ): ConversationReference | null {
   if (thread.thread_id !== id) return null;
-  if (
-    instance
-      ? thread.agent_instance?.id !== instance
-      : thread.owner_user_id !== account
-  )
+  // A conversation with a synth is neither read from another one nor reads one.
+  if (instance || thread.agent_instance || thread.owner_user_id !== account)
     return null;
   return {
     id,

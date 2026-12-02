@@ -114,7 +114,7 @@ describe("agent execution notices", () => {
       provider: "Acme",
     });
     expect(screen.getByRole("alert").textContent).toBe(
-      "AI assistants and AI employees are paused by Acme.",
+      "Synths are paused by Acme.",
     );
   });
   it("explains an operator hold without asking the reader to fix it", () => {
@@ -126,36 +126,37 @@ describe("agent execution notices", () => {
       supportURL: "https://support.example.com",
     });
     expect(screen.getByRole("alert").textContent).toBe(
-      "AI assistants and AI employees are paused by Acme.",
+      "Synths are paused by Acme.",
     );
     expect(screen.queryByRole("link")).toBeNull();
   });
   it("uses the provider fallback for a hold", () => {
     notice({ area: "agent", reason: "operator-hold", administrator: false });
     expect(screen.getByRole("alert").textContent).toBe(
-      "AI assistants and AI employees are paused by your service provider.",
+      "Synths are paused by your service provider.",
     );
   });
-  it.each(["personal", "company"] as const)(
-    "shows only the not-offered sentence for %s custody",
-    (kind) => {
-      notice({
-        area: "agent",
-        kind,
-        reason: "agents-none",
-        administrator: true,
-      });
-      expect(screen.getByRole("alert").textContent).toBe(
-        kind === "personal"
-          ? "AI assistants are not offered here."
-          : "AI employees are not offered here.",
-      );
-    },
-  );
+  it("shows only the not-offered sentence where synths are not offered", () => {
+    notice({ area: "agent", reason: "agents-none", administrator: true });
+    expect(screen.getByRole("alert").textContent).toBe(
+      "Synths are not offered here.",
+    );
+  });
+  it("sends a reader who is not an administrator to the provider", () => {
+    notice({
+      area: "agent",
+      reason: "host-replaced",
+      name: "Researcher",
+      administrator: false,
+    });
+    expect(screen.getByRole("alert").textContent).toContain(
+      "Ask your provider.",
+    );
+  });
   it("keeps an unknown agent reason generic without inventing a reference", () => {
     notice({ area: "agent", reason: null, administrator: true });
     expect(screen.getByRole("alert").textContent).toBe(
-      enUS.sidebar.agentsUnavailable,
+      enUS.sidebar.synthsUnavailable,
     );
   });
   it.each([
@@ -203,20 +204,17 @@ describe("agent execution notices", () => {
       });
       expect(screen.getByRole("alert").textContent).toBe(
         enUS.chat.filesUnavailable +
-          "AI assistants and AI employees cannot work until then." +
+          "Synths cannot work until then." +
           enUS.agentInstances.unavailable.askAdmin,
       );
       expect(screen.queryByRole("link")).toBeNull();
     },
   );
   it.each([
-    [
-      "host-unqualified",
-      "The server is not yet set up to run AI assistants and AI employees safely.",
-    ],
+    ["host-unqualified", "The server is not yet set up to run synths safely."],
     [
       "admission-failed",
-      "AI assistants and AI employees cannot start right now: a safety check on the server failed. Their files are kept.",
+      "Synths cannot start right now: a safety check on the server failed. Their files are kept.",
     ],
   ] as const)("uses agent-oriented copy for %s", (storageReason, text) => {
     notice({

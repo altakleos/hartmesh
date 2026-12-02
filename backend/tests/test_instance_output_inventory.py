@@ -19,18 +19,23 @@ async def test_instance_output_snapshot_observes_the_admitted_home_only(instance
     from deerflow.agent_instances.presentation import capture_instance_outputs
 
     execution, _, root = await prepared(instances)
+    outputs = f"/mnt/spaces/home/conversations/{execution.thread_id}/outputs"
+    (root / "uploads").mkdir()
     (root / "uploads/private.txt").write_text("not output", encoding="utf-8")
+    # Another conversation's outputs are not this run's.
+    (root.parent / "other/outputs").mkdir(parents=True)
+    (root.parent / "other/outputs/theirs.txt").write_text("theirs", encoding="utf-8")
     (root / "outputs/.tool-results").mkdir()
     (root / "outputs/.tool-results/internal.txt").write_text("process feedback", encoding="utf-8")
     with execution_scope(execution) as environment:
         environment.provider = InstanceSandboxProvider(execution, SimpleNamespace(id="fixture"))
         snapshot = await capture_instance_outputs(execution, observe_roots=True)
-    assert set(snapshot.files) == {"/mnt/user-data/outputs/result.txt"}
-    file = snapshot.files["/mnt/user-data/outputs/result.txt"]
+    assert set(snapshot.files) == {f"{outputs}/result.txt"}
+    file = snapshot.files[f"{outputs}/result.txt"]
     assert file.sha256 == hashlib.sha256(b"real output").hexdigest()
     assert file.text is None and file.text_path is None and snapshot.text_cache_dir is None
     assert not snapshot.truncated
-    assert [(root.name, root.virtual_prefix, root.state) for root in snapshot.root_observations] == [("outputs", "/mnt/user-data/outputs", "opened")]
+    assert [(root.name, root.virtual_prefix, root.state) for root in snapshot.root_observations] == [("outputs", outputs, "opened")]
     assert ".tool-results" in snapshot.scan_excluded_dir_names
 
 
@@ -58,7 +63,7 @@ async def test_instance_snapshot_never_follows_output_links(instances):
     with execution_scope(execution) as environment:
         environment.provider = InstanceSandboxProvider(execution, SimpleNamespace(id="fixture"))
         snapshot = await capture_instance_outputs(execution, observe_roots=True)
-    link = snapshot.files["/mnt/user-data/outputs/escape.txt"]
+    link = snapshot.files[f"/mnt/spaces/home/conversations/{execution.thread_id}/outputs/escape.txt"]
     assert link.symlink and link.sha256 is None and link.text is None
 
 

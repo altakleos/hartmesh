@@ -18,7 +18,7 @@ from app.gateway.routers.agent_instances import _actor, _require_ready, _service
 from app.gateway.snapshot_manifest import MANIFEST_LIMIT, MANIFEST_SOURCE, SnapshotAgent, SnapshotManifest, SnapshotMember, SnapshotMessage, SnapshotModel, digest_of_bytes, member_record, parse_manifest
 from app.gateway.storage_features import current_feature_service, storage_feature
 from app.gateway.transcript import transcript_stem
-from deerflow.agent_instances.contract import AgentDenied, AgentPermission, ExecutionUnavailable
+from deerflow.agent_instances.contract import AgentDenied, ExecutionUnavailable
 from deerflow.config.paths import get_paths
 from deerflow.features.paths import FeaturePaths
 from deerflow.files import resolve_shared_file
@@ -52,7 +52,7 @@ class SharedMember(SnapshotMember):
 
 class AssistantAnswerer(SnapshotModel):
     kind: Literal["assistant"] = "assistant"
-    reason: Literal["no_access", "paused", "retired", "unavailable"] | None = Field(default=None, exclude_if=lambda v: v is None)
+    reason: Literal["no_access", "paused", "unavailable"] | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
 class AgentAnswerer(SnapshotModel):
@@ -78,10 +78,9 @@ async def snapshot_answerer(request: Request, agent: SnapshotAgent | None) -> An
         raise
     try:
         actor = await _actor(request)
-        view = await service.get(actor=actor, instance_id=agent.id, permission=AgentPermission.USE, include_deleted=True)
+        view = await service.get(actor=actor, instance_id=agent.id)
         if view.status != "active":
-            reason = {"suspended": "paused", "archived": "retired"}.get(view.status, "unavailable")
-            return AssistantAnswerer(reason=reason)
+            return AssistantAnswerer(reason="paused" if view.status == "suspended" else "unavailable")
         if getattr(request.app.state, "agent_conversations", None) is None:
             return AssistantAnswerer(reason="unavailable")
         await _require_ready(request, service, view.id)

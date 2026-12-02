@@ -78,10 +78,10 @@ class CapacityProjection:
         work, instance, grant, person = aliased(AgentWorkRow), aliased(AgentInstanceRow), agent_access.people(), aliased(UserRow)
         shown = self.occupant
         return (
-            query.add_columns(work, instance, grant.permissions, person.email)
+            query.add_columns(work, instance, grant.c.access, person.email)
             .outerjoin(work, work.id == shown.work_id if shown else false())
             .outerjoin(instance, instance.id == work.instance_id)
-            .outerjoin(grant, and_(grant.instance_id == instance.id, grant.user_id == self.link.owner_user_id))
+            .outerjoin(grant, and_(grant.c.instance_id == instance.id, grant.c.user_id == self.link.owner_user_id, instance.status != "deleted"))
             .outerjoin(person, person.id == shown.requester_id if shown and shown.requester_id else false())
         )
 
@@ -91,10 +91,7 @@ class CapacityProjection:
         work, instance, permissions, person = rows[0][self.column : self.column + 4]
         shown = self.occupant
         if shown is not None and (
-            work is None
-            or instance is None
-            or (work.id, work.instance_id, work.objective, instance.name) != (shown.work_id, shown.instance_id, shown.objective, shown.instance_name)
-            or not agent_access.meets(permissions, agent_access.INSPECT)
+            work is None or instance is None or (work.id, work.instance_id, work.objective, instance.name) != (shown.work_id, shown.instance_id, shown.objective, shown.instance_name) or not agent_access.meets(permissions)
         ):
             raise AuthorityUnavailable()
         scope = capacity_scope(self.link)

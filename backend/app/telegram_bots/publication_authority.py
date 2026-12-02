@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 
 from app.channels.execution import ChannelExecutionProtocolError
 from app.telegram_bots import authority as live_authority
+from deerflow.agent_instances.conversations import READABLE
 from deerflow.utils.file_io import await_drained
 
 if TYPE_CHECKING:
@@ -43,6 +44,10 @@ class _Admission:
     live_owner: object | None = None
     retired: bool = False
     instance_refusal: object | None = None
+    retained_file: bool = False
+
+    def reads_retained_file(self, operation):
+        return self.retained_file and operation in {"source_read", "thread_read"}
 
     def current(self, operation: ChannelOperation) -> bool:
         if type(operation) is not str or operation not in _PERMISSIONS or self.retired:
@@ -87,7 +92,7 @@ class _Admission:
 
         from app.telegram_bots.policy import POLICIES, pending_discard
         from deerflow.agent_instances import agent_access
-        from deerflow.persistence.agent_instances.model import AgentConversationRow, AgentInstanceRow, AgentProtectedContextRow
+        from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow, AgentConversationRow, AgentInstanceRow
         from deerflow.persistence.telegram_bots.model import TelegramBotLinkRow, TelegramInstancePolicyRow
         from deerflow.persistence.thread_meta.model import ThreadMetaRow
         from deerflow.persistence.user.access import DisabledIdentityRow
@@ -95,36 +100,33 @@ class _Admission:
 
         async def read(session):
             bot, instance, grant, policy = TelegramBotLinkRow, AgentInstanceRow, agent_access.people(), TelegramInstancePolicyRow
-            conversation, thread, protected = AgentConversationRow, ThreadMetaRow, AgentProtectedContextRow
+            conversation, thread, present = AgentConversationRow, ThreadMetaRow, AgentConversationParticipantRow
             result = (
                 await session.execute(
-                    select(bot, instance.status, instance.custody, grant.permissions, policy.policy, protected.thread_id, UserRow, DisabledIdentityRow)
+                    select(bot, instance.status, grant.c.access, policy.policy, UserRow, DisabledIdentityRow)
                     .join(instance, instance.id == bot.agent_ref)
                     .join(conversation, and_(conversation.instance_id == instance.id, conversation.thread_id == self.thread_id, conversation.requester_id == bot.owner_user_id))
                     .join(thread, and_(thread.thread_id == conversation.thread_id, thread.user_id == bot.owner_user_id))
-                    .join(grant, and_(grant.instance_id == instance.id, grant.user_id == bot.owner_user_id))
+                    .join(present, and_(present.thread_id == thread.thread_id, present.user_id == bot.owner_user_id, present.left_at.is_(None)))
+                    .join(grant, and_(grant.c.instance_id == instance.id, grant.c.user_id == bot.owner_user_id))
                     .join(UserRow, UserRow.id == bot.owner_user_id)
                     .outerjoin(DisabledIdentityRow, or_(DisabledIdentityRow.subject == UserRow.id, DisabledIdentityRow.subject == UserRow.oauth_id))
                     .outerjoin(policy, policy.instance_id == instance.id)
-                    .outerjoin(protected, protected.thread_id == thread.thread_id)
                     .where(bot.id == self.link.id)
                     .execution_options(populate_existing=True)
                 )
             ).all()
             if not result or self.live_owner is None:
                 raise ChannelExecutionProtocolError()
-            current, status, custody, permissions, value, protected_thread, user, _ = result[0]
+            current, status, permissions, value, user, _ = result[0]
             self.live_owner.check_snapshot(user, [row[-1] for row in result])
-            value = "allowed" if custody == "personal" or value is None else value
+            value = "allowed" if value is None else value
             if (
                 not _same(current, self.link)
                 or current.state != "connected"
                 or current.health != "ok"
-                or status != "active"
-                or custody not in {"personal", "company"}
-                or not agent_access.meets(permissions, agent_access.USE)
-                or protected_thread is not None
-                and not agent_access.meets(permissions, agent_access.INSPECT)
+                or status not in (READABLE if self.reads_retained_file(operation) else ("active",))
+                or not agent_access.meets(permissions)
                 or value not in POLICIES
                 or value == "off"
                 or pending_discard(current) is not None
@@ -149,10 +151,10 @@ class _Admission:
                 raise ChannelExecutionProtocolError()
             target = await await_drained(self.host._authority.target(actual))
             self._check(operation)
-            if target != "ok":
+            if target != "ok" and not (target == "instance_paused" and self.reads_retained_file(operation)):
                 raise ChannelExecutionProtocolError()
             if actual.agent_kind == "instance":
-                from deerflow.agent_instances.contract import AgentPermission, Refusal
+                from deerflow.agent_instances.contract import Refusal
                 from deerflow.spaces.contract import PrincipalRef
 
                 if operation == "run_create":
@@ -164,7 +166,7 @@ class _Admission:
                         # closed and retires this attempt as before.
                         self.instance_refusal = error
                         raise
-                if not await await_drained(self.conversations.allowed(actor=PrincipalRef("human", actual.owner_user_id), thread_id=self.thread_id, permission=AgentPermission.INSPECT)):
+                if not await await_drained(self.conversations.allowed(actor=PrincipalRef("human", actual.owner_user_id), thread_id=self.thread_id)):
                     raise ChannelExecutionProtocolError()
                 await await_drained(self.instance_rows(operation))
                 self._check(operation)
@@ -223,7 +225,7 @@ class PublicationAttemptAuthority:
     def close_reads(self) -> None:
         self._creation_closed = self._reads_closed = True
 
-    async def capture(self, link: BotLink, *, thread_id: str, endpoint_id: str) -> PublicationAttempt:
+    async def capture(self, link: BotLink, *, thread_id: str, endpoint_id: str, retained_file: bool = False) -> PublicationAttempt:
         from app.telegram_bots.links import BotLink
 
         try:
@@ -250,7 +252,7 @@ class PublicationAttemptAuthority:
                 conversations = getattr(getattr(self._authority.app, "state", None), "agent_conversations", None)
                 if type(conversations) is not AgentConversations or conversations._sf.kw.get("bind") is not self._links.session_factory.kw.get("bind"):
                     raise ChannelExecutionProtocolError()
-            admission = _Admission(self, captured, channel, self._client, endpoint_id, thread_id, conversations)
+            admission = _Admission(self, captured, channel, self._client, endpoint_id, thread_id, conversations, retained_file=retained_file)
             admission._check("thread_read")
             owner = await await_drained(self._authority.prepare_live_owner(captured.owner_user_id))
             admission.live_owner = owner

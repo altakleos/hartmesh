@@ -1,4 +1,4 @@
-"""Canonical closure/routing evidence, independent of question actionability."""
+"""Canonical closure evidence, independent of question actionability."""
 
 from datetime import timedelta
 
@@ -22,7 +22,6 @@ from deerflow.persistence.user.model import UserRow
 UPDATE_KEYS = {
     "request.answered_elsewhere": "human_response",
     "request.answered_by": "human_response",
-    "request.rerouted": "request_route",
     "request.withdrawn": "request_withdraw",
     "decide.done_line": "decide",
     "request.assessed": "assess_input",
@@ -37,10 +36,10 @@ class QuestionUpdateProjection:
         self.column = len(query.column_descriptions)
         work, event, delivery = AgentWorkRow, AgentWorkEventRow, TelegramOutboxRow
         receipt, request, response = HumanInputEventRow, HumanInputRequestRow, HumanInputResponseRow
-        actor, recipient = aliased(UserRow), aliased(UserRow)
+        actor = aliased(UserRow)
         assessment = aliased(HumanInputEventRow)
         result = (
-            query.add_columns(work, event, delivery, receipt, request, response, false(), actor.email, recipient.email, TelegramPersonSettingsRow, AgentWorkAttemptRow, assessment)
+            query.add_columns(work, event, delivery, receipt, request, response, false(), actor.email, TelegramPersonSettingsRow, AgentWorkAttemptRow, assessment)
             .join(work, work.id == self.item.work_id)
             .join(event, event.id == self.item.event_id)
             .join(delivery, delivery.id == self.item.id)
@@ -48,7 +47,6 @@ class QuestionUpdateProjection:
             .join(request, request.id == self.item.request_id)
             .outerjoin(response, response.id == receipt.receipt["response_id"].as_string())
             .outerjoin(actor, actor.id == event.actor_id)
-            .outerjoin(recipient, recipient.id == event.request["recipient_id"].as_string())
             .join(TelegramPersonSettingsRow, TelegramPersonSettingsRow.owner_user_id == TelegramBotLinkRow.owner_user_id)
             .outerjoin(AgentWorkAttemptRow, AgentWorkAttemptRow.id == event.request["attempt_id"].as_string())
             .outerjoin(assessment, and_(assessment.request_id == request.id, assessment.action == "assess", cast(assessment.revision - 1, String) == cast(event.request["request_basis"]["revision"].as_string(), String)))
@@ -60,7 +58,7 @@ class QuestionUpdateProjection:
 
     def check(self, rows):
         instance, policy = rows[0][1], rows[0][3]
-        work, event, delivery, receipt, request, response, _unused, actor, recipient, preferences, attempt, assessment = rows[0][self.column : self.column + 12]
+        work, event, delivery, receipt, request, response, _unused, actor, preferences, attempt, assessment = rows[0][self.column : self.column + 11]
         intent = self.item.payload.get("work_event_intent", {})
         key = intent.get("key")
         if (
@@ -85,7 +83,7 @@ class QuestionUpdateProjection:
         settings = _snapshot(preferences)
         if settings.locale != self.clock.settings.locale or settings.timezone != self.clock.settings.timezone:
             raise ProductSourceRetired()
-        values = {"name": instance.name, "person": recipient if key == "request.rerouted" else actor}
+        values = {"name": instance.name, "person": actor}
         if event.action == "human_response":
             answer = AnswerNews(self.item)
             answer.column = self.column + 3
@@ -97,7 +95,7 @@ class QuestionUpdateProjection:
         elif event.action == "decide":
             from app.telegram_bots.work_request_continuation_sources import qualify_request_primary
 
-            act = rows[0][self.column + 12]
+            act = rows[0][self.column + 11]
             if (
                 act is None
                 or (act.kind, act.link_id, act.binding_generation, act.owner_user_id, act.request_id) != ("decide", self.link.id, self.link.binding_generation, self.link.owner_user_id, request.id)
@@ -150,10 +148,10 @@ class QuestionUpdateProjection:
             signature = event_signature(event, receipt, intent)
         fresh = {
             **({"decision_anchor": intent["decision_anchor"]} if key == "decide.done_line" else {}),
-            "key": "stale.not_waiting" if key == "request.rerouted" and event.request.get("recipient_id") is None else key,
+            "key": key,
             "values": values,
             "event_signature": signature,
-            "protected": instance.custody != "personal" and policy == "protected",
+            "protected": policy == "protected",
             "request_id": request.id,
             "work_id": work.id,
             "event_revision": event.revision,
@@ -172,7 +170,7 @@ class QuestionUpdateProjection:
             command = RequestCommand.model_validate(event.request)
         except ValueError:
             raise ProductSourceRetired() from None
-        revision = command.expected_request_revision + (command.action == "route")
+        revision = command.expected_request_revision
         if (
             not same_body(command.model_dump(mode="json", exclude_unset=True), event.request)
             or receipt is None

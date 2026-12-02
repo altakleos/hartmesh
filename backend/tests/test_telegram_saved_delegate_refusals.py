@@ -16,13 +16,12 @@ from test_telegram_supervisor import _supervisor_logging as _supervisor_logging
 
 from app.telegram_bots.assign import DraftAssignment
 from app.telegram_bots.assignment_drafts import AssignmentDrafts
-from app.telegram_bots.authority import get_local_provider
 from app.telegram_bots.render import render
-from deerflow.persistence.agent_instances.model import AgentConversationRow, AgentInstanceGrantRow, AgentInstanceRow
+from deerflow.persistence.agent_instances.model import AgentConversationRow, AgentInstanceRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow, AgentWorkRow
 from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramCallbackRow
 
-DELEGATE_CASES = [(kind, change) for kind in ("assign_save", "assign_start") for change in ("pause", "inspect", "capability")]
+DELEGATE_CASES = [(kind, change) for kind in ("assign_save", "assign_start") for change in ("pause", "access", "capability")]
 
 
 @pytest.mark.asyncio
@@ -51,8 +50,8 @@ async def test_saved_delegate_keeps_original_owner_on_permission_loss(capture_en
                     recorded.append(act.body)
                     if change == "pause":
                         (await writer.get(AgentInstanceRow, e.instance.id)).status = "suspended"
-                    elif change == "inspect":
-                        (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.link.owner_user_id))).permissions = 1
+                    elif change == "access":
+                        await e.hold(writer, e.instance.id, e.link.owner_user_id, None)
                 if change == "capability":
                     from deerflow.config.app_config import peek_loaded_app_config
                     from deerflow.config.authorization_config import AuthorizationConfig
@@ -73,8 +72,8 @@ async def test_saved_delegate_keeps_original_owner_on_permission_loss(capture_en
             e.clock.advance(5)
             await e.host.sender.tick()
             await e.host.sender.drain()
-        supervisor = await get_local_provider().get_user(e.instance.supervisor.subject_id)
-        key = "agent.paused" if change == "pause" else "assign.no_access" if change == "inspect" else "denied.other"
+        supervisor = await e.owner_account()
+        key = "agent.paused" if change == "pause" else "access.agent_off" if change == "access" else "denied.start"
         expected = render(key, "en-US", name=e.instance.name, supervisor=str(supervisor.email), product=e.host.product_name)
         sent = [call.parameters["text"] for call in e.normal.calls[before:] if call.endpoint == "sendMessage"]
         async with e.e.sf() as reader:

@@ -18,7 +18,7 @@ if os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("HARTMESH_VERIFY
 from _compose_browser_session import signed_in_browser, verify_image
 from _compose_connection_evidence import confirmed_browser_notice, observe_initial_thread_reads
 from _compose_gateway_restart import start_gateway, stop_gateway
-from test_compose_instance_acceptance import Bundle, activate, await_attempt, await_execution_ready, delegate, eventually, new_conversation, required
+from test_compose_instance_acceptance import activate, await_attempt, await_execution_ready, delegate, eventually, new_conversation, required
 from test_compose_instance_acceptance import compose as compose
 from test_compose_instance_acceptance import session as session
 
@@ -86,25 +86,22 @@ def notice_services(compose):
         compose.invoke([*command, "rm", "--stop", "--force", *SERVICES])
 
 
-def create_employees(session):
-    name = "notice-reader"
-    session.request(
-        "POST", "/api/agents", json={"name": name, "model": "acceptance-model", "skills": [], "mcp_plugins": [], "allowed_subagents": ["general-purpose"], "work_policy": {"enabled": True}, "soul": "Read requested notices."}, expected=201
-    )
-    employees = []
-    for index in (1, 2):
-        instance = session.request("POST", "/api/agent-instances", json={"creation_id": uuid.uuid4().hex, "name": f"Notice reader {index}", "definition_name": name, "custody": "company"}, expected=201).json()
-        employees.append(new_conversation(session, {"instance": instance, "definition": name}))
-    return employees
+def create_synth(session):
+    """One shared synth the administrator owns, with a conversation: the bundle lets a person own one."""
+    settings = {"model": "acceptance-model", "skills": [], "allowed_subagents": ["general-purpose"], "work_policy": {"enabled": True}}
+    body = {"creation_id": uuid.uuid4().hex, "name": "Notice reader", "sharing": "shared", "brief": "Read requested notices.", "settings": settings}
+    instance = session.request("POST", "/api/agent-instances", json=body, expected=201).json()
+    return new_conversation(session, {"instance": instance})
 
 
 def access_page(page, compose, agent, enabled):
     from playwright.sync_api import expect
 
-    reply = page.goto(f"{compose.url}/workspace/instances?instance={agent['instance']['id']}&tab=access", wait_until="domcontentloaded")
+    # The owner switches company connections on in the synth's settings.
+    reply = page.goto(f"{compose.url}/workspace/instances?instance={agent['instance']['id']}&tab=settings&section=connections", wait_until="domcontentloaded")
     assert reply.ok
     expect(page.get_by_text(agent["instance"]["name"], exact=True).first).to_be_visible(timeout=30000)
-    heading = page.get_by_role("heading", name="Connections", exact=True)
+    heading = page.get_by_role("heading", name="Company connections", exact=True)
     if enabled:
         expect(heading).to_be_visible(timeout=30000)
     else:
@@ -179,12 +176,12 @@ def exercise_assignment(compose, session, agent, counts, evidence):
     edit = folder / ("armed-" + nonce + "-edit")
     revoke = folder / ("armed-" + nonce + "-revoke")
     before = counts()
-    assignment = {"thread_id": context["thread_id"], "work_id": work["id"], "counts_before": before}
+    assignment = {"work_id": work["id"], "counts_before": before}
     evidence["assignment"] = assignment
     edit.touch()
     revoke.touch()
     try:
-        activate(session, context, work)
+        context["thread_id"] = assignment["thread_id"] = activate(session, context, work)["thread_id"]
         eventually(lambda: (folder / ("waiting-" + nonce + "-edit")).exists(), timeout=110, interval=1)
         first = counts()
         assignment["after_first_call"] = first
@@ -265,70 +262,17 @@ def exercise_switch(compose, session, page, agent, counts, evidence):
             evidence["on"] = {"run_id": run, "same_choice": True}
 
 
-def rollback(compose, session, version, primary, unaffected, counts, assignment):
-    directory = Path(f"/opt/hartmesh-rollback-{version}")
-    refs = (directory / "images.txt").read_text().splitlines()
-    backend = next(value for value in refs if "/hartmesh-backend@" in value)
-    frontend = next(value for value in refs if "/hartmesh-frontend@" in value)
-    old = Bundle()
-    old.command = ["docker", "compose", "--project-directory", str(directory), "--env-file", required("HARTMESH_BUNDLE_ENV_FILE")]
-    choice = option(session, unaffected, "bulletins")
-    assert choice["given"] and option(session, primary, "notices")["given"]
-    assert compose.ai("status")["file_operations_pending"] == 0
-    stop_gateway(compose)
-    # Rehearse the product's own offline downgrade precondition on the same data.
-    checked = compose.run("run", "--rm", "--no-deps", "-T", "--entrypoint", "sh", "gateway", "/opt/hartmesh/gateway/as-user.sh", "/app/backend/.venv/bin/python", "-m", "app.gateway.agent_instances", "check-rollback")
-    assert json.loads(checked.stdout.splitlines()[-1])["returncode"] == 0
-    old.run("up", "-d", "--wait", "--no-deps", "frontend", timeout=300)
-    start_gateway(old, session)
-    old_images = {"backend": verify_image(old, "gateway", backend), "frontend": verify_image(old, "frontend", frontend)}
-    try:
-        await_execution_ready(session)
-        assert not features(session).get("connections")
-        before = counts()
-        old_run = observed_chat(session, primary, assigned=False)
-        seen = session.request("GET", f"/api/threads/{assignment['thread_id']}/runs/{assignment['run_id']}/events", params={"event_types": "middleware:connection_call"}).json()
-        assert [e["content"]["changes"]["outcome"] for e in seen] == assignment["outcomes"]
-        assert counts() == before
-        # Edit an existing definition with the old product and make a fresh one
-        # under the removed name. All traffic is confined to the hosted fixture.
-        session.request("POST", REGISTRY + "/servers", json={"mcp_servers": {"sample": server("notices-a")}})
-        session.request("PUT", REGISTRY + "/server", json={"server_name": "bulletins", "server": {**server("notices-a"), "description": "Updated notice listing."}})
-        for enabled in (False, True):
-            session.request("PATCH", REGISTRY, json={"server_name": "bulletins", "enabled": enabled})
-        session.request("DELETE", REGISTRY + "/servers/sample")
-        masked = session.request("GET", REGISTRY).json()["mcp_servers"]["notices"]
-        assert masked["capability"]["instance_binding_secret"] == "***"
-        session.request("DELETE", REGISTRY + "/servers/notices")
-        rejected = session.request("POST", REGISTRY + "/servers", json={"mcp_servers": {"notices": masked}}, expected=400)
-        assert "masked secret placeholder" in rejected.text
-        session.request("POST", REGISTRY + "/servers", json={"mcp_servers": {"notices": server("notices-a")}})
-    finally:
-        stop_gateway(old)
-        compose.run("up", "-d", "--wait", "--no-deps", "frontend", timeout=300)
-        start_gateway(compose, session)
-        await_execution_ready(session)
-    verify_image(compose, "gateway", required("BACKEND_REF"))
-    verify_image(compose, "frontend", required("HARTMESH_BROWSER_FRONTEND"))
-    assert not option(session, primary, "notices")["given"]
-    retained = option(session, unaffected, "bulletins")
-    assert retained["given"] and retained["id"] == choice["id"] and retained["given_at"] == choice["given_at"]
-    unassigned = observed_chat(session, new_conversation(session, primary), assigned=False)
-    assigned = observed_chat(session, new_conversation(session, unaffected), assigned=True)
-    return {"older": old_images, "older_reply": old_run, "replacement_unassigned": unassigned, "untouched_assigned": assigned}
-
-
-def test_company_connection_calls_switch_and_rollback(compose, session):
+def test_company_connection_calls_switch(compose, session):
     from playwright.sync_api import expect
 
     output = Path(required("EVIDENCE")) / "connections.json"
-    record = {"complete": False, "activation": required("HARTMESH_VERIFY_CONNECTIONS"), "head": required("GITHUB_SHA"), "workflow_run": required("GITHUB_RUN_ID"), "attempt": required("GITHUB_RUN_ATTEMPT"), "rollback": {}}
+    record = {"complete": False, "activation": required("HARTMESH_VERIFY_CONNECTIONS"), "head": required("GITHUB_SHA"), "workflow_run": required("GITHUB_RUN_ID"), "attempt": required("GITHUB_RUN_ATTEMPT")}
     try:
         record["images"] = {"backend": verify_image(compose, "gateway", required("BACKEND_REF")), "frontend": verify_image(compose, "frontend", required("HARTMESH_BROWSER_FRONTEND"))}
         await_execution_ready(session)
         assert features(session)["connections"]
         with notice_services(compose) as counts, signed_in_browser(compose, session) as page:
-            primary, unaffected = create_employees(session)
+            primary = create_synth(session)
             access_page(page, compose, primary, True)
             refused = session.request("POST", REGISTRY + "/servers", json={"mcp_servers": {"excluded": server("notices-unlisted")}}, expected=400)
             assert refused.json() == {"detail": "MCP server 'excluded': MCP connections on this deployment must use a public HTTP(S) address."}
@@ -354,12 +298,6 @@ def test_company_connection_calls_switch_and_rollback(compose, session):
             session.request("PUT", REGISTRY + "/server", json={"server_name": "notices", "server": server("notices-a")})
             set_grant(session, primary, "notices", True)
             exercise_switch(compose, session, page, primary, counts, record)
-            session.request("POST", REGISTRY + "/servers", json={"mcp_servers": {"bulletins": server("notices-a")}})
-            set_grant(session, unaffected, "bulletins", True)
-            for version in ("66", "61", "60"):
-                record["rollback"][version] = rollback(compose, session, version, primary, unaffected, counts, record["assignment"])
-                if version != "60":
-                    set_grant(session, primary, "notices", True)
             assert counts()["notices-unlisted"]["requests"] == 0
         record["complete"] = True
     finally:

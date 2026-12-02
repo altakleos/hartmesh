@@ -69,7 +69,7 @@ async def test_optional_package_preserves_canonical_requests(attention, monkeypa
         result = await client.post("/api/plugins/example.work-input/actions/respond", json=body)
         if state == "enabled":
             assert result.status_code == 200, result.text
-            assert result.json()["validation"] == "Example checked field format only; commercial facts await AI employee assessment."
+            assert result.json()["validation"] == "Example checked field format only; commercial facts await synth assessment."
             again = await client.post("/api/plugins/example.work-input/actions/respond", json=body)
             assert again.status_code == 200 and again.json() == result.json()
         else:

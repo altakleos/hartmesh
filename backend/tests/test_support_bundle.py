@@ -935,7 +935,7 @@ def test_main_prints_reporter_next_steps_and_optional_upload(tmp_path, capsys):
     assert "Issue summary:" in captured.out
     assert "Issue draft:" in captured.out
     assert "Suggested next steps:" in captured.out
-    assert "If an AI assistant files the issue, start from the issue draft" in captured.out
+    assert "If a coding agent files the issue, start from the issue draft" in captured.out
     assert "Attach the zip if a maintainer asks" in captured.out
 
 

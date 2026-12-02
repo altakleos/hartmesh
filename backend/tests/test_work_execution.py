@@ -7,14 +7,15 @@ import pytest
 import pytest_asyncio
 from _storage_spaces_test_support import ALICE, BOB, operation
 from test_agent_instances import instances as instances
+from test_agent_instances import set_access
 from test_agent_work_records import command, delegate
 from test_agent_work_records import work as work
 
-from deerflow.agent_instances.contract import AgentConflict, AgentDenied
+from deerflow.agent_instances.contract import AgentConflict, AgentDenied, AssignmentConversation, NotOwner
 from deerflow.agent_instances.conversations import AgentConversations
 from deerflow.agent_instances.work_execution import WorkExecution
 from deerflow.agent_instances.work_execution_contract import ActivateWork, ReportWork
-from deerflow.persistence.agent_instances.model import AgentConversationRow, AgentInstanceGrantRow, AgentProtectedContextRow
+from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow, AgentConversationRow
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
 
 
@@ -22,17 +23,17 @@ from deerflow.persistence.thread_meta.model import ThreadMetaRow
 async def execution(work):
     service, instance, sf = work
     async with sf.kw["bind"].begin() as c:
-        for model in (ThreadMetaRow, AgentConversationRow, AgentProtectedContextRow):
-            await c.run_sync(model.__table__.create)
+        for model in (ThreadMetaRow, AgentConversationRow, AgentConversationParticipantRow):
+            await c.run_sync(lambda connection, table=model.__table__: table.create(connection, checkfirst=True))
     authority = AgentConversations(service.agents)
-    chat = await authority.create(actor=ALICE, instance_id=instance.id, creation_id=operation())
-    admitted = await authority.execution(actor=ALICE, thread_id=chat["thread_id"])
     row = await delegate(service, instance)
+    chat = await authority.assignment(actor=ALICE, instance_id=instance.id, work_id=row["id"])
+    admitted = await authority.execution(actor=ALICE, thread_id=chat["thread_id"])
     return WorkExecution(service), admitted, row, sf
 
 
 def activation(execution, row, **changes):
-    return ActivateWork(operation_id=operation(), expected_revision=row["revision"], expected_assignment_revision=row["assignment_revision"], thread_id=execution.thread_id, **changes)
+    return ActivateWork(operation_id=operation(), expected_revision=row["revision"], expected_assignment_revision=row["assignment_revision"], **changes)
 
 
 def run_record(admitted, scope, *, status="success"):
@@ -163,18 +164,6 @@ async def test_host_settlement_rechecks_live_attempt_after_work_lock_wait(execut
 
 
 @pytest.mark.asyncio
-async def test_work_context_marks_history_protected_even_without_memory(execution):
-    service, admitted, row, sf = execution
-    await service.reserve(execution=admitted, work_id=row["id"], request=activation(admitted, row))
-    async with sf() as s, s.begin():
-        assert await s.get(AgentProtectedContextRow, admitted.thread_id) is not None
-        (await s.get(AgentInstanceGrantRow, (admitted.instance.id, "alice"))).permissions = 1
-    from deerflow.agent_instances.contract import AgentPermission
-
-    assert not await admitted.authority.allowed(actor=ALICE, thread_id=admitted.thread_id, permission=AgentPermission.INSPECT)
-
-
-@pytest.mark.asyncio
 async def test_report_is_candidate_until_exact_run_settles(execution):
     service, admitted, row, _ = execution
     scope = await service.reserve(execution=admitted, work_id=row["id"], request=activation(admitted, row))
@@ -253,7 +242,14 @@ async def test_a_work_attempt_run_carries_the_autonomous_interaction_mode(execut
         body = RunCreateRequest(
             input={"messages": [{"role": "user", "content": "Continue"}]}, config={"configurable": {"interaction_mode": "interactive"}, "context": {"interaction_mode": "interactive"}}, context={"interaction_mode": "interactive"}
         )
-        record = await services.start_run(body, admitted.thread_id, request, work_attempt=scope)
+        thread_id = admitted.thread_id
+        if not is_attempt:
+            # Nobody types into the assignment's conversation, whichever route named it.
+            with pytest.raises(AssignmentConversation) as typed:
+                await services.start_run(body, thread_id, request)
+            assert (typed.value.reason, typed.value.status, typed.value.extra) == ("assignment-conversation", 409, {"work_id": row["id"]})
+            thread_id = (await admitted.authority.create(actor=ALICE, instance_id=admitted.instance.id))["thread_id"]
+        record = await services.start_run(body, thread_id, request, work_attempt=scope)
         await record.task
         runner.assert_awaited_once()
         actual = runner.await_args.kwargs["config"]
@@ -289,13 +285,12 @@ def test_stop_command_names_one_attempt_and_accepts_only_its_fields():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("actor,permissions,allowed", [(ALICE, 3, True), (BOB, 3, False), (BOB, 6, True), (BOB, 7, True), (ALICE, 2, False), (BOB, 4, False), (ALICE, 1, False)])
-async def test_stop_is_admitted_to_the_requester_and_to_managers_only(execution, actor, permissions, allowed):
+@pytest.mark.parametrize("actor,held,allowed", [(ALICE, "owner", True), (ALICE, "shared", True), (ALICE, None, False), (BOB, "owner", True), (BOB, "shared", False), (BOB, None, False)])
+async def test_stop_is_admitted_to_the_requester_and_to_the_owner_only(execution, actor, held, allowed):
     from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkRow
 
     service, admitted, current, sf, scope, _record = await _running_stop_attempt(execution)
-    async with sf() as session, session.begin():
-        (await session.get(AgentInstanceGrantRow, (admitted.instance.id, actor.subject_id))).permissions = permissions
+    await set_access(sf, admitted.instance.id, actor, held)
     body = command(current, "stop", attempt_id=scope.attempt_id)
     if allowed:
         result = await service.work.command(actor=actor, instance_id=admitted.instance.id, work_id=current["id"], request=body, can_stop=True)
@@ -304,7 +299,7 @@ async def test_stop_is_admitted_to_the_requester_and_to_managers_only(execution,
         assert result["assignment_revision"] == current["assignment_revision"] and result["status"] == current["status"]
         assert result["next_action"] == current["next_action"]
     else:
-        with pytest.raises(AgentDenied):
+        with pytest.raises(NotOwner if held is not None else AgentDenied):
             await service.work.command(actor=actor, instance_id=admitted.instance.id, work_id=current["id"], request=body, can_stop=True)
         async with sf() as session:
             assert (await session.get(AgentWorkAttemptRow, scope.attempt_id)).status == "running"
@@ -446,7 +441,10 @@ async def test_stop_receipt_cannot_cancel_a_newer_attempt(execution, monkeypatch
     await service.work.command(actor=ALICE, instance_id=admitted.instance.id, work_id=current["id"], request=body, can_stop=True)
     record.status = "interrupted"
     await scope.finish(admitted, record, settled=True)
-    current = await service.work.get(actor=BOB, instance_id=admitted.instance.id, work_id=current["id"])
+    current = await service.work.get(actor=ALICE, instance_id=admitted.instance.id, work_id=current["id"])
+    async with sf() as session, session.begin():
+        session.add(AgentConversationParticipantRow(thread_id=admitted.thread_id, user_id="bob"))
+    await set_access(sf, admitted.instance.id, BOB, "owner")
     second_execution = await admitted.authority.execution(actor=BOB, thread_id=admitted.thread_id)
     second_scope = await service.reserve(execution=second_execution, work_id=current["id"], request=activation(second_execution, current))
     second_execution = replace(second_execution, work=second_scope)
@@ -455,8 +453,7 @@ async def test_stop_receipt_cannot_cancel_a_newer_attempt(execution, monkeypatch
     await second_scope.bind(second_execution, second_record, second_execution.thread_incarnation)
     current = await service.work.get(actor=BOB, instance_id=admitted.instance.id, work_id=current["id"])
     await service.work.command(actor=BOB, instance_id=admitted.instance.id, work_id=current["id"], request=command(current, "stop", attempt_id=second_scope.attempt_id), can_stop=True)
-    async with sf() as session, session.begin():
-        (await session.get(AgentInstanceGrantRow, (admitted.instance.id, "alice"))).permissions = 3
+    await set_access(sf, admitted.instance.id, ALICE, "shared")
     manager = SimpleNamespace(get=AsyncMock(return_value=second_record), cancel=AsyncMock())
     app = request_app(service.agents, permissions=("agents:read", "agents:write", "runs:cancel"))
     app.state.run_manager = manager
@@ -491,14 +488,14 @@ async def test_stop_receipt_cannot_cancel_a_newer_attempt(execution, monkeypatch
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("actor,permissions,can_stop", [(ALICE, 2, True), (BOB, 3, True), (BOB, 7, False)])
-async def test_stop_replay_rechecks_current_rights_and_cancellation_ceiling(execution, actor, permissions, can_stop):
+@pytest.mark.parametrize("actor,held,can_stop", [(ALICE, None, True), (BOB, "shared", True), (BOB, "owner", False)])
+async def test_stop_replay_rechecks_current_rights_and_cancellation_ceiling(execution, actor, held, can_stop):
     service, admitted, current, sf, scope, _record = await _running_stop_attempt(execution)
     body = command(current, "stop", attempt_id=scope.attempt_id)
+    await set_access(sf, admitted.instance.id, actor, "owner")
     await service.work.command(actor=actor, instance_id=admitted.instance.id, work_id=current["id"], request=body, can_stop=True)
-    async with sf() as session, session.begin():
-        (await session.get(AgentInstanceGrantRow, (admitted.instance.id, actor.subject_id))).permissions = permissions
-    with pytest.raises(AgentDenied):
+    await set_access(sf, admitted.instance.id, actor, held)
+    with pytest.raises(NotOwner if held == "shared" else AgentDenied):
         await service.work.command(actor=actor, instance_id=admitted.instance.id, work_id=current["id"], request=body, can_stop=can_stop)
 
 
@@ -628,15 +625,15 @@ async def test_cancellation_fences_worker_and_keeps_stop_pending(execution):
     admitted = replace(admitted, work=scope)
     record = run_record(admitted, scope, status="interrupted")
     await scope.bind(admitted, record, admitted.thread_incarnation)
-    current = await service.work.get(actor=BOB, instance_id=admitted.instance.id, work_id=row["id"])
-    cancelled = await service.work.command(actor=BOB, instance_id=admitted.instance.id, work_id=row["id"], request=command(current, "cancel"), can_stop=True)
+    current = await service.work.get(actor=ALICE, instance_id=admitted.instance.id, work_id=row["id"])
+    cancelled = await service.work.command(actor=ALICE, instance_id=admitted.instance.id, work_id=row["id"], request=command(current, "cancel"), can_stop=True)
     assert cancelled["status"] == "cancelled" and cancelled["attempt"]["status"] == "stopping"
     with pytest.raises(AgentDenied):
         await admitted.validate()
     with pytest.raises(AgentConflict):
-        await service.work.command(actor=BOB, instance_id=admitted.instance.id, work_id=row["id"], request=command(cancelled, "reopen", note="Try again"))
+        await service.work.command(actor=ALICE, instance_id=admitted.instance.id, work_id=row["id"], request=command(cancelled, "reopen", note="Try again"))
     await scope.finish(admitted, record, settled=True)
-    current = await service.work.get(actor=BOB, instance_id=admitted.instance.id, work_id=row["id"])
+    current = await service.work.get(actor=ALICE, instance_id=admitted.instance.id, work_id=row["id"])
     assert current["attempt"]["status"] == "cancelled"
 
 
@@ -658,10 +655,10 @@ async def test_request_reply_explicit_resume_assessment_and_review(execution):
         ),
     )
     human_input = HumanInput(service.work)
-    req = await human_input.get(actor=BOB, request_id=blocked["human_input_request_id"])
+    req = await human_input.get(actor=ALICE, request_id=blocked["human_input_request_id"])
     assert req["creator_kind"] == "nonhuman" and req["creator_id"] == admitted.instance.principal.subject_id
     # A collaborator may append while the original run is still active.
-    response = await human_input.respond(actor=BOB, request_id=req["id"], request=Respond(operation_id=operation(), expected_request_revision=1, expected_assignment_revision=1, text="Use the installation guide."))
+    response = await human_input.respond(actor=ALICE, request_id=req["id"], request=Respond(operation_id=operation(), expected_request_revision=1, expected_assignment_revision=1, text="Use the installation guide."))
     assert response["state"] == "answered"
     await scope.finish(first, run, settled=True)
     current = await service.work.get(actor=ALICE, instance_id=admitted.instance.id, work_id=row["id"])
@@ -676,14 +673,14 @@ async def test_request_reply_explicit_resume_assessment_and_review(execution):
     basis.pop("purpose")
     checked = await resumed.report(second, ReportWork(operation_id=operation(), expected_revision=context["work"]["revision"], action="assess_input", statement="The source is sufficiently identified.", request_basis=basis))
     assert checked["status"] == "open"
-    assert (await human_input.get(actor=BOB, request_id=req["id"]))["closed_reason"] == "resolved"
+    assert (await human_input.get(actor=ALICE, request_id=req["id"]))["closed_reason"] == "resolved"
     await resumed.report(second, ReportWork(operation_id=operation(), expected_revision=checked["revision"], action="outcome", statement="The guide gaps have been assessed."))
     await resumed.finish(second, resumed_run, settled=True)
-    submitted = await service.work.get(actor=BOB, instance_id=admitted.instance.id, work_id=row["id"])
-    review = await human_input.get(actor=BOB, request_id=submitted["human_input_request_id"])
+    submitted = await service.work.get(actor=ALICE, instance_id=admitted.instance.id, work_id=row["id"])
+    review = await human_input.get(actor=ALICE, request_id=submitted["human_input_request_id"])
     assert review["purpose"] == "review" and submitted["review_state"] == "pending"
     accepted = await service.work.command(
-        actor=BOB,
+        actor=ALICE,
         instance_id=admitted.instance.id,
         work_id=row["id"],
         request=command(
@@ -696,7 +693,7 @@ async def test_request_reply_explicit_resume_assessment_and_review(execution):
             request_basis={"id": review["id"], "revision": review["revision"], "request_revision": review["request_revision"], "response_ids": []},
         ),
     )
-    assert accepted["status"] == "completed" and accepted["review"]["actor_id"] == "bob"
+    assert accepted["status"] == "completed" and accepted["review"]["actor_id"] == "alice"
 
 
 @pytest.mark.asyncio
@@ -720,16 +717,20 @@ async def test_uncertain_cleanup_keeps_candidate_and_blocks_replacement(executio
 async def test_revoked_audience_prevents_candidate_promotion_but_settles_attempt(execution):
     from deerflow.agent_instances.work_contract import WorkSource
     from deerflow.persistence.spaces.model import SpaceGrantRow
+    from deerflow.spaces.contract import Custody, MutationMode, Permission
 
     service, admitted, row, sf = execution
+    files = service.work.agents.files
+    common = await files.create(actor=ALICE, name="Common files", custody=Custody.company(), mode=MutationMode.NATIVE)
+    await files.registry.set_grant(actor=ALICE, space_id=common.id, expected_generation=common.generation, subject=BOB, permissions=Permission.READ, acknowledge_existing_data=True)
     scope = await service.reserve(execution=admitted, work_id=row["id"], request=activation(admitted, row))
     admitted = replace(admitted, work=scope)
     run = run_record(admitted, scope, status="success")
     await scope.bind(admitted, run, admitted.thread_incarnation)
     current = (await scope.context(admitted))["work"]
-    await scope.report(admitted, ReportWork(operation_id=operation(), expected_revision=current["revision"], action="outcome", statement="A candidate", sources=[WorkSource(space_id=admitted.instance.home_id, path="result.txt")]))
+    await scope.report(admitted, ReportWork(operation_id=operation(), expected_revision=current["revision"], action="outcome", statement="A candidate", sources=[WorkSource(space_id=common.id, path="result.txt")]))
     async with sf() as s, s.begin():
-        await s.delete(await s.get(SpaceGrantRow, (admitted.instance.home_id, "human", "bob")))
+        await s.delete(await s.get(SpaceGrantRow, (common.id, "human", "bob")))
     await scope.finish(admitted, run, settled=True)
     current = await service.work.get(actor=ALICE, instance_id=admitted.instance.id, work_id=row["id"])
     assert current["status"] == "open" and current["outcome"] is None
@@ -752,7 +753,7 @@ async def test_factual_question_revision_requires_every_current_reply(execution)
         admitted, ReportWork(operation_id=operation(), expected_revision=current["revision"], action="request_input", statement="Which guide?", purpose="information", reason="Need a source", expected_response="Guide name")
     )
     human = HumanInput(service.work)
-    await human.respond(actor=BOB, request_id=blocked["human_input_request_id"], request=Respond(operation_id=operation(), expected_request_revision=1, expected_assignment_revision=1, text="The guide."))
+    await human.respond(actor=ALICE, request_id=blocked["human_input_request_id"], request=Respond(operation_id=operation(), expected_request_revision=1, expected_assignment_revision=1, text="The guide."))
     context = await scope.context(admitted)
     basis = {k: v for k, v in context["request"].items() if k != "purpose"}
     basis["response_ids"] = []
@@ -771,7 +772,7 @@ async def test_factual_question_revision_requires_every_current_reply(execution)
     report = report.model_copy(update={"request_basis": report.request_basis.model_copy(update={"response_ids": [r["id"] for r in context["responses"]]})})
     revised = await scope.report(admitted, report)
     assert revised["status"] == "blocked" and revised["human_input_request_id"] != blocked["human_input_request_id"]
-    assert (await human.get(actor=BOB, request_id=blocked["human_input_request_id"]))["closed_reason"] == "superseded"
+    assert (await human.get(actor=ALICE, request_id=blocked["human_input_request_id"]))["closed_reason"] == "superseded"
 
 
 @pytest.mark.asyncio
@@ -812,15 +813,15 @@ async def test_cancel_before_worker_bind_still_records_and_settles_exact_run(exe
     service, admitted, row, _ = execution
     scope = await service.reserve(execution=admitted, work_id=row["id"], request=activation(admitted, row))
     admitted = replace(admitted, work=scope)
-    current = await service.work.get(actor=BOB, instance_id=admitted.instance.id, work_id=row["id"])
-    await service.work.command(actor=BOB, instance_id=admitted.instance.id, work_id=row["id"], request=command(current, "cancel"), can_stop=True)
+    current = await service.work.get(actor=ALICE, instance_id=admitted.instance.id, work_id=row["id"])
+    await service.work.command(actor=ALICE, instance_id=admitted.instance.id, work_id=row["id"], request=command(current, "cancel"), can_stop=True)
     run = run_record(admitted, scope, status="interrupted")
     with pytest.raises(AgentDenied):
         await scope.bind(admitted, run, admitted.thread_incarnation)
-    current = await service.work.get(actor=BOB, instance_id=admitted.instance.id, work_id=row["id"])
+    current = await service.work.get(actor=ALICE, instance_id=admitted.instance.id, work_id=row["id"])
     assert current["attempt"]["run_id"] == run.run_id
     await scope.finish(admitted, run, settled=True)
-    assert (await service.work.get(actor=BOB, instance_id=admitted.instance.id, work_id=row["id"]))["attempt"]["status"] == "cancelled"
+    assert (await service.work.get(actor=ALICE, instance_id=admitted.instance.id, work_id=row["id"]))["attempt"]["status"] == "cancelled"
 
 
 @pytest.mark.asyncio
@@ -833,7 +834,7 @@ async def test_restart_observation_binds_prior_run_without_claiming_cleanup(exec
     run = run_record(admitted, original)
     run.idempotency_reused = True
     await scope.observe_run(admitted, run)
-    current = await service.work.get(actor=BOB, instance_id=admitted.instance.id, work_id=row["id"])
+    current = await service.work.get(actor=ALICE, instance_id=admitted.instance.id, work_id=row["id"])
     assert current["attempt"]["run_id"] == run.run_id and current["attempt"]["status"] == "uncertain"
     with pytest.raises(AgentConflict):
         await resumed_service.reserve(execution=admitted, work_id=row["id"], request=activation(admitted, current))
@@ -866,12 +867,12 @@ async def test_terminal_lock_refresh_observes_concurrent_manager_cancellation(ex
     finish = asyncio.create_task(scope.finish(admitted, run, settled=True))
     try:
         await asyncio.wait_for(seen.wait(), 10)
-        current = await service.work.get(actor=BOB, instance_id=admitted.instance.id, work_id=row["id"])
-        cancelled = await service.work.command(actor=BOB, instance_id=admitted.instance.id, work_id=row["id"], request=command(current, "cancel"), can_stop=True)
+        current = await service.work.get(actor=ALICE, instance_id=admitted.instance.id, work_id=row["id"])
+        cancelled = await service.work.command(actor=ALICE, instance_id=admitted.instance.id, work_id=row["id"], request=command(current, "cancel"), can_stop=True)
     finally:
         proceed.set()
         await asyncio.wait_for(finish, 10)
-    current = await service.work.get(actor=BOB, instance_id=admitted.instance.id, work_id=row["id"])
+    current = await service.work.get(actor=ALICE, instance_id=admitted.instance.id, work_id=row["id"])
     assert current["status"] == "cancelled" and current["outcome"] is None
     assert current["assignment_revision"] == cancelled["assignment_revision"]
     assert current["revision"] == cancelled["revision"] + 1
@@ -902,8 +903,8 @@ async def test_real_worker_admission_and_cleanup_control_work_promotion(executio
     manager = RunManager(store=repository)
     run = await manager.create_or_reject(admitted.thread_id, "lead_agent", user_id="alice", idempotency_key="agent-work:" + scope.attempt_id, metadata={"agent_work_id": row["id"], "agent_work_attempt_id": scope.attempt_id})
     if failure == "cancel_before_bind":
-        current = await service.work.get(actor=BOB, instance_id=admitted.instance.id, work_id=row["id"])
-        await service.work.command(actor=BOB, instance_id=admitted.instance.id, work_id=row["id"], request=command(current, "cancel"), can_stop=True)
+        current = await service.work.get(actor=ALICE, instance_id=admitted.instance.id, work_id=row["id"])
+        await service.work.command(actor=ALICE, instance_id=admitted.instance.id, work_id=row["id"], request=command(current, "cancel"), can_stop=True)
     with patch("deerflow.community.aio_sandbox.aio_sandbox.AioSandboxClient"):
         sandbox = AioSandbox(id="worker-test", base_url="http://localhost:8080")
     provider = InstanceSandboxProvider(admitted, sandbox, app_config=AppConfig(sandbox={"use": "deerflow.sandbox.local.local_sandbox_provider:LocalSandboxProvider"}), skill_revision="test-public-capture")
@@ -929,7 +930,7 @@ async def test_real_worker_admission_and_cleanup_control_work_promotion(executio
 
     bridge = SimpleNamespace(publish=AsyncMock(), publish_end=AsyncMock(), cleanup=AsyncMock())
     await run_agent(bridge, manager, run, ctx=RunContext(checkpointer=None, event_store=None, agent_execution=admitted), agent_factory=lambda **kwargs: Agent(), graph_input={}, config={}, thread_incarnation=admitted.thread_incarnation)
-    current = await service.work.get(actor=BOB, instance_id=admitted.instance.id, work_id=row["id"])
+    current = await service.work.get(actor=ALICE, instance_id=admitted.instance.id, work_id=row["id"])
     stored = await repository.get(run.run_id, user_id="alice")
     assert stored["status"] == ("error" if failure == "cancel_before_bind" else "success"), run.error
     if failure is None:
@@ -997,16 +998,16 @@ async def test_attempt_recovery_requires_completed_exact_containment(execution):
     home = await service.agents.files.registry.get(actor=admitted.instance.principal, space_id=admitted.instance.home_id)
     await attachments.attach(actor=admitted.instance.principal, incarnation=operation(), resources=[ResourceMount(home.id, home.generation, "home", writable=True)])
     scope = await service.reserve(execution=admitted, work_id=row["id"], request=activation(admitted, row))
-    current = await service.work.get(actor=BOB, instance_id=admitted.instance.id, work_id=row["id"])
+    current = await service.work.get(actor=ALICE, instance_id=admitted.instance.id, work_id=row["id"])
     intent = operation()
     with pytest.raises(AgentConflict):
         await service.work.command(
-            actor=BOB, instance_id=admitted.instance.id, work_id=row["id"], request=command(current, "reconcile_attempt", attempt_id=scope.attempt_id, containment_operation_id=intent, note="Resolve the prior attempt")
+            actor=ALICE, instance_id=admitted.instance.id, work_id=row["id"], request=command(current, "reconcile_attempt", attempt_id=scope.attempt_id, containment_operation_id=intent, note="Resolve the prior attempt")
         )
-    stopped = await InstanceLifecycle(service.agents).change(actor=BOB, instance_id=admitted.instance.id, expected_generation=admitted.instance.generation, operation_id=intent, action="suspend")
+    stopped = await InstanceLifecycle(service.agents).change(actor=ALICE, instance_id=admitted.instance.id, expected_generation=admitted.instance.generation, operation_id=intent, action="suspend")
     assert stopped["complete"]
     result = await service.work.command(
-        actor=BOB,
+        actor=ALICE,
         instance_id=admitted.instance.id,
         work_id=row["id"],
         request=command(current, "reconcile_attempt", attempt_id=scope.attempt_id, containment_operation_id=intent, note="Prior environment contained; inspect effects before resuming"),

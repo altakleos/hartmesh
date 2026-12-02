@@ -489,49 +489,6 @@ async def _sweep_acts(sessions, now, *, draft_ttl_hours=24, callback_max_age_day
         return ordinary.rowcount + len(identities) + len(settled) + len(stop_ids) + management + removed_requests
 
 
-def _live_followup_input(mark, now, callback_max_age_days):
-    """Keep only the exact completed input a live or unfinished reply needs."""
-    delivery, callback, link = TelegramOutboxRow, TelegramCallbackRow, TelegramBotLinkRow
-    basis = delivery.payload["work_outcome_basis"]
-    live = (
-        select(callback.id)
-        .where(
-            callback.link_id == delivery.link_id,
-            callback.binding_generation == delivery.binding_generation,
-            callback.chat_id == delivery.chat_id,
-            callback.message_thread_id.is_(None),
-            callback.payload["anchor_outbox_id"].as_string() == delivery.id,
-            callback.payload["presentation_version"].as_string() == delivery.payload["presentation_version"].as_string(),
-            callback.kind == "route_to",
-            callback.consumed_at.is_(None),
-            callback.created_at > now - timedelta(days=callback_max_age_days),
-            or_(callback.expires_at.is_(None), callback.expires_at > now),
-        )
-        .correlate(delivery)
-        .exists()
-    )
-    return (
-        select(delivery.id)
-        .join(link, and_(link.id == delivery.link_id, link.owner_user_id == delivery.owner_user_id, link.binding_generation == delivery.binding_generation))
-        .where(
-            delivery.link_id == mark.link_id,
-            delivery.chat_id == mark.chat_id,
-            delivery.binding_generation == mark.binding_generation,
-            cast(basis["version"].as_string(), String).in_(("3", "4")),
-            mark.route_kind == "work_input",
-            basis["input"]["link_id"].as_string() == mark.link_id,
-            cast(basis["input"]["chat_id"].as_string(), String) == cast(mark.chat_id, String),
-            cast(basis["input"]["message_id"].as_string(), String) == cast(mark.message_id, String),
-            cast(basis["input"]["update_id"].as_string(), String) == cast(mark.update_id, String),
-            cast(basis["input"]["binding_generation"].as_string(), String) == cast(mark.binding_generation, String),
-            basis["input"]["operation_id"].as_string() == mark.operation_ids[0].as_string(),
-            or_(delivery.state.in_(("pending", "sending", "failed")), live),
-        )
-        .correlate(mark)
-        .exists()
-    )
-
-
 async def sweep_rows(sessions, now: datetime, *, callback_max_age_days: int, draft_ttl_hours: int = 24) -> dict[str, int]:
     now = _aware(now)
     mark = TelegramInboundMarkRow
@@ -561,7 +518,6 @@ async def sweep_rows(sessions, now: datetime, *, callback_max_age_days: int, dra
                         mark.closed_at < now - timedelta(days=INBOUND_RETENTION_DAYS),
                         mark.state == "done",
                         ~open_act.exists(),
-                        ~_live_followup_input(mark, now, callback_max_age_days),
                     )
                     .with_for_update(skip_locked=True)
                 )

@@ -24,8 +24,8 @@ Trusted authentication/embedding code binds the verified reference with
 aliases do not authenticate it. No human user or AgentInstance row is required.
 
 The Gateway configures human resolution and the persistent agent-instance
-directory when Storage Spaces is enabled. An agent is a person’s own AI assistant
-or a company’s AI employee. [Agent Execution](AGENT_EXECUTION.md) describes their
+directory when Storage Spaces is enabled. A synth is private to its owner or shared with colleagues.
+[Synth execution](AGENT_EXECUTION.md) describes its
 creation and host-bound conversations. Qualified Compose workspaces use the AIO
 restricted network and configured read-only mounts. Compose enables managed
 storage and agent creation at its documented defaults; custom embeddings

@@ -15,7 +15,6 @@ from test_telegram_retained_management_refusals import button, tap
 from test_telegram_supervisor import _supervisor_logging as _supervisor_logging
 
 from app.telegram_bots.render import render
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow
 from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramCallbackRow, TelegramOutboxRow
 
@@ -59,11 +58,10 @@ async def test_saved_request_opens_fresh_resume_without_replaying_primary(captur
                 await asyncio.wait_for(primary_delivered(identity), 30)
                 async with e.e.sf() as reader:
                     parent = await reader.get(TelegramActRow, identity)
-                    grant = await reader.get(AgentInstanceGrantRow, (e.instance.id, e.link.owner_user_id))
-                    captured.append((deepcopy(parent.body), deepcopy(parent.result), parent.attempts, deepcopy(parent.continuation["activation_continuation"]), grant.permissions))
+                    captured.append((deepcopy(parent.body), deepcopy(parent.result), parent.attempts, deepcopy(parent.continuation["activation_continuation"])))
                 if ending == "refused":
                     async with e.e.sf.begin() as writer:
-                        (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.link.owner_user_id))).permissions = 1
+                        await e.hold(writer, e.instance.id, e.link.owner_user_id, None)
                 else:
                     e.clock.advance(3601)
             return await actual_resume(identity, **kwargs)
@@ -76,7 +74,7 @@ async def test_saved_request_opens_fresh_resume_without_replaying_primary(captur
             assert parent.state == "done" and parent.continuation["activation_continuation"]["phase"] == ending
         if ending == "refused":
             async with e.e.sf.begin() as writer:
-                (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.link.owner_user_id))).permissions = captured[0][4]
+                await e.hold(writer, e.instance.id, e.link.owner_user_id, "owner")
         await asyncio.wait_for(primary_delivered(control.id), 30)
         if mode in {"changed", "long"}:
             from uuid import uuid4
@@ -193,7 +191,7 @@ async def test_saved_request_opens_fresh_resume_without_replaying_primary(captur
             if ending == "expired":
                 assert render("start.saved_expired", "en-US") in texts
             parent = await reader.get(TelegramActRow, control.id)
-            body, result, counter, state, _permissions = captured[0]
+            body, result, counter, state = captured[0]
             assert (parent.body, parent.result, parent.attempts) == (body, result, counter)
             assert parent.continuation["activation_continuation"]["authorized_at"] == state["authorized_at"]
             assert parent.continuation["activation_continuation"]["child_body"] is None and not parent.operation_ids

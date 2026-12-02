@@ -132,7 +132,7 @@ async def test_captioned_input_reaches_actual_manager_without_legacy_upload(file
         assert context is not None and e.channel._file_current(sent.execution_context, context)
         forged = replace(sent.execution_context, scope=replace(sent.execution_context.scope, instance_id=uuid4().hex))
         assert not e.channel._file_current(forged, context)
-        assert files == [{"filename": "input.txt", "size": 4, "path": "/mnt/user-data/uploads/input.txt", "status": "uploaded"}]
+        assert files == [{"filename": "input.txt", "size": 4, "path": f"/mnt/spaces/home/conversations/{e.thread_id}/uploads/input.txt", "status": "uploaded"}]
         assert len(reads) == 1
     else:
         assert not files and not reads
@@ -149,7 +149,7 @@ async def test_next_text_carries_captionless_receipt_without_redownload_or_extra
     assert len(started) == 1 and started[0].inbound.text == "Use the file"
     sent, body = await publish(e, turns, started[0], monkeypatch, tmp_path)
     assert sent.files == []
-    assert body["input"]["messages"][0]["additional_kwargs"]["files"][0]["path"] == "/mnt/user-data/uploads/input.txt"
+    assert body["input"]["messages"][0]["additional_kwargs"]["files"][0]["path"] == f"/mnt/spaces/home/conversations/{e.thread_id}/uploads/input.txt"
     assert len(reads) == 1
     async with e.db.sessions() as reader:
         assert await reader.get(TelegramPendingFileRow, (e.link.id, origin.message_id)) is None
@@ -225,11 +225,9 @@ async def test_captionless_album_saves_both_members_and_asks_one_question(file_a
 
 
 async def test_question_writer_rechecks_use_before_closing_the_input(file_admission, monkeypatch):
-    from sqlalchemy import update
 
     from app.telegram_bots.file_puts import _FileReceiptGuard
     from deerflow.agent_instances.contract import AgentDenied
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 
     e = file_admission
     turns, origin, file, request, reads, started = await input_environment(e, monkeypatch)
@@ -239,7 +237,7 @@ async def test_question_writer_rechecks_use_before_closing_the_input(file_admiss
         question = await writer.scalar(select(TelegramOutboxRow.id).where(TelegramOutboxRow.dedupe_key.like("notice:file-received:%")))
         if question and not changed:
             changed.append(True)
-            await writer.execute(update(AgentInstanceGrantRow).values(permissions=2))
+            await writer.execute(e.db.access_lost())
         return await original(guard, writer)
 
     monkeypatch.setattr(_FileReceiptGuard, "check", revoke_in_question)

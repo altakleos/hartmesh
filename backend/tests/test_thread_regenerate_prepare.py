@@ -266,7 +266,8 @@ def test_run_wait_readers_return_materialized_final_values() -> None:
         status=RunStatus.success,
         error=None,
     )
-    request = SimpleNamespace()
+    # A request's state, where the gate marks a synth's thread so that its hidden messages are left out.
+    request = SimpleNamespace(state=SimpleNamespace())
     body = thread_runs.RunCreateRequest(
         assistant_id="lead-agent",
         config={"configurable": {"thread_id": "thread-1"}},

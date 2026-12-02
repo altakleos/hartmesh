@@ -7,18 +7,17 @@ from uuid import uuid4
 from sqlalchemy import and_, func, select
 from sqlalchemy.orm import aliased
 
-from deerflow.agent_instances import agent_access
-from deerflow.agent_instances.contract import AgentConflict, AgentDenied, AgentPermission, Refusal
+from deerflow.agent_instances import agent_access, work_files
+from deerflow.agent_instances.contract import AgentConflict, AgentDenied, Refusal, WorkRefused
+from deerflow.agent_instances.conversations import AgentConversations
 from deerflow.agent_instances.work_contract import AssignmentFields, DelegateWork, WorkBlocker, WorkCommand, WorkOutcome, WorkReview, WorkSource
+from deerflow.config.work_policy import WorkPolicy
 from deerflow.persistence.agent_instances.model import AgentInstanceRow, AgentLifecycleRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow, AgentWorkRow
 from deerflow.persistence.spaces.model import SpaceGrantRow, SpaceRow
 from deerflow.spaces.contract import Permission, PrincipalRef
 from deerflow.utils.file_io import await_drained
 
-INSPECT = AgentPermission.INSPECT
-DELEGATE = agent_access.TAKE_PART
-MANAGE = agent_access.MANAGE_WORK
 UNRESOLVED = ("starting", "running", "stopping", "uncertain")
 _UNREAD = object()
 
@@ -32,7 +31,7 @@ class AgentWork:
         self.agents = agents
         self._sf = agents._sf
 
-    async def _parent(self, session, actor, instance_id, permission, *, lock=False):
+    async def _parent(self, session, actor, instance_id, *, owner=False, lock=False):
         query = select(AgentInstanceRow).where(AgentInstanceRow.id == instance_id)
         row = (await session.execute(query.with_for_update().execution_options(populate_existing=True) if lock else query)).scalar_one_or_none()
         await self.agents._human(actor, session=session)
@@ -40,15 +39,26 @@ class AgentWork:
         if row is None or held is None or row.status == "provisioning":
             raise AgentDenied("Work requires current instance visibility", reason="not-visible")
         view = self.agents._view(row, held)
-        if not agent_access.permits(view.permissions, permission):
-            raise AgentDenied("Work requires Inspect and the relevant Use or Manage grant", reason="grant-required")
+        if owner:
+            await self.agents.require_owner(view, held, session)
         return row, view
 
-    async def _policy(self, session, parent):
+    async def _policy(self, session, parent) -> WorkPolicy:
+        """The brief's rules for assignments. They are available without any, and ``enabled`` is not read."""
         snapshot = await self.agents._stored_definition(session, parent.definition_revision)
         from deerflow.config.agents_config import AgentConfig
 
-        return AgentConfig.model_validate(snapshot.config).work_policy
+        return AgentConfig.model_validate(snapshot.config).work_policy or WorkPolicy()
+
+    async def require_active(self, session, parent):
+        """Refuse to start or change work on a synth that is paused."""
+        if parent.status == "active":
+            return
+        if parent.owner_id is None:
+            doing = f"{parent.name} is paused and has no owner, so its assignments cannot start or change until an administrator assigns an owner who resumes it."
+        else:
+            doing = f"{parent.name} is paused, so its assignments cannot start or change until {await self.agents.directory.person_name(parent.owner_id, session)} resumes it."
+        raise WorkRefused(doing, reason="agent-not-active")
 
     @staticmethod
     def _snapshot(row):
@@ -64,8 +74,14 @@ class AgentWork:
         try:
             ref = WorkSource.model_validate(source)
             row = await session.get(SpaceRow, ref.space_id)
+            if row is None or row.status not in {"active", "archived"}:
+                return False
+            # Nobody holds a right on a synth's Home: its files follow access to it.
+            owned = await session.scalar(select(AgentInstanceRow.id).where(AgentInstanceRow.home_id == ref.space_id))
+            if owned is not None:
+                return await agent_access.access(session, owned, actor.subject_id) is not None
             grant = await session.get(SpaceGrantRow, (ref.space_id, "human", actor.subject_id))
-            if row is None or row.status not in {"active", "archived"} or grant is None:
+            if grant is None:
                 return False
             return bool(self.agents.files.registry._view(row, grant.permissions).permissions & Permission.READ)
         except ValueError:
@@ -117,7 +133,6 @@ class AgentWork:
     async def _project(self, session, actor, parent, snapshot, *, current_attempt=True, execution_state=None, attempt=_UNREAD):
         await self._validate_snapshot(session, snapshot)
         value = await self._redact(session, actor, snapshot)
-        policy = await self._policy(session, parent)
         if attempt is _UNREAD:
             attempt = None
             if current_attempt:
@@ -132,12 +147,15 @@ class AgentWork:
             if current_attempt
             else None
         )
+        # An attempt from before assignments had their own conversation ran in a person's.
+        readable = attempt is not None and attempt.thread_id is not None and attempt.thread_id in await AgentConversations(self.agents).readable(session, [attempt.thread_id], actor.subject_id)
         value.update(
             suggestion={"id": suggestion.id, "statement": suggestion.request["statement"]} if suggestion else None,
             human_input_request_id=live_request,
             execution_available=True,
             availability="explicit_activation",
-            work_enabled=bool(policy and policy.enabled),
+            # Always; the Telegram cards still read it.
+            work_enabled=True,
             needs_mandate_reconciliation=parent.definition_revision != snapshot["definition_revision"],
             current_contents="not_checked",
             attempt={
@@ -145,10 +163,13 @@ class AgentWork:
                 "status": attempt.status,
                 "assignment_revision": attempt.assignment_revision,
                 "instance_generation": attempt.instance_generation,
-                "thread_id": attempt.thread_id,
+                # Which conversation it is is for those who may open it, as the memory's answers leave threads out.
+                "thread_id": attempt.thread_id if readable else None,
+                "conversation_readable": readable,
                 "run_id": attempt.run_id,
                 "activation_id": attempt.activation_id,
-                "activation_request": attempt.request,
+                # An attempt made before assignments had their own conversation kept the one it was asked for here.
+                "activation_request": attempt.request if readable or not isinstance(attempt.request, dict) else {key: item for key, item in attempt.request.items() if key != "thread_id"},
                 "requester_id": attempt.requester_id,
                 "candidate": await self._redact(session, actor, attempt.candidate),
                 "settled_at": _date(attempt.settled_at) if attempt.settled_at else None,
@@ -177,13 +198,11 @@ class AgentWork:
         await self.agents._human(actor)
         async with self._sf() as session:
             if instance_id is not None:
-                await self._parent(session, actor, instance_id, INSPECT)
-            person = agent_access.people()
+                await self._parent(session, actor, instance_id)
             query = self._with_attempt(
                 select(AgentWorkRow, AgentInstanceRow)
                 .join(AgentInstanceRow, AgentInstanceRow.id == AgentWorkRow.instance_id)
-                .join(person, person.instance_id == AgentWorkRow.instance_id)
-                .where(person.user_id == actor.subject_id, agent_access.at_level(person, INSPECT))
+                .where(agent_access.has_access(actor.subject_id), AgentInstanceRow.status != "deleted")
                 .order_by(AgentWorkRow.created_at.desc(), AgentWorkRow.id.desc())
                 .limit(limit)
                 .offset(offset)
@@ -210,18 +229,11 @@ class AgentWork:
         async def read():
             await self.agents._human(actor)
             async with self._sf() as session:
-                await self._parent(session, actor, instance_id, INSPECT)
-                person = agent_access.people()
+                await self._parent(session, actor, instance_id)
                 query = self._with_attempt(
                     select(AgentWorkRow, AgentInstanceRow)
                     .join(AgentInstanceRow, AgentInstanceRow.id == AgentWorkRow.instance_id)
-                    .join(person, person.instance_id == AgentInstanceRow.id)
-                    .where(
-                        AgentWorkRow.instance_id == instance_id,
-                        person.user_id == actor.subject_id,
-                        agent_access.at_level(person, INSPECT),
-                        *basis.where(AgentWorkRow),
-                    )
+                    .where(AgentWorkRow.instance_id == instance_id, agent_access.has_access(actor.subject_id), *basis.where(AgentWorkRow))
                     .order_by(AgentWorkRow.created_at, AgentWorkRow.id)
                     .limit(limit + 1)
                 )
@@ -239,29 +251,22 @@ class AgentWork:
 
     async def _count_active(self, *, actor, instance_id):
         await self.agents._human(actor)
-        person = agent_access.people()
         async with self._sf() as session:
             count = await session.scalar(
                 select(func.count(AgentWorkAttemptRow.id))
                 .select_from(AgentInstanceRow)
-                .join(person, person.instance_id == AgentInstanceRow.id)
                 .outerjoin(AgentWorkRow, AgentWorkRow.instance_id == AgentInstanceRow.id)
                 .outerjoin(AgentWorkAttemptRow, and_(AgentWorkAttemptRow.work_id == AgentWorkRow.id, AgentWorkAttemptRow.status.in_(UNRESOLVED)))
-                .where(
-                    AgentInstanceRow.id == instance_id,
-                    AgentInstanceRow.status != "provisioning",
-                    person.user_id == actor.subject_id,
-                    agent_access.at_level(person, INSPECT),
-                )
+                .where(AgentInstanceRow.id == instance_id, AgentInstanceRow.status.not_in(("provisioning", "deleted")), agent_access.has_access(actor.subject_id))
                 .group_by(AgentInstanceRow.id)
             )
             if count is None:
-                raise AgentDenied("Work requires current instance visibility and Inspect")
+                raise AgentDenied("Work requires current instance visibility")
             return int(count)
 
     async def get(self, *, actor, instance_id, work_id):
         async with self._sf() as session:
-            parent, _ = await self._parent(session, actor, instance_id, INSPECT)
+            parent, _ = await self._parent(session, actor, instance_id)
             found = (await session.execute(self._with_attempt(select(AgentWorkRow).where(AgentWorkRow.id == work_id, AgentWorkRow.instance_id == instance_id)))).one_or_none()
             if found is None:
                 raise AgentDenied("Work is unavailable")
@@ -278,27 +283,27 @@ class AgentWork:
 
         async def read():
             async with self._sf() as session:
-                await self._parent(session, actor, instance_id, INSPECT)
+                parent, _ = await self._parent(session, actor, instance_id)
                 await self._row(session, instance_id, work_id)
                 person = agent_access.people()
                 found = (
                     await session.execute(
-                        select(AgentWorkAttemptRow, person.permissions)
+                        select(AgentWorkAttemptRow, person.c.access)
                         .join(AgentWorkRow, AgentWorkRow.id == AgentWorkAttemptRow.work_id)
-                        .join(person, person.instance_id == AgentWorkRow.instance_id)
+                        .join(person, person.c.instance_id == AgentWorkRow.instance_id)
                         .where(
                             AgentWorkAttemptRow.id == attempt_id,
                             AgentWorkRow.id == work_id,
                             AgentWorkRow.instance_id == instance_id,
-                            person.user_id == actor.subject_id,
+                            person.c.user_id == actor.subject_id,
                         )
                     )
                 ).one_or_none()
                 if found is None:
                     return None
                 attempt, held = found
-                if not (agent_access.manages(held, MANAGE) or agent_access.meets(held, DELEGATE) and attempt.requester_id == actor.subject_id):
-                    raise AgentDenied("Stopping an attempt requires Manage or its requester")
+                if not agent_access.manages(held) and attempt.requester_id != actor.subject_id:
+                    await self.agents.require_owner(parent, held, session)
                 return {
                     "id": attempt.id,
                     "work_id": attempt.work_id,
@@ -316,7 +321,7 @@ class AgentWork:
     async def history(self, *, actor, instance_id, work_id, limit=50, offset=0):
         self._pagination(limit, offset)
         async with self._sf() as session:
-            parent, _ = await self._parent(session, actor, instance_id, INSPECT)
+            parent, _ = await self._parent(session, actor, instance_id)
             await self._row(session, instance_id, work_id)
             events = (await session.execute(select(AgentWorkEventRow).where(AgentWorkEventRow.work_id == work_id).order_by(AgentWorkEventRow.revision.desc()).limit(limit).offset(offset))).scalars().all()
             return [
@@ -359,25 +364,64 @@ class AgentWork:
         for space_id in sorted({source.space_id for source in sources or []}):
             await session.execute(select(SpaceRow).where(SpaceRow.id == space_id).with_for_update())
 
-    async def _admit_sources(self, session, actor, parent, sources):
-        audience = await agent_access.everyone(session, parent.id, INSPECT)
+    async def _admit_sources(self, session, actor, parent, sources, *, held=()):
+        """Sources a person or the synth gives now: the library, the synth's assignments, or Company shared.
+
+        ``held`` are the sources the assignment has already, which an edit keeps untested.
+        """
+        kept = {(source.get("space_id"), source.get("path")) for source in held}
+        audience = None
         for source in sources or []:
+            if (source.space_id, source.path) in kept:
+                continue
+            if source.space_id == parent.home_id:
+                if not await self._in_shared_place(session, parent, source.path):
+                    raise self._not_shared(parent)
+                continue
+            row = await session.get(SpaceRow, source.space_id)
+            if row is None or row.custody_kind != "company" or await session.scalar(select(AgentInstanceRow.id).where(AgentInstanceRow.home_id == source.space_id)) is not None:
+                raise self._not_shared(parent)
             payload = source.model_dump()
             if not await self._can_read_source(session, actor, payload):
                 raise AgentDenied("Source is unavailable", reason="source-unavailable")
-            for user_id, held in audience:
-                self.agents._view(parent, held)
+            audience = await agent_access.everyone(session, parent.id) if audience is None else audience
+            for user_id, _held in audience:
                 principal = PrincipalRef("human", user_id)
                 try:
-                    await self.agents._human(principal)
+                    await self.agents._human(principal, session=session)
                 except AgentDenied:
                     continue
                 if not await self._can_read_source(session, principal, payload):
-                    raise AgentDenied("The Work audience cannot inspect this source; no content or locator was copied", reason="source-not-shared")
+                    raise self._not_shared(parent)
+
+    @staticmethod
+    async def _in_shared_place(session, parent, path):
+        """Whether a path of the synth's Home is a file everyone with access can open."""
+        place, *rest = path.split("/")
+        if place == "library":
+            return bool(rest)
+        if place != "assignments" or len(rest) < 2:
+            return False
+        return await session.scalar(select(AgentWorkRow.id).where(AgentWorkRow.id == rest[0], AgentWorkRow.instance_id == parent.id)) is not None
+
+    @staticmethod
+    def _not_shared(parent):
+        return WorkRefused(f"Only files from {parent.name}'s library, from its assignments or from Company shared can be given to an assignment. Save the file to the library first.", reason="source-not-shared")
+
+    async def _blocks_decision(self, session, actor, parent, source):
+        """Whether a decision waits for a source the person cannot read.
+
+        A file on a person's own Space was given before sources were limited to
+        shared places. It stays unavailable, and nothing waits for it.
+        """
+        if await self._can_read_source(session, actor, source):
+            return False
+        row = await session.get(SpaceRow, source.get("space_id")) if isinstance(source.get("space_id"), str) else None
+        return row is None or row.custody_kind == "company"
 
     @staticmethod
     def _responsibility(policy, key):
-        if key is not None and (policy is None or key not in {item.key for item in policy.responsibilities}):
+        if key is not None and key not in {item.key for item in policy.responsibilities}:
             raise AgentConflict("Responsibility is absent from the adopted mandate", reason="responsibility-unknown")
 
     async def _event(self, session, actor, row, request, action):
@@ -405,29 +449,44 @@ class AgentWork:
         request = DelegateWork.model_validate(request.model_dump(exclude_unset=True))
         await self.agents._human(actor)
 
+        async def admit(session):
+            """The synth and its view when this request may be recorded, or the answer it already has."""
+            await self._lock_sources(session, request.sources)
+            parent, view = await self._parent(session, actor, instance_id, lock=True)
+            receipt = await self._receipt(session, actor, parent, request, None)
+            if receipt is not None:
+                return receipt, None, None, None
+            await self.require_active(session, parent)
+            policy = await self._policy(session, parent)
+            if await session.scalar(select(AgentLifecycleRow.operation_id).where(AgentLifecycleRow.instance_id == instance_id, AgentLifecycleRow.phase == "pending")):
+                raise AgentConflict("Resolve the pending lifecycle operation before delegating", reason="lifecycle-pending")
+            if request.model_fields_set & {"priority", "due_at", "review_required"}:
+                await self.agents.require_owner(view, view.access, session)
+            if policy.review_required and request.review_required is False:
+                raise AgentConflict("The adopted policy requires review", reason="review-required")
+            self._responsibility(policy, request.responsibility)
+            await self._admit_sources(session, actor, parent, request.sources)
+            return None, parent, view, policy
+
         async def perform():
+            work_id, copied = uuid4().hex, []
+            if request.conversation_files is not None:
+                async with self._sf() as session, session.begin():
+                    receipt, _parent, view, _policy = await admit(session)
+                    if receipt is not None:
+                        return receipt
+                # Nothing of the assignment exists before its files do.
+                work_id = work_files.work_id_of(instance_id, actor.subject_id, request.operation_id)
+                copied = await work_files.copy_conversation_files(self.agents, instance=view, requester=actor, work_id=work_id, given=request.conversation_files)
             async with self._sf() as session, session.begin():
                 await self.agents._reserve_writer(session)
-                await self._lock_sources(session, request.sources)
-                parent, view = await self._parent(session, actor, instance_id, DELEGATE, lock=True)
-                receipt = await self._receipt(session, actor, parent, request, None)
+                receipt, parent, _view, policy = await admit(session)
                 if receipt is not None:
                     return receipt
-                policy = await self._policy(session, parent)
-                if parent.status != "active" or policy is None or not policy.enabled:
-                    raise AgentConflict("New Work requires an active AI employee with an enabled adopted Work policy", reason="agent-not-active" if parent.status != "active" else "work-off")
-                if await session.scalar(select(AgentLifecycleRow.operation_id).where(AgentLifecycleRow.instance_id == instance_id, AgentLifecycleRow.phase == "pending")):
-                    raise AgentConflict("Resolve the pending lifecycle operation before delegating", reason="lifecycle-pending")
-                if request.model_fields_set & {"priority", "due_at", "review_required"} and not agent_access.manages(view.permissions):
-                    raise AgentDenied("Assignment overrides require Manage plus Inspect", reason="manage-required")
-                if policy.review_required and request.review_required is False:
-                    raise AgentConflict("The adopted policy requires review", reason="review-required")
-                self._responsibility(policy, request.responsibility)
-                await self._admit_sources(session, actor, parent, request.sources)
                 if admission is not None:
                     await admission(session)
                 row = AgentWorkRow(
-                    id=uuid4().hex,
+                    id=work_id,
                     instance_id=instance_id,
                     creator_id=actor.subject_id,
                     objective=request.objective,
@@ -439,7 +498,7 @@ class AgentWork:
                     assignment_revision=1,
                     revision=1,
                     status="open",
-                    sources=[source.model_dump() for source in request.sources or []],
+                    sources=[source.model_dump() for source in [*(request.sources or []), *copied]],
                     review_required=policy.review_required if request.review_required is None else request.review_required,
                     review_state="none",
                 )
@@ -458,7 +517,7 @@ class AgentWork:
         decision_sources = []
         if request.action == "decide":
             async with self._sf() as session:
-                await self._parent(session, actor, instance_id, MANAGE)
+                await self._parent(session, actor, instance_id, owner=True)
                 current = await self._row(session, instance_id, work_id)
                 from deerflow.agent_instances.human_input import HumanInput
 
@@ -472,8 +531,7 @@ class AgentWork:
                     if candidate is not None:
                         await session.execute(select(SpaceRow).where(SpaceRow.id == candidate.home_id).with_for_update())
                 await self._lock_sources(session, decision_sources if request.action == "decide" else request.sources)
-                permission = INSPECT if request.action == "stop" else DELEGATE if request.action == "input" else MANAGE
-                parent, view = await self._parent(session, actor, instance_id, permission, lock=True)
+                parent, view = await self._parent(session, actor, instance_id, owner=request.action != "stop", lock=True)
                 row = await self._row(session, instance_id, work_id, lock=True)
                 if request.action == "stop":
                     # A replay still dispatches cancellation, so authority must
@@ -483,8 +541,8 @@ class AgentWork:
                     attempt = await session.get(AgentWorkAttemptRow, request.attempt_id)
                     if attempt is None or attempt.work_id != row.id:
                         raise Refusal("There is no running attempt to stop", reason="no-running-attempt", status=409)
-                    if not agent_access.manages(view.permissions) and not (agent_access.meets(view.permissions, AgentPermission.USE) and attempt.requester_id == actor.subject_id):
-                        raise AgentDenied("Stopping an attempt requires Manage or its requester")
+                    if attempt.requester_id != actor.subject_id:
+                        await self.agents.require_owner(view, view.access, session)
                 receipt = await self._receipt(session, actor, parent, request, work_id)
                 if receipt is not None:
                     return receipt
@@ -509,7 +567,7 @@ class AgentWork:
                     if current_sources != [source.model_dump() for source in decision_sources]:
                         raise AgentConflict("Decision basis changed; reload before acting")
                     for source in current_sources:
-                        if not await self._can_read_source(session, actor, source):
+                        if await self._blocks_decision(session, actor, parent, source):
                             raise AgentDenied("Decision basis is unavailable")
                 await self._validate_snapshot(session, self._snapshot(row))
                 policy = await self._policy(session, parent)
@@ -531,17 +589,20 @@ class AgentWork:
         action = request.action
         if action == "reconcile_attempt":
             from deerflow.agent_instances.lifecycle import InstanceLifecycle
+            from deerflow.agent_instances.ownership import OWNER_CHANGES
 
             attempt = await session.get(AgentWorkAttemptRow, request.attempt_id)
             containment = await session.get(AgentLifecycleRow, (parent.id, request.containment_operation_id))
             home = await session.get(SpaceRow, parent.home_id)
-            if home is None or not await agent_access.area(parent, actor).rights(session) & Permission.ADMIN:
-                raise AgentDenied("Attempt recovery requires current Home ADMIN")
+            if home is None or home.status not in {"active", "archived"}:
+                raise AgentDenied("Attempt recovery requires the current Home")
             if (
                 not attempt
                 or attempt.work_id != row.id
                 or attempt.status not in UNRESOLVED
                 or not containment
+                # A change of owner contains nothing.
+                or containment.request.get("action") in OWNER_CHANGES
                 or containment.phase not in {"complete", "abandoned"}
                 or containment.generation < attempt.instance_generation
                 or containment.home_id != parent.home_id
@@ -555,18 +616,18 @@ class AgentWork:
             if row.status not in {"open", "blocked"}:
                 raise AgentConflict("Changes requested or Reopen is required before assignment edits")
             if action == "edit":
-                if policy and policy.review_required and request.review_required is False:
+                if policy.review_required and request.review_required is False:
                     raise AgentConflict("The adopted policy requires review")
                 if "responsibility" in request.model_fields_set:
                     self._responsibility(policy, request.responsibility)
-                await self._admit_sources(session, actor, parent, request.sources)
+                await self._admit_sources(session, actor, parent, request.sources, held=row.sources)
                 for field in set(AssignmentFields.model_fields) & request.model_fields_set:
                     value = getattr(request, field)
                     setattr(row, field, [source.model_dump() for source in value] if field == "sources" else value)
             else:
                 self._responsibility(policy, row.responsibility)
                 row.definition_revision = parent.definition_revision
-                row.review_required = row.review_required or bool(policy and policy.review_required)
+                row.review_required = row.review_required or policy.review_required
             row.assignment_revision += 1
             row.blocker = None
             if row.status == "blocked":
@@ -611,7 +672,7 @@ class AgentWork:
                 # A decision cannot rely on an inaccessible source. Statement
                 # review is deliberately a different, explicitly limited action.
                 for source in row.blocker.get("sources", []):
-                    if not await self._can_read_source(session, actor, source):
+                    if await self._blocks_decision(session, actor, parent, source):
                         raise AgentDenied("Decision basis is unavailable")
                 row.blocker = {**row.blocker, "resolution": {"actor_kind": "human", "actor_id": actor.subject_id, "statement": request.note}}
                 row.status = "open"

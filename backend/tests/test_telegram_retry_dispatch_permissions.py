@@ -15,7 +15,6 @@ from test_telegram_supervisor import _supervisor_logging as _supervisor_logging
 
 from app.telegram_bots.producer import ProductSourceRetired
 from app.telegram_bots.render import render
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow
 
 
@@ -58,7 +57,7 @@ async def test_original_requester_can_retry_known_command_dispatch_without_manag
         await asyncio.wait_for(deliver_owned(e, identity), 30)
         retry = await button(e, "act_check", target=original.id)
         async with e.e.sf.begin() as writer:
-            (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.link.owner_user_id))).permissions = 3
+            await e.hold(writer, e.instance.id, e.link.owner_user_id, "shared")
         changed = []
         if changed_scope:
             from contextvars import ContextVar

@@ -12,7 +12,6 @@ from test_telegram_work_file_exports import work_exports as work_exports
 from test_telegram_work_source_delivery import work_delivery as work_delivery
 from test_work_attention_pages import work_pages as work_pages
 
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 from deerflow.persistence.agent_instances.work import AgentWorkEventRow
 from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramCallbackRow, TelegramOutboxRow
 
@@ -31,8 +30,7 @@ async def damage_source(e, identity, selected, damage):
             control = await writer.get(TelegramCallbackRow, selected.id)
             control.payload = {key: value for key, value in control.payload.items() if key != "suggestion_draft_id"}
         else:
-            grant = await writer.get(AgentInstanceGrantRow, (e.link.agent_ref, e.link.owner_user_id))
-            grant.permissions = 1
+            await e.db.hold(writer, e.link.agent_ref, e.link.owner_user_id, None)
 
 
 @pytest.mark.asyncio

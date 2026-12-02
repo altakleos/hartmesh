@@ -108,9 +108,6 @@ class NotificationRuntime:
         from app.telegram_bots.work_result_delivery import WorkReviewPlans
         from app.telegram_bots.work_result_source import WorkResultSources
         from app.telegram_bots.work_review_event_delivery import WorkReviewEventDelivery
-        from app.telegram_bots.work_routing import WorkRoutingReader
-        from app.telegram_bots.work_routing_delivery import WorkRoutingPlans, WorkRoutingSources
-        from app.telegram_bots.work_routing_event_delivery import WorkRoutingEventDelivery
         from app.telegram_bots.work_status_delivery import WorkStatusPlans
         from app.telegram_bots.work_status_pins import WorkStatusPins
         from app.telegram_bots.work_status_updates import WorkStatusUpdates
@@ -124,16 +121,15 @@ class NotificationRuntime:
         delivery = dict(outbox=host.outbox, callbacks=host.callbacks)
         self.requests = WorkRequestPlans(reader=WorkRequestReader(**shared), **delivery)
         self.reviews = WorkReviewPlans(reader=self.requests.reader, **delivery)
-        self.routing = WorkRoutingPlans(reader=WorkRoutingReader(client=host.thread_client, **shared), **delivery)
         self.news = WorkNewsPlans(reader=WorkNewsReader(clock=host.outbox.clock, **shared), **delivery)
         self.results = ResultNoticePlans(reader=ResultNoticeReader(**shared), **delivery)
         self.status = WorkStatusPlans(reader=self.requests.reader, **delivery)
-        self.digests = DigestPlans(members=DigestMembers(requests=self.requests.reader, news=self.news.reader, results=self.results.reader, routing=self.routing.reader), **delivery)
+        self.digests = DigestPlans(members=DigestMembers(requests=self.requests.reader, news=self.news.reader, results=self.results.reader), **delivery)
         self.reservations = DigestReservations(host.outbox, eligible=self.digest_eligible, available=self.available)
         self.summary_plans = SummaryPlans(reader=SummaryReader(**shared), available=self.available, **delivery)
         self.summaries = SummaryScheduler(self.summary_plans)
         host.acts.work, host.acts.authority, host.acts.links = work, host.authority, host.links
-        self.outcomes = WorkOutcomePlans(self.requests, host.acts, product=host.product_name, routing=self.routing)
+        self.outcomes = WorkOutcomePlans(self.requests, host.acts, product=host.product_name)
         host.work_callbacks = WorkCallbacks(host, self.outcomes)
         host.work_text_inputs = WorkTextInputs(host, host.work_callbacks)
         from app.telegram_bots.work_chat_runtime import WorkChatRuntime
@@ -142,17 +138,15 @@ class NotificationRuntime:
         from app.telegram_bots.work_chat_observation import WorkChatObservation
 
         self.chat_observer = WorkChatObservation(self.chat)
-        host.work_digest_items = DigestItems(digests=self.digests, requests=self.requests, reviews=self.reviews, routing=self.routing, news=self.news, results=self.results, summaries=self.summary_plans, views=self.chat.detail_plans)
+        host.work_digest_items = DigestItems(digests=self.digests, requests=self.requests, reviews=self.reviews, news=self.news, results=self.results, summaries=self.summary_plans, views=self.chat.detail_plans)
         navigation = host.work_digest_items.navigation
         navigation.starts = self.chat.start_reviews
-        from app.telegram_bots.work_navigation_recovery import WorkNavigationRecovery, WorkReviewNavigationRecovery, WorkRoutingNavigationRecovery
+        from app.telegram_bots.work_navigation_recovery import WorkNavigationRecovery, WorkReviewNavigationRecovery
 
         host.work_callbacks.recovery = WorkNavigationRecovery(self.requests, navigation=navigation)
         host.work_callbacks.result_recovery = WorkReviewNavigationRecovery(self.reviews, navigation=navigation)
-        host.work_callbacks.routing_recovery = WorkRoutingNavigationRecovery(self.routing, navigation=navigation)
         host.work_request_sources = WorkRequestSources(reader=self.requests.reader, recovery=host.work_callbacks.recovery, navigation=navigation, **delivery)
         host.work_result_sources = WorkResultSources(reader=self.requests.reader, recovery=host.work_callbacks.result_recovery, navigation=navigation, **delivery)
-        host.work_routing_sources = WorkRoutingSources(reader=self.routing.reader, recovery=host.work_callbacks.routing_recovery, navigation=navigation, **delivery)
         host.work_outcome_sources = WorkOutcomeSources(self.outcomes)
         host.work_news_sources = WorkNewsSources(self.news, navigation=navigation)
         host.result_notice_sources = ResultNoticeSources(self.results, navigation=navigation)
@@ -172,7 +166,7 @@ class NotificationRuntime:
         intents = WorkEventIntents(links=host.links, human=HumanInput(work))
         self.events = WorkEventReader(links=host.links, project=intents.project)
         self.materializers = {}
-        for owner in (WorkEventDelivery(self.requests), WorkReviewEventDelivery(self.reviews), WorkRoutingEventDelivery(self.routing)):
+        for owner in (WorkEventDelivery(self.requests), WorkReviewEventDelivery(self.reviews)):
             self.materializers.update({key: owner for key in owner.keys})
 
     @staticmethod

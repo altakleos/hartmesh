@@ -77,10 +77,10 @@ class Workspace:
         # Sandbox.download_file's contract: honour the ceiling, never return a prefix.
         # The workspace has no link for the name the model gave: only the Home
         # path the host translates it to exists here.
-        name = path.removeprefix("/mnt/spaces/home/uploads/")
-        if name == path or "/" in name:
+        relative = path.removeprefix("/mnt/spaces/home/")
+        if relative == path or not relative.startswith("conversations/") or "/../" in relative:
             raise FileNotFoundError(path)
-        data = (self.home / "uploads" / name).read_bytes()
+        data = (self.home / relative).read_bytes()
         if max_bytes is not None and len(data) > max_bytes:
             raise OSError(f"{path} exceeds {max_bytes} bytes")
         return data
@@ -100,9 +100,11 @@ async def _agent_chat(instances):
     async with sf() as session:
         backing = await session.scalar(select(SpaceBackingRow).where(SpaceBackingRow.space_id == instance.home_id))
     home = instances[3].verified[backing.slot_id].data_path
-    (home / "uploads").mkdir(exist_ok=True)
+    # Photos attached to this conversation land in its own folder.
+    uploads = home / "conversations" / chat["thread_id"] / "uploads"
+    uploads.mkdir(parents=True, exist_ok=True)
     for name, content in PHOTOS.items():
-        (home / "uploads" / name).write_bytes(content)
+        (uploads / name).write_bytes(content)
     return execution, home
 
 

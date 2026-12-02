@@ -1,6 +1,5 @@
 "use client";
 
-import type { AgentInstance } from "@/core/agent-instances/api";
 import { useI18n } from "@/core/i18n/hooks";
 import { pictureOf } from "@/core/telegram-bots/picture";
 import { cn } from "@/lib/utils";
@@ -9,15 +8,12 @@ export function AgentAvatar({
   instance,
   className,
 }: {
-  instance: Pick<AgentInstance, "id" | "name" | "custody">;
+  instance: { id: string; name: string };
   className?: string;
 }) {
   const { t } = useI18n();
   const { initials, color } = pictureOf(instance.name, instance.id);
-  const label =
-    instance.custody === "personal"
-      ? t.agentInstances.marker.aiAssistant
-      : t.agentInstances.marker.aiEmployee;
+  const label = t.synths.avatar.label;
   return (
     <span
       className={cn(

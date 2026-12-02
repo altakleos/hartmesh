@@ -20,6 +20,10 @@ https://github.com/user-attachments/assets/a8bcadc4-e040-4cf2-8fda-dd768b999c18
 
 Découvrez-en plus et regardez des **démos réelles** sur notre [**site officiel**](https://deerflow.tech).
 
+## Synths dans HartMesh
+
+Dans **Synths**, créez un synth avec ses propres fichiers et sa mémoire. Seul le propriétaire utilise un synth privé. Le propriétaire d’un synth partagé peut inviter des collègues. Les participants peuvent ouvrir leur conversation et ses fichiers. La bibliothèque est accessible à toutes les personnes qui ont accès au synth. [Guide de mise à niveau](deploy/compose/README.md#upgrading-to-synths)
+
 ## Projets associés
 
 <img width="446" height="280" alt="image" align="middle" src="https://github.com/user-attachments/assets/077edef4-d560-41af-bb0d-d0a5f14fcc20" />

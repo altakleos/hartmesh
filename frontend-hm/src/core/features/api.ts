@@ -90,18 +90,17 @@ export interface FeaturesResponse {
   };
   accounts?: { seats?: { allowed?: unknown; in_use?: unknown } };
   agent_instances?: {
-    configuration_proposals?: unknown;
     connections?: unknown;
     enabled?: unknown;
     execution?: unknown;
     reason?: unknown;
-    ai_assistants?: {
-      per_user?: unknown;
+    synths?: {
       allowed?: unknown;
       in_use?: unknown;
+      per_user?: unknown;
       mine?: unknown;
     };
-    ai_employees?: { allowed?: unknown; in_use?: unknown };
+    administrator?: unknown;
   };
   people_search?: unknown;
   customer_administration?: {
@@ -255,14 +254,15 @@ export const EXECUTION_REASONS = [
 ] as const;
 export type ExecutionReason = (typeof EXECUTION_REASONS)[number];
 export interface AgentInstancesFeature {
-  configurationProposals?: boolean;
+  /** Company connections reach the runs of synths. */
   connections?: boolean;
   known: boolean;
   enabled: boolean;
   execution: "ready" | "unavailable";
   reason: ExecutionReason | null;
-  assistants: { perUser: number; allowed: number; inUse: number; mine: number };
-  employees: { allowed: number; inUse: number };
+  synths: { allowed: number; inUse: number; perUser: number; mine: number };
+  /** The caller may see every shared synth's owner and assign owners. */
+  administrator?: boolean;
 }
 
 function wholeCount(value: unknown): number {
@@ -285,16 +285,12 @@ export function selectAgentInstances(
       enabled: false,
       execution: "unavailable",
       reason: null,
-      assistants: { perUser: 0, allowed: 0, inUse: 0, mine: 0 },
-      employees: { allowed: 0, inUse: 0 },
+      synths: { allowed: 0, inUse: 0, perUser: 0, mine: 0 },
     };
   }
   return {
     known: true,
     enabled: agents.enabled,
-    ...(agents.enabled && agents.configuration_proposals === true
-      ? { configurationProposals: true }
-      : {}),
     ...(agents.enabled && agents.connections === true
       ? { connections: true }
       : {}),
@@ -302,16 +298,15 @@ export function selectAgentInstances(
     reason: EXECUTION_REASONS.includes(agents.reason as ExecutionReason)
       ? (agents.reason as ExecutionReason)
       : null,
-    assistants: {
-      perUser: wholeCount(agents.ai_assistants?.per_user),
-      allowed: wholeCount(agents.ai_assistants?.allowed),
-      inUse: wholeCount(agents.ai_assistants?.in_use),
-      mine: wholeCount(agents.ai_assistants?.mine),
+    synths: {
+      allowed: wholeCount(agents.synths?.allowed),
+      inUse: wholeCount(agents.synths?.in_use),
+      perUser: wholeCount(agents.synths?.per_user),
+      mine: wholeCount(agents.synths?.mine),
     },
-    employees: {
-      allowed: wholeCount(agents.ai_employees?.allowed),
-      inUse: wholeCount(agents.ai_employees?.in_use),
-    },
+    ...(agents.enabled && agents.administrator === true
+      ? { administrator: true }
+      : {}),
   };
 }
 

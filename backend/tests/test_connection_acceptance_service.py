@@ -62,7 +62,7 @@ def test_services_record_discovery_and_calls_separately_and_never_collect_argume
             return reply({"tools": [{"function": {"name": "notices_read_notice"}}], "messages": [{"role": "user", "content": "acceptance:notice:read"}, _convert_message_to_dict(assistant), result]})
 
         assert send(wire) == {"content": "Notice from notices-a."}
-        for other in ([{"type": "text", "text": "Something else"}], [*wire["content"], {"type": "image_url", "image_url": {"url": "test"}}], [{"type": "text", "text": "A manager took away this connection."}]):
+        for other in ([{"type": "text", "text": "Something else"}], [*wire["content"], {"type": "image_url", "image_url": {"url": "test"}}], [{"type": "text", "text": "The owner of this synth switched this connection off for it."}]):
             with pytest.raises(ValueError):
                 send({**wire, "content": other})
         with pytest.raises(ValueError):
@@ -183,7 +183,7 @@ def test_assignment_waits_for_each_new_address_and_for_a_confirmed_refusal(monke
     def envelope(text, status="error", source="exception"):
         return json.dumps({"deerflow_tool_meta": {"status": status, "source": source}, "content": text})
 
-    guidance = "Error: Tool 'notices_read_notice' failed: A manager took away this connection. Ask a manager if it is needed again."
+    guidance = "Error: Tool 'notices_read_notice' failed: The owner of this synth switched this connection off for it."
     assert next_tool(first, second, envelope(guidance)) == "report_work"
     assert next_tool(first, second, envelope(guidance), nudge=True) == "report_work"
     statement = "Read the updated notice before the connection was taken away."
@@ -225,9 +225,8 @@ def test_hosted_qualification_verifies_both_images_before_boot_and_uses_the_ship
     assert steps.index(verification) < steps.index(boot)
     assert "verify-candidate" in verification["run"] and "GITHUB_SHA" in verification["run"]
     assert "frontend" in verification["run"] and "backend" in verification["run"]
-    older = next(step for step in steps if step.get("name") == "Install connection rollback bundles")
-    for commit in ("d9d1a21a4451b13d0919c665b51b7635aba9fc91", "40aa905acbb4e7d890b0a4840a9915de0a710ea9", "b2548de9ae0ee664c526fcbad294aec5f1ad75f9"):
-        assert commit in older["run"]
+    # Bundles from before synths cannot run on a pool of synth slots, so none is installed to roll back to.
+    assert not any(step.get("name") == "Install connection rollback bundles" for step in steps)
     rehearsal = next(step for step in steps if step.get("name") == "Exercise company connections with mounted employees")
     assert "test_compose_agent_connections.py" in rehearsal["run"]
     assert "pytest.importorskip" not in (root / "backend/tests/test_compose_agent_connections.py").read_text()

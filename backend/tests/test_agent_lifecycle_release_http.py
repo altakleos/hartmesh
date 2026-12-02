@@ -4,7 +4,7 @@ import httpx
 import pytest
 from _storage_spaces_test_support import ALICE, BOB, operation
 from test_agent_conversation_http import app_for
-from test_agent_instances import create
+from test_agent_instances import create, host
 from test_agent_instances import instances as instances
 from test_agent_lifecycle import lifecycle_fixture
 from test_compose_user_reclamation import ContainmentFixture
@@ -38,7 +38,7 @@ async def test_pending_and_abandoned_delete_never_attempt_release_or_report_a_re
         assert pending.status_code == 202 and pending.json()["complete"] is False, pending.text
         assert "space_released" not in pending.json()
         provider.uncertain = False
-        await attachments.retire(reason="lifecycle", actor=ALICE, space_id=home.id, expected_generation=home.generation)
+        await attachments.retire(reason="lifecycle", actor=host(agent), space_id=home.id, expected_generation=home.generation)
         abandoned = await client.post(endpoint + "/abandon", json={"generation": pending.json()["instance"]["generation"], "operation_id": body["operation_id"]})
         assert abandoned.status_code == 200 and abandoned.json()["abandoned"], abandoned.text
         replay = await client.post(endpoint, json=body)
@@ -62,7 +62,7 @@ async def test_http_only_if_idle_uses_the_owning_registry_run_ids(instances, reg
     app = app_for(agents, authority, ThreadMetaRepository(sf, instance_authority=authority), monkeypatch, actor=ALICE)
     app.add_exception_handler(Refusal, refusal_handler)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test", cookies={"access_token": "fixture"}) as client:
-        response = await client.post(f"/api/agent-instances/{agent.id}/lifecycle", json={"generation": agent.generation, "operation_id": operation(), "action": "grant", "member_id": "bob", "permissions": 1, "only_if_idle": True})
+        response = await client.post(f"/api/agent-instances/{agent.id}/lifecycle", json={"generation": agent.generation, "operation_id": operation(), "action": "suspend", "only_if_idle": True})
         assert response.status_code == 409, response.text
         assert response.json()["reason"] == "work-in-flight" and response.json()["run_ids"] == ["actual-running-task"]
 
@@ -72,12 +72,12 @@ async def test_http_only_if_idle_uses_the_owning_registry_run_ids(instances, reg
 @pytest.mark.parametrize("outcome", ["released", "unverified", "missing-inventory", "geometry", "failed"])
 async def test_deleted_agent_http_releases_once_and_replays_its_committed_intent(instances, custody, outcome, monkeypatch):
     agents, authority, sf, _lifecycle, _attachments, _provider, _memory = await lifecycle_fixture(instances)
-    kind = "assistant" if custody == "personal" else "employee"
+    kind = "synth"
     catalog = agents.files.catalog
     for spec in catalog.volumes.values():
         spec.kind = kind
-    agent = await create(agents, custody=custody, supervisor=BOB if custody == "company" else ALICE)
-    home = await agents.files.registry.get(actor=ALICE, space_id=agent.home_id)
+    agent = await create(agents, custody=custody, shared_with=BOB if custody == "company" else None)
+    home = await agents.files.registry.get(actor=agent.principal, space_id=agent.home_id)
     async with sf() as session:
         binding = await session.get(SpaceBackingRow, home.backing_handle)
         slot = binding.slot_id
@@ -126,8 +126,8 @@ async def test_deleted_agent_http_releases_once_and_replays_its_committed_intent
             assert calls == [agent.home_id, agent.home_id]
     if outcome == "released":
         assert slot in agents.files.assignable_slots(kind) and not any(volume.data_path.iterdir())
-        fresh = await create(agents, custody=custody, supervisor=BOB if custody == "company" else ALICE)
-        fresh_home = await agents.files.registry.get(actor=ALICE, space_id=fresh.home_id)
+        fresh = await create(agents, custody=custody, shared_with=BOB if custody == "company" else None)
+        fresh_home = await agents.files.registry.get(actor=fresh.principal, space_id=fresh.home_id)
         async with sf() as session:
             assert (await session.get(SpaceBackingRow, fresh_home.backing_handle)).slot_id == slot
     elif outcome in {"unverified", "missing-inventory", "geometry"}:

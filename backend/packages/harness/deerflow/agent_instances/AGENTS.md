@@ -1,34 +1,45 @@
 # Persistent agent instances
 
-`agent_access.py` alone reads people's rows in `agent_instance_grants` and tests
-their level: `access` (who may use an agent), `owner` (who may change it),
-`people`/`at_level` for SQL, `everyone` for all of them. `AgentConversations`
-(`clause`, `allowed`, `locked_permission`) decides who reads a conversation.
-Callers keep their own refusals, locks and transactions. `area` is the host
-acting on a Home for one person under that level, without their Space grant, for
-the Files tab, artifacts, presented files, memory, lifecycle and attempt recovery;
-what is stored keeps the person, and a lifecycle fence stays `human`/`lifecycle`.
-A sharing change writes its file half first: while it is pending, the rights the
-Home recorded for that person bind them, lower or higher than their level.
-These still read the person's Space grant: assignment sources
-(`AgentWork._can_read_source`, Telegram's `work_source_spaces` and
-`work_file_exports`), `ConfigurationProposals._blocked` and `adopt`,
-`AgentSnapshotSource`, the `home` of `GET /{id}`, Telegram's
-`instance_file_exports`, and `destination_audience`.
+A synth has one owner, or none (`owner_id` NULL with `previous_owner_id`,
+`ownerless_since` and `ownerless_reason`), and is `private` or `shared`. A person
+has access when they own it or hold one row in `agent_instance_grants`; the owner
+holds no row and there is no level. `agent_access.py` alone reads those rows:
+`access` (`owner`, `shared` or None), `owner` (who may change it), `people`,
+`has_access` and `file_rights` for SQL, `everyone`. Unknown synths and synths the
+person has no access to answer alike. `AgentConversations` (`clause`, `allowed`,
+`locked_permission`) decides who reads a conversation: a person with access who is
+in it (`agent_conversation_participants`, not left), or anyone with access when its
+kind is `assignment`. Callers keep their own refusals, locks and transactions.
+A Home is in company custody and holds one grant, the resident's (19). `area` is
+the host acting on it for one person with the rights their access gives
+(`home_rights`); what is stored keeps the person, and a lifecycle fence stays
+`human`/`lifecycle`. Sharing writes no Space grant. Other Spaces keep theirs.
+
+An action that is the owner's alone decides in its own transaction with
+`AgentInstances.owned`: the synth's row locked, then `AgentDenied` without access,
+`Ownerless`, `NotOwner`. `ownership.py` hands over and `sharing.py` adds and removes
+people: rows only, no generation, no workspace. Both read `sharing` under that lock
+after the owner check. They take `hold_people` (the PostgreSQL `agent-personal:` keys
+of each person who gains a synth, in id order; the giver's too) before any row, then
+re-read that the person's account is on. `brief.py` builds a revision from the
+brief and settings sent; a revision's `owner_id` is who wrote it and gives nothing.
+The Gateway's `agent_sharing.stop_work_of` cancels a removed person's work after the commit.
 
 `connections.py` stores instance grants in the same locked extensions-config
 write as the registry-owned installation binding. Re-read grants and eligibility
 from the current file. Keep catalog selections independent; edits and disable
 preserve a grant, and a recreated installation needs a new grant. The embedded
-client omits the private binding. A manager sees the registry and grants; a
-viewer with Use or Inspect sees only active connection names and hosts.
+client omits the private binding. Only the synth's owner switches a connection
+on or off: `owner_gate.py` answers a person with access who is not the owner
+`not-owner`, any person with access to an ownerless synth `ownerless`, and a
+person without access `unavailable`, under the synth's row lock. The owner sees
+the registry and the switches; everyone else with access sees only the names and
+hosts of the connections switched on. A switch outlives its writer and a change of
+owner. A synth uses company connections only: a run is assembled with
+`include_mcp=False`, so no tool from a person's own store (`user_tools.py`) reaches it,
+whoever sends, owns or shares it (`tests/test_synth_connections.py` pins every
+assembly site).
 
-A company employee can submit an installed configuration proposal during a
-direct web lead turn. The host binds the requester, run and issuing model call
-and rechecks Home, thread and instance authority in the insert transaction.
-The manager reviews the immutable base and candidate digest in Settings.
-Fresh adoption requires the source definition owner and Home ADMIN, and writes
-the proposal association in the same transaction as lifecycle withdrawal.
 Idle-only withdrawal shares the resident Home admission lock from the idle
 check through the committed generation change. Release it before physical
 containment or consumer notifications. Pending adoption and abandonment use
@@ -57,39 +68,50 @@ substitute a resident principal for human `user_id`, create login users, or
 inherit private creator memory/credentials as ambient agent context.
 
 `InstanceDirectory` rechecks active nonhuman identities. Existence does not
-authenticate caller-selected IDs. Active personal actors need a live custodian;
-company actors do not depend on creator login. Only the exact host-owned
+authenticate caller-selected IDs. A synth whose owner's account is off or released
+does not resolve; one without an owner, or whose owner's account is on but cannot
+sign in yet, does. Creator login decides nothing. Only the exact host-owned
 provisioning ContextVar validates a pending grant target; reset it on every exit.
-Ordinary lookup rejects pending/suspended/archived/deleted identities.
+Ordinary lookup rejects pending/suspended/deleted identities.
 
-Creation drains enrollment, atomic home binding, canonical membership grants
+Creation drains enrollment, atomic home binding, the resident's Home grant
 and activation across cancellation. Creation UUIDs bind creator plus exact
 request. Pending retries retain home/revision identity; ready retries never
 restore revoked grants or recreate backing. Use Storage Spaces' provisioning
 transaction and membership API, never direct grant inserts or directory creation.
 Unknown outcomes retain inspectable intent.
 
-Creation applies current human/company provisioning authority before exact retry;
-new intents serialize allocation → kind → personal count locks on PostgreSQL,
-or the SQLite writer. Bundle allowance lookup and human validation borrow the
-owning session. Per-user limits also apply to administrators; unfinished,
-suspended and archived rows count. Exact retries bypass counts, never current
-authority. Homes use assistant/employee slots by custody; refresh authority before
-binding effects and active publication. Generic `space_owner` is metadata only;
+Anybody creates a synth. The first transaction serializes allocation →
+`agent-count:synth` → the creator's `agent-personal:` key on PostgreSQL (the SQLite
+writer otherwise), re-reads the creator, then answers an exact retry (same name,
+`sharing`, brief) or checks `synth-limit`, `synth-owner-limit` and `synth-none-free`.
+Bundle allowance lookup and human validation borrow the owning session. Exact
+retries bypass counts, never the creator's account. `sharing` is written here and
+by the migration only. The brief is stored as sent (`brief.first_revision`); no
+custom agent is read or written. Re-read the creator before binding and in
+`_finish`, which takes their key first. Generic `space_owner` is metadata only;
 the caller must admit current Space ADMIN before an ownership refusal.
-Only `CompanyProvisioningDenied` maps company copying to 403; hidden or revoked
-source authority retains 404. Capacity reads use the Gateway config wrapper's 503.
+Capacity reads use the Gateway config wrapper's 503.
 
 New reply/Work admission checks current grants → execution → storage, repeating
 the decision immediately before durable admission and after capacity reservation.
 Exact Work retries validate their recorded intent without another readiness
 decision. Preserve uncertain committed launch promises. Lifecycle delete/abandon
-alone admit `space-unverified`. Account release locks allocation → seats → role
-→ sorted Space parents → instances; no parent-locked reclamation callback may
-acquire allocation. Delete only grants plus an exact personal provisioning row
-with no Home; unexpected referenced history rolls back. Bound assistants and
-their Spaces become deleted together. The release receipt counts currently
-matched assistants, so a retry excludes a removed unfinished creation.
+alone admit `space-unverified`.
+
+`ownership.py` alone changes who owns a synth when an account goes off, comes on or
+is released, and `company.py` for an administrator; both decide by `sharing` on the
+locked row, never by its sharing rows. Locks: allocation → seats → role → identity
+and account rows → `hold_people` keys by user id → Spaces by id → threads → synths
+by id. No parent-locked reclamation callback may acquire allocation. Account commands lock no thread and delete no conversation of a synth they
+keep. Creation's last transaction takes the creator's key before the Home, and so
+does the host's deletion of a synth that has an owner (`host_operations.host_delete`),
+which then re-reads the owner under the row lock. The operator's `assign-owner`
+composes `hold_people`, `lock_synth`, `set_owner` and `keep_access` with no limit. An
+operation is abandoned without a fence test; run preparation keeps one workspace.
+Release deletes only a provisioning row with no Home; unexpected referenced history
+rolls back, and bound synths and their Spaces become deleted together.
+`test_synth_ownership_races.py` proves both orders on PostgreSQL.
 
 SQLite reserves its writer before instance reads; PostgreSQL locks the parent.
 Resource locks precede instance locks during home binding/activation. Confirm
@@ -110,29 +132,29 @@ company identity or homes.
 
 Discovery projections live in `app.gateway.agent_discovery`: bindings come from
 one durable batch read; metadata grants no identity. Reuse conversation authority
-before pagination, retaining Inspect-required protected context. Running details
-and Home state require Inspect; quota bytes never leave the detail projection.
-Administrator inventory adds four summary fields without granting access.
+before pagination. Running details
+and Home state require access; quota bytes never leave the detail projection.
+The administrator's answers show shared synths only and never a private one.
 `abandon_creation` locks Home before instance, retains bound deletion evidence and
 never resolves humans or performs file effects under that lock. Gateway maintenance
 expires 24-hour intents before release, including when no adapter is available;
 per-row failure cannot prevent other cleanup. Keep it in the owned maintenance task.
-Host orphan deletion repeats live owner/supervisor/Manage-holder checks inside
-Home→instance locks, including after dry-run. Atomically tombstone both rows while
+Host deletion takes a synth without an owner, or a private one whose owner's account
+is off or released, and repeats that check inside Home→instance locks, including
+after dry-run. Atomically tombstone both rows while
 retaining the binding, slot accounting and pending intents; Gateway owns release.
-Host Home-grant callbacks borrow that transaction and require current human Inspect.
 
 `test_agent_instances.py` covers both SQL backends and actual storage APIs with
 injected directories/backings; these fixtures never qualify native quotas. The
 mandatory Storage Spaces Linux Docker tier owns native filesystem proof.
 `AgentConversations` owns durable bindings, retry keys and deleted-chat tombstones.
 Never infer binding from JSON metadata or requester ownership. SQL audience filters
-precede pagination; current Inspect or original requester Use admits unprotected reads.
-Memory-bearing/cross-requester copies persist Inspect-required provenance; carry it
-through references/branches and honor it on all reads and atomic execution admissions.
-Compare source/destination conversation recipients as well as writable Home readers.
-Manage
-controls mutations, while Use controls execution and stopping one's own run.
+precede pagination. Everyone in a conversation reads all of it; there is no protected
+context.
+`conversation_people.py` adds, leaves and ends one, locking thread then synth;
+`requester_id`, `runs.user_id` and `threads_meta.user_id` never admit a reader.
+Anyone in a conversation stops a reply in it. Only a message's sender changes or
+repeats it, at run admission too. See [conversations](../../../../docs/SYNTH_CONVERSATIONS.md).
 Worker bookkeeping locks thread then instance, matching repository mutations.
 
 `AgentExecution` is host-only and carries human requester separately from resident,
@@ -148,9 +170,10 @@ The page tool returns a plain `ToolMessage` so the conversation continues.
 aware optional due date and the newest visible human message's card marks. A
 supported card ends the turn with one issuing-message-scoped ToolMessage; missing support or
 Just answer returns model guidance and continues. It creates no Work/thread/run,
-performs no service call and grants no authority. Normal instance chat assembly
-offers it only when the adopted definition enables Work. The adapter decides
-card support from current Use+Inspect for each actual message.
+performs no service call and grants no authority. Every normal instance chat
+offers it. `files` names paths under the run's `workspace_path`, copied on
+confirmation. The adapter decides
+card support from current access for each actual message.
 `chat_tools(execution)` registers `show_web_page` for normal instance conversations in lead
 assembly, before tool authorization; Work attempts and subagents do not receive it.
 
@@ -247,6 +270,36 @@ with the shared confined scanner and no text cache. Revalidate execution after
 scanning; drain cancellation before releasing the Home admission. Missing or
 unavailable roots cannot prove an empty inventory. This evidence grants no export.
 
+A person reaches a synth's files only through a place of `areas.py`: the library,
+one conversation's folder, one assignment's folder, or the owner's `before-upgrade`.
+Each route checks that place's rule inside the storage transaction that reads or
+writes, acts as `agent_access.area`, follows no link and is confined to the place;
+`SpaceRegistry` answers a Home to every person as an unknown Space. Library records
+are written by `library.confirmed` in the transaction that confirms the file change.
+
+`upgrade_move.py` moves every top-level entry of a Home that an earlier release
+filled (all but `.agent-skill-packages`) into `before-upgrade/`, recorded first in
+`control/synth-upgrade-move.json` (`spaces/upgrade_record.py`), then by receipted,
+no-replace host renames with a fresh operation each, so a rerun after any stop
+ends the same. It runs only while no attachment of the Home is unfenced and nothing
+else is pending; a record that cannot be read waits and is never taken for absent.
+Until the record says complete, `require_moved` refuses runs and every person's
+file route with `storage-busy`, except the two recovery routes; a change pending
+from before is the owner's alone (place `before-upgrade`). New slots are bound with
+a complete record. `earlier_files.py` resolves what was stored before: old presented
+`outputs` paths only for a path a `run.delivery` event of that thread records, and
+stored Work sources through `landed`, except `library/` and `assignments/`. Stored
+paths are never rewritten.
+
+A run works in its own folder (`AgentExecution.thread_paths`: `conversations/<thread>`,
+or `assignments/<work>` for an attempt, plus `library_path`); it presents and stores
+real paths there or in the library only. `library_save.save` is the one host save
+behind the button, the `save_to_library` tool and the owner's earlier-files save.
+`conversation_folders.py` removes a deleted conversation's folder, by binding only.
+Its maintenance pass pages `conversations/` by name (`SpaceFiles.directory_names`),
+a bounded number of pages per pass, and goes on after the last name read in the next
+pass (`ExecutionStatus.folder_resume`), so a Home with thousands of folders is covered.
+
 `agent_files.py` owns direct host Home mutations through existing `SpaceFiles`:
 resident actor, human provenance, bounded bytes and immutable operation receipts.
 Read file outcomes only for the current Home generation and original requester.
@@ -261,46 +314,56 @@ Public skill scope is read-only and excludes private/legacy/integration storage,
 including late activation and primed caches. Capture bounded public bytes and record
 their native revision separately from live host activation. Home copies are mutable
 data, not authority or immutable execution evidence. Instance DeerMem facts and
-all summaries use SQL through the portable storage port, with explicit current
-Inspect and execution Use. Never substitute user IDs or disk indexes.
+all summaries use SQL through the portable storage port, under current
+access to the synth. Never substitute user IDs or disk indexes. A synth has one
+memory, used in every run whoever sends it, and read or changed only by its owner
+(`owner_gate.py`; the memory routes answer `not-owner`, and `ownerless` on a synth
+without an owner). `InstanceMemory.manager` binds a run's manager as a synth's
+(`with_storage(storage, synth=True, brief=...)`): the run is given no summary of anyone
+(`get_context`), the step that writes the memory labels each turn with its sender,
+writes no summary and is told the brief of the revision the run was admitted with;
+the owner's routes bind no brief. A fact's source reaches the owner only as
+`conversation`, `assignment` or `manual`, never a thread id. The stamp
+(`sender_id`, `sender_name`) is the only source of who sent a message; `middleware.py`
+gives it to the model as data in the call's own copy, which keeps the person's text as
+its original so that neither the checkpoint nor the journal holds the line
+(`tests/test_synth_sender_names.py`). `hidden_context.py` leaves the memory and the
+reminders out of every read of a synth's thread, streams included; it knows them by the
+host's flag alone, never by an id, which the sender chooses.
 Resource→thread→instance locks admit snapshots/commits; release before extraction.
 Capture epoch when queued and retain it across retries. Clear/import retire old
 epochs atomically; lifecycle generations and conversation tombstones reject stale
-writes. Use-only/disabled/unsupported scopes have no memory fallback. Queues stay
+writes. Disabled/unsupported scopes have no memory fallback. Queues stay
 owned through completion and shared-budget shutdown; do not prune live run queues.
 Scheduling and a separate storage ACL engine stay outside this module.
 
 `change(host_admission=...)` adds a trusted borrowed-session condition under the
 Home→instance locks during withdrawal and finalization; it never replaces current
-human or Manage checks. The operator CLI uses it for orphan recovery and
-retains immutable intent/handoff events in the Home's existing event stream.
-Reserve generation room before publishing recovery grants. Exact partial retries
-must preserve target, host, original facts, grants and lifecycle attribution.
+human or owner checks.
 
-Lifecycle uses the host-only callback inside qualified attachment retirement:
+Lifecycle actions are `suspend`, `restore`, `delete`, `adopt` and `grant`. Lifecycle uses the host-only callback inside qualified attachment retirement:
 resource→attachment→instance, capture exact intent/IDs and withdraw generation
 before effects. Pending never proves containment. Empty/completed retries never
-retire replacements; finalization proves captured IDs fenced under current Manage
-and Inspect before reconciling Home generation. Delete commits both tombstones and
+retire replacements; finalization proves captured IDs fenced under current
+ownership before reconciling Home generation. Delete commits both tombstones and
 the false-retention event atomically; Gateway then makes one guarded host release.
-Deleted agents cannot restore. Preserve current rights on other restores.
-Company delegates resolve exact intents with original
-actor plus resolver attribution; personal intents remain actor-bound. Fresh adoption
+Deleted agents cannot restore; only the owner's own recorded operation is answered
+again. Preserve current rights on other restores.
+The current owner resolves exact intents with original
+actor plus resolver attribution. Fresh adoption
 requires current ownership; retry uses the committed immutable snapshot. Rename
 must reject pending lifecycle intents. Explicit company targets copy approved
 business data, then use existing resource/memory transfer; no private inheritance.
 
-Manage + Inspect may abandon only after captured and current attachments are fenced.
-Keep original attribution and suspended status. Grant actions map Inspect to17,
-Inspect+Manage to27, otherwise0; write Home access before instance membership.
-Abandon resets from current membership, removing retired recipients. Fence caller
-generation before compensation, then recheck membership/file grants under Home→instance
-locks. Failure stays pending. Borrow human reads; never nest pool checkouts.
+The owner may abandon only after captured and current attachments are fenced.
+Keep original attribution and suspended status. `grant` writes or removes one row:
+its `permissions` is nonzero to share, zero to remove, and no Home grant follows.
+Borrow human reads; never nest pool checkouts.
 `only_if_idle` checks actual registry run IDs first in withdrawal, never stored
 identity or broad reservations. Generic Space grants cannot bypass live ownership.
 Existing-chat legacy actions need a positive unbound lookup.
 
-The authority middleware adds the current AI employee display name only as
+The authority middleware adds the current synth display name only as
 sanitized transient human-role data; never interpolate editable identity into
 system text or persist this projection in checkpoints. Scope disclosures do not
 include principal IDs, grants, credentials or host paths.
@@ -324,25 +387,32 @@ denials retain the private 404 envelope. Work context selects the newest
 changes-requested/accept/cancel/reopen event by revision: only changes-requested
 retains the attributed note, through later edits. This context grants no authority.
 
-`AgentWork` owns obligations and human commands; `WorkExecution` owns host attempts. Current Inspect
-filters before pagination; delegation/factual input adds Use, management adds
-Manage, and HTTP read/write ceilings remain independent. Never add status,
+`AgentWork` owns obligations and human commands; `WorkExecution` owns host attempts. Current access
+filters before pagination and admits delegation and activation; everything else is the
+owner's (`NotOwner`, `Ownerless`), and HTTP read/write ceilings remain independent. Never add status,
 outcome, attempt or activation writes to the human command DTO. `work_policy`
 is human-managed and becomes effective only through existing definition adoption;
-model self-update cannot change it or synthesize defaults into old snapshots.
+its `enabled` is not read and a brief without one has its defaults.
+Model self-update cannot change it or synthesize defaults into old snapshots.
 
-`stop` requires Inspect and Manage, or Use by the named attempt's requester,
+`AgentConversations.assignment` finds or starts an assignment's one conversation
+(kind `assignment`, no participant); `activate_work` runs every attempt there after
+`require_startable`. `refuse_typing` guards it at the thread gate and in `start_run`.
+`work_files.py` copies a conversation's files into `assignments/<id>/`; ids derive
+from the request, so a repeat copies nothing.
+
+`stop` requires the owner, or access by the named attempt's requester,
 plus `runs:cancel`, including receipt replay. Only starting/running attempts
 accept new stops. Both HTTP and human-input plugin callers pass the validated
 attempt id to cancellation dispatch; never cancel a newer attempt on replay.
 Stopping preserves the assignment. Confirmed nonsuccess becomes cancelled;
 uncertain cleanup stays uncertain and success may win.
 `attempt_for_stop` is a drained read of one original Work attempt under current
-Manage+Inspect or its requester's Use+Inspect. Missing evidence never means settled.
+ownership or its requester's access. Missing evidence never means settled.
 
 Runtime network rules live in `runtime.py`; sandbox middleware calls its three
 helpers. Work/unattended/subagent calls deny and mark their own tool result;
-only interactive human managers receive an agent card, with temporary access.
+only the owner, in an interactive conversation, receives an agent card, with temporary access.
 The instance provider delegates network mode, TTL, event claims, pending denials
 and decisions to its baseline. Event and decision operations accept only its
 prepared sandbox ID; another sandbox or absent baseline yields no authority.
@@ -354,9 +424,10 @@ Mutations reserve the SQLite writer or lock sorted source resources → instance
 → Work. Capture persisted decision sources before locking and compare them again
 under the parent/Work locks. Idempotency binds instance/actor-kind/actor/Work/exact
 request and rechecks current authority before returning a redacted receipt.
-Sources are bounded Space locators, admitted against the current Inspect audience;
-every current/history/retry projection rechecks source READ. No automatic source
-content copying or file-version claim. Plain-text human input is an explicit
+Sources are bounded Space locators, given only under `library/`, an assignment's
+folder or a company Space everyone with access reads (`source-not-shared`); what an
+assignment holds already is not tested again and stops nothing.
+Every current/history/retry projection rechecks source READ. No file-version claim. Plain-text human input is an explicit
 shared disclosure, never a canonical decision by implication.
 
 Assignment changes supersede blockers; typed blocker/outcome/review payloads bind
@@ -364,8 +435,7 @@ exact assignment revisions. Outcome acceptance requires a matching reconciled
 attempt and exact evidence-set revision, with explicit statement-only review.
 Current contents remain unchecked. Changes requested/Reopen clear current bindings
 and retain event history. Historical projections do not graft on a newer attempt.
-Policy removal preserves authorized history and management. The additive0038
-migration registers Work/attempt/event tables. Explicit activation reserves attempts
+The additive0038 migration registers Work/attempt/event tables. Explicit activation reserves attempts
 before existing run admission. See `docs/AGENT_WORK.md`.
 
 `HumanInput` qualifies only Work as its source. One live request per Work matches
@@ -374,14 +444,13 @@ responses append against request/assignment revisions, while decisions fence the
 row and exact response set. All canonical Work commands synchronize closure inside
 their transaction, including legacy endpoints. Linked blockers reject legacy input.
 Decision locks include original and response-attached sources before instance/Work.
-Read state is separate. Current lifecycle/grants gate responses and inbox counts;
-recipient eligibility never grants access or silently follows supervisor changes.
-History remains inspectable. No request path invokes run or filesystem effects.
+Read state is separate. A question goes to whoever owns the synth when it is read:
+nothing writes its stored recipient, and `HumanInputRequestRow.recipient_id` derives
+the owner for the Telegram cards. Routes return `HumanInput.public`. History remains inspectable. No request path invokes run or filesystem effects.
 `AgentWork.list_page` and `HumanInput.list_page` use scoped creation-time/id
 cursors with a fixed aware horizon and current authority on every page. Request
 views filter before page counting and scan hidden batches through exhaustion.
 Existing list routes retain their contracts; cursors never grant access.
-Recipient eligibility borrows the caller's SQL session for account reads.
 `AgentWork.delegate`/`command`, `HumanInput.respond` and `HumanInput.command` accept an optional trusted
 `admission(session)` condition. It borrows the domain writer after exact receipt
 lookup and source/parent locking, then repeats after projection before commit.
@@ -390,10 +459,10 @@ Exact receipt replay is read-only and bypasses fresh-effect admission. Callbacks
 must not open a nested session or acquire resources ahead of the locked parent.
 See `docs/HUMAN_INPUT_REQUESTS.md`; additive0039 owns the four new tables.
 
-Work attempts bind the exact host run before native dispatch. Current Use+Inspect,
-mandate, assignment, source and destination audience checks apply before every
-model/tool call; row-only progress does not retire the attempt. Mark protected
-context independently of memory. `read_work_context` pages replies; `report_work`
+Work attempts bind the exact host run before native dispatch. Current access,
+mandate and assignment checks apply before every
+model/tool call; row-only progress does not retire the attempt.
+`read_work_context` pages replies; `report_work`
 is host-capability bound, with nonhuman attribution and exact idempotent intent.
 Factual assessment/revision acknowledges every response. Derived Work is bounded
 by adopted policy and awaits separate activation. No human authority is model-writable.
@@ -402,7 +471,7 @@ Candidate promotion follows durable terminal success and confirmed owned command
 cleanup, SDK closure and no unresolved transport/session evidence. Refresh locked
 Work rows after pre-lock snapshots. SDK close or a lease alone does not prove native
 containment. Late/reused terminal observations remain uncertain. Qualified recovery
-requires current Manage and Inspect, exact completed lifecycle scope and captured IDs fenced;
+requires current ownership, exact completed lifecycle scope and captured IDs fenced;
 it preserves effects/candidates without success. Additive0040 owns candidate/settled
 columns and request/event attribution; never rewrite0038/0039.
 
@@ -411,7 +480,7 @@ matching the native container's Bash capacity; preserve distinct persistent-shel
 headroom and scoped command cancellation.
 
 `AgentWork.count_active` owns a drained SQL read of durable unresolved attempts,
-with current Inspect in the aggregate itself. It has no page cap and does not
+with current access in the aggregate itself. It has no page cap and does not
 use process-local resident capacity as a count of assignments.
 
 `WorkExecution.reserve` accepts a prepared borrowed-writer `admission` for fresh

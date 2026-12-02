@@ -17,7 +17,6 @@ from test_telegram_supervisor import _supervisor_logging as _supervisor_logging
 
 from app.gateway.auth.models import User
 from app.gateway.auth.repositories.sqlite import SQLiteUserRepository
-from app.telegram_bots.authority import get_local_provider
 from app.telegram_bots.render import render
 from deerflow.agent_instances.human_input import HumanInput
 from deerflow.agent_instances.work import AgentWork
@@ -45,11 +44,11 @@ async def test_saved_stop_reports_current_permission(capture_environment, monkey
             account = await SQLiteUserRepository(e.e.sf).create_user(User(email="other-requester@example.com", password_hash="unusable-fixture", system_role="user"))
             actor = PrincipalRef("human", str(account.id))
             async with e.e.sf.begin() as writer:
-                writer.add(AgentInstanceGrantRow(instance_id=e.instance.id, user_id=actor.subject_id, permissions=3))
+                writer.add(AgentInstanceGrantRow(instance_id=e.instance.id, user_id=actor.subject_id))
         conversation = await e.app.state.agent_conversations.create(actor=actor, instance_id=e.instance.id, creation_id=uuid4().hex)
         execution = await e.app.state.agent_conversations.execution(actor=actor, thread_id=conversation["thread_id"])
         original = await WorkExecution(human.work).reserve(
-            execution=execution, work_id=work["id"], request=ActivateWork(operation_id=uuid4().hex, expected_revision=work["revision"], expected_assignment_revision=work["assignment_revision"], thread_id=execution.thread_id)
+            execution=execution, work_id=work["id"], request=ActivateWork(operation_id=uuid4().hex, expected_revision=work["revision"], expected_assignment_revision=work["assignment_revision"])
         )
         assert await e.channel.handle_update(Update.de_json(update_payload(7020, message_id=7020, account=PERSON, text="/work"), e.channel.bot))
         await e.channel._drain_ingress()
@@ -73,7 +72,7 @@ async def test_saved_stop_reports_current_permission(capture_environment, monkey
                     if loss == "paused":
                         (await writer.get(AgentInstanceRow, e.instance.id)).status = "suspended"
                     elif loss in {"inspect", "delayed-inspect", "manage"}:
-                        (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.link.owner_user_id))).permissions = 1 if loss != "manage" else 3
+                        await e.hold(writer, e.instance.id, e.link.owner_user_id, None if loss != "manage" else "shared")
                 capability = "runs:cancel" if loss in {"sealed-inspect", "sealed-preview-inspect", "restore"} else loss
                 if ":" in capability:
                     from deerflow.config.app_config import peek_loaded_app_config
@@ -115,7 +114,7 @@ async def test_saved_stop_reports_current_permission(capture_environment, monkey
                 assert all(not part.get("message_ids") and not part.get("dispatched_at") for part in canonical.parts)
                 if loss == "sealed-preview-inspect":
                     assert canonical.parts[-1].get("callback_group_id") is not None
-                (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.link.owner_user_id))).permissions = 1
+                await e.hold(writer, e.instance.id, e.link.owner_user_id, None)
             await e.host.notifications.chat.executions.observe(e.link, captured[0][0], guard=e.host.notifications.chat.guard(e.channel, e.link))
             monkeypatch.setattr(e.host.sender, "tick", tick)
         if loss == "delayed-inspect":
@@ -133,15 +132,15 @@ async def test_saved_stop_reports_current_permission(capture_environment, monkey
         key = (
             "agent.paused"
             if loss == "paused"
-            else "work.need_inspect"
+            else "access.agent_off"
             if loss in {"inspect", "sealed-inspect", "sealed-preview-inspect", "delayed-inspect"}
             else "stop.not_yours"
             if loss == "manage"
             else "tap.failed"
             if loss == "restore"
-            else "denied.other"
+            else "denied.permission"
         )
-        supervisor = await get_local_provider().get_user(e.instance.supervisor.subject_id)
+        supervisor = await e.owner_account()
         expected = render(key, "en-US", name=e.instance.name, product=e.host.product_name, person="other-requester@example.com", supervisor=str(supervisor.email))
         sent = [call.parameters["text"] for call in e.normal.calls[before:] if call.endpoint == "sendMessage"]
         async with e.e.sf() as reader:
@@ -166,5 +165,5 @@ async def test_saved_stop_reports_current_permission(capture_environment, monkey
         assert len(matching) == 1, (sent, act.reason, act.attempts)
         if loss == "restore":
             assert "Review the guide" in matching[0] and "Report verified gaps" in matching[0]
-            assert render("denied.other", "en-US", supervisor=str(supervisor.email)) not in sent
+            assert render("denied.permission", "en-US") not in sent
         assert render("stop.failed", "en-US") not in sent, sent

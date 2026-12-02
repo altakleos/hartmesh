@@ -5,6 +5,7 @@ from fastapi import APIRouter, Query, Request
 from app.gateway.authz import require_permission
 from app.gateway.routers.agent_instances import InstanceRoute, _service
 from app.gateway.routers.spaces import _actor
+from app.gateway.stored_sources import with_sources
 from deerflow.agent_instances.work import AgentWork
 from deerflow.agent_instances.work_contract import DelegateWork, WorkCommand
 from deerflow.agent_instances.work_execution_contract import ActivateWork
@@ -17,7 +18,6 @@ async def _work_capacity(agents, actor):
     from sqlalchemy import or_, select
 
     from deerflow.agent_instances import agent_access
-    from deerflow.agent_instances.contract import AgentPermission
     from deerflow.persistence.agent_instances.model import AgentInstanceRow
     from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkRow
 
@@ -34,17 +34,14 @@ async def _work_capacity(agents, actor):
         return capacity
     attempt_ids = {item["attempt_id"] for item in attempts if item.get("attempt_id") is not None}
     work_ids = {item["work_id"] for item in attempts if item.get("work_id") is not None}
-    person = agent_access.people()
     async with agents._sf() as session:
         rows = (
             await session.execute(
                 select(AgentWorkRow.id, AgentWorkRow.instance_id, AgentInstanceRow.name, AgentWorkRow.objective, AgentWorkAttemptRow.id, AgentWorkAttemptRow.requester_id, AgentWorkAttemptRow.created_at)
                 .join(AgentInstanceRow, AgentInstanceRow.id == AgentWorkRow.instance_id)
-                .join(person, person.instance_id == AgentInstanceRow.id)
                 .outerjoin(AgentWorkAttemptRow, AgentWorkAttemptRow.work_id == AgentWorkRow.id)
                 .where(
-                    person.user_id == actor.subject_id,
-                    agent_access.at_level(person, AgentPermission.INSPECT),
+                    agent_access.has_access(actor.subject_id),
                     or_(AgentWorkRow.id.in_(work_ids), AgentWorkAttemptRow.id.in_(attempt_ids)),
                 )
             )
@@ -66,6 +63,7 @@ async def _work_capacity(agents, actor):
 
 @router.get("/{instance_id}/work")
 @require_permission("agents", "read")
+@with_sources
 async def list_work(instance_id: str, request: Request, limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0, le=100000)):
     agents = await _service(request)
     actor = await _actor(request)
@@ -81,18 +79,21 @@ async def list_work(instance_id: str, request: Request, limit: int = Query(50, g
 @router.post("/{instance_id}/work", status_code=201)
 @require_permission("agents", "write")
 @require_permission("agents", "read")
+@with_sources
 async def delegate_work(instance_id: str, body: DelegateWork, request: Request):
     return await AgentWork(await _service(request)).delegate(actor=await _actor(request), instance_id=instance_id, request=body)
 
 
 @router.get("/{instance_id}/work/{work_id}")
 @require_permission("agents", "read")
+@with_sources
 async def get_work(instance_id: str, work_id: str, request: Request):
     return await AgentWork(await _service(request)).get(actor=await _actor(request), instance_id=instance_id, work_id=work_id)
 
 
 @router.get("/{instance_id}/work/{work_id}/history")
 @require_permission("agents", "read")
+@with_sources
 async def work_history(instance_id: str, work_id: str, request: Request, limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0, le=100000)):
     events = await AgentWork(await _service(request)).history(actor=await _actor(request), instance_id=instance_id, work_id=work_id, limit=limit, offset=offset)
     return {"events": events}
@@ -101,6 +102,7 @@ async def work_history(instance_id: str, work_id: str, request: Request, limit: 
 @router.post("/{instance_id}/work/{work_id}/commands")
 @require_permission("agents", "write")
 @require_permission("agents", "read")
+@with_sources
 async def command_work(instance_id: str, work_id: str, body: WorkCommand, request: Request):
     from app.gateway.work_execution import dispatch_work_stop, run_cancel_allowed
 
@@ -116,6 +118,7 @@ async def command_work(instance_id: str, work_id: str, body: WorkCommand, reques
 @require_permission("agents", "write")
 @require_permission("agents", "read")
 @require_permission("runs", "create")
+@with_sources
 async def activate_work(instance_id: str, work_id: str, body: ActivateWork, request: Request):
     from app.gateway.work_execution import activate_work as activate
 

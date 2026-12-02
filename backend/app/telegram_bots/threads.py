@@ -235,7 +235,7 @@ class ThreadCoordinator:
                         await self._dispatch(attempt, preparation, "threads:write")
                         response = await await_drained(
                             self.authority.app.state.agent_conversations.create(
-                                actor=PrincipalRef("human", link.owner_user_id), instance_id=link.agent_ref, thread_id=identity, creation_id=preparation.creation_id, metadata={"channel_source": metadata["channel_source"]}
+                                actor=PrincipalRef("human", link.owner_user_id), instance_id=link.agent_ref, kind="telegram", thread_id=identity, creation_id=preparation.creation_id, metadata={"channel_source": metadata["channel_source"]}
                             )
                         )
                     else:

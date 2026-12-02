@@ -11,6 +11,7 @@ from __future__ import annotations
 import ctypes
 import errno
 import hashlib
+import heapq
 import os
 import re
 import stat
@@ -76,6 +77,14 @@ def _path(value: str, *, allow_root: bool = False) -> str:
     if any(part in ("", ".", "..") for part in value.split("/")):
         raise UnsafeSpacePath("Use an unambiguous resource-relative path")
     return value
+
+
+def _representable(name: str) -> bool:
+    try:
+        _path(name)
+    except UnsafeSpacePath:
+        return False
+    return True
 
 
 def _openat2(root_fd: int, path: str, flags: int, *, follow_symlinks: bool = True) -> int:
@@ -221,6 +230,24 @@ class ConfinedFilesystem:
             os.close(fd)
         return sorted(entries, key=lambda entry: entry.name), truncated
 
+    def directory_names(self, path: str, *, after: str = "", limit: int = 500) -> tuple[list[str], bool]:
+        """The names of the folders in a directory that sort after ``after``, at most ``limit``, in order.
+
+        The second value is whether more follow. Reading all of a large directory takes
+        successive calls, each continuing after the last name of the one before; every
+        call reads the directory again and keeps only one page of names. Files, links
+        and names that cannot be paths are left out.
+        """
+        if type(limit) is not int or not 1 <= limit <= 500 or not isinstance(after, str):
+            raise ValueError("Directory names require a limit between 1 and 500 and a name")
+        fd = self._open(path, os.O_RDONLY | os.O_DIRECTORY, allow_root=True, follow_symlinks=False)
+        try:
+            with os.scandir(fd) as directory:
+                names = heapq.nsmallest(limit + 1, (child.name for child in directory if child.name > after and _representable(child.name) and child.is_dir(follow_symlinks=False)))
+        finally:
+            os.close(fd)
+        return names[:limit], len(names) > limit
+
     @staticmethod
     def _check_read_limit(max_bytes):
         if type(max_bytes) is not int or not 1 <= max_bytes <= 64 * 1024 * 1024:
@@ -349,7 +376,7 @@ class ConfinedFilesystem:
         operation = getattr(libc, "renameat2", None)
         if operation is None:
             raise FilesystemUnavailable("Atomic no-replace publication requires Linux renameat2")
-        result = operation(source_fd, ctypes.c_char_p(source.encode("utf-8")), destination_fd, ctypes.c_char_p(destination.encode("utf-8")), 1)
+        result = operation(source_fd, ctypes.c_char_p(os.fsencode(source)), destination_fd, ctypes.c_char_p(os.fsencode(destination)), 1)
         if result:
             error = ctypes.get_errno()
             if error == errno.EEXIST:
@@ -380,12 +407,31 @@ class ConfinedFilesystem:
         finally:
             os.close(parent)
 
+    def move_node(self, source_fd: int, name: str, destination_fd: int, new_name: str, *, into_descendant: bool = False) -> None:
+        """Rename without replacing. A folder its owner may not write moves too: its new parent is written into it."""
+        try:
+            return self._rename_no_replace(source_fd, name, destination_fd, new_name, into_descendant=into_descendant)
+        except PermissionError:
+            node = os.open(name, os.O_PATH | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=source_fd)
+            try:
+                metadata = os.fstat(node)
+                if not stat.S_ISDIR(metadata.st_mode) or metadata.st_uid != os.geteuid() or metadata.st_mode & 0o200:
+                    raise
+                mode = stat.S_IMODE(metadata.st_mode)
+                os.chmod(f"/proc/self/fd/{node}", mode | 0o200)
+                try:
+                    self._rename_no_replace(source_fd, name, destination_fd, new_name, into_descendant=into_descendant)
+                finally:
+                    os.chmod(f"/proc/self/fd/{node}", mode)
+            finally:
+                os.close(node)
+
     def rename(self, source: str, destination: str) -> None:
         source_fd, name = self._parent(source)
         destination_fd = None
         try:
             destination_fd, new_name = self._parent(destination)
-            self._rename_no_replace(source_fd, name, destination_fd, new_name, into_descendant=destination.startswith(source + "/"))
+            self.move_node(source_fd, name, destination_fd, new_name, into_descendant=destination.startswith(source + "/"))
             self.published_action = "rename"
             os.fsync(source_fd)
             os.fsync(destination_fd)

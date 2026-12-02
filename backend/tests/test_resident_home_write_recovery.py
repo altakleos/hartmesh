@@ -46,6 +46,8 @@ async def turns(execution, fixture, monkeypatch):
     agents, authority = service.agents, admitted.authority
     second = await create(agents, custody="company")
     chat = await authority.create(actor=ALICE, instance_id=second.id, creation_id=operation())
+    # The admitted work's own conversation belongs to an assignment, which nobody types into.
+    ordinary = await authority.create(actor=ALICE, instance_id=admitted.instance.id, creation_id=operation())
     request, _, _ = _make_start_run_persistence_context()
     state = request.app.state
     state.agent_conversations = authority
@@ -59,7 +61,7 @@ async def turns(execution, fixture, monkeypatch):
     host.admission.open(host.provider)
     host._startup_settled = True
     agents.execution_probe = lambda instance_id: module.execution_state(app, instance_id)
-    monkeypatch.setattr(module, "get_agents_api_config", lambda: SimpleNamespace(enabled=True, ai_assistants_per_user=2, ai_employees=2))
+    monkeypatch.setattr(module, "get_agents_api_config", lambda: SimpleNamespace(enabled=True, synths=4, synths_per_user=2))
     monkeypatch.setattr(module, "hold_present", lambda: False)
     monkeypatch.setattr(runtime, "qualified_attachments", AsyncMock(return_value=(host.provider, mounts)))
     monkeypatch.setattr(agents.files, "quota", AsyncMock(return_value={"available_bytes": 2 << 30, "available_inodes": 50000}))
@@ -92,7 +94,7 @@ async def turns(execution, fixture, monkeypatch):
     set_app_config(config)
     try:
         assert await host.reconcile()
-        yield SimpleNamespace(turn=turn, other=chat["thread_id"], original=admitted, files=agents.files, host=host, claim=claim, adapter=adapter, sessions=sessions)
+        yield SimpleNamespace(turn=turn, other=chat["thread_id"], ordinary=ordinary["thread_id"], original=admitted, files=agents.files, host=host, claim=claim, adapter=adapter, sessions=sessions)
     finally:
         reset_current_user(token)
         reset_app_config()
@@ -220,9 +222,9 @@ async def test_refused_turns_do_not_renew_a_retained_workspace(turns):
         session.add(SpaceFileOperationRow(space_id=home, operation_id=operation(), actor_kind="human", actor_id="alice", generation=admitted.home_generation, phase="pending", request={"action": "remove", "path": "old"}))
     for now in (605, 1205, 1806):
         assert await turns.host.reconcile()
-        record = await turns.turn(admitted.thread_id)
+        record = await turns.turn(turns.ordinary)
         assert record.status == RunStatus.error and record.stop_reason == "storage-busy", record.error
         await registry.reap()
     assert turns.claim.container_id not in turns.adapter.containers
     assert await turns.files.settle_interrupted() == 1
-    assert (await turns.turn(admitted.thread_id)).status == RunStatus.success
+    assert (await turns.turn(turns.ordinary)).status == RunStatus.success

@@ -1,10 +1,6 @@
 import { awaitAbortable } from "@/core/api/abort";
 import { fetch } from "@/core/api/fetcher";
-import {
-  readSpaceText,
-  spaceFileURL,
-  StorageRequestError,
-} from "@/core/spaces/api";
+import { StorageRequestError } from "@/core/spaces/api";
 
 /** Reads may race a direct file replacement. Only a 409 receives one retry. */
 export async function retryFileRead<T>(
@@ -31,16 +27,6 @@ export async function retryFileRead<T>(
     signal.throwIfAborted();
     return awaitAbortable(read(), signal);
   }
-}
-export function readAgentText(home: string, path: string, signal: AbortSignal) {
-  return retryFileRead(() => readSpaceText(home, path, signal), signal);
-}
-export function downloadAgentFile(
-  home: string,
-  path: string,
-  signal: AbortSignal,
-) {
-  return downloadAgentURL(spaceFileURL(home, path, true), signal);
 }
 export function downloadAgentURL(url: string, signal: AbortSignal) {
   return retryFileRead(async () => {

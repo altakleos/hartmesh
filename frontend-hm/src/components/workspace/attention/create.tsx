@@ -5,18 +5,15 @@ import { useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { usePersonName } from "@/components/workspace/person-name";
 import {
   InstanceApiError,
   operationID,
   type WorkRecord,
-  type AgentInstance,
 } from "@/core/agent-instances/api";
+import type { SynthView } from "@/core/agent-instances/synths";
 import { createInput, type CreateInput } from "@/core/attention/api";
 import { useI18n } from "@/core/i18n/hooks";
 import { useSpaceActionSignal } from "@/core/spaces/lifetime";
-
-import { InputRecipientSelect } from "./recipient-select";
 
 export function RequestInput({
   record,
@@ -27,17 +24,15 @@ export function RequestInput({
   record: WorkRecord;
   manager: boolean;
   disabled: boolean;
-  instance: Pick<AgentInstance, "name" | "supervisor">;
+  instance: Pick<SynthView, "name" | "sharing">;
 }) {
   const { t } = useI18n();
   const c = t.attention;
-  const supervisor = usePersonName(instance.supervisor.subject_id) ?? "…";
   const client = useQueryClient();
   const capture = useSpaceActionSignal();
   const [question, setQuestion] = useState(""),
     [reason, setReason] = useState(""),
     [expected, setExpected] = useState(""),
-    [recipient, setRecipient] = useState(""),
     [choices, setChoices] = useState("");
   const [purpose, setPurpose] = useState<"information" | "decision">(
     "information",
@@ -47,8 +42,6 @@ export function RequestInput({
   const [error, setError] = useState("");
   const busy = useRef(false);
   const [working, setWorking] = useState(false);
-  const [recipientValid, setRecipientValid] = useState(true);
-  const [expanded, setExpanded] = useState(false);
   async function send(body: CreateInput) {
     if (busy.current) return;
     busy.current = true;
@@ -93,21 +86,14 @@ export function RequestInput({
       {manager &&
         !record.human_input_request_id &&
         ["open", "submitted"].includes(record.status) &&
-        record.work_enabled &&
         !record.needs_mandate_reconciliation && (
-          <details onToggle={(event) => setExpanded(event.currentTarget.open)}>
+          <details>
             <summary>{c.create}</summary>
             <form
               className="flex flex-col gap-2"
               onSubmit={(e) => {
                 e.preventDefault();
-                if (
-                  !recipientValid ||
-                  disabled ||
-                  working ||
-                  pending ||
-                  basis !== record.revision
-                )
+                if (disabled || working || pending || basis !== record.revision)
                   return;
                 void send({
                   operation_id: operationID(),
@@ -121,7 +107,6 @@ export function RequestInput({
                     .split("\n")
                     .map((x) => x.trim())
                     .filter(Boolean),
-                  ...(recipient ? { recipient_id: recipient } : {}),
                 });
               }}
             >
@@ -131,7 +116,9 @@ export function RequestInput({
                 }
                 className="space-y-2"
               >
-                <p>{c.shared(instance.name)}</p>
+                {instance.sharing === "shared" && (
+                  <p>{c.shared(instance.name)}</p>
+                )}
                 {record.status === "open" && (
                   <label>
                     {c.purpose}
@@ -173,15 +160,6 @@ export function RequestInput({
                     onChange={(e) => setExpected(e.target.value)}
                   />
                 </label>
-                <InputRecipientSelect
-                  instance={record.instance_id}
-                  purpose={record.status === "submitted" ? "review" : purpose}
-                  enabled={manager && expanded}
-                  value={recipient}
-                  choose={setRecipient}
-                  validity={setRecipientValid}
-                  defaultLabel={c.recipientDefault(supervisor)}
-                />
                 <label>
                   {c.choices}
                   <textarea
@@ -190,9 +168,7 @@ export function RequestInput({
                     onChange={(e) => setChoices(e.target.value)}
                   />
                 </label>
-                <Button type="submit" disabled={!recipientValid}>
-                  {c.create}
-                </Button>
+                <Button type="submit">{c.create}</Button>
               </fieldset>
             </form>
             {basis !== record.revision && !pending && (

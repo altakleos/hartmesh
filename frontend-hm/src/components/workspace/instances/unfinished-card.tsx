@@ -5,12 +5,12 @@ import { useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import * as api from "@/core/agent-instances/api";
+import { createSynth } from "@/core/agent-instances/synths";
 import {
   clearCreation,
   matchesCreation,
   readCreation,
 } from "@/core/agent-instances/unfinished";
-import { deleteAgent } from "@/core/agents/api";
 import { awaitAbortable } from "@/core/api/abort";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useI18n } from "@/core/i18n/hooks";
@@ -29,7 +29,7 @@ export function UnfinishedCard({
   providerName,
   supportURL,
 }: {
-  entry: Pick<api.UnfinishedCreation, "id" | "name" | "custody">;
+  entry: { id: string; name: string };
   executable: boolean;
   notice?: React.ReactNode;
   refresh: () => void;
@@ -60,36 +60,19 @@ export function UnfinishedCard({
     const signal = captureSignal();
     try {
       if (remove) {
-        let existed = true;
         try {
           await awaitAbortable(api.removeUnfinished(entry.id, signal), signal);
         } catch (error) {
-          if (error instanceof api.InstanceApiError && error.status === 404)
-            existed = false;
-          else throw error;
+          if (!(error instanceof api.InstanceApiError && error.status === 404))
+            throw error;
         }
         signal.throwIfAborted();
-        if (request) {
-          clearCreation(user.id);
-          if (existed && request.definition_name) {
-            const deadline = AbortSignal.any([
-              signal,
-              AbortSignal.timeout(20_000),
-            ]);
-            await awaitAbortable(
-              deleteAgent(request.definition_name, deadline),
-              deadline,
-            ).catch(() => undefined);
-            signal.throwIfAborted();
-          }
-        }
+        if (request) clearCreation(user.id);
         setRemoved(true);
         refresh();
       } else if (request) {
         const created = await awaitAbortable(
-          request.copy_of === null
-            ? api.createInstance(request.body, signal)
-            : api.createCompanyCopy(request.copy_of, request.body, signal),
+          createSynth(request, signal),
           signal,
         );
         signal.throwIfAborted();
@@ -127,20 +110,8 @@ export function UnfinishedCard({
       } else if (!remove && request) {
         if (error instanceof api.InstanceApiError) {
           clearCreation(user.id);
-          if (request.definition_name) {
-            const deadline = AbortSignal.any([
-              signal,
-              AbortSignal.timeout(20_000),
-            ]);
-            await awaitAbortable(
-              deleteAgent(request.definition_name, deadline),
-              deadline,
-            ).catch(() => undefined);
-          }
-          if (!signal.aborted) {
-            setFailure({ type: "refused", error });
-            refresh();
-          }
+          setFailure({ type: "refused", error });
+          refresh();
         } else setFailure({ type: "unconfirmed" });
       } else setMessage(copy.operationError);
     } finally {
@@ -184,9 +155,7 @@ export function UnfinishedCard({
       {failure && (
         <CreationFailureNotice
           failure={failure}
-          kind={entry.custody}
           name={entry.name}
-          unfinishedName={entry.name}
           providerName={providerName}
           supportURL={supportURL}
         />

@@ -14,12 +14,12 @@ from _telegram_repository_test_support import db as db
 from sqlalchemy import delete, select, update
 from test_telegram_instance_publication import publication as publication
 
-from deerflow.agent_instances.contract import AgentPermission
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentInstanceRow
+from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.base import Base
 from deerflow.persistence.spaces.files import SpaceBackingRow, SpaceFileOperationRow
 from deerflow.persistence.spaces.lifecycle import SpaceAttachmentRow, SpaceBackupRow, SpaceMountRow, StorageHostReplacementRow
 from deerflow.persistence.spaces.model import SpaceEventRow, SpaceGrantRow, SpaceRow
+from deerflow.spaces import upgrade_record
 from deerflow.spaces.contract import Custody, MutationMode, Permission, PrincipalRef
 from deerflow.spaces.principals import HostPrincipalResolver
 from deerflow.spaces.registry import SpaceRegistry
@@ -55,12 +55,17 @@ async def prepare_file_home(e, tmp_path, monkeypatch):
     files = SpaceFiles(registry, catalog)
     actor = PrincipalRef("human", e.link.owner_user_id)
     home = await files.create(actor=actor, name="File admission Home", custody=Custody.personal(actor), mode=MutationMode.NATIVE)
-    view = await agents.get(actor=actor, instance_id=e.link.agent_ref, permission=AgentPermission.USE)
+    view = await agents.get(actor=actor, instance_id=e.link.agent_ref)
     await registry.set_grant(actor=actor, space_id=home.id, expected_generation=home.generation, subject=view.principal, permissions=Permission.READ | Permission.WRITE | Permission.EXPORT, acknowledge_existing_data=True)
     async with e.db.sessions.begin() as writer:
         await writer.execute(update(AgentInstanceRow).where(AgentInstanceRow.id == view.id).values(home_id=home.id))
         await writer.execute(delete(SpaceGrantRow).where(SpaceGrantRow.space_id == home.id, SpaceGrantRow.principal_kind == "human"))
     agents.files = files
+    async with e.db.sessions() as reader:
+        slot = await reader.scalar(select(SpaceBackingRow.slot_id).where(SpaceBackingRow.space_id == home.id))
+    for folder in ("library", "conversations", "assignments"):
+        await asyncio.to_thread((catalog.verified[slot].data_path / folder).mkdir)
+    files.moved_homes[home.id] = upgrade_record.complete()
 
     async def quota(**kwargs):
         return {"available_bytes": 64 << 20, "available_inodes": 1024}
@@ -76,6 +81,42 @@ async def prepare_file_home(e, tmp_path, monkeypatch):
     return e
 
 
+async def test_the_first_file_of_a_chat_starts_the_conversation_its_first_message_goes_on_in(file_admission):
+    """A file can arrive before any message. Nobody else is in that conversation, and a deleted one is not used again."""
+    from app.telegram_bots.instance_file_authority import prepare_file_write
+    from deerflow.persistence.agent_instances.model import AgentConversationParticipantRow, AgentConversationRow
+    from deerflow.persistence.channel_connections.model import ChannelConversationRow
+    from deerflow.persistence.thread_meta.model import ThreadMetaRow
+
+    e = file_admission
+    access = await prepare_file_write(e.live.authority, e.link, current=lambda: e.active[0])
+    assert await access.conversation() == e.thread_id
+    async with e.db.sessions.begin() as writer:
+        await writer.execute(delete(ChannelConversationRow))
+    started = await access.conversation()
+    assert started != e.thread_id and started == await access.conversation()
+    async with e.db.sessions() as reader:
+        binding = await reader.get(AgentConversationRow, started)
+        assert (binding.kind, binding.instance_id) == ("telegram", e.link.agent_ref)
+        people = (await reader.scalars(select(AgentConversationParticipantRow.user_id).where(AgentConversationParticipantRow.thread_id == started))).all()
+        assert people == [e.link.owner_user_id]
+        mapped = await reader.scalar(select(ChannelConversationRow))
+        assert (mapped.thread_id, mapped.external_conversation_id, mapped.connection_id) == (started, str(e.link.chat_id), e.link.connection_id)
+    async with e.db.sessions.begin() as writer:
+        await writer.execute(delete(ThreadMetaRow).where(ThreadMetaRow.thread_id == started))
+    after = await access.conversation()
+    assert after not in (started, e.thread_id)
+    with io.BytesIO(b"document") as content:
+        result = await access.apply(operation_id=uuid4().hex, name="report.pdf", content=content, size=8)
+    assert result.path == f"conversations/{after}/uploads/report.pdf"
+    async with e.db.sessions.begin() as writer:
+        (await writer.get(AgentConversationParticipantRow, (after, e.link.owner_user_id))).left_at = datetime.now(UTC)
+    from deerflow.agent_instances.contract import AgentDenied
+
+    with io.BytesIO(b"document") as content, pytest.raises(AgentDenied):
+        await access.apply(operation_id=uuid4().hex, name="other.pdf", content=content, size=8, thread=after)
+
+
 async def test_use_only_put_is_direct_attributed_and_replayable_without_workspace(file_admission):
     from app.telegram_bots.instance_file_authority import prepare_file_write
 
@@ -86,7 +127,7 @@ async def test_use_only_put_is_direct_attributed_and_replayable_without_workspac
         result = await access.apply(operation_id=operation, name="report.pdf", content=content, size=8)
     with io.BytesIO(b"document") as content:
         again = await access.apply(operation_id=operation, name="report.pdf", content=content, size=8)
-    assert result == again and result.path == "uploads/report.pdf"
+    assert result == again and result.path == f"conversations/{e.thread_id}/uploads/report.pdf"
     assert await e.files.read(actor=access.instance.principal, space_id=e.home.id, path=result.path, max_bytes=20) == b"document"
     async with e.db.sessions() as reader:
         operation_row = await reader.get(SpaceFileOperationRow, (e.home.id, operation))
@@ -102,7 +143,7 @@ async def test_lost_use_precedes_readiness_and_home_diagnostics(file_admission, 
 
     e = file_admission
     async with e.db.sessions.begin() as writer:
-        await writer.execute(update(AgentInstanceGrantRow).values(permissions=2))
+        await writer.execute(e.db.access_lost())
 
     async def forbidden(*args, **kwargs):
         raise AssertionError("No storage fact may precede current Use")
@@ -122,7 +163,7 @@ async def test_prepared_file_access_rechecks_mutable_authority_in_write_transact
     access = await prepare_file_write(e.live.authority, e.link, current=lambda: e.active[0])
     async with e.db.sessions.begin() as writer:
         if change == "grant":
-            await writer.execute(update(AgentInstanceGrantRow).values(permissions=2))
+            await writer.execute(e.db.access_lost())
         elif change == "status":
             await writer.execute(update(AgentInstanceRow).values(status="suspended"))
         elif change == "generation":
@@ -155,7 +196,7 @@ async def test_use_withdrawn_after_receipt_preflight_cannot_write_bytes(file_adm
     async def put(**kwargs):
         entered.append(True)
         async with e.db.sessions.begin() as writer:
-            await writer.execute(update(AgentInstanceGrantRow).values(permissions=2))
+            await writer.execute(e.db.access_lost())
         return await original(**kwargs)
 
     monkeypatch.setattr(e.files, "put_unique", put)
@@ -188,7 +229,7 @@ async def test_refusal_after_file_intent_marks_only_that_write_failed(file_admis
                 if change == "space_grant":
                     await writer.execute(delete(SpaceGrantRow).where(SpaceGrantRow.space_id == e.home.id))
                 elif change == "use":
-                    await writer.execute(update(AgentInstanceGrantRow).values(permissions=2))
+                    await writer.execute(e.db.access_lost())
                 elif change == "policy":
                     writer.add(TelegramInstancePolicyRow(instance_id=e.link.agent_ref, policy="off", updated_by=e.link.owner_user_id, updated_at=datetime.now(UTC)))
                 else:

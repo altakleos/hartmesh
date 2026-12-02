@@ -10,25 +10,24 @@ from sqlalchemy import func, select
 from test_telegram_work_actions import actions as actions
 
 from deerflow.persistence.agent_instances.human_input import HumanInputEventRow, HumanInputRequestRow
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
+from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramBotLinkRow, TelegramInstancePolicyRow
 
 
+async def answer(e, operation_id):
+    return await e.acts.respond(e.link, operation_id=operation_id, request_id=e.request["id"], request_revision=1, assignment_revision=1, text="The current guide.")
+
+
 @pytest.mark.asyncio
-@pytest.mark.parametrize("change", ["recipient_grant", "recipient_disabled", "manager", "binding", "policy", "cancelled", "presentation"])
-async def test_route_effect_rolls_back_changes_during_final_provider_await(actions, monkeypatch, change):
+@pytest.mark.parametrize("change", ["shared", "removed", "owner_disabled", "binding", "policy", "cancelled", "presentation"])
+async def test_answer_rolls_back_changes_during_final_provider_await(actions, monkeypatch, change):
     from app.gateway import authz
-    from app.gateway.auth.models import User
     from deerflow.agent_instances.human_input import HumanInput
     from deerflow.authz.provider import AuthzDecision
     from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
     from deerflow.persistence.user.access import DisabledIdentityRow
 
-    e = actions
-    recipient = await e.live.users.create_user(User(email="effect-recipient@example.com"))
-    recipient_id, operation_id = str(recipient.id), uuid4().hex
-    async with e.db.sessions.begin() as writer:
-        writer.add(AgentInstanceGrantRow(instance_id=e.instance.id, user_id=recipient_id, permissions=3))
+    e, operation_id = actions, uuid4().hex
     current_writer = ContextVar("effect_test_writer", default=None)
     original = HumanInput._project
     changed = []
@@ -37,7 +36,7 @@ async def test_route_effect_rolls_back_changes_during_final_provider_await(actio
         result = await original(self, session, *args, **kwargs)
         # Activate the race only after this exact domain event exists in its
         # uncommitted service writer, never during journal/source preparation.
-        event = await session.scalar(select(HumanInputEventRow).where(HumanInputEventRow.operation_id == operation_id, HumanInputEventRow.action == "route"))
+        event = await session.scalar(select(HumanInputEventRow).where(HumanInputEventRow.operation_id == operation_id, HumanInputEventRow.action == "respond"))
         if event is not None:
             current_writer.set(session)
         return result
@@ -49,11 +48,10 @@ async def test_route_effect_rolls_back_changes_during_final_provider_await(actio
                 assert writer.in_transaction() and writer.is_active
                 changed.append(True)
                 now = datetime.now(UTC)
-                if change in {"recipient_grant", "manager"}:
-                    identity = recipient_id if change == "recipient_grant" else e.actor.subject_id
-                    (await writer.get(AgentInstanceGrantRow, (e.instance.id, identity))).permissions = 1 if change == "recipient_grant" else 3
-                elif change == "recipient_disabled":
-                    writer.add(DisabledIdentityRow(issuer=LOCAL_ACCOUNT_ISSUER, subject=recipient_id, disabled_at=now))
+                if change in {"shared", "removed"}:
+                    await e.db.hold(writer, e.instance.id, e.actor.subject_id, "shared" if change == "shared" else None)
+                elif change == "owner_disabled":
+                    writer.add(DisabledIdentityRow(issuer=LOCAL_ACCOUNT_ISSUER, subject=e.actor.subject_id, disabled_at=now))
                 elif change == "binding":
                     (await writer.get(TelegramBotLinkRow, e.link.id)).binding_generation += 1
                 elif change == "policy":
@@ -80,14 +78,13 @@ async def test_route_effect_rolls_back_changes_during_final_provider_await(actio
     e.live.config.authorization.enabled = True
     monkeypatch.setattr(authz, "_aget_cached_route_provider", prepared)
     monkeypatch.setattr(HumanInput, "_project", project)
-    result = await e.acts.route(e.link, operation_id=operation_id, request_id=e.request["id"], request_revision=1, recipient_id=recipient_id)
+    result = await answer(e, operation_id)
     assert changed
     assert result.state == "refused", result
     async with e.db.sessions() as reader:
         assert await reader.scalar(select(func.count()).select_from(HumanInputEventRow).where(HumanInputEventRow.operation_id == operation_id)) == 0
-        request = await reader.get(HumanInputRequestRow, e.request["id"])
-        assert request.recipient_id == e.actor.subject_id and request.request_revision == 1
-        assert (await reader.get(AgentInstanceGrantRow, (e.instance.id, recipient_id))).permissions == 3
+        assert (await reader.get(HumanInputRequestRow, e.request["id"])).state == "pending"
+        assert (await reader.get(AgentInstanceRow, e.instance.id)).owner_id == e.actor.subject_id
 
 
 @pytest.mark.asyncio
@@ -126,7 +123,7 @@ async def test_final_provider_wait_retains_binding_and_operation_locks(actions, 
     e.live.config.authorization.enabled = True
     monkeypatch.setattr(authz, "_aget_cached_route_provider", prepared)
     monkeypatch.setattr(HumanInput, "_project", project)
-    pending = asyncio.create_task(e.acts.route(e.link, operation_id=operation_id, request_id=e.request["id"], request_revision=1, recipient_id=e.actor.subject_id))
+    pending = asyncio.create_task(answer(e, operation_id))
     arrived = asyncio.create_task(entered.wait())
     try:
         await asyncio.wait({pending, arrived}, return_when=asyncio.FIRST_COMPLETED)
@@ -152,35 +149,26 @@ async def test_final_provider_wait_retains_binding_and_operation_locks(actions, 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("recovery", ["check", "reconcile_receipt"])
-async def test_receipt_recovery_ignores_withdrawn_fresh_route_authority(actions, monkeypatch, recovery):
-    from app.gateway.auth.models import User
+async def test_receipt_recovery_ignores_withdrawn_fresh_answer_authority(actions, monkeypatch, recovery):
     from app.telegram_bots import work_effect_authority
     from deerflow.agent_instances.human_input import HumanInput
-    from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
-    from deerflow.persistence.user.access import DisabledIdentityRow
 
     e, operation_id = actions, uuid4().hex
-    user = await e.live.users.create_user(User(email="receipt-recipient@example.com"))
-    recipient_id = str(user.id)
-    async with e.db.sessions.begin() as writer:
-        writer.add(AgentInstanceGrantRow(instance_id=e.instance.id, user_id=recipient_id, permissions=3))
-    completed = await e.acts.route(e.link, operation_id=operation_id, request_id=e.request["id"], request_revision=1, recipient_id=recipient_id)
+    completed = await answer(e, operation_id)
     assert completed.state == "done"
     async with e.db.sessions.begin() as writer:
         row = await writer.get(TelegramActRow, operation_id)
         row.state, row.result = "uncertain", None
-        (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.actor.subject_id))).permissions = 3
-        (await writer.get(AgentInstanceGrantRow, (e.instance.id, recipient_id))).permissions = 1
-        writer.add(DisabledIdentityRow(issuer=LOCAL_ACCOUNT_ISSUER, subject=recipient_id, disabled_at=datetime.now(UTC)))
+        await e.db.hold(writer, e.instance.id, e.actor.subject_id, "shared")
         (await writer.get(TelegramBotLinkRow, e.link.id)).acts_paused_since = datetime.now(UTC)
 
     async def forbidden(*args, **kwargs):
         raise AssertionError("An exact receipt must not prepare or execute a fresh effect")
 
     monkeypatch.setattr(work_effect_authority, "prepare_effect_admission", forbidden)
-    monkeypatch.setattr(HumanInput, "command", forbidden)
+    monkeypatch.setattr(HumanInput, "respond", forbidden)
     recovered = await getattr(e.acts, recovery)(operation_id)
     assert recovered.state == "done" and recovered.body == completed.body and recovered.attempts == completed.attempts
     async with e.db.sessions() as reader:
         assert await reader.scalar(select(func.count()).select_from(HumanInputEventRow).where(HumanInputEventRow.operation_id == operation_id)) == 1
-        assert (await reader.get(HumanInputRequestRow, e.request["id"])).request_revision == 2
+        assert (await reader.get(HumanInputRequestRow, e.request["id"])).state == "answered"

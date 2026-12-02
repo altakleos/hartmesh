@@ -7,13 +7,17 @@ from sqlalchemy import and_
 from sqlalchemy.orm import aliased
 
 from app.telegram_bots.attention_authority import prepare_attention
+from app.telegram_bots.instance_file_exports import require_moved
 from app.telegram_bots.producer import DeliveryClaimRetired, ProductSourceRetired
 from app.telegram_bots.work_actions import same_body
+from deerflow.agent_instances import agent_access
+from deerflow.agent_instances.earlier_files import for_everyone
 from deerflow.agent_instances.work_contract import WorkOutcome, WorkSource
 from deerflow.persistence.agent_instances.work import AgentWorkRow
 from deerflow.persistence.spaces.model import SpaceGrantRow, SpaceRow
 from deerflow.spaces.contract import Permission, PrincipalRef, SpaceDenied
 from deerflow.spaces.service import SpaceFiles
+from deerflow.spaces.upgrade_record import moved, resolve
 from deerflow.utils.file_io import await_drained
 
 
@@ -30,6 +34,13 @@ class _WorkFileExport:
     source: dict
     generation: int
     current: object
+    instance: object
+
+    @property
+    def actor(self):
+        """The host on this synth's Home for the recipient, or the recipient on any other Space."""
+        person = PrincipalRef("human", self.link.owner_user_id)
+        return agent_access.area(self.instance, person) if self.source["space_id"] == self.instance.home_id else person
 
     def _current(self):
         if (
@@ -59,7 +70,7 @@ class _WorkFileExport:
         async def perform():
             self._current()
             admission = await prepare_attention(self.reader, self.link)
-            async with self.files.registry.admitted(actor=PrincipalRef("human", self.link.owner_user_id), requests={self.source["space_id"]: (Permission.READ | Permission.EXPORT, self.generation)}) as (writer, rows):
+            async with self.files.registry.admitted(actor=self.actor, requests={self.source["space_id"]: (Permission.READ | Permission.EXPORT, self.generation)}) as (writer, rows):
                 await self._admit(admission, writer, rows, check_delivery=check_delivery, protect_content=protect_content, projection=projection, require_write=require_write)
             self._current()
 
@@ -73,12 +84,23 @@ class _WorkFileExport:
             self._current()
             admission = await prepare_attention(self.reader, self.link)
 
+            path, home_id = self.source["path"], self.instance.home_id
+            earlier = False
+            if self.source["space_id"] == home_id:
+                record = await require_moved(self.files, home_id)
+                path, earlier = resolve(record, path), moved(record, path)
+                if not earlier and not for_everyone(path):
+                    raise SpaceDenied("The original result file is unavailable")
+
             async def admitted(writer, rows):
                 await self._admit(admission, writer, rows, check_delivery=check_delivery, projection=projection, require_write=require_write)
+                # What the synth held before the upgrade is for its owner only.
+                if earlier and not agent_access.manages(await agent_access.access(writer, self.instance.id, self.link.owner_user_id)):
+                    raise SpaceDenied("The original result file is unavailable")
 
             result = None
             try:
-                result = await self.files.export_file(actor=PrincipalRef("human", self.link.owner_user_id), space_id=self.source["space_id"], path=self.source["path"], max_bytes=max_bytes, controller_admission=admitted)
+                result = await self.files.export_file(actor=self.actor, space_id=self.source["space_id"], path=path, max_bytes=max_bytes, follow_symlinks=False, controller_admission=admitted)
                 self._current()
                 return result
             finally:
@@ -96,7 +118,7 @@ class _WorkFileProjection:
         work, space, grant = aliased(AgentWorkRow), aliased(SpaceRow), aliased(SpaceGrantRow)
         self.column = len(query.column_descriptions)
         result = (
-            query.add_columns(work, space, grant.permissions)
+            query.add_columns(work, space, agent_access.file_rights(space.id, value.link.owner_user_id, grant.permissions))
             .join(work, and_(work.instance_id == value.link.agent_ref, work.id == value.work_id))
             .join(space, space.id == value.source["space_id"])
             .outerjoin(grant, and_(grant.space_id == space.id, grant.principal_kind == "human", grant.subject_id == value.link.owner_user_id))
@@ -142,8 +164,7 @@ class _WorkFileProjection:
             or value.files.registry._view(space, permission).permissions & (Permission.READ | Permission.EXPORT) != Permission.READ | Permission.EXPORT
         ):
             raise SpaceDenied("The original result file is unavailable")
-        target, policy = rows[0][1], rows[0][3]
-        if target.custody == "company" and policy == "protected" and self.protect_content is False:
+        if rows[0][3] == "protected" and self.protect_content is False:
             raise DeliveryClaimRetired()
 
 
@@ -165,8 +186,11 @@ async def prepare_work_file_export(reader, link, *, work_id, outcome_id, evidenc
         if supplied.get("kind") != "space_file":
             raise SpaceDenied("The result file is unavailable")
         source = WorkSource.model_validate({key: val for key, val in supplied.items() if key != "current_contents"}).model_dump()
-        space = await files.registry.get(actor=PrincipalRef("human", link.owner_user_id), space_id=source["space_id"], permission=Permission.READ | Permission.EXPORT)
-        export = _WorkFileExport(reader, deepcopy(link), files, work_id, outcome_id, evidence_revision, record["assignment_revision"], source_index, source, space.generation, current)
+        person = PrincipalRef("human", link.owner_user_id)
+        instance = await reader.work.agents.get(actor=person, instance_id=link.agent_ref)
+        actor = agent_access.area(instance, person) if source["space_id"] == instance.home_id else person
+        space = await files.registry.get(actor=actor, space_id=source["space_id"], permission=Permission.READ | Permission.EXPORT)
+        export = _WorkFileExport(reader, deepcopy(link), files, work_id, outcome_id, evidence_revision, record["assignment_revision"], source_index, source, space.generation, current, instance)
         await admission(projection=_WorkFileProjection(export))
         return export
 
@@ -190,7 +214,7 @@ async def authorize_work_file_batch(exports, *, check_delivery, protect_content,
         raise ValueError("work-file-batch-source-conflict")
 
     async def perform():
-        requests = {}
+        requests, actors = {}, {}
         combined = projection
         for value in reversed(exports[1:]):
             combined = _WorkFileProjection(value, protect_content, combined)
@@ -200,9 +224,14 @@ async def authorize_work_file_batch(exports, *, check_delivery, protect_content,
             request = Permission.READ | Permission.EXPORT, value.generation
             if identity in requests and requests[identity] != request:
                 raise ProductSourceRetired()
-            requests[identity] = request
+            requests[identity], actors[identity] = request, value.actor
         admission = await prepare_attention(first.reader, first.link)
-        async with first.files.registry.admitted(actor=PrincipalRef("human", first.link.owner_user_id), requests=requests) as (writer, rows):
+        registry = first.files.registry
+        head, *rest = sorted(requests)
+        async with registry.admitted(actor=actors[head], requests={head: requests[head]}) as (writer, rows):
+            # The Home and any other Space are admitted as different actors, in one lock order.
+            for identity in rest:
+                rows |= await registry.admit_in_session(writer, actor=actors[identity], requests={identity: requests[identity]})
             await first._admit(admission, writer, rows, check_delivery=check_delivery, protect_content=protect_content, projection=combined, require_write=require_write)
         for value in exports:
             value._current()

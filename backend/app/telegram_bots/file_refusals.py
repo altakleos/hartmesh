@@ -34,9 +34,9 @@ class _RefusalGuard(_Guard):
         bot, instance, grant, policy = TelegramBotLinkRow, AgentInstanceRow, agent_access.people(), TelegramInstancePolicyRow
         facts = (
             await writer.execute(
-                select(instance, grant.permissions, policy.policy, bot, UserRow, DisabledIdentityRow)
+                select(instance, grant.c.access, policy.policy, bot, UserRow, DisabledIdentityRow)
                 .join(bot, bot.agent_ref == instance.id)
-                .join(grant, and_(grant.instance_id == instance.id, grant.user_id == bot.owner_user_id))
+                .join(grant, and_(grant.c.instance_id == instance.id, grant.c.user_id == bot.owner_user_id))
                 .join(UserRow, UserRow.id == bot.owner_user_id)
                 .outerjoin(policy, policy.instance_id == instance.id)
                 .outerjoin(DisabledIdentityRow, or_(DisabledIdentityRow.subject == UserRow.id, DisabledIdentityRow.subject == UserRow.oauth_id))
@@ -48,7 +48,7 @@ class _RefusalGuard(_Guard):
             raise AgentDenied("The file input is no longer available")
         target, permissions, value, actual, user, _ = facts[0]
         self.live_owner.check_snapshot(user, [row[-1] for row in facts])
-        value = "allowed" if target.custody == "personal" or value is None else value
+        value = "allowed" if value is None else value
         if (
             self.services.authority.app.state.agent_instances is not self.service
             or any(getattr(actual, key) != getattr(self.captured_link, key) for key in _SCOPE)
@@ -57,8 +57,7 @@ class _RefusalGuard(_Guard):
             or target.id != self.view.id
             or target.status != "active"
             or target.generation != self.view.generation
-            or target.custody not in {"personal", "company"}
-            or not agent_access.meets(permissions, agent_access.USE)
+            or not agent_access.meets(permissions)
             or value not in POLICIES
             or value == "off"
             or pending_discard(actual) is not None
@@ -73,7 +72,7 @@ async def refuse_file_input(services, channel, link, origins, error, *, current)
 
     async def perform():
         key, _identity = await services.authority.instance_lifecycle(link)
-        if key in {"access.agent_off", "agent.paused", "agent.retired"}:
+        if key in {"access.agent_off", "agent.paused"}:
             guard = _Guard(services, channel, link, current, repair=True, input_closure=True)
             await services.outbox.inbox.close_unpublished_input(link, origins, guard=guard)
             await services.notice_instance_unavailable(link, file_input=True)

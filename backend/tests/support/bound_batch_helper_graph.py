@@ -37,6 +37,9 @@ async def test_job_helpers_use_the_employees_home_and_fenced_inventory(instances
     thread = (await authority.create(actor=ALICE, instance_id=instance.id, thread_id=operation()))["thread_id"]
     employee = replace(await authority.execution(actor=ALICE, thread_id=thread), connection_origin=ConnectionOrigin("batch_followup"))
     home = next(volume.data_path for volume in instances[3].verified.values() if (volume.data_path / "outputs").is_dir())
+    workspace_path = employee.thread_paths["workspace_path"]
+    workspace = home / workspace_path.removeprefix("/mnt/spaces/home/")
+    workspace.mkdir(parents=True, exist_ok=True)
     other = tmp_path / "other"
     other.mkdir()
     (other / "absent.txt").write_text("Only the human owns this copy.")
@@ -99,7 +102,7 @@ async def test_job_helpers_use_the_employees_home_and_fenced_inventory(instances
             seen.append({tool.name for tool in tools})
             return self
 
-    responses = [AIMessage(content="", tool_calls=[{"name": "write_file", "args": {"path": "/mnt/spaces/home/report.txt", "content": "Employee report"}, "id": "write"}]), AIMessage(content="Wrote report.")]
+    responses = [AIMessage(content="", tool_calls=[{"name": "write_file", "args": {"path": f"{workspace_path}/report.txt", "content": "Synth report"}, "id": "write"}]), AIMessage(content="Wrote report.")]
     monkeypatch.setattr("deerflow.subagents.executor.create_chat_model", lambda **_: Helper(responses=responses))
 
     def inventory(**kwargs):
@@ -128,7 +131,7 @@ async def test_job_helpers_use_the_employees_home_and_fenced_inventory(instances
         state = {"messages": [{"role": "user", "content": "Check the report"}], "thread_data": employee.thread_paths, "sandbox": {"sandbox_id": "prepared"}}
         context = {AGENT_EXECUTION_CONTEXT_KEY: employee, "app_config": app_config, "thread_id": thread, "user_id": "alice", EXTENSION_SNAPSHOT_CONTEXT_KEY: extensions}
         stream = [entry async for entry in graph.astream(state, config={"configurable": {"thread_id": thread}}, context=context, stream_mode=["custom", "messages", "values"])]
-        assert not any("Wrote report." in str(data) or "Employee report" in str(data) or (kind == "custom" and str(data.get("type", "")).startswith("task_")) for kind, data in stream)
+        assert not any("Wrote report." in str(data) or "Synth report" in str(data) or (kind == "custom" and str(data.get("type", "")).startswith("task_")) for kind, data in stream)
         output = [data for kind, data in stream if kind == "values"][-1]
     assert output["messages"][-1].content == "Finished."
     assert all("timed_out_item_positions" not in str(message.content) for message in output["messages"])
@@ -140,6 +143,6 @@ async def test_job_helpers_use_the_employees_home_and_fenced_inventory(instances
     assert seen and all("write_file" in names and "format_heading" not in names for names in seen)
     stored = repo.results[0][2]
     assert stored["result"] == "Wrote report."
-    assert (home / "report.txt").read_text() == "Employee report"
+    assert (workspace / "report.txt").read_text() == "Synth report"
     assert not (other / "report.txt").exists()
     assert [leaf["holds"] for leaf in stored["acceptance_verdict"]["leaves"]] == [True, False]

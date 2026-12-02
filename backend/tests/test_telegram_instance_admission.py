@@ -186,16 +186,14 @@ async def test_run_limit_wait_obeys_retry_deadline_and_publishes_at_most_once(ad
 
 
 async def test_lost_use_never_reads_storage_diagnostic_after_readiness_refusal(admission, monkeypatch):
-    from sqlalchemy import update
 
     from app.gateway import storage_spaces
     from app.telegram_bots.instance_refusals import describe_send_refusal
     from deerflow.agent_instances.contract import AgentDenied
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 
     e = admission
     async with e.db.sessions.begin() as writer:
-        await writer.execute(update(AgentInstanceGrantRow).values(permissions=2))
+        await writer.execute(e.db.access_lost())
 
     async def forbidden(app):
         raise AssertionError("Storage diagnostics cannot precede current Use")
@@ -214,8 +212,9 @@ async def test_only_send_refusals_can_select_prepublication_retry(admission, rea
         await describe_send_refusal(admission.live.authority, admission.link, Refusal("Synthetic host refusal", reason=reason))
 
 
-@pytest.mark.parametrize("custody,administrator", [("personal", False), ("company", False), ("personal", True), ("company", True)])
-async def test_unavailable_presentation_names_kind_and_limits_support_reference(admission, custody, administrator):
+@pytest.mark.parametrize("sharing", ["private", "shared"])
+@pytest.mark.parametrize("administrator", [False, True])
+async def test_unavailable_presentation_limits_support_reference(admission, sharing, administrator):
     from sqlalchemy import update
 
     from app.telegram_bots.publication import fixed_source
@@ -225,13 +224,12 @@ async def test_unavailable_presentation_names_kind_and_limits_support_reference(
 
     e = admission
     async with e.db.sessions.begin() as writer:
-        await writer.execute(update(AgentInstanceRow).values(custody=custody, owner_id=e.link.owner_user_id if custody == "personal" else None))
+        await writer.execute(update(AgentInstanceRow).values(sharing=sharing))
         await writer.execute(update(UserRow).where(UserRow.id == e.link.owner_user_id).values(system_role="admin" if administrator else "user"))
     source = await fixed_source(e.channel._services, e.link, "unavailable.off")
     text = render_plain(source["key"], "en", **source["values"])
-    kind = "AI assistants" if custody == "personal" else "AI employees"
-    assert text.startswith(kind + " are not offered here.") and "Reference" not in text
-    assert (" to offer " + kind + " here.") in text if administrator else text.endswith("Ask an administrator.")
+    assert text.startswith("Synths are not offered here. Fixture employee and its files are kept.") and "Reference" not in text
+    assert text.endswith("can offer synths here.")
     source = await fixed_source(e.channel._services, e.link, "unavailable.moved")
     text = render_plain(source["key"], "en", code="server-moved", **source["values"])
     assert ("Reference for support: server-moved" in text) is administrator

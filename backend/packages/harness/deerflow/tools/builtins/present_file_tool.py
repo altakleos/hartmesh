@@ -60,16 +60,14 @@ def resolve_presented_filepath(
 
     run_folders = run_paths(runtime.context)
     if run_folders is not None:
-        # The run's own outputs folder, named either way. The stored form stays
-        # the compatibility name, which every reader of a presented path knows.
-        outputs = run_folders["outputs_path"]
+        # Any file of the run's own folder or of the library, stored by its real
+        # path, which names the folder and so the conversation it belongs to.
         actual = translate_path(filepath, run_folders)
-        if actual.startswith(outputs + "/"):
-            relative = actual[len(outputs) + 1 :]
-            if not relative or any(part in {".", "..", ""} for part in relative.split("/")) or "\\" in relative:
-                raise ValueError("Only a file within the instance home outputs can be presented")
-            return OUTPUTS_VIRTUAL_PREFIX + "/" + relative, Path(outputs) / PurePosixPath(relative)
-        raise ValueError("Only files within the instance home outputs can be presented")
+        for root in (run_folders["workspace_path"], run_folders["library_path"]):
+            relative = actual[len(root) + 1 :] if actual.startswith(root + "/") else None
+            if relative and not any(part in {".", "..", ""} for part in relative.split("/")) and "\\" not in relative:
+                return actual, Path(root) / PurePosixPath(relative)
+        raise ValueError(f"Only files in {run_folders['workspace_path']} or the library can be presented: {filepath}")
 
     from deerflow.spaces.chat_paths import ChatStoragePaths
     from deerflow.spaces.filesystem import _path
@@ -143,12 +141,12 @@ def present_file_tool(
     - For files a tool result already named under "Presented to the user": their references are registered, and calling this tool would attach them a second time
 
     Notes:
-    - Call this tool after creating files and moving them to the `/mnt/user-data/outputs` directory, unless the call that wrote them already presented them (the `bash` tool's `present` argument does this in the same call).
+    - Use this tool for files that have not already been presented. The `bash` tool's `present` argument can present a file in the same call that writes it.
     - Success registers mutable output references. It does not verify existence, file bytes, human READ/EXPORT permission or completed retrieval.
     - This tool can be safely called in parallel with other tools. State updates are handled by a reducer to prevent conflicts.
 
     Args:
-        filepaths: List of absolute file paths to present to the user. **Only** files in `/mnt/user-data/outputs` can be presented.
+        filepaths: Absolute file paths. In a personal chat, use `/mnt/user-data/outputs`. For a synth, use the run's working folder or its library.
     """
     try:
         normalized_paths = [_normalize_presented_filepath(runtime, filepath) for filepath in filepaths]

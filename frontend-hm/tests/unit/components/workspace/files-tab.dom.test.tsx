@@ -1,10 +1,7 @@
 import { afterEach, beforeEach, expect, test, rs } from "@rstest/core";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   act,
-  cleanup,
   fireEvent,
-  render,
   screen,
   waitFor,
   within,
@@ -12,9 +9,12 @@ import {
 
 const state = rs.hoisted(() => ({
   changed: rs.fn(),
-  versionedReads: false,
-  discoveryPending: false,
-  discoveryFailed: false,
+  push: rs.fn(),
+  protocol: { data: undefined, isPending: false, isError: false } as {
+    data?: Record<string, string[]>;
+    isPending: boolean;
+    isError: boolean;
+  },
   feature: {
     known: true,
     enabled: true,
@@ -23,157 +23,186 @@ const state = rs.hoisted(() => ({
   },
 }));
 rs.mock("next/navigation", () => ({
-  useRouter: () => ({ push: rs.fn() }),
+  useRouter: () => ({ push: state.push }),
   useSearchParams: () => new URLSearchParams(window.location.search),
   usePathname: () => "/workspace/instances",
 }));
 rs.mock("@/core/api/fetcher", () => ({ fetch: rs.fn() }));
 rs.mock("@/core/auth/AuthProvider", () => ({
   useAuth: () => ({
-    user: {
-      id: "reader",
-      system_role: "admin",
-      permissions: ["agents:read", "agents:write"],
-    },
+    user: { id: "owner-1", system_role: "user", permissions: ["*"] },
   }),
 }));
 rs.mock("@/core/agent-instances/home-transfer-access", () => ({
   checkHomeTransferAccess: rs.fn(async () => true),
 }));
 rs.mock("@/core/features", () => ({
-  useFeatures: () => ({
-    data: state.versionedReads
-      ? { agent: ["folder", "content", "text"] }
-      : undefined,
-    isPending: state.discoveryPending,
-    isError: state.discoveryFailed,
-  }),
+  useFeatures: () => state.protocol,
   useAgentInstances: () => state.feature,
-  useStorage: () => null,
+  useStorage: () => ({ state: "ready", own: "ready", reason: null }),
   useBranding: () => ({ providerName: "Provider", supportURL: null }),
 }));
+const names = rs.hoisted(
+  () =>
+    new Map([
+      ["owner-1", "You"],
+      ["kim", "Kim"],
+    ]),
+);
 rs.mock("@/components/workspace/person-name", () => ({
-  useSupervisorName: () => "a manager",
+  usePersonName: (id: string) => names.get(id) ?? null,
+  usePersonNames: (ids: string[]) =>
+    new Map(ids.map((id) => [id, names.get(id) ?? null])),
 }));
-rs.mock("@/core/spaces/api", () => {
-  const actual = rs.requireActual<typeof spaces>("@/core/spaces/api");
-  return {
-    ...actual,
-    getSpace: rs.fn(),
-    listSpaceFiles: rs.fn(),
-    readSpaceText: rs.fn(),
-  };
-});
 rs.mock("@/core/agent-instances/agent-files", () => ({
   putAgentFile: rs.fn(),
   changeAgentFile: rs.fn(),
 }));
+import { AreaFiles } from "@/components/workspace/instances/area-files";
 import { FilesTab } from "@/components/workspace/instances/files-tab";
+import { synthURL, type FilePlace } from "@/core/agent-instances/addresses";
 import * as transfers from "@/core/agent-instances/agent-files";
-import {
-  InstanceApiError,
-  type AgentInstanceDetail,
-} from "@/core/agent-instances/api";
+import { InstanceApiError } from "@/core/agent-instances/api";
 import { HomeFileTransferProvider } from "@/core/agent-instances/home-transfers";
+import type {
+  LibraryFile,
+  PendingFileOperation,
+} from "@/core/agent-instances/synth-files";
+import type { SynthDetail } from "@/core/agent-instances/synths";
 import { fetch as fetcher } from "@/core/api/fetcher";
-import { FileActionLifetimeProvider } from "@/core/file-areas/file-action-lifetime";
-import { I18nProvider } from "@/core/i18n/context";
-import * as spaces from "@/core/spaces/api";
-const clients: QueryClient[] = [];
-const id = "a".repeat(32),
-  home = "b".repeat(32);
-const file = {
-  name: "note.txt",
-  path: "note.txt",
+import { enUS } from "@/core/i18n/locales/en-US";
+
+import { synthDetail, SYNTH_ID as id } from "../../../fixtures/synth";
+import { cleanSynth, renderSynth } from "../../helpers/render-synth";
+
+const copy = enUS.synths;
+const words = enUS.agentInstances.files;
+const shared = { access: "shared", owner_id: "kim" } as const;
+const BASE = `/api/agent-instances/${id}`;
+const file = (
+  path: string,
+  change: Partial<LibraryFile> = {},
+): LibraryFile => ({
+  name: path.split("/").at(-1)!,
+  path,
   kind: "file",
   size: 5,
-  modified: 1720000000,
+  modified: Date.UTC(2026, 10, 2, 10) / 1000,
   accessible: true,
-} as spaces.SpaceFile;
-const instance: AgentInstanceDetail = {
-  id,
-  name: "Researcher",
-  custody: "personal",
-  owner_id: "reader",
-  creator_id: "reader",
-  principal: { kind: "nonhuman", subject_id: "agent" },
-  supervisor: { kind: "human", subject_id: "reader" },
-  definition_revision: "d".repeat(64),
-  home_id: home,
-  home_generation: 1,
-  status: "active",
-  permissions: 7,
-  generation: 1,
-  activity: {
-    running_runs: 0,
-    running: [],
-    last_active_at: null,
-    open_conversations: 0,
-  },
-  home: { state: "available", workspace: "absent" },
-  execution: { execution: "ready", reason: null },
+  ...change,
+});
+const folder = (path: string) => file(path, { kind: "directory", size: 0 });
+const pending = (
+  change: Partial<PendingFileOperation> = {},
+): PendingFileOperation => ({
+  operation_id: "c".repeat(32),
+  generation: 4,
+  action: "write",
+  path: "library/report.md",
+  place: "library",
+  created_at: "2026-11-02T10:00:00Z",
+  ...change,
+});
+const refused = (status: number, reason: string, extra = {}) =>
+  Response.json({ detail: "DIAGNOSTIC", reason, ...extra }, { status });
+
+/** What the service answers, by "METHOD path"; anything else is a failure. */
+type Answer = (url: URL, init?: RequestInit) => Response | Promise<Response>;
+let routes: Record<string, Answer>;
+let sent: { key: string; url: URL; body: unknown }[];
+const listing = (...files: LibraryFile[]): Answer => {
+  return () => Response.json({ files, truncated: false });
 };
-function show(change: Partial<AgentInstanceDetail> = {}, initialFolder = "") {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  });
-  clients.push(client);
-  const ui = (current: Partial<AgentInstanceDetail>) => (
-    <QueryClientProvider client={client}>
-      <I18nProvider initialLocale="en-US">
-        <FileActionLifetimeProvider>
-          <HomeFileTransferProvider>
-            <FilesTab
-              instance={{ ...instance, ...current }}
-              initialFolder={initialFolder}
-              changed={state.changed}
-            />
-          </HomeFileTransferProvider>
-        </FileActionLifetimeProvider>
-      </I18nProvider>
-    </QueryClientProvider>
+const recovery = (...operations: PendingFileOperation[]): Answer => {
+  return () => Response.json({ operations });
+};
+const FOLDER = `GET /api/file-browser/v1/agents/${id}/folder`;
+const TEXT = `GET /api/file-browser/v1/agents/${id}/text`;
+const RECOVERY = `GET ${BASE}/files/recovery`;
+const CONVERSATIONS = `GET ${BASE}/conversations`;
+const calls = (key: string) => sent.filter((call) => call.key === key);
+
+function show(
+  change: Partial<SynthDetail> = {},
+  place: FilePlace = "library",
+  path = "",
+) {
+  const ui = (current: Partial<SynthDetail>) => (
+    <HomeFileTransferProvider>
+      <FilesTab
+        instance={synthDetail({ name: "Nova", ...current })}
+        place={place}
+        folder={path}
+        changed={state.changed}
+      />
+    </HomeFileTransferProvider>
   );
-  const view = render(ui(change));
+  const view = renderSynth(ui(change));
   return {
     ...view,
-    update: (current: Partial<AgentInstanceDetail>) =>
-      view.rerender(ui(current)),
+    update: (current: Partial<SynthDetail>) => view.show(ui(current)),
   };
 }
+const list = async () => screen.findByRole("list", { name: "Nova" });
+async function more(name: string) {
+  fireEvent.click(
+    await screen.findByRole("button", { name: `More actions for ${name}` }),
+  );
+  return within(screen.getByRole("dialog", { name }));
+}
+const actionsOf = async (name: string) =>
+  (await more(name))
+    .getAllByRole("button")
+    .map((button) => button.textContent)
+    .filter((text) => text !== "Close");
 async function choose(fileToSend = new File(["hello"], "note.txt")) {
   const input = await screen.findByLabelText("Choose files");
   fireEvent.change(input, { target: { files: [fileToSend] } });
 }
 beforeEach(() => {
-  rs.mocked(fetcher).mockReset();
   state.changed.mockReset();
-  state.versionedReads = false;
-  state.discoveryPending = false;
-  state.discoveryFailed = false;
-  window.history.replaceState(null, "", "/workspace/instances");
+  state.push.mockReset();
+  state.protocol = {
+    data: { agent: ["folder", "content", "text"] },
+    isPending: false,
+    isError: false,
+  };
   state.feature = {
     known: true,
     enabled: true,
     execution: "ready",
     reason: null,
   };
-  rs.mocked(spaces.getSpace)
+  window.history.replaceState(null, "", "/workspace/instances");
+  sent = [];
+  routes = {
+    [FOLDER]: listing(file("note.txt")),
+    [RECOVERY]: recovery(),
+    [TEXT]: () =>
+      Response.json({
+        text: "hello",
+        sha256: "old-revision",
+        concurrency: "sha256",
+      }),
+    [CONVERSATIONS]: () => Response.json({ conversations: [] }),
+  };
+  rs.mocked(fetcher)
     .mockReset()
-    .mockResolvedValue({
-      id: home,
-      generation: 1,
-      status: "active",
-      permissions: 19,
-      quota: { max_bytes: 999999999, max_inodes: 5000 },
-    } as spaces.StorageSpace);
-  rs.mocked(spaces.listSpaceFiles)
-    .mockReset()
-    .mockResolvedValue({ files: [], truncated: false });
-  rs.mocked(spaces.readSpaceText).mockReset().mockResolvedValue({
-    text: "hello",
-    sha256: "old-revision",
-    concurrency: "sha256",
-  });
+    .mockImplementation(async (input, init) => {
+      const url = new URL(
+        input instanceof Request ? input.url : input,
+        "http://localhost",
+      );
+      const key = `${init?.method ?? "GET"} ${url.pathname}`;
+      sent.push({
+        key,
+        url,
+        body: typeof init?.body === "string" ? JSON.parse(init.body) : null,
+      });
+      const answer = routes[key];
+      if (!answer) throw new Error(`No answer for ${key}`);
+      return answer(url, init);
+    });
   rs.mocked(transfers.putAgentFile).mockReset().mockResolvedValue({
     path: "note.txt",
     size: 5,
@@ -185,381 +214,617 @@ beforeEach(() => {
     .mockResolvedValue({ complete: true, path: "new" });
 });
 afterEach(() => {
-  cleanup();
-  clients.splice(0).forEach((client) => client.clear());
+  cleanSynth();
   rs.useRealTimers();
 });
 
-const recoveryOp = "c".repeat(32);
-const acceptLabel = "Accept the files as they are";
-const pendingHome = {
-  id: home,
-  generation: 3,
-  permissions: 31,
-  mode: "native",
-  status: "active",
-  storage_state: "recovery-pending",
-} as spaces.StorageSpace;
-function unfinished(action = "put", age = 360_000) {
-  return {
-    operation_id: recoveryOp,
-    generation: 3,
-    phase: "pending",
-    created_at: new Date(Date.now() - age).toISOString(),
-    request:
-      action === "copy"
-        ? { action, destination_path: "uploads/example.txt" }
-        : {
-            action,
-            path: "uploads/example.txt",
-            destination: "outputs/moved.txt",
-          },
-    result: null,
-  };
-}
-test.each([
-  ["put", /saving uploads\/example.txt/i],
-  ["write", /saving uploads\/example.txt/i],
-  ["rename", /renaming uploads\/example.txt to outputs\/moved.txt/i],
-  ["mkdir", /making the folder uploads\/example.txt/i],
-  ["remove", /deleting uploads\/example.txt/i],
-  ["copy", /copying a file to uploads\/example.txt/i],
-] as const)(
-  "manager can inspect an aged %s change on a readable Home",
-  async (action, description) => {
-    rs.mocked(spaces.getSpace).mockResolvedValue(pendingHome);
-    rs.mocked(fetcher).mockResolvedValue(
-      Response.json({ operations: [unfinished(action)], can_fence: true }),
-    );
-    show({ home_generation: 3 });
-    await screen.findByText(description);
-    expect(screen.getByRole("button", { name: acceptLabel })).toBeDefined();
-  },
-);
+// The library ---------------------------------------------------------------
 
-test("a changed recovery listing retires the confirmation for the old path", async () => {
-  const row = unfinished();
-  rs.mocked(spaces.getSpace).mockResolvedValue(pendingHome);
-  rs.mocked(fetcher)
-    .mockResolvedValueOnce(Response.json({ operations: [row] }))
-    .mockResolvedValueOnce(
-      Response.json({
-        operations: [
-          { ...row, request: { ...row.request, path: "outputs/new.txt" } },
-        ],
-      }),
-    );
-  show({ home_generation: 3 });
-  fireEvent.click(await screen.findByRole("button", { name: acceptLabel }));
-  fireEvent.click(within(screen.getByRole("dialog")).getByRole("checkbox"));
-  await act(async () => {
-    await clients
-      .at(-1)!
-      .invalidateQueries({ queryKey: ["home-file-recovery"] });
-  });
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  fireEvent.click(screen.getByRole("button", { name: acceptLabel }));
-  expect(
-    within(screen.getByRole("dialog"))
-      .getByRole("button", { name: acceptLabel })
-      .hasAttribute("disabled"),
-  ).toBe(true);
+test("everyone with access reads the library, and only its owner changes it", async () => {
+  const view = show(shared);
+  await list();
+  expect(screen.getByText(copy.library.note("Nova"))).toBeDefined();
+  expect(screen.queryByText(copy.library.ownerNote)).toBeNull();
+  for (const name of ["Upload", "New folder"])
+    expect(screen.queryByRole("button", { name })).toBeNull();
+  expect(await actionsOf("note.txt")).toEqual([
+    "Download",
+    copy.library.copyToConversation,
+    copy.files.copyToMyFiles,
+  ]);
+  view.unmount();
+  show();
+  await list();
+  expect(screen.getByText(copy.library.ownerNote)).toBeDefined();
+  for (const name of ["Upload", "New folder"])
+    expect(screen.getByRole("button", { name })).toBeDefined();
+  expect(await actionsOf("note.txt")).toEqual([
+    "Download",
+    copy.library.copyToConversation,
+    copy.files.copyToMyFiles,
+    "Rename",
+    words.move,
+    "Delete",
+  ]);
 });
-
-test("a manager without current Home administration cannot read recovery rows", async () => {
-  rs.mocked(spaces.getSpace).mockResolvedValue({
-    ...pendingHome,
-    permissions: 19,
-  });
-  show({ home_generation: 3 });
-  await screen.findByRole("list", { name: "Researcher" });
-  expect(fetcher).not.toHaveBeenCalled();
-  expect(screen.queryByRole("button", { name: acceptLabel })).toBeNull();
+test("the library of a private synth says nothing about other people", async () => {
+  show({ sharing: "private", shared_count: 0 });
+  await list();
+  expect(screen.queryByText(copy.library.note("Nova"))).toBeNull();
+  expect(screen.queryByText(copy.library.ownerNote)).toBeNull();
 });
-
-test("filters fresh rows, stale generations and lifecycle operations", async () => {
-  rs.mocked(spaces.getSpace).mockResolvedValue(pendingHome);
-  rs.mocked(fetcher).mockResolvedValue(
+test("each file says who saved it and from where, or that the synth made it", async () => {
+  const saved = (source_kind: string | null) => ({
+    saved_by: "kim",
+    saved_at: "2026-11-01T10:00:00Z",
+    source_kind,
+  });
+  routes[FOLDER] = listing(
+    file("a.txt", saved("conversation")),
+    file("b.txt", saved("assignment")),
+    file("c.txt", saved("before-upgrade")),
+    file("d.txt", saved(null)),
+    file("e.txt"),
+    file(".hidden"),
+  );
+  show(shared);
+  await list();
+  for (const line of [
+    copy.library.savedFromConversation("Kim", "Nov 1, 2026"),
+    copy.library.savedFromAssignment("Kim", "Nov 1, 2026"),
+    copy.library.savedFromBeforeUpgrade("Kim", "Nov 1, 2026"),
+    copy.library.addedBy("Kim", "Nov 1, 2026"),
+    copy.library.madeBy("Nova", "Nov 2, 2026"),
+  ])
+    expect(screen.getByText(line)).toBeDefined();
+  expect(screen.queryByText(".hidden")).toBeNull();
+});
+test("an empty library says what will appear there", async () => {
+  routes[FOLDER] = listing();
+  show(shared);
+  await screen.findByText(copy.library.empty);
+});
+test("a person deletes a file they saved themselves and no other", async () => {
+  routes[FOLDER] = listing(
+    file("mine.txt", { saved_by: "owner-1", saved_at: "2026-11-01T10:00:00Z" }),
+    file("theirs.txt", { saved_by: "kim", saved_at: "2026-11-01T10:00:00Z" }),
+  );
+  routes[`POST ${BASE}/library/remove-mine`] = () =>
+    Response.json({ complete: true, path: "library/mine.txt" });
+  show(shared);
+  expect(await actionsOf("theirs.txt")).not.toContain("Delete");
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+  const menu = await more("mine.txt");
+  fireEvent.click(menu.getByRole("button", { name: "Delete" }));
+  fireEvent.click(
+    within(await screen.findByRole("dialog", { name: "Delete" })).getByRole(
+      "button",
+      { name: "Delete" },
+    ),
+  );
+  await waitFor(() =>
+    expect(calls(`POST ${BASE}/library/remove-mine`)).toHaveLength(1),
+  );
+  expect(calls(`POST ${BASE}/library/remove-mine`)[0]!.body).toEqual({
+    operation_id: expect.stringMatching(/^[0-9a-f]{32}$/),
+    path: "mine.txt",
+  });
+  expect(transfers.changeAgentFile).not.toHaveBeenCalled();
+});
+test("the owner's delete uses the owner's own route", async () => {
+  show();
+  const menu = await more("note.txt");
+  fireEvent.click(menu.getByRole("button", { name: "Delete" }));
+  fireEvent.click(
+    within(await screen.findByRole("dialog", { name: "Delete" })).getByRole(
+      "button",
+      { name: "Delete" },
+    ),
+  );
+  await waitFor(() =>
+    expect(transfers.changeAgentFile).toHaveBeenCalledTimes(1),
+  );
+  expect(rs.mocked(transfers.changeAgentFile).mock.calls[0]![1]).toMatchObject({
+    action: "remove",
+    path: "note.txt",
+  });
+});
+test("a file of the library is copied to one of the person's conversations", async () => {
+  routes[CONVERSATIONS] = () =>
     Response.json({
-      operations: [
-        unfinished("put", 30_000),
-        { ...unfinished(), generation: 2, operation_id: "d".repeat(32) },
-        { ...unfinished("restore"), operation_id: "e".repeat(32) },
-        { ...unfinished("backup"), operation_id: "f".repeat(32) },
+      conversations: [
+        {
+          thread_id: "thread",
+          title: "Planning",
+          participant_count: 1,
+          participant_ids: ["owner-1"],
+          updated_at: "2026-11-01T10:00:00Z",
+        },
       ],
+    });
+  const route = `POST ${BASE}/conversations/thread/files/from-library`;
+  routes[route] = () => refused(409, "files-full");
+  show(shared);
+  const menu = await more("note.txt");
+  fireEvent.click(
+    menu.getByRole("button", { name: copy.library.copyToConversation }),
+  );
+  const planning = await screen.findByRole("button", { name: "Planning" });
+  fireEvent.click(planning);
+  await screen.findByText(
+    copy.refusals["files-full"].participant("Nova", "Kim"),
+  );
+  routes[route] = () =>
+    Response.json({
+      filename: "note.txt",
+      size: 5,
+      sha256: "hash",
+      virtual_path: "/mnt/spaces/home/conversations/thread/uploads/note.txt",
+    });
+  fireEvent.click(planning);
+  await waitFor(() =>
+    expect(screen.queryByRole("button", { name: "Planning" })).toBeNull(),
+  );
+  expect(calls(route)[1]!.body).toEqual({
+    operation_id: expect.any(String),
+    path: "note.txt",
+  });
+});
+test("while paused nobody changes the library, and reading goes on", async () => {
+  routes[FOLDER] = listing(
+    file("mine.txt", { saved_by: "owner-1", saved_at: "2026-11-01T10:00:00Z" }),
+  );
+  show({ ...shared, status: "suspended" });
+  await list();
+  expect(
+    screen.getByText(copy.refusals["synth-paused"]("Nova", "Kim")),
+  ).toBeDefined();
+  const menu = await more("mine.txt");
+  for (const name of [copy.library.copyToConversation, "Delete"])
+    expect(menu.getByRole<HTMLButtonElement>("button", { name }).disabled).toBe(
+      true,
+    );
+  expect(
+    menu.getByRole<HTMLButtonElement>("button", { name: "Download" }).disabled,
+  ).toBe(false);
+});
+
+// Before the upgrade --------------------------------------------------------
+
+const EARLIER = `${BASE}/before-upgrade/files`;
+test("only the owner of a synth from before the upgrade sees that folder", async () => {
+  const link = () =>
+    screen.queryByRole("link", { name: copy.files.beforeUpgrade });
+  for (const [change, visible] of [
+    [{ before_upgrade: true }, true],
+    [{ before_upgrade: false }, false],
+    [{ ...shared, before_upgrade: true }, false],
+  ] as const) {
+    const view = show(change);
+    await list();
+    expect(link() !== null).toBe(visible);
+    view.unmount();
+  }
+  show({ ...shared, before_upgrade: true }, "before-upgrade");
+  await list();
+  expect(calls(`GET ${EARLIER}`)).toHaveLength(0);
+});
+test("earlier files and whole folders are saved to the library or deleted", async () => {
+  routes[`GET ${EARLIER}`] = listing(folder("reports"), file("old.txt"));
+  routes[`POST ${EARLIER}/save-to-library`] = () =>
+    Response.json({
+      library_path: "reports",
+      saved_by: "owner-1",
+      saved_at: "2026-11-02T10:00:00Z",
+    });
+  routes[`POST ${EARLIER}/remove`] = () =>
+    Response.json({ complete: true, path: "reports" });
+  show({ before_upgrade: true }, "before-upgrade");
+  await screen.findByRole("button", { name: "reports/" });
+  expect(screen.getByText(copy.files.beforeUpgradeNote("Nova"))).toBeDefined();
+  const row = within(
+    screen.getByRole("button", { name: "reports/" }).closest("li")!,
+  );
+  fireEvent.click(row.getByRole("button", { name: copy.files.saveToLibrary }));
+  const ask = within(screen.getByRole("dialog"));
+  expect(ask.getByText(copy.files.saveTitle("reports", "Nova"))).toBeDefined();
+  fireEvent.click(ask.getByRole("button", { name: copy.files.saveToLibrary }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  fireEvent.click(row.getByRole("button", { name: "Delete" }));
+  expect(screen.getByText(copy.files.beforeUpgradeDeleteBody)).toBeDefined();
+  fireEvent.click(
+    within(screen.getByRole("dialog")).getByRole("button", { name: "Delete" }),
+  );
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  for (const call of [
+    calls(`POST ${EARLIER}/save-to-library`),
+    calls(`POST ${EARLIER}/remove`),
+  ])
+    expect(call.map(({ body }) => body)).toEqual([
+      { operation_id: expect.any(String), path: "reports" },
+    ]);
+});
+test("earlier files of a private synth name nobody else", async () => {
+  routes[`GET ${EARLIER}`] = listing(file("old.txt"));
+  show(
+    { before_upgrade: true, sharing: "private", shared_count: 0 },
+    "before-upgrade",
+  );
+  await screen.findByRole("link", { name: "old.txt" });
+  expect(
+    screen.getByText(copy.files.beforeUpgradeNotePrivate("Nova")),
+  ).toBeDefined();
+});
+
+// Conversations and assignments ---------------------------------------------
+
+const CONVERSATION = `${BASE}/conversations/thread/files`;
+const row = {
+  thread_id: "thread",
+  title: "Planning",
+  participant_count: 2,
+  participant_ids: ["owner-1", "kim"],
+  updated_at: "2026-11-01T10:00:00Z",
+};
+async function openPlanning(change: Partial<SynthDetail> = {}) {
+  routes[CONVERSATIONS] = () => Response.json({ conversations: [row] });
+  const view = show(change, "conversations");
+  fireEvent.click(await screen.findByRole("button", { name: "Planning" }));
+  return view;
+}
+test("a person sees the files of the conversations they are in, and who else does", async () => {
+  routes[`GET ${CONVERSATION}`] = listing(
+    folder("outputs"),
+    file("draft.md"),
+    file(".cache"),
+  );
+  await openPlanning(shared);
+  expect(
+    screen.getByText(copy.library.conversationsNote("Nova")),
+  ).toBeDefined();
+  const link = await screen.findByRole("link", { name: "draft.md" });
+  expect(link.getAttribute("href")).toBe(
+    `${CONVERSATION}/content?path=draft.md`,
+  );
+  expect(screen.queryByText(/\.cache/)).toBeNull();
+  const outputs = within(
+    screen.getByRole("button", { name: "outputs/" }).closest("li")!,
+  );
+  expect(outputs.queryByRole("button", { name: "Delete" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "outputs/" }));
+  await waitFor(() =>
+    expect(
+      calls(`GET ${CONVERSATION}`).at(-1)!.url.searchParams.get("path"),
+    ).toBe("outputs"),
+  );
+});
+test("saving to the library asks first on a shared synth and not on a private one", async () => {
+  routes[`GET ${CONVERSATION}`] = listing(file("draft.md"));
+  const route = `POST ${CONVERSATION}/save-to-library`;
+  routes[route] = () =>
+    Response.json({
+      library_path: "draft_1.md",
+      saved_by: "owner-1",
+      saved_at: "2026-11-02T10:00:00Z",
+    });
+  const view = await openPlanning(shared);
+  const save = { name: copy.files.saveToLibrary };
+  fireEvent.click(await screen.findByRole("button", save));
+  const ask = within(screen.getByRole("dialog"));
+  expect(ask.getByText(copy.files.saveTitle("draft.md", "Nova"))).toBeDefined();
+  expect(ask.getByText(copy.files.saveBody("Nova"))).toBeDefined();
+  expect(calls(route)).toHaveLength(0);
+  fireEvent.click(ask.getByRole("button", save));
+  await waitFor(() => expect(calls(route)).toHaveLength(1));
+  view.unmount();
+  await openPlanning({ sharing: "private", shared_count: 0 });
+  expect(screen.queryByText(copy.library.conversationsNote("Nova"))).toBeNull();
+  fireEvent.click(await screen.findByRole("button", save));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  await waitFor(() => expect(calls(route)).toHaveLength(2));
+});
+test("a save whose answer was lost is sent again as the same request", async () => {
+  routes[`GET ${CONVERSATION}`] = listing(file("draft.md"));
+  const route = `POST ${CONVERSATION}/save-to-library`;
+  routes[route] = () => {
+    throw new TypeError("lost");
+  };
+  await openPlanning({ sharing: "private", shared_count: 0 });
+  const save = await screen.findByRole("button", {
+    name: copy.files.saveToLibrary,
+  });
+  fireEvent.click(save);
+  await screen.findByText(words.actionFailed);
+  fireEvent.click(save);
+  await waitFor(() => expect(calls(route)).toHaveLength(2));
+  expect(calls(route)[0]!.body).toEqual(calls(route)[1]!.body);
+});
+const MINE = `POST ${BASE}/files/copy-to-my-files`;
+test("a library file and an assignment's file are copied to My files, also while paused", async () => {
+  routes[MINE] = () => Response.json({ name: "note.txt" });
+  const view = show({ ...shared, status: "suspended" });
+  const menu = await more("note.txt");
+  fireEvent.click(menu.getByRole("button", { name: copy.files.copyToMyFiles }));
+  await waitFor(() => expect(calls(MINE)).toHaveLength(1));
+  view.unmount();
+  routes[`GET ${BASE}/work/work/files`] = listing(file("result.md"));
+  renderSynth(
+    <AreaFiles
+      synth={synthDetail({ name: "Nova", status: "suspended" })}
+      area={{ kind: "assignment", instance: id, work: "work" }}
+      reader={{ name: "Nova", isOwner: true, owner: "You" }}
+      empty="Nothing"
+    />,
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: copy.files.copyToMyFiles }),
+  );
+  await waitFor(() => expect(calls(MINE)).toHaveLength(2));
+  expect(calls(MINE).map(({ body }) => body)).toEqual([
+    {
+      source: { kind: "synth_library", instance_id: id, path: "note.txt" },
+    },
+    {
+      source: {
+        kind: "synth_assignment",
+        instance_id: id,
+        work_id: "work",
+        path: "result.md",
+      },
+    },
+  ]);
+});
+test("files from before the upgrade are not copied to My files", async () => {
+  routes[`GET ${EARLIER}`] = listing(file("old.txt"));
+  show({ before_upgrade: true }, "before-upgrade");
+  await screen.findByRole("link", { name: "old.txt" });
+  expect(
+    screen.queryByRole("button", { name: copy.files.copyToMyFiles }),
+  ).toBeNull();
+});
+test("a conversation's file is deleted or copied to My files", async () => {
+  routes[`GET ${CONVERSATION}`] = listing(file("draft.md"));
+  routes[`POST ${CONVERSATION}/remove`] = () =>
+    Response.json({ complete: true, path: "draft.md" });
+  routes[MINE] = () => Response.json({ name: "draft.md" });
+  await openPlanning();
+  fireEvent.click(
+    await screen.findByRole("button", { name: copy.files.copyToMyFiles }),
+  );
+  await waitFor(() =>
+    expect(calls(MINE)[0]?.body).toEqual({
+      source: {
+        kind: "synth_working_file",
+        instance_id: id,
+        thread_id: "thread",
+        path: "draft.md",
+      },
     }),
   );
-  show({ home_generation: 3 });
+  fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+  expect(screen.getByText(copy.files.deleteTitle("draft.md"))).toBeDefined();
+  expect(screen.getByText(copy.files.deleteBody)).toBeDefined();
+  fireEvent.click(
+    within(screen.getByRole("dialog")).getByRole("button", { name: "Delete" }),
+  );
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(calls(`POST ${CONVERSATION}/remove`)).toHaveLength(1);
+});
+test("files of an assignment are saved to the library by everyone with access and deleted by nobody", async () => {
+  const area = `${BASE}/work/work/files`;
+  routes[`GET ${area}`] = listing(file("result.md"));
+  renderSynth(
+    <AreaFiles
+      synth={synthDetail({ name: "Nova", ...shared })}
+      area={{ kind: "assignment", instance: id, work: "work" }}
+      reader={{ name: "Nova", isOwner: false, owner: "Kim" }}
+      empty="Nothing"
+    />,
+  );
+  const link = await screen.findByRole("link", { name: "result.md" });
+  expect(link.getAttribute("href")).toBe(`${area}/content?path=result.md`);
   expect(
-    (await screen.findAllByText(/backup or a restore.*Ask Provider/i)).length,
-  ).toBeGreaterThan(0);
-  expect(screen.queryByRole("button", { name: acceptLabel })).toBeNull();
+    screen.getByRole("button", { name: copy.files.saveToLibrary }),
+  ).toBeDefined();
+  expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
 });
-
-test("an inspector receives only supervisor guidance after a second pending Home reading a minute later", async () => {
-  rs.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
-  rs.mocked(spaces.getSpace).mockResolvedValue(pendingHome);
-  show({ home_generation: 3, permissions: 2 });
-  await screen.findByRole("list", { name: "Researcher" });
-  expect(screen.queryByText(/waiting for a change to be settled/i)).toBeNull();
-  await act(async () => {
-    await rs.advanceTimersByTimeAsync(61_000);
-  });
-  await screen.findByText(/waiting for a change to be settled.*ask a manager/i);
-  expect(rs.mocked(spaces.getSpace).mock.calls.length).toBeGreaterThan(1);
-  expect(fetcher).not.toHaveBeenCalled();
-  expect(screen.queryByRole("button", { name: acceptLabel })).toBeNull();
-});
-
 test.each([
-  ["accepted", /current files were accepted/i, true],
-  ["access concealed", null, false],
-  ["manager revoked", null, false],
-  ["host-unconfirmed", /service.*could not confirm what happened/i, false],
-  ["lost", /current files were accepted/i, true],
-  ["closing", /current files were accepted/i, false],
-  ["another pending change", /current files were accepted/i, false],
-  ["unavailable execution", /current files were accepted/i, false],
-  ["failed refresh", /current files were accepted/i, false],
-  ["stale instance", /current files were accepted/i, false],
-  ["unverified home", /current files were accepted/i, false],
-  ["wrong operation", /no result is recorded/i, false],
-  ["changed path", /no result is recorded/i, false],
-  ["changed creation time", /no result is recorded/i, false],
-  ["wrong generation", /no result is recorded/i, false],
-  ["host-settled", /service settled/i, false],
-  ["pending", /change is still pending/i, false],
-  ["absent", /no result is recorded/i, false],
+  ["storage-busy", enUS.agentInstances.filesBusy("Nova")],
+  ["not-available", copy.refusals["not-available"]],
+  ["not-yours", copy.refusals["not-yours"]],
+])("a save refused with %s says so", async (reason, text) => {
+  routes[`GET ${CONVERSATION}`] = listing(file("draft.md"));
+  routes[`POST ${CONVERSATION}/save-to-library`] = () => refused(409, reason);
+  await openPlanning({ sharing: "private", shared_count: 0 });
+  fireEvent.click(
+    await screen.findByRole("button", { name: copy.files.saveToLibrary }),
+  );
+  await screen.findByText(text);
+  expect(document.body.textContent).not.toContain("DIAGNOSTIC");
+});
+
+// While the files are being moved -------------------------------------------
+
+const BUSY = enUS.agentInstances.filesBusy("Nova");
+test.each([
+  ["library", {}, () => (routes[FOLDER] = () => refused(409, "storage-busy"))],
+  [
+    "before-upgrade",
+    { before_upgrade: true },
+    () => (routes[`GET ${EARLIER}`] = () => refused(409, "storage-busy")),
+  ],
 ] as const)(
-  "checks the exact result and fresh availability after %s",
-  async (condition, message, ready) => {
-    const row = unfinished();
-    const posts: unknown[] = [];
-    const generations: (string | null)[] = [];
-    const reads: string[] = [];
-    rs.mocked(spaces.getSpace).mockImplementation(async () => {
-      if (!posts.length) return pendingHome;
-      reads.push("home");
-      if (condition === "failed refresh") throw Error("offline");
-      return {
-        ...pendingHome,
-        storage_state:
-          condition === "another pending change"
-            ? "recovery-pending"
-            : "available",
-      };
-    });
-    rs.mocked(fetcher).mockImplementation(async (url, init) => {
-      const route = new URL(
-        url instanceof Request ? url.url : url,
-        "http://localhost",
-      );
-      if (route.pathname.endsWith("/recovery") && init?.method === "POST") {
-        posts.push(
-          typeof init.body === "string" ? JSON.parse(init.body) : null,
-        );
-        if (condition === "lost") throw new TypeError("connection closed");
-        return Response.json(
-          {},
-          {
-            status: ["host-settled", "pending", "absent"].includes(condition)
-              ? 409
-              : 200,
-          },
-        );
-      }
-      if (route.pathname.endsWith("/recovery"))
-        return Response.json({
-          operations: posts.length ? [] : [row],
-          can_fence: true,
-        });
-      if (route.pathname.endsWith("/recovery/" + recoveryOp)) {
-        generations.push(route.searchParams.get("generation"));
-        reads.push("operation");
-        if (condition === "absent") return Response.json({}, { status: 404 });
-        if (condition === "pending") return Response.json(row);
-        return Response.json({
-          ...row,
-          operation_id:
-            condition === "wrong operation" ? "d".repeat(32) : row.operation_id,
-          generation: condition === "wrong generation" ? 2 : row.generation,
-          request:
-            condition === "changed path"
-              ? { ...row.request, path: "outputs/other.txt" }
-              : row.request,
-          created_at:
-            condition === "changed creation time"
-              ? new Date().toISOString()
-              : row.created_at,
-          phase: condition === "host-settled" ? "complete" : "failed",
-          result:
-            condition === "host-unconfirmed"
-              ? { resolution: "host-unconfirmed" }
-              : condition === "host-settled"
-                ? { resolution: "host-settled" }
-                : {
-                    resolution: "owner-accepted-current-state",
-                    actor_kind: "human",
-                    actor_id: "reader",
-                  },
-        });
-      }
-      if (route.pathname.endsWith("/agent-instances/" + id)) {
-        reads.push("execution");
-        if (condition === "access concealed")
-          return Response.json({}, { status: 404 });
-        return Response.json({
-          ...instance,
-          permissions:
-            condition === "manager revoked" ? 2 : instance.permissions,
-          home_generation: condition === "stale instance" ? 2 : 3,
-          home: {
-            state: condition === "unverified home" ? "unverified" : "available",
-            workspace: condition === "closing" ? "starting" : "absent",
-          },
-          execution: {
-            execution:
-              condition === "unavailable execution" ? "unavailable" : "ready",
-            reason: null,
-          },
-        });
-      }
-      throw new Error("Unexpected route " + route.pathname);
-    });
-    const view = show({ home_generation: 3 });
-    fireEvent.click(await screen.findByRole("button", { name: acceptLabel }));
-    const dialog = await screen.findByRole("dialog");
-    const confirm = within(dialog).getByRole("button", {
-      name: acceptLabel,
-    });
-    expect(confirm.hasAttribute("disabled")).toBe(true);
-    expect(dialog.textContent).toMatch(/numbered|number in its name/i);
-    expect(dialog.textContent).toContain(
-      "A reply already in progress may still arrive.",
-    );
-    expect(dialog.textContent).toContain(
-      "For an assignment, check its status before continuing.",
-    );
-    fireEvent.click(within(dialog).getByRole("checkbox"));
-    fireEvent.click(confirm);
-    if (message) await screen.findByText(message);
-    else {
-      await waitFor(() => expect(reads).toContain("execution"));
-      await waitFor(() =>
-        expect(screen.queryByText(/saving uploads\/example.txt/i)).toBeNull(),
-      );
-      expect(screen.queryByText(/current files were accepted/i)).toBeNull();
-    }
-    expect(posts).toEqual([
-      {
-        generation: 3,
-        operation_id: recoveryOp,
-        file_change_only: true,
-        acknowledge_uncertain_outcome: true,
-      },
-    ]);
-    expect(generations).toEqual(["3"]);
-    expect(new Set(reads)).toEqual(new Set(["home", "execution", "operation"]));
-    expect(!!screen.queryByText(/Researcher can work again/i)).toBe(ready);
-    if (condition === "accepted") {
-      view.update({
-        home_generation: 3,
-        home: { state: "available", workspace: "starting" },
-      });
-      expect(screen.queryByText(/Researcher can work again/i)).toBeNull();
-    }
+  "the %s screen says its files cannot be used, to the owner too",
+  async (place, change, refuse) => {
+    refuse();
+    show(change, place);
+    await screen.findByText(BUSY);
+    expect(screen.queryByRole("button", { name: "Upload" })).toBeNull();
+    expect(screen.queryByRole("list", { name: "Nova" })).toBeNull();
   },
 );
-test("without Inspect no Space route is requested and the named guidance is shown", () => {
-  show({ permissions: 1 });
-  expect(fetcher).not.toHaveBeenCalled();
-  expect(spaces.getSpace).not.toHaveBeenCalled();
-  expect(spaces.listSpaceFiles).not.toHaveBeenCalled();
-  expect(
-    screen.getByText(
-      "To see Researcher's files you need “Can see all work”. Ask a manager.",
-    ),
-  ).toBeDefined();
-  expect(
-    screen.getByText(
-      "To give Researcher a file, attach it in a conversation with Researcher.",
-    ),
-  ).toBeDefined();
+test("a conversation's and an assignment's files say so too", async () => {
+  routes[`GET ${CONVERSATION}`] = () => refused(409, "storage-busy");
+  const view = await openPlanning(shared);
+  await screen.findByText(BUSY);
+  view.unmount();
+  routes[`GET ${BASE}/work/work/files`] = () => refused(409, "storage-busy");
+  renderSynth(
+    <AreaFiles
+      synth={synthDetail({ name: "Nova" })}
+      area={{ kind: "assignment", instance: id, work: "work" }}
+      reader={{ name: "Nova", isOwner: true, owner: "You" }}
+      empty="Nothing"
+    />,
+  );
+  await screen.findByText(BUSY);
 });
-test("a reader without Space WRITE sees files and the conversation hint without write controls", async () => {
-  rs.mocked(spaces.getSpace).mockResolvedValue({
-    id: home,
-    permissions: 17,
-  } as spaces.StorageSpace);
-  rs.mocked(spaces.listSpaceFiles).mockResolvedValue({
-    files: [file],
-    truncated: false,
+test("a change left pending before the upgrade is accepted by the owner above that sentence", async () => {
+  routes[FOLDER] = () => refused(409, "storage-busy");
+  routes[RECOVERY] = recovery(
+    pending({ place: "before-upgrade", path: "outputs/report.md" }),
+  );
+  routes[`POST ${BASE}/files/recovery`] = () => {
+    routes[FOLDER] = listing(file("note.txt"));
+    routes[RECOVERY] = recovery();
+    return Response.json({ complete: true, resolution: "accepted" });
+  };
+  show({ before_upgrade: true });
+  const line = await screen.findByText(
+    words.recovery.save("outputs/report.md"),
+  );
+  expect(
+    line.compareDocumentPosition(await screen.findByText(BUSY)) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: words.recovery.accept }));
+  const dialog = within(screen.getByRole("dialog"));
+  const accept = dialog.getByRole<HTMLButtonElement>("button", {
+    name: words.recovery.accept,
   });
+  expect(accept.disabled).toBe(true);
+  expect(dialog.getByText(words.recovery.confirm("Nova"))).toBeDefined();
+  fireEvent.click(dialog.getByRole("checkbox"));
+  fireEvent.click(accept);
+  await list();
+  expect(calls(`POST ${BASE}/files/recovery`).map(({ body }) => body)).toEqual([
+    {
+      operation_id: "c".repeat(32),
+      generation: 4,
+      acknowledge_uncertain_outcome: true,
+    },
+  ]);
+  expect(screen.getByText(words.recovery.settled)).toBeDefined();
+});
+test("an acceptance without an answer stays unconfirmed", async () => {
+  routes[RECOVERY] = recovery(pending());
   show();
-  await screen.findByRole("button", { name: "note.txt" });
-  expect(screen.queryByRole("button", { name: "Upload" })).toBeNull();
-  expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
-  expect(
-    screen.getByText(
-      "To give Researcher a file, attach it in a conversation with Researcher.",
-    ),
-  ).toBeDefined();
-});
-test("busy files replace the list and expose no recovery or write action", () => {
-  show({ home: { state: "busy", workspace: "absent" } });
-  expect(
-    screen.getByText(
-      "Researcher's files are being changed right now and cannot be used. Try again in a few minutes.",
-    ),
-  ).toBeDefined();
-  expect(spaces.listSpaceFiles).not.toHaveBeenCalled();
-  expect(screen.queryByRole("button", { name: "Upload" })).toBeNull();
-  expect(screen.queryByText(/backup|restore|repair/i)).toBeNull();
-});
-test("legacy missing Space access produces the named access-save guidance", async () => {
-  rs.mocked(spaces.getSpace).mockRejectedValue(
-    new spaces.StorageRequestError(403, "private diagnostic"),
+  fireEvent.click(
+    await screen.findByRole("button", { name: words.recovery.accept }),
   );
+  const dialog = within(screen.getByRole("dialog"));
+  fireEvent.click(dialog.getByRole("checkbox"));
+  fireEvent.click(dialog.getByRole("button", { name: words.recovery.accept }));
+  await screen.findByText(words.recovery.unknown);
+});
+test("each screen shows the changes of its own place", async () => {
+  routes[RECOVERY] = recovery(
+    pending({ operation_id: "1", path: "library/a.md" }),
+    pending({
+      operation_id: "2",
+      place: "conversation",
+      path: "conversations/thread/b.md",
+      action: "mkdir",
+    }),
+    pending({ operation_id: "3", place: "other-conversation", path: null }),
+    pending({
+      operation_id: "4",
+      place: "before-upgrade",
+      path: "before-upgrade/d.md",
+      action: "remove",
+    }),
+  );
+  routes[`GET ${CONVERSATION}`] = listing();
+  routes[`GET ${EARLIER}`] = listing();
+  const lines = {
+    library: words.recovery.save("library/a.md"),
+    conversation: words.recovery.folder("conversations/thread/b.md"),
+    other: words.recovery.otherConversation,
+    earlier: words.recovery.remove("before-upgrade/d.md"),
+  };
+  const expectLines = async (...shown: (keyof typeof lines)[]) => {
+    for (const name of shown) await screen.findByText(lines[name]);
+    for (const [name, text] of Object.entries(lines))
+      if (!shown.includes(name as keyof typeof lines))
+        expect(screen.queryByText(text)).toBeNull();
+  };
+  let view = show({ before_upgrade: true });
+  await expectLines("library", "other");
+  view.unmount();
+  view = await openPlanning();
+  await expectLines("conversation");
+  view.unmount();
+  view = show({ before_upgrade: true }, "before-upgrade");
+  await expectLines("earlier");
+  view.unmount();
+  show(shared);
+  await expectLines("library");
+});
+test("a person who is shown no change learns after a minute whom to ask", async () => {
+  rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  routes[FOLDER] = () => refused(409, "storage-busy");
+  show(shared);
+  await act(() => rs.advanceTimersByTimeAsync(1000));
+  expect(screen.getByText(BUSY)).toBeDefined();
+  const ask = words.recovery.reader("Nova", "Kim");
+  expect(screen.queryByText(ask)).toBeNull();
+  await act(() => rs.advanceTimersByTimeAsync(61_000));
+  expect(screen.getByText(ask)).toBeDefined();
+});
+test("the list comes back by itself when the files can be used again", async () => {
+  routes[FOLDER] = () => {
+    routes[FOLDER] = listing(file("note.txt"));
+    return refused(409, "storage-busy");
+  };
   show();
-  await screen.findByText(
-    "Your access to Researcher's files has not been saved yet. Ask a manager to save your access on Researcher's Access tab.",
-  );
-  expect(screen.queryByText("private diagnostic")).toBeNull();
+  await screen.findByText(BUSY);
+  await screen.findByRole("button", { name: "note.txt" }, { timeout: 4500 });
+  expect(document.body.textContent).not.toContain("DIAGNOSTIC");
 });
+
+// Uploads and editing -------------------------------------------------------
+
 test("an interrupted upload is checked without publishing the bytes again", async () => {
   rs.mocked(transfers.putAgentFile).mockRejectedValueOnce(
     new TypeError("offline"),
   );
-  rs.mocked(fetcher)
-    .mockResolvedValueOnce(Response.json({ status: "unknown" }))
-    .mockResolvedValueOnce(
-      Response.json({
-        status: "complete",
-        file: {
-          path: "note.txt",
-          size: 5,
-          sha256: "hash",
-          deduplicated: false,
-        },
-      }),
-    );
+  const answers = [
+    { status: "unknown" },
+    {
+      status: "complete",
+      file: { path: "note.txt", size: 5, sha256: "hash", deduplicated: false },
+    },
+  ];
+  const original = rs.mocked(fetcher).getMockImplementation()!;
+  rs.mocked(fetcher).mockImplementation(async (input, init) => {
+    const url = input instanceof Request ? input.url : String(input);
+    if (url.includes("/home/operations/")) {
+      expect(init?.method ?? "GET").toBe("GET");
+      return Response.json(answers.shift());
+    }
+    return original(input, init);
+  });
+  routes[FOLDER] = listing();
   show({ home: { state: "available", workspace: "starting" } });
   await choose();
   await screen.findByText("No result is recorded yet.");
+  routes[FOLDER] = listing(file("note.txt"));
   fireEvent.click(screen.getByRole("button", { name: "Check again" }));
-  await screen.findByText("Saved in Researcher's files");
-  const calls = rs.mocked(transfers.putAgentFile).mock.calls;
-  expect(calls[0]![0]).toBe(id);
-  expect(calls[0]![1]).toBe("note.txt");
-  expect(calls).toHaveLength(1);
-  for (const [url, options] of rs.mocked(fetcher).mock.calls) {
-    expect(url).toEqual(
-      expect.stringContaining(`/home/operations/${calls[0]![3]}`),
-    );
-    expect(options?.body).toBeUndefined();
-    expect(options?.method ?? "GET").toBe("GET");
-  }
-  expect(calls[0]![3]).toMatch(/^[0-9a-f]{32}$/);
+  await screen.findByText(words.saved("Nova"));
+  const puts = rs.mocked(transfers.putAgentFile).mock.calls;
+  expect(puts).toHaveLength(1);
+  expect(puts[0]!.slice(0, 2)).toEqual([id, "note.txt"]);
+  expect(puts[0]![3]).toMatch(/^[0-9a-f]{32}$/);
 });
 test("shows progress and cancel retires an individual transfer", async () => {
   let options: transfers.TransferOptions | undefined;
@@ -571,24 +836,11 @@ test("shows progress and cancel retires an individual transfer", async () => {
   );
   show();
   await choose();
-  options?.onProgress?.(25);
-  await screen.findByText("Uploading… 25%");
+  act(() => options?.onProgress?.(25));
+  await screen.findByText(words.uploading(25));
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
   expect(options?.signal?.aborted).toBe(true);
-  expect(screen.queryByText("Uploading… 25%")).toBeNull();
-});
-test("a proxy's plain-text access denial retires the poll without exposing a repeat write", async () => {
-  rs.mocked(transfers.putAgentFile).mockRejectedValue(
-    new Error("disconnected"),
-  );
-  rs.mocked(fetcher).mockResolvedValue(new Response("denied", { status: 403 }));
-  show();
-  await choose();
-  await screen.findByText("You no longer have access to check this change.");
-  expect(screen.queryByRole("button", { name: "Check again" })).toBeNull();
-  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
-  expect(fetcher).toHaveBeenCalledTimes(1);
-  expect(transfers.putAgentFile).toHaveBeenCalledTimes(1);
+  expect(screen.queryByText(words.uploading(25))).toBeNull();
 });
 test("refuses a file over sixty-four MiB before any write", async () => {
   const oversized = new File(["x"], "large.dat");
@@ -609,316 +861,138 @@ test("shows the returned collision-safe name", async () => {
   });
   show();
   await choose();
-  await screen.findByText("Saved as note (2).txt");
+  await screen.findByText(words.savedAs("note (2).txt"));
 });
-test("a Gateway without guarded replacement checks offers no rename or delete", async () => {
-  rs.mocked(spaces.listSpaceFiles).mockResolvedValue({
-    files: [file],
-    truncated: false,
-  });
-  show();
-  await screen.findByRole("button", { name: "note.txt" });
-  fireEvent.click(
-    screen.getByRole("button", { name: "More actions for note.txt" }),
-  );
-  expect(
-    within(screen.getByRole("dialog", { name: "note.txt" })).getByRole(
-      "button",
-      { name: "Download" },
-    ),
-  ).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "Rename" })).toBeNull();
-  expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
-  expect(transfers.changeAgentFile).not.toHaveBeenCalled();
-});
-test.each(["edit", "mkdir"])(
-  "a busy %s keeps its original ID across manual checks and never resends the change",
-  async (action) => {
-    rs.mocked(spaces.listSpaceFiles).mockResolvedValue({
-      files: [file],
-      truncated: false,
-    });
-    const busy = new InstanceApiError(409, "busy", "storage-busy");
-    rs.mocked(transfers.putAgentFile).mockRejectedValue(busy);
-    rs.mocked(transfers.changeAgentFile).mockRejectedValue(busy);
-    rs.mocked(fetcher)
-      .mockResolvedValueOnce(Response.json({ status: "pending" }))
-      .mockResolvedValueOnce(Response.json({ status: "unknown" }));
-    show();
-    if (action === "edit") {
-      fireEvent.click(await screen.findByRole("button", { name: "note.txt" }));
-      fireEvent.change(await screen.findByLabelText("File contents"), {
-        target: { value: "draft retained" },
-      });
-      fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    } else {
-      fireEvent.click(
-        await screen.findByRole("button", { name: "New folder" }),
-      );
-      fireEvent.change(screen.getByLabelText("Folder name"), {
-        target: { value: "renamed.txt" },
-      });
-      fireEvent.click(
-        within(screen.getByRole("dialog")).getByRole("button", {
-          name: "Create",
-        }),
-      );
-    }
-    await screen.findByText("This change is still being checked.");
-    fireEvent.click(screen.getByRole("button", { name: "Check again" }));
-    await screen.findByText("No result is recorded yet.");
-    const edits = rs.mocked(transfers.putAgentFile).mock.calls;
-    const actions = rs.mocked(transfers.changeAgentFile).mock.calls;
-    expect(edits.length + actions.length).toBe(1);
-    const handle = edits[0]?.[3] ?? actions[0]?.[1].operation_id;
-    expect(fetcher).toHaveBeenCalledTimes(2);
-    for (const [url, options] of rs.mocked(fetcher).mock.calls) {
-      expect(url).toEqual(
-        expect.stringContaining(`/home/operations/${handle}`),
-      );
-      expect(options?.method ?? "GET").toBe("GET");
-      expect(options?.body).toBeUndefined();
-    }
-  },
-);
-test("text editing sends the loaded revision and keeps the draft on a changed-file refusal", async () => {
-  rs.mocked(spaces.listSpaceFiles).mockResolvedValue({
-    files: [file],
-    truncated: false,
-  });
-  rs.mocked(transfers.putAgentFile).mockRejectedValue(
-    new InstanceApiError(409, "private", "file-changed"),
-  );
-  show();
-  fireEvent.click(await screen.findByRole("button", { name: "note.txt" }));
-  fireEvent.change(await screen.findByLabelText("File contents"), {
-    target: { value: "my draft" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Save" }));
-  await screen.findByText(
-    "This file changed after you opened it. Reload it; your text stays here.",
-  );
-  expect(
-    screen.getByLabelText<HTMLTextAreaElement>("File contents").value,
-  ).toBe("my draft");
-  expect(
-    rs.mocked(transfers.putAgentFile).mock.calls[0]![4]?.expectedSha256,
-  ).toBe("old-revision");
-});
-test("the root prioritizes uploads and outputs, hides tool packages, and reports their shared empty state", async () => {
-  const folder = (name: string): spaces.SpaceFile => ({
-    ...file,
-    name,
-    path: name,
-    kind: "directory",
-    size: 0,
-  });
-  rs.mocked(spaces.listSpaceFiles).mockImplementation(async (_id, path) => ({
-    files: path
-      ? []
-      : [folder("outputs"), folder(".agent-skill-packages"), folder("uploads")],
-    truncated: false,
-  }));
-  show();
-  await screen.findByText(
-    "Nothing here yet. Drop files to give them to Researcher.",
-  );
-  const names = screen
-    .getAllByRole("button")
-    .map((button) => button.textContent);
-  expect(names).toContain("Uploads");
-  expect(names).toContain("Outputs");
-  expect(names.indexOf("Uploads")).toBeLessThan(names.indexOf("Outputs"));
-  expect(screen.queryByText(".agent-skill-packages")).toBeNull();
-  expect(screen.queryByText(/capacity|room left|Space|Home|MiB/)).toBeNull();
-});
-
 test.each([
   {
     reason: "files-full",
     status: 507,
-    text: "Researcher's files are full. Delete files on Researcher's Files tab, or ask Provider for more room.",
+    text: copy.refusals["files-full"].owner("Nova"),
   },
-  { reason: "invalid-name", status: 400, text: "That name cannot be used." },
-  {
-    reason: "reserved-path",
-    status: 409,
-    text: "That folder is kept for Researcher's own tools.",
-  },
-  {
-    reason: "name-collision",
-    status: 409,
-    text: "Something with that name already exists here.",
-  },
-  {
-    reason: "not-found",
-    status: 404,
-    text: "That file or folder is no longer there. Refresh the list.",
-  },
+  { reason: "invalid-name", status: 400, text: words.invalidName },
+  { reason: "reserved-path", status: 409, text: words.reserved("Nova") },
+  { reason: "name-collision", status: 409, text: words.nameTaken },
+  { reason: "not-found", status: 404, text: words.notFound },
   {
     reason: "agent-not-active",
     status: 409,
-    text: "Researcher is paused or retired, so Researcher's files cannot be changed.",
+    text: copy.page.pausedNotice("Nova"),
   },
   {
     reason: "file-write-failed",
     status: 503,
-    text: "note.txt could not be saved. Try again.",
+    text: words.refused("note.txt"),
   },
   {
     reason: "unknown-reason",
     status: 409,
-    text: "That did not work. Refresh the page, then try again.",
+    text: enUS.agentInstances.operationError,
   },
   {
     reason: "execution-unavailable",
     status: 409,
-    text: "AI assistants and AI employees are paused by Provider.",
+    text: "Synths are paused by Provider.",
   },
 ])(
   "an upload refusal $reason uses localized copy without diagnostics",
-  async (row) => {
+  async (refusal) => {
     rs.mocked(transfers.putAgentFile).mockRejectedValue(
       new InstanceApiError(
-        row.status,
+        refusal.status,
         "private diagnostic",
-        row.reason,
+        refusal.reason,
         "operator-hold",
       ),
     );
     show();
     await choose();
-    await screen.findByText(row.text);
+    await screen.findByText(refusal.text);
     expect(screen.queryByText("private diagnostic")).toBeNull();
     expect(screen.queryByRole("button", { name: "Try again" }) !== null).toBe(
-      row.reason === "file-write-failed",
+      refusal.reason === "file-write-failed",
     );
     expect(screen.getByRole("button", { name: "Remove" })).toBeDefined();
   },
 );
-test("reloading a conflicted edit preserves the draft and uses the newly read revision", async () => {
-  rs.mocked(spaces.listSpaceFiles).mockResolvedValue({
-    files: [file],
-    truncated: false,
+test("a busy new folder keeps its original ID across manual checks and never resends the change", async () => {
+  rs.mocked(transfers.changeAgentFile).mockRejectedValue(
+    new InstanceApiError(409, "busy", "storage-busy"),
+  );
+  const answers = [{ status: "pending" }, { status: "unknown" }];
+  const checks: string[] = [];
+  const original = rs.mocked(fetcher).getMockImplementation()!;
+  rs.mocked(fetcher).mockImplementation(async (input, init) => {
+    const url = input instanceof Request ? input.url : String(input);
+    if (!url.includes("/home/operations/")) return original(input, init);
+    checks.push(url);
+    return Response.json(answers.shift());
   });
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "New folder" }));
+  fireEvent.change(screen.getByLabelText("Folder name"), {
+    target: { value: "renamed.txt" },
+  });
+  fireEvent.click(
+    within(screen.getByRole("dialog")).getByRole("button", { name: "Create" }),
+  );
+  await screen.findByText(words.pendingChange);
+  fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+  await screen.findByText(words.missingChange);
+  const actions = rs.mocked(transfers.changeAgentFile).mock.calls;
+  expect(actions).toHaveLength(1);
+  expect(checks).toHaveLength(2);
+  for (const url of checks)
+    expect(url).toContain(`/home/operations/${actions[0]![1].operation_id}`);
+});
+async function edit(text: string) {
+  fireEvent.click(await screen.findByRole("button", { name: "note.txt" }));
+  fireEvent.change(await screen.findByLabelText("File contents"), {
+    target: { value: text },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+}
+const draft = () =>
+  screen.getByLabelText<HTMLTextAreaElement>("File contents").value;
+test("a changed-file refusal keeps the draft, and reloading uses the newly read revision", async () => {
   rs.mocked(transfers.putAgentFile).mockRejectedValueOnce(
     new InstanceApiError(409, "private", "file-changed"),
   );
   show();
-  fireEvent.click(await screen.findByRole("button", { name: "note.txt" }));
-  fireEvent.change(await screen.findByLabelText("File contents"), {
-    target: { value: "my draft" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Save" }));
-  await screen.findByText(
-    "This file changed after you opened it. Reload it; your text stays here.",
-  );
-  rs.mocked(spaces.readSpaceText).mockResolvedValue({
-    text: "someone else's version",
-    sha256: "new-revision",
-    concurrency: "sha256",
-  });
+  await edit("my draft");
+  await screen.findByText(words.fileChanged);
+  expect(draft()).toBe("my draft");
+  expect(
+    rs.mocked(transfers.putAgentFile).mock.calls[0]![4]?.expectedSha256,
+  ).toBe("old-revision");
+  routes[TEXT] = () =>
+    Response.json({
+      text: "someone else's version",
+      sha256: "new-revision",
+      concurrency: "sha256",
+    });
   fireEvent.click(
     within(screen.getByRole("dialog")).getByRole("button", { name: "Refresh" }),
   );
-  await waitFor(() => expect(spaces.readSpaceText).toHaveBeenCalledTimes(2));
-  expect(
-    screen.getByLabelText<HTMLTextAreaElement>("File contents").value,
-  ).toBe("my draft");
+  await waitFor(() => expect(calls(TEXT)).toHaveLength(2));
+  expect(draft()).toBe("my draft");
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
   await waitFor(() => expect(transfers.putAgentFile).toHaveBeenCalledTimes(2));
   expect(
     rs.mocked(transfers.putAgentFile).mock.calls[1]![4]?.expectedSha256,
   ).toBe("new-revision");
 });
-
-test.each([
-  "busy",
-  "failed listing",
-  "failed discovery",
-  "pending discovery",
-] as const)("Locations stays usable during %s", async (condition) => {
-  state.discoveryFailed = condition === "failed discovery";
-  state.discoveryPending = condition === "pending discovery";
-  if (!state.discoveryFailed && !state.discoveryPending) {
-    rs.mocked(spaces.listSpaceFiles).mockRejectedValue(
-      condition === "busy"
-        ? new spaces.StorageRequestError(409, "busy", "storage-busy")
-        : new Error("offline"),
-    );
-  }
-  const available = { ...instance, id: "c".repeat(32), name: "Analyst" };
-  rs.mocked(fetcher).mockImplementation(async (request) => {
-    const url = new URL(
-      request instanceof Request ? request.url : request,
-      window.location.origin,
-    );
-    return Response.json({
-      instances:
-        url.searchParams.get("custody") === "personal" ? [available] : [],
-    });
-  });
-  show();
-  await screen.findByText(
-    condition === "busy"
-      ? /files are being changed/
-      : condition === "pending discovery"
-        ? /loading/i
-        : /files could not be loaded/,
-  );
-  fireEvent.click(screen.getByRole("button", { name: "Locations" }));
-  const dialog = screen.getByRole("dialog", { name: "Locations" });
-  const link = await within(dialog).findByRole("link", { name: "Analyst" });
-  expect(link.getAttribute("href")).toBe(
-    `/workspace/instances?instance=${available.id}&tab=files`,
-  );
-  expect(screen.queryByRole("button", { name: "Upload" })).toBeNull();
+test("a person it is shared with reads a text file and cannot change it", async () => {
+  show(shared);
+  fireEvent.click(await screen.findByRole("button", { name: "note.txt" }));
+  expect(
+    (await screen.findByLabelText<HTMLTextAreaElement>("File contents"))
+      .readOnly,
+  ).toBe(true);
+  expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
 });
-
-test("the actual nested busy envelope replaces the list and recovers through read polling", async () => {
-  const actual = rs.requireActual<typeof spaces>("@/core/spaces/api");
-  rs.mocked(spaces.listSpaceFiles).mockImplementation(actual.listSpaceFiles);
-  rs.mocked(fetcher)
-    .mockResolvedValueOnce(
-      new Response(
-        JSON.stringify({
-          detail: {
-            code: "storage-busy",
-            cause: "pending-recovery",
-            message: "private storage diagnostic",
-          },
-        }),
-        { status: 409, headers: { "Content-Type": "application/json" } },
-      ),
-    )
-    .mockResolvedValue(
-      new Response(JSON.stringify({ files: [file], truncated: false }), {
-        status: 200,
-        headers: { "Content-Type": "application/json" },
-      }),
-    );
-  show();
-  await screen.findByText(
-    "Researcher's files are being changed right now and cannot be used. Try again in a few minutes.",
-  );
-  expect(screen.queryByText("private storage diagnostic")).toBeNull();
-  expect(screen.queryByRole("button", { name: "Upload" })).toBeNull();
-  await screen.findByRole("button", { name: "note.txt" }, { timeout: 4500 });
-  expect(fetcher).toHaveBeenCalledTimes(2);
-});
-test("an actual non-UTF8 preview response gives fixed download guidance", async () => {
-  const actual = rs.requireActual<typeof spaces>("@/core/spaces/api");
-  rs.mocked(spaces.readSpaceText).mockImplementation(actual.readSpaceText);
-  rs.mocked(spaces.listSpaceFiles).mockResolvedValue({
-    files: [file],
-    truncated: false,
-  });
-  rs.mocked(fetcher).mockResolvedValue(
-    new Response(JSON.stringify({ detail: "private decoder traceback" }), {
-      status: 415,
-      headers: { "Content-Type": "application/json" },
-    }),
-  );
+test("a file that is no text gives fixed download guidance", async () => {
+  routes[TEXT] = () =>
+    Response.json({ detail: "private decoder traceback" }, { status: 415 });
   show();
   fireEvent.click(await screen.findByRole("button", { name: "note.txt" }));
   await screen.findByText(
@@ -928,84 +1002,54 @@ test("an actual non-UTF8 preview response gives fixed download guidance", async 
   expect(screen.queryByLabelText("File contents")).toBeNull();
 });
 
-test("a conversation attachment link opens the uploads folder directly", async () => {
-  show({}, "uploads");
-  await waitFor(() => expect(spaces.listSpaceFiles).toHaveBeenCalled());
-  expect(rs.mocked(spaces.listSpaceFiles).mock.calls[0]![1]).toBe("uploads");
-});
+// Addresses -----------------------------------------------------------------
 
-test("a saved classic link opens a versioned nested folder in the common browser", async () => {
-  state.versionedReads = true;
-  const path = "outputs/nested";
-  window.history.replaceState(
-    null,
-    "",
-    "/workspace/instances?" +
-      new URLSearchParams({
-        instance: id,
-        tab: "files",
-        folder: path,
-        view: "classic",
-      }).toString(),
-  );
-  rs.mocked(fetcher).mockResolvedValue(
-    Response.json({
-      files: [{ ...file, path: path + "/note.txt" }],
-      truncated: false,
-    }),
-  );
-  show({}, path);
-  const list = await screen.findByRole("list", { name: "Researcher" });
-  expect(within(list).getByRole("button", { name: "note.txt" })).toBeTruthy();
-  const [url] = rs.mocked(fetcher).mock.calls[0]!;
-  expect(url).toBe(
-    `/api/file-browser/v1/agents/${id}/folder?path=outputs%2Fnested`,
-  );
-  expect(spaces.listSpaceFiles).not.toHaveBeenCalled();
-  expect(
-    screen.queryByRole("link", {
-      name: /Use classic file view|Use file browser/,
-    }),
-  ).toBeNull();
-});
-
-test("an older Gateway does not receive an unverified nested deep link as a Home path", async () => {
-  window.history.replaceState(
-    null,
-    "",
-    "/workspace/instances?" +
-      new URLSearchParams({
-        instance: id,
-        tab: "files",
-        folder: "private/deep",
-        view: "classic",
-      }).toString(),
-  );
-  show({}, "private/deep");
-  await screen.findByRole("list", { name: "Researcher" });
-  expect(spaces.listSpaceFiles).toHaveBeenCalledWith(
-    home,
-    "",
-    expect.any(AbortSignal),
-  );
-  expect(
-    rs
-      .mocked(spaces.listSpaceFiles)
-      .mock.calls.some(([, path]) => path === "private/deep"),
-  ).toBe(false);
-  expect(fetcher).not.toHaveBeenCalled();
-});
-
-test("a versioned folder refusal does not fall back to the older Home read", async () => {
-  state.versionedReads = true;
-  rs.mocked(fetcher).mockResolvedValue(
-    Response.json({ detail: "private diagnostic" }, { status: 403 }),
-  );
-  show({}, "outputs");
-  await waitFor(() => expect(fetcher).toHaveBeenCalled());
+test("an address of a folder opens it, and a refused one says it is not there", async () => {
+  routes[FOLDER] = listing(file("reports/nested/note.txt"));
+  const view = show({}, "library", "reports/nested");
+  await list();
+  expect(calls(FOLDER)[0]!.url.searchParams.get("path")).toBe("reports/nested");
+  view.unmount();
+  routes[FOLDER] = () => refused(404, "not-found");
+  show({}, "library", "reports/nested");
   await screen.findByRole("alert");
-  expect(screen.queryByText("private diagnostic")).toBeNull();
-  expect(screen.queryByRole("list", { name: "Researcher" })).toBeNull();
-  expect(spaces.listSpaceFiles).not.toHaveBeenCalled();
+  expect(screen.queryByRole("list", { name: "Nova" })).toBeNull();
   expect(transfers.putAgentFile).not.toHaveBeenCalled();
+});
+test.each([
+  ["busy", BUSY],
+  ["failed listing", words.listFailed("Nova")],
+  ["failed discovery", words.listFailed("Nova")],
+  ["pending discovery", enUS.common.loading],
+] as const)("Locations stays usable during %s", async (condition, text) => {
+  if (condition === "failed discovery") state.protocol.isError = true;
+  if (condition === "pending discovery") state.protocol.isPending = true;
+  if (condition === "busy") routes[FOLDER] = () => refused(409, "storage-busy");
+  if (condition === "failed listing") delete routes[FOLDER];
+  const other = synthDetail({ id: "c".repeat(32), name: "Analyst" });
+  routes["GET /api/agent-instances"] = () =>
+    Response.json({ instances: [other] });
+  routes["GET /api/agent-instances/"] = routes["GET /api/agent-instances"];
+  show();
+  await screen.findByText(text);
+  fireEvent.click(screen.getByRole("button", { name: "Locations" }));
+  const dialog = within(screen.getByRole("dialog", { name: "Locations" }));
+  const group = within(await dialog.findByRole("region", { name: "Synths" }));
+  const entry = (await group.findByText("Analyst")).closest("details")!;
+  expect(
+    within(entry)
+      .getAllByRole("link", { hidden: true })
+      .map((link) => [link.textContent, link.getAttribute("href")]),
+  ).toEqual(
+    (
+      [
+        ["library", copy.library.switch],
+        ["conversations", copy.library.myConversations],
+      ] as const
+    ).map(([place, label]) => [
+      label,
+      synthURL(other.id, { tab: "files", place }),
+    ]),
+  );
+  expect(screen.queryByRole("button", { name: "Upload" })).toBeNull();
 });

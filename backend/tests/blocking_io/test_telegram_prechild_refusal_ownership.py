@@ -31,7 +31,7 @@ async def test_retained_child_custody(work_delivery, monkeypatch, owner):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("race", ["work-enabled", "manage", "base", "readiness", "readiness-authority"])
+@pytest.mark.parametrize("race", ["readiness", "readiness-authority"])
 async def test_late_current_change(capture_environment, monkeypatch, tmp_path, race):
     await late_change(capture_environment, monkeypatch, tmp_path, race)
 

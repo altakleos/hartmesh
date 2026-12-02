@@ -75,10 +75,6 @@ async def prepare_feature_source(request, actor, operation, arguments):
 
         if not isinstance(generated, DescriptorSource):
             raise ValueError("Expected a confirmed snapshot file")
-        agent_source = arguments.get("agent_source")
-        if agent_source is not None:
-            yield await agent_source.native_files(actor, body, generated)
-            return
         if name := generated_name(body.path):
             if generated.name != name:
                 raise ValueError("Unrecognized host-generated document")

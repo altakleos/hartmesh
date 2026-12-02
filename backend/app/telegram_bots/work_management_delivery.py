@@ -115,7 +115,7 @@ class WorkManagementPlans(WorkNewsPlans):
                 from app.telegram_bots.work_views import work_management_permissions
                 from deerflow.agent_instances.contract import AgentDenied
 
-                if not agent_access.manages(fresh.permissions, agent_access.MANAGE_WORK):
+                if not agent_access.manages(fresh.permissions):
                     raise AgentDenied("Management requires current Manage and Inspect")
                 if not work_management_permissions(fresh.record).issubset(fresh.held):
                     raise CeilingRefused()

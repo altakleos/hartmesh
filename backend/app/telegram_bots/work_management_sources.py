@@ -209,7 +209,7 @@ class WorkManagementProjection:
         if detail is None:
             raise ProductSourceRetired()
         self.displayed_detail = detail
-        self.detail = None if origin_only else WorkDetailProjection(reader, link, detail.record, detail.request, reusable=detail.can_reuse_conversation, expected=detail)
+        self.detail = None if origin_only else WorkDetailProjection(reader, link, detail.record, detail.request, expected=detail)
         self.opening, self.source = ManagementOpening(link, item, self.intent), None
         self.navigation = ManagementNavigationProof(link, item)
         self.recovery = ManagementRecoveryProof(link, item)
@@ -285,7 +285,7 @@ class WorkManagementProjection:
         if self.detail is not None:
             self.detail.check_with_permissions(rows, held)
         root, act, event, delivery, settings = self.check_ownership(rows)
-        if not self.origin_only and (not agent_access.manages(rows[0][2], agent_access.MANAGE_WORK) or "agents:write" not in held):
+        if not self.origin_only and (not agent_access.manages(rows[0][2]) or "agents:write" not in held):
             raise ProductSourceRetired()
         source = management_source(
             self.link,

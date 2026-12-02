@@ -13,6 +13,7 @@ from app.telegram_bots.work_actions import same_body
 from app.telegram_bots.work_digest_navigation import _same_item
 from app.telegram_bots.work_result_navigation import NavigationOrigin
 from deerflow.agent_instances import agent_access
+from deerflow.agent_instances.conversations import READABLE
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.telegram_bots.model import TelegramBotLinkRow, TelegramInstancePolicyRow, TelegramOutboxRow, TelegramPersonSettingsRow
 from deerflow.utils.file_io import await_drained
@@ -79,14 +80,26 @@ class RejectedProjection:
     def __init__(self, link, item):
         self.link, self.item = link, item
         self.origin = NavigationOrigin()
+        self.source_is_synth = item.payload["rejected_basis"]["scope"]["agent_kind"] == "instance"
 
     def extend(self, query):
         self.column = len(query.column_descriptions)
         rejected = aliased(TelegramBotLinkRow)
-        return query.add_columns(rejected).outerjoin(rejected, rejected.id == self.item.payload.get("rejected_link_id"))
+        query = query.add_columns(rejected).outerjoin(rejected, rejected.id == self.item.payload.get("rejected_link_id"))
+        if not self.source_is_synth:
+            return query
+        synth, people = aliased(AgentInstanceRow), agent_access.people()
+        query = query.add_columns(synth, people.c.access).outerjoin(synth, synth.id == rejected.agent_ref)
+        return query.outerjoin(people, and_(people.c.instance_id == synth.id, people.c.user_id == rejected.owner_user_id))
 
     def check(self, rows):
-        require_source(self.link, self.item, rows[0][self.column])
+        row = rows[0]
+        rejected = row[self.column]
+        require_source(self.link, self.item, rejected)
+        if rejected.agent_kind == "instance":
+            synth, permission = row[self.column + 1 : self.column + 3]
+            if synth is None or synth.status not in READABLE or not agent_access.meets(permission):
+                raise DeliveryClaimRetired()
         self.origin.check(self.item.payload["rejected_basis"])
 
 
@@ -103,9 +116,9 @@ class _PlanProjection(RejectedProjection):
         self.target_column = len(query.column_descriptions)
         instance, grant, policy = aliased(AgentInstanceRow), agent_access.people(), aliased(TelegramInstancePolicyRow)
         return (
-            query.add_columns(instance, grant.permissions, policy.policy)
+            query.add_columns(instance, grant.c.access, policy.policy)
             .outerjoin(instance, instance.id == self.link.agent_ref)
-            .outerjoin(grant, and_(grant.instance_id == instance.id, grant.user_id == self.link.owner_user_id))
+            .outerjoin(grant, and_(grant.c.instance_id == instance.id, grant.c.user_id == self.link.owner_user_id))
             .outerjoin(policy, policy.instance_id == instance.id)
         )
 
@@ -118,8 +131,8 @@ class _PlanProjection(RejectedProjection):
             require_source(self.link, _item(delivery), rows[0][self.column])
         if self.link.agent_kind == "instance":
             instance, permission, policy = rows[0][self.target_column : self.target_column + 3]
-            policy = "allowed" if instance is not None and instance.custody == "personal" or policy is None else policy
-            if instance is None or instance.status != "active" or not agent_access.meets(permission, agent_access.USE) or policy != "allowed":
+            policy = "allowed" if policy is None else policy
+            if instance is None or instance.status != "active" or not agent_access.meets(permission) or policy != "allowed":
                 raise DeliveryClaimRetired()
 
 
@@ -132,6 +145,10 @@ async def eligibility(host, link, item):
         require_source(link, item, rejected)
     except DeliveryClaimRetired:
         return DeliveryEligibility.skip("superseded")
+    if rejected.agent_kind == "instance":
+        state, _identity = await host.instance_lifecycle(BotLink.from_row(rejected))
+        if state not in {None, "agent.paused"}:
+            return DeliveryEligibility.skip("superseded")
     if await host.instance_policy(link) == "protected":
         return DeliveryEligibility.skip("superseded")
     return None
@@ -148,6 +165,9 @@ class RejectedNotices:
         if not self.available() or rejected.state != "connected" or rejected.health != "token_rejected" or rejected.telegram_user_id is None:
             return None
         host = self.services
+        if rejected.agent_kind == "instance" and (await host.authority.instance_lifecycle(rejected))[0] == "access.agent_off":
+            # The notice names the stopped bot's synth, and goes to the person's other bots, so a person who lost it is told nothing.
+            return None
         key = f"rejected:{rejected.id}:{rejected.token_revision}"
         async with host.links.session_factory() as reader:
             rows = list(

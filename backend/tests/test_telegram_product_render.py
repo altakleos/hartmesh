@@ -55,14 +55,14 @@ def test_optional_wording_has_safe_defaults_and_explicit_facts():
 def test_titles_are_clipped_but_canonical_preview_values_are_complete(monkeypatch):
     import app.telegram_bots.render as module
 
-    templates = {"test.preview": "{objective}\n{objective_full}\n{success_criteria}\n{supervisor}", "test.first": "{person}: {objective}\n{name}"}
+    templates = {"test.preview": "{objective}\n{objective_full}\n{success_criteria}\n{owner}", "test.first": "{person}: {objective}\n{name}"}
     monkeypatch.setattr(module, "catalog", lambda locale: templates)
     monkeypatch.setattr(module, "FIRST_KEYS", frozenset({"test.first"}))
     full = "long word " * 100
-    text = render_plain("test.preview", "en", objective=full, objective_full=full, success_criteria=full, supervisor="Rosa", reader_is_supervisor=True)
+    text = render_plain("test.preview", "en", objective=full, objective_full=full, success_criteria=full, owner="Rosa")
     assert len(text.split("\n")[0]) <= 60
     assert text.split("\n")[1:3] == [full, full]
-    assert text.split("\n")[-1] == "a manager"
+    assert text.split("\n")[-1] == "Rosa"
     first = render_plain("test.first", "en", person="P" * 100, name="N" * 100, objective=full)
     assert len(first.split("\n")[0]) <= 60
     assert first.split("\n")[1] == "N" * 100
@@ -85,29 +85,27 @@ async def test_administrator_lookup_reads_current_account_and_role_limit(monkeyp
     assert all(call.args == ("owner",) for call in provider.get_user.await_args_list)
 
 
-def test_forms_support_reader_custody_supervisor_and_topics_without_later_catalog_keys(monkeypatch):
+def test_forms_support_the_owner_an_ownerless_synth_the_administrator_and_topics_without_later_catalog_keys(monkeypatch):
     import app.telegram_bots.render as module
 
-    monkeypatch.setattr(module, "catalog", lambda locale: {"test.form": "base"})
+    monkeypatch.setattr(module, "catalog", lambda locale: {"test.form": "Ask {owner}."})
     monkeypatch.setattr(
         module,
         "forms",
         lambda locale: {
             "test.form": {
-                "personal": "AI assistant: {supervisor}. Ask {support}.",
-                "company": "AI employee: {supervisor}. Ask {support}.",
-                "company.administrator": "AI employee, administrator: {supervisor}. Ask {support}.",
-                "no_supervisor": "Ask an administrator.",
+                "owner": "Do it on the web.",
+                "administrator": "Administrator: {owner}. Ask {support}.",
+                "ownerless": "Ask an administrator.",
                 "topics_hint": "\nTopics hint.",
             }
         },
     )
-    assert render("test.form", "en", custody="personal", supervisor="Rosa") == "AI assistant: Rosa. Ask an administrator."
-    assert render("test.form", "en", custody="company", reader_is_supervisor=True) == "AI employee: a manager. Ask an administrator."
-    assert render("test.form", "en", custody="company", reader_is_administrator=True, supervisor="Rosa", provider="Service") == "AI employee, administrator: Rosa. Ask Service."
-    assert render("test.form", "en", supervisor=None, topics_hint=True) == "Ask an administrator.\nTopics hint."
-    with pytest.raises(ValueError):
-        render("test.form", "en", custody="invalid")
+    assert render("test.form", "en", owner="Rosa") == "Ask Rosa."
+    assert render("test.form", "en", supervisor="Rosa") == "Ask Rosa."
+    assert render("test.form", "en", owner="Rosa", reader_is_manager=True) == "Do it on the web."
+    assert render("test.form", "en", reader_is_administrator=True, owner="Rosa", provider="Service") == "Administrator: Rosa. Ask Service."
+    assert render("test.form", "en", owner=None, topics_hint=True) == "Ask an administrator.\nTopics hint."
 
 
 @pytest.mark.parametrize("locale", ["en", "zh-CN"])

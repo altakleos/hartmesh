@@ -3,14 +3,15 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 
+import { BreadcrumbItem, BreadcrumbPage } from "@/components/ui/breadcrumb";
 import { BrowserLocations } from "@/components/workspace/file-browser/locations";
-import { AccessTab } from "@/components/workspace/instances/access-tab";
 import {
   AgentHeader,
   AgentAvailabilityNotice,
 } from "@/components/workspace/instances/agent-header";
+import { useDefinition } from "@/components/workspace/instances/brief-settings";
 import { ConversationsTab } from "@/components/workspace/instances/conversations-tab";
 import { DeletedAgentNavigation } from "@/components/workspace/instances/delete-agent-dialog";
 import { FilesTab } from "@/components/workspace/instances/files-tab";
@@ -19,23 +20,27 @@ import {
   LifecycleState,
   useLifecycleActions,
 } from "@/components/workspace/instances/lifecycle-actions";
-import { MemoryTab } from "@/components/workspace/instances/memory-tab";
 import { SettingsTab } from "@/components/workspace/instances/settings-tab";
 import { UnfinishedCard } from "@/components/workspace/instances/unfinished-card";
 import { WorkPanel } from "@/components/workspace/instances/work-panel";
-import { useSupervisorName } from "@/components/workspace/person-name";
 import {
   WorkspaceBody,
   WorkspaceContainer,
   WorkspaceHeader,
 } from "@/components/workspace/workspace-container";
-import * as api from "@/core/agent-instances/api";
 import {
-  agentBlock,
-  hasCeiling,
-  INSPECT,
-  MANAGE,
-} from "@/core/agent-instances/presentation";
+  readSynthAddress,
+  SYNTH_TABS,
+  synthURL,
+} from "@/core/agent-instances/addresses";
+import * as api from "@/core/agent-instances/api";
+import { agentBlock, hasCeiling } from "@/core/agent-instances/presentation";
+import {
+  getSynth,
+  isOwner,
+  type SynthDetail,
+} from "@/core/agent-instances/synths";
+import type { WorkPolicy } from "@/core/agents/types";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useAgentInstances, useDocumentTitle } from "@/core/features";
 import { useBrowserProtocol } from "@/core/file-areas/browser-protocol";
@@ -50,7 +55,6 @@ export default function InstancesPage() {
   const requested = search.get("instance");
   const selected =
     requested && /^[0-9a-f]{32}$/.test(requested) ? requested : null;
-  const fallback = user?.system_role === "admin" ? "company" : "personal";
   const canRead = !!user && hasCeiling(user.permissions, "agents:read");
   const showLocations =
     canRead &&
@@ -63,61 +67,39 @@ export default function InstancesPage() {
     user?.permissions,
     selected,
   ]);
-  const [knownKind, setKnownKind] = useState<{
-    scope: string;
-    kind: api.Custody;
-  }>();
-  const reportKind = useCallback(
-    (kind: api.Custody) => {
-      setKnownKind((current) =>
-        current?.scope === scope && current.kind === kind
-          ? current
-          : { scope, kind },
-      );
-    },
-    [scope],
-  );
-  const kind = knownKind?.scope === scope ? knownKind.kind : null;
+  const [known, setKnown] = useState<{ scope: string; name: string }>();
+  const name = known?.scope === scope ? known.name : null;
   useEffect(() => {
-    if (!requested)
-      router.replace(
-        fallback === "company"
-          ? "/workspace/employees"
-          : "/workspace/assistants",
-      );
-  }, [requested, fallback, router]);
+    if (!requested) router.replace("/workspace/synths");
+  }, [requested, router]);
   return (
     <WorkspaceContainer>
       <WorkspaceHeader
         breadcrumbSection={{
-          label:
-            kind === "personal"
-              ? t.agentInstances.assistants.title
-              : kind === "company"
-                ? t.agentInstances.employees.title
-                : t.sidebar.agents,
-          href:
-            kind === "personal"
-              ? "/workspace/assistants"
-              : kind === "company"
-                ? "/workspace/employees"
-                : "/workspace/agents",
+          label: t.synths.list.title,
+          href: "/workspace/synths",
         }}
-      />
+      >
+        {name && (
+          <BreadcrumbItem>
+            <BreadcrumbPage>{name}</BreadcrumbPage>
+          </BreadcrumbItem>
+        )}
+      </WorkspaceHeader>
       <WorkspaceBody>
         <div className="mx-auto h-full w-full max-w-5xl space-y-5 overflow-y-auto p-6">
           {feature.isLoading || !requested ? (
             <p role="status">{t.agentInstances.loading}</p>
           ) : !feature.known || !feature.enabled || !canRead ? (
-            <p>{t.sidebar.agentsUnavailable}</p>
+            <p>{t.sidebar.synthsUnavailable}</p>
           ) : selected ? (
             <InstanceDetail
               key={`${user?.id}:${user?.system_role}:${user?.permissions?.join(",")}:${selected}`}
               id={selected}
-              onKindChange={reportKind}
+              onName={(value) => setKnown({ scope, name: value })}
             />
           ) : (
-            <NotFound kind={fallback} />
+            <NotFound />
           )}
           {showLocations && (
             <BrowserLocations area="agent" instance={selected} />
@@ -127,33 +109,27 @@ export default function InstancesPage() {
     </WorkspaceContainer>
   );
 }
-function NotFound({ kind }: { kind: api.Custody }) {
+/** The same for an unknown address, a deleted synth and one without access. */
+function NotFound() {
   const { t } = useI18n();
   return (
     <>
       <p role="alert">{t.agentInstances.notFound}</p>
-      <Link
-        className="underline"
-        href={
-          kind === "personal" ? "/workspace/assistants" : "/workspace/employees"
-        }
-      >
-        {t.agentInstances.backToList(kind)}
+      <Link className="underline" href="/workspace/synths">
+        {t.agentInstances.backToList}
       </Link>
     </>
   );
 }
 function InstanceDetail({
   id,
-  onKindChange,
+  onName,
 }: {
   id: string;
-  onKindChange: (kind: api.Custody) => void;
+  onName: (name: string) => void;
 }) {
   const { user } = useAuth();
   const { t } = useI18n();
-  const copy = t.agentInstances;
-  const search = useSearchParams();
   const client = useQueryClient();
   const key = [
     "agent-instances",
@@ -164,27 +140,25 @@ function InstanceDetail({
   ];
   const detail = useQuery({
     queryKey: [...key, "detail"],
-    queryFn: ({ signal }) => api.getInstance(id, signal),
+    queryFn: ({ signal }) => getSynth(id, signal),
     refetchInterval: 10_000,
     refetchIntervalInBackground: false,
     retry: false,
     staleTime: 0,
   });
-  const current = !detail.isError ? detail.data : undefined;
-  const knownKind = useRef<api.Custody | undefined>(undefined);
+  const current =
+    !detail.isError && detail.data?.status !== "deleted"
+      ? detail.data
+      : undefined;
+  const name = current?.name;
   useEffect(() => {
-    if (current) {
-      knownKind.current = current.custody;
-      onKindChange(current.custody);
-    }
-  }, [current, onKindChange]);
-  useDocumentTitle(current?.name ?? t.sidebar.agents, t.pages.appName);
-  const inspect = !!current && (current.permissions & INSPECT) !== 0;
-  const manage = !!current && (current.permissions & MANAGE) !== 0;
-  const readable =
-    !!current &&
-    current.status !== "deleted" &&
-    current.status !== "provisioning";
+    // A synth that is no longer available leaves no name behind.
+    onName(name ?? "");
+    // The name is reported when it changes, not on every render of the page.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [name]);
+  useDocumentTitle(name ?? t.synths.list.title, t.pages.appName);
+  const readable = !!current && current.status !== "provisioning";
   const [observeDeletion, setObserveDeletion] = useState(false);
   useEffect(() => {
     if (!observeDeletion) return;
@@ -192,51 +166,22 @@ function InstanceDetail({
     return () => clearTimeout(timer);
   }, [observeDeletion]);
   const lifecycle = useQuery({
-    queryKey: [...key, "lifecycle", current?.permissions],
+    queryKey: [...key, "lifecycle", current?.access],
     queryFn: ({ signal }) => api.getInstanceLifecycle(id, signal),
-    enabled: (readable || observeDeletion) && (inspect || manage),
+    enabled:
+      (readable || observeDeletion) &&
+      current !== undefined &&
+      isOwner(current),
     refetchInterval: 10_000,
     refetchIntervalInBackground: false,
     retry: false,
   });
-  const adopted = useQuery({
-    queryKey: [
-      ...key,
-      "definition",
-      current?.definition_revision,
-      current?.permissions,
-    ],
-    queryFn: ({ signal }) => api.getInstanceDefinition(id, signal),
-    enabled: readable && inspect,
-    retry: false,
-  });
-  const requested = search.get("work")
-    ? "work"
-    : (search.get("tab") ?? "conversations");
-  const tabs = [
-    "conversations",
-    "files",
-    "work",
-    ...(inspect && hasCeiling(user?.permissions, "memory:read")
-      ? ["memory"]
-      : []),
-    ...(manage ? ["access", "settings"] : []),
-  ] as (keyof typeof copy.tabs)[];
-  const tab = tabs.find((tab) => tab === requested) ?? "conversations";
   function refresh() {
     void client.invalidateQueries({ queryKey: ["agent-instances"] });
     void client.invalidateQueries({ queryKey: ["features"] });
   }
-  if (detail.isPending) return <p role="status">{copy.loading}</p>;
-  if (!current)
-    return (
-      <NotFound
-        kind={
-          knownKind.current ??
-          (user?.system_role === "admin" ? "company" : "personal")
-        }
-      />
-    );
+  if (detail.isPending) return <p role="status">{t.agentInstances.loading}</p>;
+  if (!current) return <NotFound />;
   return (
     <LifecycleActionsProvider
       instance={current}
@@ -247,34 +192,18 @@ function InstanceDetail({
     >
       <InstanceContent
         current={current}
-        tab={tab}
-        tabs={tabs}
-        definition={!adopted.isError ? adopted.data : undefined}
         operations={lifecycle.data?.operations}
         refresh={refresh}
       />
     </LifecycleActionsProvider>
   );
 }
-type Tab =
-  | "conversations"
-  | "files"
-  | "work"
-  | "memory"
-  | "access"
-  | "settings";
 function InstanceContent({
   current,
-  tab,
-  tabs,
-  definition,
   operations,
   refresh,
 }: {
-  current: api.AgentInstanceDetail;
-  tab: Tab;
-  tabs: Tab[];
-  definition?: Awaited<ReturnType<typeof api.getInstanceDefinition>>;
+  current: SynthDetail;
   operations?: api.LifecycleOperation[];
   refresh: () => void;
 }) {
@@ -285,9 +214,15 @@ function InstanceContent({
   const feature = useAgentInstances();
   const protocol = useBrowserProtocol();
   const { pending: changing } = useLifecycleActions();
-  const inspect = (current.permissions & INSPECT) !== 0;
+  const address = readSynthAddress(search);
+  const { tab } = address;
+  const readable = current.status !== "provisioning";
+  const definition = useDefinition(readable);
+  const brief = definition.isError ? undefined : definition.data?.brief;
+  const policy = definition.isError
+    ? undefined
+    : (definition.data?.settings.work_policy as WorkPolicy | undefined);
   const block = agentBlock(current, feature);
-  const supervisor = useSupervisorName(current.supervisor.subject_id);
   return (
     <>
       <DeletedAgentNavigation />
@@ -296,7 +231,7 @@ function InstanceContent({
           <h2 className="text-lg font-semibold">{current.name}</h2>
           <Link
             className="text-sm underline"
-            href={`/workspace/instances?instance=${current.id}&tab=conversations`}
+            href={synthURL(current.id, { tab: "conversations" })}
           >
             {copy.tabs.conversations}
           </Link>
@@ -306,25 +241,11 @@ function InstanceContent({
           changed={refresh}
           instance={current}
           lifecyclePending={changing}
-          brief={definition?.soul}
+          brief={brief}
         />
       )}
       <LifecycleState />
-      {current.status === "deleted" ? (
-        <>
-          <p>{copy.deletedNotice(current.name)}</p>
-          <Link
-            className="underline"
-            href={
-              current.custody === "personal"
-                ? "/workspace/assistants"
-                : "/workspace/employees"
-            }
-          >
-            {copy.backToList(current.custody)}
-          </Link>
-        </>
-      ) : current.status === "provisioning" ? (
+      {!readable ? (
         <UnfinishedCard
           entry={current}
           executable={feature.execution === "ready"}
@@ -337,24 +258,21 @@ function InstanceContent({
         />
       ) : (
         <>
-          {search.get("employeeAdded") === "1" && (
-            <p role="status">{copy.settings.employeeAdded(current.name)}</p>
-          )}
-          {search.get("added") === "1" && (
-            <p role="status">{copy.create.addedNoConversation(current.name)}</p>
+          {address.added && (
+            <p role="status">{t.synths.create.noConversation(current.name)}</p>
           )}
           <nav
             role="tablist"
             aria-label={current.name}
             className="flex flex-wrap gap-2 border-b pb-2"
           >
-            {tabs.map((item) => (
+            {SYNTH_TABS.map((item) => (
               <Link
                 role="tab"
                 aria-selected={tab === item}
                 key={item}
                 className="aria-selected:bg-muted rounded px-3 py-2 text-sm"
-                href={`/workspace/instances?instance=${current.id}&tab=${item}`}
+                href={synthURL(current.id, { tab: item })}
               >
                 {copy.tabs[item]}
               </Link>
@@ -365,35 +283,25 @@ function InstanceContent({
             {tab === "files" && (
               <FilesTab
                 instance={current}
+                place={address.place}
+                folder={address.folder}
                 changed={refresh}
-                initialFolder={search.get("folder") ?? undefined}
               />
             )}
-            {tab === "work" &&
-              (inspect ? (
-                <WorkPanel
-                  instance={current}
-                  unavailable={block}
-                  policy={definition?.config.work_policy}
-                  canRead={hasCeiling(user?.permissions, "agents:read")}
-                  canWrite={hasCeiling(user?.permissions, "agents:write")}
-                  canActivate={hasCeiling(user?.permissions, "runs:create")}
-                  canCreateConversation={hasCeiling(
-                    user?.permissions,
-                    "threads:write",
-                  )}
-                  canStop={hasCeiling(user?.permissions, "runs:cancel")}
-                  initialWork={search.get("work")}
-                  lifecyclePending={changing}
-                  lifecycleOperations={operations}
-                />
-              ) : (
-                <p>{t.agentWork.visibility(supervisor)}</p>
-              ))}
-            {tab === "memory" && (
-              <MemoryTab instance={current} lifecyclePending={changing} />
+            {tab === "work" && (
+              <WorkPanel
+                instance={current}
+                unavailable={block}
+                policy={policy}
+                canRead={hasCeiling(user?.permissions, "agents:read")}
+                canWrite={hasCeiling(user?.permissions, "agents:write")}
+                canActivate={hasCeiling(user?.permissions, "runs:create")}
+                canStop={hasCeiling(user?.permissions, "runs:cancel")}
+                initialWork={search.get("work")}
+                lifecyclePending={changing}
+                lifecycleOperations={operations}
+              />
             )}
-            {tab === "access" && <AccessTab />}
             {tab === "settings" && <SettingsTab />}
           </div>
         </>

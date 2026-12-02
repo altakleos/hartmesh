@@ -5,6 +5,7 @@ import json
 from datetime import UTC, datetime
 
 import pytest
+from _storage_spaces_test_support import create_synth_tables
 from sqlalchemy import update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
@@ -34,6 +35,7 @@ async def test_batch_owner_lookup_does_not_block_the_host_loop(tmp_path, monkeyp
     try:
         async with engine.begin() as connection:
             await connection.run_sync(lambda sync: UserRow.metadata.create_all(sync, tables=[UserRow.__table__, DisabledIdentityRow.__table__, RoleLimitRow.__table__]))
+            await create_synth_tables(connection)
         sessions = async_sessionmaker(engine, expire_on_commit=False)
         repo = SQLiteUserRepository(sessions)
         user = await repo.create_user(User(email="owner@example.com"))

@@ -9,6 +9,11 @@ from langchain_core.messages import HumanMessage
 ORIGINAL_USER_CONTENT_KEY = "original_user_content"
 SHARED_HISTORY_KEY = "shared_history"
 SUMMARY_MESSAGE_NAME = "summary"
+
+#: Server-owned stamp of who sent a message of a synth's conversation: the
+#: person's id, and the name the screens showed for them when they sent it.
+SENDER_ID_KEY = "sender_id"
+SENDER_NAME_KEY = "sender_name"
 SUBAGENT_RESULT_MESSAGE_NAME = "subagent-result"
 
 #: Server-owned mark the Gateway stamps on an untrusted caller's message when it

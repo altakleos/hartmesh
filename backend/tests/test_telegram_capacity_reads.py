@@ -43,7 +43,6 @@ async def foreign_capacity(e):
         )
         await writer.flush()
         writer.add(AgentWorkRow(**{**{column.name: getattr(work, column.name) for column in AgentWorkRow.__table__.columns}, "id": work_id, "instance_id": instance_id, "objective": "Review the other guide"}))
-        writer.add(AgentInstanceGrantRow(instance_id=instance_id, user_id=e.actor.subject_id, permissions=2))
     e.human.agents.residents = SimpleNamespace(work_max=lambda: 1, attempts_in_flight=lambda: [dict(instance_id=instance_id, work_id=work_id, run_id="visible-capacity-run", requester_id=e.actor.subject_id, started_at=None)])
     from app.telegram_bots.work_capacity_reads import WorkCapacityReader
 
@@ -66,7 +65,7 @@ async def test_capacity_reads_the_real_owner_route_and_keeps_partial_task_facts(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("change", ["grant", "objective", "name"])
+@pytest.mark.parametrize("change", ["grant", "objective", "name", "deleted"])
 async def test_capacity_foreign_facts_are_rechecked_after_actual_provider_wait(startable, monkeypatch, change):
     from app.gateway import authz
     from app.telegram_bots.authority import AuthorityUnavailable
@@ -88,9 +87,11 @@ async def test_capacity_foreign_facts_are_rechecked_after_actual_provider_wait(s
             changed.append(True)
             async with e.db.sessions.begin() as writer:
                 if change == "grant":
-                    (await writer.get(AgentInstanceGrantRow, (instance_id, e.actor.subject_id))).permissions = 1
+                    await e.db.hold(writer, instance_id, e.actor.subject_id, None)
                 elif change == "objective":
                     (await writer.get(AgentWorkRow, work_id)).objective = "Changed after HTTP"
+                elif change == "deleted":
+                    (await writer.get(AgentInstanceRow, instance_id)).status = "deleted"
                 else:
                     (await writer.get(AgentInstanceRow, instance_id)).name = "Changed after HTTP"
         return result
@@ -133,8 +134,8 @@ async def test_owner_filtered_snapshot_cannot_be_reused_as_another_owner(startab
     async with e.db.sessions.begin() as writer:
         writer.add(UserRow(id=other, email="other-capacity-owner@example.com", password_hash="unusable-fixture", system_role="user"))
         await writer.flush()
-        writer.add(AgentInstanceGrantRow(instance_id=e.instance.id, user_id=other, permissions=3))
-        writer.add(AgentInstanceGrantRow(instance_id=shared_instance, user_id=other, permissions=2))
+        writer.add(AgentInstanceGrantRow(instance_id=e.instance.id, user_id=other))
+        writer.add(AgentInstanceGrantRow(instance_id=shared_instance, user_id=other))
         (await writer.get(TelegramBotLinkRow, e.link.id)).owner_user_id = other
         (await writer.get(ChannelConnectionRow, e.link.connection_id)).owner_user_id = other
     current = await e.db.links.get(e.link.id)

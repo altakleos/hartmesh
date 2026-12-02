@@ -233,20 +233,15 @@ def _prepare_owner_bound_conversation_reader(
     output_limit = conversation_output_limit(app_config)
     thread_store = run_context.thread_store
     event_store = run_context.event_store
-    from deerflow.agent_instances.conversations import AgentExecution
-
-    execution = getattr(run_context, "agent_execution", None)
-    if not isinstance(execution, AgentExecution):
-        execution = None
 
     async def admitted_source(thread_id: str):
-        if execution is not None:
-            await run_capture_io(execution.validate)
-            if await run_capture_io(lambda: execution.authority.binding(thread_id)) != execution.instance.id:
-                return None
-            await run_capture_io(lambda: execution.authority.context_admission(execution, source_thread_id=thread_id))
         source = await run_capture_io(lambda: thread_store.get(thread_id, user_id=user_id))
-        if source is None or (execution is None and source.get("user_id") != user_id):
+        if source is None or source.get("user_id") != user_id:
+            return None
+        # A synth's conversation is not read into another one, also not by the
+        # person who started it.
+        authority = getattr(thread_store, "instance_authority", None)
+        if authority is not None and await run_capture_io(lambda: authority.binding(thread_id)) is not None:
             return None
         return source
 
@@ -261,7 +256,7 @@ def _prepare_owner_bound_conversation_reader(
             source = await admitted_source(thread_id)
             if source is None:
                 return None
-            rows, has_more = await read_visible_message_page(event_store=event_store, run_manager=run_manager, thread_id=thread_id, user_id=None if execution is not None else user_id, **scan)
+            rows, has_more = await read_visible_message_page(event_store=event_store, run_manager=run_manager, thread_id=thread_id, user_id=user_id, **scan)
             # Recheck ownership after storage yields (including deletion during
             # a read); a stale local event feed must not reopen a deleted source.
             current = await admitted_source(thread_id)

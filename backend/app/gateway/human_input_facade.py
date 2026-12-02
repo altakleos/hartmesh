@@ -87,6 +87,9 @@ class HostHumanInputActions(HumanInputActions):
                 if can_stop and command.action in {"stop", "edit", "cancel"}:
                     await dispatch_work_stop(request, work, actor=actor, instance_id=args["instance_id"], work_id=args["work_id"], expected_attempt_id=command.attempt_id if command.action == "stop" else None)
                 return result
-            return await getattr(service, operation)(actor=actor, **args)
+            result = await getattr(service, operation)(actor=actor, **args)
+            if operation == "list":
+                return {**result, "requests": [HumanInput.public(value) for value in result["requests"]]}
+            return HumanInput.public(result) if operation in {"get", "create", "respond", "command"} else result
         except TypeError:
             raise HTTPException(422, "Missing or invalid human action arguments") from None

@@ -78,6 +78,18 @@ hold an account under each configured provider, and both are refused. After
 the wait it looks once more, for a run that a request authenticated just
 before the refusal inserted meanwhile.
 
+In the transaction that records the refusal each shared synth of those
+accounts loses its owner, recording who it was, and keeps working for the
+people it is shared with; a private synth stays with its owner and waits. No
+synth that loses its owner keeps a pending lifecycle operation, and those the
+person began on other synths are given up too (``synths``: ``ownerless``,
+``operations_abandoned``). ``enable`` gives back those that still have no owner
+(``owner_again``). ``release-seat`` is final: it deletes the person's private
+synths and those still being created, takes the owner of the shared ones, and
+removes their access to every other. It deletes no conversation of a synth it
+leaves; it counts those nobody remains in, which the Gateway deletes within a
+minute (``conversations``: ``to_delete``).
+
 ``end-sessions`` does the same only when asked, with
 ``--end-running-work``: demoting an administrator is not removing them, and
 their run keeps going unless the deployer says otherwise.
@@ -426,6 +438,7 @@ class _Disabling:
     account: User | None
     clock: SurfaceClock
     recorded: bool = False
+    synths: dict[str, int] = field(default_factory=dict)
     committed: int = 0
     document: dict[str, Any] = field(default_factory=dict)
     accounts: list[User] = field(default_factory=list)
@@ -933,7 +946,9 @@ class AccountsCommand:
         return deadline - min(SECOND_LOOK_RESERVE_SECONDS, max(0.0, self._wait_seconds) / 4)
 
     async def _disable_refuse(self, state: _Disabling) -> None:
-        state.recorded = await self._users.disable_identity(*state.identity)
+        change = await self._users.disable_identity(*state.identity)
+        state.recorded = change.changed
+        state.synths = {"ownerless": change.ownerless, "operations_abandoned": change.operations_abandoned}
         state.committed = state.clock.now_ms()
 
     async def _disable_reach(self, state: _Disabling) -> None:
@@ -953,6 +968,7 @@ class AccountsCommand:
             "identity": {"issuer": issuer, "subject": subject},
             "verdict": "disabled" if state.recorded else "already_disabled",
             "account": None,
+            "synths": state.synths,
             "sessions_ended": False,
             "tokens_revoked": 0,
             "schedules_held": 0,
@@ -1390,6 +1406,7 @@ class AccountsCommand:
             "identity": {"issuer": issuer, "subject": subject},
             "verdict": "enabled" if withdrawn else "already_enabled",
             "account": _account_document(refreshed) if refreshed is not None else None,
+            "synths": {"owner_again": withdrawn.owner_again},
             "restore_held": restore_held,
             "held": held,
             "restored": restored,
@@ -1417,8 +1434,8 @@ class AccountsCommand:
         return document
 
     @staticmethod
-    async def _purge_released_search_rows(session, account_id, assistant_ids):
-        """The offline command and the Gateway serialize on the seat and assistant parents."""
+    async def _purge_released_search_rows(session, account_id, synth_ids):
+        """The offline command and the Gateway serialize on the seat and on the rows of the deleted synths."""
         from sqlalchemy import column, delete, inspect, or_, select, table
 
         from deerflow.persistence.agent_instances.model import AgentConversationRow
@@ -1429,7 +1446,7 @@ class AccountsCommand:
             ThreadMetaRow.user_id == account_id,
             ~select(AgentConversationRow.thread_id).where(AgentConversationRow.thread_id == ThreadMetaRow.thread_id).exists(),
         )
-        personal = select(AgentConversationRow.thread_id).where(AgentConversationRow.instance_id.in_(assistant_ids))
+        personal = select(AgentConversationRow.thread_id).where(AgentConversationRow.instance_id.in_(synth_ids))
         for name in ("hm_message_search_words", "hm_message_search_threads"):
             if await connection.run_sync(lambda sync, name=name: inspect(sync).has_table(name)):
                 index = table(name, column("thread_id"))
@@ -1437,9 +1454,11 @@ class AccountsCommand:
 
     async def release_seat(self, identity, account):
         """Retain account rows; host cleanup empties the marked Space in a later pass."""
-        from sqlalchemy import select
+        from sqlalchemy import or_, select
 
         from app.gateway.storage_spaces import serialize_role_assignment
+        from deerflow.agent_instances import ownership
+        from deerflow.agent_instances.contract import PRIVATE
         from deerflow.features.resources import StorageFeatureLinkRow
         from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentInstanceRow
         from deerflow.persistence.spaces.files import SpaceBackingRow
@@ -1454,25 +1473,14 @@ class AccountsCommand:
             raise CommandError("release-seat requires an existing account")
         account_id = str(account.id)
         slot = None
-        assistants = []
+        counts = {}
         async with self._users._sf() as session, session.begin():
             if session.get_bind().dialect.name == "postgresql":
                 await SpaceFiles._serialize_allocation(session)
             await self._users.serialize_seats(session)
             await serialize_role_assignment(session)
-            assistants = (await session.scalars(select(AgentInstanceRow).where(AgentInstanceRow.custody == "personal", AgentInstanceRow.owner_id == account_id).order_by(AgentInstanceRow.id))).all()
-            homes = {row.id: row.home_id for row in assistants}
-            company = await session.get(StorageFeatureLinkRow, ("hm.company-space", "company"))
-            user = await session.get(StorageFeatureLinkRow, ("hm.user-space", "human:" + account_id))
-            identifiers = sorted({link.space_id for link in (company, user) if link is not None} | {home for home in homes.values() if home is not None})
-            parents = {}
-            for identifier in identifiers:
-                parents[identifier] = (await session.execute(select(SpaceRow).where(SpaceRow.id == identifier).with_for_update())).scalar_one_or_none()
-            for index, captured in enumerate(assistants):
-                row = await session.get(AgentInstanceRow, captured.id, with_for_update=True, populate_existing=True)
-                if row is None or row.custody != "personal" or row.owner_id != account_id or row.home_id != homes[row.id]:
-                    raise SpaceConflict("AI assistant ownership changed during seat release")
-                assistants[index] = row
+            # The account comes before its person's key: turning the same identity
+            # off or on holds the identity while it waits for that key.
             await self._users._hold_identity(session, *identity)
             current = await session.get(UserRow, account_id, with_for_update=True)
             if current is None:
@@ -1482,6 +1490,22 @@ class AccountsCommand:
             disabled = await session.get(DisabledIdentityRow, identity, with_for_update=True)
             if disabled is None:
                 return {"command": "release-seat", "error": "not_disabled", "id": account_id, "returncode": 1}
+            await ownership.hold_people(session, [account_id])
+            leaving = AgentInstanceRow.status != "deleted", or_(AgentInstanceRow.sharing == PRIVATE, AgentInstanceRow.status == "provisioning")
+            homes = set(await session.scalars(select(AgentInstanceRow.home_id).where(AgentInstanceRow.owner_id == account_id, AgentInstanceRow.home_id.is_not(None), *leaving)))
+            company = await session.get(StorageFeatureLinkRow, ("hm.company-space", "company"))
+            user = await session.get(StorageFeatureLinkRow, ("hm.user-space", "human:" + account_id))
+            parents = {}
+            for identifier in sorted({link.space_id for link in (company, user) if link is not None} | homes):
+                parents[identifier] = (await session.execute(select(SpaceRow).where(SpaceRow.id == identifier).with_for_update())).scalar_one_or_none()
+            synths = await ownership.lock_synths_of(session, account_id)
+            owned = [row for row in synths if row.owner_id == account_id]
+            # A private synth leaves with its owner, and nobody else finishes creating
+            # one. A shared synth stays with the people it is shared with.
+            deleted = [row for row in owned if ownership.leaves_with_owner(row)]
+            gone = [row.id for row in owned if row in deleted or row.status == "deleted"]
+            if not {row.home_id for row in deleted} <= {*parents, None}:
+                raise SpaceConflict("The synths of this account changed during seat release")
             space = parents.get(user.space_id) if user is not None else None
             if user is not None and (
                 space is None
@@ -1492,48 +1516,63 @@ class AccountsCommand:
             if space is not None:
                 backing = await session.get(SpaceBackingRow, space.backing_handle)
                 slot = backing.slot_id if backing is not None else None
+            now = datetime.now(UTC)
             if current.released_at is None:
-                current.released_at = datetime.now(UTC)
+                current.released_at = now
                 if current.email_released_from is None:
                     current.email_released_from = current.email
                 current.email = released_email_for(account_id)
                 if space is not None:
                     space.status = "deleted"
                     SpaceRecovery._advance(session, space, PrincipalRef("human", account_id), "delete", {"retained_backups": False, "retained_binding": True, "by": "host", "cause": "seat-released"})
-            await self._purge_released_search_rows(session, account_id, list(homes))
-            for assistant in assistants:
-                if assistant.home_id is None:
-                    if assistant.status != "provisioning":
-                        raise SpaceConflict("Only unfinished AI assistant creation may have no Space")
-                    grants = (await session.scalars(select(AgentInstanceGrantRow).where(AgentInstanceGrantRow.instance_id == assistant.id))).all()
+            await ownership.forget(session, [row.id for row in deleted])
+            for synth in deleted:
+                if synth.home_id is None:
+                    if synth.status != "provisioning":
+                        raise SpaceConflict("Only an unfinished creation may have no Space")
+                    grants = (await session.scalars(select(AgentInstanceGrantRow).where(AgentInstanceGrantRow.instance_id == synth.id))).all()
                     for grant in grants:
                         await session.delete(grant)
                     await session.flush()
-                    await session.delete(assistant)
+                    await session.delete(synth)
                     continue
-                home = parents.get(assistant.home_id) if assistant.home_id is not None else None
-                if assistant.home_id is not None and (
-                    home is None
-                    or (home.mode, home.custody_kind, home.custodian_kind, home.custodian_id, home.feature_namespace, home.feature_controller, home.feature_metadata_version) != ("native", "personal", "human", account_id, None, None, None)
+                home = parents[synth.home_id]
+                if home is None or (home.mode, home.custody_kind, home.custodian_kind, home.custodian_id, home.feature_namespace, home.feature_controller, home.feature_metadata_version) != (
+                    "native",
+                    "company",
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
                 ):
-                    raise SpaceConflict("Release requires the exact owned AI assistant Space")
-                if assistant.status != "deleted":
-                    if assistant.generation >= 2**31 - 1:
-                        raise SpaceConflict("AI assistant generation cannot advance")
-                    assistant.status = "deleted"
-                    assistant.generation += 1
-                    assistant.updated_at = datetime.now(UTC)
-                if home is not None and home.status != "deleted":
+                    raise SpaceConflict("Release requires the exact Home of the synth")
+                if synth.generation >= 2**31 - 1:
+                    raise SpaceConflict("Synth generation cannot advance")
+                synth.status = "deleted"
+                synth.generation += 1
+                synth.updated_at = now
+                if home.status != "deleted":
                     home.status = "deleted"
                     SpaceRecovery._advance(session, home, PrincipalRef("human", account_id), "delete", {"retained_backups": False, "retained_binding": True, "by": "host", "cause": "seat-released"})
+            counts["synths"] = {
+                "deleted": len(deleted),
+                "ownerless_final": await ownership.seat_released(session, synths, account_id, now=now),
+                "sharing_removed": await ownership.remove_sharing(session, account_id),
+            }
+            await session.flush()
+            # The Gateway's next pass deletes them; nobody can read them any more.
+            counts["conversations"] = {"to_delete": await ownership.conversations_left_empty(session, account_id)}
+            await self._purge_released_search_rows(session, account_id, gone)
         # A retry still reaches unfinished work cleanup after the durable release.
+        released = {"command": "release-seat", "released": account_id, **counts, "space": slot}
         try:
             refreshed = await self._users.get_user_by_id(account_id)
             cleanup = await self.end_sessions(identity, refreshed, end_running_work=True)
         except Exception as exc:
             logger.warning("Account %s is released; cleanup is unconfirmed (%s)", account_id, type(exc).__name__)
-            return {"command": "release-seat", "released": account_id, "assistants": len(assistants), "space": slot, "cleanup_pending": True, "error": "cleanup_unconfirmed", "returncode": EXIT_UNCONFIRMED_RUNS}
-        return {**cleanup, "command": "release-seat", "released": account_id, "assistants": len(assistants), "space": slot, "cleanup_pending": bool(cleanup.get("returncode"))}
+            return {**released, "cleanup_pending": True, "error": "cleanup_unconfirmed", "returncode": EXIT_UNCONFIRMED_RUNS}
+        return {**cleanup, **released, "cleanup_pending": bool(cleanup.get("returncode"))}
 
     async def end_sessions(self, identity: tuple[str, str], account: User | None, *, end_running_work: bool = False) -> dict[str, Any]:
         """End an account's sessions, and its running work only when asked.

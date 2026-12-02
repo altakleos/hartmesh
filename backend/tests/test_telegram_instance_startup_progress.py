@@ -182,10 +182,7 @@ async def test_repeated_watch_cancellation_drains_timer_then_closes_stream(start
 async def test_startup_line_uses_current_instance_name_and_use(admission):
     from types import SimpleNamespace
 
-    from sqlalchemy import update
-
     from deerflow.agent_instances.contract import AgentDenied
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 
     e = admission
     shown = []
@@ -197,7 +194,7 @@ async def test_startup_line_uses_current_instance_name_and_use(admission):
     await e.turns._activity(e.turn, "start.ws_1", {"name": "Untrusted frame name"})
     assert shown[0][0] == "start.ws_1" and shown[0][1]["name"] == "Fixture employee"
     async with e.db.sessions.begin() as writer:
-        await writer.execute(update(AgentInstanceGrantRow).values(permissions=2))
+        await writer.execute(e.db.access_lost())
     with pytest.raises(AgentDenied):
         await e.turns._activity(e.turn, "start.ws_30", {})
     assert len(shown) == 1

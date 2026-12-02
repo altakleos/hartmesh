@@ -10,7 +10,6 @@ from app.telegram_bots.producer import ProductSourceRetired
 from app.telegram_bots.work_action_retries import WorkActionRetries
 from app.telegram_bots.work_closed_inputs import WorkClosedInputs
 from app.telegram_bots.work_control_admission import WorkControlAdmissions
-from app.telegram_bots.work_followup_refresh import WorkRoutingFollowupRecovery
 from app.telegram_bots.work_input_refresh import WorkInputRefresh
 from app.telegram_bots.work_interaction_delivery import WorkInteractionPlans
 from app.telegram_bots.work_refusal_recovery import WorkRefusalRecovery
@@ -18,17 +17,17 @@ from app.telegram_bots.work_request_recovery import WorkRequestRecovery
 from app.telegram_bots.work_result_recovery import WorkResultRecovery
 from app.telegram_bots.work_retained_drafts import WorkRetainedDrafts
 from app.telegram_bots.work_review_recovery import WorkReviewRecovery
-from app.telegram_bots.work_routing_admission import WorkRoutingAdmissions
-from app.telegram_bots.work_routing_recovery import WorkRoutingRecovery
 from app.telegram_bots.work_stale_recovery import WorkStaleRecovery
 from app.telegram_bots.work_untied_inputs import WorkUntiedInputs
-from deerflow.agent_instances.contract import AgentConflict, AgentDenied
+from deerflow.agent_instances.contract import AgentConflict, AgentDenied, NotOwner, Ownerless
 from deerflow.persistence.telegram_bots.model import TelegramOutboxRow
 from deerflow.utils.file_io import await_drained
 
 logger = logging.getLogger(__name__)
-_VIEWS = {"hi_answer", "hi_cant_open", "hi_cannot", "hi_wrong", "decide_choice", "decide_own", "decide_note", "accept_open", "changes_open", "back"}
-_ACTIONS = {"hi_choice": "respond", "decide_confirm": "decide", "decide_confirm_resume": "decide", "accept_confirm": "accept", "changes_confirm": "changes_requested", "route_to": "route"}
+# Buttons of messages from before the upgrade, which passed a question on.
+_PASSED_ON = {"hi_wrong", "route_to"}
+_VIEWS = {"hi_answer", "hi_cant_open", "hi_cannot", "decide_choice", "decide_own", "decide_note", "accept_open", "changes_open", "back"}
+_ACTIONS = {"hi_choice": "respond", "decide_confirm": "decide", "decide_confirm_resume": "decide", "accept_confirm": "accept", "changes_confirm": "changes_requested"}
 
 
 class WorkCallbacks:
@@ -45,9 +44,7 @@ class WorkCallbacks:
         self.drafts = WorkRetainedDrafts(outcomes.plans)
         self.input_refresh = WorkInputRefresh(self.controls)
         self.review_recovery = WorkReviewRecovery(outcomes.plans, controls=self.controls)
-        self.routing = WorkRoutingAdmissions(outcomes.routing, self.acts) if outcomes.routing is not None else None
-        self.routing_recovery = WorkRoutingRecovery(outcomes.routing) if outcomes.routing is not None else None
-        self.followups, self.retries = WorkRoutingFollowupRecovery(outcomes), WorkActionRetries(outcomes)
+        self.retries = WorkActionRetries(outcomes)
 
     async def execute_callback(self, channel, row, *, update_id=None, query_id=None):
         summaries = getattr(self.services, "summary_views", None)
@@ -69,6 +66,8 @@ class WorkCallbacks:
             return True
         if await self.closed.execute_callback(channel, row, update_id=update_id):
             return True
+        if row.kind in _PASSED_ON:
+            raise CallbackRefused("stale.not_waiting")
         if row.kind not in _VIEWS | _ACTIONS.keys() | {"reveal", "act_check", "dismiss"}:
             return False
 
@@ -114,24 +113,13 @@ class WorkCallbacks:
                 elif row.kind in _VIEWS:
                     await self.interactions.open(link, row.id, **scope)
                 elif row.kind == "reveal":
-                    recovery = self.result_recovery if result_files else self.routing_recovery if family in {5, 6} else self.recovery
-                    if recovery is None:
-                        raise CallbackRefused()
+                    recovery = self.result_recovery if result_files else self.recovery
                     await recovery.reveal(link, row.id, **scope)
                 elif row.kind == "act_check":
                     result = await self.retries.retry(link, row.id, **scope)
                     await self._observe(link, result.id, guard=guard)
                 else:
-                    admission = self.routing if row.kind == "route_to" else self.controls
-                    if admission is None:
-                        raise CallbackRefused()
-                    try:
-                        staged = await admission.stage(link, row.id, **scope)
-                    except AgentDenied as error:
-                        if row.kind == "route_to" and error.reason == "recipient-ineligible":
-                            await self._refresh_routing(link, row, parent, scope)
-                            return True
-                        raise
+                    staged = await self.controls.stage(link, row.id, **scope)
                     # This is the saved operation, never another call to the
                     # action constructor. Unknown results remain journal-owned.
                     try:
@@ -155,16 +143,14 @@ class WorkCallbacks:
                     except Exception as error:
                         logger.warning("Work action observation deferred (%s)", type(error).__name__)
                         return True
-                    if result.kind == "route" and result.state == "refused" and result.reason == "recipient-ineligible":
-                        await self._refresh_routing(link, row, parent, scope)
-                    elif result.state == "conflict" and row.kind != "route_to":
+                    if result.state == "conflict":
                         refresh = self.input_refresh if family == 4 else self.stale
                         if await refresh.refresh(link, row.id, **scope) is None:
                             await self._observe(link, result.id, guard=guard)
                     else:
                         await self._observe(link, result.id, guard=guard)
             except AgentConflict as error:
-                if row.kind != "route_to" and error.reason != "attempt-unresolved":
+                if error.reason != "attempt-unresolved":
                     try:
                         refresh = self.input_refresh if family == 4 else self.stale
                         if await refresh.refresh(link, row.id, **scope) is not None:
@@ -172,7 +158,7 @@ class WorkCallbacks:
                     except ProductSourceRetired:
                         raise CallbackRefused("stale.not_waiting") from None
                 raise CallbackRefused(text_key_for(_ACTIONS.get(row.kind, "respond"), error)) from None
-            except (AgentDenied, AccessOff, CeilingRefused) as error:
+            except (AgentDenied, NotOwner, Ownerless, AccessOff, CeilingRefused) as error:
                 raise CallbackRefused(text_key_for(_ACTIONS.get(row.kind, "respond"), error)) from None
             except ProductSourceRetired:
                 if family == 4 and row.kind in {"changes_confirm", "changes_open"} and await self.review_recovery.from_callback(link, row.id, **scope):
@@ -193,14 +179,6 @@ class WorkCallbacks:
             return True
 
         return await await_drained(perform())
-
-    async def _refresh_routing(self, link, row, parent, scope):
-        if "work_outcome_basis" in parent.payload:
-            await self.followups.refresh(link, row.id, **scope)
-        elif self.routing_recovery is not None:
-            await self.routing_recovery.refresh_choice(link, row.id, **scope)
-        else:
-            raise CallbackRefused()
 
     async def _observe(self, link, act_id, *, guard):
         try:

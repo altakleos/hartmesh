@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from sqlalchemy import and_, false, func, select
 
 from app.telegram_bots.producer import ProductSourceRetired
+from deerflow.agent_instances import agent_access
 from deerflow.persistence.spaces.model import SpaceGrantRow, SpaceRow
 from deerflow.persistence.telegram_bots.model import TelegramBotLinkRow
 from deerflow.spaces.contract import Permission
@@ -22,7 +23,8 @@ class ReferencedSpaces:
     def expression(self):
         space, grant, bot = SpaceRow, SpaceGrantRow, TelegramBotLinkRow
         fields = {column.name: column for column in space.__table__.columns if column.name not in {"created_at", "updated_at"}}
-        args = [value for key, column in {**fields, "permissions": grant.permissions}.items() for value in (key, column)]
+        rights = agent_access.file_rights(space.id, bot.owner_user_id, grant.permissions)
+        args = [value for key, column in {**fields, "permissions": rights}.items() for value in (key, column)]
         aggregate = func.json_group_array(func.json_object(*args)) if self.sqlite else func.json_agg(func.json_build_object(*args))
         return (
             select(aggregate)

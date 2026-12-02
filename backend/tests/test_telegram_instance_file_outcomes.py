@@ -2,13 +2,12 @@
 
 import pytest
 from _telegram_repository_test_support import db as db
-from sqlalchemy import select, update
+from sqlalchemy import select
 from test_telegram_instance_file_admission import file_admission as file_admission
 from test_telegram_instance_file_puts import runner
 from test_telegram_instance_publication import publication as publication
 
 from deerflow.agent_instances.agent_files import AgentFileRefusal
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 from deerflow.persistence.telegram_bots.model import TelegramCallbackRow
 
 pytestmark = pytest.mark.asyncio
@@ -59,22 +58,24 @@ async def test_full_files_reply_uses_current_manage_permission(file_admission, m
     from app.telegram_bots.render import render_plain
 
     e = file_admission
+    async with e.db.sessions.begin() as writer:
+        await e.db.hold_every(writer, e.link.owner_user_id, "shared")
     outcomes, origin, file, saved = await outcome(e, monkeypatch, "files-full")
     identity = await outcomes.plan(e.channel, e.link, origin, file)
     item = await e.channel._services.outbox.get(e.link, identity)
     source = item.parts[0]["source_ref"]
     assert source["values"]["reader_is_manager"] is False
     assert "url_button" not in item.parts[0]
-    assert "delete files" in render_plain(source["key"], "en", **source["values"]).lower()
+    assert "Delete this conversation's files or a conversation only you are in." in render_plain(source["key"], "en", **source["values"])
     async with e.db.sessions.begin() as writer:
-        await writer.execute(update(AgentInstanceGrantRow).values(permissions=7))
+        await e.db.hold_every(writer, e.link.owner_user_id, "owner")
     # A replay keeps the original immutable reply and its lack of manager action.
     assert await outcomes.plan(e.channel, e.link, origin, file) == identity
 
 
 @pytest.mark.parametrize("reason", ["files-full", "file-too-large"])
-@pytest.mark.parametrize("remaining", [7, 3, 5])
-async def test_files_action_rechecks_manage_and_inspect_inside_actual_sdk_limiter(file_admission, monkeypatch, reason, remaining):
+@pytest.mark.parametrize("remaining", ["owner", "shared", None])
+async def test_files_action_rechecks_the_owner_inside_actual_sdk_limiter(file_admission, monkeypatch, reason, remaining):
     import asyncio
 
     from test_telegram_bot_adapter import message
@@ -85,8 +86,6 @@ async def test_files_action_rechecks_manage_and_inspect_inside_actual_sdk_limite
     e = file_admission
     await e.db.links.end_pending(e.link.id, skip_reason="superseded")
     e.live.config.model_extra["telegram_bots"] = {"enabled": True, "public_base_url": "https://app.example"}
-    async with e.db.sessions.begin() as writer:
-        await writer.execute(update(AgentInstanceGrantRow).values(permissions=7))
     outcomes, origin, file, saved = await outcome(e, monkeypatch, reason)
     services = e.channel._services
     services.eligibility = e.live.authority.delivery
@@ -99,10 +98,10 @@ async def test_files_action_rechecks_manage_and_inspect_inside_actual_sdk_limite
 
     async def revoke(seconds):
         async with e.db.sessions.begin() as writer:
-            await writer.execute(update(AgentInstanceGrantRow).values(permissions=remaining))
+            await e.db.hold_every(writer, e.link.owner_user_id, remaining)
         e.channel.bot.rate_limiter._short_hold_until = 0
 
-    if remaining != 7:
+    if remaining != "owner":
         e.channel.bot.rate_limiter._sleep = revoke
         e.channel.bot.rate_limiter._short_hold_until = e.channel.bot.rate_limiter._time() + 1
 
@@ -114,7 +113,7 @@ async def test_files_action_rechecks_manage_and_inspect_inside_actual_sdk_limite
         await sender.tick()
         await asyncio.wait_for(sender.drain(), 5)
         calls = [call for call in request.calls if call.endpoint == "sendMessage"]
-        if remaining != 7:
+        if remaining != "owner":
             assert not calls and (await _primary(e.db, identity)).state != "sent"
         else:
             assert len(calls) == 1 and (await _primary(e.db, identity)).state == "sent"
@@ -152,7 +151,7 @@ async def test_final_outcome_writer_rolls_back_reply_and_retry_when_use_changes(
         exists = await writer.scalar(select(TelegramCallbackRow.id).where(TelegramCallbackRow.target_id == saved.id))
         if exists and not changed:
             changed.append(True)
-            await writer.execute(update(AgentInstanceGrantRow).values(permissions=2))
+            await writer.execute(e.db.access_lost())
         return await original(guard, writer)
 
     monkeypatch.setattr(file_puts._FileReceiptGuard, "check", revoke_after_callback)
@@ -216,7 +215,7 @@ async def test_unconfirmed_write_never_claims_file_was_not_saved(file_admission,
             await service.put(e.link, origin, file, **args)
     saved = await service.put(e.link, origin, file, **args)
     assert saved.state == ("uncertain" if failure == "uncertain" else "refused")
-    assert published[0].path == "uploads/input.txt"
+    assert published[0].path == f"conversations/{e.thread_id}/uploads/input.txt"
     identity = await FileOutcomes(services).plan(e.channel, e.link, origin, file)
     item = await services.outbox.get(e.link, identity)
     source = item.parts[0]["source_ref"]

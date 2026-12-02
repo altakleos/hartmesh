@@ -10,12 +10,14 @@ from app.telegram_bots.attention import AttentionReader
 from app.telegram_bots.attention_authority import _SCOPE, prepare_attention
 from app.telegram_bots.authority import AccessOff, CeilingRefused
 from app.telegram_bots.producer import ProductSourceRetired, _item
+from app.telegram_bots.questions import waits_for
 from app.telegram_bots.work_event_source import event_signature
 from app.telegram_bots.work_result_identity import digest, qualify_identity, result_identity
 from app.telegram_bots.work_result_navigation import NavigationOrigin, qualify_navigation, require_navigation
 from app.telegram_bots.work_source_spaces import ReferencedSpaces
 from deerflow.agent_instances.contract import AgentConflict, AgentDenied
 from deerflow.persistence.agent_instances.human_input import HumanInputRequestRow
+from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow, AgentWorkRow
 from deerflow.persistence.telegram_bots.model import TelegramBotLinkRow, TelegramOutboxRow
 from deerflow.persistence.user.model import UserRow
@@ -24,7 +26,7 @@ from deerflow.utils.file_io import await_drained
 
 _WORK_FIELDS = ("id", "instance_id", "objective", "revision", "assignment_revision", "status", "creator_id", "review_required", "review_state", "outcome_id")
 _ATTEMPT_FIELDS = ("id", "work_id", "requester_id", "thread_id", "status", "assignment_revision", "definition_revision")
-_REQUEST_FIELDS = ("id", "instance_id", "work_id", "purpose", "recipient_id", "state", "revision", "request_revision", "assignment_revision", "basis_id", "basis_revision")
+_REQUEST_FIELDS = ("id", "instance_id", "work_id", "purpose", "state", "revision", "request_revision", "assignment_revision", "basis_id", "basis_revision")
 
 
 def fields(row, names):
@@ -64,8 +66,10 @@ class ResultNoticeReader(AttentionReader):
 class ResultNoticeProjection:
     """One provider-final snapshot, reusable by materialization and upload."""
 
-    def __init__(self, reader, link, item, source=None, *, work=None, protected=None):
+    def __init__(self, reader, link, item, source=None, *, work=None, protected=None, any_owner=False):
         self.reader, self.link, self.item, self.source = reader, link, item, source
+        # Set by a use that is open to everyone with access: the saved owner's name then stands, whoever owns the synth now.
+        self.any_owner = any_owner
         self.work = source.work if source is not None else work
         self.protected = source.protected if source is not None else protected
         self.origin = NavigationOrigin()
@@ -82,7 +86,7 @@ class ResultNoticeProjection:
             .join(event, event.id == self.item.event_id)
             .join(attempt, and_(attempt.id == self.item.payload["work_event_intent"].get("attempt_id"), attempt.work_id == work.id))
             .outerjoin(request, request.id == self.item.request_id)
-            .outerjoin(person, person.id == request.recipient_id)
+            .outerjoin(person, person.id == AgentInstanceRow.owner_id)
             .outerjoin(suggestion, suggestion.id == latest)
             .outerjoin(suggestion_attempt, and_(suggestion_attempt.id == suggestion.request["attempt_id"].as_string(), suggestion_attempt.work_id == work.id))
             .join(delivery, delivery.id == self.item.id)
@@ -121,7 +125,7 @@ class ResultNoticeProjection:
             or digest(event.result.get("outcome")) != digest(work.outcome)
             or digest({name: value for name, value in self.work["outcome"].items() if name != "sources"}) != digest({name: value for name, value in work.outcome.items() if name != "sources"})
             or any(self.work.get(name) != getattr(work, name) for name in _WORK_FIELDS)
-            or self.protected != (instance.custody != "personal" and policy == "protected")
+            or self.protected != (policy == "protected")
         ):
             raise ProductSourceRetired()
         if key == "result.done":
@@ -135,9 +139,12 @@ class ResultNoticeProjection:
             or request.state != "pending"
             or (request.instance_id, request.work_id, request.assignment_revision, request.basis_id, request.basis_revision) != (work.instance_id, work.id, work.assignment_revision, work.outcome_id, work.outcome["evidence_revision"])
             or self.link.owner_user_id != attempt.requester_id
-            or self.link.owner_user_id == request.recipient_id
+            or not self.any_owner
+            and waits_for(instance.owner_id, self.link.owner_user_id)
         ):
             raise ProductSourceRetired()
+        if self.any_owner:
+            person = self.source.person
         identity = result_identity(work)
         qualify_identity(identity, SimpleNamespace(work=self.work))
         suggested = None if suggestion is None else {"id": suggestion.id, "statement": suggestion.request["statement"]}

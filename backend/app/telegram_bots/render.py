@@ -48,14 +48,26 @@ def _first_line(template: str, values: dict[str, Any]) -> dict[str, Any]:
     return first_values
 
 
+def _who_reads(locale: str, values: Mapping[str, Any]) -> str:
+    """Who reads a conversation with a synth, and what the synth remembers of it.
+
+    Chosen from whether the synth is private or shared, which never changes, and
+    never from how many people it is shared with or what its brief says.
+    """
+    texts, variants = catalog(locale), forms(locale)
+    if values["sharing"] == "private":
+        return variants["privacy.synth"]["private"]
+    memory = variants["privacy.memory"]
+    notice = memory["owner"] if values["reader_is_manager"] is True else texts["privacy.memory"] if values["owner"] else memory["ownerless"]
+    return texts["privacy.synth"] + "\n\n" + notice
+
+
 def _render(
     key: str,
     locale: str,
     *,
     html: bool,
-    reader_is_supervisor: bool,
     reader_is_administrator: bool,
-    custody: str | None,
     topics_hint: bool,
     values: dict[str, Any],
 ) -> str:
@@ -65,27 +77,24 @@ def _render(
         return render_lines(values["lines"], locale, html=html)
     texts = catalog(locale)
     template = texts[key]  # Missing keys are always an error, including gated lines.
-    if key in {"refused.files_full", "file.files_full"} and values.get("reader_is_manager") is not True:
-        template = texts[key + "_ask"]
     variants = forms(locale).get(key, {})
+    if key in {"refused.files_full", "file.files_full"} and values.get("reader_is_manager") is not True:
+        template, variants = texts[key + "_ask"], forms(locale)[key + "_ask"]
     vocabulary = words(locale)
-    if custody not in {None, "personal", "company"}:
-        raise ValueError("custody must be personal, company or None")
-    if custody is not None:
-        template = variants.get(custody, template)
-    if key == "hello.assistant" and values.get("owner"):
-        template = variants["colleague"]
     if reader_is_administrator:
-        template = variants.get(f"{custody}.administrator", variants.get("administrator", template))
-    if "supervisor" in values and values["supervisor"] is None:
-        template = variants.get("no_supervisor", template)
-        # Templates needing a replacement sentence supply a no_supervisor form.
-        # A standalone value still has a readable, safe fallback.
-        values["supervisor"] = vocabulary["administrator"]
-    elif reader_is_supervisor:
-        values["supervisor"] = vocabulary["manager"]
+        template = variants.get("administrator", template)
+    # A message queued before the owner had this name carries it as the supervisor.
+    if "owner" not in values and "supervisor" in values:
+        values["owner"] = values["supervisor"]
     if key == "net.blocked_ask" and not values.get("host"):
         template = variants["no_host"]
+        variants = {"ownerless": variants["no_host.ownerless"]}
+    if values.get("reader_is_manager") is True:
+        template = variants.get("owner", template)
+    elif values.get("owner", True) is None:
+        template = variants.get("ownerless", template)
+        if "{owner}" in template:
+            values["owner"] = vocabulary["administrator"]
     if topics_hint:
         template += variants.get("topics_hint", "")
 
@@ -117,18 +126,18 @@ def _render(
             template = variants["unwritten"]
         if values.get("waiting"):
             template += variants["waiting"]  # Chinese sentences take no space between them.
-    if key in {"hello.assistant", "hello.employee"} and values.get("read_by_others"):
+    if key == "hello.synth":
         first, rest = template.split("\n\n", 1)
-        template = first + " " + texts["privacy.company"] + "\n\n" + rest
+        template = first + "\n\n" + _who_reads(locale, values) + "\n\n" + rest
     if key == "privacy.full":
-        if values.get("read_by_others"):
-            template += "\n\n" + texts["privacy.company"]
+        if "sharing" in values:
+            template += "\n\n" + _who_reads(locale, values)
         if values.get("protected"):
             template += "\n\n" + texts["privacy.protected"]
         if values.get("transcriber") is not None:
             template += "\n\n" + texts["privacy.voice"]
     if values.get("voice_enabled") is False:
-        template = variants.get(f"{custody}.no_voice", variants.get("no_voice", template))
+        template = variants.get("no_voice", template)
 
     # A role may be absent. Only product-owned punctuation and its empty line go.
     if values.get("role", True) in (None, ""):
@@ -158,25 +167,21 @@ def render(
     key: str,
     locale: str,
     *,
-    reader_is_supervisor: bool = False,
     reader_is_administrator: bool = False,
-    custody: str | None = None,
     topics_hint: bool = False,
     **values: Any,
 ) -> str:
     """Render a complete product template, escaping every inserted HTML value."""
-    return _render(key, locale, html=True, reader_is_supervisor=reader_is_supervisor, reader_is_administrator=reader_is_administrator, custody=custody, topics_hint=topics_hint, values=values)
+    return _render(key, locale, html=True, reader_is_administrator=reader_is_administrator, topics_hint=topics_hint, values=values)
 
 
 def render_plain(
     key: str,
     locale: str,
     *,
-    reader_is_supervisor: bool = False,
     reader_is_administrator: bool = False,
-    custody: str | None = None,
     topics_hint: bool = False,
     **values: Any,
 ) -> str:
     """Apply the same forms and title limits, preserving literal value characters."""
-    return _render(key, locale, html=False, reader_is_supervisor=reader_is_supervisor, reader_is_administrator=reader_is_administrator, custody=custody, topics_hint=topics_hint, values=values)
+    return _render(key, locale, html=False, reader_is_administrator=reader_is_administrator, topics_hint=topics_hint, values=values)

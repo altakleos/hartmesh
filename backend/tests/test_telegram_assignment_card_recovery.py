@@ -11,7 +11,6 @@ from test_telegram_work_preview_recovery import dispatch
 from test_telegram_work_source_delivery import work_delivery as work_delivery
 from test_work_attention_pages import work_pages as work_pages
 
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 from deerflow.persistence.agent_instances.work import AgentWorkRow
 from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramCallbackRow, TelegramOutboxRow
 
@@ -47,7 +46,7 @@ async def test_no_due_child_cannot_substitute_unreviewed_deadline_words(work_del
     async with e.db.sessions.begin() as writer:
         act = await writer.get(TelegramActRow, admitted.id)
         act.continuation = {**act.continuation, "delegate_source": {**act.continuation["delegate_source"], "due_text": "unreviewed replacement deadline"}}
-        (await writer.get(AgentInstanceGrantRow, (e.link.agent_ref, e.link.owner_user_id))).permissions = 3
+        await e.db.hold(writer, e.link.agent_ref, e.link.owner_user_id, "shared")
     result = await e.acts.check(admitted.id)
     assert result.state != "done"
     async with e.db.sessions() as reader:
@@ -118,7 +117,7 @@ async def test_observer_recovers_known_no_due_child_and_parent_atomically(work_d
     await dispatch(e, 4905)
     _button, admitted = await save_card(e, plans)
     async with e.db.sessions.begin() as writer:
-        (await writer.get(AgentInstanceGrantRow, (e.link.agent_ref, e.link.owner_user_id))).permissions = 3
+        await e.db.hold(writer, e.link.agent_ref, e.link.owner_user_id, "shared")
     delegate, calls = e.acts.work.delegate, []
 
     async def lose_child(**kwargs):
@@ -208,7 +207,7 @@ async def test_explicit_retry_owns_the_shown_no_due_child_counter(work_delivery,
     await dispatch(e, 4908)
     _button, admitted = await save_card(e, plans)
     async with e.db.sessions.begin() as writer:
-        (await writer.get(AgentInstanceGrantRow, (e.link.agent_ref, e.link.owner_user_id))).permissions = 3
+        await e.db.hold(writer, e.link.agent_ref, e.link.owner_user_id, "shared")
     delegate, calls = e.acts.work.delegate, []
 
     async def fail_child(**kwargs):
@@ -249,12 +248,12 @@ async def test_missing_forward_child_cannot_claim_unsaved_or_duplicate_the_save(
     await dispatch(e, 4910)
     _button, admitted = await save_card(e, plans)
     async with e.db.sessions.begin() as writer:
-        (await writer.get(AgentInstanceGrantRow, (e.link.agent_ref, e.link.owner_user_id))).permissions = 3
+        await e.db.hold(writer, e.link.agent_ref, e.link.owner_user_id, "shared")
     assert (await e.acts.check(admitted.id)).state == "done"
     async with e.db.sessions.begin() as writer:
         row = await writer.get(TelegramActRow, admitted.id)
         row.operation_ids, row.state, row.reason, row.result = [], "uncertain", None, None
-        (await writer.get(AgentInstanceGrantRow, (e.link.agent_ref, e.link.owner_user_id))).permissions = 7
+        await e.db.hold(writer, e.link.agent_ref, e.link.owner_user_id, "owner")
     with pytest.raises(ProductSourceRetired):
         await plans.observe(e.link, draft.id)
     assert (await e.acts.check(admitted.id)).state != "done"

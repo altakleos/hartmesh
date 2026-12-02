@@ -1238,7 +1238,7 @@ def _assemble_lead_agent_body(config: RunnableConfig, *, app_config: AppConfig) 
     interaction_policy = resolve_run_interaction_policy(config)
     non_interactive = not interaction_policy.allows_clarification
     # The live host capability never comes from checkpoint-configurable data.
-    # HartMesh instance (AI employee) runs never get it: Work has no policy for
+    # Synth runs never get it: Work has no policy for
     # an employee creating scheduled tasks.
     runtime_context = config.get("context")
     scheduler_capability = runtime_context.get(SCHEDULER_CAPABILITY_CONTEXT_KEY) if isinstance(runtime_context, Mapping) else None
@@ -1265,11 +1265,6 @@ def _assemble_lead_agent_body(config: RunnableConfig, *, app_config: AppConfig) 
         from deerflow.agent_instances.memory import execution_memory_enabled
 
         memory_enabled = execution_memory_enabled(instance_execution, resolved_app_config.memory)
-        if memory_enabled:
-            from deerflow.agent_instances.conversations import AgentConversations
-
-            if isinstance(instance_execution.authority, AgentConversations):
-                instance_execution.authority.mark_memory_context_sync(instance_execution)
     # Keep compatibility with lightweight AgentConfig-shaped objects used by
     # integrations that predate caller-level subagent restrictions.
     allowed_subagents = getattr(agent_config, "allowed_subagents", None) if agent_config is not None else None
@@ -1417,7 +1412,6 @@ def _assemble_lead_agent_body(config: RunnableConfig, *, app_config: AppConfig) 
                 "agent_instance_id": instance_execution.instance.id,
                 "agent_principal_id": instance_execution.instance.principal.subject_id,
                 "agent_definition_revision": instance_execution.definition.revision,
-                "agent_custody": instance_execution.instance.custody,
                 "requester_id": instance_execution.requester.subject_id,
             }
         )
@@ -1625,7 +1619,6 @@ def _assemble_lead_agent_body(config: RunnableConfig, *, app_config: AppConfig) 
         app_config=resolved_app_config,
         chat_model=chat_model,
     )
-    resident_proposals = []
     if instance_execution:
         from deerflow.agent_instances.runtime import instance_tools
 
@@ -1634,15 +1627,14 @@ def _assemble_lead_agent_body(config: RunnableConfig, *, app_config: AppConfig) 
             from deerflow.agent_instances.work_tools import read_work_context, report_work
 
             raw_tools.extend([read_work_context, report_work])
+            if not cfg.get("is_subagent"):
+                from deerflow.agent_instances.chat_tools import save_to_library
+
+                raw_tools.append(save_to_library)
         elif not cfg.get("is_subagent"):
             from deerflow.agent_instances.chat_tools import chat_tools
 
             raw_tools.extend(chat_tools(instance_execution))
-            if instance_execution.proposal_submission:
-                from deerflow.agent_instances.proposal_tools import proposal_tools
-
-                resident_proposals = proposal_tools(agent_config.tool_groups if agent_config else None)
-                raw_tools.extend(resident_proposals)
     selected_child_model = cfg.get("subagent_model_name")
     if selected_child_model is not None:
         from deerflow.models.selection import authorize_selected_model, bind_selected_task_model
@@ -1709,9 +1701,7 @@ def _assemble_lead_agent_body(config: RunnableConfig, *, app_config: AppConfig) 
             from deerflow.agent_instances.middleware import InstanceAuthorityMiddleware
             from deerflow.agents.middlewares.tool_declarations import instance_tool_names, isolate_instance_declarations
 
-            authority_middleware = InstanceAuthorityMiddleware(require_memory_audience=memory_enabled, lead=True)
-            authority_middleware.proposal_tools = frozenset(tool.name for tool in resident_proposals if tool in authorized_tools)
-            middlewares.insert(0, authority_middleware)
+            middlewares.insert(0, InstanceAuthorityMiddleware(require_memory_audience=memory_enabled, lead=True))
             middlewares, external_positions = isolate_instance_declarations(middlewares, external_middlewares, read_only=not instance_execution.execution_allowed)
         middlewares, declared_authorized = narrow_declared_tools(
             middlewares,
@@ -1802,7 +1792,6 @@ def _assemble_lead_agent_body(config: RunnableConfig, *, app_config: AppConfig) 
                     "agent_instance": {
                         "id": instance_execution.instance.id,
                         "principal_id": instance_execution.instance.principal.subject_id,
-                        "custody": instance_execution.instance.custody,
                         "definition_revision": instance_execution.definition.revision,
                         "home_id": instance_execution.instance.home_id,
                     }

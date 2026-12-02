@@ -77,7 +77,7 @@ their tool-local settings unchanged.
 Top-level `recursion_limit` and `max_recursion_limit` are hot-reloaded per Gateway run. The former supplies the default when a request omits or provides an invalid value; the latter caps both configured and client-provided budgets.
 
 Version 54 adds frozen `storage_spaces.plan` counts/capacities, `user_spaces`,
-AI assistant/AI employee counts in `agents_api`, and optional frozen `ui.roles`
+Synth counts in `agents_api`, and optional frozen `ui.roles`
 briefs. Role briefs are deployment data, not platform business rules or runtime
 permissions. Their names/descriptions are single-line text; soul permits newlines.
 The Compose template supplies briefs but does not enable storage or agents here.

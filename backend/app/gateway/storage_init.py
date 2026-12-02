@@ -24,33 +24,36 @@ from pathlib import Path
 from app.storage_init import at_start
 from deerflow.config.storage_spaces_config import StoragePlan
 from deerflow.spaces.backings import (
+    LEGACY_SLOT_KINDS,
     RESERVE_BYTES,
     RESERVE_INODES,
+    SLOT_KINDS,
     BackingUnavailable,
     FixedVolumeSpec,
     PreparedVolumeCatalog,
     _ext4_identity,
+    canonical_kind,
     mounted_ext4_identity,
     read_ext4_identity,
     validate_loop_range,
     verify_image_extents,
 )
-from deerflow.spaces.provision import FIXED_VOLUME_MOUNT_OPTIONS, INODE_BYTES, KINDS, MAX_SPACES, plan_capacities, plan_counts, storage_fit
+from deerflow.spaces.provision import FIXED_VOLUME_MOUNT_OPTIONS, INODE_BYTES, KINDS, MAX_SPACES, plan_capacities, storage_fit
 
 ABSENT_MEANS_DEFAULT = True
 LOCK_WAIT_SECONDS = 30
 USERS_RANGE = (1, 100)
-ASSISTANTS_PER_USER_RANGE = (0, 10)
-EMPLOYEES_RANGE = (0, 100)
+SYNTHS_RANGE = (0, 100)
 CAPACITY_RANGE = (1, 1024)
 HOST_TOOLS = ("mkfs.ext4", "e2fsck", "resize2fs", "losetup", "mount", "umount", "findmnt", "fallocate")
+# Storage preparation reads the slot counts and capacities only. How many synths
+# one person may own (HARTMESH_SYNTHS_PER_USER) concerns the Gateway alone, and
+# the keys of the older agent kinds are neither read nor validated.
 KEYS = {
     "HARTMESH_USERS": ("users", USERS_RANGE, 10),
     "HARTMESH_USER_STORAGE_GIB": ("user_gib", CAPACITY_RANGE, 1),
-    "HARTMESH_AI_ASSISTANTS_PER_USER": ("ai_assistants_per_user", ASSISTANTS_PER_USER_RANGE, 1),
-    "HARTMESH_AI_ASSISTANT_STORAGE_GIB": ("ai_assistant_gib", CAPACITY_RANGE, 1),
-    "HARTMESH_AI_EMPLOYEES": ("ai_employees", EMPLOYEES_RANGE, 10),
-    "HARTMESH_AI_EMPLOYEE_STORAGE_GIB": ("ai_employee_gib", CAPACITY_RANGE, 1),
+    "HARTMESH_SYNTHS": ("synths", SYNTHS_RANGE, 10),
+    "HARTMESH_SYNTH_STORAGE_GIB": ("synth_gib", CAPACITY_RANGE, 1),
     "HARTMESH_COMPANY_STORAGE_GIB": ("company_gib", CAPACITY_RANGE, 1),
 }
 BEGIN = "# hartmesh-storage begin"
@@ -75,20 +78,17 @@ def parse_plan(environ) -> StoragePlan | None:
         raw = environ.get(key, "").strip()
         unit = " of GiB" if field.endswith("gib") else ""
         error = f"{key} must be a whole number{unit} from {bounds[0]} to {bounds[1]} (or absent)"
-        if key == "HARTMESH_AI_EMPLOYEES":
+        if key == "HARTMESH_SYNTHS":
             error += "; on and off are not values of this key"
         if raw and (not re.fullmatch(r"[0-9]+", raw) or len(raw) > 6 or not bounds[0] <= int(raw) <= bounds[1]):
             raise Refused(error)
-        if not raw and not ABSENT_MEANS_DEFAULT and field in ("ai_assistants_per_user", "ai_employees"):
+        if not raw and not ABSENT_MEANS_DEFAULT and field == "synths":
             default = 0
         values[field] = int(raw) if raw else default
     if not environ.get("HARTMESH_USERS", "").strip() and not ABSENT_MEANS_DEFAULT:
         return None
-    plan = StoragePlan(**values)
-    count = sum(plan_counts(plan).values())
-    if count > MAX_SPACES:
-        raise Refused(f"the keys call for {count} Spaces ({plan.users} users, {plan.users} x {plan.ai_assistants_per_user} AI assistants, {plan.ai_employees} AI employees, the company); at most {MAX_SPACES} can be prepared on one VM")
-    return plan
+    # The bounds of the keys allow at most 201 Spaces, so no plan of its own exceeds MAX_SPACES.
+    return StoragePlan(**values)
 
 
 def no_symlinks(path: Path) -> None:
@@ -260,7 +260,7 @@ class StorageInitializer:
                 raise Refused(f"the inventory names a path outside {self.pool}")
             specs = []
             for entry in value["volumes"]:
-                if set(entry) != {"slot_id", "mount_path", "image_path", "filesystem_uuid", "max_bytes", "max_inodes", "kind"} or entry["kind"] not in KINDS:
+                if set(entry) != {"slot_id", "mount_path", "image_path", "filesystem_uuid", "max_bytes", "max_inodes", "kind"} or entry["kind"] not in (*SLOT_KINDS, *LEGACY_SLOT_KINDS):
                     raise ValueError("Invalid provider volume entry")
                 slot = entry["slot_id"]
                 if not isinstance(slot, str) or not SLOT.fullmatch(slot) or entry["image_path"] != str(self.pool / f"{slot}.img") or entry["mount_path"] != str(self.pool / f"{slot}.volume"):
@@ -664,6 +664,41 @@ sync -f "$(dirname -- "$p")"
                 restored[spec.slot_id] = count
         return dict(spaces=len(restored), bytes=sum(restored.values())), problems
 
+    def relabel(self, inventory):
+        """Record every slot an earlier release labelled assistant or employee as a synth slot, keeping its identity, size and files.
+
+        One atomic republication: an interrupted run has relabelled every slot or none, and the next run
+        relabels what is left. Returns how many slots of each older kind this run relabelled, and the
+        problems. A publication that fails (a full disk, an I/O error) is a problem, not a reason to stop:
+        every reader counts these slots as synth slots until they are relabelled, so the run goes on to
+        mount and fstab the pool and reports itself incomplete.
+        """
+        older = {spec.slot_id: spec.kind for spec in inventory.volumes.values() if spec.kind in LEGACY_SLOT_KINDS}
+        counts = {kind: sum(value == kind for value in older.values()) for kind in LEGACY_SLOT_KINDS}
+        if not older:
+            return counts, []
+        for slot, kind in older.items():
+            inventory.volumes[slot] = replace(inventory.volumes[slot], kind="synth")
+
+        def undo():
+            # The failed publication may or may not have replaced the file (the directory sync comes after
+            # the replace), so this catalogue keeps the kinds it was read with; the next run relabels what
+            # is left, and a file already relabelled leaves it nothing to do.
+            for slot, kind in older.items():
+                inventory.volumes[slot] = replace(inventory.volumes[slot], kind=kind)
+
+        try:
+            self.publish(inventory)
+        except (OSError, Refused) as exc:
+            undo()
+            problem = f"{len(older)} {'space' if len(older) == 1 else 'spaces'} could not be relabelled as synth ({exc}); they count as synth spaces and the next run relabels them"
+            return dict.fromkeys(LEGACY_SLOT_KINDS, 0), [problem]
+        except BaseException:
+            undo()
+            raise
+        print(f"storage-init: relabelled {len(older)} {'space' if len(older) == 1 else 'spaces'} as synth ({counts['assistant']} assistant, {counts['employee']} employee)", file=sys.stderr, flush=True)
+        return counts, []
+
     def prepare(self):
         if self.plan is None:
             return self.off("prepare")
@@ -672,6 +707,8 @@ sync -f "$(dirname -- "$p")"
         if inventory is None:
             inventory = PreparedVolumeCatalog([], data_disk=self.pool, reserve_bytes=RESERVE_BYTES, reserve_inodes=RESERVE_INODES)
             self.publish(inventory)
+        # Before the fit check, which counts the slots present by kind, and before the pool is mounted from the file.
+        relabelled, relabel_problems = self.relabel(inventory)
         # Before the fit: a hole reads as free disk that the image already owns.
         restored, restore_problems = self.restore_allocations(inventory)
         mounted = self.mount_all()
@@ -681,7 +718,7 @@ sync -f "$(dirname -- "$p")"
         count_before, now = len(inventory.volumes), dict.fromkeys(KINDS, 0)
         previous_slots = set(inventory.volumes)
         new_slots = set()
-        problems = [*restore_problems, *(f"slot {e['slot_id']} did not mount: {e['error']}" for e in mounted["failed"])]
+        problems = [*relabel_problems, *restore_problems, *(f"slot {e['slot_id']} did not mount: {e['error']}" for e in mounted["failed"])]
         verdict, started = "nothing-to-do", time.monotonic()
         if sum(fit.missing.values()) and not fit.fits:
             verdict = "disk"
@@ -728,7 +765,7 @@ sync -f "$(dirname -- "$p")"
             except (ValueError, OSError, BackingUnavailable) as exc:
                 problems.append(f"slot {spec.slot_id} is unverified: {exc}")
         capacity = os.statvfs(self.pool)
-        prepared = {k: sum(s.kind == k for s in inventory.volumes.values()) for k in KINDS}
+        prepared = {k: sum(canonical_kind(s.kind) == k for s in inventory.volumes.values()) for k in KINDS}
         fields.update(
             prepared=prepared,
             missing={k: max(0, fit.required[k] - prepared[k]) for k in KINDS},
@@ -739,8 +776,7 @@ sync -f "$(dirname -- "$p")"
         fields["data_disk"]["free_bytes"] = fields["free_bytes"]
         seconds = time.monotonic() - started
         if verdict == "disk":
-            nouns = dict(user="user", assistant="AI assistant", employee="AI employee", company="company")
-            parts = [f"{fit.missing[k]} {nouns[k]} {'space' if fit.missing[k] == 1 else 'spaces'} of {self.capacities[k] / (1 << 30):g} GiB" for k in ("user", "assistant", "employee", "company") if fit.missing[k]]
+            parts = [f"{fit.missing[k]} {k} {'space' if fit.missing[k] == 1 else 'spaces'} of {self.capacities[k] / (1 << 30):g} GiB" for k in ("user", "synth", "company") if fit.missing[k]]
             prefix = "nothing prepared" if not count_before else f"{count_before} spaces ({sum(os.path.ismount(s.mount_path) for s in inventory.volumes.values())} mounted), nothing new prepared"
             note = (
                 f"pool {self.pool}: {prefix}. The keys call for {fit.missing_bytes / (1 << 30):.1f} GiB{' more' if count_before else ''} ({', '.join(parts)}) "
@@ -762,6 +798,7 @@ sync -f "$(dirname -- "$p")"
             note,
             2 if verdict in ("disk", "incomplete") else 0,
             prepared_now=now,
+            relabelled=relabelled,
             restored=restored,
             fstab=fstab,
             seconds=seconds,
@@ -779,7 +816,8 @@ sync -f "$(dirname -- "$p")"
         inventory = self.load(optional=optional)
         values = list(inventory.volumes.values()) if inventory else []
         if kind:
-            values = [s for s in values if s.kind == kind]
+            # A slot not yet relabelled is a synth slot, so `resize --kind synth` grows it.
+            values = [s for s in values if canonical_kind(s.kind) == kind]
             if not values:
                 raise Refused(f"no slot of kind {kind} in the inventory")
         if slots:
@@ -956,7 +994,7 @@ sync -f "$(dirname -- "$p")"
         if not re.fullmatch(r"[0-9]+", str(size)) or len(str(size)) > 4 or not 1 <= int(size) <= 1024:
             raise Refused("give the new size as a whole number of GiB from 1 to 1024")
         if bool(slot) == bool(kind):
-            raise Refused("give a slot id or --kind user, assistant, employee or company")
+            raise Refused("give a slot id or --kind user, synth or company")
         inventory, specs = self.selected([slot] if slot else (), kind)
         target = int(size) << 30 if capacity_bytes is None else capacity_bytes
         if type(target) is not int or target < 32 << 20 or target % 4096:
@@ -1226,7 +1264,7 @@ def main(argv=None) -> int:
                         doc = tool.forget(args.slot, discard=args.discard)
                     elif command == "resize":
                         if (args.kind and len(args.values) != 1) or (not args.kind and len(args.values) != 2):
-                            raise Refused("give a slot id or --kind user, assistant, employee or company")
+                            raise Refused("give a slot id or --kind user, synth or company")
                         doc = tool.resize(args.values[-1], kind=args.kind, slot=None if args.kind else args.values[0])
                     else:
                         doc = getattr(tool, command.replace("-", "_"))()

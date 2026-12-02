@@ -36,7 +36,6 @@ export type MockThread = {
   agent_instance?: {
     id: string;
     name: string;
-    custody: "personal" | "company";
     status: string;
     requester_id: string;
   } | null;
@@ -1451,10 +1450,13 @@ export function mockLangGraphAPI(page: Page, options?: MockAPIOptions) {
     route.fulfill({
       json: {
         requests: [],
-        counts: { pending: 0, routing: 0, answered: 0 },
+        counts: { pending: 0, answered: 0 },
         has_more: false,
       },
     }),
+  );
+  void page.route("**/api/agent-instances/notices", (route) =>
+    route.fulfill({ json: { new_for_me: 0, ownerless: null } }),
   );
   void page.route("**/api/features", (route) => {
     if (route.request().method() === "GET") {
@@ -1467,8 +1469,7 @@ export function mockLangGraphAPI(page: Page, options?: MockAPIOptions) {
             enabled: featureFlags.agentInstancesEnabled,
             execution: "ready",
             reason: null,
-            ai_assistants: { per_user: 3, allowed: 8, in_use: 0, mine: 0 },
-            ai_employees: { allowed: 4, in_use: 0 },
+            synths: { allowed: 8, in_use: 0, per_user: 3, mine: 0 },
           },
           browser_control: { enabled: featureFlags.browserControlEnabled },
           mcp_tasks: { enabled: featureFlags.mcpTasksEnabled },

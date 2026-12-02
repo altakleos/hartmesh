@@ -31,7 +31,7 @@ def runtime(monkeypatch, *, qualified=True):
     host.apply_hold = AsyncMock()
     host.reconcile_rows = AsyncMock(return_value=[])
     monkeypatch.setattr(ss, "storage_state", AsyncMock(return_value=ss.StorageState("ready")))
-    monkeypatch.setattr(ss, "get_agents_api_config", lambda: SimpleNamespace(enabled=True, ai_assistants_per_user=1, ai_employees=1))
+    monkeypatch.setattr(ss, "get_agents_api_config", lambda: SimpleNamespace(enabled=True, synths=2, synths_per_user=1))
     monkeypatch.setattr(ss, "hold_present", lambda: False)
     return host, app
 

@@ -120,7 +120,6 @@ async def test_summary_stop_duplicate_press_never_creates_second_edit(work_deliv
 @pytest.mark.parametrize("change", ["anchor", "callback", "claim", "grant", "locale"])
 async def test_summary_stop_final_provider_prevents_stale_edit(work_delivery, monkeypatch, change):
     from app.gateway import authz
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
     from deerflow.persistence.agent_instances.work import AgentWorkRow
     from deerflow.persistence.telegram_bots.model import TelegramPersonSettingsRow
 
@@ -144,7 +143,7 @@ async def test_summary_stop_final_provider_prevents_stale_edit(work_delivery, mo
                 elif change == "claim":
                     (await writer.get(TelegramOutboxRow, identity)).claim_id = "foreign"
                 elif change == "grant":
-                    (await writer.get(AgentInstanceGrantRow, (e.link.agent_ref, e.link.owner_user_id))).permissions = 1
+                    await e.db.hold(writer, e.link.agent_ref, e.link.owner_user_id, None)
                 elif change == "locale":
                     (await writer.get(TelegramPersonSettingsRow, e.link.owner_user_id)).locale = "zh-CN"
                 else:
@@ -203,7 +202,7 @@ async def test_summary_stop_edit_falls_back_from_omitted_work_url(work_delivery,
             fields.update(id=work_id, blocker={**fields["blocker"], "id": basis_id}, created_at=now - timedelta(minutes=i + 1))
             writer.add(AgentWorkRow(**fields))
             await writer.flush()
-            fields = {col.name: deepcopy(getattr(request, col.name)) for col in request.__table__.columns}
+            fields = {col.name: deepcopy(getattr(request, col.name)) for col in request.__table__.columns if col.name != "recipient_id"}
             fields.update(id=request_id, work_id=work_id, basis_id=basis_id, created_at=now - timedelta(minutes=i + 1))
             writer.add(HumanInputRequestRow(**fields))
     _owner, clock, anchor, _callback, _request, identity = await stop(e, True)
@@ -259,38 +258,6 @@ async def test_summary_stop_edit_requires_its_committed_settings_receipt(work_de
     assert await e.sender.tick() == 1
     await e.sender.drain()
     assert len(e.channel.bot.request.calls) == before
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("when", ["before_press", "before_edit"])
-async def test_summary_stop_without_inspect_saves_preference_and_clears_private_content(work_delivery, when):
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
-
-    e = work_delivery
-    owner, clock, _anchor, callback, _request = await setup(e)
-
-    async def revoke():
-        async with e.db.sessions.begin() as writer:
-            (await writer.get(AgentInstanceGrantRow, (e.link.agent_ref, e.link.owner_user_id))).permissions = 1
-
-    if when == "before_press":
-        await revoke()
-    await e.channel.execute_callback(await e.channel._services.callbacks.get(callback))
-    assert not (await e.channel._services.settings.get(e.link.owner_user_id)).summary_enabled
-    if when == "before_edit":
-        await revoke()
-    before = len(e.channel.bot.request.calls)
-    clock.advance(2)
-    await e.sender.tick()
-    await e.sender.drain()
-    assert len(e.channel.bot.request.calls) == before  # Persist redaction before sending.
-    e.channel.bot.request.enqueue("editMessageText", result={"message_id": 7501, "date": 1893456000, "chat": {"id": e.link.chat_id, "type": "private"}, "text": "Summaries off"})
-    clock.advance(2)
-    assert await e.sender.tick() == 1
-    await e.sender.drain()
-    edit = [call for call in e.channel.bot.request.calls[before:] if call.endpoint == "editMessageText"][-1]
-    assert "/settings" in edit.parameters["text"] and e.work["objective"] not in edit.parameters["text"]
-    assert edit.parameters["reply_markup"] == {"inline_keyboard": []}
 
 
 @pytest.mark.asyncio

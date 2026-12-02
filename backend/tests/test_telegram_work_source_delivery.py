@@ -7,6 +7,7 @@ from uuid import uuid4
 import pytest
 import pytest_asyncio
 from _telegram_repository_test_support import db as db
+from _telegram_work_test_support import other_space
 from sqlalchemy import select
 from test_telegram_bot_adapter import message
 from test_work_attention_pages import work_pages as work_pages
@@ -81,7 +82,6 @@ async def test_final_work_snapshot_refuses_changes_after_source_preparation(work
 
     from app.telegram_bots.work_request_source import WorkRequestSources
     from deerflow.agent_instances.human_input_contract import Respond
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
     from deerflow.persistence.telegram_bots.model import TelegramCallbackRow, TelegramPersonSettingsRow
     from deerflow.persistence.user.model import UserRow
 
@@ -107,7 +107,7 @@ async def test_final_work_snapshot_refuses_changes_after_source_preparation(work
                         for row in await writer.scalars(select(TelegramCallbackRow).where(TelegramCallbackRow.link_id == e.link.id)):
                             row.consumed_at, row.closed_reason = datetime.now(UTC), "superseded"
                     elif retire == "grant":
-                        (await writer.get(AgentInstanceGrantRow, (e.link.agent_ref, e.link.owner_user_id))).permissions = 1
+                        await e.db.hold(writer, e.link.agent_ref, e.link.owner_user_id, None)
                     elif retire == "work_revision":
                         from deerflow.persistence.agent_instances.work import AgentWorkRow
 
@@ -242,13 +242,13 @@ async def test_reference_access_is_rechecked_with_the_claim_before_sdk_dispatch(
     e = work_delivery
     e.human.agents.files.registry = SimpleNamespace(_view=SpaceRegistry._view)
     async with e.db.sessions.begin() as writer:
-        writer.add(SpaceGrantRow(space_id=e.instance.home_id, principal_kind="human", subject_id=e.link.owner_user_id, permissions=1))
         (await writer.get(TelegramOutboxRow, e.identity)).state = "skipped"
+    space_id = await other_space(e, e.link.owner_user_id)
     _record, request, _seen = await management_request(e, "review")
     await e.human.respond(
         actor=e.actor,
         request_id=request["id"],
-        request=Respond(operation_id=uuid4().hex, expected_request_revision=1, expected_assignment_revision=1, text="Review this reference.", sources=[WorkSource(space_id=e.instance.home_id, path="private-guide.txt")]),
+        request=Respond(operation_id=uuid4().hex, expected_request_revision=1, expected_assignment_revision=1, text="Review this reference.", sources=[WorkSource(space_id=space_id, path="private-guide.txt")]),
     )
     e.identity = await e.plans.plan(e.link, request_id=request["id"], dedupe_key="ev:" + uuid4().hex)
     sources = WorkRequestSources(reader=e.reader, outbox=e.channel._services.outbox, callbacks=e.channel._services.callbacks)
@@ -260,7 +260,7 @@ async def test_reference_access_is_rechecked_with_the_claim_before_sdk_dispatch(
         settings = await original(*args, **kwargs)
         if not changed:
             async with e.db.sessions.begin() as writer:
-                await writer.delete(await writer.get(SpaceGrantRow, (e.instance.home_id, "human", e.link.owner_user_id)))
+                await writer.delete(await writer.get(SpaceGrantRow, (space_id, "human", e.link.owner_user_id)))
             changed.append(True)
         return settings
 
@@ -300,7 +300,6 @@ async def test_real_sdk_finishes_every_chunk_before_exposing_request_controls(wo
             question="Complete question. " * 180,
             reason="Complete context. " * 180,
             expected_response="The full reference",
-            recipient_id=e.link.owner_user_id,
         ),
     )
     e.identity = await e.plans.plan(e.link, request_id=request["id"], dedupe_key="ev:" + uuid4().hex)

@@ -12,9 +12,12 @@ import logging
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 
+from app.gateway.agent_conversations import admit_run, offers_synths, require_conversation
 from app.gateway.authz import require_permission
 from app.gateway.deps import get_feedback_repo, get_run_event_store, get_run_manager, get_run_store, get_stream_bridge
+from app.gateway.hidden_context import hide_context
 from app.gateway.pagination import trim_run_message_page
+from app.gateway.refusals import SynthUnavailable
 from app.gateway.run_models import RunCreateRequest
 from app.gateway.services import (
     abuild_checkpoint_state_accessor,
@@ -47,6 +50,7 @@ async def stateless_stream(body: RunCreateRequest, request: Request) -> Streamin
     Otherwise a new temporary thread is created.
     """
     thread_id = _resolve_thread_id(body)
+    await admit_run(request, thread_id)
     bridge = get_stream_bridge(request)
     run_mgr = get_run_manager(request)
     record = await start_run(body, thread_id, request)
@@ -68,6 +72,7 @@ async def stateless_wait(body: RunCreateRequest, request: Request) -> dict:
     Otherwise a new temporary thread is created.
     """
     thread_id = _resolve_thread_id(body)
+    await admit_run(request, thread_id)
     bridge = get_stream_bridge(request)
     run_mgr = get_run_manager(request)
     record = await start_run(body, thread_id, request)
@@ -75,6 +80,8 @@ async def stateless_wait(body: RunCreateRequest, request: Request) -> dict:
     completed = True
     if record.task is not None:
         completed = await wait_for_run_completion(bridge, record, request, run_mgr)
+    # The caller may have left a synth's conversation while its reply ran.
+    await require_conversation(request, thread_id)
 
     if completed and record.status == RunStatus.error:
         return serialize_wait_run_status(record)
@@ -89,7 +96,9 @@ async def stateless_wait(body: RunCreateRequest, request: Request) -> dict:
             snapshot = await accessor.aget(config)
             snapshot_config = snapshot.config or {}
             if snapshot_config.get("configurable", {}).get("checkpoint_id"):
-                return serialize_channel_values_for_api(snapshot.values)
+                # Marks the request when the thread is a synth's, so that its hidden messages are left out.
+                await require_conversation(request, thread_id)
+                return hide_context(request, thread_id, serialize_channel_values_for_api(snapshot.values))
         except Exception:
             logger.exception("Failed to fetch final state for run %s", record.run_id)
 
@@ -105,13 +114,11 @@ async def _resolve_run(run_id: str, request: Request) -> dict:
     """Fetch run by run_id with user ownership check. Raises 404 if not found."""
     run_store = get_run_store(request)
     record = await run_store.get(run_id, user_id=None)
-    if record is not None:
-        from app.gateway.agent_conversations import require_conversation
-
-        if not await require_conversation(request, record["thread_id"]):
-            record = await run_store.get(run_id)  # Legacy requester isolation remains unchanged.
+    if record is not None and not await require_conversation(request, record["thread_id"]):
+        record = await run_store.get(run_id)  # Legacy requester isolation remains unchanged.
     if record is None:
-        raise HTTPException(status_code=404, detail=f"Run {run_id} not found")
+        # One answer, whether there is no such run or the caller may not see it.
+        raise SynthUnavailable() if offers_synths(request) else HTTPException(status_code=404, detail=f"Run {run_id} not found")
     return record
 
 
@@ -135,15 +142,18 @@ async def run_messages(
     """
     run = await _resolve_run(run_id, request)
     event_store = get_run_event_store(request)
+    # Everyone in a synth's conversation reads all of it, whoever a reply answers.
+    everyone = {"user_id": None} if await require_conversation(request, run["thread_id"]) else {}
     rows = await event_store.list_messages_by_run(
         run["thread_id"],
         run_id,
         limit=limit + 1,
         before_seq=before_seq,
         after_seq=after_seq,
+        **everyone,
     )
     data, has_more = trim_run_message_page(rows, limit=limit, after_seq=after_seq)
-    return {"data": data, "has_more": has_more}
+    return {"data": hide_context(request, run["thread_id"], data), "has_more": has_more}
 
 
 @router.get("/{run_id}/feedback")

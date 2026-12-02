@@ -23,7 +23,7 @@ from app.telegram_bots.work_result_identity import digest
 from app.telegram_bots.work_start_controls import displayed_start
 from app.telegram_bots.work_stop_controls import displayed_stop
 from app.telegram_bots.work_view_origins import acknowledged_view, anchor_signature
-from app.telegram_bots.work_views import work_management_permissions, work_start_permissions
+from app.telegram_bots.work_views import START_PERMISSIONS, work_management_permissions
 from deerflow.agent_instances import agent_access
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow, AgentWorkRow
 from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramCallbackRow, TelegramOutboxRow, TelegramPersonSettingsRow
@@ -57,16 +57,17 @@ def displayed_control(link, parent, callback):
 
 
 def denial_key(kind, reason):
-    if kind == "stop_attempt":
-        return "stop.not_yours" if reason == "manage" else "work.need_inspect" if reason == "inspect" else "denied.other"
-    return {"work_change": "denied.change", "work_withdraw": "denied.withdraw"}.get(kind) or ("denied.start" if kind == "work_start" else "assign.no_access" if reason == "inspect" else "denied.other")
+    if kind == "stop_attempt" and reason == "manage":
+        return "stop.not_yours"
+    # Saving needs the same write permission as starting; Stop has no permission text of its own.
+    return {"work_change": "denied.change", "work_withdraw": "denied.withdraw", "work_start": "denied.start", "assign_start": "denied.start", "assign_save": "denied.start"}.get(kind, "denied.permission")
 
 
 def permissions_for(kind, detail):
     if kind == "stop_attempt":
         return frozenset({"agents:write", "runs:cancel"})
     if kind == "work_start":
-        return work_start_permissions(detail.record, can_reuse_conversation=detail.can_reuse_conversation)
+        return START_PERMISSIONS
     if kind in _MANAGEMENT:
         return work_management_permissions(detail.record)
     return assignment_permissions(start=kind == "assign_start")
@@ -95,24 +96,17 @@ def validate_intent(intent):
     ):
         raise ProductSourceRetired()
     kind = intent["callback"].get("kind")
-    if (
-        type(kind) is not str
-        or kind not in _WORK | _ASSIGNMENT
-        or type(intent["reason"]) is not str
-        or intent["reason"] not in {"inspect", "capability", "manage"}
-        or type(intent["query_id"]) is not str
-        or not 1 <= len(intent["query_id"]) <= 256
-    ):
+    if type(kind) is not str or kind not in _WORK | _ASSIGNMENT or type(intent["reason"]) is not str or intent["reason"] not in {"capability", "manage"} or type(intent["query_id"]) is not str or not 1 <= len(intent["query_id"]) <= 256:
         raise ProductSourceRetired()
     expected_key = denial_key(kind, intent["reason"])
     required = intent["required"]
     if intent["key"] != expected_key or type(required) is not list or any(type(value) is not str for value in required) or sorted(set(required)) != required:
         raise ProductSourceRetired()
-    if intent["reason"] in {"inspect", "manage"}:
-        if required or intent["reason"] == "manage" and kind not in _MANAGEMENT | {"stop_attempt"}:
+    if intent["reason"] == "manage":
+        if required or kind not in _MANAGEMENT | {"stop_attempt"}:
             raise ProductSourceRetired()
     elif kind == "work_start":
-        if set(required) not in ({"agents:write", "runs:create"}, {"agents:write", "runs:create", "threads:write"}):
+        if set(required) != START_PERMISSIONS:
             raise ProductSourceRetired()
     elif kind == "stop_attempt":
         if set(required) != {"agents:write", "runs:cancel"}:
@@ -163,7 +157,7 @@ class DenialProjection:
         self.captured, self.metadata = captured, metadata
         self.preferences = preferences
         self.person = person
-        self.detail = WorkDetailProjection(owner.chat.views.reader, link, detail.record, detail.request, reusable=detail.can_reuse_conversation, expected=detail) if detail is not None else None
+        self.detail = WorkDetailProjection(owner.chat.views.reader, link, detail.record, detail.request, expected=detail) if detail is not None else None
 
     def extend(self, query):
         if self.detail is not None:
@@ -190,7 +184,7 @@ class DenialProjection:
             .outerjoin(event, event.operation_id == member.id)
             .outerjoin(root, and_(callback.kind.in_(["assign_start", "assign_save"]), root.id == callback.target_id))
             .outerjoin(settings, settings.owner_user_id == self.link.owner_user_id)
-            .outerjoin(supervisor, supervisor.id == query.column_descriptions[1]["entity"].supervisor_id)
+            .outerjoin(supervisor, supervisor.id == query.column_descriptions[1]["entity"].owner_id)
         )
         opening, gesture, draft = aliased(TelegramOutboxRow), aliased(TelegramCallbackRow), aliased(TelegramActRow)
         management_key = "notice:work-management:" + digest([self.link.id, self.link.binding_generation, self.intent["callback"]["id"], self.intent["query_id"]])
@@ -232,16 +226,12 @@ class DenialProjection:
             raise ProductSourceRetired()
         if (callback.link_id, callback.binding_generation, callback.chat_id) != (self.link.id, self.link.binding_generation, self.link.chat_id):
             raise ProductSourceRetired()
-        sees = agent_access.meets(rows[0][2], agent_access.INSPECT)
-        if self.intent["reason"] == "inspect":
-            if sees:
-                raise ProductSourceRetired()
-        elif self.intent["reason"] == "manage":
-            if not sees or agent_access.manages(rows[0][2]):
+        if not agent_access.meets(rows[0][2]):
+            raise ProductSourceRetired()
+        if self.intent["reason"] == "manage":
+            if agent_access.manages(rows[0][2]):
                 raise ProductSourceRetired()
         else:
-            if not sees:
-                raise ProductSourceRetired()
             if callback.kind in _WORK:
                 if self.detail is None:
                     raise ProductSourceRetired()
@@ -250,7 +240,7 @@ class DenialProjection:
                 required = assignment_permissions(start=callback.kind == "assign_start")
             if sorted(required) != self.intent["required"] or required.issubset(held):
                 raise ProductSourceRetired()
-        policy = "allowed" if rows[0][1].custody == "personal" or rows[0][3] is None else rows[0][3]
+        policy = "allowed" if rows[0][3] is None else rows[0][3]
         if (policy == "protected") is not self.intent["protected"]:
             raise ProductSourceRetired()
         members = {row[self.column + 2].id: row[self.column + 2] for row in rows if row[self.column + 2] is not None}
@@ -328,9 +318,8 @@ class WorkCallbackDenials:
             current = await prepare_attention(self.chat.views.reader, link, require_inspect=False)
             host = self.chat.host
             held, basis = await current()
-            sees = agent_access.meets(basis[0], agent_access.INSPECT)
-            reason = "inspect" if not sees else "manage" if row.kind in _MANAGEMENT | {"stop_attempt"} and not agent_access.manages(basis[0]) else "capability"
-            if row.kind == "stop_attempt" and sees and not permissions_for(row.kind, None).issubset(held):
+            reason = "manage" if row.kind in _MANAGEMENT | {"stop_attempt"} and not agent_access.manages(basis[0]) else "capability"
+            if row.kind == "stop_attempt" and not permissions_for(row.kind, None).issubset(held):
                 reason = "capability"
             work_id = row.payload.get("work_id") if row.kind == "stop_attempt" else row.target_id
             detail = await self.chat.views.reader.detail(link, work_id) if row.kind in _WORK and (reason == "capability" or row.kind == "stop_attempt" and reason == "manage") else None
@@ -404,7 +393,7 @@ class WorkCallbackDenials:
             zone = await asyncio.to_thread(ZoneInfo, settings.timezone)
             source = await fixed_source(self.chat.host, captured.link, intent["key"])
             values = source["values"]
-            metadata = (settings.locale, values["name"], values["supervisor"])
+            metadata = (settings.locale, values["name"], values["owner"])
             kind, reason = intent["callback"]["kind"], intent["reason"]
             work_id = intent["callback"]["payload"].get("work_id") if kind == "stop_attempt" else intent["callback"]["target_id"]
             detail = await self.chat.views.reader.detail(captured.link, work_id) if kind in _WORK and (reason == "capability" or kind == "stop_attempt" and reason == "manage") else None

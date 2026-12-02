@@ -74,6 +74,7 @@ from app.gateway.routers import (
     subagent_batches,
     subagents,
     suggestions,
+    synth_files,
     thread_activity,
     thread_export,
     thread_runs,
@@ -1421,10 +1422,11 @@ This gateway provides runtime endpoints for agent runs plus custom endpoints for
     )
 
     # Auth: reject unauthenticated requests to non-public paths (fail-closed safety net)
-    from app.gateway.refusals import refusal_handler
+    from app.gateway.refusals import SynthUnavailable, refusal_handler, unavailable_handler
     from deerflow.agent_instances.contract import Refusal
 
     app.add_exception_handler(Refusal, refusal_handler)
+    app.add_exception_handler(SynthUnavailable, unavailable_handler)
 
     @app.middleware("http")
     async def bind_customer_policy(request: Request, call_next):
@@ -1679,6 +1681,7 @@ This gateway provides runtime endpoints for agent runs plus custom endpoints for
     app.include_router(agents.router)
     app.include_router(agent_instances.router)
     app.include_router(agent_home.router)
+    app.include_router(synth_files.router)
     app.include_router(agent_work.router)
     app.include_router(human_input.router)
     # Projects API is mounted at /api/projects

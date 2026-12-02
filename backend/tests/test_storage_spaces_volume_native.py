@@ -29,6 +29,13 @@ from _storage_spaces_native_test_support import prepare_consumer_container, read
 from deerflow.spaces.backings import BackingUnavailable, PreparedVolumeCatalog
 
 
+def host(instance, person):
+    """The host on a synth's Home, where nobody holds a right, for its owner."""
+    from deerflow.agent_instances import agent_access
+
+    return agent_access.area(instance, person, admitted=agent_access.home_rights("owner"))
+
+
 @contextmanager
 def _allow_disposable_loop_deallocation(catalog, spec):
     """Remount this fixture on a freshly owned, never-protected loop.
@@ -160,7 +167,7 @@ def test_loop_zeroout_keeps_reserved_blocks_and_unprotected_control_loses_them(t
     from app.gateway.storage_init import KINDS, StorageInitializer
     from deerflow.config.storage_spaces_config import StoragePlan
 
-    plan = StoragePlan(users=1, user_gib=1, ai_assistants_per_user=0, ai_assistant_gib=1, ai_employees=0, ai_employee_gib=1, company_gib=1)
+    plan = StoragePlan(users=1, user_gib=1, synths=0, synth_gib=1, company_gib=1)
     table = tmp_path / "zeroout-fstab"
     table.write_text("# isolated zeroout fixture\n", encoding="utf-8")
     tool = StorageInitializer(tmp_path / "zeroout-pool", plan, capacities=dict.fromkeys(KINDS, 64 << 20), fstab_path=table)
@@ -205,7 +212,7 @@ def typed_prepared_pool():
     data_dir.chmod(0o755)
     fstab = data_dir / "test-fstab"
     fstab.write_text("# native fixture only\n", encoding="utf-8")
-    plan = StoragePlan(users=1, user_gib=1, ai_assistants_per_user=0, ai_assistant_gib=1, ai_employees=0, ai_employee_gib=1, company_gib=1)
+    plan = StoragePlan(users=1, user_gib=1, synths=0, synth_gib=1, company_gib=1)
     tool = StorageInitializer(data_dir, plan, capacities=dict.fromkeys(KINDS, 64 << 20), fstab_path=fstab)
     with tool.locked(repair_pool=True):
         doc = tool.prepare()
@@ -253,7 +260,7 @@ def test_scheduled_trim_preserves_reserved_images_and_unprotected_control_loses_
     assert trim is not None, "Native trim regression requires util-linux fstrim"
     table = tmp_path / "trim-fstab"
     table.write_text("# isolated native trim fixture\n", encoding="utf-8")
-    plan = StoragePlan(users=1, user_gib=1, ai_assistants_per_user=0, ai_assistant_gib=1, ai_employees=0, ai_employee_gib=1, company_gib=1)
+    plan = StoragePlan(users=1, user_gib=1, synths=0, synth_gib=1, company_gib=1)
     tool = StorageInitializer(tmp_path / "trim-pool", plan, capacities=dict.fromkeys(KINDS, 64 << 20), fstab_path=table)
     try:
         with tool.locked(repair_pool=True):
@@ -302,7 +309,7 @@ def test_prepare_restores_a_trimmed_image_and_keeps_its_files(typed_prepared_poo
     assert trim is not None, "Native restore regression requires util-linux fstrim"
     table = tmp_path / "trim-fstab"
     table.write_text("# isolated native restore fixture\n", encoding="utf-8")
-    plan = StoragePlan(users=1, user_gib=1, ai_assistants_per_user=0, ai_assistant_gib=1, ai_employees=0, ai_employee_gib=1, company_gib=1)
+    plan = StoragePlan(users=1, user_gib=1, synths=0, synth_gib=1, company_gib=1)
     tool = StorageInitializer(tmp_path / "restore-pool", plan, capacities=dict.fromkeys(KINDS, 64 << 20), fstab_path=table)
     try:
         with tool.locked(repair_pool=True):
@@ -435,7 +442,7 @@ async def resident_runtime(resident_backing, tmp_path, monkeypatch):
     from sqlalchemy import select
     from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-    from deerflow.agent_instances.contract import DefinitionSnapshot, InstanceIdentity
+    from deerflow.agent_instances.contract import InstanceIdentity
     from deerflow.agent_instances.conversations import AgentConversations
     from deerflow.agent_instances.directory import InstanceDirectory
     from deerflow.agent_instances.residents import ResidentRegistry
@@ -447,7 +454,7 @@ async def resident_runtime(resident_backing, tmp_path, monkeypatch):
     from deerflow.config.app_config import AppConfig, pop_current_app_config, push_current_app_config
     from deerflow.config.sandbox_config import SandboxConfig
     from deerflow.persistence import models  # noqa: F401 -- register complete ORM
-    from deerflow.persistence.agent_instances.model import AgentInstanceRow
+    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentInstanceRow
     from deerflow.persistence.base import Base
     from deerflow.persistence.thread_meta.sql import ThreadMetaRepository
     from deerflow.runtime.runs.manager import RunManager
@@ -485,10 +492,12 @@ async def resident_runtime(resident_backing, tmp_path, monkeypatch):
             actor=alice,
             creation_id=uuid.uuid4().hex,
             name="Qualification AI employee",
-            custody="company",
-            supervisor=bob,
-            definition=DefinitionSnapshot.capture(owner_id="alice", config={"name": "analyst", "skills": [], "mcp_plugins": []}, soul="Analyze team work."),
+            sharing="shared",
+            brief="Analyze team work.",
+            settings={"skills": []},
         )
+        async with sf() as session, session.begin():
+            session.add(AgentInstanceGrantRow(instance_id=instance.id, user_id=bob.subject_id, shared_by=alice.subject_id))
         app_config = AppConfig(
             models=[],
             sandbox=SandboxConfig(
@@ -554,8 +563,8 @@ async def resident_runtime(resident_backing, tmp_path, monkeypatch):
                     errors.append(error)
             try:
                 if files is not None and instance is not None and files.attachments is not None:
-                    home = await files.registry.get(actor=alice, space_id=instance.home_id)
-                    await files.attachments.retire(reason="storage-recovery", actor=alice, space_id=home.id, expected_generation=home.generation)
+                    home = await files.registry.get(actor=host(instance, alice), space_id=instance.home_id)
+                    await files.attachments.retire(reason="storage-recovery", actor=host(instance, alice), space_id=home.id, expected_generation=home.generation)
                     containment["confirmed"] = True
             except BaseException as error:
                 errors.append(error)
@@ -638,10 +647,14 @@ async def test_agent_two_chats_use_one_qualified_home_with_real_aio_protocol(res
         from deerflow.tools.presentation import validate_presentation
 
         started = time.time()
+        # The run works in its conversation's own folder, which preparation made.
+        folder = first.execution.thread_paths["workspace_path"]
+        assert folder == f"/mnt/spaces/home/conversations/{one['thread_id']}"
+        result_path = folder + "/outputs/result.txt"
         creation = await await_drained(
             run_file_io(
                 first.sandbox.execute_command,
-                "cd /mnt/spaces/home && python3 -c \"import os; print('physical cwd:', os.getcwd()); assert os.getcwd() == '/mnt/spaces/home'; "
+                f"cd {folder} && python3 -c \"import os; print('physical cwd:', os.getcwd()); assert os.getcwd() == '{folder}'; "
                 "open('uploads/input.txt','w').write('input'); open('outputs/result.txt','w').write('native output'); print('HARTMESH_OUTPUT_CREATED')\"",
             )
         )
@@ -658,13 +671,14 @@ async def test_agent_two_chats_use_one_qualified_home_with_real_aio_protocol(res
             )
             assert "HARTMESH_NO_LINK" in untranslated.splitlines(), untranslated
             assert "No such file or directory" in untranslated and "HARTMESH_NOTHING_WRITTEN" in untranslated.splitlines(), untranslated
-        assert await await_drained(run_file_io(first.sandbox.read_file, "/mnt/spaces/home/outputs/result.txt")) == "native output"
+        assert await await_drained(run_file_io(first.sandbox.read_file, result_path)) == "native output"
         with execution_scope(first.execution) as environment:
             environment.provider = first
             presentation_runtime = SimpleNamespace(context={AGENT_EXECUTION_CONTEXT_KEY: first.execution, "thread_id": first.execution.thread_id}, state={"thread_data": first.execution.thread_paths})
             presentation = await await_drained(asyncio.to_thread(validate_presentation, presentation_runtime, ["/mnt/user-data/outputs/result.txt"], written_after=started))
-        assert presentation.presented == ["/mnt/user-data/outputs/result.txt"], presentation.refused
-        assert presentation.sizes == {"/mnt/user-data/outputs/result.txt": 13}
+        # The compatibility name is translated, and the file is stored by its real path.
+        assert presentation.presented == [result_path], presentation.refused
+        assert presentation.sizes == {result_path: 13}
         # Run the actual three consumer writers on qualified Home. These are
         # test-owned executable copies, not evidence of private-skill admission.
         import shlex
@@ -706,7 +720,7 @@ async def test_agent_two_chats_use_one_qualified_home_with_real_aio_protocol(res
         lifecycle = InstanceLifecycle(agents)
         stopped = await lifecycle.change(actor=alice, instance_id=instance.id, expected_generation=instance.generation, operation_id=uuid.uuid4().hex, action="suspend")
         assert stopped["complete"] and stopped["instance"].status == "suspended"
-        assert await files.read(actor=alice, space_id=instance.home_id, path="wiki/home.md", max_bytes=1024) == b"# Team wiki\n"
+        assert await files.read(actor=host(instance, alice), space_id=instance.home_id, path="wiki/home.md", max_bytes=1024) == b"# Team wiki\n"
         restored = await lifecycle.change(actor=alice, instance_id=instance.id, expected_generation=stopped["instance"].generation, operation_id=uuid.uuid4().hex, action="restore")
         assert restored["complete"] and restored["instance"].home_id == instance.home_id
         third = await native_prepare(runtime, bob, two["thread_id"])
@@ -719,8 +733,8 @@ async def test_agent_two_chats_use_one_qualified_home_with_real_aio_protocol(res
         assert await await_drained(run_file_io(third.sandbox.read_file, "/mnt/spaces/home/wiki/home.md")) == "# Team wiki\n"
         assert "retained" in await await_drained(run_file_io(third.sandbox.execute_command, "python3 -c \"import sqlite3; print(sqlite3.connect('/mnt/spaces/home/catalog.sqlite').execute('select value from work').fetchone()[0])\""))
         await await_drained(run_file_io(third.close))
-        home = await files.registry.get(actor=alice, space_id=instance.home_id)
-        await files.attachments.retire(reason="storage-recovery", actor=alice, space_id=home.id, expected_generation=home.generation)
+        home = await files.registry.get(actor=host(instance, alice), space_id=instance.home_id)
+        await files.attachments.retire(reason="storage-recovery", actor=host(instance, alice), space_id=home.id, expected_generation=home.generation)
         containment["confirmed"] = True
     finally:
         if first is not None:
@@ -730,8 +744,8 @@ async def test_agent_two_chats_use_one_qualified_home_with_real_aio_protocol(res
         if third is not None:
             await await_drained(run_file_io(third.close))
         if not containment["confirmed"] and getattr(files, "attachments", None) is not None:
-            home = await files.registry.get(actor=alice, space_id=instance.home_id)
-            await files.attachments.retire(reason="storage-recovery", actor=alice, space_id=home.id, expected_generation=home.generation)
+            home = await files.registry.get(actor=host(instance, alice), space_id=instance.home_id)
+            await files.attachments.retire(reason="storage-recovery", actor=host(instance, alice), space_id=home.id, expected_generation=home.generation)
             containment["confirmed"] = True
 
 
@@ -747,7 +761,8 @@ async def test_host_containment_removes_the_real_container_and_the_next_run_atta
     attachments = runtime.files.attachments
     identity = await attachments.retained_attachment(first.sandbox.id)
     assert identity is not None and identity.container_id is not None
-    await await_drained(run_file_io(first.sandbox.write_file, "/mnt/spaces/home/outputs/retained.txt", "retained through host containment"))
+    retained = first.execution.thread_paths["outputs_path"] + "/retained.txt"
+    await await_drained(run_file_io(first.sandbox.write_file, retained, "retained through host containment"))
     await await_drained(run_file_io(first.close))
     assert await attachments.contain_host(identity.id, "operator")
     # SQL liveness reads only active attachments. After fencing, prove physical
@@ -763,7 +778,7 @@ async def test_host_containment_removes_the_real_container_and_the_next_run_atta
     second = await native_prepare(runtime, runtime.alice, conversation["thread_id"])
     replacement = await attachments.retained_attachment(second.sandbox.id)
     assert replacement.id != identity.id and replacement.container_id != identity.container_id
-    assert await await_drained(run_file_io(second.sandbox.read_file, "/mnt/spaces/home/outputs/retained.txt")) == "retained through host containment"
+    assert await await_drained(run_file_io(second.sandbox.read_file, retained)) == "retained through host containment"
 
 
 @pytest.mark.asyncio

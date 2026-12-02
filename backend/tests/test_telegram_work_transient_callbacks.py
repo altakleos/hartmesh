@@ -55,7 +55,6 @@ async def test_failed_first_tap_reports_failure_and_keeps_its_button(work_delive
 async def test_storage_busy_waits_for_explicit_press_and_reuses_original_operation(work_delivery, monkeypatch, retry_state):
     from app.telegram_bots.work_actions import ActsWorker, request_for, same_body
     from deerflow.agent_instances.contract import ResidentFilesBusy
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
     from deerflow.persistence.telegram_bots.model import TelegramBotLinkRow
 
     e = work_delivery
@@ -96,7 +95,7 @@ async def test_storage_busy_waits_for_explicit_press_and_reuses_original_operati
     else:
         async with e.db.sessions.begin() as writer:
             if retry_state == "grant":
-                (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.link.owner_user_id))).permissions = 3
+                await e.db.hold(writer, e.instance.id, e.link.owner_user_id, "shared")
             elif retry_state == "cancel":
                 (await writer.get(TelegramActRow, callback.id)).cancel_requested_at = e.clock()
             elif retry_state == "pause":

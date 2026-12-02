@@ -10,7 +10,7 @@ export interface Bot {
   id: string;
   bot_id: number;
   agent_kind: string;
-  agent_ref: string;
+  agent_ref: string | null;
   agent_name: string | null;
   bot_username: string;
   bot_name: string | null;
@@ -57,7 +57,7 @@ export interface RemovedBot {
   id: string;
   reason: string;
   agent_kind: string;
-  agent_ref: string;
+  agent_ref: string | null;
   agent_name: string | null;
   bot_username: string;
   at: string;
@@ -165,6 +165,7 @@ const REFUSAL_KEYS = new Map<string, TelegramKey>([
   ["telegram-unreachable", "refusal.unreachable"],
   ["too-many-codes", "refusal.tooManyCodes"],
   ["agent-not-found", "refusal.agentGone"],
+  ["unavailable", "refusal.agentGone"],
   ["policy-off", "state.notAllowedConnect"],
   ["ceiling", "refusal.ceiling"],
   ["timezone-required", "refusal.noTimezone"],

@@ -47,7 +47,9 @@ async def report_work(report: ReportWork, runtime: ToolRuntime) -> str:
 
     Read current Work first and use its exact row revision. Keep one operation_id
     (32-character UUID hex) and identical body for an uncertain retry. request_input
-    asks the eligible human supervisor; no email or automatic resumption occurs.
+    asks the person who owns you; no email or automatic resumption occurs. Sources
+    are files in your library, in an assignment's folder or in Company shared, by
+    their path in that Space, such as assignments/<work id>/outputs/report.md.
     assess_input is only for sufficient factual replies and must name the exact
     request revision and every assessed response ID. For inadequate factual input,
     revise_input replaces the exact question and retains a blocker. Never treat

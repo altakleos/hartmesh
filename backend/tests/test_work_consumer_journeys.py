@@ -22,6 +22,7 @@ from langchain_core.messages import AIMessage
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from test_agent_instances import instances as instances
+from test_agent_instances import set_access
 from test_agent_work_records import command
 from test_agent_work_records import work as work
 from test_work_execution import activation
@@ -130,7 +131,7 @@ async def gateway_process(fixture, tmp_path):
             pass_fds=(listener.fileno(),),
             stdout=log,
             stderr=log,
-            env={**os.environ, "PYTHONPATH": str(ROOT / "backend"), "DEER_FLOW_HOME": str(tmp_path / "gateway-home")},
+            env={**os.environ, "PYTHONPATH": os.pathsep.join(filter(None, (str(ROOT / "backend"), os.environ.get("PYTHONPATH")))), "DEER_FLOW_HOME": str(tmp_path / "gateway-home")},
         )
         async with httpx.AsyncClient(base_url=address, timeout=2) as client:
             for _ in range(100):
@@ -182,12 +183,14 @@ async def process_fixture(service, sf, tmp_path):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("case", CASES)
-async def test_consumer_work_survives_new_conversation_and_reopened_services(execution, tmp_path, monkeypatch, case):
+async def test_consumer_work_resumes_in_its_conversation_after_the_services_reopen(execution, tmp_path, monkeypatch, case):
     service, admitted, row, sf = execution
     if case == "reporting":
         for library in ("docx", "pypdf", "jinja2", "matplotlib"):
             pytest.importorskip(library)
     objective, criteria, question, answer = CASES[case]
+    await set_access(sf, admitted.instance.id, BOB, "owner")
+    await set_access(sf, admitted.instance.id, ALICE, "shared")
     row = await service.work.command(actor=BOB, instance_id=admitted.instance.id, work_id=row["id"], request=command(row, "edit", objective=objective, success_criteria=criteria))
     async with sf.kw["bind"].begin() as conn:
         for model in (RunRow, RunChangeClockRow):
@@ -199,6 +202,8 @@ async def test_consumer_work_survives_new_conversation_and_reopened_services(exe
     async with sf() as session:
         backing = (await session.execute(select(SpaceBackingRow).where(SpaceBackingRow.space_id == admitted.instance.home_id))).scalar_one()
     home = service.work.agents.files.catalog.verify(backing.slot_id).data_path
+    folder = home / "assignments" / row["id"]
+    await asyncio.to_thread(folder.mkdir, parents=True)
     produced = []
 
     async def attempt(resume=False):
@@ -223,7 +228,7 @@ async def test_consumer_work_survives_new_conversation_and_reopened_services(exe
                 context = json.loads(await read_work_context.coroutine(runtime))
                 assert context["work"]["objective"] == objective
                 if not resume:
-                    produced.append(await asyncio.to_thread(produce, case, home))
+                    produced.append(await asyncio.to_thread(produce, case, folder))
                     await report("progress", "Prepared the supplied material; verification remains incomplete", next_action="Obtain the missing basis")
                     await report("request_input", question, purpose="information", reason="Required to assess the delegated outcome", expected_response="Supply the missing factual basis")
                 else:
@@ -232,7 +237,7 @@ async def test_consumer_work_survives_new_conversation_and_reopened_services(exe
                     basis.pop("purpose")
                     await report("assess_input", "Supplied facts identify the basis to use", request_basis=basis)
                     assert produced[0][0].read_bytes() == produced[0][1]
-                    final = await asyncio.to_thread(produce, case, home, context["responses"][0]["text"])
+                    final = await asyncio.to_thread(produce, case, folder, context["responses"][0]["text"])
                     assert final[1] != produced[0][1]
                     if case == "reporting":
 
@@ -286,9 +291,9 @@ async def test_consumer_work_survives_new_conversation_and_reopened_services(exe
         unchanged = await service.work.get(actor=ALICE, instance_id=admitted.instance.id, work_id=row["id"])
         assert unchanged["attempt"]["id"] == first["attempt"]["id"] and unchanged["status"] == "blocked"
         authority = AgentConversations(service.work.agents)
-        chat = await authority.create(actor=ALICE, instance_id=admitted.instance.id, creation_id=operation())
+        chat = await authority.assignment(actor=ALICE, instance_id=admitted.instance.id, work_id=row["id"])
         admitted = await authority.execution(actor=ALICE, thread_id=chat["thread_id"])
-        assert admitted.thread_id != old_thread
+        assert admitted.thread_id == old_thread
         completed = await attempt(resume=True)
         assert completed["status"] == "submitted" and completed["review_state"] == "pending"
         review = await inbox.get(actor=BOB, request_id=completed["human_input_request_id"])
@@ -310,14 +315,10 @@ async def test_consumer_work_survives_new_conversation_and_reopened_services(exe
         history = await service.work.history(actor=ALICE, instance_id=admitted.instance.id, work_id=row["id"])
         assert any(e["actor_kind"] == "nonhuman" and e["action"] == "progress" for e in history)
         assert any(e["actor_kind"] == "human" and e["actor_id"] == "bob" and e["action"] == "accept" for e in history)
-        # Inspect of Work does not grant current read access to its output evidence.
-        from deerflow.spaces.contract import Permission
-
-        resource = await service.work.agents.files.registry.get(actor=ALICE, space_id=admitted.instance.home_id)
-        await service.work.agents.files.registry.set_grant(actor=ALICE, space_id=resource.id, subject=BOB, permissions=Permission(0), expected_generation=resource.generation)
-        redacted = await service.work.get(actor=BOB, instance_id=admitted.instance.id, work_id=row["id"])
-        assert redacted["status"] == "completed"
-        assert redacted["outcome"]["sources"] == [{"kind": "unavailable", "current_contents": "not_checked"}]
+        # Access to the synth is enough to read its output evidence.
+        shown = await service.work.get(actor=BOB, instance_id=admitted.instance.id, work_id=row["id"])
+        assert shown["status"] == "completed"
+        assert [source["kind"] for source in shown["outcome"]["sources"]] == ["space_file"] * len(shown["outcome"]["sources"])
 
     finally:
         await sf.kw["bind"].dispose()

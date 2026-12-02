@@ -22,7 +22,7 @@ from app.telegram_bots.render import render
 from deerflow.agent_instances.human_input import HumanInput
 from deerflow.agent_instances.work import AgentWork
 from deerflow.agent_instances.work_contract import DelegateWork
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow, AgentInstanceRow
+from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.agent_instances.work import AgentWorkEventRow, AgentWorkRow
 from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramCallbackRow, TelegramInboundMarkRow, TelegramOutboxRow
 from deerflow.spaces.contract import PrincipalRef
@@ -88,7 +88,7 @@ async def management_preview(e, kind, monkeypatch, *, reserve=False, prompt_firs
         conversation = await e.app.state.agent_conversations.create(actor=actor, instance_id=e.instance.id, creation_id=uuid4().hex)
         execution = await e.app.state.agent_conversations.execution(actor=actor, thread_id=conversation["thread_id"])
         e.native_original = await WorkExecution(human.work).reserve(
-            execution=execution, work_id=work["id"], request=ActivateWork(operation_id=uuid4().hex, expected_revision=work["revision"], expected_assignment_revision=work["assignment_revision"], thread_id=execution.thread_id)
+            execution=execution, work_id=work["id"], request=ActivateWork(operation_id=uuid4().hex, expected_revision=work["revision"], expected_assignment_revision=work["assignment_revision"])
         )
         work = await human.work.get(actor=actor, instance_id=e.instance.id, work_id=work["id"])
     assert await e.channel.handle_update(Update.de_json(update_payload(7010, message_id=7010, account=PERSON, text="/work"), e.channel.bot))
@@ -165,7 +165,7 @@ async def test_management_prompt_dependency_precedes_delivery(capture_environmen
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("kind", ["edit", "cancel"])
-@pytest.mark.parametrize("loss", ["manage", "inspect", "paused", "capability"])
+@pytest.mark.parametrize("loss", ["manage", "access", "paused", "capability"])
 @pytest.mark.parametrize("admitted", [True, False])
 async def test_retained_management_reports_current_denial(capture_environment, monkeypatch, tmp_path, kind, loss, admitted):
     await asyncio.to_thread(render_compose_config, tmp_path, monkeypatch, keys={"OPENAI_API_KEY": "sk-synthetic"})
@@ -188,7 +188,7 @@ async def test_retained_management_reports_current_denial(capture_environment, m
                 if loss == "paused":
                     (await writer.get(AgentInstanceRow, e.instance.id)).status = "suspended"
                 else:
-                    (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.link.owner_user_id))).permissions = 3 if loss == "manage" else 1 if loss == "inspect" else 7
+                    await e.hold(writer, e.instance.id, e.link.owner_user_id, {"manage": "shared", "access": None}.get(loss, "owner"))
             if loss == "capability":
                 from deerflow.config.app_config import peek_loaded_app_config
                 from deerflow.config.authorization_config import AuthorizationConfig
@@ -220,8 +220,9 @@ async def test_retained_management_reports_current_denial(capture_environment, m
             await e.host.sender.tick()
             await e.host.sender.drain()
         sent = [call.parameters["text"] for call in e.normal.calls[before:] if call.endpoint == "sendMessage"]
-        key = "agent.paused" if loss == "paused" else "denied.change" if kind == "edit" else "denied.withdraw"
-        expected = render(key, "en-US", name=e.instance.name, product=e.host.product_name, supervisor="manager@example.invalid")
+        key = "agent.paused" if loss == "paused" else "access.agent_off" if loss == "access" else "denied.change" if kind == "edit" else "denied.withdraw"
+        owner = await e.owner_account()
+        expected = render(key, "en-US", name=e.instance.name, product=e.host.product_name, supervisor=str(owner.email))
         async with e.e.sf() as reader:
             current = await reader.get(AgentWorkRow, work["id"])
             act = await reader.get(TelegramActRow, control.id)

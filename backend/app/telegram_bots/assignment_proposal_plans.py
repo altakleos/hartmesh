@@ -28,9 +28,9 @@ class _DraftFacts(DraftProjection):
     def check_with_permissions(self, rows, held):
         super().check_with_permissions(rows, held)
         instance = rows[0][1]
-        self.instance = SimpleNamespace(name=instance.name, custody=instance.custody)
+        self.instance = SimpleNamespace(name=instance.name)
         self.held = frozenset(held)
-        self.policy = "allowed" if instance.custody == "personal" or rows[0][3] is None else rows[0][3]
+        self.policy = "allowed" if rows[0][3] is None else rows[0][3]
 
 
 class AssignmentProposalPlans:

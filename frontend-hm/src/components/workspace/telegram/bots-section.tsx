@@ -75,16 +75,15 @@ export function TelegramBotsSection() {
     agentNames: agents.map((agent) => agent.name),
     bots,
     instances: discovery.instances,
-    ownerId: user?.id,
   });
   const wanted = searchParams.get("telegram");
   const wantedRow = rows.find(
-    ({ target }) => telegramTargetOf(target) === wanted,
+    ({ target }) => target !== null && telegramTargetOf(target) === wanted,
   );
   const wantedDetail = useTelegramInstanceDetail(
     wantedRow?.bot ? undefined : wantedRow?.instance,
   );
-  const firstInstance = rows.find((row) => row.target.kind === "agent");
+  const firstInstance = rows.find((row) => row.target?.kind === "agent");
   // A late answer closes its own dialog, never one opened since.
   const closeDialog = (mine: TelegramRowDialogState) =>
     setDialog((open) => (open === mine ? null : open));
@@ -108,7 +107,7 @@ export function TelegramBotsSection() {
       );
       element?.scrollIntoView();
       element?.focus();
-    } else if (row && blocked === null) {
+    } else if (row?.target && blocked === null) {
       if (row.target.kind !== "agent") openTelegramSetup(row.target);
       else if (
         wantedDetail.data &&
@@ -124,7 +123,7 @@ export function TelegramBotsSection() {
           kind: "agent",
           id: wantedDetail.data.id,
           name: wantedDetail.data.name,
-          permissions: wantedDetail.data.permissions,
+          access: wantedDetail.data.access,
         });
       }
     }
@@ -200,7 +199,7 @@ export function TelegramBotsSection() {
       ) : (
         <ul className="space-y-3">
           {rows.map((row) =>
-            row.target.kind === "agent" ? (
+            row.target?.kind === "agent" ? (
               <Fragment key={telegramTargetOf(row.target)}>
                 {row === firstInstance &&
                 discovery.feature.known &&
@@ -221,7 +220,7 @@ export function TelegramBotsSection() {
               </Fragment>
             ) : (
               <TelegramBotRow
-                key={telegramTargetOf(row.target)}
+                key={row.target ? telegramTargetOf(row.target) : row.bot?.id}
                 row={row}
                 disabledBecause={blocked}
                 now={now}

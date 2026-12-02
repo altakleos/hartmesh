@@ -47,18 +47,18 @@ async def test_saved_file_reaches_actual_bus_in_web_composer_shape(file_admissio
     sent = e.bus.inbound_queue.get_nowait()
     assert sent.files == []
     assert sent.text == "Read this document" and sent.execution_context.scope.instance_id == e.link.agent_ref
-    assert sent.metadata["human_message_kwargs"]["files"] == [{"filename": "input.txt", "size": 4, "path": "/mnt/user-data/" + saved.result["path"], "status": "uploaded"}]
+    assert sent.metadata["human_message_kwargs"]["files"] == [{"filename": "input.txt", "size": 4, "path": "/mnt/spaces/home/" + saved.result["path"], "status": "uploaded"}]
+    assert saved.result["path"] == f"conversations/{e.thread_id}/uploads/input.txt"
     assert record.dispatch_started
 
 
-@pytest.mark.parametrize("after", [1, 3])
+@pytest.mark.parametrize("after", ["shared", "owner"])
 @pytest.mark.parametrize("installed", [False, True])
 async def test_card_marks_use_current_grants_after_file_receipt_wait(file_admission, monkeypatch, after, installed):
     from app.telegram_bots.file_puts import FileReceiptReader
     from app.telegram_bots.work_view_sources import WorkViewReader
     from deerflow.agent_instances.work import AgentWork
     from deerflow.config import app_config
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 
     e = file_admission
     _service, origin, _file, _saved = await prepared(e, monkeypatch)
@@ -67,14 +67,14 @@ async def test_card_marks_use_current_grants_after_file_receipt_wait(file_admiss
     if installed:
         e.coordinator.host = SimpleNamespace(work_chat=SimpleNamespace(views=SimpleNamespace(reader=reader)))
     async with e.db.sessions.begin() as writer:
-        (await writer.get(AgentInstanceGrantRow, (e.link.agent_ref, e.link.owner_user_id))).permissions = 3
+        await e.db.hold(writer, e.link.agent_ref, e.link.owner_user_id, "shared")
     original = FileReceiptReader.composer_files
     finished = []
 
     async def changed_after_receipts(receipts, *args, **kwargs):
         result = await original(receipts, *args, **kwargs)
         async with e.db.sessions.begin() as writer:
-            (await writer.get(AgentInstanceGrantRow, (e.link.agent_ref, e.link.owner_user_id))).permissions = after
+            await e.db.hold(writer, e.link.agent_ref, e.link.owner_user_id, after)
         finished.append(True)
         return result
 
@@ -83,7 +83,7 @@ async def test_card_marks_use_current_grants_after_file_receipt_wait(file_admiss
     message = e.bus.get_inbound_nowait()
     e.bus.inbound_task_done()
     assert record.dispatch_started and finished == [True]
-    assert message.metadata["human_message_kwargs"]["shows_cards"] == (["assignment_card"] if installed and after == 3 else [])
+    assert message.metadata["human_message_kwargs"]["shows_cards"] == (["assignment_card"] if installed else [])
 
 
 async def test_instance_files_never_fall_back_to_legacy_reader_without_receipt_service(file_admission, monkeypatch):
@@ -162,7 +162,6 @@ async def test_actual_manager_sends_composer_files_in_human_message_without_uplo
 @pytest.mark.parametrize("change", ["home", "use", "lifetime"])
 async def test_final_dispatch_writer_rechecks_composed_receipt(file_admission, monkeypatch, change):
     from app.telegram_bots import file_puts
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 
     e = file_admission
     service, origin, file, saved = await prepared(e, monkeypatch)
@@ -176,7 +175,7 @@ async def test_final_dispatch_writer_rechecks_composed_receipt(file_admission, m
                 if change == "home":
                     await writer.execute(update(SpaceRow).where(SpaceRow.id == e.home.id).values(generation=SpaceRow.generation + 1))
                 elif change == "use":
-                    await writer.execute(update(AgentInstanceGrantRow).values(permissions=2))
+                    await writer.execute(e.db.access_lost())
                 else:
                     e.coordinator.begin_shutdown()
         return await original(guard, writer)

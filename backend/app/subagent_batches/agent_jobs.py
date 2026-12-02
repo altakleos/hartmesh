@@ -121,18 +121,17 @@ def waiting_for_response(messages):
 async def access_loss_reason(runs, conversations, thread_id, instance_id):
     """Show lifecycle details only to someone who can still use and read the thread."""
     from app.gateway.routers.spaces import _actor
-    from deerflow.agent_instances.contract import AgentDenied, AgentPermission
+    from deerflow.agent_instances.contract import AgentDenied
 
     try:
         async with runs._request("threads:read", thread_id) as request:
             if await conversations.binding(thread_id) != instance_id:
                 return "access-lost"
             actor = await _actor(request)
-            for permission in (AgentPermission.USE, AgentPermission.INSPECT):
-                if not await conversations.allowed(actor=actor, thread_id=thread_id, permission=permission):
-                    return "access-lost"
-            view = await conversations.instances.get(actor=actor, instance_id=instance_id, permission=AgentPermission.USE)
-            return {"suspended": "agent-paused", "archived": "agent-archived"}.get(view.status, "access-lost")
+            if not await conversations.allowed(actor=actor, thread_id=thread_id):
+                return "access-lost"
+            view = await conversations.instances.get(actor=actor, instance_id=instance_id)
+            return "agent-paused" if view.status == "suspended" else "access-lost"
     except (AgentDenied, AgentRunError):
         return "access-lost"
 

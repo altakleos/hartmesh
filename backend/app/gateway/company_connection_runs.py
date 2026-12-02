@@ -22,43 +22,6 @@ _INTERACTIVE_ROUTES = {
 }
 
 
-def interactive_proposal_turn(request, body):
-    """Attribute only a fresh, directly submitted human web message."""
-    route = request.scope.get("route") if isinstance(request, Request) else None
-    if not isinstance(route, APIRoute) or (route.endpoint.__module__, route.name) not in _INTERACTIVE_ROUTES or getattr(request.state, "auth_source", None) != AUTH_SOURCE_SESSION:
-        return False
-    if any(getattr(body, field, None) is not None for field in ("command", "checkpoint", "checkpoint_id")):
-        return False
-    messages = (body.input or {}).get("messages")
-    if not isinstance(messages, list) or not messages:
-        return False
-    if not all(isinstance(m, dict) and m.get("role", m.get("type")) in ("human", "user") for m in messages):
-        return False
-    attributes = messages[-1].get("additional_kwargs", {})
-    return isinstance(attributes, dict) and not attributes.get("hide_from_ui") and getattr(request.state, "admitted_queued_human", False) is not True
-
-
-def proposal_account_admission(user):
-    """Recheck the admitted web principal using the borrowed employee transaction."""
-    from app.gateway.deps import get_user_repo
-    from deerflow.agent_instances.contract import AgentDenied
-    from deerflow.config.agents_api_config import get_agents_api_config
-    from deerflow.utils.file_io import run_file_io
-
-    def identity(current):
-        return tuple(getattr(current, key, None) for key in ("id", "token_version", "system_role", "role_limit", "oauth_provider", "oauth_id", "oauth_issuer", "needs_setup", "disabled_at", "released_at"))
-
-    original = identity(user)
-    repository = get_user_repo()
-
-    async def admit(session):
-        current = await repository.get_user_by_id(str(original[0]), session=session) if repository is not None else None
-        if current is None or identity(current) != original or not (await run_file_io(get_agents_api_config)).enabled:
-            raise AgentDenied("The proposal requester's authority changed")
-
-    return admit
-
-
 def admitted_web_chat_request(request):
     """Recognize a person at the web entry point or dispatch of their stored queued input."""
     state = request.state
@@ -130,9 +93,8 @@ async def package_input_source(request, thread_id, target_metadata):
     if caller is None or caller["kind"] != "extension":
         return None
     from app.gateway.agent_conversations import require_conversation
-    from deerflow.agent_instances.contract import AgentPermission
 
-    if not await require_conversation(request, thread_id, permission=AgentPermission.USE):
+    if not await require_conversation(request, thread_id):
         return None
     target = admit_origin((target_metadata or {}).get(DEERFLOW_ORIGIN_KEY))
     if not caller.get("namespace") or not target or target.get("kind") != "extension" or target.get("namespace") != caller["namespace"]:

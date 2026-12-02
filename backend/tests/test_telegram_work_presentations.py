@@ -4,6 +4,7 @@ from uuid import uuid4
 
 import pytest
 from _telegram_repository_test_support import db as db
+from sqlalchemy import select
 from test_work_attention_pages import work_pages as work_pages
 
 from deerflow.agent_instances.contract import AgentConflict
@@ -155,12 +156,15 @@ async def test_durable_request_plan_is_atomic_and_reuses_original_controls(work_
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("disposition,phrase", [("cannot_provide", "I don't have this"), ("wrong_recipient", "I'm the wrong person")])
-async def test_complete_preview_keeps_the_meaning_of_cannot_and_wrong_responses(work_pages, disposition, phrase):
+@pytest.mark.parametrize("disposition,phrase", [("cannot_provide", "I don't have this"), ("wrong_recipient", "I can't answer")])
+async def test_complete_preview_keeps_the_meaning_of_cannot_and_saved_wrong_responses(work_pages, disposition, phrase):
     from app.telegram_bots.work_requests import WorkRequestReader, present_request
+    from deerflow.persistence.agent_instances.human_input import HumanInputResponseRow
 
     e = work_pages
-    await e.human.respond(actor=e.actor, request_id=e.request["id"], request=Respond(operation_id=uuid4().hex, expected_request_revision=1, expected_assignment_revision=1, disposition=disposition, text="Please ask the editor."))
+    await e.human.respond(actor=e.actor, request_id=e.request["id"], request=Respond(operation_id=uuid4().hex, expected_request_revision=1, expected_assignment_revision=1, disposition="cannot_provide", text="Please ask the editor."))
+    async with e.db.sessions.begin() as writer:
+        (await writer.scalar(select(HumanInputResponseRow))).disposition = disposition
     source = await WorkRequestReader(work=e.human.work, authority=e.live.authority, links=e.db.links).read_request(e.link, e.request["id"])
     shown = "\n".join(part["visible_text"] for part in present_request(source, locale="en").parts)
     assert phrase in shown and "Please ask the editor." in shown

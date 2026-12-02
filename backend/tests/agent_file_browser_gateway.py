@@ -17,9 +17,10 @@ from sqlalchemy import func, select
 from test_agent_file_http import file_app
 from test_agent_instances import make_instances
 
-from app.gateway.routers.spaces import router as space_router
-from deerflow.agent_instances.contract import AgentPermission
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
+from app.gateway.routers.file_browser import router as browser_router
+from app.gateway.routers.synth_files import router as synth_files_router
+from deerflow.agent_instances import areas
+from deerflow.persistence.agent_instances.model import AgentInstanceRow
 from deerflow.persistence.spaces.files import SpaceBackingRow, SpaceFileOperationRow
 from deerflow.spaces.filesystem import ConfinedFilesystem
 
@@ -37,7 +38,7 @@ def hold_first_intent(app, registry, root, sf, patch):
                 if not isinstance(row, SpaceFileOperationRow):
                     continue
                 action, path = row.request.get("action"), row.request.get("path")
-                if (action, path) not in (("put", "deferred.txt"), ("rename", "concurrent.txt"), ("remove", "concurrent.txt")):
+                if (action, path) not in (("put", "library/deferred.txt"), ("rename", "library/concurrent.txt"), ("remove", "library/concurrent.txt")):
                     continue
                 entered, release = gates[action]
                 if action != "put":
@@ -68,20 +69,22 @@ def hold_first_intent(app, registry, root, sf, patch):
     async def observed():
         async with sf() as session:
             count = await session.scalar(select(func.count()).select_from(SpaceFileOperationRow))
-        return {"receipts": count, "current": (root / "concurrent.txt").read_text(encoding="utf-8"), "destination": (root / "moved-concurrent.txt").exists()}
+        library = root / "library"
+        return {"receipts": count, "current": (library / "concurrent.txt").read_text(encoding="utf-8"), "destination": (library / "moved-concurrent.txt").exists()}
 
 
-def inject_file_failures(app, files, patch):
+def inject_file_failures(app, files, patch, thread_id):
     write = ConfinedFilesystem.write_atomic
     refuse = True
+    uploads = f"{areas.root_of(areas.CONVERSATION, thread_id)}/uploads"
 
     def injected(filesystem, path, *args, **kwargs):
         nonlocal refuse
-        if path == "uploads/clean-chat.txt" and refuse:
+        if path == f"{uploads}/clean-chat.txt" and refuse:
             refuse = False
             raise PermissionError(errno.EACCES, "test permission refusal")
         result = write(filesystem, path, *args, **kwargs)
-        if path == "uploads/collision (2).txt":
+        if path == f"{uploads}/collision (2).txt":
             raise OSError(errno.EIO, "test interruption after publication")
         return result
 
@@ -114,18 +117,18 @@ async def serve(thread_id, folder):
         patch.setattr(storage_support, "FixtureCatalog", BrowserCatalog)
         async with aclosing(make_instances(folder, SimpleNamespace(param="sqlite"), patch)) as fixture:
             app, agents, agent, authority, sf = await file_app(await anext(fixture), patch, creation_id="a" * 32)
-            app.include_router(space_router)
-            home = await agents.files.registry.get(actor=ALICE, space_id=agent.home_id)
+            app.include_router(browser_router)
+            app.include_router(synth_files_router)
+            home = await agents.files.registry.get(actor=agent.principal, space_id=agent.home_id)
             async with sf() as session:
                 backing = await session.get(SpaceBackingRow, home.backing_handle)
             hold_first_intent(app, agents.files.registry, agents.files.catalog.verified[backing.slot_id].data_path, sf, patch)
-            inject_file_failures(app, agents.files, patch)
+            inject_file_failures(app, agents.files, patch, thread_id)
 
             @app.post("/test/revoke-use")
             async def revoke_use():
                 async with sf() as session, session.begin():
-                    grant = await session.get(AgentInstanceGrantRow, (agent.id, ALICE.subject_id))
-                    grant.permissions = int(AgentPermission.INSPECT)
+                    (await session.get(AgentInstanceRow, agent.id)).owner_id = "another-person"
                 return {"revoked": True}
 
             await authority.create(actor=ALICE, instance_id=agent.id, thread_id=thread_id, creation_id="b" * 32)

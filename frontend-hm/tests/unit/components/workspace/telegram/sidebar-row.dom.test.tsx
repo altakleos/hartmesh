@@ -99,14 +99,13 @@ describe("the channels group in the sidebar", () => {
 });
 
 it.each([
-  ["suspended", 7, "agent_unavailable", "1 connected"],
-  ["archived", 7, "agent_unavailable", "1 connected"],
-  ["suspended", 2, "agent_unavailable", "1 to check"],
-  ["suspended", 7, "token_rejected", "1 to check"],
+  [true, "agent_unavailable", "1 connected"],
+  [false, "agent_unavailable", "1 to check"],
+  [true, "token_rejected", "1 to check"],
 ] as const)(
-  "uses current instance facts in sidebar attention for %s/%s/%s",
-  async (status, permissions, health, label) => {
-    const target = instance({ status, permissions });
+  "uses a paused synth's current facts in sidebar attention: available %s, %s",
+  async (available, health, label) => {
+    const target = instance({ status: "suspended" });
     const { calls, handle } = server({
       "GET /api/features": () =>
         json({ telegram: { enabled: true, bots: "ready", reason: null } }),
@@ -116,15 +115,13 @@ it.each([
             bot({ agent_kind: "instance", agent_ref: target.id, health }),
           ]),
         ),
-      [`GET /api/agent-instances/${target.id}?include_deleted=true`]: () =>
-        json(target),
+      [`GET /api/agent-instances/${target.id}`]: () =>
+        available ? json(target) : json({ reason: "unavailable" }, 404),
     });
     rs.mocked(fetch).mockImplementation(handle);
     renderWithClient(<WorkspaceChannelsList />);
     await waitFor(() =>
-      expect(calls.some((call) => call.url.includes("include_deleted"))).toBe(
-        true,
-      ),
+      expect(calls.some((call) => call.url.endsWith(target.id))).toBe(true),
     );
     await screen.findByRole("button", { name: label });
   },

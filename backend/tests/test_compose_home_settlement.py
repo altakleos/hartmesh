@@ -15,7 +15,6 @@ if os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("HARTMESH_REQUIR
 
 from test_compose_instance_acceptance import (
     MARKER,
-    artifact,
     await_attempt,
     await_execution_ready,
     container_absent,
@@ -25,6 +24,7 @@ from test_compose_instance_acceptance import (
     read_workspace_attachment,
     required,
     sql,
+    synth_artifact,
     work_path,
     workspace,
 )
@@ -34,11 +34,11 @@ from test_compose_instance_acceptance import session as session
 pytestmark = pytest.mark.live
 
 
-def interrupt_write(compose, session, space, generation, container):
-    """Refuse only this writer's final SQL update, after the real file step."""
+def interrupt_write(compose, session, instance, space, container):
+    """Refuse only this writer's final SQL update, after the real file step: the owner saves a file to the library."""
     operation = uuid.uuid4().hex
     trigger = "acceptance_write_" + operation
-    path = "outputs/" + operation + ".txt"
+    path = "library/" + operation + ".txt"
     predicate = f"space_id={sql(space)} AND operation_id={sql(operation)}"
     compose.psql(
         f"CREATE FUNCTION {trigger}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'synthetic final commit refusal'; END $$; "
@@ -48,18 +48,13 @@ def interrupt_write(compose, session, space, generation, container):
     try:
         response = session.request(
             "PUT",
-            f"/api/spaces/{space}/content",
-            params={
-                "operation_id": operation,
-                "generation": generation,
-                "path": path,
-                "create": True,
-            },
+            f"/api/agent-instances/{instance}/home/content",
+            params={"operation_id": operation, "path": path.removeprefix("library/")},
             content=MARKER,
             expected=409,
         )
         cutoff = time.monotonic()
-        assert response.json()["detail"]["code"] == "storage-busy"
+        assert response.json()["reason"] == "storage-busy"
         assert compose.psql("SELECT phase FROM storage_space_file_operations WHERE " + predicate) == "pending"
         assert compose.invoke(["docker", "exec", container, "cat", "/mnt/spaces/home/" + path]).stdout.encode() == MARKER
     finally:
@@ -67,7 +62,7 @@ def interrupt_write(compose, session, space, generation, container):
     return operation, predicate, cutoff
 
 
-def interrupt_during_chat(compose, session, context, identity, space, generation):
+def interrupt_during_chat(compose, session, context, identity, space):
     thread = new_conversation(session, context)["thread_id"]
     token = uuid.uuid4().hex
     directory = Path(required("EVIDENCE"))
@@ -81,7 +76,7 @@ def interrupt_during_chat(compose, session, context, identity, space, generation
             eventually(waiting.is_file, timeout=45, interval=0.1)
             run_id = compose.psql("SELECT run_id FROM runs WHERE " + active)
             assert run_id and workspace(compose, context)[0] == identity
-            operation, predicate, cutoff = interrupt_write(compose, session, space, generation, identity["container_id"])
+            operation, predicate, cutoff = interrupt_write(compose, session, context["instance"]["id"], space, identity["container_id"])
             # Keep the same chat live across two normal maintenance intervals.
             time.sleep(125)
             assert compose.psql("SELECT run_id FROM runs WHERE " + active) == run_id
@@ -109,7 +104,7 @@ def interrupt_during_chat(compose, session, context, identity, space, generation
 @pytest.mark.parametrize("workload", ["idle", "assignment", "chat", "restart"])
 def test_idle_workspace_releases_interrupted_write(compose, session, workload):
     await_execution_ready(session)
-    agent = json.loads(compose.psql(f"SELECT json_build_object('id',id,'home_id',home_id) FROM agent_instances WHERE status='active' AND custody='personal' AND owner_id={sql(session.user['id'])} AND name='Qualification AI assistant'"))
+    agent = json.loads(compose.psql(f"SELECT json_build_object('id',id,'home_id',home_id) FROM agent_instances WHERE status='active' AND owner_id={sql(session.user['id'])} AND name='Qualification synth'"))
     context = new_conversation(session, {"instance": agent})
     session.run(context["thread_id"])
     identity, _ = workspace(compose, context)
@@ -118,12 +113,11 @@ def test_idle_workspace_releases_interrupted_write(compose, session, workload):
         held, active = held_attempt(compose, session, context)
         assert active == identity
     space = agent["home_id"]
-    generation = session.request("GET", f"/api/spaces/{space}").json()["generation"]
     chat = None
     if workload == "chat":
-        operation, predicate, cutoff, eligible, chat = interrupt_during_chat(compose, session, context, identity, space, generation)
+        operation, predicate, cutoff, eligible, chat = interrupt_during_chat(compose, session, context, identity, space)
     else:
-        operation, predicate, cutoff = interrupt_write(compose, session, space, generation, identity["container_id"])
+        operation, predicate, cutoff = interrupt_write(compose, session, agent["id"], space, identity["container_id"])
         eligible = cutoff
     if workload == "restart":
         compose.run("kill", "-s", "KILL", "gateway")
@@ -151,7 +145,8 @@ def test_idle_workspace_releases_interrupted_write(compose, session, workload):
     expected_digest = hashlib.sha256(MARKER).hexdigest()
 
     def settled():
-        return compose.psql("SELECT phase,result->>'resolution',result->>'value' FROM storage_space_file_operations WHERE " + predicate) == "complete|host-settled|" + expected_digest
+        # A put settles with the file it found: its path, size and digest.
+        return compose.psql("SELECT phase,result->>'resolution',result->'value'->>'sha256' FROM storage_space_file_operations WHERE " + predicate) == "complete|host-settled|" + expected_digest
 
     eventually(settled, timeout=max(1, eligible + 150 - time.monotonic()), interval=1)
     confirmed = time.monotonic()
@@ -176,7 +171,7 @@ def test_idle_workspace_releases_interrupted_write(compose, session, workload):
         fresh = eventually(fresh_workspace, timeout=120, interval=0.25)
         ready = time.monotonic()
         submitted, answered, run = future.result(timeout=120)
-    artifact(session, thread)
+    synth_artifact(session, thread)
     assert fresh["attachment_id"] != identity["attachment_id"]
     receipt = {
         "backend": required("BACKEND_REF"),

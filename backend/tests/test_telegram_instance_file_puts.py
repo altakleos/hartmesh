@@ -82,8 +82,8 @@ async def test_file_journal_precedes_download_and_receipt_replays_without_bytes(
     second = await service.put(e.link, origin, file, **args)
     assert first == second and first.state == "done" and first.attempts == 1
     assert first.id == hashlib.sha256(f"{e.link.id}:input-unique:911".encode()).hexdigest()[:32]
-    assert first.body == dict(name="input.txt", size=4, sha256=hashlib.sha256(b"data").hexdigest(), path="uploads/input.txt", file_id="input-file", file_unique_id="input-unique", message_id=911)
-    assert first.result == dict(path="uploads/input.txt", size=4, sha256=hashlib.sha256(b"data").hexdigest(), deduplicated=False)
+    assert first.body == dict(name="input.txt", size=4, sha256=hashlib.sha256(b"data").hexdigest(), path=f"conversations/{e.thread_id}/uploads/input.txt", file_id="input-file", file_unique_id="input-unique", message_id=911)
+    assert first.result == dict(path=f"conversations/{e.thread_id}/uploads/input.txt", size=4, sha256=hashlib.sha256(b"data").hexdigest(), deduplicated=False)
     assert len(calls) == len(releases) == 1 and sleeps == [] and hints == ["file.saving"]
     assert e.bus.inbound_queue.empty()
     assert "data" not in str(dict(first.continuation))
@@ -108,7 +108,7 @@ async def test_only_three_closed_refusals_repeat(file_admission, monkeypatch, re
     assert result.state == state and result.reason == reason and result.attempts == expected_calls
     assert len(operations) == expected_calls and len(calls) == len(releases) == 1
     if reason == "invalid-name":
-        assert paths == ["uploads/input.txt", "uploads/telegram-911.txt"]
+        assert paths == [f"conversations/{e.thread_id}/uploads/{name}" for name in ("input.txt", "telegram-911.txt")]
         assert operations == [result.id, hashlib.sha256((result.id + ":rename").encode()).hexdigest()[:32]]
     else:
         assert set(operations) == {result.id}
@@ -126,7 +126,7 @@ async def test_recorded_file_outcome_is_reported_on_the_first_attempt(file_admis
     e = file_admission
     service, origin, file, args, sleeps, hints, _, calls = await runner(e, monkeypatch)
     op = file_act_id(e.link, file)
-    request = {"action": "put", "path": "uploads/input.txt", "size": 4, "sha256": hashlib.sha256(b"data").hexdigest(), "destination": None, "on_behalf_of": e.actor.subject_id}
+    request = {"action": "put", "path": f"conversations/{e.thread_id}/uploads/input.txt", "size": 4, "sha256": hashlib.sha256(b"data").hexdigest(), "destination": None, "on_behalf_of": e.actor.subject_id}
     contract = json.loads((Path(__file__).resolve().parents[2] / "contracts" / "agent-file-outcome-v1.json").read_text(encoding="utf-8"))
     async with e.db.sessions.begin() as writer:
         writer.add(
@@ -327,7 +327,7 @@ async def test_explicit_retry_after_uncertain_commit_deduplicates_actual_file(fi
     callback = await retry_button(e, service, uncertain)
     monkeypatch.setattr(e.file_service.agent_files, "apply", original)
     saved = await service.retry(e.link, uncertain.id, callback_id=callback, chat_id=e.link.chat_id, message_id=1911, message_thread_id=None, **args)
-    assert saved.result["deduplicated"] is True and saved.body["path"] == "uploads/input.txt"
+    assert saved.result["deduplicated"] is True and saved.body["path"] == f"conversations/{e.thread_id}/uploads/input.txt"
     assert len(calls) == len(releases) == 2
     from deerflow.persistence.telegram_bots.model import TelegramOutboxRow
 
@@ -353,7 +353,7 @@ async def test_actual_invalid_name_falls_back_once_and_saves(file_admission, mon
     e = file_admission
     service, origin, file, args, sleeps, hints, releases, calls = await runner(e, monkeypatch, name="../input.txt")
     saved = await service.put(e.link, origin, file, **args)
-    assert saved.state == "done" and saved.body["path"] == "uploads/telegram-911.txt"
+    assert saved.state == "done" and saved.body["path"] == f"conversations/{e.thread_id}/uploads/telegram-911.txt"
     assert len(saved.operation_ids) == 2 and not sleeps and len(releases) == 1
 
 

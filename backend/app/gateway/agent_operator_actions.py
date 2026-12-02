@@ -97,7 +97,7 @@ class OperatorActions:
         async with self.files.registry._sf() as session:
             row = await session.get(AgentInstanceRow, instance_id)
         if row is None:
-            raise CommandRefused(f"no AI assistant or AI employee has id {instance_id}")
+            raise CommandRefused(f"no synth has id {instance_id}")
         return row
 
     async def _open_workspace(self, instance):
@@ -276,14 +276,16 @@ class OperatorActions:
         async with self.files.registry._sf() as session:
             original = await session.scalar(select(SpaceBackingRow).where(SpaceBackingRow.space_id == instance.home_id))
         slot = original.slot_id if original else None
-        owner = await self.repository.get_user_by_id(instance.owner_id) if instance.owner_id else None
-        owner_document = {"id": instance.owner_id, "email": owner.email if owner else None} if instance.custody == "personal" else None
-        kind = "assistant" if instance.custody == "personal" else "employee"
+        # A synth with an owner passed the check only as a private synth whose owner's account is off.
+        person = await self.repository.get_user_by_id(instance.owner_id or instance.previous_owner_id) if instance.owner_id or instance.previous_owner_id else None
+        email = person.email if person else None
+        owner_document = {"id": instance.owner_id, "email": email} if instance.owner_id else None
+        previous_document = {"id": instance.previous_owner_id, "email": email, "reason": instance.ownerless_reason} if instance.owner_id is None and instance.previous_owner_id else None
 
         async def admission(session):
             current = await session.scalar(select(AgentInstanceRow).where(AgentInstanceRow.id == instance_id).with_for_update().execution_options(populate_existing=True))
             if current is None or current.home_id != instance.home_id:
-                raise RuntimeError("The AI agent's Home changed before deletion containment")
+                raise RuntimeError("The synth's Home changed before deletion containment")
             try:
                 await require_orphaned(self.agents, session, current)
             except Refusal as exc:
@@ -306,10 +308,10 @@ class OperatorActions:
                     f"workspace of {instance_id} closed; {len(closure['runs_unconfirmed'])} run had not ended after {wait_seconds:g} s; nothing was deleted; run the command again",
                     returncode=2,
                     instance_id=instance_id,
-                    kind=kind,
                     verdict="workspace_closed",
                     owner=owner_document,
-                    space={"space_id": instance.home_id, "slot_id": slot, "release": None, "use": kind if slot else None},
+                    previous_owner=previous_document,
+                    space={"space_id": instance.home_id, "slot_id": slot, "release": None, "use": "synth" if slot else None},
                     workspace_closed=workspace_closed,
                     **closure,
                 )
@@ -335,21 +337,21 @@ class OperatorActions:
                 slots, _allowances = await self._slots(snapshot)
                 use = next((row["use"] for row in slots if row["slot_id"] == slot), "unclaimed")
             code = 2 if not released or use == "unclaimed" else 0
-            note = f"AI {kind} {instance_id} deleted"
+            note = f"synth {instance_id} deleted"
             if not released:
-                note += f"; the Gateway had not freed slot {slot} after {wait_seconds:g} s; agent_instances list shows when it has"
+                note += f"; the Gateway had not freed slot {slot} after {wait_seconds:g} s; ai list shows when it has"
             elif use == "unclaimed":
                 note += f"; slot {slot} could not be verified and was released without being emptied; reclaim it with: storage-init forget {slot} --discard"
             else:
-                note += f"; slot {slot} released" if slot else "; its Space holds no slot"
+                note += f"; slot {slot} emptied and free for the next synth" if slot else "; its Space holds no slot"
             return self._answer(
                 "delete",
                 note,
                 returncode=code,
                 instance_id=instance_id,
-                kind=kind,
                 verdict="already_deleted" if instance.status == "deleted" else "deleted",
                 owner=owner_document,
+                previous_owner=previous_document,
                 space={"space_id": instance.home_id, "slot_id": slot, "release": "done" if released else "pending", "use": use},
                 workspace_closed=workspace_closed,
                 **closure,
@@ -399,7 +401,7 @@ class OperatorActions:
                 row = rows.get(instance.home_id)
                 actual = await session.get(SpaceBackingRow, row.backing_handle) if row else None
                 if current is None or current.home_id != instance.home_id or current.status in ("deleted", "provisioning") or actual is None or actual.backing_handle != binding.backing_handle or actual.slot_id != binding.slot_id:
-                    raise RuntimeError("The AI agent's Home changed before export; run the command again")
+                    raise RuntimeError("The synth's Home changed before export; run the command again")
                 await SpaceRecovery._require_fenced(session, instance.home_id)
                 volume, used, _empty = await run_file_io(inspect_operator_volume, self.files, actual)
                 await run_file_io(_archive_headroom, self.files.inventory_path.parent, used)
@@ -412,7 +414,7 @@ class OperatorActions:
                 returncode=code,
                 instance_id=instance_id,
                 verdict="exported",
-                space={"space_id": instance.home_id, "slot_id": binding.slot_id, "kind": "assistant" if instance.custody == "personal" else "employee"},
+                space={"space_id": instance.home_id, "slot_id": binding.slot_id, "kind": "synth"},
                 workspace_closed=bool(closure["attachments"]),
                 **archive,
                 **closure,

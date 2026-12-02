@@ -177,7 +177,6 @@ async def test_no_due_retry_and_activation_have_distinct_canonical_children(star
     from datetime import UTC, datetime, timedelta
 
     from app.telegram_bots.assign import DraftAssignment
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 
     e = startable
     model = DraftAssignment(objective="Review the guide", success_criteria="List verified gaps", due_text="By Friday", due_at=datetime.now(UTC) + timedelta(days=2))
@@ -185,7 +184,7 @@ async def test_no_due_retry_and_activation_have_distinct_canonical_children(star
     identity = uuid4().hex
     await e.acts.stage_delegate(e.link, source.id, operation_id=identity, start=True)
     async with e.db.sessions.begin() as writer:
-        (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.link.owner_user_id))).permissions = 3
+        await e.db.hold(writer, e.instance.id, e.link.owner_user_id, "shared")
     parent = await e.acts.check(identity)
     assert parent.state == "done"
     no_due = sha256((identity + ":no-due").encode()).hexdigest()[:32]
@@ -587,7 +586,6 @@ async def test_cancel_settles_known_no_due_primary_and_child_together(startable,
     from sqlalchemy import select
 
     from app.telegram_bots.assign import DraftAssignment
-    from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
     from deerflow.persistence.agent_instances.work import AgentWorkEventRow
 
     e = startable
@@ -597,7 +595,7 @@ async def test_cancel_settles_known_no_due_primary_and_child_together(startable,
     child_id = sha256((identity + ":no-due").encode()).hexdigest()[:32]
     await e.acts.stage_delegate(e.link, source.id, operation_id=identity, start=True)
     async with e.db.sessions.begin() as writer:
-        (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.link.owner_user_id))).permissions = 3
+        await e.db.hold(writer, e.instance.id, e.link.owner_user_id, "shared")
     real, entered, release = e.human.work.delegate, asyncio.Event(), asyncio.Event()
 
     async def lose(*args, **kwargs):

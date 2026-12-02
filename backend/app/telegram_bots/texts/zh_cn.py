@@ -13,15 +13,15 @@ TEXTS: dict[str, str] = {
     "start.not_settled": "{name}上一次处理这个任务的工作尚未结束。状态显示“已中断”或“已停止”后再继续。",
     "start.needs_review": "这个任务正在等待审核，目前无法开始。",
     "start.closed": "这个任务已经完成或撤回。请在{product}网页版重新打开。",
-    "start.brief_changed": "保存这个任务后，{name}的工作说明发生了更改。管理者需要先在网页上确认任务仍然适合，{name}才能继续处理。",
+    "start.brief_changed": "保存这个任务后，{name}的职责说明发生了更改。{name} 的所有者需要先在网页上确认任务仍然适合，{name}才能继续处理。",
     "start.settings_changing": "{name}的设置正在更改。请稍后重新开始。",
     "start.source_missing": "这个任务引用的某个文件已不可用。请在网页上修改任务。",
     "start.busy_wait": "目前同时进行的工作太多。“{objective}”会在有空位后开始，最多等待{wait}。",
     "start.busy_gave_up": "等待{wait}后仍然繁忙，因此“{objective}”没有开始。",
     "start.cancelled": "没有开始。",
     "start.cancel_unconfirmed": "已取消后续开始操作，但之前的操作可能已经完成。请打开任务查看。",
-    "start.refused.run-limit": "{name}已经同时在两个对话中工作。请在其中一个结束后开始“{objective}”。",
-    "start.refused.restarting": "{name}的工作区正在重启。请几分钟后重新开始“{objective}”。",
+    "start.refused.run-limit": "{name} 已在同时处理两项工作。请在其中一项结束后开始“{objective}”。",
+    "start.refused.restarting": "{name} 需要重新启动。请几分钟后重新开始“{objective}”。",
     "start.refused.storage-busy": "{name}的文件正在更改。请几分钟后重新开始“{objective}”。",
     "start.refused.files-full": "{name}的文件空间已满。请在有空间后重新开始“{objective}”。",
     "start.wait_seconds": "{n}秒",
@@ -34,9 +34,6 @@ TEXTS: dict[str, str] = {
     "busy.work_limit_many": "“{objective}”已保存。目前同时进行的{n}个任务已达到上限。有空位时，这个聊天会收到消息。",
     "busy.work_limit_which": "{other}正在处理“{objective}”，由{person}于{time}开始。",
     "busy.place_free": "现在可以开始：“{objective}”\n有空位了。",
-    "assign.no_work": "{name}的任务功能已关闭。{name}的管理者可在{product}网页版中开启。",
-    "assign.no_access": "要给{name}安排任务，除了“可以聊天”，你还需要“可以查看所有工作”权限。请联系{supervisor}。",
-    "work.need_inspect": "要查看{name}的任务，除了“可以聊天”，你还需要“可以查看所有工作”权限。请联系{supervisor}。",
     "assign.prompt": "希望{name}做什么？请用自己的话描述，如有截止时间也请说明。",
     "assign.original_request": "任务：{words}",
     "assign.resend": "这条消息未能得到回答，请重新发送。",
@@ -47,7 +44,7 @@ TEXTS: dict[str, str] = {
     "assign.due": "截止时间：{due}",
     "assign.card_title": "给{name}的新任务",
     "assign.card_title_proposed": "{name}提出的任务建议",
-    "assign.due_note": "只有{name}的管理者可以设置截止日期，因此截止时间保留在文字中。",
+    "assign.due_note": "只有 {name} 的所有者可以设置截止日期，因此截止时间保留在文字中。",
     "assign.edit_prompt": "需要怎样修改？请用自己的话描述。",
     "assign.replaced": "已由下方的卡片替代。",
     "assign.started_line": "给{name}的任务，已于{time}开始",
@@ -68,6 +65,7 @@ TEXTS: dict[str, str] = {
     "work.change_saved": "已保存，任务内容如上。",
     "work.change_saved_running": "已保存。{name}正在处理旧版本，现已请求停止。点击“继续”后将按新版本处理。",
     "work.change_none": "尚未修改。请先点击“编辑”。",
+    "denied.start": "没有开始此任务的权限。请联系管理员。",
     "denied.change": "没有修改此任务的权限。",
     "denied.withdraw": "没有撤回此任务的权限。",
     "work.action_waiting": "尚未确认此修改的结果。",
@@ -78,9 +76,8 @@ TEXTS: dict[str, str] = {
     "work.withdrawn": "已撤回：“{objective_full}”。可在 HartMesh 网页中重新打开。",
     "label.edit": "编辑",
     "label.just_answer": "直接回答",
-    "denied.start": "目前没有开始这个任务的权限。请联系{supervisor}。",
     "stop.unconfirmed": "停止请求已保存，但尚无法确认结果。请打开任务查看。",
-    "stop.not_yours": "这个任务由{person}开始。只有{person}或{name}的管理者可以停止。",
+    "stop.not_yours": "这是 {person} 开始的。只有 {person} 或 {name} 的所有者可以停止。",
     "work.list": "{name}",
     "work.list.working": "正在进行",
     "work.list.waiting": "等待你处理",
@@ -119,14 +116,14 @@ TEXTS: dict[str, str] = {
     "work.status.review": "等待{person}验收",
     "work.status.done": "已完成",
     "work.status.withdrawn": "已撤回",
-    "work.status.needs_confirmation": "等待管理员确认任务适用于新职责说明",
+    "work.status.needs_confirmation": "等待所有者按新的职责说明确认",
     "label.start_now": "立即开始",
     "label.resume": "继续",
     "label.show_question": "查看问题",
     "label.withdraw": "撤回",
     "link.token_rejected_other": "{name} 的机器人已停止。\nTelegram 不再接受该机器人的令牌。请在网页版 {product} 中粘贴新令牌。",
     "settings.state": "{body}",
-    "settings.overview": "AI 助手和 AI 员工会主动通知你：{value}。\n{quiet}\n晨间摘要时间 {time}：{enabled}。\n语言：{language}。\n这些设置适用于你与所有 AI 助手和 AI 员工的聊天。时区可在 {product} 网页端更改。",
+    "settings.overview": "Synth 会主动通知你：{value}。\n{quiet}\n晨间摘要时间 {time}：{enabled}。\n语言：{language}。\n这些设置适用于你与所有 Synth 的聊天。时区可在 {product} 网页端更改。",
     "settings.quiet_on": "免打扰时间：{start} 至 {end}（{zone}）。这段时间的消息不会发出声音，除非你在过去 30 分钟内在该聊天中发过消息或点击过按钮。",
     "settings.quiet_off": "免打扰：关闭。",
     "settings.notify_all": "问题、结果和异常",
@@ -141,13 +138,13 @@ TEXTS: dict[str, str] = {
     "settings.label_questions": "仅问题",
     "settings.label_none": "不通知",
     "settings.other_hours": "其他时间",
-    "settings.messages_choose": "选择 AI 助手和 AI 员工可以主动通知你的内容。对你所发消息的回复始终会送达。",
-    "settings.messages_questions": "仅主动发送需要你处理的问题、决策和审核。结果和异常可在相应 AI 助理或 AI 员工聊天中的 /work，或 {product} 网页端查看。",
-    "settings.messages_off": "不主动发送问题、结果或异常。待处理的问题可在相应 AI 助理或 AI 员工聊天中的 /work，或 {product} 网页端查看。",
+    "settings.messages_choose": "选择 Synth 可以主动通知你的内容。对你所发消息的回复始终会送达。",
+    "settings.messages_questions": "仅主动发送需要你处理的问题、决策和审核。结果和异常可在相应 Synth 的聊天中的 /work，或 {product} 网页端查看。",
+    "settings.messages_off": "不主动发送问题、结果或异常。待处理的问题可在相应 Synth 的聊天中的 /work，或 {product} 网页端查看。",
     "settings.quiet_choose": "免打扰时间内的消息不会发出声音。如果你在过去 30 分钟内在该聊天中发过消息或点击过按钮，消息仍会发出声音。",
     "settings.quiet_prompt": "请按此格式发送时间：22:30-06:30",
     "settings.quiet_bad": "无法识别。请按此格式发送两个不同的时间：22:30-06:30",
-    "settings.summary_choose": "晨间摘要会说明每位 AI 助手和 AI 员工完成了什么，以及有哪些事项等待你处理。每位每天发送一条静音摘要，没有内容时不发送。",
+    "settings.summary_choose": "晨间摘要会说明每个 Synth 完成了什么，以及有哪些事项等待你处理。每个 Synth 每天发送一条静音摘要，没有内容时不发送。",
     "settings.language_choose": "本聊天固定文本的语言。回复会使用你发消息时所用的语言。",
     "summary.header": "早上好。自昨天 {time} 起：",
     "summary.finished": "已完成：“{objective}”",
@@ -161,7 +158,7 @@ TEXTS: dict[str, str] = {
     "summary.button.resume": "继续“{objective}”",
     "summary.button.start": "开始“{objective}”",
     "summary.button.work_list": "打开任务列表",
-    "summary.off": "已关闭所有 AI 助手和 AI 员工的摘要。可通过 /settings 重新开启。",
+    "summary.off": "已关闭所有 Synth 的摘要。可通过 /settings 重新开启。",
     "concealed.summary": "早上好。摘要已准备好。",
     "digest.header": "有 {n} 件事需要你处理：",
     "digest.header_news": "有 {n} 条新消息：",
@@ -186,7 +183,6 @@ TEXTS: dict[str, str] = {
     "request.answered_elsewhere": "你已在网页上回答，{time}。",
     "request.answered_by": "{person}已回答，{time}。",
     "request.assessed": "{name}已阅读答案并关闭了问题。",
-    "request.rerouted": "已转给{person}。",
     "request.withdrawn": "此问题已撤回。",
     "interrupted": "已中断：“{objective}”",
     "interrupted.title_not_started": "未启动：“{objective}”",
@@ -196,7 +192,7 @@ TEXTS: dict[str, str] = {
     "interrupted.reason.start-failed": "{name}的工作区无法启动，因此未进行任何工作。",
     "interrupted.reason.outcome-uncertain": "{name}的上一步没有返回结果，因此为保护文件，工作区已关闭。继续前请检查文件。",
     "interrupted.reason.idle": "工作尚未完成，{name}的工作区在一段时间没有活动后关闭了。",
-    "interrupted.reason.lifecycle": "{name}的管理员暂停或停用了{name}，或更改了权限、主管或职责说明，导致工作区关闭。",
+    "interrupted.reason.lifecycle": "{name} 的所有者暂停了 {name} 或修改了职责说明，这停止了这项工作。",
     "interrupted.reason.storage-recovery": "{name}的工作区在这项任务期间关闭了。继续前请检查文件。",
     "interrupted.reason.operator": "{provider}关闭了{name}的工作区进行维护。",
     "interrupted.reason.host-replaced": "服务迁移到了新服务器。{name}的文件恢复到了上次备份时的状态。继续前请检查文件。",
@@ -205,12 +201,12 @@ TEXTS: dict[str, str] = {
     "attempt.stopped_restart": "已停止：“{objective}”\n服务已重启或进行了维护。已完成的工作已保留。",
     "attempt.failed": "未启动：“{objective}”",
     "attempt.failed.busy": "同时运行的工作太多，{name}无法启动。",
-    "attempt.failed.run-limit": "{name}已在两个对话中工作。",
-    "attempt.failed.restarting": "{name}的工作区正在重启。",
-    "attempt.failed.starting-elsewhere": "另一个对话正在启动{name}。",
+    "attempt.failed.run-limit": "{name} 当时已在同时处理两项工作。",
+    "attempt.failed.restarting": "{name} 当时需要重新启动。",
+    "attempt.failed.starting-elsewhere": "{name} 当时正在为其他工作启动。",
     "attempt.failed.start-failed": "{name}的工作区无法启动，因此未进行任何工作。",
-    "attempt.failed.files-full": "{name}的文件空间已满，无法启动。请在网页上删除文件，或向{support}申请更多空间。",
-    "attempt.failed.files-full_ask": "{name}的文件空间已满，无法启动。请让{supervisor}删除文件，或向{support}申请更多空间。",
+    "attempt.failed.files-full": "{name} 的文件空间已满，无法启动。请在网页版的 {name} 文件标签页中删除文件，或删除只有你参与的对话。",
+    "attempt.failed.files-full_ask": "{name} 的文件空间已满，无法启动。请在网页版删除某个对话的文件或只有你参与的对话，或请 {owner} 从资料库中删除文件。",
     "attempt.failed.storage-busy": "当时正在更改{name}的文件，无法使用。",
     "attempt.failed.other": "失败：“{objective}”\n工作因错误而结束。已完成的工作已保留。",
     "attempt.no_result": "未产出结果便结束：“{objective}”\n{name}停止了，但未提交结果或提出问题。可在网页上的任务对话中查看{name}最后写的内容。如果其中有问题，请将答案写进任务说明后继续。",
@@ -252,33 +248,27 @@ TEXTS: dict[str, str] = {
     "decide.comment_saved": "已添加为评论。作出决定和验收仍需要点按按钮。",
     "review.done_line": "你已于 {time} 验收。",
     "review.changes_saved": "已请求修改：“{text}” {name} 尚未开始修改。",
-    "denied.respond": "你可以阅读这个问题，但不能为 {name} 回答。请联系 {supervisor}。",
-    "denied.decide": "只有 {name} 的管理者可以作出这个决定。请联系 {supervisor}。",
-    "denied.accept": "只有 {name} 的管理者可以验收。请联系 {supervisor}。",
-    "denied.changes": "只有 {name} 的管理者可以请求修改。请联系 {supervisor}。",
-    "denied.route": "只有 {name} 的管理者可以转交问题。请联系 {supervisor}。",
-    "denied.other": "你没有执行此操作的权限。请联系 {supervisor}。",
+    "denied.respond": "只有 {name} 的所有者可以回答。",
+    "denied.decide": "只有 {name} 的所有者可以做此决定。",
+    "denied.accept": "只有 {name} 的所有者可以接受此结果。",
+    "denied.changes": "只有 {name} 的所有者可以要求修改。",
+    "denied.other": "只有 {name} 的所有者可以这样做。",
+    "denied.permission": "你的账号没有执行此操作的权限。请联系管理员。",
     "stale.changed_resend": "发送消息后，内容发生了变化。下面是当前版本。",
     "stale.closed": "这个问题已关闭。",
     "stale.replaced": "这个问题已被替换。请查看较新的消息。",
     "stale.withdrawn": "这个问题已撤回。",
     "act.unconfirmed": "结果尚未确认。重试操作可能会立即完成。相同操作不会重复应用。",
     "label.retry_action": "重试操作",
-    "request.unrouted": "这个问题还没有人回答\n“{objective}”\n{name} 问：{question}",
-    "request.route_ask": "已记录。应该由谁来回答？",
-    "request.route_none": "目前还没有其他人可以回答这个问题。回答者需要获得 {name} 的访问权限，可在 {product} 网页中授予。",
-    "request.routed": "已转交给 {person}。",
-    "label.choose_answerer": "选择回答者",
     "file.saved": "{file}已保存到{name}的文件中。",
     "file.saved_ask": "{file}已保存到{name}的文件中。需要{name}如何处理？",
     "file.saved_as": "由于名称已被使用或无法使用，文件已另存为{file}。",
     "file.same": "{name}已经有这个文件了。",
-    "file.files_full": "{name}的文件已满，未能保存{file}。请在网页上删除文件，或请{support}增加空间。",
-    "file.files_full_ask": "{name}的文件已满，未能保存{file}。请{supervisor}删除文件，或请{support}增加空间。",
+    "file.files_full": "{name} 的文件空间已满，未能保存 {file}。请在网页版的 {name} 文件标签页中删除文件，或删除只有你参与的对话。",
+    "file.files_full_ask": "{name} 的文件空间已满，未能保存 {file}。请删除本对话的文件或只有你参与的对话，或请 {owner} 从资料库中删除文件。",
     "file.files_busy": "{name}的文件正在更改，无法确认{file}是否已保存。请过几分钟点击重新发送。",
     "file.unconfirmed": "无法确认{file}是否已保存。请点击重新发送。",
-    "file.not_active": "{name}已暂停或停用，无法添加文件。",
-    "file.no_access": "{file}已准备好。打开{name}生成的文件需要“可以查看所有工作”权限。请联系{supervisor}。",
+    "file.not_active": "{name} 已暂停，因此无法添加文件。",
     "result.files_above": "上方文件：",
     "label.file": "文件",
     "file.bad_name": "无法以该名称保存文件。请重命名后重新发送。",
@@ -286,22 +276,16 @@ TEXTS: dict[str, str] = {
     "file.waiting": "仍在为{name}保存{file}…",
     "start.ws_1": "正在启动 {name} 的工作环境…",
     "start.ws_30": "仍在启动 {name} 的工作环境。一段时间未使用后，启动可能需要两分钟。",
-    "access.agent_off": "你已无法访问 {name}。请联系 {supervisor} 或管理员。",
-    "agent.paused": "{name} 已暂停。{name} 的管理者可以在网页版恢复 {name}。",
-    "agent.retired": "{name} 已退役。文件和以往对话仍可在 {product} 网页版阅读。",
+    "access.agent_off": "你无法使用此 Synth。",
+    "agent.paused": "{name} 已暂停。{name} 的所有者可以在网页版恢复它。",
     "agent.deleted": "{name} 已删除。\n{name} 的文件也已删除，无法恢复 {name}。此聊天不再回答。如需从 Telegram 删除此对话，请删除聊天。",
-    "hello.assistant": (
-        "已以 {email} 连接。此聊天是 {name}，你的 AI 助理（{role}）。其他 Telegram 账号无法在此发消息。\n\n{na"
-        "me} 会在这里回复你。像与同事交流一样向 {name} 提问，或说说需要做什么。/work 显示当前工作。你在此发送的文件会交给 {name}。\n\n{name}"
-        " 是 AI，可能出错。采取行动前请核实相关信息。"
-    ),
-    "hello.employee": (
-        "已以 {email} 连接。此聊天是 {name}，一位 AI 员工（{role}）。其他 Telegram 账号无法在此发消息。\n\n{na"
-        "me} 会在这里回复你。像与同事交流一样向 {name} 提问，或说说需要做什么。/work 显示当前工作。你在此发送的文件会交给 {name}。\n\n{name}"
-        " 是 AI，可能出错。采取行动前请核实相关信息。"
+    "hello.synth": (
+        "已以 {email} 连接。此聊天是 Synth {name}（{role}）。其他 Telegram 账号无法在此发消息。\n\n"
+        "像对同事一样给 {name} 发消息：提问，或说明需要做什么。/work 显示进展。你在这里发送的文件会转交给 {name}。\n\n"
+        "{name} 是 AI，可能出错。请核实你要据以行动的内容。"
     ),
     "help.agent": (
-        "{name} 是 AI 助理：{role}。\n"
+        "{name} 是一个 Synth：{role}。\n"
         "{role_description}\n"
         "\n"
         "在此聊天中：\n"
@@ -317,24 +301,24 @@ TEXTS: dict[str, str] = {
     "hello.connections": "{name}可以使用：{names}。发送 /privacy 了解详情。",
     "privacy.connections": "{name}可以使用：{names}。你在此输入或发送的内容可能被发往这些服务。本聊天显示{name}的回答，你也可以在网页版对话中查看连接活动。",
     "privacy.connections_more": "另有 {count} 个连接",
-    "privacy.connections_unavailable": "暂时无法查看连接详情。分享信息前请先查看智能体页面。",
-    "privacy.company": "有权查看 {name} 全部工作的人，可以在 {product} 中阅读此对话。你发送的文件保存在 {name} 的文件中，有权查看 {name} 全部工作的人都可以打开。",
-    "privacy.protected": "{name} 的管理者已关闭此聊天的转发和保存功能。{name} 主动发送的消息需要点按“显示”才能查看详情。",
-    "profile.short.agent": "AI 助理。私人聊天：只回答连接此机器人的人。",
-    "profile.description.agent": "{name} 是 AI 助理。此聊天只回答连接此机器人的人。\n\n如果这是你的机器人，请在网页版应用中使用“打开聊天”按钮，然后按“开始”。",
+    "privacy.connections_unavailable": "暂时无法查看连接详情。分享信息前请先查看此 Synth 的页面。",
+    "privacy.synth": "只有你和 {name} 可以阅读此对话，无论在这里还是在 {product} 网页版。任何人都无法被添加到此对话。{name} 保存到资料库的文件，共享给 {name} 的每个人都可以打开。",
+    "privacy.memory": "{name} 会记住它在每个对话和任务中了解到的内容，并可能在与任何共享对象（无论现在还是以后）交谈时用到这些内容。{owner} 可以查看和修改这些记忆。",
+    "privacy.protected": "{name} 的所有者已关闭此聊天的转发和保存功能。{name} 主动发送的消息需要点按“显示”才能查看详情。",
+    "profile.short.agent": "Synth。此机器人只回答连接它的人。",
+    "profile.description.agent": "{name} 是一个 Synth。此聊天只回答连接此机器人的人。\n\n如果这是你的机器人，请在网页版应用中使用“打开聊天”按钮，然后按“开始”。",
     "label.open_assignment": "打开任务",
     "label.open_work": "打开任务",
-    "label.open_access": "打开访问设置",
     "label.open_agent_settings": "打开设置",
-    "policy.protected": "这里已关闭转发和保存。\n{name} 在这里发送的内容不能再转发或保存；{name} 主动发送的消息需点按“显示”后才能查看详情。这是 {name} 的管理者的设置。",
-    "policy.unprotected": "转发和保存已恢复。\n{name} 在这里发送的内容可以再次转发和保存，主动发送的消息会直接显示详情。此前发送的消息保持原样。这是 {name} 的管理者的设置。",
-    "policy.off": "{name} 的 Telegram 已关闭。\n这是 {name} 的管理者的设置。此聊天将不再回复。{name} 仍在 {product} 网页中。",
+    "policy.protected": "这里已关闭转发和保存。\n{name} 在这里发送的内容不能再转发或保存；{name} 主动发送的消息需点按“显示”后才能查看详情。这是 {name} 的所有者的设置。",
+    "policy.unprotected": "转发和保存已恢复。\n{name} 在这里发送的内容可以再次转发和保存，主动发送的消息会直接显示详情。此前发送的消息保持原样。这是 {name} 的所有者的设置。",
+    "policy.off": "{name} 的 Telegram 已关闭。\n这是 {name} 的所有者的设置。此聊天将不再回复。{name} 仍在 {product} 网页中。",
     "policy.on": "{name} 的 Telegram 已恢复。\n此聊天可以再次使用。",
     "policy.on_protected": "{name} 的 Telegram 已恢复。\n此聊天可以再次使用。{name} 在这里发送的内容不能转发或保存，主动发送的消息需点按“显示”后才能查看详情。",
     "label.open_agent_web": "在网页中打开 {name}",
     "hello.chat": (
         "已连接为 {email}。此聊天是 {product}。其他 Telegram 账号无法在这里发消息。\n\n可以提问或发送文件。这里的内容也会保留在 {produ"
-        "ct} 网页版中。/assistants 显示你的 AI 助手，/employees 显示你可以聊天的 AI 员工。\n\n这里的回答来自 AI，可能有误。采取行动"
+        "ct} 网页版中。/synths 显示你的 Synth 以及共享给你的 Synth。\n\n这里的回答来自 AI，可能有误。采取行动"
         "前请核实。"
     ),
     "hello.custom_agent": "已连接为 {email}。此聊天是 {agent}，你在 {product} 中的一个自定义智能体。其他 Telegram 账号无法在这里发消息。\n"
@@ -350,8 +334,8 @@ TEXTS: dict[str, str] = {
     "stranger": "这是私人机器人，只回答连接它的人。",
     "stranger.waiting": "此机器人尚未连接。如果这是你的机器人，请使用网页版中的“打开聊天”按钮，再按 Start。",
     "help.chat": (
-        "这是你的 {product} 机器人。\n\n在此聊天中：\n- 发消息，或发送文件、照片或语音消息\n- /assistants 显示你的 AI 助手并打开他们的聊天"
-        "\n- /employees 显示你可以聊天的 AI 员工并打开他们的聊天\n- /new 开始新对话\n- /stop 停止当前回答\n- /settings 设置语"
+        "这是你的 {product} 机器人。\n\n在此聊天中：\n- 发消息，或发送文件、照片或语音消息\n- /synths 显示你的 Synth 和共享给你的 Synth，并打开它们的聊天"
+        "\n- /new 开始新对话\n- /stop 停止当前回答\n- /settings 设置语"
         "言\n- 在斜杠后输入技能名称，可为一条消息使用该技能"
     ),
     "help.custom_agent": "这是 {agent}，你在 {product} 中的一个自定义智能体。\n\n在此聊天中：\n- 发消息，或发送文件、照片或语音消息\n- /new 开始新对话\n- /stop 停止当前回答\n- 在斜杠后输入技能名称，可为一条消息使用该技能",
@@ -379,14 +363,14 @@ TEXTS: dict[str, str] = {
     "answer.thinking": "正在思考…",
     "busy.followup": "仍在回答。这条消息排在下一条；在此之前补充的内容会一并回答。",
     "busy.followup_full": "已有十条消息等待回答。请等回答结束后再发送这条消息。",
-    "busy.two_conversations": "{name} 已在两个对话中工作。你的消息正在排队。",
-    "busy.starting_elsewhere": "另一个对话正在启动 {name}。你的消息正在排队。",
-    "refused.restarting": "{name} 的工作区正在重启，需等待另一个对话结束。你的消息已保留。请过几分钟重试。",
+    "busy.two_conversations": "{name} 已在同时处理两项工作。你的消息正在排队。",
+    "busy.starting_elsewhere": "{name} 正在为其他工作启动。你的消息正在排队。",
+    "refused.restarting": "{name} 需要重新启动，正在等待其他工作完成。你的消息已保留。请过几分钟重试。",
     "refused.files_busy": "{name} 的文件正在变更，暂时无法使用。你的消息已保留。请过几分钟重试。",
     "start.ws_failed_again": "如果问题持续，请联系{support}。",
     "start.ws_failed": "{name} 的工作区未能启动，因此未执行任何操作。你的消息已保留。",
-    "refused.files_full": "{name} 的文件空间已满，因此 {name} 无法启动。请在网页上删除文件，或请{support}增加空间。你的消息已保留。",
-    "refused.files_full_ask": "{name} 的文件空间已满，因此 {name} 无法启动。请{supervisor}删除文件，或请{support}增加空间。你的消息已保留。",
+    "refused.files_full": "{name} 的文件空间已满，因此 {name} 无法启动。请在网页版的 {name} 文件标签页中删除文件，或删除只有你参与的对话。你的消息已保留。",
+    "refused.files_full_ask": "{name} 的文件空间已满，因此 {name} 无法启动。请删除本对话的文件或只有你参与的对话，或请 {owner} 从资料库中删除文件。你的消息已保留。",
     "busy.queued": "同时进行的工作过多。你的消息将排队最多两分钟。无需重复发送。",
     "busy.cancelled": "已取消排队。没有作答。",
     "busy.gave_up": "两分钟后仍繁忙，因此未回答你的消息。消息已保留。",
@@ -394,9 +378,9 @@ TEXTS: dict[str, str] = {
     "error.generic": "出现问题，消息未获回答。消息已保留。",
     "error.model_refused": "AI 服务拒绝了此请求，消息未获回答。请联系{support}检查。",
     "answer.on_web": "此回答无法在这里显示。它保存在 {product} 网页版中。",
-    "refused.interrupted_manager": "{name} 的一位管理者更改了设置，导致 {name} 的工作区重启，本次回答已停止。{name} 文件中已保存的内容没有丢失。你的消息已保留。",
+    "refused.interrupted_manager": "{name} 的所有者修改了职责说明，这停止了 {name} 当时的工作，包括本次回答。已保存的内容没有丢失。你的消息已保留。",
     "refused.interrupted_recovery": "{name}的工作区在这次回复期间关闭了。你的消息已保留。继续前请检查文件。",
-    "net.blocked_ask": "{name} 无法访问 {host}，因为该网站不在这里允许访问的列表中。请{supervisor}临时允许访问 {host}，或请{support}将 {host} 添加到列表。",
+    "net.blocked_ask": "{name} 无法访问 {host}，因为该网站不在这里允许访问的列表中。请联系 {owner} 临时允许访问 {host}，或请{support}将 {host} 添加到列表。",
     "net.blocked": "{name} 无法访问 {host}，因为该网站不在这里允许访问的列表中。如需临时允许访问，请在这里让 {name} 访问 {host}，并在收到请求时允许访问。然后请 {name} 再试一次。永久列表由{provider}设置。",
     "refused.interrupted": "{name} 的工作区已重启，导致本次回答停止。你的消息已保留。",
     "chat.restarted": "服务在回答完成前重启。你的消息已保留。",
@@ -417,6 +401,7 @@ TEXTS: dict[str, str] = {
     "file.own_unavailable": "目前无法使用文件，未能保存 {file}。问题修复前，此聊天不使用文件。",
     "file.too_large_out": "{file} 超过 50 MB，无法在这里发送。可在 {product} 网页版查看。",
     "file.out_failed": "{file} 已准备好，但未能在这里发送。",
+    "file.out_busy": "{name} 的文件正在更改，因此未能在这里发送 {file}。请过几分钟在 {product} 网页版打开。",
     "voice.unavailable": "{product} 未启用语音消息。请改为输入文字。手机键盘上的麦克风键可将语音转为文字。",
     "voice.too_long": "这里支持最长 {n} 分钟的语音消息。请发送较短的消息或输入文字。",
     "voice.daily_limit": "今天的 {n} 分钟语音消息额度已用完。请输入文字，或明天再使用语音。",
@@ -457,7 +442,7 @@ TEXTS: dict[str, str] = {
     "new.kept": "已保留。继续此对话。",
     "new.in_topic": "/new 只能在主聊天中使用，不能在话题中使用。",
     "new.files_full": "你的文件已满，无法开始新对话。请在 {product} 网页版删除文件或旧对话，然后重试。如果仍不够，请联系{support}增加容量。",
-    "cmd.other_chat": "这是普通聊天。/assistants 和 /employees 可以打开 AI 助手和 AI 员工的聊天。请在网页上开始和管理任务。",
+    "cmd.other_chat": "这是普通聊天。/synths 可以打开 Synth 的聊天。请在网页上开始和管理任务。",
     "cmd.unknown": "/{command} 不是此聊天的命令。请点菜单按钮查看命令。",
     "cmd.agent": "此聊天始终是 {name}。每个自定义智能体都有独立的聊天。",
     "cmd.skill_off": "技能 /{skill} 已关闭。",
@@ -476,12 +461,12 @@ TEXTS: dict[str, str] = {
     "access.back": "你的 {product} 访问权限已恢复。\n关闭期间发送的消息未被接收。请重新发送。",
     "custom_agent.deleted": "{agent} 已不在 {product} 中，此聊天无法回答。请在网页版移除此机器人。",
     "update.refused": "无法读取这条消息，因此未转交。请换一种方式发送。",
-    "unavailable.off": "这里不提供 AI 助理。{name} 及其文件均已保留。请联系管理员。",
-    "unavailable.paused": "{provider} 已暂停 AI 助理和 AI 员工。{name} 及其文件均已保留。",
+    "unavailable.off": "此处不提供 Synth。{name} 及其文件均已保留。只有 {provider} 可以在此提供 Synth。",
+    "unavailable.paused": "{provider} 已暂停 Synth。{name} 及其文件均已保留。",
     "unavailable.moved": "{name} 暂时无法工作：服务已迁移至新服务器，需要{provider}确认迁移。{name} 的文件已保留。",
     "unavailable.files_unchecked": "{name} 的文件未通过安全检查，因此 {name} 无法工作。文件已保留。其他功能不受影响。",
     "unavailable.fix": "{name} 暂时无法工作。没有丢失任何内容。",
-    "unavailable.ask_admin": "请联系管理员。",
+    "unavailable.ask_admin": "请联系你的服务提供方。",
     "unavailable.next": "请联系{provider}修复此问题。",
     "unavailable.reference": "供支持人员参考：{code}",
     "stale.other_person": "这些按钮仅供连接此聊天的人使用。",
@@ -503,8 +488,7 @@ TEXTS: dict[str, str] = {
     "web.memory": "可在 {product} 网页版查看和更正 {name} 记住的内容。",
     "web.conversations": "与 {name} 的所有对话都在 {product} 网页版中。",
     "web.conversation": "在较大的屏幕上更容易阅读。",
-    "web.addAssistant": "请在 {product} 网页版添加 AI 助理。",
-    "web.addEmployee": "请在 {product} 网页版添加 AI 员工。",
+    "web.addSynth": "请在 {product} 网页版创建 Synth。",
     "web.telegram": "请在 {product} 网页版连接机器人，因为绝不能在聊天中输入机器人令牌。",
     "web.timezone": "请在 {product} 网页版修改时区。",
     "web.scheduled": "请在 {product} 网页版设置定时任务。",
@@ -536,16 +520,14 @@ TEXTS: dict[str, str] = {
     "label.open_memory": "打开记忆",
     "label.open_conversations": "打开对话列表",
     "label.open_conversation": "打开对话",
-    "label.add_assistant": "添加 AI 助理",
-    "label.add_employee": "添加 AI 员工",
+    "label.add_synth": "新建 Synth",
     "label.open_telegram": "打开 Telegram 设置",
     "label.open_scheduled": "打开定时任务",
     "label.open_product": "打开 {product}",
     "label.open_files": "打开文件",
     "label.form_field": "{label}",
     "label.choice": "{label}",
-    "menu.assistants": "你的 AI 助手",
-    "menu.employees": "你可以聊天的 AI 员工",
+    "menu.synths": "你的 Synth 和共享给你的 Synth",
     "menu.new": "开始新对话",
     "menu.stop": "停止当前回答",
     "menu.work": "查看 {name} 正在做的工作",
@@ -559,7 +541,7 @@ FORMS: dict[str, dict[str, str]] = {
     "file.own_no_seat": {"administrator": "你的账号无法使用文件，未能保存 {file}，此聊天不使用文件。这里的账号数量多于名额。请联系{provider}增加名额。"},
 }
 
-WORDS = {"administrator": "管理员", "manager": "管理者", "colleague": "一位同事", "provider": "你的服务提供方"}
+WORDS = {"administrator": "管理员", "colleague": "一位同事", "provider": "你的服务提供方"}
 
 FORMS.update(
     {
@@ -572,40 +554,28 @@ FORMS.update(
 
 FORMS.update(
     {
-        "hello.assistant": {
-            "colleague": (
-                "已以 {email} 连接。此聊天是 {name}，{owner} 的 AI 助理（{role}）。其他 Telegram 账号无法在此发消"
-                "息。\n\n{name} 会在这里回复你。像与同事交流一样向 {name} 提问，或说说需要做什么。你在此发送的文件会交给 {name}。\n"
-                "\n{name} 是 AI，可能出错。采取行动前请核实相关信息。"
-            )
+        "help.agent": {"no_voice": TEXTS["help.agent"].replace("、照片或语音消息", "、照片")},
+        "privacy.synth": {"private": "只有你能使用 {name}，它永远无法共享。"},
+        "privacy.memory": {
+            "owner": "{name} 会记住它在每个对话和任务中了解到的内容，并可能在与任何共享对象（无论现在还是以后）交谈时用到这些内容。你可以查看和修改这些记忆。",
+            "ownerless": "{name} 会记住它在每个对话和任务中了解到的内容，并可能在与任何共享对象（无论现在还是以后）交谈时用到这些内容。它的下一位所有者将能查看这些记忆。",
         },
-        "help.agent": {
-            "company": TEXTS["help.agent"].replace("AI 助理", "AI 员工"),
-            "no_voice": TEXTS["help.agent"].replace("、照片或语音消息", "、照片"),
-            "company.no_voice": TEXTS["help.agent"].replace("AI 助理", "AI 员工").replace("、照片或语音消息", "、照片"),
+        "attempt.failed.files-full_ask": {"ownerless": "{name} 的文件空间已满，无法启动。请在网页版删除某个对话的文件或只有你参与的对话。"},
+        "file.files_full_ask": {"ownerless": "{name} 的文件空间已满，未能保存 {file}。请删除本对话的文件或只有你参与的对话。"},
+        "refused.files_full_ask": {"ownerless": "{name} 的文件空间已满，因此 {name} 无法启动。请删除本对话的文件或只有你参与的对话。你的消息已保留。"},
+        "net.blocked_ask": {
+            "ownerless": "{name} 无法访问 {host}，因为该网站不在这里允许访问的列表中。请联系管理员为 {name} 指定所有者，由其临时允许访问 {host}，或请{support}将 {host} 添加到列表。",
+            "no_host": "{name} 无法访问一个不在这里允许访问列表中的网站。请联系 {owner} 临时允许访问，或请{support}将其添加到列表。",
+            "no_host.ownerless": "{name} 无法访问一个不在这里允许访问列表中的网站。请联系管理员为 {name} 指定所有者，由其临时允许访问，或请{support}将其添加到列表。",
         },
-        "profile.short.agent": {"company": "AI 员工。私人聊天：只回答连接此机器人的人。"},
-        "profile.description.agent": {"company": "{name} 是 AI 员工。此聊天只回答连接此机器人的人。\n\n如果这是你的机器人，请在网页版应用中使用“打开聊天”按钮，然后按“开始”。"},
     }
 )
 
-FORMS["access.agent_off"] = {"no_supervisor": "你已无法访问 {name}。请联系管理员。"}
-
-FORMS["unavailable.off"] = {
-    "company": "这里不提供 AI 员工。{name} 及其文件均已保留。请联系管理员。",
-    "administrator": "这里不提供 AI 助理。{name} 及其文件均已保留。请联系{provider}在这里提供 AI 助理。",
-    "company.administrator": "这里不提供 AI 员工。{name} 及其文件均已保留。请联系{provider}在这里提供 AI 员工。",
-}
-
-FORMS["net.blocked_ask"] = {"no_host": "{name} 无法访问一个不在这里允许访问列表中的网站。请{supervisor}临时允许访问，或请{support}将其添加到列表。"}
-
 TEXTS.update(
     {
-        "assistants.list": "你的 AI 助理：\n{lines}",
-        "assistants.none": "你还没有 AI 助理。",
-        "assistants.colleagues": "同事授权你使用的 AI 助理：\n{lines}",
-        "employees.list": "你可以聊天的 AI 员工：\n{lines}",
-        "employees.none": "还没有你可以聊天的 AI 员工。AI 员工由管理员添加。",
+        "synths.list": "你的 Synth：\n{lines}",
+        "synths.shared": "共享给你的：\n{lines}",
+        "synths.none": "你还没有 Synth，也没有人与你共享。请在 {product} 网页版创建 Synth。",
         "agents.line_work": "{name}，{role}：正在处理 {working} 项，{waiting} 项等待你处理",
         "agents.line_idle": "{name}，{role}：没有正在处理的事",
         "agents.line_plain": "{name}，{role}",
@@ -614,8 +584,6 @@ TEXTS.update(
         "label.connect_agent": "连接 {name}",
     }
 )
-FORMS["employees.none"] = {"administrator": "还没有你可以聊天的 AI 员工。"}
-
 TEXTS["agents.presentation"] = "{lines}"
 
 TEXTS.update(
@@ -642,7 +610,7 @@ TEXTS.update(
     }
 )
 
-TEXTS.update({"label.cannot_provide": "我没有这项信息", "label.wrong_recipient": "这应该问别人"})
+TEXTS["label.cannot_provide"] = "我没有这项信息"
 
 TEXTS.update(
     {

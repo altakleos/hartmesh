@@ -17,7 +17,6 @@ from test_telegram_supervisor import _supervisor_logging as _supervisor_logging
 from app.telegram_bots.acts import ActsWorker
 from app.telegram_bots.producer import PermanentDeliveryError, ProductSourceRetired
 from app.telegram_bots.render import render
-from deerflow.persistence.agent_instances.model import AgentInstanceGrantRow
 from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, AgentWorkEventRow
 from deerflow.persistence.telegram_bots.model import TelegramActRow
 
@@ -100,17 +99,17 @@ async def test_current_management_retry_denial_preserves_unknown_owner(
         assert retry.message_id is not None and retry.payload["presentation_pending"] is False
 
         async def change_authority():
-            if change in {"use", "paused", "retired"}:
+            if change in {"use", "paused"}:
                 from deerflow.persistence.agent_instances.model import AgentInstanceRow
 
                 async with e.e.sf.begin() as writer:
                     if change == "use":
-                        (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.link.owner_user_id))).permissions = 2
+                        await e.hold(writer, e.instance.id, e.link.owner_user_id, None)
                     else:
-                        (await writer.get(AgentInstanceRow, e.instance.id)).status = "suspended" if change == "paused" else "archived"
-            elif change in {"manage", "inspect"}:
+                        (await writer.get(AgentInstanceRow, e.instance.id)).status = "suspended"
+            elif change == "manage":
                 async with e.e.sf.begin() as writer:
-                    (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.link.owner_user_id))).permissions = 1 if change == "inspect" else 3
+                    await e.hold(writer, e.instance.id, e.link.owner_user_id, "shared")
             else:
                 from deerflow.config.app_config import peek_loaded_app_config
                 from deerflow.config.authorization_config import AuthorizationConfig
@@ -230,16 +229,16 @@ async def test_current_management_retry_denial_preserves_unknown_owner(
             selected_original = original
             if invalid == "retarget":
                 async with e.e.sf.begin() as writer:
-                    (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.link.owner_user_id))).permissions = 7
+                    await e.hold(writer, e.instance.id, e.link.owner_user_id, "owner")
                 selected_original = await second_unknown_withdrawal(e)
             # Settle the actual Native command while retaining the unknown journal.
             # The enclosing owned phase prevents automatic reconciliation.
             await e.host.sender.drain()
             async with e.e.sf.begin() as writer:
-                (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.link.owner_user_id))).permissions = 7
+                await e.hold(writer, e.instance.id, e.link.owner_user_id, "owner")
             await actual_command(actor=PrincipalRef("human", e.link.owner_user_id), instance_id=e.instance.id, work_id=selected_original.work_id, request=WorkCommand.model_validate(thaw(selected_original.body)), can_stop=True)
             async with e.e.sf.begin() as writer:
-                (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.link.owner_user_id))).permissions = 3
+                await e.hold(writer, e.instance.id, e.link.owner_user_id, "shared")
                 control_row = await writer.get(TelegramCallbackRow, retry.id)
                 if invalid == "retarget":
                     control_row.target_id = selected_original.id
@@ -316,7 +315,7 @@ async def test_current_management_retry_denial_preserves_unknown_owner(
                 if finalising.get() and not raced:
                     raced.append(race)
                     async with e.e.sf.begin() as writer:
-                        (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.link.owner_user_id))).permissions = 7
+                        await e.hold(writer, e.instance.id, e.link.owner_user_id, "owner")
                     if race == "receipt":
                         from app.telegram_bots.work_actions import thaw
                         from deerflow.agent_instances.work_contract import WorkCommand
@@ -324,7 +323,7 @@ async def test_current_management_retry_denial_preserves_unknown_owner(
 
                         await actual_command(actor=PrincipalRef("human", e.link.owner_user_id), instance_id=e.instance.id, work_id=original.work_id, request=WorkCommand.model_validate(thaw(original.body)), can_stop=True)
                         async with e.e.sf.begin() as writer:
-                            (await writer.get(AgentInstanceGrantRow, (e.instance.id, e.link.owner_user_id))).permissions = 3
+                            await e.hold(writer, e.instance.id, e.link.owner_user_id, "shared")
                 return result
 
             monkeypatch.setattr(e.host.work_retry_denials, "authorize", final_authorize)
@@ -337,15 +336,14 @@ async def test_current_management_retry_denial_preserves_unknown_owner(
             monkeypatch.setattr(e.host.sender, "tick", paused_tick)
         before = len(e.normal.calls)
         await tap(e, retry, 7081)
-        inline = change in {"use", "paused", "retired", "read-capability"}
+        inline = change in {"use", "paused", "read-capability"}
         if not inline:
             denial_id = await denial_for(e, retry, original.id, "query-7081")
             if race != "age":
                 await settle_denial(e, denial_id, retired=race in {"restore", "receipt"})
-        key = "access.agent_off" if change in {"use", "read-capability"} else "agent.paused" if change == "paused" else "agent.retired" if change == "retired" else "denied.change" if kind == "edit" else "denied.withdraw"
-        from app.telegram_bots.authority import get_local_provider
+        key = "access.agent_off" if change in {"use", "read-capability"} else "agent.paused" if change == "paused" else "denied.change" if kind == "edit" else "denied.withdraw"
 
-        supervisor = await get_local_provider().get_user(e.instance.supervisor.subject_id)
+        supervisor = await e.owner_account()
         expected = render(key, "en-US", name=e.instance.name, supervisor=str(supervisor.email), product=e.host.product_name)
         sent = [call.parameters.get("text") for call in e.normal.calls[before:] if call.endpoint == "sendMessage"]
         if race == "age":
@@ -370,7 +368,7 @@ async def test_current_management_retry_denial_preserves_unknown_owner(
                 assert expected in sent
         else:
             assert raced == [race] and expected not in sent
-        if known and change in {"paused", "retired"}:
+        if known and change == "paused":
             current = await e.host.acts._work_record(original.id)
             assert current.state == "done" and current.body == original.body and current.attempts == original.attempts
             assert current.stop_dispatch["attempts"] == 0
@@ -393,7 +391,7 @@ async def test_current_management_retry_denial_preserves_unknown_owner(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("change", ["inspect", "capability", "cancel-capability"])
+@pytest.mark.parametrize("change", ["capability", "cancel-capability"])
 async def test_management_retry_checks_current_grants_and_capabilities(capture_environment, monkeypatch, tmp_path, change):
     await test_current_management_retry_denial_preserves_unknown_owner(capture_environment, monkeypatch, tmp_path, "cancel", change=change)
 
@@ -433,9 +431,7 @@ async def second_unknown_withdrawal(e):
     work = await service.delegate(actor=actor, instance_id=e.instance.id, request=DelegateWork(operation_id=uuid4().hex, objective="Review a second guide", success_criteria="List verified corrections"))
     conversation = await e.app.state.agent_conversations.create(actor=actor, instance_id=e.instance.id, creation_id=uuid4().hex)
     execution = await e.app.state.agent_conversations.execution(actor=actor, thread_id=conversation["thread_id"])
-    promise = await WorkExecution(service).reserve(
-        execution=execution, work_id=work["id"], request=ActivateWork(operation_id=uuid4().hex, expected_revision=work["revision"], expected_assignment_revision=work["assignment_revision"], thread_id=execution.thread_id)
-    )
+    promise = await WorkExecution(service).reserve(execution=execution, work_id=work["id"], request=ActivateWork(operation_id=uuid4().hex, expected_revision=work["revision"], expected_assignment_revision=work["assignment_revision"]))
     assert promise.run_id is None
     # Complete B's actual preview before freezing its later receipt boundary.
     assert await e.channel.handle_update(Update.de_json(update_payload(7180, message_id=7180, account=PERSON, text="/work"), e.channel.bot))
