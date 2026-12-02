@@ -87,15 +87,17 @@ class AgentWork:
         except ValueError:
             return False
 
-    async def _redact(self, session, actor, value):
+    async def _redact(self, session, actor, parent, value):
         if isinstance(value, list):
-            return [await self._redact(session, actor, item) for item in value]
+            return [await self._redact(session, actor, parent, item) for item in value]
         if isinstance(value, dict):
             if value.get("kind") == "space_file":
+                if value.get("space_id") != parent.home_id and not work_files.in_company_shared(await work_files.company_shared_space(session), value.get("space_id"), value.get("path", "")):
+                    return {"kind": "unavailable", "current_contents": "not_checked"}
                 if not await self._can_read_source(session, actor, value):
                     return {"kind": "unavailable", "current_contents": "not_checked"}
                 return {**value, "current_contents": "not_checked"}
-            return {key: await self._redact(session, actor, item) for key, item in value.items()}
+            return {key: await self._redact(session, actor, parent, item) for key, item in value.items()}
         return value
 
     async def _validate_snapshot(self, session, snapshot):
@@ -132,7 +134,7 @@ class AgentWork:
 
     async def _project(self, session, actor, parent, snapshot, *, current_attempt=True, execution_state=None, attempt=_UNREAD):
         await self._validate_snapshot(session, snapshot)
-        value = await self._redact(session, actor, snapshot)
+        value = await self._redact(session, actor, parent, snapshot)
         if attempt is _UNREAD:
             attempt = None
             if current_attempt:
@@ -171,7 +173,7 @@ class AgentWork:
                 # An attempt made before assignments had their own conversation kept the one it was asked for here.
                 "activation_request": attempt.request if readable or not isinstance(attempt.request, dict) else {key: item for key, item in attempt.request.items() if key != "thread_id"},
                 "requester_id": attempt.requester_id,
-                "candidate": await self._redact(session, actor, attempt.candidate),
+                "candidate": await self._redact(session, actor, parent, attempt.candidate),
                 "settled_at": _date(attempt.settled_at) if attempt.settled_at else None,
                 "workspace": "ready" if attempt.status in UNRESOLVED and attempt.workspace_ready_at is not None else "starting" if attempt.status in {"starting", "running"} else None,
                 "contained": {"reason": attempt.contained_reason, "at": _date(attempt.settled_at) if attempt.settled_at else None} if attempt.contained_reason is not None else None,
@@ -334,7 +336,7 @@ class AgentWork:
                     "assignment_revision": event.assignment_revision,
                     "created_at": _date(event.created_at),
                     "note": event.request.get("note"),
-                    "report": await self._redact(session, actor, {k: event.request[k] for k in ("statement", "sources", "attempt_id", "run_id", "status", "reason", "attachment_id") if k in event.request})
+                    "report": await self._redact(session, actor, parent, {k: event.request[k] for k in ("statement", "sources", "attempt_id", "run_id", "status", "reason", "attachment_id") if k in event.request})
                     if event.actor_kind in {"nonhuman", "host"}
                     else None,
                     "record": await self._project(session, actor, parent, event.result, current_attempt=False),
@@ -378,8 +380,7 @@ class AgentWork:
                 if not await self._in_shared_place(session, parent, source.path):
                     raise self._not_shared(parent)
                 continue
-            row = await session.get(SpaceRow, source.space_id)
-            if row is None or row.custody_kind != "company" or await session.scalar(select(AgentInstanceRow.id).where(AgentInstanceRow.home_id == source.space_id)) is not None:
+            if not work_files.in_company_shared(await work_files.company_shared_space(session), source.space_id, source.path):
                 raise self._not_shared(parent)
             payload = source.model_dump()
             if not await self._can_read_source(session, actor, payload):

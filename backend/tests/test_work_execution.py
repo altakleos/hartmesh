@@ -716,19 +716,22 @@ async def test_uncertain_cleanup_keeps_candidate_and_blocks_replacement(executio
 @pytest.mark.asyncio
 async def test_revoked_audience_prevents_candidate_promotion_but_settles_attempt(execution):
     from deerflow.agent_instances.work_contract import WorkSource
+    from deerflow.features.resources import StorageFeatureLinkRow
     from deerflow.persistence.spaces.model import SpaceGrantRow
     from deerflow.spaces.contract import Custody, MutationMode, Permission
 
     service, admitted, row, sf = execution
     files = service.work.agents.files
     common = await files.create(actor=ALICE, name="Common files", custody=Custody.company(), mode=MutationMode.NATIVE)
+    async with sf.begin() as session:
+        session.add(StorageFeatureLinkRow(namespace="hm.company-space", key="company", space_id=common.id))
     await files.registry.set_grant(actor=ALICE, space_id=common.id, expected_generation=common.generation, subject=BOB, permissions=Permission.READ, acknowledge_existing_data=True)
     scope = await service.reserve(execution=admitted, work_id=row["id"], request=activation(admitted, row))
     admitted = replace(admitted, work=scope)
     run = run_record(admitted, scope, status="success")
     await scope.bind(admitted, run, admitted.thread_incarnation)
     current = (await scope.context(admitted))["work"]
-    await scope.report(admitted, ReportWork(operation_id=operation(), expected_revision=current["revision"], action="outcome", statement="A candidate", sources=[WorkSource(space_id=common.id, path="result.txt")]))
+    await scope.report(admitted, ReportWork(operation_id=operation(), expected_revision=current["revision"], action="outcome", statement="A candidate", sources=[WorkSource(space_id=common.id, path="shared/result.txt")]))
     async with sf() as s, s.begin():
         await s.delete(await s.get(SpaceGrantRow, (common.id, "human", "bob")))
     await scope.finish(admitted, run, settled=True)

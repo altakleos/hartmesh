@@ -16,8 +16,11 @@ from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, Agent
 
 @pytest_asyncio.fixture
 async def work(instances):
+    from deerflow.features.resources import StorageFeatureLinkRow
+
     agents, files, sf, catalog = instances
     async with sf.kw["bind"].begin() as connection:
+        await connection.run_sync(StorageFeatureLinkRow.__table__.create, checkfirst=True)
         await connection.run_sync(lambda c: AgentWorkRow.__table__.create(c, checkfirst=True))
         await connection.run_sync(lambda c: AgentWorkAttemptRow.__table__.create(c))
         await connection.run_sync(lambda c: AgentWorkEventRow.__table__.create(c))

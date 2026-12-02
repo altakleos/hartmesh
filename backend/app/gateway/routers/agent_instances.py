@@ -374,6 +374,7 @@ async def rename_instance(instance_id: str, body: RenameInstance, request: Reque
 
 
 @router.post("/{instance_id}/conversations", status_code=201)
+@require_permission("agents", "write")
 @require_permission("threads", "write")
 @require_permission("agents", "read")
 async def create_conversation(instance_id: str, body: CreateConversation, request: Request):
@@ -423,6 +424,7 @@ async def list_participants(instance_id: str, thread_id: ThreadId, request: Requ
 
 
 @router.post("/{instance_id}/conversations/{thread_id}/participants", status_code=201)
+@require_permission("agents", "write")
 @require_permission("agents", "read")
 @require_permission("threads", "write")
 async def add_participant(instance_id: str, thread_id: ThreadId, body: AddParticipant, request: Request):
@@ -433,6 +435,7 @@ async def add_participant(instance_id: str, thread_id: ThreadId, body: AddPartic
 
 
 @router.post("/{instance_id}/conversations/{thread_id}/participants/leave", status_code=204)
+@require_permission("agents", "write")
 @require_permission("agents", "read")
 @require_permission("threads", "write")
 async def leave_conversation(instance_id: str, thread_id: ThreadId, body: LeaveConversation, request: Request):

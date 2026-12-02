@@ -53,6 +53,7 @@ class HumanInput:
         return await self.work._redact(
             session,
             actor,
+            parent,
             {
                 **values,
                 **self._earlier_fields(parent, answers),
@@ -180,23 +181,23 @@ class HumanInput:
     async def responses(self, *, actor, request_id, limit=50, offset=0):
         self.work._pagination(limit, offset)
         async with self._sf() as session:
-            await self._lookup(session, actor, request_id)
+            parent, _, _ = await self._lookup(session, actor, request_id)
             rows = (
                 (await session.execute(select(HumanInputResponseRow).where(HumanInputResponseRow.request_id == request_id).order_by(HumanInputResponseRow.created_at, HumanInputResponseRow.id).limit(limit + 1).offset(offset)))
                 .scalars()
                 .all()
             )
             values = [{c.name: _date(v) if isinstance(v, datetime) else v for c in row.__table__.columns if (v := getattr(row, c.name)) is not None} | {"actor_kind": "human"} for row in rows[:limit]]
-            return {"responses": await self.work._redact(session, actor, values), "has_more": len(rows) > limit}
+            return {"responses": await self.work._redact(session, actor, parent, values), "has_more": len(rows) > limit}
 
     async def history(self, *, actor, request_id, limit=50, offset=0):
         self.work._pagination(limit, offset)
         async with self._sf() as session:
-            await self._lookup(session, actor, request_id)
+            parent, _, _ = await self._lookup(session, actor, request_id)
             rows = (await session.execute(select(HumanInputEventRow).where(HumanInputEventRow.request_id == request_id).order_by(HumanInputEventRow.revision.desc()).limit(limit + 1).offset(offset))).scalars().all()
             return {
                 "events": await self.work._redact(
-                    session, actor, [{"id": r.id, "actor_id": r.actor_id, "actor_kind": r.actor_kind, "action": r.action, "revision": r.revision, "request": r.request, "created_at": _date(r.created_at)} for r in rows[:limit]]
+                    session, actor, parent, [{"id": r.id, "actor_id": r.actor_id, "actor_kind": r.actor_kind, "action": r.action, "revision": r.revision, "request": r.request, "created_at": _date(r.created_at)} for r in rows[:limit]]
                 ),
                 "has_more": len(rows) > limit,
             }

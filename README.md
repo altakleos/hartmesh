@@ -179,7 +179,7 @@ takes them, with no switch. **Work on this** and **Resume** explicitly
 start an attempt, in the assignment's own conversation, which everyone with access
 reads; saving an assignment or response never starts a run. The owner edits,
 decides, accepts and answers the synth's questions. An assignment names files of the
-synth's library, of its assignments or of Company shared; files of a conversation
+synth's library, of its assignments or of the designated Company shared folder. Files of a conversation
 are copied to it when it is given from there.
 
 The Work page separates progress, blockers, execution attempts and human review.

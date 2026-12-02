@@ -10,10 +10,9 @@ from datetime import UTC, datetime
 
 from sqlalchemy import select
 
-from deerflow.agent_instances import upgrade_move
+from deerflow.agent_instances import upgrade_move, work_files
 from deerflow.agent_instances.areas import ASSIGNMENT, LIBRARY, place, presented
 from deerflow.persistence.agent_instances.model import AgentInstanceRow
-from deerflow.persistence.spaces.model import SpaceRow
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.runtime.runs.delivery import DELIVERY_EVENT_TYPE, presented_paths
 from deerflow.spaces import upgrade_record
@@ -91,8 +90,7 @@ async def shown(agents, value):
     spaces = {source.get("space_id") for source in sources}
     async with agents._sf() as session:
         homes = set(await session.scalars(select(AgentInstanceRow.home_id).where(AgentInstanceRow.home_id.in_(spaces))))
-        # What a person gave from their own files before the upgrade opens for nobody.
-        personal = set(await session.scalars(select(SpaceRow.id).where(SpaceRow.id.in_(spaces - homes), SpaceRow.custody_kind != "company")))
+        shared = await work_files.company_shared_space(session) if spaces - homes else None
     records, present = {}, {}
     for home_id in homes:
         try:
@@ -104,7 +102,7 @@ async def shown(agents, value):
 
     def view(source):
         record = records.get(source.get("space_id"))
-        if source.get("space_id") in personal:
+        if source.get("space_id") not in homes and not work_files.in_company_shared(shared, source["space_id"], source["path"]):
             return dict(UNAVAILABLE)
         if not upgrade_record.moved(record, source["path"]):
             return {**source, "before_upgrade": False}
@@ -126,9 +124,19 @@ async def of_conversation(execution) -> dict[str, str]:
 async def told(execution, value):
     """Stored sources as the run reads them: each at the place it lies in now."""
     home_id = execution.instance.home_id
-    record = await upgrade_move.record(execution.authority.instances.files, home_id)
+    agents = execution.authority.instances
+    record = await upgrade_move.record(agents.files, home_id)
+    external = set()
+    _walk(value, lambda source: external.add(source["space_id"]) or source)
+    external.discard(home_id)
+    shared = None
+    if external:
+        async with agents._sf() as session:
+            shared = await work_files.company_shared_space(session)
 
     def view(source):
-        return {**source, "path": upgrade_record.resolve(record, source["path"])} if source.get("space_id") == home_id else source
+        if source["space_id"] == home_id:
+            return {**source, "path": upgrade_record.resolve(record, source["path"])}
+        return source if work_files.in_company_shared(shared, source["space_id"], source["path"]) else dict(UNAVAILABLE)
 
     return _walk(value, view)
