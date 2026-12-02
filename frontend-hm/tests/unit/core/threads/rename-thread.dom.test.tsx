@@ -8,15 +8,11 @@ import { act, cleanup, renderHook } from "@testing-library/react";
 import type { PropsWithChildren } from "react";
 
 const apiMocks = rs.hoisted(() => ({
-  updateState: rs.fn(),
+  fetch: rs.fn(),
 }));
 
-rs.mock("@/core/api", () => ({
-  getAPIClient: () => ({
-    threads: {
-      updateState: apiMocks.updateState,
-    },
-  }),
+rs.mock("@/core/api/fetcher", () => ({
+  fetch: apiMocks.fetch,
 }));
 
 import {
@@ -133,7 +129,7 @@ test("stale list responses cannot restore the old title after rename", async () 
     .catch(() => undefined);
 
   await Promise.all([staleSearch.started, staleInfiniteSearch.started]);
-  apiMocks.updateState.mockResolvedValue(undefined);
+  apiMocks.fetch.mockResolvedValue(Response.json(originalThread));
   const { result } = renderHook(() => useRenameThread(), { wrapper });
 
   await act(async () => {
@@ -143,6 +139,13 @@ test("stale list responses cannot restore the old title after rename", async () 
     });
   });
 
+  expect(apiMocks.fetch).toHaveBeenCalledWith(
+    expect.stringMatching(/\/api\/threads\/thread-1$/),
+    expect.objectContaining({
+      method: "PATCH",
+      body: JSON.stringify({ title: RENAMED_TITLE }),
+    }),
+  );
   expect(readSearchTitle(queryClient, searchKey)).toBe(RENAMED_TITLE);
   expect(readInfiniteSearchTitle(queryClient, infiniteSearchKey)).toBe(
     RENAMED_TITLE,
@@ -162,7 +165,7 @@ test("stale list responses cannot restore the old title after rename", async () 
 });
 
 beforeEach(() => {
-  apiMocks.updateState.mockReset();
+  apiMocks.fetch.mockReset();
 });
 
 afterEach(() => {

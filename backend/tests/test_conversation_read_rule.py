@@ -599,9 +599,9 @@ async def test_anyone_in_it_renames_it_and_the_screens_rename_is_the_only_state_
     snapshot = SimpleNamespace(values={"title": "Pay"}, config={"configurable": {"checkpoint_id": "c"}}, parent_config=None, metadata={}, created_at=None, tasks=(), next=())
     accessor = SimpleNamespace(graph=None, aget_metadata=AsyncMock(return_value={}), aupdate=AsyncMock(return_value={}), aget=AsyncMock(return_value=snapshot))
     monkeypatch.setattr(routes, "build_thread_checkpoint_state_mutation_accessor", AsyncMock(return_value=(accessor, {})))
-    await case.change(status="suspended")
     async with case.client(CAROL) as client:
         for body in (
+            {"values": {"title": "Pay"}},
             {"values": {"messages": []}},
             {"values": {"title": "Pay", "messages": []}},
             {"values": {"title": "Pay"}, "checkpoint_id": "c"},
@@ -614,9 +614,18 @@ async def test_anyone_in_it_renames_it_and_the_screens_rename_is_the_only_state_
         ):
             assert (await client.post(f"/api/threads/{chat}/state", json=body)).status_code == 501, body
         accessor.aupdate.assert_not_awaited()
-        renamed = await client.post(f"/api/threads/{chat}/state", json={"values": {"title": "Pay"}})
+        await case.change(status="suspended")
+        refused = await client.post(f"/api/threads/{chat}/state", json={"values": {"title": "Pay"}})
+        assert refused.status_code == 409 and refused.json()["reason"] == "synth-paused"
+        assert (await client.patch(f"/api/threads/{chat}", json={"title": "x" * 257})).status_code == 422
+        accessor.aupdate.assert_not_awaited()
+        renamed = await client.patch(f"/api/threads/{chat}", json={"title": "Pay", "metadata": {"topic": "payroll", "deerflow_pinned": True}})
         assert renamed.status_code == 200, renamed.text
-    assert (await case.threads.get(chat, user_id="bob"))["display_name"] == "Pay"
+        accessor.aupdate.assert_awaited_once()
+    record = await case.threads.get(chat, user_id="bob")
+    assert record["display_name"] == "Pay" and record["metadata"]["topic"] == "payroll"
+    assert not record["metadata"].get("deerflow_pinned")
+    assert (await case.threads.get(chat, user_id="carol"))["metadata"]["deerflow_pinned"]
     ordinary = await case.threads.create(operation(), user_id="carol")
     async with case.client(CAROL) as client:
         assert (await client.post(f"/api/threads/{ordinary['thread_id']}/state", json={"values": {"messages": []}})).status_code == 200

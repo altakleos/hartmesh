@@ -110,7 +110,7 @@ async def admit_write(request: Request, authority, thread_id: str, suffix: list[
         return
     if conversation.kind == "assignment":
         raise assignment_conversation(conversation.work_id)
-    if (request.method == "PATCH" and not suffix) or suffix == ["state"]:
+    if request.method == "PATCH" and not suffix:
         return
     if conversation.status != "active":
         raise await paused(conversation)
