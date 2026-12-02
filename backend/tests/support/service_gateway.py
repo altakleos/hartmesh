@@ -142,6 +142,7 @@ def main():
 
     from app.connections.cipher import connections_cipher
     from deerflow.persistence.service_connections.model import ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow, ServiceSignInRow
+    from support.service_suggestion_chat import saved_suggestion_chats
 
     with TemporaryDirectory() as temporary, pytest.MonkeyPatch.context() as patches:
         root = Path(temporary)
@@ -165,7 +166,8 @@ def main():
                 async def browser_services():
                     return {provider.host: provider.port for provider in env.providers.values()}
 
-                uvicorn.run(env.app, host="127.0.0.1", port=int(os.environ.get("CONNECTION_FIXTURE_PORT", "3913")), access_log=False)
+                with saved_suggestion_chats(env, root / "chats.db"):
+                    uvicorn.run(env.app, host="127.0.0.1", port=int(os.environ.get("CONNECTION_FIXTURE_PORT", "3913")), access_log=False)
         finally:
             engine.dispose()
 

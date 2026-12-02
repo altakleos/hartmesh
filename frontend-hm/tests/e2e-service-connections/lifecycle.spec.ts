@@ -5,7 +5,7 @@ import { expect, test } from "@playwright/test";
 
 import { mockLangGraphAPI } from "../e2e/utils/mock-api";
 
-const fixtureURL = `http://127.0.0.1:${process.env.CONNECTION_FIXTURE_PORT ?? "3913"}`;
+import { fixtureURL, routeApproval } from "./provider";
 
 const profiles = [
   { id: "gmail", name: "Gmail", kind: "provided" },
@@ -29,30 +29,11 @@ for (const { profile, scope } of journeys) {
     baseURL,
     request,
   }) => {
-    const providers = (await (
-      await request.get(fixtureURL + "/fixture")
-    ).json()) as Record<string, number>;
     mockLangGraphAPI(page);
     await page.route("**/api/mcp/config", (route) =>
       route.fulfill({ json: { mcp_servers: {} } }),
     );
-    await page.route("https://*.provider.test/**", async (route) => {
-      const target = new URL(route.request().url());
-      const port = providers[target.hostname];
-      expect(port).toBeDefined();
-      expect(target.pathname).toBe("/authorize");
-      const approved = await request.get(
-        `http://127.0.0.1:${port}${target.pathname}${target.search}`,
-        { maxRedirects: 0 },
-      );
-      expect(approved.status()).toBe(302);
-      const callback = new URL(approved.headers().location!);
-      expect(callback.origin).toBe("https://workspace.example");
-      await route.fulfill({
-        status: 302,
-        headers: { location: baseURL! + callback.pathname + callback.search },
-      });
-    });
+    await routeApproval(page, request, baseURL!);
     await page.goto("/workspace/chats/new?settings=connections");
     const section = page
       .locator("section")
