@@ -1275,6 +1275,28 @@ test.describe("Chat workspace", () => {
     await expect(promptForm.getByText("report.docx")).toBeHidden();
   });
 
+  for (const locale of ["en-US", "zh-CN"]) {
+    test(`requests follow-up suggestions in the active ${locale} locale`, async ({
+      page,
+      baseURL,
+    }) => {
+      await page
+        .context()
+        .addCookies([{ name: "locale", value: locale, url: baseURL! }]);
+      await page.route("**/api/suggestions/config", (route) =>
+        route.fulfill({ json: { enabled: true, max_suggestions: 3 } }),
+      );
+      const configLoaded = page.waitForResponse("**/api/suggestions/config");
+      await page.goto("/workspace/chats/new");
+      await configLoaded;
+      const textarea = page.locator('textarea[name="message"]');
+      await textarea.fill("test");
+      const requested = page.waitForRequest("**/api/threads/*/suggestions");
+      await textarea.press("Enter");
+      expect((await requested).postDataJSON()).toMatchObject({ locale });
+    });
+  }
+
   test("does not fetch follow-up suggestions when disabled in config", async ({
     page,
   }) => {

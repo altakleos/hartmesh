@@ -2386,6 +2386,7 @@ export function InputBox({
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         messages: recent,
+        locale,
         n: maxFollowupSuggestions,
         model_name: context.model_name ?? undefined,
       }),
@@ -2416,6 +2417,7 @@ export function InputBox({
     context.model_name,
     disabled,
     isMock,
+    locale,
     maxFollowupSuggestions,
     status,
     suggestionsConfigLoaded,
