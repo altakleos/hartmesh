@@ -103,12 +103,13 @@ def connect_account(bundle, person, label):
 
 def chat_turn(person, thread, synth, phase, expected):
     path = f"/api/langgraph/threads/{thread}"
+    nonce = uuid.uuid4().hex
     streamed = person.request(
         "POST",
         path + "/runs/stream",
         json={
             "assistant_id": "lead_agent",
-            "input": {"messages": [{"type": "human", "content": "acceptance:personal-sender:" + phase}]},
+            "input": {"messages": [{"type": "human", "content": f"acceptance:personal-sender:{phase}:{nonce}"}]},
             "context": {"mode": "flash", "model_name": "acceptance-model", "thinking_enabled": False, "subagent_enabled": False},
             "stream_mode": ["values"],
         },
@@ -134,8 +135,15 @@ def chat_turn(person, thread, synth, phase, expected):
     for entry in receipts:
         assert (entry["service_id"], entry["scope"], entry["owner_user_id"], entry["instance_id"], entry["origin"]) == ("gmail", "personal", person.user["id"], synth, "message")
     if receipts:
-        assert receipts[0]["call_id"] == receipts[1]["call_id"] and receipts[0]["connection_id"] == receipts[1]["connection_id"]
-    return {"user": person.user["id"], "run": run_id, "message": message_id, "connection": receipts[0]["connection_id"] if receipts else None, "outcomes": [entry["outcome"] for entry in receipts]}
+        assert receipts[0]["call_id"] == receipts[1]["call_id"] == "call_personal_" + nonce and receipts[0]["connection_id"] == receipts[1]["connection_id"]
+    return {
+        "user": person.user["id"],
+        "run": run_id,
+        "message": message_id,
+        "call": receipts[0]["call_id"] if receipts else None,
+        "connection": receipts[0]["connection_id"] if receipts else None,
+        "outcomes": [entry["outcome"] for entry in receipts],
+    }
 
 
 def test_signed_personal_senders(compose, session, tmp_path):

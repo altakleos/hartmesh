@@ -24,12 +24,13 @@ def module(name):
 def test_scripted_reply_requires_a_real_call_result_and_withheld_tool_when_absent():
     reply = runpy.run_path(str(ROOT / "docker/acceptance/provider.py"))["reply"]
     name = "my_gmail_get_message"
+    nonce = uuid4().hex
 
     def ask(phase, tools, tail=()):
-        return reply({"tools": [{"function": {"name": n}} for n in tools], "messages": [{"role": "user", "content": f"acceptance:personal-sender:{phase}"}, *tail]})
+        return reply({"tools": [{"function": {"name": n}} for n in tools], "messages": [{"role": "user", "content": f"acceptance:personal-sender:{phase}:{nonce}"}, *tail]})
 
     [call] = ask("read", [name])["tool_calls"]
-    assert call["function"]["name"] == name
+    assert call["function"]["name"] == name and call["id"] == "call_personal_" + nonce
     emitted = {"role": "assistant", "tool_calls": [call]}
     received = {"role": "tool", "tool_call_id": call["id"], "content": [{"type": "text", "text": "Personal notice for beta."}]}
     assert ask("read", [name], [emitted, received]) == {"content": "Personal notice for beta."}
