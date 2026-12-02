@@ -78,7 +78,12 @@ function open({
 const dialog = () => within(screen.getAllByRole("dialog").at(-1)!);
 beforeEach(() => {
   auth.id = "ana";
-  auth.permissions = ["threads:read", "threads:write"];
+  auth.permissions = [
+    "agents:write",
+    "threads:read",
+    "threads:write",
+    "threads:delete",
+  ];
   changed.mockReset();
   removed.mockReset();
   rs.mocked(synths.getSharing)
@@ -93,6 +98,23 @@ beforeEach(() => {
   rs.mocked(synths.deleteConversation).mockReset().mockResolvedValue({});
 });
 afterEach(cleanSynth);
+
+test("a participant without permission to change a synth can still read its people", () => {
+  auth.permissions = ["threads:read", "threads:write"];
+  open();
+  expect(dialog().getAllByRole("listitem")).toHaveLength(2);
+  expect(dialog().queryByRole("button", { name: copy.add })).toBeNull();
+  expect(
+    dialog().queryByRole("button", { name: removal.removeFromList }),
+  ).toBeNull();
+});
+test("a lone participant can delete with the thread delete permission", () => {
+  auth.permissions = ["threads:read", "threads:delete"];
+  open({ people: [ana] });
+  expect(
+    dialog().getByRole("button", { name: removal.removeFromList }),
+  ).toBeDefined();
+});
 
 test("lists who is in the conversation, the reader first, with who added them and when", () => {
   open();

@@ -410,7 +410,11 @@ test("only the owner of a synth from before the upgrade sees that folder", async
   expect(calls(`GET ${EARLIER}`)).toHaveLength(0);
 });
 test("earlier files and whole folders are saved to the library or deleted", async () => {
-  routes[`GET ${EARLIER}`] = listing(folder("reports"), file("old.txt"));
+  routes[`GET ${EARLIER}`] = listing(
+    folder("reports"),
+    file("old.txt"),
+    folder(".settings"),
+  );
   routes[`POST ${EARLIER}/save-to-library`] = () =>
     Response.json({
       library_path: "reports",
@@ -421,6 +425,7 @@ test("earlier files and whole folders are saved to the library or deleted", asyn
     Response.json({ complete: true, path: "reports" });
   show({ before_upgrade: true }, "before-upgrade");
   await screen.findByRole("button", { name: "reports/" });
+  expect(screen.getByRole("button", { name: ".settings/" })).toBeDefined();
   expect(screen.getByText(copy.files.beforeUpgradeNote("Nova"))).toBeDefined();
   const row = within(
     screen.getByRole("button", { name: "reports/" }).closest("li")!,

@@ -38,6 +38,10 @@ async def require_moved(files, instance):
         raise ResidentStartFailed(instance.name) from exc
 
 
+def home_is_full(quota):
+    return quota["available_bytes"] < SPACE_MIN_FREE_BYTES or quota["available_inodes"] < SPACE_MIN_FREE_INODES
+
+
 async def require_free_room(files, instance, reader_id=None):
     """Refuse a run whose Home is too full to work in, warm workspace or not.
 
@@ -52,7 +56,7 @@ async def require_free_room(files, instance, reader_id=None):
         raise ResidentFilesBusy(instance.name, cause=exc.cause) from exc
     except Exception as exc:
         raise ResidentStartFailed(instance.name) from exc
-    if quota["available_bytes"] < SPACE_MIN_FREE_BYTES or quota["available_inodes"] < SPACE_MIN_FREE_INODES:
+    if home_is_full(quota):
         from deerflow.agent_instances.areas import files_full
 
         raise await files_full(getattr(getattr(files, "registry", None), "_sf", None), instance, reader_id, ResidentFilesFull(instance.name))

@@ -257,6 +257,10 @@ export default function ChatPage() {
   const resident = useConversationDetails(binding?.id ?? null, {
     enabled: feature.known && feature.enabled && !!binding,
     refreshKey: `${thread.isLoading}:${agentRunRefusal?.sequence ?? 0}`,
+    fullRefusal:
+      agentRunRefusal?.refusal.reason === "files-full"
+        ? agentRunRefusal.sequence
+        : null,
   });
   const instance = resident.detail;
   const agentTarget: AgentTarget | undefined = instance
@@ -297,22 +301,6 @@ export default function ChatPage() {
     isOwner: instance !== null && isOwner(instance),
     owner: instance?.owner_id === null ? null : (ownerName ?? "…"),
   };
-  const refusedFull =
-    agentRunRefusal?.refusal.reason === "files-full"
-      ? agentRunRefusal.sequence
-      : null;
-  // Room is made outside this box, so it opens again when the person returns.
-  const [roomMade, setRoomMade] = useState<number | null>(null);
-  useEffect(() => {
-    if (refusedFull === null) return;
-    const release = () => setRoomMade(refusedFull);
-    const timer = setTimeout(release, 30_000);
-    window.addEventListener("focus", release);
-    return () => {
-      clearTimeout(timer);
-      window.removeEventListener("focus", release);
-    };
-  }, [refusedFull]);
   const sendBlock = binding
     ? conversationSendBlock({
         binding,
@@ -322,19 +310,23 @@ export default function ChatPage() {
         pendingLifecycle: resident.pending,
         kind: people.kind,
         left: people.left,
-        filesFull: refusedFull !== null && roomMade !== refusedFull,
+        filesFull: resident.filesFull,
       })
     : legacyCapabilities
       ? null
       : "loading";
   const agentDisabled = !legacyCapabilities && sendBlock !== null;
+  const mayAttachToSynth =
+    !!binding &&
+    hasCeiling(user?.permissions, "agents:write") &&
+    hasCeiling(user?.permissions, "threads:write");
   const attachedFiles = useConversationAttachments({
     instanceId: binding?.id ?? null,
     homeScope: instance?.home_id
       ? `${instance.home_id}:${instance.home_generation ?? instance.generation}`
       : undefined,
     threadId,
-    enabled: !!binding && !agentDisabled,
+    enabled: mayAttachToSynth && !agentDisabled,
     changed: () => {
       void resident.refresh();
     },
@@ -697,7 +689,7 @@ export default function ChatPage() {
                         synth={instance}
                         threadId={threadId}
                         reader={reader}
-                        changed={() => setRoomMade(refusedFull)}
+                        changed={() => void resident.refresh()}
                       />
                     )}
                   {browserEnabled && <BrowserTrigger />}
@@ -884,6 +876,7 @@ export default function ChatPage() {
                         {stop.message && <div role="alert">{stop.message}</div>}
                         {binding &&
                           agentRunRefusal &&
+                          agentRunRefusal.refusal.reason !== "files-full" &&
                           sendBlock !== "files-full" && (
                             <InstanceRunNotice
                               binding={binding}
@@ -894,6 +887,10 @@ export default function ChatPage() {
                         {binding &&
                           !agentRunRefusal &&
                           newestRun.notice &&
+                          (newestRun.notice.kind !== "refusal" ||
+                            newestRun.notice.refusal.reason !== "files-full" ||
+                            (sendBlock !== "files-full" &&
+                              instance?.home?.files_full === undefined)) &&
                           (newestRun.notice.kind === "service" ? (
                             <p role="alert">
                               {t.agentInstances.interruptedByService}
@@ -921,10 +918,12 @@ export default function ChatPage() {
                         <InputBox
                           allowStop={stop.allowed}
                           stopDisabled={stop.busy}
-                          allowAttachments={legacyCapabilities || !!binding}
+                          allowAttachments={
+                            legacyCapabilities || mayAttachToSynth
+                          }
                           conversationFilePicker={
                             legacyCapabilities ||
-                            (!!binding && !!instance && !agentDisabled)
+                            (mayAttachToSynth && !!instance && !agentDisabled)
                           }
                           attachmentsUnavailable={filesUnavailable}
                           storageRefusal={runRefusal}
