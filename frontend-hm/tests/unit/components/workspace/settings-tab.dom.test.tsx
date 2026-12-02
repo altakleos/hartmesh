@@ -3,6 +3,7 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 
 const state = rs.hoisted(() => ({
   held: false,
+  role: "user",
   connections: true,
   push: rs.fn(),
   refresh: rs.fn(),
@@ -16,7 +17,7 @@ rs.mock("@/core/auth/AuthProvider", () => ({
   useAuth: () => ({
     user: {
       id: "owner-1",
-      system_role: "user",
+      system_role: state.role,
       permissions: ["agents:read", "agents:write", "memory:read"],
     },
   }),
@@ -45,7 +46,13 @@ rs.mock("@/components/workspace/person-name", () => ({
 }));
 rs.mock("@/core/people/hooks", () => ({ usePeople: () => new Map() }));
 rs.mock("@/core/models/hooks", () => ({ useModels: () => ({ models: [] }) }));
-rs.mock("@/core/agent-instances/api", { spy: true });
+rs.mock("@/core/agent-instances/api", () => ({
+  ...rs.requireActual<typeof api>("@/core/agent-instances/api"),
+  changeInstanceLifecycle: rs.fn(),
+  getInstanceMemory: rs.fn(),
+  renameInstance: rs.fn(),
+  request: rs.fn(),
+}));
 rs.mock("@/core/agent-instances/synths", { spy: true });
 
 import { DeletedAgentNavigation } from "@/components/workspace/instances/delete-agent-dialog";
@@ -90,6 +97,7 @@ const sent = () =>
   rs.mocked(api.changeInstanceLifecycle).mock.calls.map((call) => call[1]);
 beforeEach(() => {
   state.held = false;
+  state.role = "user";
   state.connections = true;
   state.push.mockReset();
   state.refresh.mockReset();
@@ -470,3 +478,52 @@ test("switches belonging to a reader remain removable during an installation hol
       .hasAttribute("disabled"),
   ).toBe(true);
 });
+
+test.each([
+  [
+    "user",
+    "not-connected",
+    "There is no Gmail connection to change. The page now shows the current state.",
+  ],
+  [
+    "admin",
+    "service-off",
+    "Gmail is switched off. Switch it on under Services first.",
+  ],
+  ["user", "unexpected", enUS.connections.actionFailed],
+])(
+  "shows the %s the current result of a refused personal grant (%s)",
+  async (role, reason, message) => {
+    state.role = role;
+    let exists = true;
+    rs.mocked(api.request).mockImplementation(async (url, init) => {
+      if (init?.method === "PUT") {
+        exists = reason !== "not-connected";
+        throw new api.InstanceApiError(409, "", reason);
+      }
+      return {
+        connections:
+          String(url).endsWith("/my-connections") && exists
+            ? [
+                {
+                  name: "Gmail",
+                  service_id: "gmail",
+                  account_label: null,
+                  state: "connected",
+                  limited: false,
+                  granted: false,
+                },
+              ]
+            : [],
+      };
+    });
+    show({ access: "shared" });
+    const control = { name: "Let Researcher use your Gmail" };
+    fireEvent.click(await screen.findByRole("switch", control));
+    expect(await screen.findByText(message)).toBeTruthy();
+    if (reason === "not-connected")
+      await waitFor(() =>
+        expect(screen.queryByRole("switch", control)).toBeNull(),
+      );
+  },
+);

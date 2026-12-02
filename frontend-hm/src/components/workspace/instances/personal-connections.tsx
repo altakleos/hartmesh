@@ -10,9 +10,10 @@ import {
   usePersonalGrants,
 } from "@/core/agent-instances/connections";
 import type { SynthView } from "@/core/agent-instances/synths";
+import { useAuth } from "@/core/auth/AuthProvider";
+import { refusal, useConnectionCopy } from "@/core/connections/hooks";
 import { fill, valueIn } from "@/core/connections/presentation";
 import { useAgentInstances } from "@/core/features";
-import { useI18n } from "@/core/i18n/hooks";
 
 type Synth = Pick<
   SynthView,
@@ -36,7 +37,8 @@ function Controls({
   instance: Synth;
   grants: ReturnType<typeof usePersonalGrants>;
 }) {
-  const { t } = useI18n();
+  const { t, fmt } = useConnectionCopy();
+  const { user } = useAuth();
   const feature = useAgentInstances();
   const client = useQueryClient();
   const copy = t.connections.synth;
@@ -56,19 +58,24 @@ function Controls({
         await client.invalidateQueries({ queryKey: grants.key });
     } catch (cause) {
       if (owner.signal.aborted) return;
-      const reason = cause instanceof InstanceApiError ? cause.reason : null;
+      const failure = cause instanceof InstanceApiError ? cause : undefined;
+      const reason = failure?.reason;
       if (reason === "not-available" || reason === "unavailable")
         setError(t.synths.refusals[reason]);
-      else if (reason && Object.hasOwn(t.connections.refusals, reason))
+      else
         setError(
-          fill(
-            t.connections.refusals[
-              reason
-            ] ?? t.agentInstances.connections.loadFailed,
+          fmt(
+            refusal(
+              t.connections,
+              reason,
+              user?.system_role === "admin",
+              failure?.extra,
+            ),
             { service: name },
           ),
         );
-      else setError(t.agentInstances.connections.loadFailed);
+      if (reason === "not-connected")
+        await client.invalidateQueries({ queryKey: grants.key, exact: true });
     } finally {
       if (!owner.signal.aborted) {
         live.current = null;
