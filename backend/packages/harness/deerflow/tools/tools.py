@@ -292,6 +292,7 @@ def get_available_tools(
             from deerflow.config.extensions_config import ExtensionsConfig
             from deerflow.mcp.cache import get_cached_mcp_tools, refresh_mcp_cache_if_active
 
+            extensions_config = ExtensionsConfig()
             try:
                 extensions_config = ExtensionsConfig.from_file()
             except Exception as exc:
@@ -338,16 +339,29 @@ def get_available_tools(
                     personal_config = personal_config.model_copy(update={"mcp_servers": available_servers})
                 mcp_tools = [*mcp_tools, *personal_tools]
                 extensions_config = extensions_config.model_copy(update={"mcp_servers": {**extensions_config.mcp_servers, **personal_config.mcp_servers}})
-                if mcp_plugins is not None:
-                    from deerflow.capabilities.runtime import filter_mcp_plugins
+            from deerflow.mcp.service_tools import get_service_connection_tools
+            from deerflow.runtime.user_context import resolve_runtime_user_id
 
-                    mcp_tools = filter_mcp_plugins(mcp_tools, mcp_plugins, extensions_config)
+            try:
+                stored_tools, stored = get_service_connection_tools(resolve_runtime_user_id(None), extensions_config.mcp_servers.keys())
+            except Exception as exc:
+                # A problem reaching the catalogue must not hide working file-based connections.
+                logger.warning("Could not load service connection tools (%s)", type(exc).__name__)
+            else:
+                mcp_tools = [*mcp_tools, *stored_tools]
+                extensions_config = extensions_config.model_copy(update={"mcp_servers": {**extensions_config.mcp_servers, **stored.mcp_servers}})
+            if mcp_plugins is not None:
+                from deerflow.capabilities.runtime import filter_mcp_plugins
+
+                mcp_tools = filter_mcp_plugins(mcp_tools, mcp_plugins, extensions_config)
         except ImportError:
             logger.warning("MCP module not available. Install 'langchain-mcp-adapters' package to enable MCP tools.")
         except Exception:
             # Tool caching, pool cleanup and plugin filtering raise ordinary
             # exceptions whose messages are safe and needed for debugging.
             logger.exception("Failed to get cached MCP tools")
+            if mcp_plugins is not None:
+                mcp_tools = []
 
     # Add invoke_acp_agent tool if any ACP agents are configured
     acp_tools: list[BaseTool] = []

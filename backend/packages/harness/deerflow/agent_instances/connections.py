@@ -148,18 +148,32 @@ class CompanyConnection:
     reason: str | None
     server: McpServerConfig = field(repr=False)
     stored: dict = field(repr=False)
+    catalogue: dict | None = field(default=None, repr=False)
 
 
 def _selector(name, identity, binding):
     return hashlib.sha256(json.dumps([name, identity, binding], ensure_ascii=True).encode()).hexdigest()
 
 
-def _connections(raw):
+def _stored_company_definitions():
+    from deerflow.mcp.service_connections import get_connection_store
+
+    if get_connection_store() is None:
+        return {}
+    from deerflow.mcp.service_connections import stored_definitions
+
+    return stored_definitions()
+
+
+def _connections(raw, *, include_stored=True):
     servers = _object(raw, "mcpServers")
     try:
         effective = validate_raw_extensions_config(raw).mcp_servers
     except (ValueError, TypeError):
         raise _conflict("not-available") from None
+    catalogue = {name: item for name, item in (_stored_company_definitions() if include_stored else {}).items() if name not in servers}
+    effective = {**effective, **catalogue}
+    servers = {**servers, **{name: definition.model_dump() for name, definition in catalogue.items()}}
     identities = {name: installation_id(name, definition) for name, definition in servers.items()}
     counts = Counter(identities.values())
     bindings = {name: binding_id(definition) for name, definition in servers.items()}
@@ -168,13 +182,14 @@ def _connections(raw):
         identity = identities[name]
         binding = bindings[name]
         selector = _selector(name, identity, binding)
-        reason = _reason(effective[name])
+        data = catalogue[name].service_connection if name in catalogue else None
+        reason = (data and data["unusable"]) or _reason(effective[name])
         metadata = definition.get("capability", {})
         if not isinstance(metadata, dict) or (BINDING_SECRET in metadata and not binding) or ("id" in metadata and (not isinstance(metadata["id"], str) or not metadata["id"].strip())):
             reason = "not-available"
         elif counts[identity] != 1 or (binding and binding_counts[binding] != 1):
             reason = "ambiguous"
-        yield CompanyConnection(name, selector, binding, reason, effective[name], definition)
+        yield CompanyConnection(name, selector, binding, reason, effective[name], definition, data)
 
 
 def _current():
@@ -192,13 +207,27 @@ def granted_connections(instance):
     return [item for item in _connections(raw) if item.binding and not item.reason and _known_grant(entries.get(item.binding))]
 
 
-def list_connections(instance, *, manager):
+def list_connections(instance, *, manager, administrator=False):
     """The company connections as one person sees them: ``manager`` is True for the synth's owner,
     who sees every connection and its switch; everyone else sees only the ones switched on."""
     raw = _current()
     entries = _grants(raw, instance)
     result = []
-    for item in _connections(raw):
+    items = list(_connections(raw))
+    labels = {}
+    if manager and administrator:
+        row_ids = [item.catalogue["connection_id"] for item in items if item.catalogue]
+        if row_ids:
+            from sqlalchemy import select
+
+            from deerflow.mcp.service_connections import get_connection_store
+            from deerflow.persistence.service_connections.model import ServiceConnectionRow
+
+            store = get_connection_store()
+            if store:
+                with store.transaction() as db:
+                    labels = dict(db.execute(select(ServiceConnectionRow.id, ServiceConnectionRow.account_label).where(ServiceConnectionRow.scope == "company", ServiceConnectionRow.id.in_(row_ids))).all())
+    for item in items:
         record = entries.get(item.binding)
         given = item.binding is not None and _known_grant(record)
         if not manager and (not given or item.reason):
@@ -207,15 +236,17 @@ def list_connections(instance, *, manager):
             host = urlsplit(item.stored.get("url") or "").hostname or ""
         except ValueError:
             host = ""
-        view = {"name": item.name, "host": host}
+        view = {"name": item.name, "host": host, "service_name": item.catalogue["label"].removesuffix(" (company)") if item.catalogue else None}
         if manager:
             view.update(
                 id=item.selector,
+                service_id=item.catalogue["service_id"] if item.catalogue else None,
+                account_label=labels.get(item.catalogue["connection_id"]) if item.catalogue else None,
                 description=item.stored.get("description") or "",
                 given=given,
                 given_at=record["given_at"] if given else None,
                 given_by=record["given_by"] if given else None,
-                can_give=item.reason in {None, "switched-off"},
+                can_give=item.reason in {None, "switched-off", "needs-reconnect"},
                 reason=item.reason,
             )
         result.append(view)
@@ -225,7 +256,7 @@ def list_connections(instance, *, manager):
 def connection_recipients(raw):
     """Project grants for a current connection. The caller filters deleted instances."""
     agents = _object(_object(raw, "agentConnections"), "agents")
-    names = {item.binding: item.name for item in _connections(raw) if item.binding and item.reason != "ambiguous"}
+    names = {item.binding: item.name for item in _connections(raw, include_stored=False) if item.binding and item.reason != "ambiguous"}
     recipients = {}
     for instance_id, entries in agents.items():
         if isinstance(entries, dict):
@@ -267,7 +298,7 @@ def change_grant(instance, selector, actor_id, *, give):
         entries = _grants(raw, instance, create=give)
         key = target.binding
         if give:
-            if target.reason not in {None, "switched-off"}:
+            if target.reason not in {None, "switched-off", "needs-reconnect"}:
                 raise _conflict(target.reason)
             if key is None:
                 metadata = target.stored.setdefault("capability", {})

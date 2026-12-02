@@ -26,6 +26,10 @@ from deerflow.utils.file_io import run_file_io
 logger = logging.getLogger(__name__)
 
 _GUIDANCE = {
+    "needs-reconnect": "The company connection needs reconnecting. Ask an administrator to reconnect it in Settings > Connections.",
+    "no-longer-offered": "This service is no longer offered.",
+    "busy": "The connection was being renewed and the wait ran out, so nothing was sent. Try again in a moment. The connection does not need reconnecting; do not tell the person to reconnect it.",
+    "tool-not-offered": "This connection does not offer that action.",
     "not-given": "The owner of this synth switched this connection off for it.",
     "removed": "An administrator removed this connection.",
     "switched-off": "An administrator switched this connection off.",
@@ -51,9 +55,10 @@ _GUIDANCE = {
 
 
 class ConnectionRefused(RuntimeError):
-    def __init__(self, reason):
+    def __init__(self, reason, *, guidance=None, tool_artifact=None):
         self.reason = reason
-        self.guidance = _GUIDANCE.get(reason, "This connection cannot currently be used. Ask its administrator to check the configuration.")
+        self.tool_artifact = tool_artifact
+        self.guidance = guidance or _GUIDANCE.get(reason, "This connection cannot currently be used. Ask its administrator to check the configuration.")
         super().__init__(self.guidance)
 
 
@@ -119,6 +124,29 @@ class InstanceConnectionTool(BaseTool):
     connection_id: str
     connection_name: str
     remote_name: str
+    service_id: str | None = None
+    service_name: str | None = None
+
+    def _refusal(self, reason, cause=None):
+        if not self.service_id:
+            return ConnectionRefused(reason)
+        from deerflow.config.ui_config import DEFAULT_PRODUCT_NAME
+        from deerflow.mcp.service_connections import ServiceConnectionUnavailable, get_connection_store
+
+        if isinstance(cause, ServiceConnectionUnavailable):
+            reason = "needs-reconnect" if cause.reason == "client-replaced" else cause.reason
+            if reason in _GUIDANCE and cause.tool_artifact:
+                return ConnectionRefused(reason, guidance=cause.guidance, tool_artifact=cause.tool_artifact)
+        name = self.service_name or self.connection_name
+        if reason == "needs-reconnect":
+            product = getattr(get_connection_store(), "product_name", DEFAULT_PRODUCT_NAME)
+            card = {"kind": "reconnect", "service_id": self.service_id, "service_name": name, "scope": "company", "owner_user_id": None}
+            return ConnectionRefused(
+                reason, guidance=f"{name} was not used: the company's {name} connection needs reconnecting. An administrator can reconnect it in {product} on the web, under Settings > Connections.", tool_artifact={"connection_card": card}
+            )
+        if reason in {"busy", "no-longer-offered", "tool-not-offered", "removed", "switched-off", "unreachable"}:
+            return ConnectionRefused(reason, guidance=ServiceConnectionUnavailable(reason, service=name).guidance)
+        return ConnectionRefused(reason)
 
     def _run(self, *args, **kwargs):
         raise ConnectionRefused("not-available")
@@ -148,7 +176,9 @@ class InstanceConnectionTool(BaseTool):
         if not isinstance(journal, RunJournal) or not isinstance(input, dict) or input.get("type") != "tool_call" or not isinstance(input.get("id"), str) or not input["id"]:
             raise ConnectionRefused("audit-unavailable")
         origin = execution.connection_origin
-        event = {"call_id": input["id"], "connection_id": self.connection_id, "connection_name": self.connection_name, "instance_id": self.instance_id, "origin": origin.kind}
+        event = {"scope": "company", "call_id": input["id"], "connection_id": self.connection_id, "connection_name": self.connection_name, "instance_id": self.instance_id, "origin": origin.kind}
+        if self.service_id:
+            event.update(service_id=self.service_id, service_name=self.service_name)
         if origin.package:
             event["package"] = origin.package
 
@@ -164,7 +194,7 @@ class InstanceConnectionTool(BaseTool):
             try:
                 item = await run_file_io(current_grant, self.instance_id, self.connection_id)
             except AgentConflict as exc:
-                raise ConnectionRefused(exc.reason or "changed") from None
+                raise self._refusal(exc.reason or "changed") from None
             except (OSError, ValueError, RuntimeError):
                 raise ConnectionRefused("changed") from None
             if item.name != self.connection_name:
@@ -179,7 +209,11 @@ class InstanceConnectionTool(BaseTool):
             item = await resolve()
             result = await get_company_server_tools(item.name, expected_definition=item.server)
             if result.reason or result.definition != item.server:
-                raise ConnectionRefused(result.reason or "changed")
+                raise self._refusal(result.reason or "changed", getattr(result, "unavailable", None))
+            if item.catalogue:
+                allowed = item.catalogue["allowed_tools"]
+                if allowed is not None and self.remote_name not in allowed:
+                    raise self._refusal("tool-not-offered")
             matches = [tool for tool in result.tools if _original_name(tool, item) == self.remote_name]
             if len(matches) != 1:
                 raise ConnectionRefused("tool-removed" if not matches else "changed")
@@ -199,7 +233,9 @@ class InstanceConnectionTool(BaseTool):
             reason = exc.reason if exc.reason in _GUIDANCE else "not-available"
             if reason != "audit-unavailable":
                 await record("refused", reason)
-            raise ConnectionRefused(reason) from None
+            if isinstance(exc, ConnectionRefused) and exc.reason == reason:
+                raise
+            raise self._refusal(reason) from None
 
         except Exception:
             # Storage and authority failures can include private configuration
@@ -216,6 +252,13 @@ class InstanceConnectionTool(BaseTool):
             from deerflow.mcp.discovery_errors import discovery_failure
             from deerflow.mcp.oauth import McpOAuthReauthorizationRequired
 
+            if self.service_id:
+                from deerflow.mcp.service_connections import ServiceConnectionUnavailable
+
+                if isinstance(exc, ServiceConnectionUnavailable):
+                    refused = self._refusal(exc.reason, exc)
+                    await record("refused", refused.reason)
+                    raise refused from None
             reason = {"timeout": "timed-out", "unreachable": "unreachable", "refused": "refused"}.get(discovery_failure(exc), "error")
             if isinstance(exc, McpOAuthReauthorizationRequired):
                 reason = "needs-new-token"
@@ -255,6 +298,8 @@ async def issue_connection_tools(execution):
                 connection_id=item.binding,
                 connection_name=item.name,
                 remote_name=_original_name(remote, item),
+                service_id=item.catalogue["service_id"] if item.catalogue else None,
+                service_name=item.catalogue["label"].removesuffix(" (company)") if item.catalogue else None,
             )
             tools.append(tag_mcp_tool(wrapper, server_name=item.name, transport=item.server.type))
     return tools, names

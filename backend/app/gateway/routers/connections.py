@@ -1,5 +1,7 @@
 """Session-scoped configuration of services from the packaged catalogue."""
 
+from typing import Annotated, Literal
+
 from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
@@ -79,3 +81,27 @@ async def clear_client(client_key: str, request: Request):
     service, _ = await _administrator(request)
     await run_drained_write("clear connection client", service.clear_client, (Refusal,), client_key)
     return Response(status_code=204)
+
+
+@router.put("/{service_id}/key")
+async def save_company_key(service_id: str, body: dict[str, Annotated[str, Field(strict=True, min_length=1, max_length=2000)]], request: Request):
+    from app.connections.probes import InvalidConnectionFields, put_key
+
+    service, actor = await _administrator(request)
+    try:
+        return await put_key(service, service_id, actor, body)
+    except InvalidConnectionFields:
+        raise HTTPException(422, "Invalid connection fields.") from None
+
+
+@router.post("/{service_id}/check")
+async def check_service_connection(service_id: str, scope: Literal["personal", "company"], request: Request):
+    from app.connections.probes import check
+
+    caller = await connection_caller(request)
+    service = getattr(request.app.state, "connection_service", None)
+    if service is None or service.reason in {"no-secret", "no-database"}:
+        raise unavailable(service.reason if service else "no-database")
+    if scope == "company" and not await is_admin_user(request):
+        raise NotAdministrator()
+    return await check(service, service_id, scope, str(caller.id))

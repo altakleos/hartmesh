@@ -1312,6 +1312,12 @@ async def _company_lookup(name: str, expected_snapshot: str, fresh: bool, stoppe
 
 async def get_company_server_tools(server_name: str, *, expected_definition: McpServerConfig, fresh: bool = False) -> CompanyServerTools:
     """Read one stored remote connection; a fresh probe also bypasses successful cache entries."""
+    if getattr(expected_definition, "service_connection", None):
+        from deerflow.mcp.service_connections import StoredConnectionDefinition, discover_service_connection
+
+        # A file declaring the extra field is still an ordinary file definition.
+        if isinstance(expected_definition, StoredConnectionDefinition):
+            return await discover_service_connection(server_name, expected_definition=expected_definition, fresh=fresh)
     from deerflow.mcp.discovery_errors import discovery_failure
 
     # A cancelled session may need asynchronous cleanup. Retain it and avoid
