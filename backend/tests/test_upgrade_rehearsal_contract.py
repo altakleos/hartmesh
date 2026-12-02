@@ -54,6 +54,7 @@ from _compose_upgrade_rehearsal import (
     live,
     main,
     message_digest,
+    message_observation,
     message_problems,
     migration_line,
     mounts_below,
@@ -574,8 +575,10 @@ def test_a_tree_lists_files_folders_and_the_record_and_a_probe_reads_the_phase(t
     assert listing_["files"]["uploads/input.txt"] == [2, hashlib.sha256(b"in").hexdigest()]
     assert listing_["dirs"] == sorted([".agent-skill-packages", ".agent-skill-packages/p", ".before-upgrade-moving", "outputs", "uploads"])
     assert listing_["record"] == {"phase": "moving"}
-    assert probe(volume) == {"phase": "moving", "staging": [".before-upgrade-moving"]}
-    assert probe(volume_at(tmp_path / "w")) == {"phase": None, "staging": []}
+    assert probe(volume) == {"phase": "moving", "staging": [".before-upgrade-moving"], "staged_entries": 0}
+    (volume / "data" / ".before-upgrade-moving" / "already-moved.txt").write_text("moved", encoding="utf-8")
+    assert probe(volume) == {"phase": "moving", "staging": [".before-upgrade-moving"], "staged_entries": 1}
+    assert probe(volume_at(tmp_path / "w")) == {"phase": None, "staging": [], "staged_entries": 0}
     (tmp_path / "w" / "control" / "synth-upgrade-move.json").write_text("{", encoding="utf-8")
     assert probe(tmp_path / "w")["phase"] == "unreadable" and tree(tmp_path / "w")["record"] == "unreadable"
 
@@ -586,7 +589,7 @@ def test_the_host_runs_the_module_as_a_script_with_only_the_standard_library(tmp
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout)["files"] == {"a.txt": [1, hashlib.sha256(b"a").hexdigest()]}
     result = subprocess.run([sys.executable, "-I", str(HELPER), "probe", str(volume)], capture_output=True, text=True, cwd=tmp_path)
-    assert json.loads(result.stdout) == {"phase": None, "staging": []}
+    assert json.loads(result.stdout) == {"phase": None, "staging": [], "staged_entries": 0}
 
 
 def test_fill_writes_until_no_block_is_left_and_keeps_the_owner_of_the_data(tmp_path, monkeypatch):
@@ -677,7 +680,11 @@ def test_pending_space_operations_protected_marks_and_telegram_threads_are_one_r
     statement = pending_space_operation_sql("space", "b" * 32, "user", {"action": "backup", "backup_id": "c" * 32})
     assert "INSERT INTO storage_space_file_operations (space_id, operation_id, actor_kind, actor_id, generation, phase, request, result, created_at)" in statement
     assert "(SELECT generation FROM storage_spaces WHERE id = 'space')" in statement and statement.endswith("SELECT count(*) FROM added")
-    assert protected_mark_sql("thread") == "WITH added AS (INSERT INTO agent_protected_contexts (thread_id) VALUES ('thread') RETURNING thread_id) SELECT count(*) FROM added"
+    assert protected_mark_sql("thread") == (
+        "WITH added AS (INSERT INTO agent_protected_contexts (thread_id) VALUES ('thread') "
+        "ON CONFLICT (thread_id) DO NOTHING RETURNING thread_id) SELECT count(*) FROM "
+        "(SELECT thread_id FROM added UNION SELECT thread_id FROM agent_protected_contexts WHERE thread_id = 'thread') AS marks"
+    )
     marked = telegram_thread_sql("thread", "json")
     assert '\'{"channel_source": {"provider": "telegram"}}\'::jsonb)::json WHERE thread_id = \'thread\'' in marked
     assert telegram_thread_sql("thread", "jsonb").count("::jsonb)::jsonb") == 1
@@ -752,6 +759,8 @@ def test_interrupted_first_starts_come_before_the_upgrade_that_is_kept_and_each_
     assert "'--scale', 'storage-init=0'" in source_of("start_without_storage_init")
     killing = source_of("gateway_killed_during_file_move")
     assert "'kill', '-s', 'SIGKILL', 'gateway'" in killing and "raise NotExercised" in killing
+    assert "'up', '-d', 'gateway'" in killing, "starting the proxy waits for a healthy Gateway"
+    assert "at_kill['staged_entries']" in killing, "the post-kill probe must find a partially moved Home"
 
 
 def test_the_running_images_are_asserted_after_every_start_of_a_phase():
@@ -787,6 +796,7 @@ def test_only_a_run_waits_for_agent_execution_and_an_installation_without_agents
 def test_a_resize_that_fails_still_brings_the_stack_back():
     source = source_of("finish_waiting_moves")
     assert source.index("try:") < source.index("'resize'") < source.index("finally:") < source.index("bring_up(r, r.candidate, 'candidate-after-resize')")
+    assert source.index("'after-settle'") < source.index("stop(r, r.candidate")
 
 
 def test_every_observation_is_refused_when_it_shows_nothing():
@@ -925,6 +935,23 @@ def test_an_observation_must_hold_the_saved_data_and_may_hold_more_unless_exact(
     del dropped["conversations"]["assistant"]
     dropped["conversations"]["other"] = {}
     assert observation_problems(saved, dropped, exact=False) == ["the conversations or agents differ from the saved observation"]
+
+
+def test_synth_upgrade_compares_every_public_message_and_restore_keeps_host_context():
+    reminder = {"type": "system", "content": "date", "additional_kwargs": {"dynamic_context_reminder": True}}
+    public = [
+        {"type": "human", "content": "a", "additional_kwargs": {"hide_from_ui": True}},
+        {"type": "system", "content": "ordinary system message"},
+    ]
+    before = observation(**message_observation([public[0], reminder, public[1]]))
+    current = observation(**message_observation(public))
+    assert before["conversations"]["assistant"]["hidden_context"] == [1]
+    assert observation_problems(before, current, exact=False, hide_legacy_context=True) == []
+    assert observation_problems(before, current, exact=True)
+    assert observation_problems(before, before, exact=True) == []
+    assert observation_problems(before, before, exact=False, hide_legacy_context=True)
+    for changed in (public[1:], list(reversed(public)), [*public, public[0]]):
+        assert observation_problems(before, observation(**message_observation(changed)), exact=False, hide_legacy_context=True)
 
 
 def test_quiesce_must_unmount_every_space_of_the_inventory_and_leave_nothing_busy():

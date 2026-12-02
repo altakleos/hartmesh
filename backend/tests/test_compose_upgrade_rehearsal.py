@@ -72,7 +72,7 @@ from _compose_upgrade_rehearsal import (
     listing_problems,
     live,
     log_lines,
-    message_digest,
+    message_observation,
     migration_line,
     mounts_below,
     move_problems,
@@ -434,7 +434,7 @@ def observe(r, *, homes=True):
         listed = reader.request("GET", f"/api/threads/{thread}/presented-files").json()["files"]
         paths = list(dict.fromkeys([*artifacts, *(item["path"] for item in listed if item["available"])]))
         conversations[label] = {
-            "messages": [message_digest(message) for message in values["messages"]],
+            **message_observation(values["messages"]),
             "artifacts": artifacts,
             "receipts": receipts(listed),
             "links": {path: digest(reader.request("GET", f"/api/threads/{thread}/artifacts/{path.lstrip('/')}").content) for path in paths},
@@ -668,28 +668,37 @@ def start_without_storage_init(r):
 def gateway_killed_during_file_move(r):
     """Kill the Gateway while the Home with the most entries is moving, start again, and compare with the expected move."""
     name = max(live(), key=lambda label: AGENTS[label].bulk)
-    result = r.candidate.run("up", "-d", check=False, timeout=1200)
-    assert result.returncode == 0, result.stderr[-3000:]
+    # Starting nginx would wait for a healthy Gateway, which finishes the move during startup.
+    r.candidate.run("up", "-d", "gateway", timeout=1200)
+    gateway = r.candidate.run("ps", "--no-trunc", "--quiet", "gateway").stdout.strip()
+    assert len(gateway) == 64, "the Gateway is not running"
+    (container,) = json.loads(r.candidate.invoke(["docker", "inspect", gateway]).stdout)
+    assert container["Config"]["Image"] == r.images["candidate"]["backend"]
     deadline, seen = time.monotonic() + 900, None
     while time.monotonic() < deadline:
         seen = probe(r, name)
-        if seen["phase"] in ("moving", "placing", "complete"):
+        if seen["phase"] == "complete" or (seen["phase"] in ("moving", "placing") and seen["staged_entries"]):
             break
         time.sleep(0.05)
-    r.candidate.run("kill", "-s", "SIGKILL", "gateway", check=False)
+    r.candidate.run("kill", "-s", "SIGKILL", "gateway")
+    (container,) = json.loads(r.candidate.invoke(["docker", "inspect", gateway]).stdout)
+    assert not container["State"]["Running"] and container["State"]["ExitCode"] == 137, container["State"]
     at_kill = probe(r, name)
+    interruption = {"home": name, "seen_before_kill": seen, "at_kill": at_kill, "gateway": gateway, "gateway_exit": container["State"]["ExitCode"]}
+    r.write("move-interruption.json", interruption)
     (r.directory / "logs-before-kill.log").write_text(r.candidate.logs(), encoding="utf-8")
     bring_up(r, r.candidate, "candidate-after-kill")
     wait_ready(r.candidate)
+    assert running_images(r.candidate) == r.images["candidate"]
     _logs, unsettled = wait_for_moves(r, r.candidate, "after-kill")
     current = trees(r)
     problems = [f"move not settled: {item}" for item in unsettled] + moved_homes_problems(r, current)
     if staging_left := [path for path in current[name]["dirs"] if path.startswith(".before-upgrade-moving")]:
         problems.append(f"the staging folder remains: {staging_left}")
     assert not problems, problems
-    if seen is None or seen["phase"] not in ("moving", "placing"):
-        raise NotExercised(f"the Gateway was killed when the record of {name} said {seen!r}: the move was not interrupted")
-    return {"home": name, "seen_before_kill": seen, "at_kill": at_kill}
+    if at_kill["phase"] not in ("moving", "placing") or not at_kill["staged_entries"]:
+        raise NotExercised(f"the Gateway was killed when the record of {name} said {at_kill!r}: no partially moved Home remained")
+    return interruption
 
 
 # Checks after the upgrade -------------------------------------------------------------------------------------------
@@ -753,7 +762,8 @@ def check_over_limit_lines(r, logs, status):
     synth = status["spaces"]["synth"]
     key, used = int(r.env["HARTMESH_SYNTHS"]), synth["in_use"]
     found = [one_line(logs, "is below the", over_limit_line(key, used), once=False)]
-    surplus = surplus_line(key, used, synth["prepared"], synth["free"])
+    # Above the limit, the empty verified slots are all classified as surplus.
+    surplus = surplus_line(key, used, synth["prepared"], status["surplus"]["synth"])
     if surplus is None:
         assert not log_lines(logs, "free synth space"), log_lines(logs, "free synth space")
     else:
@@ -867,7 +877,9 @@ def finish_waiting_moves(r):
     deadline = time.monotonic() + 180
     while time.monotonic() < deadline and any(probe(r, name)["phase"] != "complete" for name in settled):
         time.sleep(5)
+    settled_logs = gateway_logs(r, r.candidate, "after-settle")
     full = [name for name, agent in live().items() if agent.expect.waits == "full"]
+    resized_logs = ""
     if full:
         stop(r, r.candidate, "candidate-before-resize")
         try:
@@ -884,13 +896,14 @@ def finish_waiting_moves(r):
         deadline = time.monotonic() + MOVE_TIMEOUT
         while time.monotonic() < deadline and any(probe(r, name)["phase"] != "complete" for name in full):
             time.sleep(5)
-    logs = gateway_logs(r, r.candidate, "after-waiting-moves")
+        resized_logs = gateway_logs(r, r.candidate, "after-waiting-moves")
     current = trees(r)
     problems += moved_homes_problems(r, current, names=[*settled, *full])
-    for name in [*settled, *full]:
-        entries = len(top_entries(r.saved["trees"][name]))
-        if not log_lines(logs, moved_line(r.homes[name]["id"], entries)):
-            problems.append(f"{name}: no line {moved_line(r.homes[name]['id'], entries)!r}")
+    for names, logs in ((settled, settled_logs), (full, resized_logs)):
+        for name in names:
+            expected = moved_line(r.homes[name]["id"], len(top_entries(r.saved["trees"][name])))
+            if len(log_lines(logs, expected)) != 1:
+                problems.append(f"{name}: expected one line {expected!r}, found {log_lines(logs, expected)}")
     assert not problems, problems
     return outcome
 
@@ -1132,8 +1145,11 @@ def test_phase_3_existing_data_works_on_the_candidate(rehearsal):
 
 def _existing_data_unchanged(r, current):
     """Conversations and presented files as saved; Homes unchanged unless the upgrade moves their files."""
-    problems = observation_problems({**r.saved["phase_1"], "homes": {}}, observe(r, homes=False), exact=False)
-    if not (r.upgrades_agents and r.data == "agents"):
+    observed = observe(r, homes=False)
+    r.write("stored-files-after-upgrade.json", observed)
+    moving = r.upgrades_agents and r.data == "agents"
+    problems = observation_problems({**r.saved["phase_1"], "homes": {}}, observed, exact=False, hide_legacy_context=moving)
+    if not moving:
         for name, saved in r.saved["trees"].items():
             problems += [f"{name} Home: {problem}" for problem in tree_problems(saved, current[name])]
     assert not problems, problems

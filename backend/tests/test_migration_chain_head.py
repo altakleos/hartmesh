@@ -86,6 +86,7 @@ PUBLISHED_FIXTURES = [
     "release_59_ancestry.json",
     "release_60_ancestry.json",
     "release_87_ancestry.json",
+    "release_90_ancestry.json",
 ]
 
 

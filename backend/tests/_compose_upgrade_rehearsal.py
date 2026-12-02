@@ -625,11 +625,15 @@ def probe(volume: Path) -> dict:
     except (OSError, ValueError):
         phase = "unreadable"
     data = Path(volume) / "data"
+    staged, staged_entries = [], 0
     try:
         staged = sorted(name for name in os.listdir(data) if name.startswith(".before-upgrade-moving"))
+        for folder in staged:
+            staged_entries += len(os.listdir(data / folder))
     except FileNotFoundError:
-        staged = []
-    return {"phase": phase, "staging": staged}
+        # The volume may not be mounted yet, or the staging folder was just placed.
+        pass
+    return {"phase": phase, "staging": staged, "staged_entries": staged_entries}
 
 
 def fill(volume: Path, name: str = "rehearsal-fill.bin") -> dict:
@@ -760,7 +764,14 @@ def pending_space_operation_sql(space_id: str, operation_id: str, actor_id: str,
 
 
 def protected_mark_sql(thread_id: str) -> str:
-    return f"WITH added AS (INSERT INTO agent_protected_contexts (thread_id) VALUES ({literal(thread_id)}) RETURNING thread_id) SELECT count(*) FROM added"
+    """Count the protected mark whether the older release already recorded it or we added it."""
+    identity = literal(thread_id)
+    return (
+        f"WITH added AS (INSERT INTO agent_protected_contexts (thread_id) VALUES ({identity}) "
+        "ON CONFLICT (thread_id) DO NOTHING RETURNING thread_id) "
+        "SELECT count(*) FROM (SELECT thread_id FROM added UNION "
+        f"SELECT thread_id FROM agent_protected_contexts WHERE thread_id = {identity}) AS marks"
+    )
 
 
 def telegram_thread_sql(thread_id: str, column_type: str) -> str:
@@ -932,6 +943,14 @@ def message_digest(message: Mapping) -> str:
     return hashlib.sha256(json.dumps([message.get("type"), message.get("content")], sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
+def message_observation(messages: Sequence[Mapping]) -> dict:
+    """Save each message digest and the positions of host-generated context messages."""
+    return {
+        "messages": [message_digest(message) for message in messages],
+        "hidden_context": [index for index, message in enumerate(messages) if (message.get("additional_kwargs") or {}).get("dynamic_context_reminder")],
+    }
+
+
 def message_problems(saved: Sequence[str], current: Sequence[str], *, exact: bool) -> list[str]:
     """The saved conversation must be the start of the stored one, or all of it when *exact*."""
     if exact and list(current) != list(saved):
@@ -966,7 +985,7 @@ def observation_gaps(observed: Mapping) -> list[str]:
     return gaps
 
 
-def observation_problems(saved: Mapping, observed: Mapping, *, exact: bool) -> list[str]:
+def observation_problems(saved: Mapping, observed: Mapping, *, exact: bool, hide_legacy_context: bool = False) -> list[str]:
     """Compare what the product shows now with an earlier observation of the same data.
 
     An observation holds, for every conversation, the digests of its messages,
@@ -974,14 +993,26 @@ def observation_problems(saved: Mapping, observed: Mapping, *, exact: bool) -> l
     serves, and the presented-file receipts; and, for every agent read through
     the older release's Space routes, the SHA-256 of the files stored in its
     Home. Later runs only add to it, so with *exact* false the saved state must
-    be contained in the observed one.
+    be contained in the observed one. The synth upgrade compares the complete
+    public message sequence before any new run. Only the older API response
+    exposed host context. The same-release restore compares the full sequence.
     """
     problems = []
     if set(saved["conversations"]) != set(observed["conversations"]) or set(saved["homes"]) != set(observed["homes"]):
         return ["the conversations or agents differ from the saved observation"]
     for label, before in saved["conversations"].items():
         now = observed["conversations"][label]
-        problems += [f"{label}: {problem}" for problem in message_problems(before["messages"], now["messages"], exact=exact)]
+        messages = before["messages"]
+        if hide_legacy_context:
+            hidden = set(before["hidden_context"])
+            messages = [message for index, message in enumerate(messages) if index not in hidden]
+            if not messages:
+                problems.append(f"{label}: the saved conversation holds no public message")
+            if now["hidden_context"]:
+                problems.append(f"{label}: the candidate response exposes host context")
+        elif exact and before.get("hidden_context", []) != now.get("hidden_context", []):
+            problems.append(f"{label}: the host context positions differ from the saved state")
+        problems += [f"{label}: {problem}" for problem in message_problems(messages, now["messages"], exact=exact or hide_legacy_context)]
         problems += [f"{label}: {problem}" for problem in receipt_problems(before["receipts"], now["receipts"], exact=exact)]
         missing = [path for path in before["artifacts"] if path not in now["artifacts"]]
         problems += [f"{label}: the stored link {path} is gone from the conversation" for path in missing]
