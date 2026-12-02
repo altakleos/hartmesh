@@ -2913,7 +2913,11 @@ The configuration format moves up by one version, which the bundle's template ca
 Before reusing current data on release 60 or 61, check for interrupted operations
 on Homes that still have retained workspaces. An older Gateway can hold up
 unrelated synths when it encounters that combination during start-up. These
-steps apply between releases that both carry `0059_synths`.
+steps apply between releases that both carry `0059_synths` and have the same
+database head. The `ai check-rollback` command checks synth operations.
+When upgrading from `0059_synths` to `0060_connection_sign_in`, take a
+pre-upgrade snapshot. Restore that snapshot and the matching provider-keys
+secret to return to the earlier bundle.
 
 1. Take and verify a restorable pre-upgrade snapshot of the data disk and retain
    the matching bundle and environment. Enter a maintenance window. Pause public

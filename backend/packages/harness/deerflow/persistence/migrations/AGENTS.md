@@ -1,4 +1,9 @@
-Current head `0059_synths` follows `0058_agent_proposals`. It rewrites agent rows
+Current head `0060_connection_sign_in` adds four empty tables after
+`0059_synths`. Keep the company and personal uniqueness predicates on both
+SQLite and PostgreSQL. Returning to a release that predates these tables
+requires restoring its pre-upgrade snapshot.
+
+Revision `0059_synths` follows `0058_agent_proposals`. It rewrites agent rows
 and schema in one transaction: on SQLite with foreign keys off, the writer taken
 first, frozen-shape rebuilds and `foreign_key_check` before and after. An
 unexpected shape is refused before any change; entering the revision again is a
