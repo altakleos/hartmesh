@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.2.0+hartmesh.92] - 2026-12-02
+
+### Synth conversations and files
+
+- Participants can rename a conversation while its synth is paused. API clients rename it with `PATCH /api/threads/{thread_id}` and a `title` field. Human-input answers use the existing run API.
+- Starting a synth conversation, changing its participants and changing its files require Synth write permission. Copy to My files keeps its existing permissions.
+- Assignments accept files from the synth's library, its assignments and the linked Company shared folder. Older references to personal files or other external locations appear as unavailable. The stored history is preserved.
+- Send stays disabled while the synth's storage is full. The conversation checks again after file changes and as you return to it. Files from before the upgrade include dotfiles. A stale branch request shows a message in the interface language.
+- Follow-up suggestions use the interface language.
+
+### Schema changes
+
+No database schema changes since v2.2.0+hartmesh.91.
+
 ## [2.2.0+hartmesh.91] - 2026-12-02
 
 ### Account exports
