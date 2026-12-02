@@ -26,10 +26,11 @@ PROFILES = ("gmail", "google-calendar", "hubspot", "notion", "atlassian", "linea
 
 @contextmanager
 def local_gateway(sessions, cipher, tmp_path, monkeypatch, *, actor_id="admin"):
+    """Supply the browser fixture's actor, or resolve real session cookies when actor_id is None."""
     with sessions.begin() as db:
         for model in (UserRow, DisabledIdentityRow):
             model.__table__.create(db.connection(), checkfirst=True)
-        if db.get(UserRow, actor_id) is None:
+        if actor_id is not None and db.get(UserRow, actor_id) is None:
             db.add(UserRow(id=actor_id, email=f"{actor_id}@example.test", system_role="admin"))
     file = tmp_path / "extensions.json"
     file.write_text('{"mcpServers":{}}', encoding="utf-8")
@@ -46,8 +47,9 @@ def local_gateway(sessions, cipher, tmp_path, monkeypatch, *, actor_id="admin"):
 
     @app.middleware("http")
     async def session(request: Request, call_next):
-        request.state.user = SimpleNamespace(id=actor_id, system_role="admin")
-        request.state.auth_source = "session"
+        if actor_id is not None:
+            request.state.user = SimpleNamespace(id=actor_id, system_role="admin")
+            request.state.auth_source = "session"
         return await call_next(request)
 
     with ExitStack() as stack:

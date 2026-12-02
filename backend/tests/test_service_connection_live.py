@@ -21,6 +21,42 @@ CATALOGUE = load_service_catalog(verification=True)
 GOOGLE = ("gmail", "google-calendar")
 
 
+# Keep these public qualification sources independent of the packaged catalogue.
+# The running Gateway continues to send credentials only to its packaged endpoints.
+GOOGLE_METADATA = "https://accounts.google.com/.well-known/openid-configuration"
+AUTHORIZATION_METADATA = {
+    "gmail": GOOGLE_METADATA,
+    "google-calendar": GOOGLE_METADATA,
+    "hubspot": "https://mcp.hubspot.com/.well-known/oauth-authorization-server",
+    "notion": "https://mcp.notion.com/.well-known/oauth-authorization-server",
+    "atlassian": "https://auth.atlassian.com/.well-known/oauth-authorization-server/VCeDsk8ZHncYF1g234fKtc4lNipbBhu3",
+    "linear": "https://mcp.linear.app/.well-known/oauth-authorization-server",
+    "canva": "https://mcp.canva.com/.well-known/oauth-authorization-server",
+}
+
+
+@pytest.mark.parametrize(("service_id", "url"), AUTHORIZATION_METADATA.items(), ids=AUTHORIZATION_METADATA)
+async def test_public_authorization_metadata_agrees_with_the_packaged_sign_in(service_id, url):
+    entry = CATALOGUE.entry(service_id)
+    assert entry is not None
+    async with asyncio.timeout(20), personal_httpx_client_factory(timeout=httpx.Timeout(15)) as client:
+        response = await client.get(url, headers={"Accept": "application/json"})
+    assert response.status_code == 200
+    metadata = response.json()
+    for name in ("issuer", "authorization_endpoint", "token_endpoint", "registration_endpoint"):
+        assert metadata.get(name) == getattr(entry, name), name
+    assert "code" in metadata["response_types_supported"]
+    assert {"authorization_code", "refresh_token"} <= set(metadata["grant_types_supported"])
+    assert "S256" in metadata["code_challenge_methods_supported"]
+    assert entry.token_endpoint_auth_method in metadata["token_endpoint_auth_methods_supported"]
+    if service_id in GOOGLE:
+        # Google revokes the project's shared grant. Each local disconnect intentionally keeps the sibling's access.
+        assert entry.revocation_endpoint is None
+        assert metadata["revocation_endpoint"] == "https://oauth2.googleapis.com/revoke"
+    else:
+        assert metadata.get("revocation_endpoint") == entry.revocation_endpoint
+
+
 @pytest.mark.parametrize("entry", CATALOGUE.valid_entries(), ids=lambda entry: entry.id)
 async def test_public_mcp_endpoint_answers_anonymous_initialization(entry):
     request = {
