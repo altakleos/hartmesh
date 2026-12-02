@@ -706,6 +706,7 @@ def test_extension_public_paths_track_auth_middleware_public_paths():
             "GET",
         ),
         ("/api/v1/auth/product-identity", "GET", "/api/v1/auth/product-identity", "POST"),
+        ("/api/connections/callback", "GET", "/api/connections/callback", "POST"),
         ("/api/v1/auth/product-identity", "GET", "/api/v1/auth/product-identity/", "POST"),
         ("/api/v1/auth/product-identity", "GET", "/api/v1/auth/product-identity//", "POST"),
         ("/api/v1/auth/me", "GET", "/api/v1/auth/me", "POST"),

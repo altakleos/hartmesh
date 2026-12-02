@@ -10,8 +10,9 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
-from sqlalchemy import delete, select, text
+from sqlalchemy import delete, select
 
+from app.connections.authority import hold_person, lock_company_administrator
 from app.connections.store import ConnectionRefusal, unavailable
 from deerflow.mcp.service_catalog import ServiceEntry
 from deerflow.mcp.service_http import ServiceTransportError, access_expiry, post_service_json
@@ -121,18 +122,11 @@ class NeedRegistration:
     previous: str | None
 
 
-def _hold_person(session, user):
-    # Seat release takes this same lock before removing private connections.
-    # SQLite holds its writer reservation for the entire transaction.
-    if session.get_bind().dialect.name == "postgresql":
-        session.execute(text("SELECT pg_advisory_xact_lock(hashtext(:key))"), {"key": "agent-personal:" + user})
-
-
 def _start(service, service_id, scope, user, administrator, return_to, registration):
     if service.reason is not None:
         raise unavailable(service.reason)
     with service.store.transaction(write=True) as session:
-        _hold_person(session, user)
+        hold_person(session, user)
         entry = _entry(session, service, service_id, scope, user, administrator)
         row = session.get(ConnectionClientRow, entry.client_key, with_for_update=True)
         now = _now()
@@ -208,7 +202,7 @@ def _consume(service, hashed, user, administrator, params):
     if service.store.sessions is None:
         return _redirect("/workspace", "invalid")
     with service.store.transaction(write=True) as session:
-        _hold_person(session, user)
+        hold_person(session, user)
         row = session.get(ServiceSignInRow, hashed, with_for_update=True)
         if row is None or row.user_id != user:
             return _redirect("/workspace", "invalid")
@@ -260,12 +254,18 @@ def _account_label(entry, token):
 
 def _finish(service, hashed, user, administrator, exchange, outcome, detail, invalid_client, tokens):
     with service.store.transaction(write=True) as session:
-        _hold_person(session, user)
+        if exchange.scope == "company" and administrator:
+            administrator = lock_company_administrator(session, user)
+        else:
+            hold_person(session, user)
         pending = session.get(ServiceSignInRow, hashed, with_for_update=True)
         if pending is None or pending.user_id != user or pending.outcome is not None:
             return
         repo = ServiceConnectionRepository(session)
         now = _now()
+        if pending.scope == "company" and not administrator:
+            repo.record_outcome(hashed, user, outcome="not-administrator", detail=None, now=now)
+            return
         if invalid_client:
             repo.mark_client_refused(exchange.entry.client_key, exchange.client.client_id, now)
         if tokens is not None:
