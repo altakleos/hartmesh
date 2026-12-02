@@ -13,8 +13,6 @@ from test_service_connection_setup import installation as installation
 from deerflow.mcp import service_connections as runtime
 from deerflow.mcp.personal_network import personal_httpx_client_factory
 from deerflow.persistence.service_connections.model import ConnectionClientRow, ServiceConnectionRow
-from deerflow.persistence.user.access import DisabledIdentityRow
-from deerflow.persistence.user.model import UserRow
 from deerflow.runtime.user_context import reset_current_user, set_current_user
 from deerflow.tools.tools import get_available_tools
 
@@ -78,13 +76,7 @@ def counts(provider):
 @pytest.mark.parametrize(("profile", "scope"), [(name, "company") for name in PROFILES] + [(name, "personal") for name in PROFILES if name not in {"stripe", "highlevel"}])
 async def test_connection_lifecycle_on_packaged_profile(gateway, profile, scope):
     env = gateway(profile)
-    runtime_name = profile
-    if scope == "personal":
-        for table in (UserRow, DisabledIdentityRow):
-            table.__table__.create(env.sessions.kw["bind"])
-        with env.sessions.begin() as db:
-            db.add(UserRow(id="admin", email="admin@example.test", system_role="admin"))
-        runtime_name = "my_" + profile
+    runtime_name = "my_" + profile if scope == "personal" else profile
     identity = set_current_user(SimpleNamespace(id="admin"))
     try:
         await exercise_lifecycle(env, scope, runtime_name)
