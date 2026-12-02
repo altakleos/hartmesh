@@ -159,6 +159,8 @@ Run `pnpm exec playwright test -c playwright.service-connections.config.ts` for
 connection setup in Chromium. The runner starts Next.js, the Gateway connection
 routes and local service fixtures for provided clients, registered clients and
 both company key forms. The backend test environment must be installed.
+The signed bundle dispatch supplies both servers and repeats the company Gmail
+and Stripe journeys against the candidate UI, including an observed MCP call.
 
 `playwright.docker-acceptance.config.ts` exercises production images and real
 application services with synthetic inference. Run it from the repository root

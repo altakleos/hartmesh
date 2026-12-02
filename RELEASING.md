@@ -520,6 +520,15 @@ switch. Both use one shared synth's mounted Home, which its owner switches the
 connection on for, a synthetic model and three isolated HTTPS fixtures. A temporary CA is added to each disposable Gateway's trusted
 roots. Two service addresses appear in its private endpoint list.
 
+With both signed image digests, this dispatch also opens the candidate Settings
+in Chromium against a disposable Gateway connection fixture. It signs in to a
+synthetic Gmail account and enters a synthetic Stripe company key, checks and
+uses one read-only tool for each, then disconnects and verifies that both tools
+are unavailable. The browser, packaged applications and provider stubs share
+only loopback. Download `catalogue-lifecycle.json` for the verified build SHA,
+image digests and tool names. Provider accounts and live verification dates
+require the separate checks in the operator's connections runbook.
+
 Read the workflow attempt's `connections.json` and JUnit results for browser,
 assignment, and revocation outcomes. No older bundle is started on the data:
 once synth slots exist, the way back is the data-disk snapshot, not an older
