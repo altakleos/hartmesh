@@ -10,14 +10,35 @@ from hashlib import sha256
 from io import BytesIO
 from pathlib import PurePosixPath
 
+from sqlalchemy import select
+
 from deerflow.agent_instances.agent_files import AgentFileRefusal
 from deerflow.agent_instances.contract import AgentDenied, ResidentFilesBusy
 from deerflow.agent_instances.conversations import AgentConversations
 from deerflow.agent_instances.work_contract import ConversationFiles, WorkSource
-from deerflow.persistence.agent_instances.model import AgentConversationRow
+from deerflow.features.resources import StorageFeatureLinkRow
+from deerflow.persistence.agent_instances.model import AgentConversationRow, AgentInstanceRow
 from deerflow.persistence.spaces.files import SpaceFileOperationRow
+from deerflow.persistence.spaces.model import SpaceRow
 from deerflow.spaces.filesystem import FileTooLarge, UnsafeSpacePath
 from deerflow.spaces.service import MAX_TRANSFER_BYTES, SpaceOperationPending
+
+
+async def company_shared_space(session):
+    return await session.scalar(
+        select(StorageFeatureLinkRow.space_id)
+        .join(SpaceRow, SpaceRow.id == StorageFeatureLinkRow.space_id)
+        .where(
+            StorageFeatureLinkRow.namespace == "hm.company-space",
+            StorageFeatureLinkRow.key == "company",
+            SpaceRow.custody_kind == "company",
+            ~select(AgentInstanceRow.id).where(AgentInstanceRow.home_id == SpaceRow.id).exists(),
+        )
+    )
+
+
+def in_company_shared(shared_id, space_id, path) -> bool:
+    return shared_id is not None and space_id == shared_id and path.startswith("shared/")
 
 
 def derived(*parts: str) -> str:

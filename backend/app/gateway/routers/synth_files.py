@@ -67,6 +67,7 @@ async def conversation_file_content(instance_id: str, thread_id: ThreadId, path:
 
 
 @router.post("/{instance_id}/conversations/{thread_id}/files/remove")
+@require_permission("agents", "write")
 @require_permission("threads", "write")
 @require_permission("agents", "read")
 async def remove_conversation_file(instance_id: str, thread_id: ThreadId, body: FileName, request: Request):
@@ -77,6 +78,7 @@ async def remove_conversation_file(instance_id: str, thread_id: ThreadId, body: 
 
 
 @router.post("/{instance_id}/conversations/{thread_id}/files/from-library", status_code=201)
+@require_permission("agents", "write")
 @require_permission("threads", "write")
 @require_permission("agents", "read")
 async def copy_from_library(instance_id: str, thread_id: ThreadId, body: FileName, request: Request):
@@ -195,6 +197,7 @@ async def _save(request, area, body, record):
 
 
 @router.post("/{instance_id}/conversations/{thread_id}/files/save-to-library", status_code=201)
+@require_permission("agents", "write")
 @require_permission("threads", "read")
 @require_permission("agents", "read")
 async def save_conversation_file(instance_id: str, thread_id: ThreadId, body: SaveToLibrary, request: Request):
@@ -204,6 +207,7 @@ async def save_conversation_file(instance_id: str, thread_id: ThreadId, body: Sa
 
 
 @router.post("/{instance_id}/work/{work_id}/files/save-to-library", status_code=201)
+@require_permission("agents", "write")
 @require_permission("agents", "read")
 async def save_assignment_file(instance_id: str, work_id: str, body: SaveToLibrary, request: Request):
     area = await open_area(request, instance_id, areas.ASSIGNMENT, work_id)

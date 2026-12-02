@@ -941,6 +941,10 @@ async def test_a_conversation_begun_before_the_move_is_told_where_its_files_lie(
 
 @pytest.mark.asyncio
 async def test_a_stored_source_is_read_where_it_landed_and_shown_as_the_owners(surface):
+    from deerflow.features.resources import StorageFeatureLinkRow
+
+    async with surface.sf.kw["bind"].begin() as connection:
+        await connection.run_sync(StorageFeatureLinkRow.__table__.create, checkfirst=True)
     root = await moved_surface(surface)
     home = surface.agent.home_id
     (root / "library/old.txt").write_bytes(b"new")
@@ -956,7 +960,14 @@ async def test_a_stored_source_is_read_where_it_landed_and_shown_as_the_owners(s
     assert shown["outcome"]["sources"] == [source("notes.txt") | {"before_upgrade": True}]
     execution = SimpleNamespace(instance=surface.agent, authority=SimpleNamespace(instances=surface.agents))
     told = await earlier_files.told(execution, value)
-    assert [item["path"] for item in told["sources"]] == ["before-upgrade/outputs/report.txt", "library/old.txt", "before-upgrade/outputs/gone.txt", "a"]
+    assert [item["path"] for item in told["sources"][:3]] == ["before-upgrade/outputs/report.txt", "library/old.txt", "before-upgrade/outputs/gone.txt"]
+    assert told["sources"][3] == unavailable
+    company = await surface.agents.files.create(actor=ALICE, name="Company files", custody=Custody.company(), mode=MutationMode.NATIVE)
+    async with surface.sf.begin() as session:
+        session.add(StorageFeatureLinkRow(namespace="hm.company-space", key="company", space_id=company.id))
+    external = [source("shared/report.txt", company.id), source("other/report.txt", company.id), source("shared/report.txt", personal.id)]
+    assert await earlier_files.told(execution, external) == [external[0], unavailable, unavailable]
+    assert await earlier_files.shown(surface.agents, external) == [external[0] | {"before_upgrade": False}, unavailable, unavailable]
     # The stored path itself is what the owner's screen opens in the folder; nobody else opens it.
     assert (await surface.get(ALICE, "/before-upgrade/files/content", path="outputs/report.txt")).content == b"report"
     assert (await surface.get(BOB, "/before-upgrade/files/content", path="outputs/report.txt")).json()["reason"] == "not-owner"

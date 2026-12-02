@@ -391,7 +391,16 @@ async def test_a_source_is_given_from_the_library_the_assignments_or_company_sha
     from deerflow.spaces.contract import Permission
 
     await files.registry.set_grant(actor=ALICE, space_id=shared.id, expected_generation=shared.generation, subject=BOB, permissions=Permission.READ, acknowledge_existing_data=True)
-    assert (await delegate_as(synth, BOB, sources=[WorkSource(space_id=shared.id, path="report.md")]))["sources"][0]["space_id"] == shared.id
+    from deerflow.features.resources import StorageFeatureLinkRow
+
+    source = WorkSource(space_id=shared.id, path="shared/report.md")
+    with pytest.raises(WorkRefused, match="Company shared"):
+        await delegate_as(synth, BOB, sources=[source])
+    async with synth.sf.begin() as session:
+        session.add(StorageFeatureLinkRow(namespace="hm.company-space", key="company", space_id=shared.id))
+    with pytest.raises(WorkRefused, match="Company shared"):
+        await delegate_as(synth, BOB, sources=[WorkSource(space_id=shared.id, path="report.md")])
+    assert (await delegate_as(synth, BOB, sources=[source]))["sources"][0]["space_id"] == shared.id
 
 
 @pytest.mark.asyncio
@@ -427,7 +436,11 @@ async def test_sources_an_assignment_already_holds_stop_neither_its_start_nor_it
     row = await stored_before(synth, held)
     added = WorkSource(space_id=synth.instance.home_id, path="library/guide.md")
     edited = await synth.work.command(actor=ALICE, instance_id=synth.instance.id, work_id=row["id"], request=command(row, "edit", sources=[*held, added]))
-    assert [source["path"] for source in edited["sources"] if source["kind"] == "space_file"] == ["outputs/report.md", "report.md", "library/guide.md"]
+    assert edited["sources"][1] == {"kind": "unavailable", "current_contents": "not_checked"}
+    assert [source["path"] for source in edited["sources"] if source["kind"] == "space_file"] == ["outputs/report.md", "library/guide.md"]
+    async with synth.sf() as session:
+        saved = await session.get(AgentWorkRow, row["id"])
+        assert saved.sources == [source.model_dump() for source in (*held, added)]
     for moved in (WorkSource(space_id=synth.instance.home_id, path="outputs/other.md"), WorkSource(space_id=synth.instance.home_id, path="report.md")):
         with pytest.raises(WorkRefused) as raised:
             await synth.work.command(actor=ALICE, instance_id=synth.instance.id, work_id=row["id"], request=command(edited, "edit", sources=[*held, moved]))

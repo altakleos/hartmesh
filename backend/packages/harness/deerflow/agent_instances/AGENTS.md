@@ -425,7 +425,7 @@ Mutations reserve the SQLite writer or lock sorted source resources → instance
 under the parent/Work locks. Idempotency binds instance/actor-kind/actor/Work/exact
 request and rechecks current authority before returning a redacted receipt.
 Sources are bounded Space locators, given only under `library/`, an assignment's
-folder or a company Space everyone with access reads (`source-not-shared`); what an
+folder or `shared/` in the linked company Space, readable by everyone with access (`source-not-shared`); what an
 assignment holds already is not tested again and stops nothing.
 Every current/history/retry projection rechecks source READ. No file-version claim. Plain-text human input is an explicit
 shared disclosure, never a canonical decision by implication.
