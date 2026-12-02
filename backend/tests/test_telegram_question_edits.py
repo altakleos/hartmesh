@@ -384,7 +384,7 @@ async def test_question_update_rechecks_access_to_original_references(work_deliv
 
     async def referenced(**kwargs):
         spaces.append(await other_space(e, *{e.link.owner_user_id, kwargs["actor"].subject_id}))
-        kwargs["request"] = kwargs["request"].model_copy(update={"sources": [WorkSource(space_id=spaces[-1], path="private-guide.txt")]})
+        kwargs["request"] = kwargs["request"].model_copy(update={"sources": [WorkSource(space_id=spaces[-1], path="shared/guide.txt")]})
         return await create(**kwargs)
 
     monkeypatch.setattr(e.human, "create", referenced)

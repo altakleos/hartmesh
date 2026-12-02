@@ -190,7 +190,7 @@ async def test_refresh_after_file_ack_sends_current_card_without_uploading_again
         assert row.payload["presentation_version"] == 1
         assert row.parts[-1]["message_ids"] == [1102]
     assert len([call for call in sdk.calls if call.endpoint == "sendDocument"]) == 1
-    assert e.native_reads == ["library/result.txt"]
+    assert e.native_reads == [e.result_path]
     text = [call.parameters["text"] for call in sdk.calls if call.endpoint == "sendMessage"][-1]
     if change == "read":
         assert "result.txt" not in text
@@ -230,7 +230,7 @@ async def test_partial_album_refresh_survives_restart_and_keeps_unsent_hash(work
             space_id=e.source_space.id,
             expected_generation=e.source_space.generation,
             operation_id=uuid4().hex,
-            path="library/picture.png",
+            path="shared/picture.png",
             content=png_header(3, 3),
             expected_sha256=hashlib.sha256(png_header(2, 2)).hexdigest(),
         )
