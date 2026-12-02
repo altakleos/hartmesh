@@ -24,6 +24,8 @@ from deerflow.agent_instances.connections import catalogue_binding
 from deerflow.mcp.personal_network import personal_httpx_client_factory
 from deerflow.mcp.service_catalog import load_service_catalog
 from deerflow.persistence.service_connections.model import ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow, ServiceSignInRow
+from deerflow.persistence.user.access import DisabledIdentityRow
+from deerflow.persistence.user.model import UserRow
 
 RETURN = "https://workspace.example/api/connections/callback"
 PACKAGED = Path(__file__).resolve().parents[1] / "packages/harness/deerflow/mcp/service_catalog.json"
@@ -45,13 +47,14 @@ def install(request, tmp_path, monkeypatch):
         file = tmp_path / "service_catalog.json"
         file.write_text(json.dumps({"version": 1, "services": [entry]}), encoding="utf-8")
         engine = sa.create_engine(f"sqlite:///{tmp_path / 'app.db'}", connect_args={"timeout": 30})
-        for row in [ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow, ServiceSignInRow]:
+        for row in [UserRow, DisabledIdentityRow, ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow, ServiceSignInRow]:
             row.__table__.create(engine)
         try:
             sessions = sessionmaker(engine)
             cipher = connections_cipher({"HARTMESH_PROVIDER_KEYS_SECRET": "A" * 40})
             service = ConnectionService(ConnectionStore(sessions, cipher, load_service_catalog(path=file, verification=True)), verification=True, return_address=RETURN, secret="set", read_extensions=lambda: {})
             with sessions.begin() as db:
+                db.add(UserRow(id="manager", email="manager@example.com", system_role="admin"))
                 db.add(ConnectionServiceRow(service_id=provider.profile, enabled=True, enabled_by="admin", enabled_at=datetime.now(UTC)))
                 if entry["client"] == "provided":
                     db.add(

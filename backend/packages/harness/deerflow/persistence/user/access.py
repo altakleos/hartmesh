@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import DateTime, String
+from sqlalchemy import DateTime, String, select
 from sqlalchemy.orm import Mapped, mapped_column
 
 from deerflow.persistence.base import Base
@@ -55,6 +55,18 @@ def limited_role(role: str, limit: str | None) -> str:
     if role not in ROLES:
         return ceiling
     return role if ROLES.index(role) <= ROLES.index(ceiling) else ceiling
+
+
+def holds_admin_role(session, user) -> bool:
+    """The stored administrator role bounded by every applicable identity ceiling."""
+    if user is None or user.system_role != "admin":
+        return False
+    if local_account(user):
+        return True
+    limits = select(RoleLimitRow.role).where(RoleLimitRow.subject == user.oauth_id)
+    if user.oauth_issuer:
+        limits = limits.where(RoleLimitRow.issuer == issuer_key(user.oauth_issuer))
+    return all(limited_role(user.system_role, ceiling) == "admin" for ceiling in session.scalars(limits))
 
 
 class DisabledIdentityRow(Base):
