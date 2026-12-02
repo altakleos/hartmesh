@@ -1,0 +1,109 @@
+"""Local operator commands for service switches and client setup."""
+
+import argparse
+import json
+import sys
+
+from app.connections.service import ConnectionRefusal, build_service
+from deerflow.config.app_config import AppConfig
+
+_COMMANDS = ("status", "services", "enable", "disable", "set-client", "clear-client")
+
+
+class _CommandError(Exception):
+    """Safe to print. Never constructed from raw CLI arguments or exception messages."""
+
+
+class _Parser(argparse.ArgumentParser):
+    def error(self, message):
+        # argparse errors may echo a secret an operator mistakenly passed as an argument.
+        raise _CommandError("invalid arguments; " + self.format_usage().strip()) from None
+
+
+def _parser():
+    parser = _Parser(prog="cn", add_help=False, allow_abbrev=False)
+    verbs = parser.add_subparsers(dest="command", required=True)
+    for command in _COMMANDS:
+        verb = verbs.add_parser(command, add_help=False, allow_abbrev=False)
+        if command in ("enable", "disable"):
+            verb.add_argument("service_id")
+        if command in ("clear-client", "set-client"):
+            verb.add_argument("client_key")
+        if command == "set-client":
+            verb.add_argument("--client-id", required=True)
+    return parser
+
+
+def _load_service():
+    try:
+        config = AppConfig.from_file()
+    except Exception as exc:
+        # Configuration, SQL and validation exceptions may include secrets in their messages.
+        raise _CommandError(f"the configuration /srv/hartmesh/home/config.yaml cannot be loaded: {type(exc).__name__}") from None
+    return build_service(config, existing_only=True)
+
+
+def _read_client_secret(client_id):
+    # The longest valid input is 1000 characters followed by CRLF.
+    value = sys.stdin.read(1003)
+    if value.endswith("\r\n"):
+        value = value[:-2]
+    elif value.endswith(("\n", "\r")):
+        value = value[:-1]
+    if not (1 <= len(client_id) <= 255 and client_id.isprintable() and len(value) <= 1000 and (not value or value.isprintable())):
+        raise _CommandError("the client ID and the client secret must each be one line of printable characters")
+    return value or None
+
+
+def _execute(service, options, secret):
+    command = options.command
+    if command == "status":
+        result = service.status()
+        total = sum(result["connections"].values())
+        count = result["by_state"]["needs_reconnect"]
+        note = f"connections on: {total} connection{'s' if total != 1 else ''}, {count} {'needs' if count == 1 else 'need'} reconnecting; sign-in {result['sign_in']}"
+    elif command == "services":
+        result = service.services()
+        count = len(result["services"])
+        note = f"{count} service{'s' if count != 1 else ''}"
+    else:
+        if command in ("enable", "disable"):
+            result = service.set_enabled(options.service_id, command == "enable", actor="host:operator", operator=True)
+        elif command == "set-client":
+            result = service.set_client(options.client_key, options.client_id, secret, actor="host:operator", operator=True)
+        else:
+            result = service.clear_client(options.client_key, operator=True)
+        note = result["verdict"].replace("_", " ")
+    return {**result, "command": command, "returncode": 0, "note": note}
+
+
+def _run(options):
+    secret = _read_client_secret(options.client_id) if options.command == "set-client" else None
+    service = _load_service()
+    try:
+        return _execute(service, options, secret)
+    finally:
+        # A cleanup failure cannot undo a committed operator change.
+        try:
+            if close := getattr(service, "close", None):
+                close()
+        except Exception as exc:
+            print(f"cn cleanup: {type(exc).__name__}", file=sys.stderr)
+
+
+def main(argv=None) -> int:
+    arguments = list(sys.argv[1:] if argv is None else argv)
+    command = arguments[0] if arguments and arguments[0] in _COMMANDS else None
+    try:
+        document = _run(_parser().parse_args(arguments))
+    except (ConnectionRefusal, _CommandError) as exc:
+        error = exc.operator_message if isinstance(exc, ConnectionRefusal) else str(exc)
+        document = {"command": command, "returncode": 1, "note": "refused; nothing was changed", "error": error}
+    except Exception as exc:
+        document = {"command": command, "returncode": 1, "note": "refused; nothing was changed", "error": f"the command could not be completed: {type(exc).__name__}"}
+    print(json.dumps(document, sort_keys=True))
+    return document["returncode"]
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

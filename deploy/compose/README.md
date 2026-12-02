@@ -51,7 +51,8 @@ other. Documentation values are in `.env.example`, which renders under
 | Key | Consumed by |
 | --- | --- |
 | `HARTMESH_TENANT` | `DEER_FLOW_TENANT_ID` on the Gateway (a DNS label). |
-| `HARTMESH_PUBLIC_HOST` | nginx `server_name`, and in sign-on-only mode the callback and the frontend address `gateway/render_config.py` derives from it (§ "Sign-in"). Nothing else in the application consumes it: the frontend derives its API origin from the page and its `NEXT_PUBLIC_*` values are baked at build time. |
+| `HARTMESH_PUBLIC_HOST` | nginx server name, the public address for Telegram buttons, the sign-on callback and the HTTPS return address for catalogue connections. The frontend derives its API origin from the page. |
+| `HARTMESH_CONNECTION_VERIFY` | On a dedicated verification installation, `on` includes undated catalogue entries and logs a notice at Gateway startup. Leave this unset on customer installations. |
 | `HARTMESH_TRUSTED_PROXIES` | nginx `set_real_ip_from`, one per comma-separated address or CIDR. The front-door proxies whose `X-Forwarded-For` is trusted as the client address. |
 | `HARTMESH_LISTEN` | nginx's published port, `<bind address>:<port>`; the only published port in the stack. |
 | `HARTMESH_DATA_DIR` | Every bind mount, `DEER_FLOW_HOME`, `DEER_FLOW_HOST_BASE_DIR`, the rendered `config.yaml`, and the service-level `env_file` (`${HARTMESH_DATA_DIR}/.env`). Fixed at `/srv/hartmesh` by `config.yaml`, see below. |

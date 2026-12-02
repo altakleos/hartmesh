@@ -1,0 +1,281 @@
+"""Setup, installation diagnostics and caller-specific connection state."""
+
+import json
+import os
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+from uuid import uuid4
+
+import pytest
+import sqlalchemy as sa
+from sqlalchemy.engine import make_url
+from sqlalchemy.orm import sessionmaker
+
+from app.connections.cipher import connections_cipher
+from app.connections.service import ConnectionRefusal, build_service
+from deerflow.mcp.service_catalog import load_service_catalog
+from deerflow.persistence.postgres_schema import dsn_with_search_path
+from deerflow.persistence.service_connections.model import ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow, ServiceSignInRow
+
+NOW = datetime.now(UTC)
+SECRET = "x" * 40
+PREVIOUS = "y" * 40
+
+
+@pytest.fixture(params=["sqlite", "postgres"])
+def installation(request, tmp_path):
+    schema = None
+    if request.param == "sqlite":
+        engine = sa.create_engine(f"sqlite:///{tmp_path / 'connections.db'}")
+    else:
+        uri = os.getenv("TEST_POSTGRES_URI")
+        if not uri:
+            pytest.skip("requires TEST_POSTGRES_URI")
+        schema = "connection_setup_" + uuid4().hex
+        admin = sa.create_engine(make_url(uri).set(drivername="postgresql+psycopg"))
+        try:
+            with admin.begin() as connection:
+                connection.execute(sa.schema.CreateSchema(schema))
+        finally:
+            admin.dispose()
+        engine = sa.create_engine(make_url(dsn_with_search_path(uri, schema)).set(drivername="postgresql+psycopg"))
+    for model in (ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow, ServiceSignInRow):
+        model.__table__.create(engine)
+    sessions = sessionmaker(engine, expire_on_commit=False)
+    raw = {"mcpServers": {}}
+
+    def build(host="https://app.example.org", secret=SECRET, previous=None, verification=True, backend=request.param):
+        env = {"HARTMESH_PROVIDER_KEYS_SECRET": secret or "", "HARTMESH_PROVIDER_KEYS_SECRET_PREVIOUS": previous or ""}
+        cfg = SimpleNamespace(database=SimpleNamespace(backend=backend), connection_sign_in=SimpleNamespace(public_base_url=host, verification=verification))
+        return build_service(cfg, environ=env, sessions=sessions if backend in {"sqlite", "postgres"} else None, read_extensions=lambda: raw)
+
+    try:
+        yield build, sessions, raw
+    finally:
+        if schema is not None:
+            with engine.begin() as connection:
+                connection.execute(sa.schema.DropSchema(schema, cascade=True))
+        engine.dispose()
+
+
+def _rows(service):
+    return {row["service_id"]: row for row in service.services()["services"]}
+
+
+def _seed(session, identifier, *, service="gmail", owner=None, secret=SECRET, reason=None, client_id="google-app"):
+    cipher = connections_cipher({"HARTMESH_PROVIDER_KEYS_SECRET": secret})
+    row = ServiceConnectionRow(
+        id=identifier,
+        service_id=service,
+        scope="company" if owner is None else "personal",
+        owner_user_id=owner,
+        method="sign-in",
+        client_id=client_id,
+        connected_by=owner or "creator",
+        connected_at=NOW,
+        account_label="Private display name",
+        scopes_granted=["read"],
+        state="needs-reconnect" if reason else "connected",
+        state_reason=reason,
+        state_since=NOW,
+        access_token_enc=cipher.wrap(f"service-connection:{identifier}:access", "secret-access"),
+        refresh_token_enc=cipher.wrap(f"service-connection:{identifier}:refresh", "secret-renewal"),
+    )
+    session.add(row)
+
+
+def test_availability_precedence_and_operator_preparation_without_a_secret(installation):
+    """A switch can be prepared by the operator without the secret, and each unavailable cause is reported."""
+    build, sessions, _ = installation
+    for secret, label in ((None, "absent"), ("short", "invalid")):
+        service = build(host=None, secret=secret, backend="memory")
+        assert service.reason == "no-secret"
+        assert service.status()["secret"] == label
+        assert service.status()["values"] == dict(current=None, previous=None, unreadable=None)
+    assert build(host=None, backend="memory").reason == "no-database"
+    assert build(host=None).reason == "no-public-host"
+    assert build().reason is None
+    service = build(secret=None)
+    assert service.feature("ana", False) == dict(enabled=False, reason="no-secret", verification=True, attention=0)
+    assert service.set_enabled("gmail", True, "host:operator", operator=True)["verdict"] == "enabled"
+    with pytest.raises(ConnectionRefusal, match="Connections cannot be made") as denied:
+        service.set_enabled("gmail", False, "ana")
+    assert denied.value.extra == {"cause": "no-secret"}
+    assert service.set_enabled("gmail", True, "another", operator=True)["verdict"] == "already_enabled"
+    with sessions() as session:
+        assert session.get(ConnectionServiceRow, "gmail").enabled_by == "host:operator"
+    with pytest.raises(ConnectionRefusal, match="Connections cannot be made"):
+        build(host=None).set_client("google", "id", "secret", "ana")
+
+
+def test_unverified_removed_and_colliding_services_have_distinct_operator_outcomes(installation):
+    """Unverified entries stay hidden to customers and a name from either reserved spelling blocks enabling."""
+    build, sessions, raw = installation
+    normal = build(verification=False)
+    assert {item["status"] for item in normal.services()["services"]} == {"unverified"}
+    assert len(_rows(normal)) == len(load_service_catalog().valid_entries())
+    with pytest.raises(ConnectionRefusal) as problem:
+        normal.set_enabled("gmail", True, "ana")
+    assert problem.value.reason == "service-unknown"
+    with pytest.raises(ConnectionRefusal) as problem:
+        normal.set_enabled("gmail", True, "host:operator", operator=True)
+    assert "unverified" in problem.value.operator_message
+    with sessions.begin() as session:
+        _seed(session, "old", service="former")
+    assert _rows(normal)["former"]["status"] == "no-longer-offered"
+    with pytest.raises(ConnectionRefusal) as problem:
+        normal.set_enabled("former", True, "host:operator", operator=True)
+    assert problem.value.reason == "no-longer-offered"
+    for name in ("gmail", "my_gmail"):
+        raw["mcpServers"] = {name: {}}
+        with pytest.raises(ConnectionRefusal) as problem:
+            build().set_enabled("gmail", True, "ana")
+        assert problem.value.reason == "name-taken" and problem.value.extra["name"] == name
+
+
+def test_shared_setup_scope_union_rotation_refusal_and_address_confirmation(installation):
+    """Both Google services share one encrypted client and keeping the secret requires the same client id."""
+    build, sessions, _ = installation
+    service = build()
+    service.set_enabled("google-calendar", True, "admin")
+    result = service.set_enabled("gmail", True, "admin")
+    assert result["status"] == "being-set-up" and result["setup"]["state"] == "needed"
+    expected_scopes = list(dict.fromkeys(scope for entry in service.catalog.valid_entries() if entry.client_key == "google" for scope in entry.scopes))
+    assert result["setup"]["scopes"] == expected_scopes
+    saved = service.set_client("google", "first", "saved-secret", "admin")
+    assert saved["client_id"] == "first" and "saved-secret" not in str(saved)
+    with sessions.begin() as session:
+        row = session.get(ConnectionClientRow, "google")
+        assert "saved-secret" not in row.client_secret_enc
+        row.refused_at = NOW
+    assert _rows(service)["gmail"]["setup"] == "refused"
+    for current, state in ((service, "refused"), (build(secret=PREVIOUS), "unreadable")):
+        admin_view = current.service_view("gmail", "admin", True)
+        assert admin_view["setup"]["state"] == state
+        assert admin_view["setup"]["client_id"] == "first"
+        assert "setup" not in current.service_view("gmail", "ana", False)
+    assert service.feature("admin", True)["attention"] == 1
+    assert service.feature("ana", False)["attention"] == 0
+    assert service.set_client("google", "first", None, "admin", operator=True)["verdict"] == "replaced"
+    renamed = build(host="https://renamed.example")
+    assert _rows(renamed)["google-calendar"]["setup"] == "address-changed"
+    assert renamed.service_view("google-calendar", "admin", True)["setup"]["client_id"] == "first"
+    updated = build(host="https://renamed.example").set_client("google", "first", None, "admin")
+    assert updated["redirect_uri"] == "https://renamed.example/api/connections/callback"
+    with pytest.raises(ConnectionRefusal) as problem:
+        service.set_client("google", "changed", None, "admin")
+    assert problem.value.reason == "setup-needed"
+    assert _rows(build(secret=PREVIOUS))["gmail"]["setup"] == "unreadable"
+    with pytest.raises(ConnectionRefusal):
+        build(secret=PREVIOUS).set_client("google", "first", None, "admin")
+    with sessions.begin() as session:
+        _seed(session, "a", owner="ana", client_id="first")
+        _seed(session, "b", owner="ben", service="former", client_id="first")
+    assert service.set_client("google", "next", "new-secret", "admin", operator=True)["connections"] == 1
+    assert service.clear_client("google", operator=True)["verdict"] == "cleared"
+    assert service.clear_client("google", operator=True)["verdict"] == "already_clear"
+
+
+def test_status_is_read_only_and_startup_rewraps_values_and_removes_expired_returns(installation, caplog):
+    """Only startup rewrites previous ciphertext and clears old state across users, even with another unreadable row."""
+    build, sessions, _ = installation
+    old = build(secret=PREVIOUS)
+    old.set_client("google", "google-app", "saved-secret", "ana")
+    old.set_enabled("gmail", True, "ana")
+    with sessions.begin() as session:
+        _seed(session, "usable", secret=PREVIOUS, owner="ana")
+        _seed(session, "broken", secret="z" * 40, owner="ben")
+        for key, offset in (("expired", -2), ("younger", 1)):
+            session.add(ServiceSignInRow(state_hash=key, user_id=key, service_id="gmail", scope="personal", client_id="id", code_verifier_enc="opaque", return_to="/workspace", created_at=NOW, expires_at=NOW + timedelta(days=offset)))
+    service = build(previous=PREVIOUS)
+    status = service.status()
+    assert status["values"] == {"current": 0, "previous": 3, "unreadable": 2}
+    assert status["attention"][0]["state_reason"] == "secret-unreadable"
+    assert status["by_state"]["needs_reconnect"] == 1
+    assert "Private display name" not in json.dumps(status) and "saved-secret" not in json.dumps(status)
+    assert service.status()["values"] == status["values"]
+    with caplog.at_level("INFO", logger="app.connections"):
+        service.startup()
+    assert "connections: rewrapped 3 value(s)" in caplog.text
+    assert "VERIFICATION MODE" in caplog.text
+    assert service.status()["values"] == {"current": 3, "previous": 0, "unreadable": 2}
+    with sessions() as session:
+        assert session.get(ServiceConnectionRow, "usable").version == 2
+        assert session.get(ServiceSignInRow, "expired") is None
+        assert session.get(ServiceSignInRow, "younger") is not None
+
+
+def test_feature_attention_and_service_view_only_show_the_callers_data(installation):
+    """Changing role changes actionable counts and hides the account behind the company connection."""
+    build, sessions, _ = installation
+    service = build()
+    service.set_enabled("gmail", True, "admin")
+    with sessions.begin() as session:
+        _seed(session, "ana", owner="ana", reason="token-refused")
+        _seed(session, "ben", owner="ben", reason="token-refused")
+        _seed(session, "company", reason="token-refused")
+    assert service.feature("ana", False)["attention"] == 0
+    assert service.feature("ana", True)["attention"] == 2
+    service.set_client("google", "google-app", "saved-secret", "admin")
+    assert service.feature("ana", False)["attention"] == 1
+    assert service.feature("nobody", True)["attention"] == 1
+    row = service.service_view("gmail", "nobody", False)
+    assert row["company"] == {"state": "needs-reconnect"}
+    assert row["personal"] is None and "setup" not in row
+    assert service.service_view("gmail", "ana", True)["personal"]["state_reason"] == "token-refused"
+
+
+@pytest.mark.parametrize("host", ["https://127.0.0.1", "https://localhost", "https://[broken", "https://app.example:443", "http://app.example", "https://a..example"])
+def test_an_unusable_public_address_leaves_the_installation_available_for_existing_connections(host):
+    """A bad return address has the narrower no-public-host cause and never becomes a callback."""
+    config = SimpleNamespace(database=SimpleNamespace(backend="sqlite"), connection_sign_in=SimpleNamespace(public_base_url=host, verification=False))
+    service = build_service(config, environ={"HARTMESH_PROVIDER_KEYS_SECRET": SECRET}, sessions=object())
+    assert service.reason == "no-public-host"
+    assert service.return_address is None
+
+
+def test_opening_credentials_rewraps_previous_values_without_changing_the_account(installation):
+    """Reads at use rotate only matching ciphertext; a stale read cannot overwrite a newer client or account."""
+    build, sessions, _ = installation
+    old = build(secret=PREVIOUS)
+    old.set_client("google", "app", "first", "admin")
+    with sessions.begin() as session:
+        _seed(session, "a", owner="ana", secret=PREVIOUS)
+    service = build(previous=PREVIOUS)
+    with sessions() as session:
+        client = session.get(ConnectionClientRow, "google")
+        row = session.get(ServiceConnectionRow, "a")
+        session.expunge_all()
+    assert service.store.open_client_secret(client) == "first"
+    assert service.store.open_connection_secrets(row) == ("secret-access", "secret-renewal")
+    assert service.status()["values"] == {"current": 3, "previous": 0, "unreadable": 0}
+    service.set_client("google", "new", "second", "admin")
+    assert service.store.open_client_secret(client) is None
+    assert service.store.open_connection_secrets(row) is None
+    with sessions() as session:
+        assert service.store.inspect_client(session.get(ConnectionClientRow, "google")).key == "second"
+        assert session.get(ServiceConnectionRow, "a").version == 2
+
+
+def test_operator_status_preserves_an_existing_sqlite_file_and_never_creates_a_missing_one(tmp_path):
+    """A setup diagnosis cannot change SQLite's journal mode or create a deployment database."""
+    import sqlite3
+
+    from deerflow.config.database_config import DatabaseConfig
+
+    config = SimpleNamespace(database=DatabaseConfig(backend="sqlite", sqlite_dir=str(tmp_path)))
+    db_path = tmp_path / "deerflow.db"
+    with pytest.raises(ConnectionRefusal):
+        build_service(config, existing_only=True)
+    assert not db_path.exists()
+    with sqlite3.connect(db_path) as connection:
+        assert connection.execute("PRAGMA journal_mode").fetchone() == ("delete",)
+    service = build_service(config, existing_only=True)
+    try:
+        with pytest.raises(ConnectionRefusal) as missing:
+            service.status()
+        assert "has no connection tables" in missing.value.operator_message
+    finally:
+        service.close()
+    with sqlite3.connect(db_path) as connection:
+        assert connection.execute("PRAGMA journal_mode").fetchone() == ("delete",)
