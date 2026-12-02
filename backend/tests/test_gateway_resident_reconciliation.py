@@ -297,6 +297,65 @@ async def test_a_running_workspace_started_with_older_settings_is_closed_at_star
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["idle", "busy", "owner-changed", "foreign-run", "unqualified-endpoint", "lost-scope"])
+async def test_incomplete_original_graph_closes_only_for_its_idle_owner(execution, fixture, monkeypatch, case):
+    from deerflow.spaces import docker
+
+    module, app, host, attachments, adapter, claim = await build(execution, fixture, monkeypatch)
+    _, admitted, _, sessions = execution
+    # The graph reader independently proves the original proxy absent and all surviving identities exact.
+    original = object()
+    bridge = SimpleNamespace(residents=SimpleNamespace(for_attachment=lambda _id: original))
+    monkeypatch.setattr(host.provider, "_native_creation", bridge, raising=False)
+    refusal = docker.ResidentGraphIncomplete(original, bridge)
+    if case == "unqualified-endpoint":
+        refusal = docker.StorageHostUnqualified("Native container is missing its actual network endpoint")
+
+    def verify_active(_container, _plan):
+        raise refusal
+
+    adapter.verify_active = verify_active
+    app.state.run_store._borrowed_inflight = AsyncMock(return_value=[])
+    if case == "busy":
+        monkeypatch.setattr(host.registry, "in_flight", lambda _id: frozenset({"live-run"}))
+    if case == "foreign-run":
+        app.state.run_store._borrowed_inflight.return_value = [{"run_id": operation(), "metadata": {"agent_instance_id": admitted.instance.id}}]
+    if case == "owner-changed":
+        from deerflow.persistence.agent_instances.model import AgentInstanceRow
+
+        contain = attachments.contain_host
+
+        async def changed(*args, **kwargs):
+            async with sessions.begin() as session:
+                owner = await session.get(AgentInstanceRow, admitted.instance.id)
+                owner.owner_id = "another-owner"
+            return await contain(*args, **kwargs)
+
+        monkeypatch.setattr(attachments, "contain_host", changed)
+
+    @asynccontextmanager
+    async def scope(_attachments, captured):
+        async def contain(row):
+            adapter.fence(row.container_id, row.id)
+
+        yield SimpleNamespace(parent_ids=[admitted.instance.home_id], admit=AsyncMock(), contain=contain, finalize=AsyncMock())
+
+    scope.provider = host.provider
+    if case != "lost-scope":
+        adapter._containment_scope = scope
+    pending = await module.reconcile_residents(app, deadline=time.monotonic() + 10)
+    async with sessions() as session:
+        row = await session.get(SpaceAttachmentRow, claim.id)
+    if case == "idle":
+        assert pending == []
+        assert (row.phase, row.fence_reason) == ("fenced", "container-absent")
+        assert claim.container_id not in adapter.containers
+    else:
+        assert pending == [claim.id] and row.phase == "active"
+        assert claim.container_id in adapter.containers and not attachments.uncontained
+
+
+@pytest.mark.asyncio
 async def test_foreign_inflight_run_preserves_attachment_and_unresolved_attempt(execution, fixture, monkeypatch, caplog):
     from test_work_execution import activation
 

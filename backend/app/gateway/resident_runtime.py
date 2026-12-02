@@ -713,6 +713,61 @@ class ResidentRuntime:
             self.app.state.agent_execution.attachments_fenced += 1
         return confirmed
 
+    async def _close_incomplete_resident(self, identity, entry, claim, deadline, refusal):
+        """Close an incomplete original only while its captured Home is still idle."""
+
+        factory = getattr(self.attachments.provider, "_containment_scope", None)
+
+        def require_idle():
+            if (
+                factory is None
+                or self.attachments.provider._containment_scope is not factory
+                or factory.provider is not self.provider
+                or self.provider._native_creation is not refusal.bridge
+                or refusal.bridge.residents.for_attachment(claim.id) != refusal.record
+                or self.app.state.resident_runtime is not self
+                or self._closing
+                or self.accounting_retry
+                or time.monotonic() >= deadline
+                or not entry.lock.locked()
+                or not entry.reconciling
+                or self.registry.retained.get(claim.id) != claim
+                or entry.attachment_id not in (None, claim.id)
+                or self.registry.in_flight(identity.id)
+                or self.registry._has_reservation(entry.home_id)
+                or entry.preparation is not None
+            ):
+                raise AttachmentPending("Incomplete resident no longer has an idle Home")
+
+        async def admit(session, attachments):
+            require_idle()
+            row = await session.get(SpaceAttachmentRow, claim.id)
+            if attachments != ((claim.id, claim.container_id),) or row is None or self.attachments.provider.host_id != claim.host_id:
+                raise AttachmentPending("Incomplete resident claim changed")
+            mounts = (await self.attachments._mount_scope(session, (claim.id,)))[claim.id]
+            if self.attachments._retained_claim(row, mounts) != claim:
+                raise AttachmentPending("Incomplete resident claim changed")
+            other = await session.scalar(select(SpaceAttachmentRow.id).join(SpaceMountRow).where(SpaceMountRow.space_id == entry.home_id, SpaceAttachmentRow.id != claim.id, SpaceAttachmentRow.phase != "fenced").limit(1))
+            owners = (await session.scalars(select(AgentInstanceRow.id).where(AgentInstanceRow.home_id == entry.home_id))).all()
+            owner = await session.scalar(select(AgentInstanceRow).where(AgentInstanceRow.id == identity.id).with_for_update(skip_locked=True))
+            if other is not None or owners != [identity.id] or owner is None or InstanceIdentity.from_row(owner) != identity or owner.owner_id != identity.owner_id:
+                raise AttachmentPending("Incomplete resident Home changed owner or attachment")
+            attempt = await session.scalar(
+                select(AgentWorkAttemptRow.id).join(AgentWorkRow, AgentWorkRow.id == AgentWorkAttemptRow.work_id).where(AgentWorkRow.instance_id == identity.id, AgentWorkAttemptRow.status.in_(UNRESOLVED)).limit(1)
+            )
+            runs = await self.app.state.run_store._borrowed_inflight(session)
+            self._validate_run_snapshot(runs)
+            if attempt is not None or any(run.get("metadata", {}).get("agent_instance_id") == identity.id or run.get("metadata", {}).get("agent_attachment_id") == claim.id for run in runs):
+                raise AttachmentPending("Incomplete resident has work in flight")
+            require_idle()
+
+        require_idle()
+        if not await self.attachments.contain_host(claim.id, "container-absent", admission=admit):
+            return False
+        self.app.state.agent_execution.attachments_fenced += 1
+        logger.warning("agents: closed idle workspace %s after an original resource disappeared", claim.id)
+        return True
+
     async def _reconcile_rows(self, *, attachment_ids=None, deadline):
         """Associate only unique qualified Homes; preserve foreign live owners."""
         runs = await self.inventory_runs()
@@ -841,12 +896,14 @@ class ResidentRuntime:
                             resumed, home_pending = await self.attachments.confirm_resident(actor=identity.principal, home=expected[0], incarnation=claim.incarnation)
                         except Exception as exc:
                             from deerflow.community.aio_sandbox.native_creation import _NativeAccountingStale
-                            from deerflow.spaces.docker import ResidentSettingsChanged
+                            from deerflow.spaces.docker import ResidentGraphIncomplete, ResidentSettingsChanged
 
                             cause, changed = exc, None
                             for _ in range(8):
                                 if isinstance(cause, _NativeAccountingStale):
                                     raise _ResidentAccountingChanged(claim.id, cause.bridge) from exc
+                                if isinstance(cause, ResidentGraphIncomplete):
+                                    return await self._close_incomplete_resident(identity, entry, claim, deadline, cause)
                                 if isinstance(cause, ResidentSettingsChanged):
                                     changed = cause
                                     break
