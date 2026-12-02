@@ -56,6 +56,7 @@ export interface SynthDetail extends SynthView {
     /** `moving`: the files from before the upgrade are still being moved. */
     state: "available" | "busy" | "unverified" | "moving";
     workspace: "running" | "starting" | "absent";
+    files_full?: boolean;
   } | null;
   execution: {
     execution: "ready" | "unavailable";

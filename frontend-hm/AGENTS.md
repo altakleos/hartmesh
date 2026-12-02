@@ -27,7 +27,8 @@ retired-action fences. Retry exact intents; 202 is pending.
 Viewer-scoped `/api/search` is cancellable; demos filter locally. Synth files use their own routes per place (library, conversation, assignment, before the upgrade) and audited writes.
 Conversation attachments stay local to chat. The account workspace owns library uploads and rechecks access, incarnation and receipts across routes. Pickers send destination references and read synths on demand. Confirm copies into a synth's conversation with the names of everyone in it; reconcile by ID and verify receipt, Home and execution.
 Binding discovery hides ordinary artifacts and preserves selection. Confirmed bindings retire the panel. Browser, sidecar and scheduling are personal. Use instance memory APIs. Batch controls come from the Gateway. Startup notices stay outside history.
-Synths follow the [source guidance](src/AGENTS.md#synths).
+Synth chat reads storage capacity from the detail query. A full-storage refusal
+requires a fresh capacity reading before Send reopens. See the [source guidance](src/AGENTS.md#synths).
 
 `/workspace/spaces` uses account-scoped queries and host grants. Send captured
 generation/SHA for edits and attachment IDs for retirement; preserve conflict

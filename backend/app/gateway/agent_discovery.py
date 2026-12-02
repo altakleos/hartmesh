@@ -58,6 +58,8 @@ async def conversations(app, service, instance, *, actor, limit, offset):
 
 
 async def _home(service, instance, actor):
+    from deerflow.agent_instances.resident_preparation import home_is_full
+
     if instance.home_id is None:
         return None
     host = agent_access.area(instance, actor)
@@ -71,8 +73,11 @@ async def _home(service, instance, actor):
         async with service._sf() as session:
             phases = set((await session.execute(select(SpaceAttachmentRow.phase).join(SpaceMountRow, SpaceMountRow.attachment_id == SpaceAttachmentRow.id).where(SpaceMountRow.space_id == instance.home_id))).scalars())
         workspace = "running" if "active" in phases else "starting" if phases & {"pending", "fence_pending"} else "absent"
+        capacity = {}
         try:
-            await service.files.quota(actor=host, space_id=instance.home_id)
+            quota = await service.files.quota(actor=host, space_id=instance.home_id)
+            if "available_bytes" in quota and "available_inodes" in quota:
+                capacity["files_full"] = home_is_full(quota)
             state = "available" if await upgrade_move.record(service.files, instance.home_id) is not None else "moving"
         except SpaceOperationPending:
             state = "busy"
@@ -82,7 +87,7 @@ async def _home(service, instance, actor):
             state, workspace = "available", "starting"
     except SpaceDenied:
         return None
-    return {"state": state, "workspace": workspace}
+    return {"state": state, "workspace": workspace, **capacity}
 
 
 def working(service, instance) -> bool:

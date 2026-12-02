@@ -24,7 +24,10 @@ export function branchRefusal(
       return t.synths.conversation.unavailable;
     default:
       // Work in flight in the source is told in the server's own words.
-      return error.status === 409 && error.reason === undefined && error.detail
+      return error.status === 409 &&
+        error.reason === undefined &&
+        error.detail ===
+          "Thread has work in flight. Branch it after the work finishes."
         ? error.detail
         : t.conversation.branchFailed;
   }

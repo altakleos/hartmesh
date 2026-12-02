@@ -592,7 +592,9 @@ export function LibraryFiles({
                   <Button
                     variant="outline"
                     disabled={
-                      paused || !hasCeiling(user?.permissions, "threads:write")
+                      paused ||
+                      !ceiling ||
+                      !hasCeiling(user?.permissions, "threads:write")
                     }
                     onClick={() => setCopying(file)}
                   >

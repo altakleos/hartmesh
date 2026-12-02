@@ -30,7 +30,10 @@ import { useI18n } from "@/core/i18n/hooks";
 import { useSpaceActionSignal } from "@/core/spaces/lifetime";
 
 import { PeopleLine } from "./people-line";
-import { RemoveConversationDialog } from "./remove-conversation";
+import {
+  mayRemoveConversation,
+  RemoveConversationDialog,
+} from "./remove-conversation";
 
 interface Props {
   synth: SynthDetail;
@@ -92,7 +95,10 @@ function PeoplePanel({
   const nameOf = (id: string) => names.get(id) ?? "…";
   const mayWrite = hasCeiling(user?.permissions, "threads:write");
   const mayAdd =
-    mayWrite && kind === "conversation" && synth.sharing === "shared";
+    mayWrite &&
+    hasCeiling(user?.permissions, "agents:write") &&
+    kind === "conversation" &&
+    synth.sharing === "shared";
   return (
     <Dialog
       open
@@ -144,7 +150,11 @@ function PeoplePanel({
               {copy.add}
             </Button>
           )}
-          {mayWrite && (
+          {mayRemoveConversation(
+            user?.permissions,
+            kind === "telegram" ||
+              people.every((person) => person.user_id === user?.id),
+          ) && (
             <Button
               type="button"
               variant="outline"

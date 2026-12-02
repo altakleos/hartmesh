@@ -45,11 +45,17 @@ function show(
 ) {
   const client = new QueryClient();
   clients.push(client);
+  const initialProps: {
+    instance: string | null;
+    enabled: boolean;
+    refreshKey: string;
+    fullRefusal?: number;
+  } = { instance, enabled, refreshKey };
   return renderHook(
-    ({ instance, enabled, refreshKey }) =>
-      useConversationDetails(instance, { enabled, refreshKey }),
+    ({ instance, enabled, refreshKey, fullRefusal }) =>
+      useConversationDetails(instance, { enabled, refreshKey, fullRefusal }),
     {
-      initialProps: { instance, enabled, refreshKey },
+      initialProps,
       wrapper: ({ children }) => (
         <QueryClientProvider client={client}>{children}</QueryClientProvider>
       ),
@@ -79,6 +85,56 @@ test("opens one current detail read and refreshes on reply transitions without d
   await waitFor(() => expect(synths.getSynth).toHaveBeenCalledTimes(2));
   view.rerender({ instance: id, enabled: true, refreshKey: "idle" });
   await waitFor(() => expect(synths.getSynth).toHaveBeenCalledTimes(3));
+});
+test("a full-storage refusal clears only after a fresh reading confirms room", async () => {
+  const room = {
+    state: "available",
+    workspace: "absent",
+    files_full: false,
+  } as const;
+  rs.mocked(synths.getSynth).mockResolvedValueOnce({ ...detail, home: room });
+  const view = show();
+  await waitFor(() => expect(view.result.current.detail?.home).toEqual(room));
+  view.rerender({
+    instance: id,
+    enabled: true,
+    refreshKey: "idle",
+    fullRefusal: 1,
+  });
+  await waitFor(() => expect(view.result.current.detail).toEqual(detail));
+  expect(view.result.current.filesFull).toBe(true);
+  rs.mocked(synths.getSynth).mockResolvedValue({
+    ...detail,
+    home: { ...room, files_full: true },
+  });
+  await act(async () => {
+    await view.result.current.refresh();
+  });
+  expect(view.result.current.filesFull).toBe(true);
+  rs.mocked(synths.getSynth).mockResolvedValue({ ...detail, home: room });
+  await act(async () => {
+    await view.result.current.refresh();
+  });
+  await waitFor(() => expect(view.result.current.filesFull).toBe(false));
+});
+test("an incomplete reading preserves a full Home until capacity is confirmed", async () => {
+  rs.mocked(synths.getSynth).mockResolvedValueOnce({
+    ...detail,
+    home: { state: "available", workspace: "absent", files_full: true },
+  });
+  const view = show();
+  await waitFor(() => expect(view.result.current.filesFull).toBe(true));
+  await act(async () => {
+    await view.result.current.refresh();
+  });
+  expect(view.result.current.filesFull).toBe(true);
+  view.rerender({
+    instance: "b".repeat(32),
+    enabled: true,
+    refreshKey: "idle",
+  });
+  await waitFor(() => expect(view.result.current.detail).toEqual(detail));
+  expect(view.result.current.filesFull).toBe(false);
 });
 test.each([null, id])(
   "no agent detail is requested without an enabled current binding: %s",

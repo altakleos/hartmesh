@@ -168,7 +168,9 @@ function HeaderContent({
   const hintId = useId();
   const status = instance.status;
   const usable = status === "active" || status === "suspended";
-  const canWrite = hasCeiling(user?.permissions, "threads:write");
+  const canWrite =
+    hasCeiling(user?.permissions, "agents:write") &&
+    hasCeiling(user?.permissions, "threads:write");
   const disabled =
     busy || !!block || lifecyclePending || status !== "active" || !canWrite;
   async function start() {

@@ -143,7 +143,7 @@ async def test_detail_says_that_the_synth_is_working_and_names_only_its_assignme
         records.append(record)
     agents.residents = SimpleNamespace(run_manager=manager, in_flight=lambda instance_id: tuple(run_id for run_id, row in manager.task_runs("agent_instance_id").items() if row["value"] == instance_id))
     agents.execution_probe = AsyncMock(return_value=SimpleNamespace(execution="unavailable", reason="operator-hold"))
-    quota = AsyncMock(return_value={"available_bytes": 9999, "max_bytes": 99999})
+    quota = AsyncMock(return_value={"available_bytes": 9999, "available_inodes": 0, "max_bytes": 99999})
     monkeypatch.setattr(agents.files, "quota", quota)
     try:
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test", cookies={"access_token": "fixture"}) as client:
@@ -155,13 +155,15 @@ async def test_detail_says_that_the_synth_is_working_and_names_only_its_assignme
             assert activity["open_conversations"] == 1
             assert activity["assignments"] == [{"work_id": assignment["id"], "objective": assignment["objective"], "requester_id": "alice", "started_at": records[1].created_at}]
             assert not {"running", "running_runs"} & activity.keys()
-            assert body["home"] == {"state": "available", "workspace": "absent"}
+            assert body["home"] == {"state": "available", "workspace": "absent", "files_full": True}
             assert body["home_generation"] == (await agents.files.registry.get(actor=agent.principal, space_id=agent.home_id)).generation
             assert body["execution"] == {"execution": "unavailable", "reason": "operator-hold"}
             agents.execution_probe.assert_awaited_once_with(agent.id)
             assert quota.await_count == 1
+            quota.return_value = {"available_bytes": 64 << 20, "available_inodes": 512}
             agents.residents = None
             response = await client.get(f"/api/agent-instances/{agent.id}")
+            assert response.json()["home"]["files_full"] is False
             assert response.json()["working"] is False and response.json()["activity"]["assignments"] == []
     finally:
         release.set()
