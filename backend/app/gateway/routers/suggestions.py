@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 import deerflow.utils.llm_text as llm_text
 from app.gateway.authz import _is_internal_caller, authorize_model_use, require_permission
 from app.gateway.deps import get_config, get_current_user_from_request
+from deerflow.agents.language import UI_LANGUAGES
 from deerflow.config.app_config import AppConfig
 from deerflow.config.suggestions_config import DEFAULT_MAX_SUGGESTIONS, MAX_SUGGESTIONS_LIMIT
 from deerflow.utils.oneshot_llm import run_oneshot_llm
@@ -27,6 +28,7 @@ class SuggestionsRequest(BaseModel):
     messages: list[SuggestionMessage] = Field(..., description="Recent conversation messages")
     n: int = Field(default=DEFAULT_MAX_SUGGESTIONS, ge=1, le=MAX_SUGGESTIONS_LIMIT, description="Number of suggestions to generate")
     model_name: str | None = Field(default=None, description="Optional model override")
+    locale: str | None = Field(default=None, description="Preferred UI locale for follow-up questions")
 
 
 class SuggestionsResponse(BaseModel):
@@ -125,13 +127,14 @@ async def generate_suggestions(
     user = await get_current_user_from_request(request)
     await asyncio.to_thread(authorize_model_use, user, body.model_name, is_internal=_is_internal_caller(request, user), app_config=config)
 
+    language = UI_LANGUAGES.get(body.locale or "", "the language of the latest user message")
     system_instruction = (
         "You are generating follow-up questions to help the user continue the conversation.\n"
         f"Based on the conversation below, produce EXACTLY {n} short questions the user might ask next.\n"
         "Requirements:\n"
         "- Questions must be relevant to the preceding conversation.\n"
-        "- Questions must be written in the same language as the user.\n"
-        "- Keep each question concise (ideally <= 20 words / <= 40 Chinese characters).\n"
+        f"- Write the questions in {language} unless the user explicitly requests another response language.\n"
+        "- Keep each question to one short sentence.\n"
         "- Do NOT include numbering, markdown, or any extra text.\n"
         "- Output MUST be a JSON array of strings only.\n"
     )

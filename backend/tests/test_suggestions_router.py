@@ -78,6 +78,31 @@ def test_parse_json_string_list_strips_think_then_code_fence():
     assert suggestions._parse_json_string_list(text) == ["Q1", "Q2"]
 
 
+@pytest.mark.parametrize(
+    ("locale_fields", "expected_language"),
+    [
+        ({"locale": "en-US"}, "English"),
+        ({"locale": "zh-CN"}, "Simplified Chinese"),
+        ({}, "the language of the latest user message"),
+        ({"locale": "unknown-locale"}, "the language of the latest user message"),
+    ],
+)
+def test_suggestion_prompt_uses_ui_language_for_short_messages(monkeypatch, locale_fields, expected_language):
+    req = suggestions.SuggestionsRequest(
+        messages=[suggestions.SuggestionMessage(role="user", content="test")],
+        **locale_fields,
+    )
+    generate = AsyncMock(return_value="[]")
+    monkeypatch.setattr(suggestions, "run_oneshot_llm", generate)
+
+    asyncio.run(suggestions.generate_suggestions.__wrapped__("t1", req, request=None, config=SimpleNamespace(suggestions=SimpleNamespace(enabled=True))))
+
+    instruction = generate.await_args.kwargs["system_instruction"]
+    assert f"Write the questions in {expected_language}" in instruction
+    assert "unknown-locale" not in instruction
+    assert "Chinese" not in instruction or expected_language == "Simplified Chinese"
+
+
 def test_generate_suggestions_strips_inline_think_block(monkeypatch):
     # End-to-end: model returns thinking inline followed by the JSON array.
     req = suggestions.SuggestionsRequest(
