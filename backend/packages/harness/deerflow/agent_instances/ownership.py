@@ -31,6 +31,7 @@ from deerflow.persistence.agent_instances.model import (
     AgentMemoryRow,
     SynthLibraryEntryRow,
 )
+from deerflow.persistence.service_connections.model import SynthConnectionGrantRow
 from deerflow.persistence.spaces.model import SpaceRow
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.persistence.user.model import UserRow
@@ -258,6 +259,8 @@ async def accounts_turned_off(session, user_ids, *, now: datetime) -> OwnersLost
     abandoned += await _abandon(session, [row for row in rows if row not in lost], AgentLifecycleRow.actor_id.in_(ids), now=now)
     for row in lost:
         _without_owner(row, ACCOUNT_OFF, now)
+    # Finish under the existing person and synth locks, in the same order as a grant or unshare.
+    await session.execute(delete(SynthConnectionGrantRow).where(SynthConnectionGrantRow.user_id.in_(ids)))
     await session.flush()
     count = select(func.count()).select_from(AgentInstanceRow).where(AgentInstanceRow.previous_owner_id.in_(ids), AgentInstanceRow.ownerless_reason == ACCOUNT_OFF, AgentInstanceRow.status.in_(LIVE))
     return OwnersLost(await session.scalar(count), abandoned)
@@ -314,7 +317,8 @@ async def remove_sharing(session, user_id) -> int:
 
 
 async def forget(session, instance_ids) -> None:
-    """What a deleted synth remembered, and who saved what to its library."""
+    """Remove a deleted synth's memories, library entries and personal connection grants."""
+    await session.execute(delete(SynthConnectionGrantRow).where(SynthConnectionGrantRow.agent_instance_id.in_(instance_ids)))
     for model in (AgentMemoryRow, SynthLibraryEntryRow):
         await session.execute(delete(model).where(model.instance_id.in_(instance_ids)))
 

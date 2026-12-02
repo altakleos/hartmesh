@@ -3,7 +3,7 @@
 from datetime import datetime
 from uuid import uuid4
 
-from sqlalchemy import JSON, BigInteger, Boolean, CheckConstraint, DateTime, Double, Index, String, Text, text
+from sqlalchemy import JSON, BigInteger, Boolean, CheckConstraint, DateTime, Double, ForeignKey, Index, String, Text, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from deerflow.persistence.base import Base
@@ -89,3 +89,15 @@ class ServiceSignInRow(Base):
     outcome_detail: Mapped[str | None] = mapped_column(String(200))
     outcome_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     outcome_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class SynthConnectionGrantRow(Base):
+    """A person enabled their own connection for a single synth."""
+
+    __tablename__ = "synth_connection_grants"
+    __table_args__ = (Index("ix_synth_connection_grants_user", "user_id"),)
+
+    agent_instance_id: Mapped[str] = mapped_column(String(32), ForeignKey("agent_instances.id", ondelete="CASCADE"), primary_key=True)
+    connection_id: Mapped[str] = mapped_column(String(32), ForeignKey("service_connections.id", ondelete="CASCADE"), primary_key=True)
+    user_id: Mapped[str] = mapped_column(String(64))
+    granted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

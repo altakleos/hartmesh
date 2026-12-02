@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Migration `0060_connection_sign_in` follows `0059_synths`. It creates four empty tables for service switches, installation clients, encrypted connections and pending sign-ins. The upgrade preserves existing connections configured by address. Take a data-disk snapshot before upgrading and keep the provider-keys secret separately. Returning to a release with an earlier database revision requires restoring its snapshot.
 
+Migration `0061_synth_connection_grants` adds an empty table for the personal connections each person enables for each synth. Upgrading grants no access. Restore the pre-upgrade snapshot when returning to an earlier release.
+
 ## [2.2.0+hartmesh.92] - 2026-12-02
 
 ### Synth conversations and files
