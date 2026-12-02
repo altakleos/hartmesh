@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.2.0+hartmesh.91] - 2026-12-02
+
+### Account exports
+
+Download all my data checks your current access to any synth conversations
+and Telegram synth references in a prepared export. If access ends, the export
+is discarded and any active download stops. Prepare a new export to download
+the data you can still read.
+
+### Schema changes
+
+No database schema changes since v2.2.0+hartmesh.90.
+
 ## [2.2.0+hartmesh.90] - 2026-12-02
 
 ### Synths
