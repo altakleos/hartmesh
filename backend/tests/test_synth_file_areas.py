@@ -36,6 +36,31 @@ def names(response):
     return {entry["path"] for entry in response.json()["files"]}
 
 
+@pytest.mark.asyncio
+async def test_file_writes_require_agent_write_permission(surface, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    monkeypatch.setattr("app.gateway.auth_middleware.resolve_route_permissions", AsyncMock(return_value=["agents:read", "threads:read", "threads:write"]))
+    thread = await surface.chat(ALICE)
+    for path in (
+        f"/conversations/{thread}/files/remove",
+        f"/conversations/{thread}/files/from-library",
+        f"/conversations/{thread}/files/save-to-library",
+        f"/work/{thread}/files/save-to-library",
+    ):
+        answer = await surface.post(ALICE, path, operation_id=operation(), path="sample.txt")
+        assert answer.status_code == 403, (path, answer.text)
+    for path, body in (
+        ("/conversations", {"creation_id": operation()}),
+        (f"/conversations/{thread}/participants", {"user_id": "bob"}),
+        (f"/conversations/{thread}/participants/leave", {}),
+    ):
+        assert (await surface.post(ALICE, path, **body)).status_code == 403
+    assert (await surface.attach(ALICE, thread)).status_code == 403
+    imported = await surface.call(ALICE, "POST", f"/conversations/{thread}/files/from-conversation", params={"operation_id": operation()}, json={"source_thread_id": thread, "source_run_id": "answer", "path": "sample.txt"})
+    assert imported.status_code == 403
+
+
 # The generic Space routes
 
 
@@ -729,7 +754,7 @@ async def test_library_and_assignment_sources_read_as_available_with_no_persons_
             for path in ("library/plan.txt", f"assignments/{work}/outputs/r.txt"):
                 source = {"kind": "space_file", "space_id": surface.agent.home_id, "path": path}
                 assert await records._can_read_source(session, person, source)
-                assert (await records._redact(session, person, [source]))[0]["path"] == path
+                assert (await records._redact(session, person, surface.agent, [source]))[0]["path"] == path
         assert not await records._can_read_source(session, DAVE, {"kind": "space_file", "space_id": surface.agent.home_id, "path": "library/plan.txt"})
 
 

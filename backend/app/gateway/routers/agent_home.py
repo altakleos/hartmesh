@@ -234,6 +234,7 @@ def _in_conversation(thread_id, result):
 
 @router.post("/{instance_id}/conversations/{thread_id}/files/operations", status_code=201, name="scoped_conversation_file")
 @router.post("/{instance_id}/conversations/{thread_id}/files", status_code=201)
+@require_permission("agents", "write")
 @require_permission("threads", "write")
 @require_permission("agents", "read")
 async def conversation_file(instance_id: str, thread_id: ThreadId, request: Request, operation_id: str = Query(pattern=r"^[0-9a-f]{32}$")):
@@ -300,6 +301,7 @@ async def import_into_home(*, request: Request, instance_id, thread_id, operatio
 
 
 @router.post("/{instance_id}/conversations/{thread_id}/files/from-conversation", status_code=201)
+@require_permission("agents", "write")
 @require_permission("threads", "write")
 @require_permission("agents", "read")
 async def import_conversation_file(instance_id: str, thread_id: ThreadId, body: HomeFileSelection, request: Request, operation_id: str = Query(pattern=r"^[0-9a-f]{32}$")):
