@@ -78,6 +78,7 @@ class ServiceEndpointStub(EndpointStub):
     def __init__(self, profile: str, *, authority: ServiceAuthority | None = None):
         self.profile = profile
         self.tools = _TOOLS[profile]
+        self.tool_results: dict[str, str] = {}
         self.host = f"{profile}.provider.test"
         self.origin = f"https://{self.host}"
         family = "google" if profile in {"gmail", "google-calendar"} else profile
@@ -255,7 +256,7 @@ class ServiceEndpointStub(EndpointStub):
                 return Reply(200, {"jsonrpc": "2.0", "id": message["id"], "error": {"code": -32021, "message": "MissingRequiredClientCapability", "data": {"requiredCapabilities": {"elicitation": {"form": {}}}}}})
             if name not in self.tools:
                 return Reply(200, {"jsonrpc": "2.0", "id": message["id"], "error": {"code": -32602, "message": "Unknown tool"}})
-            result = {"content": [{"type": "text", "text": f"{self.profile}: {name}"}], "isError": False}
+            result = {"content": [{"type": "text", "text": self.tool_results.get(name, f"{self.profile}: {name}")}], "isError": False}
         else:
             response = self._answer(message)
             return Reply(202) if response is None else Reply(200, response)
