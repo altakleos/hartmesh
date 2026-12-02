@@ -70,7 +70,7 @@ import { promptInputFilePartToFile, uploadFiles } from "../uploads";
 import {
   branchThreadFromTurn,
   fetchThreadTokenUsage,
-  patchThreadMetadata,
+  patchThread,
   type ThreadMetadataPatch,
 } from "./api";
 import { runFlagsForMode } from "./run-context";
@@ -4154,8 +4154,8 @@ export function usePinThread() {
       threadId: string;
       pinned: boolean;
     }) =>
-      patchThreadMetadata(threadId, {
-        [THREAD_PINNED_METADATA_KEY]: pinned,
+      patchThread(threadId, {
+        metadata: { [THREAD_PINNED_METADATA_KEY]: pinned },
       }),
     onSuccess(response, { threadId, pinned }) {
       setThreadMetadataInCaches(queryClient, threadId, {
@@ -4421,7 +4421,6 @@ export function useDeleteThread() {
 
 export function useRenameThread() {
   const queryClient = useQueryClient();
-  const apiClient = getAPIClient();
   return useMutation({
     mutationFn: async ({
       threadId,
@@ -4429,11 +4428,7 @@ export function useRenameThread() {
     }: {
       threadId: string;
       title: string;
-    }) => {
-      await apiClient.threads.updateState(threadId, {
-        values: { title },
-      });
-    },
+    }) => patchThread(threadId, { title }),
     async onSuccess(_, { threadId, title }) {
       const filters: QueryFilters[] = Object.values(
         getThreadSnapshotCacheFilters(threadId),

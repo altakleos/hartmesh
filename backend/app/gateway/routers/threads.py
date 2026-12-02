@@ -580,8 +580,9 @@ class ThreadStateResponse(_MetadataRedactingResponse):
 
 
 class ThreadPatchRequest(BaseModel):
-    """Request body for patching thread metadata."""
+    """Rename a conversation or merge its metadata."""
 
+    title: str | None = Field(default=None, min_length=1, max_length=256, pattern=r"\S")
     metadata: dict[str, Any] = Field(default_factory=dict, description="Metadata to merge")
 
     _strip_reserved = field_validator("metadata")(classmethod(lambda cls, v: _strip_reserved_metadata(v)))
@@ -1688,7 +1689,7 @@ async def mark_thread_read(thread_id: ThreadId, request: Request) -> ThreadReadR
 @router.patch("/{thread_id}", response_model=ThreadResponse)
 @require_permission("threads", "write", owner_check=True, require_existing=True)
 async def patch_thread(thread_id: ThreadId, body: ThreadPatchRequest, request: Request) -> ThreadResponse:
-    """Merge metadata into a thread record."""
+    """Rename a thread and merge its metadata."""
     from app.gateway.deps import get_thread_store
 
     thread_store = get_thread_store(request)
@@ -1696,19 +1697,25 @@ async def patch_thread(thread_id: ThreadId, body: ThreadPatchRequest, request: R
     if record is None:
         raise HTTPException(status_code=404, detail=f"Thread {thread_id} not found")
 
-    # ``body.metadata`` already stripped by ``ThreadPatchRequest._strip_reserved``.
-    # Pin/unpin and archive/restore are not conversation activity, so it must not bump ``updated_at``.
-    # Other metadata PATCH callers keep the public endpoint's existing recency
-    # contract unless they get their own explicit no-touch API surface.
-    touch = not _is_organization_metadata_patch(body.metadata)
-    try:
-        await thread_store.update_metadata(thread_id, body.metadata, touch=touch)
-    except Exception:
-        logger.exception("Failed to patch thread %s", sanitize_log_param(thread_id))
-        raise HTTPException(status_code=500, detail="Failed to update thread")
+    if body.title is not None:
+        await _write_thread_state(thread_id, ThreadStateUpdateRequest(values={"title": body.title}), request, rename=body, incarnation=record.get("incarnation"))
+    else:
+        # Personal pin and archive changes do not count as conversation activity.
+        touch = not _is_organization_metadata_patch(body.metadata)
+        try:
+            await thread_store.update_metadata(thread_id, body.metadata, touch=touch)
+        except Exception:
+            logger.exception("Failed to patch thread %s", sanitize_log_param(thread_id))
+            raise HTTPException(status_code=500, detail="Failed to update thread")
 
     # Re-read to get the merged metadata and the store's timestamp decision.
-    record = await thread_store.get(thread_id) or record
+    record = await thread_store.get(thread_id)
+    if record is None:
+        from app.gateway.refusals import SynthUnavailable
+
+        if getattr(request.state, "agent_conversation_thread_id", None) == thread_id:
+            raise SynthUnavailable()
+        raise HTTPException(404, f"Thread {thread_id} not found")
     return ThreadResponse(
         thread_id=thread_id,
         owner_user_id=record.get("user_id"),
@@ -2146,18 +2153,18 @@ async def get_thread_state(thread_id: ThreadId, request: Request) -> ThreadState
 @router.post("/{thread_id}/state", response_model=ThreadStateResponse)
 @require_permission("threads", "write", owner_check=True, require_existing=True)
 async def update_thread_state(thread_id: ThreadId, body: ThreadStateUpdateRequest, request: Request) -> ThreadStateResponse:
-    """Replace selected thread-state fields through the materialized graph.
+    """Replace selected state fields of an ordinary thread through its graph."""
+    from app.gateway.agent_conversations import require_conversation
 
-    Of a synth's conversation, only the title: anything else could change what
-    another person wrote, or what a person added later is shown.
-    """
+    if await require_conversation(request, thread_id):
+        raise HTTPException(501, "Use the conversation's run API for human input and PATCH to rename it")
+    return await _write_thread_state(thread_id, body, request)
+
+
+async def _write_thread_state(thread_id: str, body: ThreadStateUpdateRequest, request: Request, *, rename: ThreadPatchRequest | None = None, incarnation: str | None = None) -> ThreadStateResponse:
     from app.gateway.agent_conversations import require_conversation
     from app.gateway.deps import get_thread_store
 
-    if await require_conversation(request, thread_id):
-        title = (body.values or {}).get("title")
-        if set(body.values or {}) != {"title"} or not isinstance(title, str) or not title.strip() or body.checkpoint_id is not None or body.checkpoint is not None or body.as_node is not None:
-            raise HTTPException(501, "Only the title of a synth's conversation can be changed here")
     thread_store = get_thread_store(request)
     # Validate external roles before materializing a graph or reserving a write.
     values = strip_server_owned_state_metadata(dict(body.values or {}))
@@ -2221,6 +2228,11 @@ async def update_thread_state(thread_id: ThreadId, body: ThreadStateUpdateReques
         updates[GOAL_OUTCOME_CHANNEL] = None
     try:
         async with reserve_checkpoint_write(request, thread_id, user_id=get_effective_user_id()):
+            if rename is not None:
+                await require_conversation(request, thread_id)
+                current = await thread_store.get(thread_id)
+                if current is None or current.get("incarnation") != incarnation:
+                    raise HTTPException(409, "The conversation changed before it could be renamed")
             source_metadata = await accessor.aget_metadata(read_config)
             update_config = {
                 **read_config,
@@ -2233,6 +2245,8 @@ async def update_thread_state(thread_id: ThreadId, body: ThreadStateUpdateReques
                 as_node=mutation_node,
             )
             snapshot = await accessor.aget(updated_config)
+            if rename is not None:
+                await thread_store.update_metadata(thread_id, rename.metadata, display_name=values["title"], remove_metadata_keys=(_BRANCH_TITLE_SEQUENCE_METADATA_KEY,))
     except ConflictError:
         raise HTTPException(status_code=409, detail="Thread has a run in flight. Update state after the run finishes.") from None
     except _CHECKPOINT_MODE_ERRORS as exc:
@@ -2243,7 +2257,7 @@ async def update_thread_state(thread_id: ThreadId, body: ThreadStateUpdateReques
         logger.exception("Failed to update state for thread %s", sanitize_log_param(thread_id))
         raise HTTPException(status_code=500, detail="Failed to update thread state")
 
-    if not checkpoint_ns and thread_store and body.values and "title" in body.values:
+    if rename is None and not checkpoint_ns and thread_store and body.values and "title" in body.values:
         new_title = body.values["title"]
         if new_title:
             try:

@@ -129,9 +129,9 @@ export async function branchThreadFromTurn(
   return (await response.json()) as ThreadBranchResponse;
 }
 
-export async function patchThreadMetadata(
+export async function patchThread(
   threadId: string,
-  metadata: ThreadMetadataPatch,
+  patch: { metadata: ThreadMetadataPatch } | { title: string },
 ): Promise<ThreadMetadataPatchResponse> {
   const response = await fetchWithAuth(
     `${getBackendBaseURL()}/api/threads/${encodeURIComponent(threadId)}`,
@@ -140,7 +140,7 @@ export async function patchThreadMetadata(
       headers: {
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({ metadata }),
+      body: JSON.stringify(patch),
     },
   );
 
