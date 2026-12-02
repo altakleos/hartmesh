@@ -139,7 +139,12 @@ function Catalogue({
     const groups = serviceGroups(data.services, scope, data.reason);
     const noPersonal = !data.services.some((s) => s.personal);
     return groups.map(([category, items]) => (
-      <Fragment key={category}>
+      <Fragment
+        key={JSON.stringify([
+          category,
+          scope === "company" && items[0]?.status !== "on",
+        ])}
+      >
         {category && (
           <h4 className="text-muted-foreground mt-4 text-sm font-medium">
             {valueIn(copy.category, category) ?? category}
