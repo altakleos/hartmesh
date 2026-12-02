@@ -707,8 +707,8 @@ identity or bypasses native containment.
 
 The mandatory native tier's scheduled-trim regression: [details](../docs/tests-guidance-details.md#native-tier-scheduled-trim-regression).
 
-`test_compose_instance_acceptance.py` (opt-in live, `HARTMESH_REQUIRE_BUNDLE_INSTANCES=1`, all 27 cases, zero skips):
-[details](../docs/tests-guidance-details.md#compose-instance-acceptance).
+`test_compose_instance_acceptance.py` and `test_compose_personal_senders.py`:
+[hosted runs and receipts](../docs/tests-guidance-details.md#compose-instance-acceptance).
 
 Cases 18–27 prove live/closed uploads, presented-file transfers in both directions, 40 MiB digest equality,
 Stop without assignment cancellation, count refusals and same-kind slot reuse,

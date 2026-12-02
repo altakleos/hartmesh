@@ -525,3 +525,12 @@ assignment, and revocation outcomes. No older bundle is started on the data:
 once synth slots exist, the way back is the data-disk snapshot, not an older
 bundle. Keep the ordinary two-store Docker acceptance record
 and the ordinary mounted qualification for the final release as separate gates.
+
+The signed `bundle-default` dispatch also writes `personal-senders.json`. Two ordinary accounts
+authorize distinct synthetic Gmail accounts, grant access to the same synth and send turns in the
+same conversation. The receipt records the running image digests and revisions, the users, run and
+message IDs, connection receipts and provider counts. After the first person withdraws access,
+their next turn makes no provider request and the second person's next read still succeeds. This
+test uses a loopback provider and the signed Gateway's installed authentication, runtime and journal.
+An incomplete receipt names the stage reached. External provider consent and verification dates
+are qualified separately.
