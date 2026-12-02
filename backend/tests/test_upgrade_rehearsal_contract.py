@@ -677,7 +677,11 @@ def test_pending_space_operations_protected_marks_and_telegram_threads_are_one_r
     statement = pending_space_operation_sql("space", "b" * 32, "user", {"action": "backup", "backup_id": "c" * 32})
     assert "INSERT INTO storage_space_file_operations (space_id, operation_id, actor_kind, actor_id, generation, phase, request, result, created_at)" in statement
     assert "(SELECT generation FROM storage_spaces WHERE id = 'space')" in statement and statement.endswith("SELECT count(*) FROM added")
-    assert protected_mark_sql("thread") == "WITH added AS (INSERT INTO agent_protected_contexts (thread_id) VALUES ('thread') RETURNING thread_id) SELECT count(*) FROM added"
+    assert protected_mark_sql("thread") == (
+        "WITH added AS (INSERT INTO agent_protected_contexts (thread_id) VALUES ('thread') "
+        "ON CONFLICT (thread_id) DO NOTHING RETURNING thread_id) SELECT count(*) FROM "
+        "(SELECT thread_id FROM added UNION SELECT thread_id FROM agent_protected_contexts WHERE thread_id = 'thread') AS marks"
+    )
     marked = telegram_thread_sql("thread", "json")
     assert '\'{"channel_source": {"provider": "telegram"}}\'::jsonb)::json WHERE thread_id = \'thread\'' in marked
     assert telegram_thread_sql("thread", "jsonb").count("::jsonb)::jsonb") == 1

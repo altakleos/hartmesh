@@ -760,7 +760,14 @@ def pending_space_operation_sql(space_id: str, operation_id: str, actor_id: str,
 
 
 def protected_mark_sql(thread_id: str) -> str:
-    return f"WITH added AS (INSERT INTO agent_protected_contexts (thread_id) VALUES ({literal(thread_id)}) RETURNING thread_id) SELECT count(*) FROM added"
+    """Count the protected mark whether the older release already recorded it or we added it."""
+    identity = literal(thread_id)
+    return (
+        f"WITH added AS (INSERT INTO agent_protected_contexts (thread_id) VALUES ({identity}) "
+        "ON CONFLICT (thread_id) DO NOTHING RETURNING thread_id) "
+        "SELECT count(*) FROM (SELECT thread_id FROM added UNION "
+        f"SELECT thread_id FROM agent_protected_contexts WHERE thread_id = {identity}) AS marks"
+    )
 
 
 def telegram_thread_sql(thread_id: str, column_type: str) -> str:
