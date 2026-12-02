@@ -89,9 +89,12 @@ def _key_state(value):
 
 
 class ConnectionService:
-    def __init__(self, store: ConnectionStore, *, verification: bool, return_address: str | None, secret: str, read_extensions: Callable, owned_engine=None):
+    def __init__(self, store: ConnectionStore, *, verification: bool, return_address: str | None, secret: str, read_extensions: Callable, owned_engine=None, product_name=None):
         self.catalog = store.catalog
         self.store = store
+        store.return_address = return_address
+        if product_name:
+            store.product_name = product_name
         self._owned_engine = owned_engine
         self.verification = verification
         self.return_address = return_address
@@ -528,6 +531,8 @@ def build_service(config, *, environ=None, sessions=None, catalog=None, read_ext
             sessions = get_sync_sessionmaker(url)
     settings = getattr(config, "connection_sign_in", None)
     verification = getattr(settings, "verification", False) is True
+    from deerflow.config.product_identity import identity_for
+
     return ConnectionService(
         ConnectionStore(sessions, cipher, catalog or load_service_catalog(verification=verification)),
         verification=verification,
@@ -535,4 +540,5 @@ def build_service(config, *, environ=None, sessions=None, catalog=None, read_ext
         secret=secret,
         read_extensions=read_extensions or _raw_extensions,
         owned_engine=owned_engine,
+        product_name=identity_for(config)["name"],
     )

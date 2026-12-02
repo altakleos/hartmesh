@@ -16,7 +16,6 @@ from deerflow.config.file_signature import ConfigSignature as _ConfigSignature
 from deerflow.config.file_signature import get_config_signature as _get_config_signature
 from deerflow.config.shared_reset_marker import SharedResetMarker
 from deerflow.mcp.config_normalization import normalize_mcp_interceptor_paths, normalize_mcp_server_config
-from deerflow.mcp.discovery_errors import DiscoveryReason
 from deerflow.mcp.lifecycle import (
     InvalidMcpLifecycle,
     _stdio_fingerprints,
@@ -27,6 +26,7 @@ from deerflow.mcp.lifecycle import (
 from deerflow.mcp.tools import ServerDiscoveryResult
 
 if TYPE_CHECKING:
+    from deerflow.mcp.service_connections import ServiceConnectionUnavailable
     from deerflow.mcp.session_pool import MCPSessionPool
 
 logger = logging.getLogger(__name__)
@@ -1213,7 +1213,8 @@ class CompanyServerTools:
 
     tools: tuple[BaseTool, ...] = field(default=(), repr=False)
     definition: McpServerConfig | None = field(default=None, repr=False)
-    reason: DiscoveryReason | None = None
+    reason: str | None = None
+    unavailable: "ServiceConnectionUnavailable | None" = field(default=None, repr=False)
 
 
 @dataclass(frozen=True, slots=True, repr=False)

@@ -10,12 +10,11 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
-import httpx
 from sqlalchemy import delete, select, text
 
 from app.connections.store import ConnectionRefusal, unavailable
-from deerflow.mcp.personal_network import personal_httpx_client_factory
 from deerflow.mcp.service_catalog import ServiceEntry
+from deerflow.mcp.service_http import ServiceTransportError, access_expiry, post_service_json
 from deerflow.persistence.service_connections.model import ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow, ServiceSignInRow
 from deerflow.persistence.service_connections.sql import ServiceConnectionRepository
 from deerflow.utils.file_io import await_drained
@@ -110,17 +109,10 @@ def _client(service, entry, row, session):
 
 
 async def post_service(entry: ServiceEntry, url: str, *, form=None, document=None, timeout=15):
-    """Use the public-address-only transport with one wall-clock budget and no redirects."""
     try:
-        async with asyncio.timeout(timeout), personal_httpx_client_factory(headers={"Accept": "application/json"}, timeout=timeout) as client:
-            response = await client.post(url, data=form, json=document)
-    except (httpx.HTTPError, TimeoutError, ValueError, OSError):
+        return await post_service_json(url, form=form, document=document, timeout=timeout)
+    except ServiceTransportError:
         raise ConnectionRefusal("unreachable", f"{entry.name} could not be reached. Try again in a few minutes.", status=502) from None
-    try:
-        payload = response.json()
-    except (ValueError, UnicodeError, RecursionError):
-        payload = None
-    return response.status_code, payload if isinstance(payload, dict) else {}
 
 
 @dataclass(frozen=True)
@@ -264,15 +256,6 @@ def _account_label(entry, token):
     except (ValueError, binascii.Error, UnicodeError, RecursionError):
         return None
     return _safe_text(data.get(entry.account_label.claim)) if isinstance(data, dict) else None
-
-
-def access_expiry(received_at, seconds):
-    if type(seconds) is not int:
-        return None
-    try:
-        return received_at + seconds
-    except OverflowError:
-        return None
 
 
 def _finish(service, hashed, user, administrator, exchange, outcome, detail, invalid_client, tokens):
