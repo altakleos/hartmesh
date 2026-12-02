@@ -279,7 +279,9 @@ function MessageGroupComponent({
       <ToolCall
         key={step.id}
         {...step}
-        suggestedName={step.id ? suggestions.get(step.id)?.serviceName : undefined}
+        suggestedName={
+          step.id ? suggestions.get(step.id)?.serviceName : undefined
+        }
         threadId={threadId}
         isLast={options?.isLast}
         isLoading={isLoading}

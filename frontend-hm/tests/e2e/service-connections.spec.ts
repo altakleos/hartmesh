@@ -22,6 +22,83 @@ const ready = {
   returned: null,
   services: [gmail],
 };
+
+test("a saved chat offer signs in to the same conversation and dismisses only that offer", async ({
+  page,
+}) => {
+  const threadId = "00000000-0000-0000-0000-000000000093";
+  const path = "/workspace/chats/" + threadId;
+  mockLangGraphAPI(page, {
+    threads: [
+      {
+        thread_id: threadId,
+        title: "Read today's mail",
+        messages: [
+          {
+            type: "human",
+            id: "question",
+            content: "What mail arrived today?",
+          },
+          {
+            type: "ai",
+            id: "offer",
+            content: "",
+            tool_calls: [
+              {
+                id: "offer-gmail",
+                name: "suggest_connection",
+                args: { service_id: "gmail" },
+              },
+            ],
+          },
+          {
+            type: "tool",
+            id: "offer-result",
+            tool_call_id: "offer-gmail",
+            name: "suggest_connection",
+            content: "Offer Gmail.",
+            artifact: {
+              connection_card: {
+                kind: "connect",
+                service_id: "gmail",
+                service_name: "Gmail",
+              },
+            },
+          },
+          {
+            type: "ai",
+            id: "answer",
+            content: "Connect Gmail and ask me again.",
+          },
+        ],
+      },
+    ],
+  });
+  await page.route("**/api/connections", (route) =>
+    route.fulfill({ json: ready }),
+  );
+  await page.route("**/api/connections/gmail/sign-in", (route) =>
+    route.fulfill({ status: 409, json: { reason: "setup-needed" } }),
+  );
+  await page.goto(path);
+  const offer = page
+    .getByRole("complementary")
+    .filter({ has: page.getByRole("heading", { name: "Connect Gmail?" }) });
+  const start = page.waitForRequest("**/api/connections/gmail/sign-in");
+  await offer.getByRole("button", { name: "Connect", exact: true }).click();
+  expect((await start).postDataJSON()).toEqual({
+    scope: "personal",
+    return_to: path,
+  });
+  await offer.getByRole("button", { name: "Not now" }).click();
+  await expect(offer).toHaveCount(0);
+  await page.reload();
+  await expect(
+    page.getByText("Connect Gmail and ask me again.", { exact: true }),
+  ).toBeVisible();
+  await expect(offer).toHaveCount(0);
+});
+
 for (const lang of [
   {
     locale: "en-US",

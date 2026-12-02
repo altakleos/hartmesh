@@ -135,15 +135,29 @@ const catalog = (
   ...changes,
 });
 it.each([
-  { row: { ...gmail, personal: c }, message: "Gmail is connected. Ask again to use it." },
-  { row: { ...gmail, status: "off" as const }, message: "Gmail cannot be connected right now." },
-])("reads the latest account status for a saved offer: $message", async ({ row, message }) => {
-  mock.load.mockResolvedValue(catalog([row]));
-  mount(<SuggestedConnection card={{ serviceId: "gmail", serviceName: "Gmail", callId: "old" }} threadId="saved" />);
-  expect(await screen.findByText(message)).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "Connect" })).toBeNull();
-  expect(mock.start).not.toHaveBeenCalled();
-});
+  {
+    row: { ...gmail, personal: c },
+    message: "Gmail is connected. Ask again to use it.",
+  },
+  {
+    row: { ...gmail, status: "off" as const },
+    message: "Gmail cannot be connected right now.",
+  },
+])(
+  "reads the latest account status for a saved offer: $message",
+  async ({ row, message }) => {
+    mock.load.mockResolvedValue(catalog([row]));
+    mount(
+      <SuggestedConnection
+        card={{ serviceId: "gmail", serviceName: "Gmail", callId: "old" }}
+        threadId="saved"
+      />,
+    );
+    expect(await screen.findByText(message)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Connect" })).toBeNull();
+    expect(mock.start).not.toHaveBeenCalled();
+  },
+);
 function mount(children: ReactNode = <ConnectionsSettingsPage />) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },

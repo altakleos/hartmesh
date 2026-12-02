@@ -23,14 +23,24 @@ describe("account connections", () => {
       type: "tool",
       name: "suggest_connection",
       tool_call_id: "offer-1",
-      artifact: { connection_card: { kind: "connect", service_id: "gmail", service_name: "Gmail" } },
+      artifact: {
+        connection_card: {
+          kind: "connect",
+          service_id: "gmail",
+          service_name: "Gmail",
+        },
+      },
     };
-    expect([...suggestedServices([
-      result,
-      { ...result, type: "ai", tool_call_id: "generated" },
-      { ...result, name: "search", tool_call_id: "unrelated" },
-      { ...result, tool_call_id: undefined },
-    ]).values()]).toEqual([{ callId: "offer-1", serviceId: "gmail", serviceName: "Gmail" }]);
+    expect([
+      ...suggestedServices([
+        result,
+        { ...result, type: "ai", tool_call_id: "generated" },
+        { ...result, name: "search", tool_call_id: "unrelated" },
+        { ...result, tool_call_id: undefined },
+      ]).values(),
+    ]).toEqual([
+      { callId: "offer-1", serviceId: "gmail", serviceName: "Gmail" },
+    ]);
   });
   it("keeps an existing account during service setup without offering a new one", () => {
     expect(
