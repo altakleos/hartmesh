@@ -13,6 +13,7 @@ import {
 } from "@/components/ui/dialog";
 import { InstanceApiError } from "@/core/agent-instances/api";
 import { CONVERSATION_PEOPLE } from "@/core/agent-instances/conversation-details";
+import { hasCeiling } from "@/core/agent-instances/presentation";
 import { synthRefusal } from "@/core/agent-instances/refusals";
 import {
   deleteConversation,
@@ -25,6 +26,16 @@ import { useAuth } from "@/core/auth/AuthProvider";
 import { useI18n } from "@/core/i18n/hooks";
 import { useSpaceActionSignal } from "@/core/spaces/lifetime";
 import { INFINITE_THREADS_QUERY_KEY_PREFIX } from "@/core/threads/hooks";
+
+export function mayRemoveConversation(
+  permissions: readonly string[] | undefined | null,
+  last: boolean,
+) {
+  return last
+    ? hasCeiling(permissions, "threads:delete")
+    : hasCeiling(permissions, "threads:write") &&
+        hasCeiling(permissions, "agents:write");
+}
 
 /**
  * One action: it takes the conversation off the person's lists while others
@@ -152,7 +163,12 @@ export function RemoveConversationDialog({
           <Button
             type="button"
             variant="destructive"
-            disabled={busy || people === null || people.kind === "assignment"}
+            disabled={
+              busy ||
+              people === null ||
+              people.kind === "assignment" ||
+              !mayRemoveConversation(user?.permissions, last)
+            }
             onClick={() => void remove()}
           >
             {copy.removeFromList}

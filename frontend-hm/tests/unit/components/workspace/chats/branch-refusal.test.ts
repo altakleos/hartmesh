@@ -31,9 +31,13 @@ test.each([
     expect(branchRefusal(t, refused("something-new"), reader)).toBe(
       t.conversation.branchFailed,
     );
-    expect(branchRefusal(t, refused(undefined, "Work runs"), reader)).toBe(
-      "Work runs",
-    );
+    expect(
+      branchRefusal(
+        t,
+        refused(undefined, "This turn can no longer be branched from."),
+        reader,
+      ),
+    ).toBe(t.conversation.branchFailed);
     expect(branchRefusal(t, new TypeError("lost"), reader)).toBe(
       t.conversation.branchFailed,
     );

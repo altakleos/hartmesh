@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 
 import { useAuth } from "@/core/auth/AuthProvider";
@@ -53,7 +53,11 @@ export function useConversationPeople(
 
 export function useConversationDetails(
   instance: string | null,
-  { enabled, refreshKey }: { enabled: boolean; refreshKey: string },
+  {
+    enabled,
+    refreshKey,
+    fullRefusal = null,
+  }: { enabled: boolean; refreshKey: string; fullRefusal?: number | null },
 ) {
   const { user } = useAuth();
   const readable =
@@ -68,17 +72,30 @@ export function useConversationDetails(
     user?.permissions,
     instance,
   ];
+  const client = useQueryClient();
+  const detailKey = [...scope, "detail", fullRefusal];
   const detail = useQuery({
-    queryKey: [...scope, "detail"],
-    queryFn: ({ signal }) => getSynth(instance!, signal),
+    queryKey: detailKey,
+    queryFn: async ({ signal }) => {
+      const synth = await getSynth(instance!, signal);
+      const previous = client.getQueryData<{ filesFull: boolean }>(detailKey);
+      return {
+        synth,
+        filesFull:
+          synth.home?.files_full ?? previous?.filesFull ?? fullRefusal !== null,
+      };
+    },
+    refetchInterval: (query) =>
+      (query.state.data?.filesFull ?? fullRefusal !== null) ? 30_000 : false,
     enabled: readable,
     retry: false,
     staleTime: 0,
     gcTime: 0,
   });
-  const current = readable && !detail.isError ? (detail.data ?? null) : null;
+  const current =
+    readable && !detail.isError ? (detail.data?.synth ?? null) : null;
   const previous = useRef<{ scope: string; key: string } | null>(null);
-  const identity = JSON.stringify([scope, readable]);
+  const identity = JSON.stringify([scope, readable, fullRefusal]);
   const refetch = detail.refetch;
   useEffect(() => {
     const last = previous.current;
@@ -140,6 +157,7 @@ export function useConversationDetails(
         : "ready";
   return {
     detail: current,
+    filesFull: detail.data?.filesFull ?? fullRefusal !== null,
     status,
     pending:
       !lifecycle.isError &&

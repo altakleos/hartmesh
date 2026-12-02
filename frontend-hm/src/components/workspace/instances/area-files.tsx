@@ -115,7 +115,7 @@ export function AreaFiles({
     listing.error instanceof InstanceApiError ? listing.error : null;
   const busy = failure?.reason === "storage-busy";
   const files = (listing.isError ? [] : (listing.data?.files ?? [])).filter(
-    (file) => !file.name.startsWith("."),
+    (file) => area.kind === "before-upgrade" || !file.name.startsWith("."),
   );
   return (
     <section className="space-y-3">
@@ -167,6 +167,11 @@ export function AreaFiles({
               reader={reader}
               file={file}
               writable={writable}
+              removable={
+                writable &&
+                (area.kind !== "conversation" ||
+                  hasCeiling(user?.permissions, "threads:write"))
+              }
               open={() => setFolder(file.path)}
               changed={refresh}
               detail={`${file.kind === "file" ? `${formatArtifactBytes(file.size)} · ` : ""}${dateTimeText(new Date(file.modified * 1000).toISOString(), locale)}`}
@@ -195,6 +200,7 @@ function AreaRow({
   reader,
   file,
   writable,
+  removable,
   open,
   changed,
   detail,
@@ -204,6 +210,7 @@ function AreaRow({
   reader: RefusalReader;
   file: SpaceFile;
   writable: boolean;
+  removable: boolean;
   open: () => void;
   changed: () => void;
   detail: string;
@@ -297,7 +304,7 @@ function AreaRow({
           <Button
             type="button"
             variant="outline"
-            disabled={!writable || busy}
+            disabled={!removable || busy}
             onClick={() => {
               setError(undefined);
               setRemoving(true);

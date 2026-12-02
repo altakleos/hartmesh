@@ -170,7 +170,8 @@ person edits it or has it answered again. It is not read into another conversati
 `/workspace/synths` lists synths and offers creation. Pausing keeps files, sharing
 and readable conversations while the host stops the workspace. Uncertain outcomes
 remain pending. Resuming rechecks current rights. New synths start with their own
-empty files and memory.
+empty files and memory. A conversation disables Send when the synth's storage is
+full and checks for room again. Files from before the upgrade include dotfiles.
 
 [Assignments](docs/AGENT_WORK.md) let everyone with access to a synth give it
 objectives with success criteria, see them all, and start work on them; every synth
