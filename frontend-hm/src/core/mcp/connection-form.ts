@@ -53,7 +53,12 @@ type Field = "name" | "url" | "token" | "description";
 export type FormErrors = Partial<
   Record<
     Field,
-    "nameRule" | "duplicate" | "secureAddress" | "tokenFormat" | "literal"
+    | "nameRule"
+    | "reserved"
+    | "duplicate"
+    | "secureAddress"
+    | "tokenFormat"
+    | "literal"
   >
 >;
 
@@ -76,10 +81,13 @@ export function formErrors(
   draft: ConnectionDraft,
   servers: Record<string, MCPServerConfig>,
   editing: boolean,
+  serviceIds: readonly string[] = [],
 ) {
   const errors: FormErrors = {};
   if (!editing) {
     if (!/^[A-Za-z0-9_-]{1,48}$/.test(draft.name)) errors.name = "nameRule";
+    else if (draft.name.startsWith("my_") || serviceIds.includes(draft.name))
+      errors.name = "reserved";
     else if (Object.hasOwn(servers, draft.name)) errors.name = "duplicate";
   }
   if (!secureAddress(draft.url)) errors.url = "secureAddress";

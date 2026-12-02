@@ -2086,6 +2086,11 @@ in the same browser session that started the connection. The browser returns
 to the workspace, where the Gateway reports whether the connection succeeded.
 Reconnecting updates the saved connection and keeps its existing assignments.
 Disconnecting removes access from HartMesh even if the service is unreachable.
+
+Adding, changing or toggling a connection by address now requires an administrator,
+including personal capability installations. Members can still use addresses they
+saved under ordinary-user policy and remove their own through the personal MCP API.
+
 Personal MCP HTTP/SSE connections admitted under the public-network policy load TLS trust off the Gateway event loop, while retaining public-address checks, certificate verification and per-origin connection isolation.
 Unexpected failures when changing deployment or personal MCP configuration return fixed error messages; exception details stay in server logs.
 Deployment tools remain shared. Administrators can add, edit, enable, disable and delete shared MCP servers under **Platform provided**; ordinary users see their status without controls. An administrator can check a saved, enabled HTTP or SSE connection to see how many tools it currently offers. The check has a 20-second limit and uses the deployment’s usual address restrictions. Personal plugin switches affect only the signed-in user's connections. See [connection ownership](docs/capability-center.md#personal-and-deployment-mcp-configuration).

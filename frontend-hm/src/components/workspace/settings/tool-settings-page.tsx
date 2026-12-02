@@ -55,7 +55,11 @@ function isLocalDefinition(server: MCPServerConfig) {
   return !transport || transport === "stdio";
 }
 
-export function ToolSettingsPage() {
+export function ToolSettingsPage({
+  serviceIds,
+}: {
+  serviceIds?: readonly string[];
+}) {
   const { t } = useI18n();
   const { user } = useAuth();
   const { config, isLoading, error } = useMCPConfig();
@@ -90,6 +94,7 @@ export function ToolSettingsPage() {
             <MCPServerList
               key={JSON.stringify([user?.id, user?.system_role])}
               servers={config.mcp_servers}
+              serviceIds={serviceIds}
               counts={
                 feature.connections === true
                   ? config.given_agent_counts
@@ -105,9 +110,11 @@ export function ToolSettingsPage() {
 
 function MCPServerList({
   servers,
+  serviceIds,
   counts,
 }: {
   servers?: Record<string, MCPServerConfig>;
+  serviceIds?: readonly string[];
   counts?: Record<string, number>;
 }) {
   const { t } = useI18n();
@@ -485,6 +492,7 @@ function MCPServerList({
               name={editor.mode === "edit" ? editor.name : undefined}
               original={editor.mode === "edit" ? editor.original : undefined}
               servers={current}
+              serviceIds={serviceIds}
               pending={isWriting}
               onCancel={closeEditor}
               onJson={() => setEditorKind("json")}

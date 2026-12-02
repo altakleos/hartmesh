@@ -127,6 +127,8 @@ async def _write(request: Request, operation: str, body):
     policy = request_customer_administration_policy(request)
     owner = await _owner(request)
     admin = await is_admin_user(request)
+    if operation in {"create", "update", "state"} and not admin:
+        raise HTTPException(403, "Only an administrator can add or change a connection by address.")
     try:
         raw = await await_drained(asyncio.to_thread(_mutate, owner, operation, body, admin=admin, policy=policy))
         return _response(raw)

@@ -241,17 +241,17 @@ an edit. Durable tasks bind the same owner and connection revision, including
 after recovery; changing that connection blocks its pending remote calls until
 the original configuration is restored.
 
-Allowing personal configuration does not grant host execution privileges:
-ordinary users may configure public HTTP/SSE endpoints and the fixed bundled
-business launchers. Arbitrary stdio commands, internal endpoints and OAuth token
-endpoints still require an administrator. Public endpoints are checked again on
-HTTP requests, with redirects and environment proxies disabled.
+Adding, editing or toggling a connection by address requires an administrator,
+including personal installations of bundled business connections. Members can
+continue using addresses they previously saved under ordinary-user policy and
+can remove them using `DELETE /api/mcp/personal/config/servers/{name}`.
+Gateway checks public endpoints again on HTTP requests and disables redirects
+and environment proxies.
 
 Connections saved with administrator privileges require the owner's current
 administrator role during discovery and before every tool call, including
 durable submit, poll and cancel calls. Demotion, account deletion or an authority
 lookup failure blocks those connections even if tools or callers are cached.
-The owner can save a compatible connection again under ordinary-user policy.
 Gateway workers query current account records; standalone hosts must install
 an authority lookup to use privileged personal definitions. Already admitted
 operations are not forcibly terminated by a subsequent role change.

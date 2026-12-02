@@ -19,6 +19,7 @@ export function ConnectionForm({
   name,
   original,
   servers,
+  serviceIds,
   pending,
   onSave,
   onJson,
@@ -27,6 +28,7 @@ export function ConnectionForm({
   name?: string;
   original?: MCPServerConfig;
   servers: Record<string, MCPServerConfig>;
+  serviceIds?: readonly string[];
   pending: boolean;
   onSave: (name: string, server: MCPServerConfig) => void;
   onJson: () => void;
@@ -51,7 +53,7 @@ export function ConnectionForm({
       onSubmit={(event) => {
         event.preventDefault();
         if (pending) return;
-        const issues = formErrors(draft, servers, !!original);
+        const issues = formErrors(draft, servers, !!original, serviceIds);
         if (invalidPaste) issues.token = "tokenFormat";
         setErrors(issues);
         if (!Object.keys(issues).length)
@@ -123,7 +125,9 @@ export function ConnectionForm({
                 id={id + field + "-error"}
                 className="text-destructive text-sm"
               >
-                {copy[error]}
+                {error === "reserved"
+                  ? t.connections.byAddress.reservedName
+                  : copy[error]}
               </p>
             )}
           </div>

@@ -206,7 +206,7 @@ def test_catalog_listing_and_installation_respect_owner(personal_client, monkeyp
     monkeypatch.setattr("deerflow.community.url_safety.validate_public_http_url", lambda *a, **k: None)
     response = personal_client.post(
         "/api/capabilities/installations",
-        headers={"test-user": "alice", "test-role": "user"},
+        headers={"test-user": "alice", "test-role": "admin"},
         json={"plugin_id": "github", "name": "my-github", "scope": "user", "configuration": {"type": "http", "url": "https://example.com/mcp", "headers": {"Authorization": "Bearer alice"}}},
     )
     assert response.status_code == 200, response.text
@@ -291,15 +291,25 @@ def test_deployment_name_collision_does_not_publish_a_personal_tool(personal_cli
         reset_current_user(identity)
 
 
-def test_untrusted_users_cannot_launch_packages_or_connect_to_private_hosts(personal_client, monkeypatch):
-    client = personal_client
-    response = client.post("/api/mcp/personal/config/servers", headers={"test-user": "alice", "test-role": "user"}, json={"mcp_servers": {"shell": {"type": "stdio", "command": "npx", "args": ["untrusted-package"]}}})
-    assert response.status_code == 403
-    response = client.post("/api/mcp/personal/config/servers", headers={"test-user": "alice", "test-role": "user"}, json={"mcp_servers": {"private": {"type": "http", "url": "http://127.0.0.1/mcp", "personal_public_network": False}}})
-    assert response.status_code == 400
-    monkeypatch.setattr("deerflow.community.url_safety.validate_public_http_url", lambda *a, **k: None)
-    assert create(client, "alice", role="user").status_code == 200
-    assert read_user_mcp_config("alice")["mcpServers"]["github"]["personal_public_network"] is True
+def test_members_can_read_and_delete_existing_addresses_but_cannot_create_or_edit(personal_client):
+    """Changing the write permission preserves existing owned connections and their removal path."""
+    definition = {"type": "http", "url": "https://records.example/mcp", "personal_public_network": True}
+    _plant_personal("alice", {"records": definition})
+    headers = {"test-user": "alice", "test-role": "user"}
+    path = "/api/mcp/personal/config"
+    before = user_mcp_config_path("alice").read_bytes()
+    for method, suffix, body in (
+        ("POST", "/servers", {"mcp_servers": {"new": definition}}),
+        ("PUT", "/server", {"server_name": "records", "server": definition}),
+        ("PATCH", "", {"server_name": "records", "enabled": False}),
+    ):
+        response = personal_client.request(method, path + suffix, headers=headers, json=body)
+        assert response.status_code == 403
+        assert response.json() == {"detail": "Only an administrator can add or change a connection by address."}
+        assert user_mcp_config_path("alice").read_bytes() == before
+    assert "records" in personal_client.get(path, headers=headers).json()["mcp_servers"]
+    assert personal_client.delete(path + "/servers/records", headers=headers).status_code == 200
+    assert read_user_mcp_config("alice")["mcpServers"] == {}
 
 
 @pytest.mark.parametrize(
@@ -310,7 +320,7 @@ def test_untrusted_users_cannot_launch_packages_or_connect_to_private_hosts(pers
         ("hubspot", {"access_token": "private-token"}),
     ],
 )
-def test_ordinary_users_install_and_manage_bundled_connections(personal_client, monkeypatch, tmp_path, provider, credentials):
+def test_personal_bundled_installs_require_both_administration_and_an_approved_launcher(personal_client, monkeypatch, tmp_path, provider, credentials):
     from app.gateway.deps import get_config
     from app.gateway.routers import capabilities
     from deerflow.capabilities.business import is_bundled_connection
@@ -324,16 +334,20 @@ def test_ordinary_users_install_and_manage_bundled_connections(personal_client, 
     monkeypatch.setenv("DEER_FLOW_EXTENSIONS_CONFIG_PATH", str(platform))
     from deerflow.capabilities.business import connection_config
 
+    admin = {"test-user": "alice", "test-role": "admin"}
     user = {"test-user": "alice", "test-role": "user"}
     name = "my-" + provider
     install = {"plugin_id": provider, "name": name, "scope": "user", "configuration": credentials}
     # HartMesh: a local launch, bundled or not, needs the provider's exact approval.
-    refused = personal_client.post("/api/capabilities/installations", headers=user, json=install)
+    refused = personal_client.post("/api/capabilities/installations", headers=admin, json=install)
     assert refused.status_code == 403, refused.text
     assert read_user_mcp_config("alice")["mcpServers"] == {}
     _approve_local_launches(personal_client, connection_config(provider, credentials))
-    # The web UI installs every catalog connection with scope "user".
-    response = personal_client.post("/api/capabilities/installations", headers=user, json=install)
+    refused = personal_client.post("/api/capabilities/installations", headers=user, json=install)
+    assert refused.status_code == 403
+    assert refused.json()["detail"] == "Only an administrator can add or change a connection by address."
+    assert read_user_mcp_config("alice")["mcpServers"] == {}
+    response = personal_client.post("/api/capabilities/installations", headers=admin, json=install)
     assert response.status_code == 200, response.text
     assert [item["name"] for item in response.json()["items"]] == [name]
     for secret in credentials.values():
@@ -341,14 +355,13 @@ def test_ordinary_users_install_and_manage_bundled_connections(personal_client, 
     saved = next(iter(load_user_mcp_config("alice").mcp_servers.values()))
     assert is_bundled_connection(saved.command, saved.args, saved.env)
     assert set(saved.env.values()) == set(credentials.values())
-    # Saved under ordinary-user policy, so discovery and calls need no admin role.
-    assert not requires_admin(saved)
+    assert requires_admin(saved)
 
     masked = personal_client.get("/api/mcp/personal/config", headers=user).json()["mcp_servers"][name]
     masked["description"] = "Team notifications"
-    assert personal_client.put("/api/mcp/personal/config/server", headers=user, json={"server_name": name, "server": masked}).status_code == 200
+    assert personal_client.put("/api/mcp/personal/config/server", headers=admin, json={"server_name": name, "server": masked}).status_code == 200
     for enabled in (False, True):
-        assert personal_client.patch("/api/mcp/personal/config", headers=user, json={"server_name": name, "enabled": enabled}).status_code == 200
+        assert personal_client.patch("/api/mcp/personal/config", headers=admin, json={"server_name": name, "enabled": enabled}).status_code == 200
     saved = next(iter(load_user_mcp_config("alice").mcp_servers.values()))
     assert saved.description == "Team notifications"
     assert set(saved.env.values()) == set(credentials.values())
@@ -981,7 +994,7 @@ async def test_listed_private_endpoints_do_not_apply_to_ordinary_personal_connec
         definition = {"type": "http", "url": service.url("/mcp")}
         person = {"test-user": "bob", "test-role": "user"}
         response = personal_client.post("/api/mcp/personal/config/servers", headers=person, json={"mcp_servers": {"records": definition}})
-        assert response.status_code == 400
+        assert response.status_code == 403
         assert read_user_mcp_config("bob")["mcpServers"] == {}
 
         _plant_personal("bob", {"records": {**definition, "personal_public_network": True}})
