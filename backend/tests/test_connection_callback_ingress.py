@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from support.nginx_conf import extract_location_block
 
 
 def test_real_gateway_routes_require_authentication_except_for_the_sanitized_return():
@@ -40,8 +41,11 @@ def test_gateway_access_log_drops_only_the_return_query():
 
 
 @pytest.mark.parametrize("path", ["docker/nginx/nginx.conf", "docker/nginx/nginx.local.conf", "deploy/compose/nginx/nginx.conf", "deploy/helm/deer-flow/templates/configmap-nginx.yaml", "scripts/dev_multi_instance.py"])
-def test_distributed_proxies_exclude_the_browser_callback_from_access_logs(path):
+def test_distributed_proxies_keep_callback_queries_out_of_access_and_error_logs(path):
     text = (Path(__file__).resolve().parents[2] / path).read_text(encoding="utf-8")
     assert "map $uri $log_connection_request" in text
     assert "/api/connections/callback 0;" in text
     assert "if=$log_connection_request;" in text
+    callback = extract_location_block(text, "~ ^/api/connections/callback/?$")
+    assert " connection_callback;" in callback and "error_log /dev/null;" in callback
+    assert "log_format connection_callback '$remote_addr [$time_local] \"$request_method $uri $server_protocol\" $status upstream_status=$upstream_status';" in text
