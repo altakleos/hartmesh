@@ -1952,6 +1952,10 @@ services on, set up sign-in, and connect an account for the company. A company
 connection can be used in everyone’s chats and in the synths whose owners
 switch it on.
 
+In an ordinary chat, HartMesh can suggest connecting a service that would help
+with your request. **Connect** opens personal sign-in and returns you to the
+conversation. Ask again to use the connection. **Not now** dismisses that offer.
+
 Administrators can open **Settings → Connections → Add by address** to enter a
 remote MCP service’s HTTPS address and optional service-account token.
 **Save and check** reports how many tools the service offers. A failed check

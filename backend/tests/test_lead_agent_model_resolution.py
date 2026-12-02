@@ -1616,3 +1616,29 @@ def test_connection_guidance_distinguishes_own_company_and_administrator_repair(
     prompt = lead_agent_module._reconnect_prompt("user")
     assert "- Gmail (the company's)\n- Gmail (the person's own; ask an administrator, do not tell them to reconnect it)\n- HubSpot (the person's own)" in prompt
     assert prompt.endswith("</connections_needing_reconnect>")
+
+
+@pytest.mark.parametrize(
+    "context,plugins,offered",
+    [
+        ({}, None, True),
+        ({"channel_name": "telegram"}, None, True),
+        ({"non_interactive": True}, None, False),
+        ({"is_subagent": True}, None, False),
+        ({"agent_name": "researcher"}, [], False),
+    ],
+)
+def test_chat_assembly_offers_the_suggestion_tool_only_alongside_its_service_list(model_control_assembly, monkeypatch, context, plugins, offered):
+    from deerflow.config.agents_config import AgentConfig
+    from deerflow.mcp.service_catalog import load_service_catalog
+    from deerflow.tools.builtins.suggest_connection_tool import suggestion_source
+
+    config, *_ = model_control_assembly
+    if plugins is not None:
+        monkeypatch.setattr(lead_agent_module, "load_agent_config", lambda *args, **kwargs: AgentConfig(name="researcher", mcp_plugins=plugins))
+    entry = load_service_catalog(verification=True).entry("notion")
+    with suggestion_source(lambda owner: [entry] if owner == "ana" else []):
+        compiled = lead_agent_module._make_lead_agent({"context": {"user_id": "ana", **context}}, app_config=config)
+    names = [tool.name for tool in compiled["tools"]]
+    assert ("suggest_connection" in names) is offered
+    assert ("<connections_available>" in compiled["system_prompt"]) is offered

@@ -10,3 +10,8 @@ The public GET callback resolves the session cookie and redirects with a return
 marker. The signed-in person reads the recorded outcome through the private
 connection list. Registration, exchange and cancellation use the restricted
 HTTP client outside database transactions. Keep callback queries out of access logs.
+
+The Gateway supplies the ordinary chat suggestion tool with current personal
+sign-in choices. Check eligibility when assembling tools and again when called.
+Carry the service ID and display name in the tool artifact. The web client reads
+current service state before it offers sign-in from a saved conversation.

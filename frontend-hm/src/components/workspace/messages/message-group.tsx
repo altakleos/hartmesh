@@ -32,7 +32,11 @@ import {
   buildWriteFileArtifactURL,
   resolveArtifactURL,
 } from "@/core/artifacts/utils";
-import { connectionCards } from "@/core/connections/presentation";
+import {
+  connectionCards,
+  fill,
+  suggestedServices,
+} from "@/core/connections/presentation";
 import { useI18n } from "@/core/i18n/hooks";
 import { getMessageRunId } from "@/core/messages/run-duration";
 import { formatTokenCount } from "@/core/messages/usage";
@@ -49,6 +53,7 @@ import { cn } from "@/lib/utils";
 import { useArtifacts } from "../artifacts";
 import { useMaybeBrowserView } from "../browser-view";
 import { ReconnectCards } from "../connections/reconnect-cards";
+import { SuggestedConnection } from "../connections/suggested-connection";
 import { FlipDisplay } from "../flip-display";
 import { Tooltip } from "../tooltip";
 
@@ -83,6 +88,7 @@ function MessageGroupComponent({
     env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY === "true",
   );
   const cards = useMemo(() => connectionCards(messages), [messages]);
+  const suggestions = useMemo(() => suggestedServices(messages), [messages]);
   const toolData = useMemo(() => indexToolCallData(messages), [messages]);
   const steps = useMemo(
     () => convertToSteps(messages, toolData),
@@ -273,6 +279,7 @@ function MessageGroupComponent({
       <ToolCall
         key={step.id}
         {...step}
+        suggestedName={step.id ? suggestions.get(step.id)?.serviceName : undefined}
         threadId={threadId}
         isLast={options?.isLast}
         isLoading={isLoading}
@@ -460,6 +467,14 @@ function MessageGroupComponent({
         <NetworkDenials hosts={[...toolData.networkDenied.keys()]} />
       )}
       {cards.length > 0 && <ReconnectCards cards={cards} />}
+      {threadId &&
+        Array.from(suggestions.values(), (card) => (
+          <SuggestedConnection
+            key={JSON.stringify([threadId, card.callId])}
+            card={card}
+            threadId={threadId}
+          />
+        ))}
     </ChainOfThought>
   );
 }
@@ -589,6 +604,7 @@ function browserToolLabel(
 }
 
 function ToolCall({
+  suggestedName,
   id,
   runId,
   messageId,
@@ -606,6 +622,7 @@ function ToolCall({
   id?: string;
   runId?: string;
   messageId?: string;
+  suggestedName?: string;
   name: string;
   args: Record<string, unknown>;
   result?: string | Record<string, unknown>;
@@ -668,6 +685,16 @@ function ToolCall({
     return () => window.clearTimeout(timeout);
   }, [autoOpenArtifactUrl, select, selectedArtifact, setOpen]);
 
+  if (name === "suggest_connection" && suggestedName) {
+    return (
+      <ChainOfThoughtStep
+        label={resolveLabel(
+          fill(t.connections.suggest.line, { service: suggestedName }),
+        )}
+        icon={WrenchIcon}
+      />
+    );
+  }
   if (name.startsWith("browser_")) {
     const shot = browserView?.screenshot;
     const previewUrl =

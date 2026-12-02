@@ -12,6 +12,7 @@ import type { ReactNode } from "react";
 
 import { ReconnectCards } from "@/components/workspace/connections/reconnect-cards";
 import { ConnectionsSettingsPage } from "@/components/workspace/connections/settings-page";
+import { SuggestedConnection } from "@/components/workspace/connections/suggested-connection";
 import type {
   Connection,
   Connections,
@@ -32,6 +33,29 @@ const mock = rs.hoisted(() => ({
   switch: rs.fn(),
   push: rs.fn(),
 }));
+
+it("checks the current service before offering personal sign-in and remembers Not now for one tool call", async () => {
+  const card = { serviceId: "gmail", serviceName: "Gmail", callId: "offered" };
+  mock.load.mockResolvedValue(catalog([{ ...gmail, personal: null }]));
+  const view = mount(<SuggestedConnection card={card} threadId="thread" />);
+  fireEvent.click(await screen.findByRole("button", { name: "Connect" }));
+  await waitFor(() =>
+    expect(mock.start).toHaveBeenCalledWith(
+      "gmail",
+      "personal",
+      false,
+      expect.any(AbortSignal),
+    ),
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Not now" }));
+  expect(
+    window.localStorage.getItem("connections.dismissed.thread.offered"),
+  ).toBe("1");
+  view.unmount();
+  mount(<SuggestedConnection card={card} threadId="thread" />);
+  expect(screen.queryByRole("button", { name: "Connect" })).toBeNull();
+  window.localStorage.removeItem("connections.dismissed.thread.offered");
+});
 rs.mock("@/core/auth/AuthProvider", () => ({
   useAuth: () => ({ user: { id: mock.id, system_role: mock.role } }),
 }));
@@ -109,6 +133,16 @@ const catalog = (
   returned: null,
   return_address: "https://work.example/api/connections/callback",
   ...changes,
+});
+it.each([
+  { row: { ...gmail, personal: c }, message: "Gmail is connected. Ask again to use it." },
+  { row: { ...gmail, status: "off" as const }, message: "Gmail cannot be connected right now." },
+])("reads the latest account status for a saved offer: $message", async ({ row, message }) => {
+  mock.load.mockResolvedValue(catalog([row]));
+  mount(<SuggestedConnection card={{ serviceId: "gmail", serviceName: "Gmail", callId: "old" }} threadId="saved" />);
+  expect(await screen.findByText(message)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Connect" })).toBeNull();
+  expect(mock.start).not.toHaveBeenCalled();
 });
 function mount(children: ReactNode = <ConnectionsSettingsPage />) {
   const client = new QueryClient({

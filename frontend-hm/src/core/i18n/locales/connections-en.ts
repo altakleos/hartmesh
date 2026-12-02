@@ -2,6 +2,14 @@ import { connectionRefusalsEn } from "./connection-refusals";
 
 export const connectionsEn = {
   refusals: connectionRefusalsEn,
+  suggest: {
+    line: "Suggested connecting {service}",
+    title: "Connect {service}?",
+    body: "{service} could help with this. Connect your own {service} account, then ask again.",
+    notNow: "Not now",
+    connected: "{service} is connected. Ask again to use it.",
+    unavailable: "{service} cannot be connected right now.",
+  },
   byAddress: {
     reservedName:
       "This name is kept for a service of the list above, or starts with my_. Choose another name.",
