@@ -243,14 +243,19 @@ async function replay(paths) {
   const github = {
     paginate: (list) => list(),
     rest: {
-      pulls: { listFiles: () => paths.map(filename => ({ filename })) },
+      pulls: {
+        get: () => ({data:{number:1,state:'open',draft:false,base:{repo:{id:7}},user:{type:'User'},author_association:'MEMBER'}}),
+        listFiles: () => paths.map(filename => ({ filename })),
+      },
       issues: {
         listLabelsOnIssue: () => [],
         addLabels: (request) => { labels.push(...request.labels); },
       },
     },
   };
-  const context = { repo: { owner: 'test', repo: 'test' }, payload: { pull_request: { number: 1 }, action: 'synchronize' } };
+  process.env.PR_NUMBER = '1';
+  process.env.GITHUB_REPOSITORY_ID = '7';
+  const context = { repo: { owner: 'test', repo: 'test' }, eventName: 'schedule', payload: {} };
   await applyLabels(github, context, { info() {} });
   return labels.filter(label => label.startsWith('area:'));
 }
