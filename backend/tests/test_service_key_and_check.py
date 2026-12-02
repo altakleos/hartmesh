@@ -9,6 +9,8 @@ from test_service_connection_setup import installation as installation
 
 from app.connections.store import ConnectionRefusal
 from deerflow.persistence.service_connections.model import ServiceConnectionRow
+from deerflow.persistence.user.access import DisabledIdentityRow
+from deerflow.persistence.user.model import UserRow
 
 
 @pytest.mark.asyncio
@@ -18,6 +20,10 @@ async def test_key_probe_before_storage_and_public_host_outage(installation, mon
     build, sessions, _ = installation
     service = build(host=None)
     service.set_enabled("stripe", True, "ana")
+    for model in (UserRow, DisabledIdentityRow):
+        model.__table__.create(sessions.kw["bind"], checkfirst=True)
+    with sessions.begin() as db:
+        db.add(UserRow(id="ana", email="ana@example.com", system_role="admin"))
     values = {"api_key": "sample-checked-key"}
     seen = []
 
