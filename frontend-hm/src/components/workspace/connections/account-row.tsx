@@ -25,7 +25,12 @@ import type {
 } from "@/core/connections/types";
 import type { Translations } from "@/core/i18n/locales/types";
 
-import { ActionDialog, CompanyWarning, ServiceName } from "./parts";
+import {
+  ActionDialog,
+  CompanyWarning,
+  ServiceLimit,
+  ServiceName,
+} from "./parts";
 
 export function stateHelp(
   copy: Translations["connections"],
@@ -140,9 +145,7 @@ export function AccountRow({
         )}
       </div>
       {row.description && <p>{row.description[language]}</p>}
-      {row.limited[scope] &&
-        row.service_id === "gmail" &&
-        scope === "company" && <p>{copy.limits.gmail.company}</p>}
+      <ServiceLimit row={row} scope={scope} />
       {c?.state === "connected" && (
         <>
           {scope === "personal" ? (
@@ -218,7 +221,7 @@ export function AccountRow({
       {error && !dialog && <p role="alert">{error}</p>}
       {dialog === "company" && (
         <CompanyWarning
-          name={row.name}
+          row={row}
           busy={busy}
           onClose={close}
           onConfirm={start}
