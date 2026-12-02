@@ -82,8 +82,9 @@ Those conversations use the adopted definition and one qualified Docker Home
 across chats, for its owner and the people it is shared with. They inherit no requester
 files, private skills, memory or credentials. When the operator enables company
 connections, the owner of a synth can switch a selected company HTTP or SSE
-connection on for it. Everyone with access sees its name and host. No tool from a
-person's own connections reaches a synth, whoever is talking to it.
+connection on for it. Everyone with access sees its name and host. People can
+also enable their own service connections individually in the synth's Settings.
+Only a reply to that person's message can use the personal connections they enabled.
 Synths can still propose and report work in Telegram with no company connections.
 DeerMem facts and summaries use a
 separate instance scope, with current audience checks and stale-write fencing.
