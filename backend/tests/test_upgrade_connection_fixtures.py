@@ -11,6 +11,75 @@ from deerflow.persistence import bootstrap
 SECRET = {"HARTMESH_PROVIDER_KEYS_SECRET": "test-only-wrapping-secret-for-upgrades"}
 
 
+def test_rehearsal_reads_the_catalogue_from_the_selected_revision_including_older_releases(tmp_path):
+    import subprocess
+
+    from _compose_upgrade_rehearsal import release_catalogue
+
+    def git(*args):
+        return subprocess.check_output(["git", "-C", str(tmp_path), *args], text=True).strip()
+
+    git("init", "-q")
+    git("-c", "user.name=fixture", "-c", "user.email=fixture@example.test", "commit", "--allow-empty", "-qm", "old")
+    older = git("rev-parse", "HEAD")
+    path = tmp_path / "backend/packages/harness/deerflow/mcp/service_catalog.json"
+    path.parent.mkdir(parents=True)
+    path.write_bytes(b'{"version":1,"services":[]}')
+    git("add", ".")
+    git("-c", "user.name=fixture", "-c", "user.email=fixture@example.test", "commit", "-qm", "catalogue")
+    candidate = git("rev-parse", "HEAD")
+    path.write_bytes(b"newer rehearsal checkout")
+    assert release_catalogue(older, tmp_path) is None
+    assert release_catalogue(candidate, tmp_path) == b'{"version":1,"services":[]}'
+    with pytest.raises(subprocess.CalledProcessError):
+        release_catalogue("unavailable-commit", tmp_path)
+
+
+@pytest.mark.parametrize("verified", [None, "2026-12-01"])
+def test_signed_default_profile_uses_release_dates_and_real_reader_projections(installation, monkeypatch, tmp_path, verified):
+    import hashlib
+    import json
+    from importlib.resources import files
+
+    from _compose_upgrade_rehearsal import default_catalogue_evidence
+
+    from app.connections.accounts import read_connections
+    from deerflow.mcp.service_catalog import load_service_catalog
+
+    packaged = json.loads(files("deerflow.mcp").joinpath("service_catalog.json").read_bytes())
+    for entry in packaged["services"]:
+        entry["verified"] = verified if entry["id"] == "linear" else None
+    source = json.dumps(packaged).encode()
+    path = tmp_path / "fixture_catalog.json"
+    path.write_bytes(source)
+    monkeypatch.setattr("app.connections.service.load_service_catalog", lambda *, verification: load_service_catalog(path=path, verification=verification))
+    build, _, _ = installation
+    service = build(verification=False)
+    observed = [source, hashlib.sha256(source).hexdigest(), service.feature("ana", True), service.services(), read_connections(service, "ana", True), read_connections(service, "bea", False)]
+    evidence = default_catalogue_evidence(*observed, fresh=True)
+    assert evidence["verified"] == ({"linear": verified} if verified else {})
+    assert evidence["hidden"] == sorted(entry["id"] for entry in packaged["services"] if entry["verified"] is None)
+    assert evidence["member"] == []
+    for position, bad in (
+        (1, "wrong image catalogue"),
+        (2, {**observed[2], "verification": True}),
+        (2, {**observed[2], "reason": "no-database"}),
+        (3, {"services": observed[3]["services"][1:]}),
+        (4, {**observed[4], "services": [{"service_id": "gmail", "status": "off"}]}),
+        (5, {**observed[5], "services": [{"service_id": "gmail", "status": "off"}]}),
+    ):
+        mutated = observed.copy()
+        mutated[position] = bad
+        with pytest.raises(AssertionError):
+            default_catalogue_evidence(*mutated, fresh=True)
+    if verified:
+        service.set_enabled("linear", True, actor="ana")
+        observed[3:] = [service.services(), read_connections(service, "ana", True), read_connections(service, "bea", False)]
+        assert default_catalogue_evidence(*observed, fresh=False)["member"] == ["linear"]
+        with pytest.raises(AssertionError):
+            default_catalogue_evidence(*observed, fresh=True)
+
+
 def test_a_schema_transition_preserves_existing_tables_and_adds_only_empty_tables():
     old = {"files": "file-one", "tables": {}}
     empty = {name: {"count": 0, "digest": "empty"} for name in CONNECTION_TABLES}

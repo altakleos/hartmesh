@@ -371,7 +371,11 @@ row. Newly added connection or grant tables must start empty. Use
 `way_back=snapshot` when either schema is introduced. The candidate then writes
 new credential data and, where applicable, a personal synth grant. The restored
 older image must recover exactly the saved rows, definitions and grants. The
-evidence includes counts and digests.
+evidence includes counts and digests. On an image with a service catalogue,
+the rehearsal compares its packaged bytes with the selected candidate commit,
+checks operator, administrator and member views, and attempts to enable each
+undated service on the running Gateway. Its normal configuration must refuse
+every undated service and keep newly introduced switches off.
 
 `way_back=snapshot` restores the disk copy with the older bundle and its own `.env`:
 `ai list`, `ai status`, the pending operations, every Home and the conversations must

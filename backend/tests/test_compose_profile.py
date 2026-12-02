@@ -95,6 +95,7 @@ EMPTY_DEFAULT_KEYS = {"HARTMESH_PRIVATE_ENDPOINTS"}
 # scripts. See tests/test_compose_operator_models.py.
 PASSTHROUGH_KEYS = {
     "HARTMESH_AGENT_CONNECTIONS",
+    "HARTMESH_CONNECTION_VERIFY",
     "HARTMESH_SYNTHS_PER_USER",
     "HARTMESH_BATCHES",
     "HARTMESH_TELEGRAM",
@@ -1960,7 +1961,9 @@ def test_summary_line_reports_missing_secret(render_config: ModuleType, tmp_path
     args = ["--template", str(TEMPLATE), "--catalog", str(CATALOG), "--output", str(output), *(["--check"] if check else [])]
     assert render_config.main(args) == 0
     captured = capsys.readouterr()
-    assert f"agents=on; {fragment}; sign-in=" in captured.out
+    before_sign_in, separator, _ = captured.out.partition("; sign-in=")
+    assert separator
+    assert f"agents=on; {fragment}; connections=" in before_sign_in
     assert "x" * 31 not in captured.out + captured.err
     assert output.exists() is not check
 

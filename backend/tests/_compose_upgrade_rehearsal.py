@@ -785,6 +785,43 @@ def telegram_thread_sql(thread_id: str, column_type: str) -> str:
 # Comparing what the older release shows ----------------------------------------------------------------------------------
 
 
+def release_catalogue(revision: str, repository: Path) -> bytes | None:
+    """Read the exact candidate's tracked bytes even if the rehearsal comes from a later checkout."""
+    path = "backend/packages/harness/deerflow/mcp/service_catalog.json"
+    if not subprocess.check_output(["git", "ls-tree", "--name-only", revision, "--", path], cwd=repository):
+        return None
+    return subprocess.check_output(["git", "show", f"{revision}:{path}"], cwd=repository)
+
+
+def default_catalogue_evidence(source, image_digest, feature, operator, administrator, member, *, fresh):
+    expected_digest = hashlib.sha256(source).hexdigest()
+    assert image_digest == expected_digest, "the running Gateway shipped a different catalogue from the candidate revision"
+    assert feature["verification"] is False and feature["reason"] in (None, "no-public-host"), feature
+    assert administrator["administrator"] is True and member["administrator"] is False
+    entries = json.loads(source)["services"]
+    dates = {entry["id"]: entry["verified"] for entry in entries}
+    assert len(entries) == len(dates), "the released catalogue repeats an identifier"
+    verified = {identifier: date for identifier, date in dates.items() if date is not None}
+    hidden = dates.keys() - verified.keys()
+    rows = {row["service_id"]: row for row in operator["services"]}
+    assert {identifier for identifier, row in rows.items() if row["in_catalogue"]} == dates.keys(), "operator inventory differs from the published catalogue"
+    assert {identifier for identifier, row in rows.items() if row["status"] == "unverified"} == hidden, "operator verification states disagree with the published dates"
+    for listing in (administrator, member):
+        for row in listing["services"]:
+            identifier = row["service_id"]
+            assert identifier not in hidden, f"undated service {identifier} is visible to a customer"
+            assert row["status"] == rows[identifier]["status"]
+            if identifier not in dates:
+                assert row["status"] == "no-longer-offered", "a removed service is offered to a customer"
+    admin_ids = {row["service_id"] for row in administrator["services"]}
+    assert admin_ids & dates.keys() == verified.keys(), "the administrator cannot see every verified service"
+    member_ids = sorted(row["service_id"] for row in member["services"])
+    if fresh:
+        assert not member_ids and all(not row["enabled"] for row in rows.values()), "the upgrade enabled a new service by default"
+        assert all(rows[identifier]["status"] == "off" for identifier in verified)
+    return {"sha256": image_digest, "verification": False, "verified": verified, "hidden": sorted(hidden), "administrator": sorted(admin_ids), "member": member_ids}
+
+
 def bundle_images(images_txt: str) -> dict[str, str]:
     """The backend and frontend digests a bundle pins, each named exactly once."""
     found = {}
@@ -1095,7 +1132,7 @@ CHECKS = {
     "waiting-moves-finish": CheckSpec(UPGRADE, AGENTS_ONLY, "ai settle and an offline resize let every waiting move finish"),
     "new-runs-work": CheckSpec(ALL_PAIRS, EVERY_SCENARIO, "new runs on the candidate present their file"),
     "agents-keep-their-identity": CheckSpec(SAME, EVERY_SCENARIO, "ai list names each synth, its owner and its Space as before"),
-    "connection-data-through-upgrade": CheckSpec(SAME, EVERY_SCENARIO, "old by-address definitions, tokens and grants work, encrypted rows survive and new tables are empty"),
+    "connection-data-through-upgrade": CheckSpec(SAME, EVERY_SCENARIO, "old connections work, encrypted rows survive, new tables start empty and the default Gateway only offers dated services"),
     "connection-data-after-restore": CheckSpec(SAME, EVERY_SCENARIO, "the restored older image has its exact saved connection data and no candidate-only changes", frozenset({"snapshot"})),
     "existing-data-unchanged": CheckSpec(ALL_PAIRS, EVERY_SCENARIO, "conversations and the files their runs presented open unchanged before any new run; Homes the upgrade does not move are unchanged"),
     "older-bundle-on-upgraded-data": CheckSpec(SAME, EVERY_SCENARIO, "the older bundle starts on the upgraded data", frozenset({"bundle"})),

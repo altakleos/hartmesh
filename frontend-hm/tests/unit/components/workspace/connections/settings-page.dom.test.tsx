@@ -20,6 +20,8 @@ import type {
   ReconnectCard,
 } from "@/core/connections/types";
 import { I18nProvider } from "@/core/i18n/context";
+import { setLocaleInCookie } from "@/core/i18n/cookies";
+import type { Locale } from "@/core/i18n/locale";
 const mock = rs.hoisted(() => ({
   id: "ana",
   role: "user",
@@ -158,12 +160,16 @@ it.each([
     expect(mock.start).not.toHaveBeenCalled();
   },
 );
-function mount(children: ReactNode = <ConnectionsSettingsPage />) {
+function mount(
+  children: ReactNode = <ConnectionsSettingsPage />,
+  locale: Locale = "en-US",
+) {
+  setLocaleInCookie(locale);
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   return render(
-    <I18nProvider initialLocale="en-US" productName="Workbench">
+    <I18nProvider initialLocale={locale} productName="Workbench">
       <QueryClientProvider client={client}>{children}</QueryClientProvider>
     </I18nProvider>,
   );
@@ -177,6 +183,62 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 describe("Connections settings", () => {
+  it.each(["en-US", "zh-CN"] as const)(
+    "shows company authority and Gmail limits in both %s confirmations",
+    async (locale) => {
+      mock.role = "admin";
+      const zh = locale === "zh-CN";
+      const company = {
+        ...c,
+        state: "needs-reconnect" as const,
+        state_reason: "token-refused" as const,
+      };
+      for (const fromConversation of [false, true]) {
+        mock.load.mockResolvedValue(
+          catalog([{ ...gmail, company: fromConversation ? company : null }]),
+        );
+        mount(
+          fromConversation ? (
+            <ReconnectCards
+              cards={[
+                {
+                  kind: "reconnect",
+                  scope: "company",
+                  owner_user_id: null,
+                  service_id: "gmail",
+                  service_name: "Gmail",
+                },
+              ]}
+            />
+          ) : (
+            <ConnectionsSettingsPage />
+          ),
+          locale,
+        );
+        const action = fromConversation
+          ? zh
+            ? "重新连接"
+            : "Reconnect"
+          : zh
+            ? "为公司连接"
+            : "Connect for the company";
+        fireEvent.click(await screen.findByRole("button", { name: action }));
+        const lines = [...screen.getByRole("dialog").querySelectorAll("p")].map(
+          (p) => p.textContent,
+        );
+        expect(lines.at(-2)).toMatch(
+          zh ? /属于公司的账号/ : /account that belongs to the company/,
+        );
+        expect(lines.at(-1)).toBe(
+          zh
+            ? "公司的 Gmail 连接可以读取邮件、添加标签和撰写草稿，但不能发送、回复或转发。"
+            : "The company's Gmail connection can read mail, label it and write drafts. It cannot send, reply or forward.",
+        );
+        expect(mock.start).not.toHaveBeenCalled();
+        cleanup();
+      }
+    },
+  );
   it("keeps read-only company status and protects a personal account needing administrator repair", async () => {
     mock.load.mockResolvedValue(
       catalog([
@@ -205,10 +267,13 @@ describe("Connections settings", () => {
   it("only offers disconnect when the encryption setting is missing, and keeps Add by address under a database outage", async () => {
     mock.role = "admin";
     mock.load.mockResolvedValue(
-      catalog([{ ...gmail, personal: c }], {
-        reason: "no-secret",
-        sign_in: false,
-      }),
+      catalog(
+        [{ ...gmail, service_id: "hubspot", name: "HubSpot", personal: c }],
+        {
+          reason: "no-secret",
+          sign_in: false,
+        },
+      ),
     );
     mount();
     await screen.findByRole("button", { name: "Disconnect" });
@@ -220,7 +285,7 @@ describe("Connections settings", () => {
     fireEvent.click(
       within(confirm).getByRole("button", { name: "Disconnect" }),
     );
-    await screen.findByText(/Gmail is disconnected. Gmail keeps a record/);
+    await screen.findByText(/HubSpot is disconnected. HubSpot keeps a record/);
     cleanup();
     mock.load.mockResolvedValue(
       catalog([], { reason: "no-database", sign_in: false }),
@@ -229,6 +294,74 @@ describe("Connections settings", () => {
     expect(await screen.findByText("Add by address")).toBeDefined();
     expect(screen.queryByText("Services", { exact: true })).toBeNull();
   });
+  it.each([
+    [
+      "en-US",
+      "company",
+      "gmail",
+      "Disconnect",
+      /the Google account used to connect Gmail for the company/,
+      /both Gmail and Google Calendar for that account/,
+    ],
+    [
+      "zh-CN",
+      "company",
+      "google-calendar",
+      "断开连接",
+      /为公司连接 Google Calendar 时使用的 Google 账号/,
+      /该账号的 Gmail 和 Google 日历/,
+    ],
+    [
+      "en-US",
+      "personal",
+      "google-calendar",
+      "Disconnect",
+      /your Google account/,
+      /both Gmail and Google Calendar for that account/,
+    ],
+    [
+      "zh-CN",
+      "personal",
+      "gmail",
+      "断开连接",
+      /你的 Google 账号/,
+      /该账号的 Gmail 和 Google 日历/,
+    ],
+  ] as const)(
+    "identifies the granting Google account for %s %s %s before and after disconnect",
+    async (locale, scope, id, button, grantor, effect) => {
+      mock.id = "different-admin";
+      mock.role = "admin";
+      const name = id === "gmail" ? "Gmail" : "Google Calendar";
+      mock.load.mockResolvedValue(
+        catalog([
+          {
+            ...gmail,
+            name,
+            service_id: id,
+            [scope]: {
+              ...c,
+              connected_by: scope === "company" ? "original-admin" : mock.id,
+              can_cancel_at_service: false,
+            },
+          },
+        ]),
+      );
+      mock.disconnect.mockResolvedValue({ revoked: null });
+      mount(<ConnectionsSettingsPage />, locale);
+      fireEvent.click(await screen.findByRole("button", { name: button }));
+      const dialog = screen.getByRole("dialog");
+      expect(within(dialog).getByText(grantor).textContent).toMatch(effect);
+      fireEvent.click(within(dialog).getByRole("button", { name: button }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect((await screen.findByText(grantor)).textContent).toMatch(effect);
+      expect(mock.disconnect).toHaveBeenCalledWith(
+        id,
+        scope,
+        expect.anything(),
+      );
+    },
+  );
   it("requires an explicit company sign-in confirmation and confirms the service switch off", async () => {
     mock.role = "admin";
     mock.load.mockResolvedValue(catalog([gmail]));

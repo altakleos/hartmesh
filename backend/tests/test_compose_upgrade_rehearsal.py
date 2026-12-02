@@ -67,6 +67,7 @@ from _compose_upgrade_rehearsal import (
     access_problems,
     agent_identities,
     bundle_images,
+    default_catalogue_evidence,
     expected_listing,
     expected_status_counts,
     fstab_block,
@@ -92,6 +93,7 @@ from _compose_upgrade_rehearsal import (
     quiesce_problems,
     receipts,
     relabel_line,
+    release_catalogue,
     release_product,
     removed_keys_warning,
     scenario_env,
@@ -360,10 +362,36 @@ def connection_fixture(r, bundle, action):
     return result
 
 
+def check_default_catalogue(r, source, *, fresh):
+    admin, member = r.person("admin"), r.person("member")
+    inspect_digest = "import hashlib; from importlib.resources import files; print(hashlib.sha256(files('deerflow.mcp').joinpath('service_catalog.json').read_bytes()).hexdigest())"
+    image_digest = r.candidate.gateway("python", "-c", inspect_digest).splitlines()[-1]
+    operator = json.loads(r.candidate.gateway("python", "-m", "app.connections.cli", "services").splitlines()[-1])
+    assert operator["returncode"] == 0
+    evidence = default_catalogue_evidence(
+        source,
+        image_digest,
+        admin.request("GET", "/api/features").json()["connection_sign_in"],
+        operator,
+        admin.request("GET", "/api/connections").json(),
+        member.request("GET", "/api/connections").json(),
+        fresh=fresh,
+    )
+    for identifier in evidence["hidden"]:
+        refused = admin.request("PUT", f"/api/connections/services/{identifier}", json={"enabled": True}, expected=404)
+        assert refused.json()["reason"] == "service-unknown"
+    return evidence
+
+
 def check_connection_upgrade(r):
     candidate = connection_fixture(r, r.candidate, "inspect")
     detail = compare_upgrade(r.saved["connections"], candidate)
     r.saved["new_connection_tables"] = detail["new_empty_tables"]
+    revision = os.environ.get("REHEARSAL_CANDIDATE_COMMIT") or required("GITHUB_SHA")
+    catalogue = release_catalogue(revision, Path(__file__).resolve().parents[2])
+    assert (catalogue is not None) == bool(candidate["tables"]), "candidate schema and source catalogue disagree"
+    if catalogue is not None:
+        detail["default_catalogue"] = check_default_catalogue(r, catalogue, fresh=not r.saved["connections"]["tables"])
     if r.way_back == "snapshot" and candidate["tables"]:
         assert connection_fixture(r, r.candidate, "candidate-write")["changed"]
         assert connection_fixture(r, r.candidate, "inspect") != candidate, "the candidate left no observable change"

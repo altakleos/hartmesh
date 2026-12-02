@@ -42,6 +42,20 @@ describe("account connections", () => {
       { callId: "offer-1", serviceId: "gmail", serviceName: "Gmail" },
     ]);
   });
+  it("groups available company accounts before retained accounts, even in the same category", () => {
+    const active = {
+      ...service,
+      status: "on" as const,
+      service_id: "calendar",
+    };
+    const retained = { ...service, company: { state: "connected" as const } };
+    const other = { ...active, service_id: "linear", category: "projects" };
+    expect(serviceGroups([retained, active, other], "company", null)).toEqual([
+      ["mail-and-calendar", [active]],
+      ["projects", [other]],
+      ["mail-and-calendar", [retained]],
+    ]);
+  });
   it("keeps an existing account during service setup without offering a new one", () => {
     expect(
       serviceGroups(
