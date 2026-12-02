@@ -2009,7 +2009,7 @@ its tools to finish loading.
 
 While signed in, you can leave a synth’s Files tab during an upload and return to its original folder to see the result. If the connection drops, HartMesh checks the original operation and shows the filename the Home saved. Changing accounts or losing access clears the transfer from view.
 
-A connected service supplies separate tools for your own account and the company's account. Custom agents can select a specific connection. A synth can use a company connection only when its owner has switched it on for that synth. Reconnecting the account keeps that switch. Disconnecting it ends the grant.
+A connected service supplies separate tools for your own account and the company's account. Custom agents can select a specific connection. A synth can use a company connection only when its owner has switched it on for that synth. Reconnecting the account keeps that switch. Disconnecting it ends the grant. If an administrator loses access while the service is checking a replacement company key or completing sign-in, the company keeps its existing connection.
 
 Personal chats, custom agents and schedules use their configured MCP connections. When company connections are enabled, a synth’s owner can switch selected company connections on under **Settings**. Everyone with access sees the connection names and hosts. The synth can use a company connection without asking first, using the service account configured for it. A person who uses the synth can ask it to send information it can read to the connected service. Helpers and personal connections are excluded. Open the conversation on the web for connection activity.
 
