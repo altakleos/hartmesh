@@ -42,3 +42,6 @@ jobs:
           TAG_VERSION="${INPUT_VERSION:-${GITHUB_REF_NAME#v}}"
           TAG_VERSION="${TAG_VERSION#v}"
           bash scripts/verify_versions.sh "$TAG_VERSION"
+
+      - name: Report services offered by this release
+        run: python3 scripts/report_connection_catalogue.py

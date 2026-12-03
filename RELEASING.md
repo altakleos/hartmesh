@@ -59,6 +59,11 @@ workflow requires a nonempty schema section and publishes that release's
 changelog entry as the GitHub Release notes; rerunning it updates those notes
 from the same tagged source.
 
+Run `python3 scripts/report_connection_catalogue.py --version <version>` before
+building the images. It lists offered, pending and removed services and checks
+that this release's notes name each removal by ID or display name. Explain the
+effect on existing connections, and tell users when new scopes require reconnecting.
+
 1. **Choose the version** and write it to every source:
    ```bash
    bash scripts/bump_version.sh 2.1.0+hartmesh.1
@@ -360,6 +365,31 @@ version number. Two jobs run per dispatch:
   conversation and file, settles the waiting moves as the runbook says, and runs again.
 - `no-agents`: an installation that offered no agents gets synths from absent keys.
 
+Between two releases with synths, both jobs also create an enabled company
+connection by address, a switched-off company connection and a personal
+definition. The job with synths grants the enabled connection to a shared synth.
+The older and candidate Gateways call its authenticated local MCP tool. If the
+older image includes the sign-in schema, the rehearsal seeds switches, a client,
+company and personal accounts and a pending sign-in with the installation's
+wrapping key. The candidate must open the existing ciphertext and preserve each
+row. Newly added connection or grant tables must start empty. Use
+`way_back=snapshot` when either schema is introduced. The candidate then writes
+new credential data and, where applicable, a personal synth grant. The restored
+older image must recover exactly the saved rows, definitions and grants. The
+evidence includes counts and digests. On an image with a service catalogue,
+the rehearsal compares its packaged bytes with the selected candidate commit,
+checks operator, administrator and member views, and attempts to enable each
+undated service on the running Gateway. Its normal configuration must refuse
+every undated service and keep newly introduced switches off.
+
+The `agents` job also opens a separate populated SQLite database using the
+older, candidate, then older backend image. Each runs its installed migrations
+with networking disabled. For a snapshot return, the older image reads a
+SQLite backup made before the upgrade. For a bundle return, it reads the
+candidate's written data. The artifact `sqlite-connections.json` records the
+image digests, schema revisions, row counts and content hashes for all three
+phases. The database and fixture credentials stay outside the artifact.
+
 `way_back=snapshot` restores the disk copy with the older bundle and its own `.env`:
 `ai list`, `ai status`, the pending operations, every Home and the conversations must
 be as saved, and a file must open. An upgrade that turns agents into synths refuses
@@ -497,6 +527,15 @@ run starts with the shipped default, then exercises the operator's off/on
 switch. Both use one shared synth's mounted Home, which its owner switches the
 connection on for, a synthetic model and three isolated HTTPS fixtures. A temporary CA is added to each disposable Gateway's trusted
 roots. Two service addresses appear in its private endpoint list.
+
+With both signed image digests, this dispatch also opens the candidate Settings
+in Chromium against a disposable Gateway connection fixture. It signs in to a
+synthetic Gmail account and enters a synthetic Stripe company key, checks and
+uses one read-only tool for each, then disconnects and verifies that both tools
+are unavailable. The browser, packaged applications and provider stubs share
+only loopback. Download `catalogue-lifecycle.json` for the verified build SHA,
+image digests and tool names. Provider accounts and live verification dates
+require the separate checks in the operator's connections runbook.
 
 Read the workflow attempt's `connections.json` and JUnit results for browser,
 assignment, and revocation outcomes. No older bundle is started on the data:

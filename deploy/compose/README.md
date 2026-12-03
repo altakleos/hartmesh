@@ -3676,6 +3676,8 @@ accounts release-seat --id ACCOUNT_UUID
 accounts release-seat --id ACCOUNT_UUID
 ```
 
+Disabling an account stops its personal service connections. Releasing the seat deletes them and requests cancellation at providers that support it. Company connections the person created keep their ownership history. See § “Connections by sign-in”.
+
 Turning an account off takes the person's shared synths from them at once, also
 one they shared with nobody. Each records who owned it, has no owner, and keeps
 working for the people it is shared with; one shared with nobody waits on the
@@ -3778,6 +3780,8 @@ was idle. For a clean unmounted snapshot, stop the stack and inspect/remove the
 old Gateway's exact sandbox/relay/bridge holders using the upgrade procedure,
 then run `si quiesce`. Its confirmed no-holder/no-busy-loop result precedes the
 snapshot. Start again with `hm up -d --wait`.
+
+The snapshot includes service switches, setup, and encrypted connections in the application database. See § “Connections by sign-in” for the effects of restoring tokens a provider has since rotated.
 
 Restore the whole data disk from one snapshot with the stack stopped, every
 holder removed, Spaces quiesced and the data-disk filesystem unmounted. Remove
@@ -3907,6 +3911,7 @@ The command lines of this section use two shell functions. Each is the full comm
 ```bash
 hm() { docker compose --project-directory /opt/hartmesh --env-file /srv/hartmesh/.env "$@"; }
 tb() { hm exec -T gateway sh -c 'cd /app/backend && exec setpriv --reuid=1000 --regid=1000 --groups="$(stat -c %g /var/run/docker.sock)" --inh-caps=-all --no-new-privs env HOME=/tmp/gateway-home DOCKER_CONFIG=/tmp/gateway-home/.docker PYTHONPATH=. uv run --no-sync python -m app.telegram_bots.cli "$@"' telegram_bots "$@"; }
+cn() { hm exec -T --user 1000 gateway sh -c 'cd /app/backend && PYTHONPATH=. uv run --no-sync python -m app.connections.cli "$@"' connections "$@"; }
 ```
 
 `tb` enters the Gateway container the way `ai` does (§ "Storage and agents") and for the same reason: the tool reads the Docker engine's ID through the Docker socket, which a process started with `exec --user 1000` cannot open.
@@ -4562,6 +4567,8 @@ Telegram is a service of its own, and some of what it does no setting of this pr
 
 Personal chats, custom agents and schedules use the MCP connections configured for them. When company connections are enabled, a synth's owner switches a company connection on for that synth on that synth's **Settings** tab. That synth can use the grant in conversations, assignments, work started by a package the operator has approved, and the final reply for an unattended large job. Each of those uses can call the service without asking for permission first. Anyone who has access to the synth can ask it to send information it can read, including conversations, attachments, its files and the company’s Shared folder. The synth can also act on information returned by an outside service. Give only the connections the work needs and use a service account with limited rights. The service sees that account regardless of who asked. Helpers have no connection of their own. The owner's changes apply from the next action. Telegram shows the synth's answers. Open the conversation on the web for connection activity.
 
+A synth owner can grant a company connection made by sign-in on the synth's **Settings** tab in the same way as a company connection added by address.
+
 In this profile the people who administer a deployment are tenants, not its
 operator. `compose.yaml` says so to the Gateway with
 `DEER_FLOW_TENANT_WRITTEN_ENDPOINTS: "on"`. It is a fixed value in the
@@ -4640,6 +4647,370 @@ before upgrading to see which ones a tenant has.
 
 Rolling back to a release without the rule restores the earlier behaviour for
 every stored connection; the two lines are ignored by an older Gateway.
+
+## Connections by sign-in
+
+From **Settings → Connections**, choose **Connect** and approve access at the service. An administrator can connect a company account and switch services on or off for the installation. The catalogue ships with the release. Each service starts switched off. Gmail, Google Calendar and HubSpot require a client in the company's Google or HubSpot account. Registered services create their own client. Stripe and HighLevel take company credentials through **Enter key**. Administrators manage existing company definitions under **Add by address**.
+
+### What the installation needs
+
+#### The key
+
+| Key | Consumed by |
+| --- | --- |
+| `HARTMESH_CONNECTION_VERIFY` | Verification mode, for a test installation of the provider only: `on` or absent. **Never set it at a customer.** With `on`, the catalogue entries whose `verified` is null are loaded and offered like the others, and `cn enable` switches them on, so that a person can run provider verification through them (§ “A release that changes the catalogue”). Absent, an unverified entry is not loaded, not offered, and refused by `cn enable`. Any other value refuses to render: ``render_config: refusing to render: HARTMESH_CONNECTION_VERIFY must be `on` or absent``. |
+
+A change takes `hm up -d --wait gateway`, with the provider-keys secret in the command's environment, as every `up`. No key switches the feature itself off: every service is off until it is switched on, and `cn disable` switches one off (§ “`enable` and `disable`”). Which services are switched on, and the clients of Google and HubSpot, are not keys: they are rows of the database, changed with `cn` (§ “The operator's command `cn`”) or by the customer's administrator on **Settings → Connections**.
+
+#### The public host name, the secret and the database
+
+The feature needs three things. The Gateway checks them once at start, in this order, and the first that fails is the reason `/api/features` and `cn status` give:
+
+| Reason | When | What works | What is kept |
+| --- | --- | --- | --- |
+| `no-secret` | No `HARTMESH_PROVIDER_KEYS_SECRET`, or one shorter than 32 characters | Nothing works: no sign-in, no key, no check, no connection in any run. Disconnect deletes the connection, and nothing is cancelled at the service. The page lists only the connections already made. | Everything. A start with the secret brings them back. |
+| `no-database` | The Gateway's database is neither PostgreSQL nor SQLite (never in this profile, which runs PostgreSQL) | Nothing; there are no tables to read. | Nothing is stored. |
+| `no-public-host` | `HARTMESH_PUBLIC_HOST` is not a public host name | Connections already made keep working in runs, with renewal. Keys can be entered and checked; Check and Disconnect work; switches can be changed, but setups cannot be saved (the form and `cn set-client` refuse with `sign-in-unavailable`). Nobody can connect or reconnect by sign-in. | Everything. |
+
+Connections added by address are not affected by any of the three.
+
+1. **A public host name.** `HARTMESH_PUBLIC_HOST` gives the return address. A public host name contains at least one dot and at least one letter; an address written as numbers is not one, and with a port the proxy does not start at all. Google also refuses a return address whose name does not end in a public domain ending (`.local`, `.internal` and the like are refused), so a Google customer needs a name under a real domain. The return address must reach this tenant's nginx through the front-door proxies by HTTPS from the person's browser; the outside service itself never calls it. Without such a name the reason is `no-public-host`; connections already made keep working, because renewing access does not use the return address.
+2. **The provider-keys secret.** Access tokens, renewal tokens, client secrets and typed keys are stored encrypted under a key derived from `HARTMESH_PROVIDER_KEYS_SECRET`, as bot tokens are (§ "The secret that protects bot tokens"). Without it the reason is `no-secret`, as the table says.
+3. **A database.** The connections are kept in the Gateway's database. This profile always runs PostgreSQL, so `no-database` means the rendered configuration was changed by hand; compare the bundle with the release.
+
+**Changing the host name** changes the return address, which only a sign-in uses. Then every connection already made keeps working, and an automatic registration is made again at the next sign-in; a service set up by hand shows "address changed" until its setup is saved again. For a service set up by hand, give the new address to the client at the service, in the same place as at setup (§ “Google: Gmail and Google Calendar” and § “HubSpot”), and save the setup again with the same client ID, by the administrator's form with the secret left empty or by `cn set-client <client_key> --client-id <id> </dev/null`; until then `cn services` shows `"setup": "address-changed"`.
+
+**A registration the service no longer knows.** When a service answers `invalid_client` to a sign-in or a renewal, the product marks the client refused. An automatic registration is then made again by the next sign-in to that service. A client made by hand shows `"setup": "refused"`, and its service is being set up until the client is made again at the service and saved (see [Google setup](#google-gmail-and-google-calendar) or [HubSpot setup](#hubspot)). Either way each connection made under the refused client needs reconnecting with `client-replaced` when its next renewal is refused. The product learns of a refusal only from a sign-in or a renewal: a sign-in that the service stops at its own page, before anybody comes back, tells it nothing.
+
+#### Reading the start-up lines
+
+```bash
+hm logs --no-log-prefix gateway | grep 'render_config: wrote'
+hm logs --no-log-prefix gateway | grep 'connections: '
+cn status
+```
+
+The renderer's summary carries, after the Telegram fragment and before the sign-in part, one of these, the first that applies. The renderer sees only `.env` and the command's environment, so it counts nothing and does not see the database.
+
+| Fragment | Meaning |
+| --- | --- |
+| `connections=on, nothing can be connected (HARTMESH_PROVIDER_KEYS_SECRET not set)` | No secret in the Gateway's environment: no sign-in, no key, and existing connections cannot be used. |
+| `connections=on, nothing can be connected (HARTMESH_PROVIDER_KEYS_SECRET is shorter than 32 characters)` | The secret cannot be used; the same. |
+| `connections=on, no sign-in (HARTMESH_PUBLIC_HOST is not a public host name)` | No return address. |
+| `connections=on` | Sign-in is offered. |
+
+The Gateway writes one line of its own at each start, after the prefix `<date> <time> - app.connections - INFO - `, once the database is reachable. `reason` is what `/api/features` carries under `connection_sign_in.reason`, which `cn status` repeats. In a count the noun is singular when the count is 1.
+
+| The line | `reason` | Meaning | What to do |
+| --- | --- | --- | --- |
+| `connections: on, return address https://acme.example.com/api/connections/callback; 4 services on, 1 being set up; 23 connections, 2 need reconnecting` | none | Sign-in works. `being set up`: switched on and waiting for a client made by hand. | Nothing, or `cn status` for the ones that need reconnecting. |
+| `connections: on, no sign-in (HARTMESH_PUBLIC_HOST is not a public host name); 23 connections` | `no-public-host` | Nobody can connect or reconnect. | Give the tenant a host name (§ “The public host name, the secret and the database”). |
+| `connections: not started, nothing can be connected (HARTMESH_PROVIDER_KEYS_SECRET is not set); 23 connections kept` | `no-secret` | No sign-in, no key, and no existing connection is used. | Start with the secret. |
+| `connections: not started, nothing can be connected (HARTMESH_PROVIDER_KEYS_SECRET is shorter than 32 characters); 23 connections kept` | `no-secret` | The same. | Start with a valid secret. |
+| `connections: not started (the database is neither PostgreSQL nor SQLite)` | `no-database` | Nothing of the feature. | A profile fault: compare the bundle with the release. |
+
+When more than one cause holds, the reason is the first of `no-secret`, `no-database` and `no-public-host`. With `no-database` the line carries no count, because the connections cannot be read. When entries of the release's catalogue have `verified: null`, each start also writes `connections: not offered until verified: <id>, <id>`, one line with the ids in catalogue order (§ “A release that changes the catalogue”). With `HARTMESH_CONNECTION_VERIFY=on` that line is replaced by `connections: VERIFICATION MODE (HARTMESH_CONNECTION_VERIFY=on): UNVERIFIED ENTRIES ARE OFFERED: <id>, <id>; this installation must not serve a customer`, written at every start while the key is set. Seeing it on a customer's tenant is a fault: remove the key and `hm up -d --wait gateway`. A start with a secret under which some stored values do not open adds `; 3 connections and 1 client unreadable under this secret` to the first line (§ “Losing the secret”).
+
+**What people read.** On **Settings → Connections**, a person who is not an administrator reads, for every reason, that connecting services is not available and to ask an administrator. With `no-secret` the page lists only the connections already made, each with **Disconnect** alone; with `no-database` it lists none; with `no-public-host` the page stays whole with **Connect** and **Reconnect** disabled. An administrator reads what the reason means, "Ask {provider} to fix this." and "Reference for support: " with the reason.
+
+### The operator's command `cn`
+
+Use the `cn` shell function defined with `hm` and `tb` earlier in this guide.
+
+`cn` runs inside the Gateway container with the Gateway's own authority, never as root, and needs no Docker socket. It reads `home/config.yaml`, the catalogue of this release and the database, and contacts no outside service. It is the operator's equivalent of the administrator's **Services** part of the page. It follows `tb` (§ "Telegram bots", "Output and exit codes") exactly: one JSON document on stdout per invocation, on one line, `json.dumps(document, sort_keys=True)`; fields `command`, `returncode` (0 or 1, equal to the exit status), `note`, and `error` with a refusal, whose note is `refused; nothing was changed`; a malformed command line or an unforeseen failure is a refusal in the same form, never a traceback; every verb is idempotent.
+
+It never prints a token, a client secret, a typed key or a connected account's name; a person is named by their account id.
+
+Every verb can return these refusals:
+
+- `the configuration /srv/hartmesh/home/config.yaml cannot be loaded: <text>`
+- `the database cannot be reached: <text>`
+- `the database has no connection tables; this release has not started on it yet`
+
+A verb takes effect at once, with no restart: switching a service off stops every connection to it at once, and a saved client is used by the next sign-in.
+
+#### `status`
+
+```bash
+cn status
+```
+
+It reads the rendered configuration, the environment's secrets and every connection, and tries to open each stored value without printing it. It changes nothing and exits 0 whenever it can answer.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `sign_in` | string | `ready` or `unavailable`, as `/api/features` reports it. |
+| `reason` | string or null | With `unavailable`: `no-secret`, `no-database` or `no-public-host`. |
+| `return_address` | string or null | The address to give a service; null without a public host name. |
+| `secret` | string | `set`, `absent` or `invalid`. |
+| `services` | object | `on`, `off`, `being_set_up`, `unreadable`, `refused`: counts of catalogue services; `unreadable` and `refused` count those whose `setup` is `unreadable` or `refused` (§ “`services`”). |
+| `connections` | object | `company`, `personal`: counts. |
+| `by_state` | object | `connected`, `needs_reconnect`, `switched_off`, `no_longer_offered`: counts. |
+| `values` | object | `current`, `previous`, `unreadable`: stored tokens, client secrets and typed keys by the secret they open under; all null when `secret` is not `set`. |
+| `attention` | array of objects | Every connection that is not connected; at most 200, oldest change first. |
+| `attention[].connection` | string | The connection's id. |
+| `attention[].service_id` | string | The service. |
+| `attention[].scope` | string | `company` or `personal`. |
+| `attention[].owner` | string or null | The account id of a personal connection's owner. |
+| `attention[].state` | string | `connected` or `needs-reconnect`, as stored. |
+| `attention[].state_reason` | string or null | Why: `token-refused` (the service refused the access after one renewal and one retry), `renewal-refused`, `key-refused`, `client-replaced` (the service's registration or setup was replaced, so the connection was made under a client that no longer exists here, or the service answered a renewal with `invalid_client`, § “The public host name, the secret and the database”), or `secret-unreadable` (the values do not open under the secret; computed, not stored). |
+| `attention[].state_since`, `last_ok_at`, `last_error_at` | string or null | ISO 8601. |
+| `attention[].service_state` | string | `on`, `off` or `no-longer-offered`. |
+
+Example:
+
+```json
+{"attention": [{"connection": "6a1f3c9e2b7d4e6f8a1c3d5e7f9b0a2c", "last_error_at": "2026-12-03T08:12:40+00:00", "last_ok_at": "2026-12-02T17:55:01+00:00", "owner": "1f9b6a2c-4d3e-4f5a-8b7c-9d0e1f2a3b4c", "scope": "personal", "service_id": "hubspot", "service_state": "on", "state": "needs-reconnect", "state_reason": "renewal-refused", "state_since": "2026-12-03T08:12:40+00:00"}], "by_state": {"connected": 22, "needs_reconnect": 1, "no_longer_offered": 0, "switched_off": 0}, "command": "status", "connections": {"company": 3, "personal": 20}, "note": "connections on: 23 connections, 1 needs reconnecting; sign-in ready", "reason": null, "return_address": "https://acme.example.com/api/connections/callback", "returncode": 0, "secret": "set", "services": {"being_set_up": 0, "off": 5, "on": 4, "refused": 0, "unreadable": 0}, "sign_in": "ready", "values": {"current": 47, "previous": 0, "unreadable": 0}}
+```
+
+#### `services`
+
+```bash
+cn services
+```
+
+Every service of this release's catalogue, and every service no longer in it that still has connections. It changes nothing.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `services` | array of objects | One per service, sorted by `service_id`. |
+| `services[].service_id`, `name` | string | From the catalogue. |
+| `services[].in_catalogue` | boolean | False for a service a release removed (§ “A release that changes the catalogue”). |
+| `services[].status` | string | `on`, `off`, `being-set-up`, `no-longer-offered`, or `unverified`: an entry of this release whose `verified` is null, so it has not passed provider verification and is neither loaded nor offered (§ “A release that changes the catalogue”). |
+| `services[].kinds` | object | `personal` and `company`: `sign-in`, `key` or null. |
+| `services[].client_key` | string | Services with the same key share one client. |
+| `services[].client` | string | `registered` (automatic) or `provided` (made by hand). |
+| `services[].enabled` | boolean | The switch. |
+| `services[].enabled_by`, `enabled_at` | string or null | Who switched it last (an account id, or `host:operator` for `cn`) and when. |
+| `services[].setup` | string | The service view's `setup.state`, or null for a service without sign-in: `ready` (a client made by hand is saved for the current return address), `needed` (none is), `registers` (automatic, not yet made), `registered` (automatic, made; a refused one is made again by the next sign-in), `address-changed` (made by hand, and its stored `redirect_uri` is not the current return address), `unreadable` (made by hand, and its secret does not open under the provider-keys secret), `refused` (made by hand, and the service answered `invalid_client` to it: make it again, § “The public host name, the secret and the database”). |
+| `services[].set_by`, `set_at` | string or null | Who saved the client and when: an account id, `host:operator`, or `system:registration` for a client registered automatically. |
+| `services[].connections` | object | `company` (0 or 1), `personal`, `needs_reconnect`: counts. |
+| `services[].name_taken_by` | string or null | The company connection added by address whose name blocks `enable` (§ “`enable` and `disable`”). |
+
+#### `enable` and `disable`
+
+```bash
+cn enable gmail
+cn disable gmail
+```
+
+`enable` switches a service on for the installation and records the operator as who did it. A service that needs a client made by hand can be switched on before it has one: it then shows to the administrator as being set up, and to nobody else. `disable` switches it off: every connection to it stops being used at once and is kept; `enable` brings them back. Both work under every reason of § “The public host name, the secret and the database” except `no-database`, so an installation can be prepared before its secret or host name is in place.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `service_id` | string | The service. |
+| `verdict` | string | `enabled`, `already_enabled`, `disabled` or `already_disabled`. |
+| `setup` | string | As in `services`. |
+| `connections` | integer | Connections to the service, which this change made usable or unusable. |
+
+Refusals, beside the common ones:
+
+- `no service has the id <value> in this release's catalogue`
+- `name-taken: the company connection "<name>" added by address uses the name of this service; remove it or add it again under another name in Settings > Connections > Add by address, then run enable again` (`enable` only)
+- `no-longer-offered: <id> is not in this release's catalogue; its connections can only be disconnected` (`enable` only)
+- `unverified: <id> has not been verified in this release and is not offered` (`enable` only, and not in verification mode, § “The key”)
+- `sign-in-unavailable: no-database`
+
+#### `set-client`
+
+```bash
+read -rs SECRET && printf '%s' "$SECRET" | cn set-client google --client-id 1234567890-abc.apps.googleusercontent.com; unset SECRET
+cn set-client google --client-id 1234567890-abc.apps.googleusercontent.com </dev/null
+```
+
+It saves the client ID, and the client secret when one is given, of a client made by hand, for every service with that `client_key`. The secret is read from standard input, with one trailing line break removed, so that it never stands in a command line or the shell's history. Empty standard input keeps the stored secret, and only when `--client-id` equals the stored client ID: the second form confirms, after the public host name changed, that the new return address was entered at the service. A new client ID needs its secret. Every save writes the client ID and the current return address, so the setup becomes `ready`, and `address-changed` and `refused` clear. It is the same as the administrator's setup form. After a client is replaced with another client ID, each connection made under the old one needs reconnecting, with `client-replaced`, when its access next renews.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `client_key` | string | The key. |
+| `services` | array of strings | The services that use it. |
+| `client_id` | string | As saved. A client ID is not a secret. |
+| `verdict` | string | `set`, `replaced` or `unchanged` (the same ID, secret and return address were saved already). |
+| `connections` | integer | With `replaced` and another ID: connections made under the earlier client, which need reconnecting when their access next renews. |
+
+Refusals, beside the common ones:
+
+- `no client key <value> in this release's catalogue`
+- `<value> registers itself automatically; it has no client to set`
+- `setup-needed: standard input is empty and <value> has no stored secret that can be read for this client ID; give the secret on standard input` (another client ID than the stored one, or no stored secret that opens)
+- `the client ID and the client secret must each be one line of printable characters`
+- `sign-in-unavailable: <reason>`, under every reason of § “The public host name, the secret and the database”: `no-secret`, `no-database`, and `no-public-host`, because a setup is saved with the current return address
+
+#### `clear-client`
+
+```bash
+cn clear-client google
+```
+
+It deletes the saved client of a `client_key`. Use it after a service deleted a client or registration and no sign-in or renewal has shown it yet (§ “The public host name, the secret and the database”), or to retire a client made by hand. Afterwards, for a client made by hand, the setup is `needed`: its services are being set up again and nobody can connect them until `set-client` or the administrator's form saves a client. For an automatic registration, the next person who connects makes a new one. Either way, each connection made under a cleared client made by hand needs reconnecting with `client-replaced` when its access next renews; connections of an automatic registration keep renewing with their own client ID.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `client_key` | string | The key. |
+| `services` | array of strings | The services that use it. |
+| `verdict` | string | `cleared` or `already_clear`. |
+| `connections` | integer | Connections made under a cleared client made by hand, which need reconnecting with `client-replaced` when their access next renews. |
+
+Refusals, beside the common ones: `no client key <value> in this release's catalogue`; `sign-in-unavailable: <reason>` under `no-secret` and `no-database`.
+
+`status` and `services` change nothing and answer under every reason.
+
+### Setting a customer up
+
+#### Switching on the services
+
+Before the customer's people start, switch on the services the customer uses, and only those. The customer's administrator changes the list later on **Settings → Connections → Services**.
+
+```bash
+cn status          # "sign_in": "ready" and the return address
+cn services        # the catalogue, with what each needs
+cn enable notion
+cn enable google-calendar
+cn enable gmail
+```
+
+`cn services` shows which entries the release offers. An entry marked `unverified` is unavailable on a customer installation. For eligible Notion, Atlassian and Linear entries, the installation registers itself the first time someone connects. Gmail and Google Calendar use the shared client in § “Google: Gmail and Google Calendar”. HubSpot uses the client in § “HubSpot”. Stripe takes an agent API key with the permissions the company needs. HighLevel takes a private integration token and location ID.
+
+Canva is awaiting verification. Canva's documented integration for third-party assistants requires a Developer Portal client and individual consent from every Canva user. The shipped candidate uses automatic registration and includes a company connection. Keep Canva unavailable until a supported setup and account model have been qualified. [Canva access and permissions](https://www.canva.dev/docs/apps/mcp/access/)
+
+The Atlassian candidate uses the v2 MCP endpoint and its separate OAuth issuer. Verify consent and renewal against the customer's intended Jira or Confluence workspace before offering it. [Atlassian setup](https://support.atlassian.com/atlassian-ai-gateway/docs/get-started-with-the-atlassian-remote-mcp-server/)
+
+#### Google: Gmail and Google Calendar
+
+Gmail and Google Calendar share one client, `client_key` `google`, made inside the customer's own Google Workspace. Only accounts of that Workspace can then connect; an ordinary Gmail account is refused by Google. The provider never owns this client. Work with two people at the customer: one who can create projects in the company's Google Cloud organization, and a Workspace administrator with the Service Settings privilege. The administrator's setup form on **Settings → Connections** shows the same steps; the labels in bold are those Google's pages carried on 30 November 2026.
+
+Disconnecting Gmail or Google Calendar deletes that connection locally. The other connection can continue to renew. Removing the app in Google revokes the project's grant for that Google account across both services. For a company connection, the holder of the Google account used to connect the service for the company makes that change. An administrator disconnecting someone else's company connection can remove it locally and ask the granting account holder to revoke access in Google. [Google's token revocation guide](https://developers.google.com/identity/protocols/oauth2/web-server#tokenrevoke)
+
+1. `cn status` and note `return_address`.
+2. At console.cloud.google.com, signed in with an account of the customer's Workspace: create a project that belongs to the customer's organization.
+3. In the project's API library, enable `gmail.googleapis.com`, `gmailmcp.googleapis.com`, `calendar-json.googleapis.com` and `calendarmcp.googleapis.com`.
+4. **Google Auth Platform → Branding → Get Started**: the product's name as app name, a support email, **Audience: Internal**.
+5. **Data Access**: add every scope the setup form on **Settings → Connections** lists for Gmail and Google Calendar.
+6. **Clients → Create Client**: **Web application**; under **Authorized redirect URIs** add the return address exactly; tick **Use this client for an AI-powered agent** (without it, Google later answers "invalid token"); **Create**.
+7. Google shows the client ID and the client secret once. The customer's administrator pastes both into the setup form, or the operator runs `set-client google --client-id <id>` with the secret on standard input (§ “`set-client`”).
+8. The Workspace administrator: admin.google.com → **Security → Access and data control → API controls**: **Trust internal apps**, or mark this client **Trusted**. Gmail's scopes are refused without it.
+9. Google takes from five minutes to a few hours to apply a change to a client. Check as in § “Checking that it works” after that.
+
+Google deletes a client that nobody used for six months. A customer whose people stop using Gmail and Calendar for that long needs the client made again (steps 6 to 9). `cn services` shows `"setup": "refused"` once a renewal or a sign-in that comes back has been answered `invalid_client` (§ “The public host name, the secret and the database”); until then it shows `"setup": "ready"`, and every sign-in fails at Google's own page.
+
+#### HubSpot
+
+HubSpot's client is an "MCP connector" made in the customer's HubSpot account, `client_key` `hubspot`. HubSpot's page does not say which HubSpot role may create one, nor whether one connector serves other HubSpot accounts; make it in the account the customer's people will connect.
+
+1. `cn status` and note `return_address`.
+2. In the customer's HubSpot account: **Development → MCP Connectors → Create MCP connector**. **Name**: the product's name. **Redirect URL**: the return address, exactly. **Create**.
+3. The connector's page shows **Client ID** and **Client secret**. Paste them into the setup form, or `set-client hubspot --client-id <id>` with the secret on standard input.
+
+#### Checking that it works
+
+1. `cn services`: each switched-on service shows `"setup"` `ready`, `registers` or `registered`, never `needed`.
+2. The customer's administrator opens **Settings → Connections**, presses **Connect** beside each service under **Your connections**, signs in and allows. The page then shows the service as connected, with the account's name where the service gives it.
+3. **Check** on that row answers "It works."
+4. In an ordinary chat, the administrator asks something the service answers, for example "What is on my calendar tomorrow?".
+5. `cn status` shows the connection under `connections` and nothing under `attention`.
+
+### The first start after the upgrade
+
+The upgrade adds the tables of migration `0060_connection_sign_in`, which follows `0059_synths`. Every service starts switched off and no client is saved, so nobody sees a service until the operator or an administrator switches one on. Nothing changes for connections added by address: their definitions, their tokens, their switches (whether each connection is on or off) and the synths they are switched on for stay as they are, and they keep working.
+
+Four things do change at once:
+
+- People who are not administrators can no longer add or change a connection by address. The ones they saved keep working; no screen lists them, as before the upgrade. Tell the customer's administrator before the upgrade.
+- `POST /api/capabilities/installations` with `scope: "user"` becomes administrator-only for the same reason. No screen of the product calls it; a customer's own script that did gets a 403.
+- **Settings → Tools** is gone; its list is under **Settings → Connections → Add by address**, for administrators.
+- A company connection added by address whose name is a service's id (for example `gmail`) or `my_` followed by it (`my_gmail`) blocks switching that service on (`name-taken`). `cn services` names it under `name_taken_by`. The administrator removes it, or adds it again under another name, and the owner of each synth that had it switched on switches it on again.
+
+Rolling back to the earlier release is a restore of the snapshot taken before the upgrade, as for every release that adds tables; connections made after the upgrade are lost with it.
+
+
+### A release that changes the catalogue
+
+The catalogue is part of the release. A release may change an entry (a new address, new scopes) or remove one; its notes say which.
+
+- **A changed entry** takes effect at the first start of the release. A connection whose service now asks for more scopes keeps working with what it was given; people reconnect to give the new ones, which the release notes say. An entry whose addresses changed works again only from the release that carries the new ones.
+- **A removed entry.** Its connections stay, show as "No longer offered", are not used, and can only be disconnected. `cn services` lists the service with `"in_catalogue": false` while any connection to it remains, and the start line counts them. Tell the customer's administrator which service goes.
+- **A new entry** starts switched off, like every service at the first start.
+- **An entry not yet verified.** Every entry carries real values, fetched from the service or taken as candidates, and the field `verified`: null, or the day the entry passed provider verification. An entry with `verified: null` is not offered at a customer: the Gateway does not load it and names it in the start line `connections: not offered until verified: <id>, <id>` (§ “Reading the start-up lines”); `cn services` shows it as `unverified`, and `cn enable` refuses it. A release is never held back for it. Its notes name the entries it offers, each with its `verified` day, and the operator switches on only those.
+
+**Verify each entry** against authorized service accounts on a dedicated test installation before publishing a verification date. Automated fixture runs exercise the Gateway without requiring a provider account. Record a separate result for the authenticated provider run.
+
+1. On the test installation, set `HARTMESH_CONNECTION_VERIFY=on` in `.env` and `hm up -d --wait gateway`. The start line reads `connections: VERIFICATION MODE …`.
+2. `cn enable <service_id>`, which works for an unverified entry only in this mode. For Gmail, Google Calendar and HubSpot, set the client up first (§ “Google: Gmail and Google Calendar” and § “HubSpot”) in a real Google Workspace and a real HubSpot account: the provider's own, or a customer's with that customer's agreement.
+3. For an entry offered by sign-in, do the following checks on **Settings → Connections**, for each kind of connection the entry offers: a person's with **Connect** under **Your connections**, the company's with **Connect for the company** under **Company connections**:
+   1. sign in to the service through the entry;
+   2. press **Check** on the row and read the names of every tool the service lists in the answer of `POST /api/connections/<service_id>/check`, which carries them as `tool_names` in this mode only, for example in the browser's developer tools; keep them for step 6. Then call one of its tools from an ordinary chat;
+   3. let the access expire (wait out its lifetime, or set `access_expires_at` of the row in the past);
+   4. call a tool again and see in `cn status` that the access was renewed and the connection stays connected;
+   5. make the service refuse the access: at the service, remove the product from the apps the account has allowed. Call a tool; if the call still succeeds, let the access expire as in step 3.3 and call again. See the row show **Needs reconnecting**, press **Reconnect**, sign in again, and call a tool;
+   6. **Disconnect**, and see that the service no longer lists the product's access where it offers cancellation.
+4. For an entry offered only with a typed key (Stripe, HighLevel), do the steps of a key under **Company connections**:
+   1. **Enter key**: type a key made at the service and press **Save and check**;
+   2. press **Check** and read `tool_names` as in step 3.2, and call one of its tools from an ordinary chat;
+   3. withdraw the key at the service, call a tool, and see the row show **Needs reconnecting**. If the row stays connected, because the service answers the withdrawn key with a refusal that changes no state (a 403), press **Disconnect**, then **Enter key**, type a new key made at the service, press **Save and check**, call a tool, and go on with step 4.5;
+   4. press **Reconnect**, type a new key made at the service, press **Save and check**, and call a tool;
+   5. **Disconnect**.
+5. Gmail and Google Calendar share the `google` client. Test both removal orders for each scope the pair offers. Use the same Google test account for both services within each pair.
+   1. Connect both services and call a read-only tool on each. Disconnect Gmail in **Settings → Connections**, then renew Google Calendar by letting its access expire and calling a read-only Calendar tool. Confirm the call succeeds and the connection stays connected in `cn status`.
+   2. Connect Gmail again with the same Google account. Disconnect Google Calendar, then renew Gmail by letting its access expire and calling a read-only Gmail tool. Confirm the call succeeds and the connection stays connected in `cn status`.
+   3. If either check fails, keep both entries unverified and investigate the renewal failure. Where the provider cancels both grants together, both entries must use `revocation_endpoint` null and both local disconnect checks must pass. Remove the app in the granting Google account only after both checks, since that action ends access for both services.
+6. Correct in `service_catalog.json`, in the product's repository, every value the service showed to be different from the entry, and write the tool lists from the names of step 3.2 or 4.2. The Gateway reads only the catalogue inside its image, so build an image with the corrected file, start the test installation on it with `hm up -d --wait gateway`, and repeat the steps the correction affects.
+7. Write the day into the entry's `verified`, in the product's repository, for the next release.
+8. Remove `HARTMESH_CONNECTION_VERIFY` from `.env` and `hm up -d --wait gateway`; the verification line is gone.
+
+### Backup, restore and the secret
+
+#### Backup and restore
+
+Connections, switches, clients and their encrypted values are rows of the same database, so the snapshot of the data disk covers them (§ "Storage and agents", "Backup and restore"). The provider-keys secret is not on the data disk and must be supplied to the restored stack. After the restore, read the lines of § “Reading the start-up lines” and `cn status`.
+
+| What changed after the snapshot | After the restore |
+| --- | --- |
+| A service renewed a connection's access and replaced its renewal token | The database holds the old renewal token. Services that replace it on each renewal refuse the old one at the next renewal: the connection needs reconnecting, and its owner, or an administrator for the company's, presses **Reconnect**. |
+| A connection was made | It is gone. The person connects again. |
+| A connection was disconnected | It is back, and its access was cancelled at the service where the service offers that: it needs reconnecting. The person disconnects it again. |
+| A service was switched on or off, a client saved or cleared | As it was at the snapshot. Run `cn services` and repeat the changes. |
+
+Tell the customer's administrator that some people may have to reconnect.
+
+#### Rotating the secret
+
+Keep the previous secret in place until `cn status` reports both `values.previous` and `values.unreadable` as zero.
+
+Stored tokens, client secrets and typed keys are rewrapped with provider keys and bot tokens, at the same start (§ "Provider keys in the product", "Rotating the secret"). Start with the new value in `HARTMESH_PROVIDER_KEYS_SECRET` and the old one in `HARTMESH_PROVIDER_KEYS_SECRET_PREVIOUS`; drop the previous value only when `cn status` prints `"values": {"current": <n>, "previous": 0, "unreadable": 0}`. A start without the previous value leaves the values unreadable: connections wait with `secret-unreadable`, and sign-in to a service whose client made by hand does not open is refused with `setup-needed`. A start again with both opens them, and nothing has to be signed in again. Rotating the secret replaces nothing at the services.
+
+#### Losing the secret
+
+A start under another secret opens no stored value. Nothing is deleted from the connections: each shows as needing reconnecting and gives no tools, and `cn status` counts the values under `values.unreadable`. A start with the right secret, or with it as the previous value, brings every one back without anybody signing in. If the old secret is lost:
+
+1. Clients made by hand show `"setup": "unreadable"`. Make a new client secret at Google and at HubSpot (Google shows a secret only once, so the old one cannot be read back), and save each with `cn set-client` or the setup form. Automatic registrations hold no secret and need nothing.
+2. The customer's administrator enters again the keys of Stripe's company connection and HighLevel, and reconnects each company connection.
+3. Each administrator reconnects his own connections; the mark on **Connections** tells him. A person who is not an administrator sees each of their connections with "Ask an administrator", no **Reconnect** and no mark: tell the customer's administrator to ask each person to press **Disconnect** and then **Connect** for each such connection.
+
+#### A person who leaves
+
+A person's own connections follow their account. While `accounts disable` keeps it turned off, none of them is used. `accounts release-seat` deletes them in its transaction and then asks each service that offers it to cancel the access, best effort. Its document gains two counts beside `synths` and `conversations`: `connections.deleted` (personal connections deleted) and `connections.cancelled` (cancellations the services accepted). A difference between them means that some services keep a record of the access; the person, or the company, can remove the product there. A company connection the person made stays, and its page row still names who connected it.
+
+### When a connection does not work
+
+Start with the lines of § “Reading the start-up lines” and `cn status`, then find the case.
+
+| What the customer says or `cn` shows | Why | What to do |
+| --- | --- | --- |
+| The page says connecting is not available | `reason` is `no-secret`, `no-database` or `no-public-host`; under `no-secret` people can only disconnect what they have, and under `no-public-host` only signing in stops | The table of § “The public host name, the secret and the database”. |
+| A service is missing from a person's page | It is switched off, or its client made by hand is missing or not usable (`"setup"` is `needed`, `unreadable`, `refused` or `address-changed`) | Run `cn services` to see the setup state. Follow [Switching on the services](#switching-on-the-services) or [Losing the secret](#losing-the-secret) as appropriate. |
+| A connection shows "Needs reconnecting" | `state_reason` says why: the service refused its access after a renewal and a retry, refused to renew it, a key was refused, the service's client was replaced or refused (`client-replaced`: a new client ID with `set-client`, `clear-client` of a client made by hand, or the service answered `invalid_client`, § “The public host name, the secret and the database”), or its values do not open under the secret (§ “Losing the secret”) | Its owner presses **Reconnect**; for the company's, an administrator. For `secret-unreadable`, only an administrator is offered **Reconnect**; everybody else is told to ask an administrator, because the repair is a start with the right secret (§ “Losing the secret”). For a personal connection whose service is being set up, whatever its reason, a person who is not an administrator is also told to ask an administrator and offered no **Reconnect**: the administrator saves the service's setup again (see [Google setup](#google-gmail-and-google-calendar) or [HubSpot setup](#hubspot)), and the person then presses **Reconnect**. A refusal of one action for lack of permission does not change the state. |
+| "Switched off by an administrator" | The service is off | `cn enable`, if the customer wants it back. |
+| After sign-in the page says the person declined, the service refused, the sign-in took longer than 15 minutes, the service could not be reached, or the service is not set up | The stored sign-in outcome identifies the cause. An administrator also sees the service's own message. | Read the service's message. Not set up: § “Setting a customer up”. Could not be reached: check that the tenant reaches the service by HTTPS. |
+| Google shows `redirect_uri_mismatch` and the person never comes back | The return address at Google differs from `cn status`'s `return_address` | Correct the URI in the client at Google, exactly; wait up to a few hours. |
+| Google shows that the app can only be used within its organization (`org_internal`) | The person signed in with an account outside the customer's Workspace | Sign in with the Workspace account. |
+| Google says access is blocked, or Gmail is refused while Calendar works | The Workspace administrator has not trusted the client (§ “Google: Gmail and Google Calendar”, step 8) | Step 8. |
+| Every sign-in to Google fails though nothing changed here, or every call answers "invalid token" | The client was deleted after six months unused, or the box for an AI-powered agent is not ticked | Make the client again or tick the box, then save it with `cn set-client google` or the setup form, which **Change setup** opens whatever the state of the saved client. |
+| A change at Google made today does not work yet | Google applies changes to a client in five minutes to a few hours | Wait, then try again. |
+| Every connection to one service stopped at once | The service changed its addresses, refused to register this installation (`registration-refused`, shown when **Connect** is pressed), or no longer knows its client (`"setup": "refused"` for a client made by hand, § “The public host name, the secret and the database”) | Addresses: report it to the product; a release carries a new entry. A refused registration: the administrator sees the service's own message under the service's row when pressing **Connect**; ask for it. If the tenant reaches the service and the message says the service no longer registers products automatically, report it to the product as for changed addresses, because only a release can change how the entry registers. A client made by hand: make it again at the service and save it (see [Google setup](#google-gmail-and-google-calendar) or [HubSpot setup](#hubspot)). An automatic registration is made again by the next sign-in; if the service stops every sign-in at its own page, `cn clear-client` and connect again (§ “`clear-client`”). |
+| Sign-in to one service is refused with `setup-needed`, and the administrator reads that the provider must restore a setting | Cause `secret-unreadable`: the stored client made by hand does not open under the provider-keys secret this start has; `cn services` shows its `setup` as `unreadable` | Start with the right secret, or with it as `HARTMESH_PROVIDER_KEYS_SECRET_PREVIOUS`; everything comes back without signing in. If it is lost, make a new client secret at the service and save it with `cn set-client` or the setup form (§ “Losing the secret”). |
+| The administrator's page says that Google or HubSpot no longer accepts the saved client (`"setup": "refused"`) | The service answered `invalid_client`: the client was deleted at the service (Google deletes one unused for six months) or its secret was replaced there | Make the client again, or a new secret, and save it with the setup form or `cn set-client` (see [Google setup](#google-gmail-and-google-calendar) or [HubSpot setup](#hubspot)). Connections made under the old client then need reconnecting. |
+| A service is in the catalogue but never offered, and `cn enable` refuses it | `cn services` shows `unverified`: the entry's `verified` is null, it has not passed provider verification | Nothing at the tenant; it is offered from a later release that carries it verified (§ “A release that changes the catalogue”). |
+| `cn set-client` or the setup form is refused with `sign-in-unavailable` under `no-public-host` | A setup is saved with the return address, and there is none | Give the tenant a public host name first (§ “The public host name, the secret and the database”). |
 
 ### Large jobs in conversations
 
@@ -5320,7 +5691,8 @@ the product for ...`, and this command give what the Gateway actually uses.
 key derived (HKDF-SHA256) from `HARTMESH_PROVIDER_KEYS_SECRET`, together with its
 variable name, so a row copied onto another provider does not become its
 key. A database backup therefore holds only ciphertext. The same secret,
-under a label of its own, protects the tokens of Telegram bots (§ "Telegram
+under separate labels, protects catalogue connection tokens, client secrets
+and typed keys (§ “Connections by sign-in”) and the tokens of Telegram bots (§ "Telegram
 bots"). Without the secret the product refuses to store a key and says why; with one shorter than 32
 characters it refuses too. The secret must not live on the disk the
 database does: `/srv/hartmesh/.env` shares the data disk with
@@ -5349,7 +5721,7 @@ tokens are rewrapped at the same start, when its line reads `telegram: on`;
 `python -m app.telegram_bots.cli status` shows `tokens.previous` 0 when they
 are. A start with Telegram off or paused rewraps none: keep
 `HARTMESH_PROVIDER_KEYS_SECRET_PREVIOUS` until a start with Telegram on has
-brought `tokens.previous` to 0.
+brought `tokens.previous` to 0. Connection credentials are rewrapped at Gateway startup. Check that `cn status` shows zero previous and unreadable values before retiring the old secret.
 
 **The record.** Every add, replace and remove is kept in
 `provider_key_events` -- which provider, which action, the administrator's

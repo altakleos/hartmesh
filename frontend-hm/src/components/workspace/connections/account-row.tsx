@@ -112,6 +112,13 @@ export function AccountRow({
   const reconnect = c && canReconnect(row, c, admin);
   const help = c ? stateHelp(copy, row, c, admin) : "";
   const connectHelp = c ? copy.reconnectHelp : copy.connectHelp;
+  let removalGuidance = copy.disconnect.removeThere;
+  if (row.service_id === "gmail" || row.service_id === "google-calendar") {
+    removalGuidance =
+      scope === "company"
+        ? copy.company.removeAtGoogle
+        : copy.disconnect.removeAtGoogle;
+  }
   const label = c
     ? copy.reconnect
     : method === "key"
@@ -245,7 +252,7 @@ export function AccountRow({
                     revoked === false
                       ? fmt(copy.disconnect.notConfirmed)
                       : revoked === null
-                        ? fmt(copy.disconnect.removeThere)
+                        ? fmt(removalGuidance)
                         : "",
                   ]
                     .filter(Boolean)
@@ -276,7 +283,7 @@ export function AccountRow({
             {fmt(
               c.can_cancel_at_service
                 ? copy.disconnect.revokes
-                : copy.disconnect.removeThere,
+                : removalGuidance,
             )}
           </p>
           {error && <p role="alert">{error}</p>}

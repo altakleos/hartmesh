@@ -71,6 +71,8 @@ export const connectionsZh = {
     title: "断开 {service}？",
     body: "{product} 会删除此连接，你的对话和自定义智能体将不再使用你的 {service} 账号。",
     revokes: "{product} 还会请求 {service} 取消你授予的访问权限。",
+    removeAtGoogle:
+      "在此断开连接后，你的另一个 Google 连接仍然可用。从你的 Google 账号中移除 {product}，会同时撤销对该账号的 Gmail 和 Google 日历的访问权限。",
     removeThere:
       "{service} 仍会记录你曾允许 {product} 访问。如需一并移除，请在你的 {service} 账号设置中找到已连接的应用，移除 {product}。",
     notConfirmed:
@@ -125,6 +127,8 @@ export const connectionsZh = {
     continue: "前往 {service}",
     disconnectBody:
       "{product} 会删除公司的 {service} 连接，任何人的对话都将无法再使用它。",
+    removeAtGoogle:
+      "在此断开连接后，另一个 Google 连接仍然可用。如需在 Google 撤销授权，请联系为公司连接 {service} 时使用的 Google 账号的持有人，让其从该账号中移除 {product}。这会同时撤销对该账号的 Gmail 和 Google 日历的访问权限。",
     disconnectAgents: "{count} 个 Synth 将立即失去此连接。",
     disconnectAgentsOne: "1 个 Synth 将立即失去此连接。",
   },

@@ -76,6 +76,8 @@ export const connectionsEn = {
     revokes: "{product} also asks {service} to cancel the access you gave it.",
     removeThere:
       "{service} keeps a record that you allowed {product}. To remove it there too, open your {service} account's settings for connected apps and remove {product}.",
+    removeAtGoogle:
+      "Disconnecting here leaves your other Google connection working. Removing {product} from your Google account ends access to both Gmail and Google Calendar for that account.",
     notConfirmed:
       "{service} is disconnected here, but {service} did not confirm that it cancelled the access. To be sure, remove {product} in your {service} account's settings for connected apps.",
     done: "{service} is disconnected.",
@@ -135,6 +137,8 @@ export const connectionsEn = {
     continue: "Continue to {service}",
     disconnectBody:
       "{product} deletes the company's {service} connection. Nobody's chats can use it any more.",
+    removeAtGoogle:
+      "Disconnecting here leaves the other Google connection working. To revoke access at Google, ask the holder of the Google account used to connect {service} for the company to remove {product} from that account. This ends access to both Gmail and Google Calendar for that account.",
     disconnectAgents: "{count} synths lose it now.",
     disconnectAgentsOne: "1 synth loses it now.",
   },

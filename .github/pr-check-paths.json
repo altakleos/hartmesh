@@ -37,6 +37,9 @@
   ],
   "e2e-tests.yml": [
     "frontend-hm/**",
+    "backend/app/connections/**",
+    "backend/tests/support/service_*.py",
+    "backend/tests/support/mcp_endpoint_stubs.py",
     ".github/upstream-frontend.json",
     "scripts/pnpm.py",
     ".github/workflows/e2e-tests.yml"

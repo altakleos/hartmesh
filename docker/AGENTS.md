@@ -6,6 +6,8 @@ in `deploy/helm/` carries the same nginx routes.
 The mounted Compose qualification for company MCP connections runs three read-only
 fixtures from the signed backend image. Their counters distinguish requests, discovery,
 and real tool calls. See [release qualification](../RELEASING.md#company-connection-qualification).
+The signed catalogue Settings rehearsal uses a separate network namespace with
+only loopback. Mount test support alone and load application modules from the image.
 
 The dispatch-only upgrade rehearsal (`.github/workflows/upgrade-rehearsal.yml`) installs a
 published bundle on a loop-backed data disk, upgrades it in place and takes the way back.

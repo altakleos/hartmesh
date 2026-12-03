@@ -44,6 +44,7 @@ import pytest
 if os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("HARTMESH_VERIFY_UPGRADE_REHEARSAL") != "1":
     pytest.skip("requires the hosted upgrade rehearsal", allow_module_level=True)
 
+from _compose_connection_fixture import compare_upgrade
 from _compose_gateway_restart import start_gateway, stop_gateway
 from _compose_upgrade_rehearsal import (
     ACCESS,
@@ -66,6 +67,7 @@ from _compose_upgrade_rehearsal import (
     access_problems,
     agent_identities,
     bundle_images,
+    default_catalogue_evidence,
     expected_listing,
     expected_status_counts,
     fstab_block,
@@ -91,6 +93,7 @@ from _compose_upgrade_rehearsal import (
     quiesce_problems,
     receipts,
     relabel_line,
+    release_catalogue,
     release_product,
     removed_keys_warning,
     scenario_env,
@@ -344,6 +347,61 @@ def fstab():
 
 def database_head(bundle):
     return bundle.psql("SELECT version_num FROM alembic_version")
+
+
+def connection_fixture(r, bundle, action):
+    """The source runs in the signed image with its own configuration, Python, app database and mounted files."""
+    program = Path(__file__).with_name("_compose_connection_fixture.py").read_text(encoding="utf-8")
+    instance = r.instances.get("shared", {}).get("id", "")
+    output = bundle.gateway("python", "-c", program, action, r.user_ids["member"], instance, r.user_ids["admin"])
+    result = json.loads(output.splitlines()[-1])
+    if result.get("tables"):
+        status = json.loads(bundle.gateway("python", "-m", "app.connections.cli", "status").splitlines()[-1])
+        assert status["returncode"] == 0 and status["values"]["unreadable"] == 0
+        assert sum(status["connections"].values()) == result["tables"]["service_connections"]["count"]
+    return result
+
+
+def check_default_catalogue(r, source, *, fresh):
+    admin, member = r.person("admin"), r.person("member")
+    inspect_digest = "import hashlib; from importlib.resources import files; print(hashlib.sha256(files('deerflow.mcp').joinpath('service_catalog.json').read_bytes()).hexdigest())"
+    image_digest = r.candidate.gateway("python", "-c", inspect_digest).splitlines()[-1]
+    operator = json.loads(r.candidate.gateway("python", "-m", "app.connections.cli", "services").splitlines()[-1])
+    assert operator["returncode"] == 0
+    evidence = default_catalogue_evidence(
+        source,
+        image_digest,
+        admin.request("GET", "/api/features").json()["connection_sign_in"],
+        operator,
+        admin.request("GET", "/api/connections").json(),
+        member.request("GET", "/api/connections").json(),
+        fresh=fresh,
+    )
+    for identifier in evidence["hidden"]:
+        refused = admin.request("PUT", f"/api/connections/services/{identifier}", json={"enabled": True}, expected=404)
+        assert refused.json()["reason"] == "service-unknown"
+    return evidence
+
+
+def check_connection_upgrade(r):
+    candidate = connection_fixture(r, r.candidate, "inspect")
+    detail = compare_upgrade(r.saved["connections"], candidate)
+    r.saved["new_connection_tables"] = detail["new_empty_tables"]
+    revision = os.environ.get("REHEARSAL_CANDIDATE_COMMIT") or required("GITHUB_SHA")
+    catalogue = release_catalogue(revision, Path(__file__).resolve().parents[2])
+    assert (catalogue is not None) == bool(candidate["tables"]), "candidate schema and source catalogue disagree"
+    if catalogue is not None:
+        detail["default_catalogue"] = check_default_catalogue(r, catalogue, fresh=not r.saved["connections"]["tables"])
+    if r.way_back == "snapshot" and candidate["tables"]:
+        assert connection_fixture(r, r.candidate, "candidate-write")["changed"]
+        assert connection_fixture(r, r.candidate, "inspect") != candidate, "the candidate left no observable change"
+    return detail
+
+
+def check_restored_connections(r):
+    restored = connection_fixture(r, r.older, "inspect")
+    assert restored == r.saved["connections"], "the older snapshot did not restore its exact connection data"
+    return {"tables": restored["tables"], "by_address": "restored"}
 
 
 def agent_columns(bundle):
@@ -969,6 +1027,8 @@ def way_back_by_bundle(r, phase):
     heads = r.evidence.document["database_head"]
 
     def older_starts():
+        if r.saved.get("new_connection_tables"):
+            raise AssertionError("an older bundle cannot run on a new database revision; rehearse way_back=snapshot")
         phase["rollback_check"] = check_bundle_rollback(r)
         stop_and_quiesce(r, r.candidate, "candidate", close=False)
         try:
@@ -1029,6 +1089,8 @@ def way_back_by_snapshot(r, phase):
         assert not problems, problems
 
     r.checks.run("restored-older-release", restored)
+    if r.pair.kind == "synths-to-synths":
+        r.checks.run("connection-data-after-restore", lambda: check_restored_connections(r))
     return r.older
 
 
@@ -1058,6 +1120,8 @@ def test_phase_1_install_the_older_release_and_create_its_data(rehearsal):
     columns = agent_columns(r.older)
     phase["agent_columns"] = columns
     SEEDS[r.data](r, phase)
+    if r.pair.kind == "synths-to-synths":
+        r.saved["connections"] = phase["connections"] = connection_fixture(r, r.older, "seed")
 
     def older_is_what_its_bundle_says():
         assert columns == {"agents": "custody", "synths": "sharing"}[r.pair.older], f"the older database has the agent columns {columns!r}"
@@ -1144,6 +1208,7 @@ def test_phase_3_existing_data_works_on_the_candidate(rehearsal):
         r.checks.run("ai-status-counts", lambda: check_status_counts(r, status))
     else:
         r.checks.run("agents-keep-their-identity", lambda: _same_identities(r, listing))
+        r.checks.run("connection-data-through-upgrade", lambda: check_connection_upgrade(r))
     if r.upgrades_agents and r.data == "no-agents":
         r.checks.run("synth-slots-prepared", lambda: check_synth_slots_prepared(r, logs))
         r.checks.run("ai-status-moves-pending", lambda: check_moves_pending(status.get("upgrade_moves_pending"), status.get("upgrade_moves_pending"), 0))

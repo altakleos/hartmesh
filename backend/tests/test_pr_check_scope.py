@@ -150,6 +150,14 @@ def test_one_star_does_not_match_a_slash(repo):
     assert classify(repo, base, commit(repo))["specialized"] == []
 
 
+@pytest.mark.parametrize("path", ["backend/app/connections/service.py", "backend/tests/support/service_gateway.py", "backend/tests/support/service_endpoint_stub.py", "backend/tests/support/mcp_endpoint_stubs.py"])
+def test_connection_gateway_and_fixture_changes_select_the_settings_browser(repo, path):
+    write(repo, MANIFEST, (ROOT / MANIFEST).read_text(encoding="utf-8"))
+    base = commit(repo)
+    write(repo, path)
+    assert "e2e-tests.yml" in classify(repo, base, commit(repo))["specialized"]
+
+
 @pytest.mark.parametrize("path", [MANIFEST, ".github/workflows/pr-gate.yml", ".github/workflows/pr-check-scope.yml", "scripts/pr_check_scope.py"])
 def test_policy_changes_require_all_specialized_workflows(repo, path):
     base = git(repo, "rev-parse", "HEAD")

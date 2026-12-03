@@ -5,6 +5,9 @@ on:
     branches: [ 'main', '*-dev' ]
     paths:
       - 'frontend-hm/**'
+      - 'backend/app/connections/**'
+      - 'backend/tests/support/service_*.py'
+      - 'backend/tests/support/mcp_endpoint_stubs.py'
       - '.github/upstream-frontend.json'
       - 'scripts/pnpm.py'
       - '.github/workflows/e2e-tests.yml'
@@ -108,6 +111,16 @@ jobs:
         env:
           SKIP_ENV_VALIDATION: '1'
           PLAYWRIGHT_HTML_OUTPUT_DIR: playwright-report/auth
+
+      - name: Exercise service sign-in and key entry through Settings
+        if: ${{ !cancelled() && matrix.shard == 2 && steps.chromium.outcome == 'success' }}
+        working-directory: frontend-hm
+        run: >-
+          pnpm exec playwright test -c playwright.service-connections.config.ts
+          --reporter=github,html
+          --output=test-results/service-connections
+        env:
+          PLAYWRIGHT_HTML_OUTPUT_DIR: playwright-report/service-connections
 
       - name: Upload Playwright report
         uses: actions/upload-artifact@v4

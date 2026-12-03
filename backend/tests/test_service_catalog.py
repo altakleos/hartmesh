@@ -43,6 +43,16 @@ def test_verification_exposes_only_valid_undated_entries_in_addition_to_dated_on
     assert [item.id for item in load_service_catalog(path=path, verification=True).entries()] == ["notion", "stripe"]
 
 
+def test_atlassian_uses_the_v2_resource_and_its_separate_authorization_server():
+    entry = load_service_catalog(verification=True).entry("atlassian")
+    assert entry.mcp_url == entry.resource == "https://mcp.atlassian.com/v2/mcp"
+    assert entry.issuer == "https://auth.atlassian.com/VCeDsk8ZHncYF1g234fKtc4lNipbBhu3"
+    assert entry.registration_endpoint == entry.issuer + "/dcr/register"
+    assert entry.authorization_endpoint == "https://auth.atlassian.com/authorize"
+    assert entry.token_endpoint == "https://auth.atlassian.com/oauth/token"
+    assert entry.revocation_endpoint == "https://auth.atlassian.com/oauth/revoke"
+
+
 @pytest.mark.parametrize(
     ("field", "value"),
     [
