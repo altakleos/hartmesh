@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from support.ci_paths import trigger_paths
 
 ROOT = Path(__file__).resolve().parents[2]
 BROWSER_JOBS = [
@@ -80,6 +81,23 @@ def test_browser_ci_uses_and_verifies_host_python(workflow, job):
     sync = next(i for i, step in enumerate(steps) if "uv sync" in step.get("run", ""))
     verify = next(i for i, step in enumerate(steps) if 'uv run --no-sync python -c "import ssl, sqlite3"' == step.get("run"))
     assert setup < sync < verify < steps.index(_chromium_probe(steps))
+
+
+def test_connection_gateway_changes_run_the_settings_browser_journey():
+    workflow = "e2e-tests.yml"
+    for event in ("pull_request", "push"):
+        assert {
+            "backend/app/connections/**",
+            "backend/tests/support/service_*.py",
+            "backend/tests/support/mcp_endpoint_stubs.py",
+            "backend/packages/harness/deerflow/tools/builtins/suggest_connection_tool.py",
+        } <= set(trigger_paths(workflow, event))
+    job = _browser_job(workflow, "e2e-tests")
+    checks = [step for step in job["steps"] if "playwright.service-connections.config.ts" in step.get("run", "")]
+    assert len(checks) == 1
+    assert checks[0]["working-directory"] == "frontend-hm"
+    assert checks[0]["if"] == "${{ !cancelled() && matrix.shard == 2 && steps.chromium.outcome == 'success' }}"
+    assert 2 in job["strategy"]["matrix"]["shard"]
 
 
 @pytest.mark.parametrize(("workflow", "job"), BROWSER_JOBS)

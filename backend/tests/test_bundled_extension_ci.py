@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from support.ci_paths import trigger_paths
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 TESTS_DIR = REPO_ROOT / "backend/tests"
@@ -51,7 +52,7 @@ def _marked_modules() -> set[str]:
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
 def test_each_event_triggers_on_the_bundled_payloads(event: str) -> None:
-    paths = _workflow()["on"][event]["paths"]
+    paths = trigger_paths(WORKFLOW.name, event)
 
     for path in PAYLOAD_PATHS:
         assert path in paths, f"{path} is missing from the {event} paths filter"
@@ -59,7 +60,7 @@ def test_each_event_triggers_on_the_bundled_payloads(event: str) -> None:
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
 def test_each_marked_module_is_listed_in_the_trigger_paths(event: str) -> None:
-    paths = _workflow()["on"][event]["paths"]
+    paths = trigger_paths(WORKFLOW.name, event)
     marked = _marked_modules()
 
     assert marked, "no module carries the marker"
@@ -71,7 +72,7 @@ def test_each_marked_module_is_listed_in_the_trigger_paths(event: str) -> None:
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
 def test_the_filter_does_not_cover_all_of_the_backend(event: str) -> None:
-    paths = _workflow()["on"][event]["paths"]
+    paths = trigger_paths(WORKFLOW.name, event)
 
     # Broad backend subtrees would run the bundled suites for unrelated Gateway
     # or test changes; the marked modules only import app.gateway.
