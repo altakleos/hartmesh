@@ -1,5 +1,6 @@
 """Management admission cannot be granted by admin or optional RBAC alone."""
 
+import json
 from unittest.mock import Mock
 
 import pytest
@@ -86,18 +87,30 @@ def test_default_policy_denies_personal_local_definition_creation(role, monkeypa
     mutation.assert_not_called()
 
 
-@pytest.mark.parametrize("role", ["admin", "user"])
-def test_default_policy_preserves_personal_remote_connections(role, monkeypatch, tmp_path):
+@pytest.mark.parametrize(
+    ("role", "agent_auth", "status", "detail"),
+    [
+        ("admin", False, 200, None),
+        ("user", False, 403, "Only an administrator can add or change a connection by address."),
+        ("admin", True, 422, "agent_auth is available only for deployment MCP servers"),
+    ],
+)
+def test_creating_a_personal_remote_connection_requires_an_admin_and_personal_credentials(role, agent_auth, status, detail, monkeypatch, tmp_path):
     user = User(email="policy@example.com", password_hash="unused", system_role=role)
     app = make_authed_test_app(user_factory=lambda: user, bind_current_user=True, signed_in=True)
     app.include_router(personal_mcp.router)
     store = tmp_path / "personal.json"
     monkeypatch.setattr(personal_mcp, "user_mcp_config_path", lambda owner: store)
     monkeypatch.setattr(personal_mcp, "_read_personal_config", lambda owner: {"mcpServers": {}})
+    server = {"type": "http", "url": "https://example.com/mcp", "agent_auth": agent_auth}
     with TestClient(app) as client:
-        response = client.post("/api/mcp/personal/config/servers", json={"mcp_servers": {"example": {"type": "http", "url": "https://example.com/mcp"}}})
-    assert response.status_code == 200
-    assert store.is_file()
+        response = client.post("/api/mcp/personal/config/servers", json={"mcp_servers": {"example": server}})
+    assert response.status_code == status
+    if detail is None:
+        assert json.loads(store.read_text(encoding="utf-8"))["mcpServers"]["example"]["url"] == server["url"]
+    else:
+        assert response.json() == {"detail": detail}
+        assert not store.exists()
 
 
 @pytest.mark.parametrize("foreign_owner", [None, "another-owner"])
