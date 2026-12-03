@@ -139,7 +139,8 @@ async def test_actual_start_press_explains_a_lost_capability(capture_environment
                             execution=execution, work_id=work["id"], request=ActivateWork(operation_id=control.id, expected_revision=work["revision"], expected_assignment_revision=work["assignment_revision"])
                         )
                     if change == "age":
-                        e.clock.advance(timedelta(days=e.host.config.callbacks.max_age_days).total_seconds())
+                        # The final delivery check must handle an expired button before its periodic sweep.
+                        e.clock.advance_wall(timedelta(days=e.host.config.callbacks.max_age_days))
                 return result
             except Exception as error:
                 if capability:
@@ -245,12 +246,14 @@ async def test_actual_start_press_explains_a_lost_capability(capture_environment
                 assert changed == [change]
             if change == "quiet":
                 assert sent[-1]["disable_notification"] is True
-        if change != "age":  # A month later the person is told of the waiting assignment, which they may read.
+        if change != "age":  # Advancing wall time can also make an authorized assignment reminder due.
             assert all(work["objective"] not in call["text"] for call in sent)
         async with e.e.sf() as reader:
-            if change in {"restored", "force-reply"}:
+            if change in {"restored", "force-reply", "age"}:
                 retired = await reader.get(TelegramOutboxRow, denial.id)
                 assert retired.state == "skipped", (retired.state, retired.skip_reason)
+                if change == "age":
+                    assert retired.skip_reason == "superseded"
             assert await reader.get(TelegramActRow, control.id) is None
             promise = await reader.scalar(select(AgentWorkAttemptRow).where(AgentWorkAttemptRow.activation_id == control.id))
             assert (promise is not None) is (change == "closed-owner")
@@ -261,9 +264,7 @@ async def test_actual_start_press_explains_a_lost_capability(capture_environment
             if event is not None:
                 assert event.work_id == work["id"]
             actual = await reader.get(TelegramCallbackRow, control.id)
-            if actual is None:
-                assert change == "age"
-            else:
-                assert actual.consumed_at is None or capability and actual.closed_reason == "superseded" or change in {"closed-before", "closed-other", "closed-owner"}
-                assert ("work_action_id" in actual.payload) is (change == "reserved")
+            assert actual is not None
+            assert actual.consumed_at is None or capability and actual.closed_reason == "superseded" or change in {"closed-before", "closed-other", "closed-owner"}
+            assert ("work_action_id" in actual.payload) is (change == "reserved")
         assert not e.http_errors and not e.held_errors
