@@ -4,9 +4,12 @@ import errno
 import os
 import re
 import sqlite3
+import stat
 import subprocess
 import time
 from contextlib import closing
+from dataclasses import dataclass
+from pathlib import Path
 
 from deerflow.spaces.docker import ATTACHMENT_LABEL, HOST_LABEL
 
@@ -17,6 +20,83 @@ def read_sqlite_page_snapshot(path):
         return connection.execute("PRAGMA integrity_check").fetchone(), connection.execute("SELECT body FROM pages").fetchall()
 
 
+def read_loop_binding(sysfs):
+    facts = {name: (sysfs / "loop" / name).read_text(encoding="utf-8").strip() for name in ("backing_file", "offset", "sizelimit", "autoclear")}
+    facts["backing_file"] = "/" + facts["backing_file"].lstrip("/")
+    return facts
+
+
+def _loop_identity(sysfs):
+    current = sysfs.stat()
+    return current.st_dev, current.st_ino
+
+
+@dataclass(frozen=True)
+class FreshFixtureLoop:
+    """Identities observed when the fixture created its destination loop."""
+
+    sysfs: Path
+    sysfs_identity: tuple[int, int]
+    node: Path
+    node_stat: os.stat_result
+
+    def verify_identity(self):
+        if _loop_identity(self.sysfs) != self.sysfs_identity:
+            raise RuntimeError("Fresh loop sysfs identity changed")
+        current = self.node.lstat()
+        initial = self.node_stat
+        if not stat.S_ISBLK(current.st_mode) or (current.st_dev, current.st_ino, current.st_rdev) != (initial.st_dev, initial.st_ino, initial.st_rdev):
+            raise RuntimeError("Fresh loop canonical node changed")
+
+    def require_unbound(self):
+        try:
+            (self.sysfs / "loop").stat()
+        except FileNotFoundError:
+            self.verify_identity()
+        else:
+            raise RuntimeError("Fresh loop device is already bound")
+
+
+def _wait_for_loop_retirement(sysfs, expected, retiring_binding, deadline, clock, sleep):
+    """Observe the original autoclear binding until its sysfs directory disappears."""
+    while True:
+        if _loop_identity(sysfs) != expected:
+            raise RuntimeError("Loop device identity changed during retirement")
+        try:
+            (sysfs / "loop").stat()
+        except FileNotFoundError:
+            if _loop_identity(sysfs) != expected:
+                raise RuntimeError("Loop device identity changed during retirement")
+            return
+        if retiring_binding is None:
+            raise RuntimeError("Loop device is still bound; no removal attempted")
+        try:
+            facts = read_loop_binding(sysfs)
+        except OSError as exc:
+            # A sysfs attribute can lose its device before the directory goes.
+            if exc.errno not in (errno.ENOENT, errno.ENODEV):
+                raise
+        else:
+            if facts != retiring_binding or any(facts[name] != value for name, value in (("offset", "0"), ("sizelimit", "0"), ("autoclear", "1"))):
+                raise RuntimeError("Loop binding changed during retirement")
+        if clock() >= deadline:
+            raise TimeoutError("Autoclear loop binding did not retire")
+        sleep(0.05)
+
+
+def remount_fixture_loop(spec, sysfs, fresh, *, runner=subprocess.run, clock=time.monotonic, sleep=time.sleep):
+    """Remount on the fresh loop after the verified mount's autoclear binding retires."""
+    identity = _loop_identity(sysfs)
+    original = read_loop_binding(sysfs)
+    if original != {"backing_file": str(spec.host_image_path or spec.image_path), "offset": "0", "sizelimit": "0", "autoclear": "1"}:
+        raise RuntimeError("Original loop binding does not match the verified image")
+    runner(["umount", str(spec.mount_path)], check=True, timeout=30)
+    _wait_for_loop_retirement(sysfs, identity, original, clock() + 5, clock, sleep)
+    fresh.require_unbound()
+    runner(["mount", "-o", f"loop={fresh.node},nodev,nosuid,nodiscard", str(spec.image_path), str(spec.mount_path)], check=True, timeout=30)
+    fresh.verify_identity()
+
+
 def remove_owned_loop(control, number, sysfs, *, expected, retiring_binding=None, ioctl=None, clock=time.monotonic, sleep=time.sleep):
     """Wait for the proved autoclear binding, then drain unbound openers."""
     if ioctl is None:
@@ -25,29 +105,7 @@ def remove_owned_loop(control, number, sysfs, *, expected, retiring_binding=None
         ioctl = fcntl.ioctl
     deadline = clock() + 5
     while True:
-        current = sysfs.stat()
-        if (current.st_dev, current.st_ino) != expected:
-            raise RuntimeError("Owned loop device changed before removal")
-        binding = sysfs / "loop"
-        if binding.exists():
-            if retiring_binding is None:
-                raise RuntimeError("Owned loop device is still bound; no removal attempted")
-            try:
-                facts = {name: (binding / name).read_text(encoding="utf-8").strip() for name in ("backing_file", "offset", "sizelimit", "autoclear")}
-            except OSError as exc:
-                # An attribute may disappear or its read may lose the backing
-                # device during autoclear. Reobserve identity and binding below.
-                if exc.errno not in (errno.ENOENT, errno.ENODEV):
-                    raise
-            else:
-                if facts != retiring_binding or any(facts[name] != value for name, value in (("offset", "0"), ("sizelimit", "0"), ("autoclear", "1"))):
-                    raise RuntimeError("Owned loop binding changed during retirement")
-            if clock() >= deadline:
-                raise TimeoutError("Owned autoclear loop binding did not retire")
-            # umount can return before a temporary opener releases the old
-            # autoclear binding. Only observe it; never detach a bound device.
-            sleep(0.05)
-            continue
+        _wait_for_loop_retirement(sysfs, expected, retiring_binding, deadline, clock, sleep)
         try:
             result = ioctl(control, 0x4C81, number)
         except OSError as exc:

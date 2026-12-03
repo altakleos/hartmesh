@@ -46,6 +46,14 @@ class StorageHostUnqualified(StorageAdapterUnsupported):
     """Static host/provider configuration cannot support native attachments."""
 
 
+class ResidentGraphIncomplete(StorageHostUnqualified):
+    """An original member is absent and the surviving original graph qualified."""
+
+    def __init__(self, record, bridge):
+        super().__init__("Resident activation lacks a complete original resource graph")
+        self.record, self.bridge = record, bridge
+
+
 class ResidentSettingsChanged(StorageHostUnqualified):
     """A resident this host prepared was admitted under settings it no longer uses.
 
@@ -429,7 +437,7 @@ class DockerStorageAdapter:
             raise ResidentSettingsChanged(changed)
         entries = NativeResourceSet(self._backend, guard=bridge.assert_current).qualify_resident_record(record)
         if any(entry is None for entry in entries.values()):
-            raise StorageHostUnqualified("Resident activation lacks a complete original resource graph")
+            raise ResidentGraphIncomplete(record, bridge)
         return record
 
     @contextmanager

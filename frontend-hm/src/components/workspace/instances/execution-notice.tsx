@@ -146,7 +146,7 @@ export function ExecutionNotice({
         underlying === "storage-pool-missing" ||
         underlying === "inventory-unreadable";
     } else {
-      sentence = t.sidebar.synthsUnavailable;
+      sentence = message ?? t.sidebar.synthsUnavailable;
       plain = true;
     }
   } else {

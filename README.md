@@ -108,8 +108,9 @@ answer. A confirmation shows the copied filename, and the copy stays in the
 receiving chat's uploads. Giving a file
 to a synth asks for confirmation. The copy stays in the receiving conversation’s
 folder. Only its participants can open it. Save to library makes a copy available
-to everyone with access to the synth. If the owner enables a company connection,
-the synth can send files it reads to that service. The owner can update the brief
+to everyone with access to the synth. If the library is unavailable, the save
+button reports which file could not be saved. If the owner enables a company
+connection, the synth can send files it reads to that service. The owner can update the brief
 and sharing, pause, resume or delete the synth.
 Messages that supply a valid time zone give the model the person's current local
 date and UTC offset without adding that context to the saved conversation.
@@ -117,6 +118,10 @@ Synth conversations can offer a web-page link when
 a task belongs in the web app; the receiving client resolves it with current access.
 Work shows starting, running, stopped and interrupted attempts, with explicit
 Resume. Attention routes questions to eligible people by name; a reply starts no run.
+If an idle synth workspace loses its network proxy, the Gateway can close its
+remaining resources after verifying their identities, including during startup.
+The next turn can start a fresh workspace using the synth's existing files.
+
 Qualified workspaces support the provider's restricted network and read-only
 Shared binding alongside Home, without publishing a sandbox or relay port.
 The Compose bundle enables managed storage and agent creation by default: ten
@@ -1985,9 +1990,12 @@ in `config.yaml`, then restart the hosting runtime. Local MCP creation,
 reconfiguration, and activation additionally need an exact launch definition in
 `approved_local_mcp_definitions`; bundled capability names grant no approval.
 Ordinary use of enabled tools and personal remote MCP connections remains available.
-The UI reports effective operations, including ownership and host support. Global
-skill changes, managed integration installation, and global cache reloads remain
-operator operations. See [customer administration](backend/docs/CONFIGURATION.md#customer-administration).
+The UI reports effective operations, including ownership and host support.
+In **Settings → Skills → Provided**, signed-in administrators can turn bundled
+public skills on or off for everyone in the deployment. Members with access to
+Skills can check each skill’s status. The operator manages bundled packages,
+integration installation, and global cache reloads.
+See [customer administration](backend/docs/CONFIGURATION.md#customer-administration).
 
 When private skill management is delegated, authenticated owners can copy a
 Provided skill, import an archive, edit their private packages, restore history,
@@ -5614,7 +5622,10 @@ immediately after starting any deployment that is not loopback-only.
 
 ## Contributing
 
-We welcome contributions! Please see [CONTRIBUTING.md](CONTRIBUTING.md) for development setup, workflow, and guidelines.
+The [contributing guide](CONTRIBUTING.md) covers development setup and the pull request workflow.
+Mark a draft ready for review to start its required checks. Open **PR gate** in the
+Checks tab to see the result. The [testing guide](CONTRIBUTING.md#testing) explains
+which changes run the full suite.
 
 Backend `make test` runs four duration-balanced shards concurrently and reports
 failure if any shard fails. Use `make test TEST_JOBS=1` to run the shards sequentially.
