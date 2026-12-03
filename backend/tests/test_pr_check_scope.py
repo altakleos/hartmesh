@@ -1,0 +1,210 @@
+"""PR check selection against real Git histories and a trusted base policy."""
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+import yaml
+
+ROOT = Path(__file__).resolve().parents[2]
+SCRIPT = ROOT / "scripts" / "pr_check_scope.py"
+WORKFLOW = ROOT / ".github" / "workflows" / "pr-check-scope.yml"
+COMPONENTS = ("backend", "frontend", "compose", "docker")
+FULL = {**dict.fromkeys(COMPONENTS, True), "specialized": ["*"]}
+MANIFEST = ".github/pr-check-paths.json"
+PATHS = {
+    "e2e-tests.yml": ["frontend-hm/**"],
+    "extension-package-check.yml": ["examples/deerflow-extension-*/**"],
+    "replay-e2e.yml": ["frontend-hm/**", "backend/app/gateway/**"],
+    "storage-check.yml": ["backend/**/storage.py", "backend/tests/only_one_*.py"],
+}
+
+
+def git(repo, *args):
+    return subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True, text=True).stdout.strip()
+
+
+def write(repo, path, content="change\n"):
+    file = repo / path
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text(content, encoding="utf-8")
+
+
+def commit(repo):
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "fixture", "--allow-empty")
+    return git(repo, "rev-parse", "HEAD")
+
+
+@pytest.fixture
+def repo(tmp_path):
+    path = tmp_path / "repo"
+    path.mkdir()
+    git(path, "init", "-q")
+    git(path, "config", "user.email", "fixture@example.invalid")
+    git(path, "config", "user.name", "fixture")
+    git(path, "config", "commit.gpgsign", "false")
+    write(path, "README.md", "documentation\n")
+    write(path, MANIFEST, json.dumps(PATHS))
+    commit(path)
+    return path
+
+
+def classify(repo, base, head=None):
+    process = subprocess.run([sys.executable, "-I", str(SCRIPT), base, head or git(repo, "rev-parse", "HEAD")], cwd=repo, check=True, capture_output=True, text=True)
+    return json.loads(process.stdout)
+
+
+def test_documentation_scope_uses_the_merge_base(repo):
+    split = git(repo, "rev-parse", "HEAD")
+    write(repo, "backend/app/gateway/main.py")
+    base = commit(repo)
+    git(repo, "checkout", "--detach", split)
+    (repo / "README.md").unlink()
+    write(repo, "README_zh.md")
+    assert classify(repo, base, commit(repo)) == {**dict.fromkeys(COMPONENTS, False), "specialized": []}
+
+
+def test_presentation_styles_and_docs_keep_frontend_checks(repo):
+    base = git(repo, "rev-parse", "HEAD")
+    write(repo, "frontend-hm/src/components/ui/nested/panel.css")
+    write(repo, "frontend-hm/src/styles/globals.css")
+    write(repo, "frontend-hm/src/components/ui/skeleton.tsx")
+    write(repo, "docs/TENANT_PRESENTATION.md")
+    assert classify(repo, base, commit(repo)) == {**dict.fromkeys(COMPONENTS, False), "frontend": True, "specialized": ["e2e-tests.yml", "replay-e2e.yml"]}
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "AGENTS.md",
+        ".github/workflows/pr-check-scope.yml",
+        "backend/tests/test_pr_check_scope.py",
+        "backend/packages/harness/deerflow/config/AGENTS.md",
+        "backend/app/gateway/auth/pat.py",
+        "contracts/ui.json",
+        "deploy/compose/README.md",
+        "docker/nginx/nginx.conf",
+        "frontend-hm/package.json",
+        "frontend-hm/src/app/(auth)/login/page.tsx",
+        "frontend-hm/src/components/ui/button.tsx",
+        "frontend-hm/src/components/ui/README.md",
+        "frontend-hm/src/styles/integration.css",
+        "scripts/pr_check_scope.py",
+        "skills/public/runtime/SKILL.md",
+        "docs/unknown.md",
+        "unknown\nREADME.md",
+    ],
+)
+def test_an_unlisted_or_high_risk_path_requires_the_full_suite(repo, path):
+    base = git(repo, "rev-parse", "HEAD")
+    write(repo, "README.md")
+    write(repo, "frontend-hm/src/components/ui/panel.css")
+    write(repo, path)
+    result = classify(repo, base, commit(repo))
+    assert all(result[key] for key in COMPONENTS)
+
+
+@pytest.mark.parametrize("source,destination", [("backend/README.md", "README_zh.md"), ("README_zh.md", "backend/README.md")])
+def test_a_rename_across_scopes_counts_both_names(repo, source, destination):
+    write(repo, source)
+    base = commit(repo)
+    (repo / destination).parent.mkdir(parents=True, exist_ok=True)
+    git(repo, "mv", source, destination)
+    result = classify(repo, base, commit(repo))
+    assert all(result[key] for key in COMPONENTS)
+
+
+@pytest.mark.parametrize("mode", ["100755", "120000"])
+def test_mode_changes_to_a_fast_path_require_the_full_suite(repo, mode):
+    base = git(repo, "rev-parse", "HEAD")
+    blob = git(repo, "rev-parse", "HEAD:README.md")
+    git(repo, "update-index", "--cacheinfo", f"{mode},{blob},README.md")
+    git(repo, "commit", "-qm", "change mode")
+    assert classify(repo, base) == FULL
+
+
+def test_empty_diff_and_unavailable_or_invalid_shas_use_the_full_suite(repo):
+    head = git(repo, "rev-parse", "HEAD")
+    assert classify(repo, head) == FULL
+    assert classify(repo, "f" * 40) == FULL
+    assert classify(repo, "--not-a-sha") == FULL
+
+
+def test_specialized_paths_match_named_nested_renamed_and_deleted_files(repo):
+    write(repo, "examples/deerflow-extension-foo/a/nested.txt")
+    write(repo, "backend/app/gateway/thread.py")
+    base = commit(repo)
+    git(repo, "mv", "examples/deerflow-extension-foo/a/nested.txt", "README_zh.md")
+    (repo / "backend/app/gateway/thread.py").unlink()
+    write(repo, "backend/storage.py")
+    assert classify(repo, base, commit(repo))["specialized"] == ["extension-package-check.yml", "replay-e2e.yml", "storage-check.yml"]
+
+
+def test_one_star_does_not_match_a_slash(repo):
+    base = git(repo, "rev-parse", "HEAD")
+    write(repo, "backend/tests/only_one_nested/fixture.py")
+    assert classify(repo, base, commit(repo))["specialized"] == []
+
+
+@pytest.mark.parametrize("path", [MANIFEST, ".github/workflows/pr-gate.yml", ".github/workflows/pr-check-scope.yml", "scripts/pr_check_scope.py"])
+def test_policy_changes_require_all_specialized_workflows(repo, path):
+    base = git(repo, "rev-parse", "HEAD")
+    write(repo, path, json.dumps({**PATHS, "new-check.yml": ["new/area/**"]}))
+    assert classify(repo, base, commit(repo)) == FULL
+
+
+@pytest.mark.parametrize("manifest", ["{invalid", '{"malformed.yml":["!backend/**"]}', '{"malformed.yml":["backend/foo**bar"]}', '{"dupe.yml":["first/**"],"dupe.yml":["second/**"]}', None])
+def test_invalid_or_missing_trusted_manifest_keeps_all_checks(repo, manifest):
+    if manifest is None:
+        (repo / MANIFEST).unlink()
+    else:
+        write(repo, MANIFEST, manifest)
+    base = commit(repo)
+    write(repo, "README_zh.md")
+    assert classify(repo, base, commit(repo)) == FULL
+
+
+def workflow_outputs(repo, tmp_path, *, event, base="", head="", checkout="success"):
+    workflow = yaml.load(WORKFLOW.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+    script = next(step["run"] for step in workflow["jobs"]["scope"]["steps"] if step.get("id") == "plan")
+    output = tmp_path / "github-output"
+    subprocess.run(
+        ["bash", "-e", "-o", "pipefail", "-c", script],
+        cwd=repo,
+        env={**os.environ, "EVENT_NAME": event, "BASE_SHA": base, "HEAD_SHA": head, "CHECKOUT_OUTCOME": checkout, "GITHUB_OUTPUT": str(output), "RUNNER_TEMP": str(tmp_path)},
+        check=True,
+    )
+    return {key: json.loads(value) for key, value in (line.split("=", 1) for line in output.read_text(encoding="utf-8").splitlines())}
+
+
+@pytest.mark.parametrize("event", ["merge_group", "push", "workflow_dispatch"])
+def test_non_pr_events_require_every_workflow(repo, tmp_path, event):
+    assert workflow_outputs(repo, tmp_path, event=event) == FULL
+
+
+def test_base_policy_controls_pr_outputs(repo, tmp_path):
+    write(repo, "scripts/pr_check_scope.py", SCRIPT.read_text(encoding="utf-8"))
+    base = commit(repo)
+    write(repo, "frontend-hm/src/components/ui/panel.css")
+    assert workflow_outputs(repo, tmp_path, event="pull_request", base=base, head=commit(repo)) == {
+        **dict.fromkeys(COMPONENTS, False),
+        "frontend": True,
+        "specialized": ["e2e-tests.yml", "replay-e2e.yml"],
+    }
+    write(repo, "scripts/pr_check_scope.py", f"print({json.dumps(json.dumps({**dict.fromkeys(COMPONENTS, False), 'specialized': []}))})\n")
+    assert workflow_outputs(repo, tmp_path, event="pull_request", base=base, head=commit(repo)) == FULL
+
+
+def test_missing_base_policy_or_checkout_keeps_the_full_suite(repo, tmp_path):
+    base = git(repo, "rev-parse", "HEAD")
+    write(repo, "README.md")
+    head = commit(repo)
+    assert workflow_outputs(repo, tmp_path, event="pull_request", base=base, head=head) == FULL
+    write(repo, "scripts/pr_check_scope.py", SCRIPT.read_text(encoding="utf-8"))
+    base = commit(repo)
+    write(repo, "README_zh.md")
+    assert workflow_outputs(repo, tmp_path, event="pull_request", base=base, head=commit(repo), checkout="failure") == FULL

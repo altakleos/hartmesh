@@ -19,19 +19,7 @@ on:
       - 'contracts/artifact_view/**'
       - 'docker/sandbox/Dockerfile'
       - '.github/workflows/skill-script-tests.yml'
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
-    paths:
-      - 'skills/public/**'
-      - 'backend/tests/skills/**'
-      - 'backend/tests/test_skill_load_first_batch_e2e.py'
-      - 'backend/tests/test_consumer_working_data.py'
-      - 'backend/tests/test_work_consumer_journeys.py'
-      - 'backend/tests/_work_consumer_gateway.py'
-      - 'examples/skills/**'
-      - 'contracts/artifact_view/**'
-      - 'docker/sandbox/Dockerfile'
-      - '.github/workflows/skill-script-tests.yml'
+  workflow_call:
 
 concurrency:
   group: skill-script-tests-${{ github.event.pull_request.number || github.ref }}

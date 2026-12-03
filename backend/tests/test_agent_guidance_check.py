@@ -23,6 +23,7 @@ EXPECTED_GUIDANCE_PATHS = {
     "backend/app/gateway/provider_keys/AGENTS.md",
     "backend/app/gateway/routers/AGENTS.md",
     "backend/app/channels/AGENTS.md",
+    "backend/app/connections/AGENTS.md",
     "backend/app/scheduler/AGENTS.md",
     "backend/app/telegram_bots/AGENTS.md",
     "backend/packages/harness/deerflow/AGENTS.md",

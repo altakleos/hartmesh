@@ -15,15 +15,6 @@ on:
   push:
     tags:
       - "v*"
-  pull_request:
-    paths:
-      - "deploy/helm/deer-flow/**"
-      - "config.example.yaml"
-      - ".github/workflows/chart.yaml"
-      - "scripts/check_config_version.sh"
-      - "scripts/check_chart_sandbox_service.sh"
-      - "scripts/check_chart_sandbox_storage.sh"
-      - "scripts/check_chart_skill_upload_size.sh"
 
 jobs:
   validate-chart:
@@ -39,40 +30,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 #v6.0.3
 
-      # ubuntu-latest ships with helm 3 preinstalled - no setup-helm action needed.
-      - name: Lint chart
-        run: helm lint deploy/helm/deer-flow
-      - name: Validate templates render
-        run: helm template deer-flow deploy/helm/deer-flow --include-crds >/dev/null
-
-      # Assert the sandbox Service-type gating: default emits
-      # SANDBOX_SERVICE_TYPE=ClusterIP and no NODE_HOST; the NodePort opt-in
-      # emits both. Guards the #3929 default flip against regressions.
-      - name: Validate sandbox Service-type gating
-        run: bash scripts/check_chart_sandbox_service.sh
-
-      # Gateway-generated skill projections are sent to the provisioner as
-      # paths under DEER_FLOW_HOST_BASE_DIR. With the shared home PVC enabled,
-      # both components must use the same logical root so those paths can be
-      # translated into PVC subPaths instead of being rejected as out-of-base.
-      - name: Validate sandbox storage path contract
-        run: bash scripts/check_chart_sandbox_storage.sh
-
-      # Keep the rendered Ingress aligned with the Gateway's .skill upload
-      # size, streaming, and long-running validation requirements.
-      - name: Validate skill upload ingress policy
-        run: bash scripts/check_chart_skill_upload_size.sh
-
-      # The chart's `config:` block embeds a config_version that must not fall
-      # behind config.example.yaml. A stale version is silent in-cluster (the
-      # image ships no example to compare against, so _check_config_version
-      # never warns) but means the chart's config is authored against an older
-      # schema. Bump it in values.yaml and the README example. config_version
-      # gates no runtime behavior - it only drives the outdated-warning - so a
-      # bare version bump needs no field changes. Logic lives in
-      # scripts/check_config_version.sh (shared with nightly.yaml).
-      - name: config_version drift check
-        run: bash scripts/check_config_version.sh
+      - uses: ./.github/actions/validate-chart
 
   verify-versions:
     # Gate the release: every version source must match the v* tag. A forgotten
