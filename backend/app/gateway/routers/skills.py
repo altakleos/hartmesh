@@ -394,6 +394,13 @@ def _assert_extensions_config_readable() -> None:
         raise RuntimeError(f"Failed to load extensions config from {config_path} ({_describe_load_failure(e)})") from None
 
 
+def _shared_skill_error(detail: str, exc: Exception) -> HTTPException:
+    # Validation errors can contain resolved operator environment variables.
+    # Keep their failure types for diagnostics without the message or traceback.
+    logger.error("%s (%s)", detail, _describe_load_failure(exc))
+    return HTTPException(status_code=500, detail=detail)
+
+
 def _load_user_skills(config: AppConfig, *, include_public_baselines: bool = False) -> list[Skill]:
     """Load every skill visible to the caller's storage, enabled or not.
 
@@ -589,6 +596,8 @@ async def list_skills(request: Request, config: AppConfig = Depends(get_config),
     try:
         skills = await asyncio.to_thread(_load_user_skills, config, include_public_baselines=include_public_baselines)
     except Exception as e:
+        if include_public_baselines:
+            raise _shared_skill_error("Failed to load skills.", e) from None
         logger.error(f"Failed to load skills: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail="Failed to load skills.") from e
 
@@ -1258,7 +1267,7 @@ def _write_extensions_skill_state(
     config_path = ExtensionsConfig.resolve_config_path()
     if config_path is None:
         config_path = ExtensionsConfig.default_config_path()
-        logger.info(f"No existing extensions config found. Creating new config at: {config_path}")
+        logger.info("Creating the shared skills configuration")
 
     from deerflow.skills.mutations.guard import managed_global_state_write
 
@@ -1278,7 +1287,7 @@ def _write_extensions_skill_state(
             validate_raw_extensions_config(raw_config)
             atomic_write_extensions_config(config_path, raw_config)
 
-            logger.info(f"Skills configuration updated and saved to: {config_path}")
+            logger.info("Updated the shared skills configuration")
             reload_extensions_config()
 
 
@@ -1297,6 +1306,9 @@ async def update_skill(skill_name: str, body: SkillUpdateRequest, request: Reque
         await require_private_skill_owner(request)
     skill_name = skill_name.replace("\r\n", "").replace("\n", "")
     await _require_private_skill_visibility(request, config, skill_name)
+    # Before category resolution an administrator's unqualified lookup can
+    # already be loading the shared configuration.
+    public_target = public_admin
     try:
 
         def _select_skill() -> tuple[SkillStorage, Skill | None]:
@@ -1351,8 +1363,12 @@ async def update_skill(skill_name: str, body: SkillUpdateRequest, request: Reque
         logger.info(f"Skill '{skill_name}' enabled status updated to {body.enabled}")
         return _skill_to_response(updated_skill)
 
-    except HTTPException:
+    except HTTPException as e:
+        if public_target and e.status_code >= 500:
+            raise _shared_skill_error("Failed to update skill.", e) from None
         raise
     except Exception as e:
+        if public_target:
+            raise _shared_skill_error("Failed to update skill.", e) from None
         logger.error(f"Failed to update skill {skill_name}: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=f"Failed to update skill: {str(e)}")

@@ -271,6 +271,64 @@ def _skill_content(name: str, description: str = "Demo skill") -> str:
     return f"---\nname: {name}\ndescription: {description}\n---\n\n# {name}\n"
 
 
+@pytest.mark.parametrize(
+    "phase,method,url",
+    [
+        ("selection", "PUT", "/api/skills/bundled"),
+        ("selection", "PUT", "/api/skills/bundled?scope=public"),
+        ("selection", "GET", "/api/skills?include_public_baselines=true"),
+        ("validation", "PUT", "/api/skills/bundled?scope=public"),
+        ("projection", "PUT", "/api/skills/bundled?scope=public"),
+        ("response", "PUT", "/api/skills/bundled?scope=public"),
+    ],
+)
+def test_public_skill_errors_keep_shared_config_private(shared_config, monkeypatch, tmp_path, caplog, phase, method, url):
+    import logging
+
+    root = tmp_path / "skills"
+    _write_public_skill(root, "bundled", "Test skill")
+    config = _skills_config(root)
+    monkeypatch.setattr("deerflow.config.get_app_config", lambda: config)
+    monkeypatch.setattr("deerflow.config.paths.get_paths", lambda: Paths(base_dir=tmp_path))
+    marker = "private-test-value"
+    monkeypatch.setenv("SKILL_TEST_VALUE", marker)
+    invalid = {"mcpServers": {"example": {"type": "stdio", "command": "example", "args": "$SKILL_TEST_VALUE"}}}
+    broken_path = tmp_path / "private-config-directory" / "extensions_config.json"
+    broken_path.parent.mkdir()
+    broken_path.write_text(json.dumps(invalid), encoding="utf-8")
+
+    if phase in {"selection", "response"}:
+        load = skills_router.load_public_skills
+        calls = 0
+
+        def read_public(storage, *, enabled_only):
+            nonlocal calls
+            calls += 1
+            if phase == "selection" or calls == 2:
+                monkeypatch.setenv("DEER_FLOW_EXTENSIONS_CONFIG_PATH", str(broken_path))
+            return load(storage, enabled_only=enabled_only)
+
+        monkeypatch.setattr(skills_router, "load_public_skills", read_public)
+    elif phase == "validation":
+        validate = skills_router.validate_raw_extensions_config
+        monkeypatch.setattr(skills_router, "validate_raw_extensions_config", lambda raw: validate(invalid))
+    else:
+
+        def projection_failure(*args):
+            raise OSError(f"{broken_path} {marker}")
+
+        monkeypatch.setattr("deerflow.skills.projection._rebuild_public_locked", projection_failure)
+
+    with TestClient(_make_test_app(config)) as client, caplog.at_level(logging.INFO, logger=skills_router.__name__):
+        response = client.request(method, url, json={"enabled": True} if method == "PUT" else None)
+    assert response.status_code == 500
+    detail = "Failed to update skill." if method == "PUT" else "Failed to load skills."
+    assert response.json() == {"detail": detail}
+    assert marker not in caplog.text
+    assert str(tmp_path) not in caplog.text
+    assert ("OSError" if phase == "projection" else "ValidationError") in caplog.text
+
+
 def test_admin_public_switch_updates_all_users_and_preserves_private_override(shared_config, monkeypatch, tmp_path):
     from deerflow.skills.projection import rebuild_skill_projections
 
