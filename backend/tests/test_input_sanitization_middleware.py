@@ -192,6 +192,7 @@ _FRAMEWORK_STRUCTURED_TAGS = [
     "skill_index",
     "available_skills",
     "disabled_skills",
+    "connections_available",
     "memory_tool_system",
     "durable_context_data",
     "slash_skill_activation",
