@@ -179,6 +179,13 @@ def _answer_text(message):
     return "".join(parts)
 
 
+def registry_assignment_call(changes, *, instance_id, connection_id, name):
+    """Check the address-based connection's public receipt against the grant under test."""
+    binding = {"scope": "company", "origin": "assignment", "instance_id": instance_id, "connection_id": connection_id, "connection_name": name}
+    required = binding.keys() | {"call_id", "outcome", "reason"}
+    return isinstance(changes, dict) and changes.keys() == required and all(changes[field] == value for field, value in binding.items())
+
+
 def confirmed_browser_notice(thread_id, run_id, expected, messages, events):
     final = next((message for message in reversed(messages) if message.get("type") == "ai" and not message.get("additional_kwargs", {}).get("hide_from_ui")), None)
     if not final or not final.get("id") or final.get("tool_calls") or _answer_text(final) != expected:

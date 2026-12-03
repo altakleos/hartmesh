@@ -75,7 +75,7 @@ services:
 
   # Storage preparation is a privileged one-shot, outside the running-service budget.
   storage-init:
-    image: ghcr.io/altakleos/hartmesh-backend@sha256:4b52a0ebff22628d7e89a2f7686ddf1d6dd614b4975a06c0ac5037622ef6bba6
+    image: ghcr.io/altakleos/hartmesh-backend@sha256:5c3fd238dc312f7bf9733a895d186c2d3bc997161744864b22bd0a34bc45027b
     working_dir: /app/backend
     entrypoint: ["uv", "run", "--no-sync", "python", "-m", "app.storage_init"]
     command: ["prepare", "--at-start"]
@@ -106,7 +106,7 @@ services:
 
   # ── Gateway (FastAPI + embedded agent runtime) ───────────────────────────
   gateway:
-    image: ghcr.io/altakleos/hartmesh-backend@sha256:4b52a0ebff22628d7e89a2f7686ddf1d6dd614b4975a06c0ac5037622ef6bba6
+    image: ghcr.io/altakleos/hartmesh-backend@sha256:5c3fd238dc312f7bf9733a895d186c2d3bc997161744864b22bd0a34bc45027b
     # No `user:` on purpose. The container starts as root only long enough for
     # gateway/entrypoint.sh to read the Docker socket's group, then drops to
     # uid/gid 1000 plus that one supplementary group before any application
@@ -144,7 +144,7 @@ services:
       # product").
       HARTMESH_PROFILE_DIR: /opt/hartmesh
       # The same backend image supplies the Gateway's bounded mount-only helper.
-      HARTMESH_STORAGE_INIT_IMAGE: ghcr.io/altakleos/hartmesh-backend@sha256:4b52a0ebff22628d7e89a2f7686ddf1d6dd614b4975a06c0ac5037622ef6bba6
+      HARTMESH_STORAGE_INIT_IMAGE: ghcr.io/altakleos/hartmesh-backend@sha256:5c3fd238dc312f7bf9733a895d186c2d3bc997161744864b22bd0a34bc45027b
       # The key a provider key set in the product is stored encrypted under.
       # Interpolated rather than left to env_file so it can come from the
       # environment of the `docker compose` command itself and stay off the
@@ -308,7 +308,7 @@ services:
 
   # ── Frontend (Next.js) ───────────────────────────────────────────────────
   frontend:
-    image: ghcr.io/altakleos/hartmesh-frontend@sha256:936bb0f480d708eb302f936b057c2263a8faccd0eef60c8de3a6b1d77ebe794f
+    image: ghcr.io/altakleos/hartmesh-frontend@sha256:4158df134171442df8ce46914433a4b370bbe6ae716aadb33920cb0750b6557a
     user: "1000:1000"
     # Explicit entries only: no env_file, so provider keys never reach it. The
     # frontend's one runtime need is the internal Gateway URL; its browser
