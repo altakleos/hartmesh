@@ -27,6 +27,7 @@ import { useI18n } from "@/core/i18n/hooks";
 import { isStaticWebsiteOnly } from "@/core/static-mode";
 
 import { AccountExportDialog } from "./account-export-dialog";
+import { ConnectionAttention } from "./connections/attention";
 import { useSettingsDialog } from "./settings";
 
 function NavMenuButtonContent({
@@ -89,6 +90,7 @@ export function WorkspaceNavMenu() {
                   >
                     <Settings2Icon />
                     {t.common.settings}
+                    <ConnectionAttention />
                   </DropdownMenuItem>
                   {/* A static demo has no Gateway to prepare it. */}
                   {!isStaticWebsiteOnly() && (

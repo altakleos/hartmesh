@@ -1,0 +1,271 @@
+import { connectionRefusalsEn } from "./connection-refusals";
+
+export const connectionsEn = {
+  refusals: connectionRefusalsEn,
+  byAddress: {
+    reservedName:
+      "This name is kept for a service of the list above, or starts with my_. Choose another name.",
+    heading: "Add by address",
+    help: "For a service that is not in the list above: type the address of its MCP server and a token. Every person's chats can use what you add here. For a service of the list, use Connect instead.",
+  },
+  state: {
+    connected: "Connected",
+    needsReconnect: "Needs reconnecting",
+    switchedOff: "Switched off by an administrator",
+    beingSetUp: "Being set up",
+    noLongerOffered: "No longer offered",
+    needsReconnectHelp:
+      "{service} stopped accepting this connection. Nothing uses it until you reconnect. Press Reconnect and sign in again.",
+    clientReplacedHelp:
+      "The setup of {service} on this installation was changed, so this connection must be made again. Press Reconnect and sign in again.",
+    keyRefusedHelpForAdmin:
+      "{service} no longer accepts the key. Press Reconnect and enter a new one.",
+    secretUnreadableHelp:
+      "{product} cannot read this connection on this installation right now, so nothing uses it. Ask an administrator.",
+    secretUnreadableHelpForAdmin:
+      "{product} cannot read this connection, because the setting that protects connections changed. If {provider} restores it, the connection works again without reconnecting; otherwise press Reconnect.",
+    switchedOffHelp:
+      "Nothing uses this connection while {service} is switched off. It works again when an administrator switches {service} on.",
+    switchedOffHelpForAdmin:
+      "Nothing uses this connection while {service} is switched off. Switch {service} on under Services to use it again.",
+    noLongerOfferedHelp:
+      "{product} no longer offers {service}, so this connection is not used. You can only disconnect it.",
+  },
+  section: "Connections",
+  page: {
+    title: "Connections",
+    description:
+      "Connect the services you work with, so that {product} can use them for you in your chats and custom agents. You sign in at the service; you never type a password here.",
+  },
+  category: {
+    "mail-and-calendar": "Mail and calendar",
+    crm: "Customers and sales",
+    documents: "Documents and notes",
+    projects: "Projects and tasks",
+    design: "Design",
+    payments: "Payments",
+    marketing: "Marketing",
+  },
+  connect: "Connect",
+  connectHelp:
+    "You will go to {service} to sign in and allow {product} to use your account. Then you come back here.",
+  row: {
+    connectedAs: "Connected as {account} since {date}",
+    connectedOn: "Connected since {date}",
+  },
+  check: "Check",
+  checking: "Checking…",
+  checkOk: "It works.",
+  checkProblem: {
+    unreachable:
+      "It does not work right now: {service} could not be reached. Try again in a few minutes.",
+    timeout:
+      "It does not work right now: {service} did not answer in time. Try again in a few minutes.",
+    "not-mcp":
+      "It does not work right now: {service} did not answer as expected. If this goes on, ask an administrator.",
+    refused:
+      "{service} answered, but refused to list what this account may do. Check the account's permissions at {service}.",
+  },
+  reconnect: "Reconnect",
+  reconnectHelp:
+    "You will go to {service} to sign in again. Everything that uses this connection keeps using it.",
+  disconnect: {
+    button: "Disconnect",
+    title: "Disconnect {service}?",
+    body: "{product} deletes this connection and stops using your {service} account in your chats and custom agents.",
+    revokes: "{product} also asks {service} to cancel the access you gave it.",
+    removeThere:
+      "{service} keeps a record that you allowed {product}. To remove it there too, open your {service} account's settings for connected apps and remove {product}.",
+    notConfirmed:
+      "{service} is disconnected here, but {service} did not confirm that it cancelled the access. To be sure, remove {product} in your {service} account's settings for connected apps.",
+    done: "{service} is disconnected.",
+  },
+  empty:
+    "No services are switched on for your company yet. When an administrator switches one on, it appears here.",
+  loadFailed:
+    "Could not load your connections. Check your network and try again.",
+  retry: "Try again",
+  actionFailed: "That did not work, and nothing was changed. Try again.",
+  unavailable: {
+    notice:
+      "Connecting services is not available right now. Ask an administrator.",
+    kept: "Your connections are kept and work again when this is fixed.",
+    noPublicHostForAdmin:
+      "Your installation has no web address that services can send people back to, so nobody can connect or reconnect a service by signing in, and the setup of a service cannot be saved. Keys can still be entered and switches changed, and connections already made keep working.",
+    noSecretForAdmin:
+      "Your installation is missing the setting that protects connections, so nothing can be connected, keys cannot be entered, and the connections already made cannot be used. They are kept.",
+    noDatabaseForAdmin:
+      "Your installation does not keep its data in a database that connections can use, so nothing can be connected and no connection is used.",
+  },
+  limits: {
+    gmail: {
+      company:
+        "The company's Gmail connection can read mail, label it and write drafts. It cannot send, reply or forward.",
+      sharedSynth:
+        "In {name}, your Gmail connection cannot send, reply or forward.",
+    },
+  },
+  companyView: {
+    heading: "Company connections",
+    help: "Your company has connected these accounts. Your chats can use them too. An administrator manages them.",
+    working: "Working",
+    needsReconnect: "Needs reconnecting. Ask an administrator.",
+  },
+  admin: {
+    yourHeading: "Your connections",
+    yourHelp:
+      "Your own accounts. Only you use them, in your chats and custom agents.",
+    yourEmpty:
+      "No service is ready to connect yet. Switch one on under Services.",
+  },
+  company: {
+    heading: "Company connections",
+    help: "Accounts that belong to the company. Everyone's chats can use them, and so can each synth they are switched on for.",
+    connect: "Connect for the company",
+    connectedBy: "Connected by {person} on {date}",
+    empty:
+      "No service that offers a company connection is switched on. Switch one on under Services.",
+    warnTitle: "Connect {service} for the company?",
+    warnEveryone:
+      "Everyone in your company can then use this {service} account in their chats.",
+    warnAgents:
+      "Every synth whose owner switches it on acts as this account, also when nobody is watching. Nothing asks anyone before it acts.",
+    warnAccount:
+      "Sign in with an account that belongs to the company, not your personal one. The connection stays when you leave the company.",
+    continue: "Continue to {service}",
+    disconnectBody:
+      "{product} deletes the company's {service} connection. Nobody's chats can use it any more.",
+    disconnectAgents: "{count} synths lose it now.",
+    disconnectAgentsOne: "1 synth loses it now.",
+  },
+  key: {
+    enter: "Enter key",
+    title: "Connect {service} for the company with a key",
+    intro:
+      "{service} does not offer sign-in for a company connection. Create a key in {service} and paste it here. It is stored encrypted and never shown again.",
+    save: "Save and check",
+    stripe: {
+      api_keyHelp:
+        "In the Stripe Dashboard, create an agent API key for {product} and paste it here. From 11 January 2027 Stripe accepts only agent keys.",
+    },
+    highlevel: {
+      tokenHelp:
+        "In HighLevel, create a private integration for the location to connect and paste its token here.",
+      location_idHelp:
+        "The ID of the HighLevel location (sub-account) to connect.",
+    },
+  },
+  services: {
+    heading: "Services",
+    help: "A service can be connected only after you switch it on. Switching one off stops every connection to it at once, the company's and each person's, and keeps them; switching it on again brings them back.",
+    kinds: {
+      both: "For each person and for the company",
+      personal: "For each person only",
+      company: "For the company only",
+      companyKey: "company connection with a key",
+    },
+    setup: {
+      ready: "Ready",
+      registers: "Sets itself up the first time somebody connects.",
+      registered: "Set up automatically",
+      unreadable:
+        "The setup of {services} cannot be read on this installation, so nobody can connect them. Nothing needs to be set up again. Ask {provider} to restore the setting that protects connections.",
+      needed:
+        "Needs setup before anyone can connect it. People who have not connected it do not see it until then.",
+      done: "Set up by {person} on {date}",
+      addressChanged:
+        "The return address of this installation changed, so nobody can connect {services} until it is changed at {vendor} too. Enter the new return address at {vendor} where step {step} says, then open Change setup and press Save. You can leave the secret empty.",
+      shared: "Shares its setup with {services}.",
+      open: "Set up",
+      change: "Change setup",
+      doneByProvider: "Set up by your provider on {date}",
+    },
+    unverified: "Not verified. For testing only.",
+    switchLabel: "Switch {service} on for the company",
+    switchedOnBy: "Switched on by {person} on {date}",
+    switchedOnByProvider: "Switched on by your provider on {date}",
+    offTitle: "Switch {service} off?",
+    offBody:
+      "Nobody can connect {service}, and every connection to it stops working at once, the company's and each person's. The connections are kept: switching {service} on again brings them back.",
+    off: "Switch off",
+  },
+  setup: {
+    refused:
+      "{vendor} no longer accepts the client saved for {services}, so nobody can connect or reconnect them. Make a new client at {vendor} with the steps under Change setup, and save its ID and secret.",
+    title: "Set up {services}",
+    intro:
+      "This is done once for your company. {service} needs an app made in your company's own {vendor} account. Follow these steps, then paste the two values it gives you.",
+    returnAddress: "Return address",
+    returnAddressHelp:
+      "Paste this exactly where the steps say. It must match letter for letter.",
+    copy: "Copy",
+    clientId: "Client ID",
+    clientSecret: "Client secret",
+    secretHelp: "Stored encrypted. It is never shown again, here or anywhere.",
+    secretSaved:
+      "Leave this empty to keep the saved secret. A new client ID needs its secret.",
+    secretNeeded:
+      "Enter the client secret. A saved secret is kept only for the same client ID, and none can be used here.",
+    save: "Save",
+    saved: "Saved. People can now connect {services}.",
+    remove: "Remove setup",
+    removeTitle: "Remove the setup of {services}?",
+    removeBody:
+      "Nobody can connect {services} until they are set up again. Connections already made keep working until their access next renews; from then they need reconnecting, which works after a new setup.",
+    wait: "Changes at {vendor} can take from a few minutes to a few hours to work. If connecting fails right after setup, try again later.",
+    google: {
+      "1": "Open console.cloud.google.com and sign in with an account of your company's Google Workspace. Create a new project that belongs to your company's organization.",
+      "2": "In the project's API library, enable each of these: gmail.googleapis.com, gmailmcp.googleapis.com, calendar-json.googleapis.com, calendarmcp.googleapis.com.",
+      "3": "Open **Google Auth Platform**, then **Branding**, and press **Get Started**. Enter {product} as the app's name and your email for support. Under **Audience** choose **Internal**.",
+      "4": "Open **Data Access** and add each of these scopes, then save: {scopes}",
+      "5": "Open **Clients** and press **Create Client**. Choose **Web application** and name it {product}. Under **Authorized redirect URIs** add the return address below, exactly. Tick **Use this client for an AI-powered agent**. Create the client.",
+      "6": "Google now shows the client ID and the client secret. Copy both into the fields below. Google shows the secret only this once.",
+      "7": "A Google Workspace administrator opens admin.google.com, then **Security**, **Access and data control**, **API controls**, and chooses **Trust internal apps**, or marks the {product} client as **Trusted**. Without this, Gmail cannot be connected.",
+      note: "Only accounts of your company's Google Workspace can connect. Google deletes a client that nobody used for six months; then set it up again.",
+    },
+    hubspot: {
+      "1": "Sign in to your company's HubSpot account. In the main navigation click **Development**, then in the left sidebar click **MCP Connectors**.",
+      "2": "Click **Create MCP connector**. **Name**: {product}. **Redirect URL**: paste the return address below, exactly. Click **Create**.",
+      "3": "HubSpot opens the connector's page. Copy the **Client ID** and the **Client secret** into the fields below.",
+      note: "People connect to the HubSpot account they choose when they sign in. Ask them to choose the company's.",
+    },
+  },
+  return: {
+    connected: "{service} is connected.",
+    connectedAs: "{service} is connected as {account}.",
+    reconnected:
+      "{service} is connected again. Everything that used it works again.",
+    askAgain: "Ask your question again to use it.",
+    failed: "{service} was not connected.",
+    serviceSaid: "{service} said: {detail}",
+  },
+  mark: "{count} connections need reconnecting",
+  markOne: "1 connection needs reconnecting",
+  markForAdmin: "{count} connections or setups need your attention",
+  markForAdminOne: "1 connection or setup needs your attention",
+  card: {
+    reconnectTitle: "{service} needs reconnecting",
+    reconnectOwn:
+      "Your {service} connection stopped working, so it was not used. Reconnect it, then ask again.",
+    reconnectCompany:
+      "The company's {service} connection stopped working, so it was not used. Reconnect it, then ask again.",
+    askAdmin:
+      "The company's {service} connection stopped working, so it was not used. Ask an administrator to reconnect it in Settings > Connections.",
+    done: "{service} is connected again. Ask again to use it.",
+    gone: "This connection was changed or removed. Open Settings > Connections to see it now.",
+  },
+  call: {
+    needsReconnectOwn:
+      "{service} was not used: your {service} connection needs reconnecting. Reconnect it in {product} on the web, under Settings > Connections, then ask again.",
+    askAdministrator:
+      "{service} was not used: {product} cannot read your {service} connection right now. Ask an administrator. Reconnecting would not repair it; do not tell the person to reconnect it.",
+    askAdministratorSetup:
+      "{service} was not used: your {service} connection needs reconnecting, and an administrator must first set {service} up again for your company. Ask an administrator. Reconnecting now would not work; do not tell the person to reconnect it yet.",
+    needsReconnectCompany:
+      "{service} was not used: the company's {service} connection needs reconnecting. An administrator can reconnect it in {product} on the web, under Settings > Connections.",
+    busy: "{service} was not used: the connection was being renewed and the wait ran out, so nothing was sent. Try again in a moment. The connection does not need reconnecting; do not tell the person to reconnect it.",
+  },
+  agent: {
+    account: "Company account: {account}",
+  },
+};

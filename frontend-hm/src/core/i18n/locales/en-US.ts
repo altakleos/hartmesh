@@ -1,9 +1,11 @@
 import { DEFAULT_PRODUCT_NAME } from "@/core/product";
 
+import { connectionsEn } from "./connections-en";
 import type { Translations } from "./types";
 
 export function createEnUS(product: string): Translations {
   return {
+    connections: connectionsEn,
     people: {
       you: "You",
       youInline: "you",
@@ -355,7 +357,7 @@ export function createEnUS(product: string): Translations {
         adminControl:
           "An administrator controls where each connection points and which account it uses. The administrator can change both at any time.",
         empty:
-          "Your company has no MCP connections yet. An administrator can add one in Settings under Tools.",
+          "Your company has no connections yet. An administrator can add one in Settings under Connections.",
         loadFailed: "Could not load the current connections.",
         writeFailed:
           "Could not confirm the change. Check the current connection before trying again.",
@@ -382,6 +384,11 @@ export function createEnUS(product: string): Translations {
           `${name} uses these connections without asking anyone first. Anything in ${name}'s library may be sent through them too.`,
         packageOrigin: (source, person) => `Started by ${source} for ${person}`,
         reasons: {
+          "needs-reconnect": (name) =>
+            `Needs reconnecting. ${name} cannot use it until an administrator reconnects it in Settings > Connections.`,
+          "no-longer-offered": (name) =>
+            `No longer offered. ${name} cannot use it; an administrator can only disconnect it in Settings > Connections.`,
+
           "switched-off": "Switched off by an administrator.",
           "not-remote":
             "Cannot be switched on because it starts a program instead of reaching a service.",
@@ -934,12 +941,19 @@ export function createEnUS(product: string): Translations {
           `Company connections ${name} uses: ${names}.`,
         companyNone: (name) => `${name} uses no company connections.`,
         callRefused: {
+          noLongerOffered: (connection) =>
+            `${connection} was not used: ${product} no longer offers this service.`,
+          busy: (connection) =>
+            `${connection} was not used: the connection was being renewed and the wait ran out, so nothing was sent. Try again in a moment.`,
+          toolNotOffered: (connection) =>
+            `${connection} was not used: it does not offer that action.`,
+
           changed: (connection) =>
             `${connection} was not used: an administrator switched it off or removed it.`,
           notSwitchedOn: (connection, name) =>
             `${connection} was not used: ${name}'s owner switched it off for ${name}.`,
           token: (connection) =>
-            `${connection} was not used: its token needs to be replaced. An administrator can do that in Settings > Tools.`,
+            `${connection} was not used: the service no longer accepts its access. An administrator can fix this in Settings > Connections.`,
           address: (connection) =>
             `${connection} was not used: its address is not allowed here.`,
           notConnection: (connection) =>
@@ -1677,12 +1691,12 @@ export function createEnUS(product: string): Translations {
     backgroundTasks: {
       label: "Background tasks",
       title: "Background tasks",
-      description: "Long-running MCP work for this chat.",
+      description: "Long-running work of connections in this chat.",
       active: "Active",
       recent: "Recent",
       empty: "No background tasks yet",
       emptyHint:
-        "Long-running MCP tasks started in this chat will appear here.",
+        "Long-running work started through a connection in this chat appears here.",
       loadFailed: "Couldn't load background tasks",
       retry: "Try again",
       cancel: "Cancel task",
@@ -2514,7 +2528,7 @@ export function createEnUS(product: string): Translations {
         agentGrantScope:
           "A synth's owner switches company connections on for that synth on its Settings tab. A connection switched on works in every conversation and assignment of that synth.",
         adminRequired: "Admin privileges are required to manage MCP tools.",
-        empty: "No MCP tools configured.",
+        empty: "Nothing has been added by address.",
         addServer: "Add server",
         addServerDescription:
           "Paste the JSON definition published by the MCP server. Both a bare server map and one wrapped in `mcpServers` are accepted. Existing names must be changed through Edit.",
@@ -2544,7 +2558,7 @@ export function createEnUS(product: string): Translations {
           'MCP server "{name}" already exists. Use Edit instead.',
         removeServer: "Remove MCP server",
         removeServerDescription:
-          'Remove "{name}" from the MCP configuration? Its tools stop being available to agents.',
+          'Remove "{name}"? Its tools stop being available in chats, to custom agents and to synths.',
         unnamedServer: "(empty name)",
       },
       subagents: {

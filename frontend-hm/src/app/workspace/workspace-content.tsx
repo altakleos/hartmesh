@@ -4,6 +4,7 @@ import { Toaster } from "sonner";
 import { QueryClientProvider } from "@/components/query-client-provider";
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
 import { CommandPalette } from "@/components/workspace/command-palette";
+import { WorkspaceConnectionReturn } from "@/components/workspace/connections/workspace-return";
 import { GatewayOfflineBanner } from "@/components/workspace/gateway-offline-banner";
 import { ModelLoadErrorBanner } from "@/components/workspace/model-load-error-banner";
 import { SettingsDialogHost } from "@/components/workspace/settings";
@@ -56,6 +57,7 @@ export async function WorkspaceContent({
             <SettingsDialogHost />
             <TelegramSetupHost />
             <WorkspaceSettingsDeepLink />
+            <WorkspaceConnectionReturn />
             <Toaster position="top-center" />
           </HomeFileTransferProvider>
         </FileActionLifetimeProvider>

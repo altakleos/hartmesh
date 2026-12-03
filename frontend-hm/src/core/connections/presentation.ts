@@ -1,0 +1,122 @@
+import type {
+  Connection,
+  ReconnectCard,
+  Scope,
+  ServiceView,
+  Unavailability,
+} from "./types";
+
+const categories = [
+  "mail-and-calendar",
+  "crm",
+  "documents",
+  "projects",
+  "design",
+  "payments",
+  "marketing",
+];
+export function serviceGroups(
+  services: ServiceView[],
+  scope: Scope | "services",
+  reason: Unavailability,
+) {
+  const available = new Map<string, ServiceView[]>();
+  const retained = new Map<string, ServiceView[]>();
+  for (const row of services) {
+    if (
+      scope !== "services" &&
+      !row[scope] &&
+      (reason === "no-secret" || row.status !== "on" || !row.offered[scope])
+    )
+      continue;
+    const key = row.category ?? "";
+    const groups =
+      scope === "company" && row.status !== "on" ? retained : available;
+    const group = groups.get(key) ?? [];
+    group.push(row);
+    groups.set(key, group);
+  }
+  const rank = (key: string) =>
+    categories.includes(key) ? categories.indexOf(key) : categories.length;
+  return [available, retained].flatMap((groups) =>
+    Array.from(groups).sort(([a], [b]) => rank(a) - rank(b)),
+  );
+}
+export function canReconnect(
+  service: ServiceView,
+  connection: Pick<Connection, "state" | "state_reason">,
+  admin: boolean,
+) {
+  return (
+    connection.state === "needs-reconnect" &&
+    (admin ||
+      (connection.state_reason !== "secret-unreadable" &&
+        service.status !== "being-set-up"))
+  );
+}
+function object(value: unknown): Record<string, unknown> | null {
+  return typeof value === "object" && value !== null
+    ? (value as Record<string, unknown>)
+    : null;
+}
+export function connectionCards(
+  messages: readonly unknown[],
+  userID?: string | null,
+) {
+  const seen = new Map<string, ReconnectCard>();
+  for (const raw of messages) {
+    const message = object(raw);
+    if (message?.type !== "tool") continue;
+    const value = object(object(message.artifact)?.connection_card);
+    if (
+      value?.kind !== "reconnect" ||
+      typeof value.service_id !== "string" ||
+      typeof value.service_name !== "string"
+    )
+      continue;
+    const scope = value.scope;
+    if (scope !== "personal" && scope !== "company") continue;
+    if (
+      scope === "personal" &&
+      (typeof value.owner_user_id !== "string" ||
+        (userID !== undefined && value.owner_user_id !== userID))
+    )
+      continue;
+    if (scope === "company" && value.owner_user_id !== null) continue;
+    const card: ReconnectCard = {
+      kind: "reconnect",
+      scope,
+      service_id: value.service_id,
+      service_name: value.service_name,
+      owner_user_id:
+        scope === "company" ? null : (value.owner_user_id as string),
+    };
+    seen.set(
+      JSON.stringify([scope, card.service_id, card.owner_user_id]),
+      card,
+    );
+  }
+  return Array.from(seen.values());
+}
+export function signInReturnPath(
+  pathname: string,
+  search: string,
+  settings: boolean,
+) {
+  const query = new URLSearchParams(search);
+  query.delete("connection_return");
+  if (settings) query.set("settings", "connections");
+  const suffix = query.toString();
+  return suffix ? pathname + "?" + suffix : pathname;
+}
+export function fill(template: string, args: Record<string, string | number>) {
+  return template.replace(/\{(\w+)\}/g, (placeholder, key: string) =>
+    Object.hasOwn(args, key) ? String(args[key]) : placeholder,
+  );
+}
+export function valueIn<T>(
+  map: Record<string, T>,
+  key: string | null | undefined,
+): T | undefined {
+  return key && Object.hasOwn(map, key) ? map[key] : undefined;
+}
