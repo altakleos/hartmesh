@@ -24,7 +24,7 @@ from pathlib import Path
 
 import pytest
 import pytest_asyncio
-from _storage_spaces_native_test_support import prepare_consumer_container, read_sqlite_page_snapshot, remove_owned_loop
+from _storage_spaces_native_test_support import prepare_consumer_container, read_loop_binding, read_sqlite_page_snapshot, remount_fixture_loop, remove_owned_loop
 
 from deerflow.spaces.backings import BackingUnavailable, PreparedVolumeCatalog
 
@@ -89,13 +89,13 @@ def _allow_disposable_loop_deallocation(catalog, spec):
         assert stat.S_ISBLK(created.st_mode) and created.st_rdev == device
         if created_here:
             node_identity = created.st_dev, created.st_ino
-        subprocess.run(["umount", str(spec.mount_path)], check=True, timeout=30)
-        subprocess.run(["mount", "-o", f"loop={node},nodev,nosuid,nodiscard", str(spec.image_path), str(spec.mount_path)], check=True, timeout=30)
+        previous_sysfs = Path("/sys/dev/block") / f"{os.major(verified.device)}:{os.minor(verified.device)}"
+        remount_fixture_loop(spec, previous_sysfs, node)
         root = os.open(spec.mount_path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         snapshot = _snapshot(spec, root, image)
         assert os.fstat(root).st_dev == device
         qualified = True
-        retiring_binding = {name: (sysfs / "loop" / name).read_text(encoding="utf-8").strip() for name in ("backing_file", "offset", "sizelimit", "autoclear")}
+        retiring_binding = read_loop_binding(sysfs)
         limit = Path(f"/sys/dev/block/{snapshot[0]}/queue/discard_max_bytes")
         assert int(limit.read_text(encoding="ascii")) > 0
         yield node

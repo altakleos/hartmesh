@@ -250,3 +250,73 @@ def test_loop_retirement_propagates_unrelated_attribute_errors(tmp_path, monkeyp
     with pytest.raises(OSError) as caught:
         remove_owned_loop(41, 73, tmp_path, expected=(meta.st_dev, meta.st_ino), retiring_binding={}, ioctl=pytest.fail, sleep=pytest.fail)
     assert caught.value.errno == errno.EIO
+
+
+@pytest.mark.parametrize("outcome", ["retired", "busy", "wrong-image", "wrong-range", "rebound", "replaced", "unmount-error"])
+def test_control_remount_waits_for_its_previous_loop_binding(tmp_path, outcome):
+    from _storage_spaces_native_test_support import remount_fixture_loop
+
+    mount = tmp_path / "volume"
+    image = tmp_path / "fixture.img"
+    node = tmp_path / "fresh-node"
+    spec = SimpleNamespace(mount_path=mount, image_path=image, host_image_path="/host/fixture.img")
+    sysfs = tmp_path / "previous-device"
+    binding = sysfs / "loop"
+    binding.mkdir(parents=True)
+    facts = {"backing_file": "host/fixture.img", "offset": "0", "sizelimit": "0", "autoclear": "1"}
+    if outcome == "wrong-image":
+        facts["backing_file"] = str(tmp_path / "unrelated.img")
+    if outcome == "wrong-range":
+        facts["sizelimit"] = "4096"
+    for name, value in facts.items():
+        (binding / name).write_text(value, encoding="utf-8")
+    calls = []
+    now = [0.0]
+
+    def run(command, *, check, timeout):
+        assert check and timeout == 30
+        if not calls:
+            assert command == ["umount", str(mount)]
+            calls.append("unmount")
+            if outcome == "unmount-error":
+                raise OSError("fixture unmount failed")
+        else:
+            assert not binding.exists()
+            assert command == ["mount", "-o", f"loop={node},nodev,nosuid,nodiscard", str(image), str(mount)]
+            calls.append("mount")
+
+    def sleep(seconds):
+        assert seconds == 0.05 and calls == ["unmount"]
+        now[0] += 1
+        if outcome == "retired":
+            for attribute in binding.iterdir():
+                attribute.unlink()
+            binding.rmdir()
+        elif outcome == "rebound":
+            (binding / "backing_file").write_text("/unrelated.img", encoding="utf-8")
+        elif outcome == "replaced":
+            sysfs.rename(tmp_path / "first-device")
+            sysfs.mkdir()
+
+    def handoff():
+        remount_fixture_loop(spec, sysfs, node, runner=run, clock=lambda: now[0], sleep=sleep)
+
+    if outcome == "retired":
+        handoff()
+        assert calls == ["unmount", "mount"] and now == [1]
+    elif outcome == "busy":
+        with pytest.raises(TimeoutError, match="retire"):
+            handoff()
+        assert calls == ["unmount"] and now == [5] and binding.is_dir()
+    elif outcome in {"wrong-image", "wrong-range"}:
+        with pytest.raises(RuntimeError, match="binding"):
+            handoff()
+        assert not calls and now == [0]
+    elif outcome == "unmount-error":
+        with pytest.raises(OSError, match="unmount failed"):
+            handoff()
+        assert calls == ["unmount"] and now == [0]
+    else:
+        with pytest.raises(RuntimeError, match="changed"):
+            handoff()
+        assert calls == ["unmount"] and now == [1]
