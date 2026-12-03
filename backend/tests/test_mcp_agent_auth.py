@@ -418,6 +418,7 @@ def test_gateway_admits_owner_and_assembles_the_verified_snapshot(agent_auth_env
     from deerflow.config.agents_config import load_agent_config
     from deerflow.config.extensions_config import reset_extensions_config
     from deerflow.mcp.agent_auth import AGENT_AUTH_CONTEXT_KEY, agent_definition_digest
+    from deerflow.mcp.user_config import user_mcp_config_path
 
     env = agent_auth_env
     data = env.config.model_dump(mode="json", exclude={"extensions"})
@@ -504,9 +505,11 @@ def test_gateway_admits_owner_and_assembles_the_verified_snapshot(agent_auth_env
                 response = run(context)
                 assert response.status_code == 200, response.text
                 assert len(agent_mcp_transport.calls) == 1
-            register("other-owner@example.com")
+            other_owner = register("other-owner@example.com")
             denied = client.post("/api/mcp/personal/config/servers", json={"mcp_servers": {"tickets": {"type": "http", "url": "https://mcp.example", "agent_auth": True}}})
-            assert denied.status_code == 422, denied.text
+            assert denied.status_code == 403, denied.text
+            assert denied.json() == {"detail": "Only an administrator can add or change a connection by address."}
+            assert not user_mcp_config_path(other_owner).exists()
             response = run({"agent_name": env.agent.name, AGENT_AUTH_CONTEXT_KEY: {"binding": "research-tickets", "user_id": owner}})
             assert response.status_code == 200, response.text
             assert len(agent_mcp_transport.calls) == 1

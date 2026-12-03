@@ -104,6 +104,19 @@ describe("the connection form", () => {
       ),
     ).toEqual({ name: "duplicate", description: "literal" });
   });
+  test.each(["gmail", "my_notes"])(
+    "reserves %s only for new definitions",
+    (name) => {
+      const draft = connectionDraft(name, simple);
+      expect(formErrors(draft, {}, false, ["gmail"]).name).toBe("reserved");
+      expect(
+        formErrors(draft, { [name]: simple }, true, ["gmail"]).name,
+      ).toBeUndefined();
+      expect(
+        formErrors({ ...draft, name: "office" }, {}, false, ["gmail"]).name,
+      ).toBeUndefined();
+    },
+  );
   test.each([
     { type: "stdio" },
     { oauth: {} },

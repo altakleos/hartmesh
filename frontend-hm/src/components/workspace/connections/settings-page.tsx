@@ -89,7 +89,11 @@ function Page({ id, role }: { id: string; role: string }) {
           <Catalogue data={data} admin={admin} id={id} notify={notify} />
         )}
         {message && <p role="status">{message}</p>}
-        {(admin || (q.isError && role === "admin")) && <ToolSettingsPage />}
+        {(admin || (q.isError && role === "admin")) && (
+          <ToolSettingsPage
+            serviceIds={q.data?.services.map((row) => row.service_id)}
+          />
+        )}
       </div>
     </SettingsSection>
   );
