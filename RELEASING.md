@@ -538,7 +538,10 @@ image digests and tool names. Provider accounts and live verification dates
 require the separate checks in the operator's connections runbook.
 
 Read the workflow attempt's `connections.json` and JUnit results for browser,
-assignment, and revocation outcomes. No older bundle is started on the data:
+assignment, and revocation outcomes. `connection-opening-browser.xml` covers
+the loopback Chromium checks. When the mounted browser uses **Reload conversation**,
+`connections.json` records both attempts under `chat.initial_reads` and `chat.reload_reads`.
+No older bundle is started on the data:
 once synth slots exist, the way back is the data-disk snapshot, not an older
 bundle. Keep the ordinary two-store Docker acceptance record
 and the ordinary mounted qualification for the final release as separate gates.

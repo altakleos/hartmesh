@@ -575,6 +575,9 @@ jobs:
           HARTMESH_BUNDLE_RUNTIME: hartmesh-ci
         working-directory: backend
         run: |
+          PYTHONPATH="$PWD" PYTHON_DOTENV_DISABLED=1 .venv/bin/python -m pytest tests/test_compose_connection_opening_browser.py \
+            -q --tb=short --maxfail=1 --junitxml="$EVIDENCE/connection-opening-browser.xml"
+          if grep -q '<skipped' "$EVIDENCE/connection-opening-browser.xml"; then exit 1; fi
           PYTHONPATH="$PWD" PYTHON_DOTENV_DISABLED=1 .venv/bin/python -m pytest tests/test_compose_agent_connections.py \
             -q --tb=short --maxfail=1 -p no:randomly --junitxml="$EVIDENCE/connections.xml"
           jq -e '.complete == true' "$EVIDENCE/connections.json"

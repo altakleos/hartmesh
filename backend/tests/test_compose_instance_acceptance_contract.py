@@ -6,6 +6,7 @@ import shlex
 import subprocess
 from pathlib import Path
 
+import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -569,17 +570,61 @@ def test_initial_browser_read_evidence_survives_timeout_and_keeps_only_expected_
 
     with receipt.observe_initial_thread_reads(page, url, evidence):
         history = start("POST", url + "/history")
+        history.response.return_value.json.return_value = []
         handlers["response"](Mock(request=history, status=200))
         handlers["requestfinished"](history)
-    assert evidence["initial_reads"]["history"] == {"state": "completed", "attempts": [{"state": "completed", "http_status": 200, "started_ms": 0, "elapsed_ms": 0}]}
+    assert evidence["initial_reads"]["history"] == {"state": "completed", "attempts": [{"state": "completed", "http_status": 200, "valid_body": True, "started_ms": 0, "elapsed_ms": 0}]}
 
     with receipt.observe_initial_thread_reads(page, url, evidence):
-        for failure in ("net::ERR_CONNECTION_RESET", "net::ERR_ABORTED at https://private.invalid/?secret=value", None):
+        for failure in (
+            "net::ERR_FAILED",
+            "net::ERR_EMPTY_RESPONSE",
+            "net::ERR_CONNECTION_RESET",
+            "net::ERR_CACHE_MISS",
+            "net::ERR_NETWORK_CHANGED",
+            "net::ERR_INTERNET_DISCONNECTED",
+            "net::ERR_BLOCKED_BY_CSP",
+            "net::ERR_ABORTED at https://private.invalid/?secret=value",
+            None,
+        ):
             attempt = start("POST", url + "/history")
             attempt.failure = failure
             handlers["response"](Mock(request=attempt, status=200))
             handlers["requestfailed"](attempt)
-    assert evidence["initial_reads"]["history"]["attempts"] == [{"started_ms": 0, "elapsed_ms": 0, "state": "failed", "http_status": 200, "failure_kind": kind} for kind in ("connection-reset", "other", "other")]
+    assert evidence["initial_reads"]["history"]["attempts"] == [
+        {"started_ms": 0, "elapsed_ms": 0, "state": "failed", "http_status": 200, "failure_kind": kind}
+        for kind in ("failed", "empty-response", "connection-reset", "cache-miss", "network-changed", "disconnected", "blocked-by-policy", "other", "other")
+    ]
+
+
+@pytest.mark.parametrize(
+    "history",
+    [
+        [],
+        [{"state": "pending"}],
+        [{"state": "completed", "http_status": 403}],
+        [{"state": "failed", "http_status": 200, "failure_kind": "aborted"}],
+        [{"state": "failed", "failure_kind": "other"}],
+        [{"state": "failed", "failure_kind": "blocked-by-client"}],
+        [{"state": "completed", "http_status": 503}, {"state": "failed", "failure_kind": "connection-reset"}],
+    ],
+)
+def test_browser_conversation_reload_requires_exclusively_pre_response_transport_failures(history):
+    from _compose_connection_evidence import opening_read_state
+
+    failures = [{"state": "failed", "failure_kind": "failed"}, {"state": "failed", "failure_kind": "connection-reset"}]
+    assert opening_read_state({"metadata": failures, "history": failures}, editable=False) == "interrupted"
+    assert opening_read_state({"metadata": failures, "history": history}, editable=False) != "interrupted"
+    assert opening_read_state({"metadata": history, "history": failures}, editable=False) != "interrupted"
+
+
+def test_confirmed_history_allows_reloading_a_conversation_with_only_its_metadata_interrupted():
+    from _compose_connection_evidence import opening_read_state
+
+    failures = [{"state": "failed", "failure_kind": "failed"}] * 2
+    successful = [{"state": "completed", "http_status": 200, "valid_body": True}]
+    assert opening_read_state({"metadata": failures, "history": successful}, editable=False) == "interrupted"
+    assert opening_read_state({"metadata": successful, "history": failures}, editable=False) == "refused"
 
 
 def test_mounted_qualification_keeps_distinct_shared_and_device_receipts():

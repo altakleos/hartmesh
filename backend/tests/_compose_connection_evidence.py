@@ -1,22 +1,62 @@
 """Measure initial browser reads and correlate its final notice with the durable run."""
 
+import re
 from contextlib import contextmanager
 from time import monotonic
 
 _BROWSER_FAILURES = {
     "net::ERR_ABORTED": "aborted",
+    "net::ERR_ACCESS_DENIED": "access-denied",
+    "net::ERR_BLOCKED_BY_ADMINISTRATOR": "blocked-by-policy",
     "net::ERR_BLOCKED_BY_CLIENT": "blocked-by-client",
+    "net::ERR_BLOCKED_BY_CSP": "blocked-by-policy",
+    "net::ERR_BLOCKED_BY_ORB": "blocked-by-policy",
     "net::ERR_BLOCKED_BY_RESPONSE": "blocked-by-response",
+    "net::ERR_CACHE_MISS": "cache-miss",
+    "net::ERR_CACHE_READ_FAILURE": "cache-read-failure",
+    "net::ERR_CERT_AUTHORITY_INVALID": "certificate-error",
     "net::ERR_CONNECTION_CLOSED": "connection-closed",
+    "net::ERR_CONNECTION_FAILED": "connection-failed",
     "net::ERR_CONNECTION_REFUSED": "connection-refused",
     "net::ERR_CONNECTION_RESET": "connection-reset",
+    "net::ERR_EMPTY_RESPONSE": "empty-response",
+    "net::ERR_FAILED": "failed",
+    "net::ERR_INTERNET_DISCONNECTED": "disconnected",
     "net::ERR_NAME_NOT_RESOLVED": "name-not-resolved",
+    "net::ERR_NETWORK_CHANGED": "network-changed",
     "net::ERR_TIMED_OUT": "timed-out",
 }
 
+_INTERRUPTED = {
+    "aborted",
+    "cache-miss",
+    "cache-read-failure",
+    "connection-closed",
+    "connection-failed",
+    "connection-refused",
+    "connection-reset",
+    "disconnected",
+    "empty-response",
+    "failed",
+    "name-not-resolved",
+    "network-changed",
+    "timed-out",
+}
+
+
+def _valid_thread_body(request, thread_id):
+    try:
+        body = request.response().json()
+    except Exception:
+        # An unreadable browser response cannot establish authority. Keep its contents out of evidence.
+        return False
+    if request.method == "GET":
+        return isinstance(body, dict) and body.get("thread_id") == thread_id
+    return isinstance(body, list) and all(isinstance(item, dict) and isinstance(item.get("checkpoint_id"), str) for item in body)
+
 
 @contextmanager
-def observe_initial_thread_reads(page, thread_url, evidence):
+def observe_initial_thread_reads(page, thread_url, evidence, *, key="initial_reads"):
     """Observe only the two canonical reads between navigation and the first edit."""
     endpoints = {("GET", thread_url): "metadata", ("POST", thread_url + "/history"): "history"}
     attempts = {"metadata": [], "history": []}
@@ -40,6 +80,8 @@ def observe_initial_thread_reads(page, thread_url, evidence):
     def ended(request, state):
         if request in tracked:
             row = tracked.pop(request)
+            if state == "completed" and 200 <= row.get("http_status", 0) < 300:
+                row["valid_body"] = _valid_thread_body(request, thread_url.rsplit("/", 1)[-1])
             row.update(state=state, elapsed_ms=elapsed_ms() - row["started_ms"])
             if state == "failed":
                 row["failure_kind"] = _BROWSER_FAILURES.get(request.failure, "other")
@@ -48,17 +90,80 @@ def observe_initial_thread_reads(page, thread_url, evidence):
     for event, handler in listeners.items():
         page.on(event, handler)
     try:
-        yield
+        yield attempts
     finally:
         duration = elapsed_ms()
         for row in tracked.values():
             row["elapsed_ms"] = duration - row["started_ms"]
-        evidence["initial_reads"] = {
+        evidence[key] = {
             "observation_ms": duration,
             **{kind: {"state": rows[-1]["state"] if rows else "not-issued", "attempts": rows} for kind, rows in attempts.items()},
         }
         for event, handler in listeners.items():
             page.remove_listener(event, handler)
+
+
+def opening_read_state(attempts, *, editable):
+    for kind, rows in attempts.items():
+        for row in rows:
+            status = row.get("http_status")
+            if status is not None and (not 200 <= status < 300 or (not editable and kind == "metadata")):
+                return "refused"
+            if row["state"] == "completed" and row.get("valid_body") is not True:
+                return "refused"
+            if row["state"] == "failed" and (status is not None or row.get("failure_kind") not in _INTERRUPTED):
+                return "refused"
+    if all(attempts.values()):
+        if editable and all(rows[-1]["state"] == "completed" and 200 <= rows[-1].get("http_status", 0) < 300 for rows in attempts.values()):
+            return "confirmed"
+        # The failed metadata lookup displays Reload. Its history peer can still be between SDK attempts.
+        if not editable and attempts["metadata"][-1]["state"] == "failed":
+            history = attempts["history"][-1]
+            if history["state"] == "completed" and 200 <= history.get("http_status", 0) < 300:
+                return "interrupted"
+            if history["state"] == "failed" and len(attempts["history"]) >= len(attempts["metadata"]):
+                return "interrupted"
+    return "pending"
+
+
+def _await_opening_reads(page, attempts, *, editable):
+    # The editor and Reload button can render before the independent SDK history read finishes.
+    deadline = monotonic() + 30
+    while (state := opening_read_state(attempts, editable=editable)) == "pending":
+        assert monotonic() < deadline, "Conversation reads did not settle before the opening deadline"
+        page.wait_for_timeout(50)  # Dispatch the observer's Playwright events while checking both reads.
+    assert state == ("confirmed" if editable else "interrupted"), "Conversation reads do not qualify for this edit or reload"
+
+
+def fill_conversation_editor(page, chat_url, thread_url, prompt, evidence):
+    from playwright.sync_api import expect
+
+    editor = page.get_by_placeholder(re.compile(r"how can i assist", re.I))
+    editable = editor.and_(page.locator("textarea:enabled"))
+    reload = page.get_by_role("button", name="Reload conversation", exact=True)
+    for key in ("initial_reads", "reload_reads"):
+        with observe_initial_thread_reads(page, thread_url, evidence, key=key) as attempts:
+            if key == "initial_reads":
+                document = page.goto(chat_url, wait_until="domcontentloaded")
+            else:
+                assert page.url == chat_url, "Conversation changed before reload"
+                with page.expect_navigation(wait_until="domcontentloaded") as navigation:
+                    reload.click()
+                document = navigation.value
+            assert document and document.ok and page.url == chat_url, "The requested conversation did not open"
+            expect(editable.or_(reload)).to_be_visible(timeout=30000)
+            assert page.url == chat_url, "Conversation changed before the first edit"
+            ready = editable.is_visible()
+            if ready and key == "initial_reads":
+                _await_opening_reads(page, {"metadata": attempts["metadata"]}, editable=True)
+            elif (not ready and key == "initial_reads") or (ready and key == "reload_reads"):
+                _await_opening_reads(page, attempts, editable=ready)
+        if ready:
+            assert page.url == chat_url, "Conversation changed before the first edit"
+            editor.fill(prompt)
+            assert page.url == chat_url, "Conversation changed during the first edit"
+            return
+        assert key == "initial_reads", "Conversation unavailable after reload"
 
 
 def _answer_text(message):

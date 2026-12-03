@@ -8,7 +8,7 @@ import sys
 import uuid
 from contextlib import contextmanager
 from pathlib import Path
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote
 
 import pytest
 
@@ -16,7 +16,7 @@ if os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("HARTMESH_VERIFY
     pytest.skip("requires the hosted connection qualification", allow_module_level=True)
 
 from _compose_browser_session import signed_in_browser, verify_image
-from _compose_connection_evidence import confirmed_browser_notice, observe_initial_thread_reads
+from _compose_connection_evidence import confirmed_browser_notice, fill_conversation_editor
 from _compose_gateway_restart import start_gateway, stop_gateway
 from test_compose_instance_acceptance import activate, await_attempt, await_execution_ready, delegate, eventually, new_conversation, required
 from test_compose_instance_acceptance import compose as compose
@@ -130,11 +130,9 @@ def read_from_browser(page, compose, session, agent, evidence):
     thread_id = agent["thread_id"]
     evidence["thread_id"] = thread_id
     expected = "Notice from notices-a."
-    with observe_initial_thread_reads(page, f"{compose.url}/api/langgraph/threads/{thread_id}", evidence):
-        page.goto(f"{compose.url}/workspace/chats/{thread_id}", wait_until="domcontentloaded")
-        field = page.get_by_placeholder(re.compile(r"how can i assist", re.I))
-        field.fill("acceptance:notice:read")
-    with page.expect_response(lambda reply: reply.request.method == "POST" and urlsplit(reply.url).path.endswith(f"/threads/{thread_id}/runs/stream"), timeout=30000) as streamed:
+    thread_url = f"{compose.url}/api/langgraph/threads/{thread_id}"
+    fill_conversation_editor(page, f"{compose.url}/workspace/chats/{thread_id}", thread_url, "acceptance:notice:read", evidence)
+    with page.expect_response(lambda reply: reply.request.method == "POST" and reply.url.partition("?")[0] == thread_url + "/runs/stream", timeout=30000) as streamed:
         page.get_by_role("button", name="Submit", exact=True).click()
     response = streamed.value
     assert response.ok

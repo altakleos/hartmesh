@@ -228,7 +228,14 @@ def test_hosted_qualification_verifies_both_images_before_boot_and_uses_the_ship
     # Bundles from before synths cannot run on a pool of synth slots, so none is installed to roll back to.
     assert not any(step.get("name") == "Install connection rollback bundles" for step in steps)
     rehearsal = next(step for step in steps if step.get("name") == "Exercise company connections with mounted employees")
-    assert "test_compose_agent_connections.py" in rehearsal["run"]
+    script = rehearsal["run"]
+    assert (
+        script.index("pytest tests/test_compose_connection_opening_browser.py")
+        < script.index('--junitxml="$EVIDENCE/connection-opening-browser.xml"')
+        < script.index("pytest tests/test_compose_agent_connections.py")
+        < script.index('--junitxml="$EVIDENCE/connections.xml"')
+    )
+    assert """if grep -q '<skipped' "$EVIDENCE/connection-opening-browser.xml"; then exit 1; fi""" in script
     assert "pytest.importorskip" not in (root / "backend/tests/test_compose_agent_connections.py").read_text()
 
 
