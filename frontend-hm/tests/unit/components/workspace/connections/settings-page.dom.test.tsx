@@ -314,6 +314,77 @@ describe("Connections settings", () => {
       );
     },
   );
+  it("keeps the personal connection while disconnect is pending and after a refusal", async () => {
+    const account = {
+      ...gmail,
+      service_id: "linear",
+      name: "Linear",
+      personal: c,
+    };
+    mock.load.mockResolvedValue(catalog([account]));
+    let refuse!: (error: Error) => void;
+    mock.disconnect.mockImplementation(
+      () =>
+        new Promise<never>((_, reject) => {
+          refuse = reject;
+        }),
+    );
+    mount();
+    fireEvent.click(await screen.findByRole("button", { name: "Disconnect" }));
+    const dialog = screen.getByRole("dialog", { name: "Disconnect Linear?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Disconnect" }));
+    expect(
+      within(dialog)
+        .getByRole("button", { name: /Loading/ })
+        .hasAttribute("disabled"),
+    ).toBe(true);
+    expect(screen.queryByText(/Linear is disconnected/)).toBeNull();
+
+    refuse(new Error("Unavailable"));
+    expect(await within(dialog).findByRole("alert")).toBeDefined();
+    await waitFor(() =>
+      expect(
+        within(dialog)
+          .getByRole("button", { name: "Disconnect" })
+          .hasAttribute("disabled"),
+      ).toBe(false),
+    );
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(await screen.findByText("Connected", { exact: true })).toBeDefined();
+    expect(screen.queryByRole("button", { name: "Connect" })).toBeNull();
+    expect(screen.queryByText(/Linear is disconnected/)).toBeNull();
+    expect(mock.disconnect).toHaveBeenCalledTimes(1);
+    expect(mock.disconnect).toHaveBeenCalledWith(
+      "linear",
+      "personal",
+      expect.anything(),
+    );
+  });
+  it("reports local removal when Linear does not confirm cancellation", async () => {
+    const linear = { ...gmail, service_id: "linear", name: "Linear" };
+    mock.load.mockResolvedValue(catalog([{ ...linear, personal: c }]));
+    mock.disconnect.mockImplementation(async () => {
+      mock.load.mockResolvedValue(catalog([linear]));
+      return { revoked: false };
+    });
+    mount();
+    fireEvent.click(await screen.findByRole("button", { name: "Disconnect" }));
+    fireEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: "Disconnect",
+      }),
+    );
+    expect(
+      await screen.findByText(
+        /Linear is disconnected here, but Linear did not confirm that it cancelled the access/,
+      ),
+    ).toBeDefined();
+    expect(
+      await screen.findByRole("button", { name: "Connect" }),
+    ).toBeDefined();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(mock.disconnect).toHaveBeenCalledTimes(1);
+  });
   it("requires an explicit company sign-in confirmation and confirms the service switch off", async () => {
     mock.role = "admin";
     mock.load.mockResolvedValue(catalog([gmail]));
