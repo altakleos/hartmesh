@@ -16,7 +16,7 @@ if os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("HARTMESH_VERIFY
     pytest.skip("requires the hosted connection qualification", allow_module_level=True)
 
 from _compose_browser_session import signed_in_browser, verify_image
-from _compose_connection_evidence import confirmed_browser_notice, fill_conversation_editor
+from _compose_connection_evidence import confirmed_browser_notice, fill_conversation_editor, registry_assignment_call
 from _compose_gateway_restart import start_gateway, stop_gateway
 from test_compose_instance_acceptance import activate, await_attempt, await_execution_ready, delegate, eventually, new_conversation, required
 from test_compose_instance_acceptance import compose as compose
@@ -208,11 +208,12 @@ def exercise_assignment(compose, session, agent, counts, evidence):
         calls = [entry["content"]["changes"] for entry in events]
         assert [c["outcome"] for c in calls] == ["sending", "made", "sending", "made", "refused"]
         assert calls[-1]["reason"] == "not-given"
-        assert all(c["origin"] == "assignment" and c["instance_id"] == agent["instance"]["id"] and c["connection_name"] == "notices" for c in calls)
-        assert all(set(c) <= {"outcome", "reason", "call_id", "connection_id", "connection_name", "instance_id", "origin", "package"} for c in calls)
-        assert len({c["connection_id"] for c in calls}) == 1
+        binding = calls[0]["connection_id"]
+        assert re.fullmatch(r"[0-9a-f]{64}", binding)
+        assert all(registry_assignment_call(c, instance_id=agent["instance"]["id"], connection_id=binding, name="notices") for c in calls)
         assert [calls[i]["call_id"] == calls[i + 1]["call_id"] for i in (0, 2)] == [True, True]
         assert len({calls[i]["call_id"] for i in (0, 2, 4)}) == 3
+        assignment["scope"] = calls[0]["scope"]
         assignment["outcomes"] = [c["outcome"] for c in calls]
         assignment["refusal"] = calls[-1]["reason"]
     finally:

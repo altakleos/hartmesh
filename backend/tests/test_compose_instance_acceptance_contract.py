@@ -627,6 +627,30 @@ def test_confirmed_history_allows_reloading_a_conversation_with_only_its_metadat
     assert opening_read_state({"metadata": successful, "history": failures}, editable=False) == "refused"
 
 
+def test_registry_assignment_receipt_accepts_only_the_issued_company_connection():
+    from _compose_connection_evidence import registry_assignment_call
+
+    expected = {"instance_id": "employee", "connection_id": "issued", "name": "notices"}
+    call = {"call_id": "read", "instance_id": "employee", "connection_id": "issued", "connection_name": "notices", "origin": "assignment", "scope": "company", "outcome": "refused", "reason": "not-given"}
+    assert registry_assignment_call(call, **expected)
+    assert registry_assignment_call({**call, "outcome": "made", "reason": None}, **expected)
+    assert not registry_assignment_call({**call, "package": "reports"}, **expected)
+    for key in call:
+        assert not registry_assignment_call({k: v for k, v in call.items() if k != key}, **expected)
+    for extra in (
+        {"scope": "personal"},
+        {"scope": None},
+        {"instance_id": "another"},
+        {"connection_id": "replaced"},
+        {"connection_name": "other"},
+        {"origin": "message"},
+        {"owner_user_id": "someone"},
+        {"service_id": "gmail"},
+        {"payload": "result"},
+    ):
+        assert not registry_assignment_call({**call, **extra}, **expected)
+
+
 def test_mounted_qualification_keeps_distinct_shared_and_device_receipts():
     workflow = yaml.safe_load((ROOT / ".github/workflows/compose-instances.yml").read_text(encoding="utf-8"))
     steps = next(iter(workflow["jobs"].values()))["steps"]
