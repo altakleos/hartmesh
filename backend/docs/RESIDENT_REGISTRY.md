@@ -12,9 +12,12 @@ storage enabled even when its seven planning keys are absent.
 There is no database schema change in this integration.
 
 Startup recovery freezes the retained original workspace graphs and rotates at
-most four per pass under one absolute deadline. Only an exact supported AI agent
-Home with missing or unchanged fenced attachment metadata is eligible. Home
-exclusion, provider reservations and sorted backing locks cover fresh identity,
+most four per pass under one absolute deadline. An exact supported AI agent Home
+with missing or unchanged fenced attachment metadata is eligible. A current-device
+original with a surviving primary and a verified missing member can also enter
+the idle Home closure path, before the strict census. This path requires the exact
+active claim or its committed host closure intent and checks for unfinished Work.
+Home exclusion, provider reservations and sorted backing locks cover fresh identity,
 root, local activity and borrowed complete durable-run checks. Pending creates,
 foreign inflight runs and ambiguous identities preserve the original evidence.
 The original graph survives the eligibility commit. A second validation-only

@@ -118,8 +118,8 @@ a task belongs in the web app; the receiving client resolves it with current acc
 Work shows starting, running, stopped and interrupted attempts, with explicit
 Resume. Attention routes questions to eligible people by name; a reply starts no run.
 If an idle synth workspace loses its network proxy, the Gateway can close its
-remaining resources after verifying their identities. The next turn can then
-start a fresh workspace using the synth's existing files.
+remaining resources after verifying their identities, including during startup.
+The next turn can start a fresh workspace using the synth's existing files.
 
 Qualified workspaces support the provider's restricted network and read-only
 Shared binding alongside Home, without publishing a sandbox or relay port.

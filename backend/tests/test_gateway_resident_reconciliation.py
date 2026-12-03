@@ -304,7 +304,7 @@ async def test_incomplete_original_graph_closes_only_for_its_idle_owner(executio
     module, app, host, attachments, adapter, claim = await build(execution, fixture, monkeypatch)
     _, admitted, _, sessions = execution
     # The graph reader independently proves the original proxy absent and all surviving identities exact.
-    original = object()
+    original = SimpleNamespace(attachment_id=claim.id, daemon_id=claim.host_id, incarnation=claim.incarnation, container_id=claim.container_id)
     bridge = SimpleNamespace(residents=SimpleNamespace(for_attachment=lambda _id: original))
     monkeypatch.setattr(host.provider, "_native_creation", bridge, raising=False)
     refusal = docker.ResidentGraphIncomplete(original, bridge)
@@ -334,7 +334,7 @@ async def test_incomplete_original_graph_closes_only_for_its_idle_owner(executio
         monkeypatch.setattr(attachments, "contain_host", changed)
 
     @asynccontextmanager
-    async def scope(_attachments, captured):
+    async def scope(_attachments, captured, *, deadline):
         async def contain(row):
             adapter.fence(row.container_id, row.id)
 
