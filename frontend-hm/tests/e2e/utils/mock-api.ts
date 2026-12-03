@@ -64,6 +64,10 @@ export type MockSkill = {
   enabled?: boolean;
 };
 
+export function isSkillsCollection(url: URL): boolean {
+  return url.pathname === "/api/skills";
+}
+
 export type MockMyFile = {
   path: string;
   name: string;
@@ -1493,7 +1497,7 @@ export function mockLangGraphAPI(page: Page, options?: MockAPIOptions) {
   });
 
   // Skills list — settings page and slash autocomplete
-  void page.route("**/api/skills", (route) => {
+  void page.route(isSkillsCollection, (route) => {
     if (route.request().method() === "GET") {
       return route.fulfill({
         status: 200,

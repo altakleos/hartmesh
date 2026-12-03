@@ -2640,6 +2640,8 @@ export function createZhCN(product: string): Translations {
       },
       skills: {
         provided: "已提供",
+        bundledPublic: "内置公共技能",
+        publicToggleScope: "启用或停用内置公共技能会影响此部署中的所有用户。",
         privateSkills: "个人",
         cloneProvided: "复制已提供技能",
         cloneTitle: "创建个人技能副本",

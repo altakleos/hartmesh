@@ -1,5 +1,6 @@
 """Management admission cannot be granted by admin or optional RBAC alone."""
 
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
@@ -23,20 +24,27 @@ from deerflow.config.app_config import AppConfig
         ("PUT", "/api/skills/example", {"enabled": True}),
     ],
 )
-def test_missing_provider_policy_denies_skill_mutation_before_storage(role, authorization, method, path, body, monkeypatch):
+def test_missing_provider_policy_denies_private_mutation_and_global_reload(role, authorization, method, path, body, monkeypatch):
     config = AppConfig.model_validate({"sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}, "authorization": {"enabled": authorization}})
     user = User(email="policy@example.com", password_hash="unused", system_role=role)
     app = make_authed_test_app(user_factory=lambda: user, bind_current_user=True, signed_in=True)
     app.dependency_overrides[get_config] = lambda: config
     app.include_router(skills.router)
-    storage = Mock(side_effect=AssertionError("Denied mutation reached storage"))
+    # A signed-in admin may toggle a bundled skill by its existing URL. The
+    # effective category must be read before refusing a private skill.
+    classify_toggle = role == "admin" and path == "/api/skills/example"
+    storage = Mock() if classify_toggle else Mock(side_effect=AssertionError("Denied mutation reached storage"))
+    storage.return_value.load_skills.return_value = [SimpleNamespace(name="example", category="custom")]
     refresh = Mock(side_effect=AssertionError("Denied reload reached cache"))
     monkeypatch.setattr(skills, "_get_user_skill_storage", storage)
     monkeypatch.setattr(skills, "refresh_skills_system_prompt_cache_async", refresh)
     with TestClient(app) as client:
         response = client.request(method, path, json=body)
     assert response.status_code == 403
-    storage.assert_not_called()
+    if classify_toggle:
+        storage.return_value.set_skill_enabled_state.assert_not_called()
+    else:
+        storage.assert_not_called()
     refresh.assert_not_called()
 
 

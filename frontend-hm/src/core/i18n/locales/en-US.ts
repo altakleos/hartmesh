@@ -2823,6 +2823,9 @@ export function createEnUS(product: string): Translations {
       },
       skills: {
         provided: "Provided",
+        bundledPublic: "Bundled public skill",
+        publicToggleScope:
+          "Turning a bundled public skill on or off affects everyone in this deployment.",
         privateSkills: "Private",
         cloneProvided: "Copy provided skill",
         cloneTitle: "Create a private skill copy",

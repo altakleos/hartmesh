@@ -1985,9 +1985,12 @@ in `config.yaml`, then restart the hosting runtime. Local MCP creation,
 reconfiguration, and activation additionally need an exact launch definition in
 `approved_local_mcp_definitions`; bundled capability names grant no approval.
 Ordinary use of enabled tools and personal remote MCP connections remains available.
-The UI reports effective operations, including ownership and host support. Global
-skill changes, managed integration installation, and global cache reloads remain
-operator operations. See [customer administration](backend/docs/CONFIGURATION.md#customer-administration).
+The UI reports effective operations, including ownership and host support.
+In **Settings → Skills → Provided**, signed-in administrators can turn bundled
+public skills on or off for everyone in the deployment. Members with access to
+Skills can check each skill’s status. The operator manages bundled packages,
+integration installation, and global cache reloads.
+See [customer administration](backend/docs/CONFIGURATION.md#customer-administration).
 
 When private skill management is delegated, authenticated owners can copy a
 Provided skill, import an archive, edit their private packages, restore history,

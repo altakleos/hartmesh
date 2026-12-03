@@ -2213,6 +2213,8 @@ export interface Translations {
     };
     skills: {
       provided: string;
+      bundledPublic: string;
+      publicToggleScope: string;
       privateSkills: string;
       cloneProvided: string;
       cloneTitle: string;
