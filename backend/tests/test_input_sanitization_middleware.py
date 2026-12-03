@@ -200,6 +200,8 @@ _FRAMEWORK_STRUCTURED_TAGS = [
     # via the {deferred_tools_section} / {mcp_routing_hints_section} placeholders.
     "mcp_routing_hints",
     "available-deferred-tools",
+    # Reconnect guidance comes from the lead agent's connection inventory.
+    "connections_needing_reconnect",
     # Framework-authored hidden HumanMessage that instructs the agent to keep
     # working (runtime/goal.py::make_goal_continuation_message).
     "goal_continuation",
