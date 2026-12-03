@@ -27,6 +27,14 @@ def build_mcp_tool_interceptors(
     target_logger: logging.Logger = logger,
 ) -> list[Any]:
     """Build OAuth, agent/user auth, context headers, then custom interceptors."""
+    from deerflow.mcp.service_connections import StoredConnectionDefinition, service_connection_interceptor
+
+    stored = [server for server in extensions_config.mcp_servers.values() if isinstance(server, StoredConnectionDefinition)]
+    if stored:
+        if len(extensions_config.mcp_servers) != 1 or (extensions_config.model_extra or {}).get("mcpInterceptors"):
+            raise ValueError("A stored service connection requires its own discovery client.")
+        return [service_connection_interceptor(stored[0])]
+
     interceptors: list[Any] = []
     oauth_interceptor = oauth_builder(extensions_config)
     if oauth_interceptor is not None:

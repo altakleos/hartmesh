@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 import yaml
+from support.ci_paths import trigger_paths
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _DOCKERFILE = _REPO_ROOT / "frontend-hm" / "Dockerfile"
@@ -48,6 +49,6 @@ def test_frontend_ci_checks_snapshot_before_install_and_runs_hartmesh() -> None:
     assert steps[1]["run"] == "python3 scripts/verify_frontend_isolation.py --revision HEAD"
     assert any("cd frontend-hm" in step.get("run", "") and "pnpm build" in step["run"] for step in steps)
     replay = (_REPO_ROOT / ".github/workflows/replay-e2e.yml").read_text(encoding="utf-8")
-    for trigger in ("frontend-hm/**", "backend/app/gateway/**", "contracts/**"):
-        assert replay.count(f'      - "{trigger}"') == 2
+    for event in ("push", "pull_request"):
+        assert {"frontend-hm/**", "backend/app/gateway/**", "contracts/**"} <= set(trigger_paths("replay-e2e.yml", event))
     assert "working-directory: frontend\n" not in replay

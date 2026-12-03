@@ -12,7 +12,7 @@ const SECTIONS = [
   { id: "channels" },
   { id: "integrations" },
   { id: "memory" },
-  { id: "tools" },
+  { id: "connections" },
   { id: "subagents" },
   { id: "skills" },
   { id: "about" },
@@ -34,6 +34,7 @@ describe("visibleSettingsSections", () => {
       "notification",
       "channels",
       "memory",
+      "connections",
       "about",
     ]);
   });
@@ -49,6 +50,7 @@ describe("visibleSettingsSections", () => {
       "notification",
       "channels",
       "memory",
+      "connections",
       "skills",
       "about",
     ]);

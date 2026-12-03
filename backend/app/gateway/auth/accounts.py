@@ -217,13 +217,16 @@ import sys
 import time
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 from app.gateway.auth.models import User
 from app.gateway.auth.repositories.sqlite import ReleasedAccount, SQLiteUserRepository
 from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
 from deerflow.persistence.user.access import LIMIT_ROLES, issuer_key, limited_role, local_account
+
+if TYPE_CHECKING:
+    from app.connections.service import ConnectionService
 
 logger = logging.getLogger(__name__)
 
@@ -666,6 +669,7 @@ class AccountsCommand:
         live_window_seconds: float | None = None,
         batches: Any | None = None,
         channel_connections: Any | None = None,
+        connection_service: ConnectionService | None = None,
         receipts: Any | None = None,
     ) -> None:
         self._users = users
@@ -675,6 +679,7 @@ class AccountsCommand:
         self._sweeps = sweeps
         self._batches = batches
         self._channel_connections = channel_connections
+        self._connection_service = connection_service
         self._receipts = receipts
         self._deadline: float | None = None
         self._live_window = LIVE_WINDOW_SECONDS if live_window_seconds is None else live_window_seconds
@@ -1452,6 +1457,25 @@ class AccountsCommand:
                 index = table(name, column("thread_id"))
                 await session.execute(delete(index).where(or_(index.c.thread_id.in_(ordinary), index.c.thread_id.in_(personal))))
 
+    def _remove_released_connections(self, db, account_id):
+        """Borrow the account writer. Only cancellable plaintext leaves this transaction."""
+        from sqlalchemy import delete, select
+
+        from app.connections.accounts import cancellation_for
+        from deerflow.persistence.service_connections.model import ServiceConnectionRow, ServiceSignInRow
+
+        owned = select(ServiceConnectionRow).where(ServiceConnectionRow.scope == "personal", ServiceConnectionRow.owner_user_id == account_id).order_by(ServiceConnectionRow.id).with_for_update()
+        rows = db.scalars(owned).all()
+        cancellations = []
+        for row in rows:
+            if self._connection_service is not None:
+                cancellation = cancellation_for(self._connection_service, row, db)
+                if cancellation:
+                    cancellations.append(cancellation)
+            db.delete(row)
+        db.execute(delete(ServiceSignInRow).where(ServiceSignInRow.user_id == account_id))
+        return len(rows), cancellations
+
     async def release_seat(self, identity, account):
         """Retain account rows; host cleanup empties the marked Space in a later pass."""
         from sqlalchemy import or_, select
@@ -1564,6 +1588,16 @@ class AccountsCommand:
             # The Gateway's next pass deletes them; nobody can read them any more.
             counts["conversations"] = {"to_delete": await ownership.conversations_left_empty(session, account_id)}
             await self._purge_released_search_rows(session, account_id, gone)
+            deleted_connections, cancellations = await session.run_sync(self._remove_released_connections, account_id)
+        # Cancellation cannot interfere with the account transaction or cancel
+        # a credential when an unrelated release step rolls back.
+        cancelled = 0
+        if cancellations:
+            from app.connections.accounts import cancel_access
+
+            results = await asyncio.gather(*(cancel_access(item) for item in cancellations), return_exceptions=True)
+            cancelled = sum(result is True for result in results)
+        counts["connections"] = {"deleted": deleted_connections, "cancelled": cancelled}
         # A retry still reaches unfinished work cleanup after the durable release.
         released = {"command": "release-seat", "released": account_id, **counts, "space": slot}
         try:
@@ -1986,6 +2020,7 @@ async def _run(
     subjects: list[str] | None = None,
     account_id: str | None = None,
 ) -> dict[str, Any]:
+    from app.connections.service import build_service
     from deerflow.config import get_app_config
     from deerflow.persistence.channel_connections import ChannelConnectionRepository
     from deerflow.persistence.engine import close_engine, get_session_factory, init_engine_from_config
@@ -2012,6 +2047,7 @@ async def _run(
             runs=RunRepository(session_factory),
             batches=SubagentBatchRepository(session_factory),
             channel_connections=ChannelConnectionRepository(session_factory),
+            connection_service=await asyncio.to_thread(build_service, config) if command == "release-seat" else None,
             wait_seconds=wait_seconds,
             **deployment_options(config),
         )

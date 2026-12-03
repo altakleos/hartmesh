@@ -34,6 +34,9 @@ rs.mock("@/core/features", () => ({
   }),
 }));
 
+rs.mock("@/components/workspace/connections/attention", () => ({
+  ConnectionAttention: () => null,
+}));
 rs.mock("@/core/features/hooks", () => ({
   useCustomerAdministration: () => ({
     localSkillManagement: presentation.localSkillManagement,
@@ -115,7 +118,7 @@ describe("SettingsDialog", () => {
     const names = tabNames();
     for (const label of [
       sections.skills,
-      sections.tools,
+      enUS.connections.section,
       sections.subagents,
       sections.integrations,
       sections.channels,
@@ -134,14 +137,18 @@ describe("SettingsDialog", () => {
     const names = tabNames();
     for (const hidden of [
       sections.skills,
-      sections.tools,
       sections.subagents,
       sections.integrations,
     ]) {
       expect(names).not.toContain(hidden);
     }
     // What is a person's own stays theirs.
-    for (const kept of [sections.channels, sections.memory, sections.account]) {
+    for (const kept of [
+      enUS.connections.section,
+      sections.channels,
+      sections.memory,
+      sections.account,
+    ]) {
       expect(names).toContain(kept);
     }
   });
@@ -151,11 +158,7 @@ describe("SettingsDialog", () => {
     presentation.localSkillManagement = true;
     renderDialog();
     expect(tabNames()).toContain(sections.skills);
-    for (const hidden of [
-      sections.tools,
-      sections.subagents,
-      sections.integrations,
-    ]) {
+    for (const hidden of [sections.subagents, sections.integrations]) {
       expect(tabNames()).not.toContain(hidden);
     }
   });

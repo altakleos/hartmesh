@@ -1,8 +1,7 @@
 name: Docker acceptance
 
 on:
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_call:
   push:
     branches: [main]
   workflow_dispatch:

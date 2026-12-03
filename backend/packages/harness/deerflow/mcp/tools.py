@@ -1140,6 +1140,11 @@ def _prepare_server_client(
             {"Authorization": initial_oauth_header},
         )
 
+    from deerflow.mcp.service_connections import StoredConnectionDefinition, prepare_service_client
+
+    if isinstance(server_cfg, StoredConnectionDefinition):
+        prepare_service_client(server_cfg, connection)
+
     client = client_cls(
         {server_name: connection},
         tool_interceptors=tool_interceptors,
@@ -1240,9 +1245,15 @@ def _wrap_discovered_server_tools(
     """
     server_cfg = extensions_config.mcp_servers.get(server_name)
     transport = connection.get("transport", "stdio")
+    from deerflow.mcp.service_connections import StoredConnectionDefinition, include_service_tool
+
     current_server_tools: list[BaseTool] = []
 
     for tool in raw_discovery.tools:
+        prefix = f"{server_name}_"
+        original_name = tool.name[len(prefix) :] if tool_name_prefix and tool.name and tool.name.startswith(prefix) else tool.name
+        if isinstance(server_cfg, StoredConnectionDefinition) and not include_service_tool(server_cfg, original_name, tool):
+            continue
         if not _VALID_MCP_TOOL_NAME.fullmatch(tool.name or ""):
             logger.warning(
                 "Dropping MCP tool from server '%s' with invalid name %r: tool names must match %s. A name outside this charset cannot be bound as a function tool and could forge prompt structure when listed as a deferred tool.",
@@ -1252,8 +1263,6 @@ def _wrap_discovered_server_tools(
             )
             continue
         tag_mcp_tool(tool, server_name=server_name, transport=transport)
-        prefix = f"{server_name}_"
-        original_name = tool.name[len(prefix) :] if tool_name_prefix and tool.name.startswith(prefix) else tool.name
         routing = resolve_effective_mcp_routing(server_cfg, original_name)
         if routing.get("mode") != "off":
             tag_mcp_routing(tool, routing)

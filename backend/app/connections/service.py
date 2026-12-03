@@ -1,0 +1,544 @@
+"""Installation setup, operator diagnostics and authorization-scoped views of connections."""
+
+from __future__ import annotations
+
+import logging
+import os
+import re
+from collections import Counter, defaultdict
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from sqlalchemy import create_engine, delete, event, func, or_, select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from sqlalchemy.orm import sessionmaker
+
+from app.connections.cipher import connections_cipher
+from app.connections.store import ConnectionRefusal, ConnectionStore, unavailable
+from app.gateway.provider_keys.cipher import WrappingKeyInvalid
+from deerflow.config.extensions_config import ExtensionsConfig, read_raw_extensions_config
+from deerflow.mcp.service_catalog import ServiceEntry, load_service_catalog
+from deerflow.persistence.agents.sql import get_sync_sessionmaker
+from deerflow.persistence.json_compat import dumps_json_safe
+from deerflow.persistence.service_connections.model import ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow
+from deerflow.utils.time import coerce_iso
+
+logger = logging.getLogger("app.connections")
+_BLOCKED_SETUP = frozenset({"needed", "unreadable", "refused", "address-changed"})
+
+
+def _iso(value):
+    return coerce_iso(value) if value is not None else None
+
+
+def _return_address(base):
+    if not isinstance(base, str):
+        return None
+    try:
+        parts = urlsplit(base)
+        host = parts.hostname or ""
+    except ValueError:
+        return None
+    if (
+        parts.scheme != "https"
+        or parts.netloc.lower() != host
+        or parts.path not in ("", "/")
+        or parts.query
+        or parts.fragment
+        or len(host) > 253
+        or "." not in host
+        or not re.search("[a-z]", host)
+        or not all(re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", part) for part in host.split("."))
+    ):
+        return None
+    return f"https://{host}/api/connections/callback"
+
+
+def _raw_extensions():
+    path = ExtensionsConfig.resolve_config_path()
+    return read_raw_extensions_config(path) if path else {}
+
+
+def _unknown(identifier, *, client=False):
+    operator = f"no client key {identifier} in this release's catalogue" if client else f"no service has the id {identifier} in this release's catalogue"
+    return ConnectionRefusal("service-unknown", "This service is not on the list of services.", status=404, operator_message=operator)
+
+
+def _insert(session, model):
+    return (sqlite_insert if session.get_bind().dialect.name == "sqlite" else pg_insert)(model)
+
+
+@dataclass
+class _Snapshot:
+    switches: dict = field(default_factory=dict)
+    clients: dict = field(default_factory=dict)
+    by_service: dict = field(default_factory=lambda: defaultdict(list))
+    # These values describe the wrapping key used, never the cleartext.
+    client_keys: dict = field(default_factory=dict)
+    connection_keys: dict = field(default_factory=dict)
+
+
+def _key_state(value):
+    if value is None:
+        return "unreadable"
+    return "previous" if value.under_previous else "current"
+
+
+class ConnectionService:
+    def __init__(self, store: ConnectionStore, *, verification: bool, return_address: str | None, secret: str, read_extensions: Callable, owned_engine=None, product_name=None):
+        self.catalog = store.catalog
+        self.store = store
+        store.return_address = return_address
+        if product_name:
+            store.product_name = product_name
+        self._owned_engine = owned_engine
+        self.verification = verification
+        self.return_address = return_address
+        self.secret = secret
+        self.read_extensions = read_extensions
+        self.reason = None
+        if secret != "set":
+            self.reason = "no-secret"
+        elif store.sessions is None:
+            self.reason = "no-database"
+        elif not return_address:
+            self.reason = "no-public-host"
+        self._valid = {entry.id: entry for entry in self.catalog.valid_entries()}
+        self._offered = {entry.id: entry for entry in self.catalog.entries()}
+        self._siblings = defaultdict(list)
+        for entry in self._valid.values():
+            self._siblings[entry.client_key].append(entry)
+
+    def close(self):
+        if self._owned_engine is not None:
+            self._owned_engine.dispose()
+
+    def _snapshot(self, user_id=None, *, operator=False, company=True, service_id=None, session=None):
+        if self.store.sessions is None:
+            return _Snapshot()
+        if session is None:
+            with self.store.transaction() as read_session:
+                result = self._snapshot(user_id, operator=operator, company=company, service_id=service_id, session=read_session)
+                read_session.expunge_all()
+                return result
+        result = _Snapshot(
+            switches={row.service_id: row for row in session.scalars(select(ConnectionServiceRow))},
+            clients={row.client_key: row for row in session.scalars(select(ConnectionClientRow))},
+        )
+        connections = select(ServiceConnectionRow)
+        if not operator:
+            owned = (ServiceConnectionRow.scope == "personal") & (ServiceConnectionRow.owner_user_id == user_id)
+            connections = connections.where(or_(owned, ServiceConnectionRow.scope == "company") if company else owned)
+        if service_id is not None:
+            connections = connections.where(ServiceConnectionRow.service_id == service_id)
+        for row in session.scalars(connections):
+            result.by_service[row.service_id].append(row)
+            if self.store.cipher:
+                result.connection_keys[row.id] = [_key_state(opened) for _, _, opened in self.store.inspect_credentials(row)]
+        for client in result.clients.values():
+            if client.client_secret_enc is not None and self.store.cipher:
+                result.client_keys[client.client_key] = _key_state(self.store.inspect_client(client))
+        return result
+
+    def _setup_state(self, entry, snap):
+        if entry is None or entry.client is None:
+            return None
+        row = snap.clients.get(entry.client_key)
+        if entry.client == "registered":
+            return "registered" if row else "registers"
+        if not row:
+            return "needed"
+        if snap.client_keys.get(entry.client_key) not in {"current", "previous"}:
+            return "unreadable"
+        if row.refused_at:
+            return "refused"
+        if row.redirect_uri != self.return_address:
+            return "address-changed"
+        return "ready"
+
+    def _service_status(self, identifier, snap):
+        if identifier not in self._valid:
+            return "no-longer-offered"
+        if not self._offered.get(identifier):
+            return "unverified"
+        switch = snap.switches.get(identifier)
+        if not switch or not switch.enabled:
+            return "off"
+        return "being-set-up" if self._setup_state(self._valid[identifier], snap) in _BLOCKED_SETUP else "on"
+
+    def _state(self, row, snap):
+        entry = self._offered.get(row.service_id)
+        unreadable = "unreadable" in snap.connection_keys.get(row.id, ())
+        if row.method == "sign-in" and entry and entry.client == "provided":
+            client = snap.clients.get(entry.client_key)
+            unreadable |= bool(client and client.client_id == row.client_id and snap.client_keys.get(entry.client_key) == "unreadable")
+        reason = "secret-unreadable" if unreadable else row.state_reason
+        state = "needs-reconnect" if unreadable else row.state
+        switch = snap.switches.get(row.service_id)
+        if entry is None:
+            state = "no-longer-offered"
+        elif not switch or not switch.enabled:
+            state = "switched-off"
+        return state, reason
+
+    def _service_setup(self, entry: ServiceEntry, snap):
+        if entry.client is None:
+            return None
+        row = snap.clients.get(entry.client_key)
+        scopes = list(dict.fromkeys(scope for sibling in self._siblings[entry.client_key] for scope in sibling.scopes))
+        return {
+            "client_key": entry.client_key,
+            **({"client_id": row.client_id} if row and entry.client == "provided" else {}),
+            "client": entry.client,
+            "state": self._setup_state(entry, snap),
+            "set_by": row.set_by if row and row.source != "registered" else None,
+            "set_at": _iso(row.set_at) if row else None,
+            "setup_guide": entry.setup_guide,
+            "scopes": scopes,
+        }
+
+    def _agent_count(self, row):
+        from deerflow.agent_instances.connections import catalogue_recipients
+        from deerflow.persistence.agent_instances.model import AgentInstanceRow
+
+        raw = self.read_extensions()
+        if not raw.get("agentConnections", {}).get("agents"):
+            return 0
+        ids = catalogue_recipients(raw, row.id)
+        if not ids:
+            return 0
+        with self.store.transaction() as session:
+            return session.scalar(select(func.count()).select_from(AgentInstanceRow).where(AgentInstanceRow.id.in_(ids), AgentInstanceRow.status != "deleted"))
+
+    def _connection_view(self, row, snap, administrator):
+        is_company = row.scope == "company"
+        state, reason = self._state(row, snap)
+        if is_company and not administrator:
+            return {"state": state} if state not in {"switched-off", "no-longer-offered"} else None
+        entry = self._offered.get(row.service_id)
+        return {
+            "state": state,
+            "state_reason": reason,
+            "state_since": _iso(row.state_since),
+            "connected_at": _iso(row.connected_at),
+            "last_ok_at": _iso(row.last_ok_at),
+            "account_label": row.account_label,
+            "connected_by": row.connected_by if is_company else None,
+            "method": row.method,
+            "can_cancel_at_service": bool(entry and entry.revocation_endpoint),
+            "agent_count": self._agent_count(row) if is_company else None,
+        }
+
+    def _view(self, identifier, user_id, administrator, snap):
+        entry = self._offered.get(identifier)
+        switch = snap.switches.get(identifier)
+        rows = snap.by_service.get(identifier, ())
+        company = next((row for row in rows if row.scope == "company"), None)
+        personal = next((row for row in rows if row.scope == "personal" and row.owner_user_id == user_id), None)
+        view = {
+            "service_id": identifier,
+            "name": entry.name if entry else identifier,
+            "description": entry.description.model_dump() if entry else None,
+            "category": entry.category if entry else None,
+            "icon": entry.icon if entry else None,
+            "offered": entry.kinds.model_dump() if entry else {"personal": None, "company": None},
+            "limited": {kind: bool(entry and getattr(entry.tools, kind) is not None) for kind in ("company", "personal", "shared_synth")},
+            "status": self._service_status(identifier, snap),
+            "personal": self._connection_view(personal, snap, administrator) if personal else None,
+            "company": self._connection_view(company, snap, administrator) if company else None,
+        }
+        if administrator:
+            view.update(
+                enabled_by=switch.enabled_by if switch else None,
+                enabled_at=_iso(switch.enabled_at) if switch else None,
+                unverified=bool(entry and not entry.verified),
+                setup=self._service_setup(entry, snap) if entry else None,
+                key_fields=[field.model_dump(include={"name", "label", "secret"}) for field in entry.key_fields] if entry and entry.key_fields else None,
+            )
+        return view
+
+    def service_view(self, service_id, user_id, administrator):
+        snap = self._snapshot(user_id, service_id=service_id)
+        return self._view(service_id, user_id, administrator, snap)
+
+    def feature(self, user_id, administrator):
+        snap = self._snapshot(user_id, company=administrator)
+        attention = 0
+        for identifier, rows in snap.by_service.items():
+            setup = self._setup_state(self._offered.get(identifier), snap)
+            for row in rows:
+                state, reason = self._state(row, snap)
+                if state == "needs-reconnect" and (administrator or (reason != "secret-unreadable" and setup not in _BLOCKED_SETUP)):
+                    attention += 1
+        if administrator:
+            attention += len({entry.client_key for entry in self._offered.values() if self._setup_state(entry, snap) == "refused"})
+        return {"enabled": self.reason is None, "reason": self.reason, "verification": self.verification, "attention": attention}
+
+    def services(self):
+        snap = self._snapshot(operator=True)
+        names = self.read_extensions().get("mcpServers", {})
+        result = []
+        for identifier in sorted(self._valid.keys() | snap.by_service.keys()):
+            entry, switch = self._valid.get(identifier), snap.switches.get(identifier)
+            client = snap.clients.get(entry.client_key) if entry else None
+            rows = snap.by_service.get(identifier, ())
+            result.append(
+                {
+                    "service_id": identifier,
+                    "name": entry.name if entry else identifier,
+                    "in_catalogue": entry is not None,
+                    "status": self._service_status(identifier, snap),
+                    "kinds": entry.kinds.model_dump() if entry else {"personal": None, "company": None},
+                    "client_key": entry.client_key if entry else None,
+                    "client": entry.client if entry else None,
+                    "enabled": bool(switch and switch.enabled),
+                    "enabled_by": switch.enabled_by if switch else None,
+                    "enabled_at": _iso(switch.enabled_at) if switch else None,
+                    "setup": self._setup_state(entry, snap),
+                    "set_by": client.set_by if client else None,
+                    "set_at": _iso(client.set_at) if client else None,
+                    "connections": {"company": sum(row.scope == "company" for row in rows), "personal": sum(row.scope == "personal" for row in rows), "needs_reconnect": sum(self._state(row, snap)[0] == "needs-reconnect" for row in rows)},
+                    "name_taken_by": next((name for name in (identifier, "my_" + identifier) if name in names), None) if entry else None,
+                }
+            )
+        return {"services": result}
+
+    def status(self):
+        return self._status(self._snapshot(operator=True))
+
+    def _status(self, snap):
+        switch_counts = dict.fromkeys(("on", "off", "being_set_up", "unreadable", "refused"), 0)
+        for identifier, entry in self._valid.items():
+            state, setup = self._service_status(identifier, snap), self._setup_state(entry, snap)
+            switch_counts["on" if state in {"on", "being-set-up"} else "off"] += 1
+            switch_counts["being_set_up"] += int(state == "being-set-up")
+            if setup in {"unreadable", "refused"}:
+                switch_counts[setup] += 1
+        connections = {"company": 0, "personal": 0}
+        by_state = dict.fromkeys(("connected", "needs_reconnect", "switched_off", "no_longer_offered"), 0)
+        attention = []
+        for identifier, rows in snap.by_service.items():
+            for row in rows:
+                state, reason = self._state(row, snap)
+                connections[row.scope] += 1
+                by_state[state.replace("-", "_")] += 1
+                if state != "connected":
+                    service_state = self._service_status(identifier, snap)
+                    attention.append(
+                        {
+                            "connection": row.id,
+                            "service_id": identifier,
+                            "scope": row.scope,
+                            "owner": row.owner_user_id,
+                            "state": row.state,
+                            "state_reason": reason,
+                            "state_since": _iso(row.state_since),
+                            "last_ok_at": _iso(row.last_ok_at),
+                            "last_error_at": _iso(row.last_error_at),
+                            "service_state": {"being-set-up": "on", "unverified": "no-longer-offered"}.get(service_state, service_state),
+                        }
+                    )
+        attention.sort(key=lambda item: (item["state_since"], item["connection"]))
+        values = Counter(snap.client_keys.values())
+        for states in snap.connection_keys.values():
+            values.update(states)
+        return {
+            "sign_in": "ready" if self.reason is None else "unavailable",
+            "reason": self.reason,
+            "return_address": self.return_address,
+            "secret": self.secret,
+            "services": switch_counts,
+            "connections": connections,
+            "by_state": by_state,
+            "values": {name: values[name] if self.store.cipher else None for name in ("current", "previous", "unreadable")},
+            "attention": attention[:200],
+        }
+
+    def set_enabled(self, service_id, enabled, actor, *, operator=False):
+        if not operator and self.reason in {"no-secret", "no-database"}:
+            raise unavailable(self.reason)
+        if self.store.sessions is None:
+            raise unavailable("no-database")
+        entry = self._offered.get(service_id)
+        with self.store.transaction(write=True) as session:
+            count = session.scalar(select(func.count()).select_from(ServiceConnectionRow).where(ServiceConnectionRow.service_id == service_id))
+            if entry is None:
+                if not operator:
+                    raise _unknown(service_id)
+                if service_id in self._valid:
+                    if enabled:
+                        raise ConnectionRefusal("service-unknown", "This service is not on the list of services.", status=404, operator_message=f"unverified: {service_id} has not been verified in this release and is not offered")
+                elif not count:
+                    raise _unknown(service_id)
+                elif enabled:
+                    raise ConnectionRefusal(
+                        "no-longer-offered", f"{service_id} is no longer offered. You can only disconnect it.", operator_message=f"no-longer-offered: {service_id} is not in this release's catalogue; its connections can only be disconnected"
+                    )
+            now = datetime.now(UTC)
+            if enabled:
+                names = self.read_extensions().get("mcpServers", {})
+                taken = next((name for name in (service_id, "my_" + service_id) if name in names), None)
+                if taken:
+                    raise ConnectionRefusal(
+                        "name-taken",
+                        f'A connection added by address is already called {taken}. Remove it under "Add by address", or add it again under another name, then try again.',
+                        name=taken,
+                        operator_message=f'name-taken: the company connection "{taken}" added by address uses the name of this service; '
+                        "remove it or add it again under another name in Settings > Connections > Add by address, then run enable again",
+                    )
+                statement = _insert(session, ConnectionServiceRow).values(service_id=service_id, enabled=True, enabled_by=actor, enabled_at=now)
+                statement = statement.on_conflict_do_update(index_elements=["service_id"], set_={"enabled": True, "enabled_by": actor, "enabled_at": now}, where=ConnectionServiceRow.enabled.is_(False))
+            else:
+                statement = update(ConnectionServiceRow).where(ConnectionServiceRow.service_id == service_id, ConnectionServiceRow.enabled.is_(True)).values(enabled=False, enabled_by=actor, enabled_at=now)
+            changed = session.scalar(statement.returning(ConnectionServiceRow.service_id)) is not None
+            snap = self._snapshot(actor, service_id=service_id, session=session)
+            if operator:
+                verdict = "enabled" if enabled else "disabled"
+                return {"service_id": service_id, "verdict": verdict if changed else "already_" + verdict, "setup": self._setup_state(entry, snap), "connections": count if changed else 0}
+            return self._view(service_id, actor, True, snap)
+
+    def _client_services(self, client_key, operator):
+        entries = self._siblings.get(client_key, ())
+        if not entries or not operator and not any(self._offered.get(entry.id) for entry in entries):
+            raise _unknown(client_key, client=True)
+        return entries
+
+    def _affected(self, session, entries, client_id):
+        return session.scalar(
+            select(func.count()).select_from(ServiceConnectionRow).where(ServiceConnectionRow.service_id.in_([entry.id for entry in entries]), ServiceConnectionRow.client_id == client_id, ServiceConnectionRow.method == "sign-in")
+        )
+
+    def set_client(self, client_key, client_id, client_secret, actor, *, operator=False):
+        if self.reason:
+            raise unavailable(self.reason)
+        entries = self._client_services(client_key, operator)
+        if entries[0].client != "provided":
+            error = _unknown(client_key, client=True)
+            if entries[0].client == "registered":
+                error.operator_message = f"{client_key} registers itself automatically; it has no client to set"
+            raise error
+        if not isinstance(client_id, str) or not client_id.isprintable() or len(client_id) > 255 or client_secret is not None and (not isinstance(client_secret, str) or not client_secret.isprintable() or len(client_secret) > 1000):
+            raise ConnectionRefusal(
+                "invalid-input", "The client ID and the client secret must each be one line of printable characters.", status=422, operator_message="the client ID and the client secret must each be one line of printable characters"
+            )
+        variable = f"connection-client:{client_key}:secret"
+        with self.store.transaction(write=True) as session:
+            now = datetime.now(UTC)
+            created = False
+            if client_secret is not None:
+                encrypted = self.store.cipher.wrap(variable, client_secret)
+                insert = (
+                    _insert(session, ConnectionClientRow)
+                    .values(client_key=client_key, client_id=client_id, client_secret_enc=encrypted, source="provided", redirect_uri=self.return_address, set_by=actor, set_at=now, refused_at=None)
+                    .on_conflict_do_nothing(index_elements=["client_key"])
+                )
+                created = session.scalar(insert.returning(ConnectionClientRow.client_key)) is not None
+            row = session.scalar(select(ConnectionClientRow).where(ConnectionClientRow.client_key == client_key).with_for_update())
+            opened = self.store.inspect_client(row) if row else None
+            if client_secret is None and (not row or row.client_id != client_id or not opened):
+                cause = {"cause": "secret-unreadable"} if row and row.client_id == client_id and not opened else {}
+                raise ConnectionRefusal(
+                    "setup-needed",
+                    f"{entries[0].name} is not set up on this installation right now. An administrator can set it up in Settings, Connections.",
+                    operator_message=f"setup-needed: standard input is empty and {client_key} has no stored secret that can be read for this client ID; give the secret on standard input",
+                    **cause,
+                )
+            affected = self._affected(session, entries, row.client_id) if row.client_id != client_id else 0
+            same = row.client_id == client_id and row.redirect_uri == self.return_address and not row.refused_at and opened is not None and (client_secret is None or opened.key == client_secret)
+            verdict = "set" if created else "unchanged" if same else "replaced"
+            if not created and (not operator or not same or opened.under_previous):
+                row.client_id, row.redirect_uri, row.set_by, row.set_at, row.refused_at = client_id, self.return_address, actor, now, None
+                row.client_secret_enc = self.store.cipher.wrap(variable, client_secret if client_secret is not None else opened.key)
+            if operator:
+                return {"client_key": client_key, "services": [e.id for e in entries], "client_id": client_id, "verdict": verdict, "connections": affected}
+            return {"client_key": client_key, "client_id": client_id, "source": "provided", "set_by": row.set_by, "set_at": _iso(row.set_at), "redirect_uri": row.redirect_uri}
+
+    def clear_client(self, client_key, *, operator=False):
+        if self.reason in {"no-secret", "no-database"}:
+            raise unavailable(self.reason)
+        entries = self._client_services(client_key, operator)
+        with self.store.transaction(write=True) as session:
+            row = session.execute(delete(ConnectionClientRow).where(ConnectionClientRow.client_key == client_key).returning(ConnectionClientRow.client_id, ConnectionClientRow.source)).first()
+            affected = self._affected(session, entries, row.client_id) if row and row.source == "provided" else 0
+        if operator:
+            return {"client_key": client_key, "services": [e.id for e in entries], "verdict": "cleared" if row else "already_clear", "connections": affected}
+        return None
+
+    def startup(self):
+        changed = self.store.sweep()
+        if changed:
+            logger.info("connections: rewrapped %d value(s) under HARTMESH_PROVIDER_KEYS_SECRET", changed)
+        unverified = ", ".join(entry.id for entry in self._valid.values() if not entry.verified)
+        if self.verification:
+            logger.info("connections: VERIFICATION MODE (HARTMESH_CONNECTION_VERIFY=on): UNVERIFIED ENTRIES ARE OFFERED: %s; this installation must not serve a customer", unverified)
+        elif unverified:
+            logger.info("connections: not offered until verified: %s", unverified)
+        snap = self._snapshot(operator=True)
+        status = self._status(snap)
+        total = sum(status["connections"].values())
+        count = _count(total, "connection")
+        if self.reason == "no-secret":
+            bad = "is not set" if self.secret == "absent" else "is shorter than 32 characters"
+            summary = f"not started, nothing can be connected (HARTMESH_PROVIDER_KEYS_SECRET {bad}); {count} kept"
+        elif self.reason == "no-database":
+            summary = "not started (the database is neither PostgreSQL nor SQLite)"
+        elif self.reason == "no-public-host":
+            summary = f"on, no sign-in (HARTMESH_PUBLIC_HOST is not a public host name); {count}"
+        else:
+            needs = status["by_state"]["needs_reconnect"]
+            summary = f"on, return address {self.return_address}; {_count(status['services']['on'], 'service')} on, {status['services']['being_set_up']} being set up; {count}, {needs} {'needs' if needs == 1 else 'need'} reconnecting"
+        if status["values"]["unreadable"]:
+            clients = sum(state == "unreadable" for state in snap.client_keys.values())
+            connections = sum("unreadable" in states for states in snap.connection_keys.values())
+            summary += f"; {_count(connections, 'connection')} and {_count(clients, 'client')} unreadable under this secret"
+        logger.info("connections: %s", summary)
+
+
+def _count(n, noun):
+    return f"{n} {noun}" if n == 1 else f"{n} {noun}s"
+
+
+def build_service(config, *, environ=None, sessions=None, catalog=None, read_extensions=None, existing_only=False):
+    env = os.environ if environ is None else environ
+    try:
+        cipher = connections_cipher(env)
+        secret = "set" if cipher else "absent"
+    except WrappingKeyInvalid:
+        cipher, secret = None, "invalid"
+    owned_engine = None
+    database = getattr(config, "database", None)
+    if getattr(database, "backend", None) in {"sqlite", "postgres"} and sessions is None:
+        url = database.app_sync_sqlalchemy_url
+        if existing_only and database.backend == "sqlite":
+            # SQLite's rw URI also closes the removal race between this check
+            # and the command actually opening its database connection.
+            path = Path(database.app_sqlite_path).resolve()
+            if not path.is_file():
+                raise ConnectionRefusal("sign-in-unavailable", "The connections database is unavailable.", status=503, operator_message="the database cannot be reached: the configured SQLite file does not exist")
+            url = f"sqlite:///{path.as_uri()}?mode=rw&uri=true"
+            owned_engine = create_engine(url, connect_args={"timeout": 30}, json_serializer=dumps_json_safe)
+
+            @event.listens_for(owned_engine, "connect")
+            def enforce_foreign_keys(dbapi_connection, _record):
+                dbapi_connection.execute("PRAGMA foreign_keys=ON").close()
+
+            sessions = sessionmaker(owned_engine, expire_on_commit=False)
+        else:
+            sessions = get_sync_sessionmaker(url)
+    settings = getattr(config, "connection_sign_in", None)
+    verification = getattr(settings, "verification", False) is True
+    from deerflow.config.product_identity import identity_for
+
+    return ConnectionService(
+        ConnectionStore(sessions, cipher, catalog or load_service_catalog(verification=verification)),
+        verification=verification,
+        return_address=_return_address(getattr(settings, "public_base_url", None)),
+        secret=secret,
+        read_extensions=read_extensions or _raw_extensions,
+        owned_engine=owned_engine,
+        product_name=identity_for(config)["name"],
+    )

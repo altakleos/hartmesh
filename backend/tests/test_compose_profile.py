@@ -95,6 +95,7 @@ EMPTY_DEFAULT_KEYS = {"HARTMESH_PRIVATE_ENDPOINTS"}
 # scripts. See tests/test_compose_operator_models.py.
 PASSTHROUGH_KEYS = {
     "HARTMESH_AGENT_CONNECTIONS",
+    "HARTMESH_CONNECTION_VERIFY",
     "HARTMESH_SYNTHS_PER_USER",
     "HARTMESH_BATCHES",
     "HARTMESH_TELEGRAM",
@@ -121,12 +122,11 @@ SIGN_ON_KEYS = {"HARTMESH_SIGN_ON_ISSUER", "HARTMESH_SIGN_ON_CLIENT_ID", "HARTME
 LOCAL_PASSWORDS_KEY = "HARTMESH_LOCAL_PASSWORDS"
 MODE_KEYS = SIGN_ON_KEYS | {LOCAL_PASSWORDS_KEY, "HARTMESH_LOCAL_REGISTRATION"}
 MEMORY_MIB = {"gateway": 1088, "frontend": 384, "nginx": 128, "postgres": 768, "redis": 256, "searxng": 256}
-# The sandbox image's own service switches (its entrypoint compares each to the
-# string "true"): the profile ships every sandbox with the browser, VNC,
-# Jupyter, code-server and the Node REPL off (README: "Slim services profile").
-SLIM_SANDBOX_SERVICES = {
+# The image's service switches and the Python API server's boot-time kernel pool.
+SLIM_SANDBOX_ENV = {
     "DISABLE_BROWSER": "true",
     "DISABLE_JUPYTER": "true",
+    "JUPYTER_POOL_SIZE": "0",
     "DISABLE_CODE_SERVER": "true",
     "DISABLE_VNC": "true",
     "DISABLE_MCP_BROWSER": "true",
@@ -151,6 +151,13 @@ NGINX_VARIABLES = {
     "$loopback_port",
     "$request_method",
     "$request_uri",
+    # Protect the callback query while logging safe upstream failure diagnostics.
+    "$uri",
+    "$log_connection_request",
+    "$server_protocol",
+    "$upstream_status",
+    "$time_local",
+    "$status",
 }
 _BARE_VARIABLE = re.compile(r"\$[a-z_]+")
 _ENV_REFERENCE = re.compile(r"\$\{([A-Z_][A-Z0-9_]*)")
@@ -343,17 +350,15 @@ def test_cpu_quotas_are_six_on_the_four_vcpu_guest(compose: dict) -> None:
 
 def test_template_runs_the_slim_services_profile_in_two_slots(compose: dict) -> None:
     """The ceiling in config.yaml is the one the compose budget pays for, and the
-    sandbox image's service switches are exact strings: its entrypoint compares
-    each to "true", and the harness types the mapping as str -> str, so a bare
-    YAML boolean would refuse to load."""
-    template = yaml.safe_load(TEMPLATE.read_text(encoding="utf-8"))
+    sandbox environment must carry each value as a string."""
+    source = TEMPLATE.read_text(encoding="utf-8")
+    template = yaml.safe_load(source)
     sandbox = template["sandbox"]
     assert sandbox["replicas"] == SANDBOX_SLOTS, "one slot per 1 GiB sandbox the budget fits (README: Memory budget)"
     assert sandbox["idle_timeout"] == 1800, "a follow-up half an hour later still finds its sandbox warm"
-    assert sandbox["environment"] == SLIM_SANDBOX_SERVICES
-    assert all(value == "true" and isinstance(value, str) for value in sandbox["environment"].values())
-    for key in SLIM_SANDBOX_SERVICES:
-        assert re.search(rf'^\s+{key}: "true"$', TEMPLATE.read_text(encoding="utf-8"), flags=re.MULTILINE), f"{key} must be the quoted string true"
+    assert sandbox["environment"] == SLIM_SANDBOX_ENV
+    for key, value in SLIM_SANDBOX_ENV.items():
+        assert re.search(rf'^\s+{key}: "{value}"$', source, flags=re.MULTILINE), f"{key} must be the quoted string {value}"
 
 
 def test_search_runs_privately_read_only_and_needs_no_new_contract_key(compose: dict) -> None:
@@ -541,9 +546,8 @@ def test_measurement_script_runs_the_profile_flags_and_the_slim_switches(compose
     full, slim = runs
     assert "--memory 1024m --memory-swap 1024m" in full, "the full profile is measured at the limit it was released at"
     assert f"--memory {gateway['DEER_FLOW_SANDBOX_MEMORY']} --memory-swap {gateway['DEER_FLOW_SANDBOX_MEMORY']}" in slim
-    assert "DISABLE_" not in full
-    assert all(f"-e {key}={value}" in slim for key, value in SLIM_SANDBOX_SERVICES.items()), "the slim run carries exactly the switches config.yaml ships"
-    assert slim.count("-e DISABLE_") == len(SLIM_SANDBOX_SERVICES)
+    assert " -e " not in full
+    assert sorted(re.findall(r" -e (\S+)", slim)) == sorted(f"{key}={value}" for key, value in SLIM_SANDBOX_ENV.items())
     rows = out.read_text(encoding="utf-8").splitlines()
     assert rows[0].split("\t") == ["profile", "cpus", "run", "index", "memory", "ready_s", "procs", "mem_MiB", "peak_MiB", "pids_peak", "oom_kills", "exec_s", "exec_exit", "status"]
     assert [row.split("\t")[0] for row in rows[1:]] == ["full", "slim"] and all(row.endswith("run_failed") for row in rows[1:])
@@ -926,7 +930,7 @@ def test_profile_nginx_conf_is_a_verbatim_copy_of_the_compose_nginx_conf() -> No
     source = (PROFILE / "nginx" / "nginx.conf").read_text(encoding="utf-8")
     assert "${" not in source
     assert set(_BARE_VARIABLE.findall(source)) == NGINX_VARIABLES
-    assert len(_BARE_VARIABLE.findall(source)) == 123
+    assert len(_BARE_VARIABLE.findall(source)) == 138
 
 
 def test_agent_upload_routes_have_a_streaming_65_mebibyte_proxy_limit() -> None:
@@ -1162,7 +1166,7 @@ def test_render_output_is_a_valid_app_config(render_config: ModuleType, monkeypa
     assert [model.name for model in config.models] == ["gpt-4", "gpt-5-responses"]
     assert config.sandbox.use == "deerflow.community.aio_sandbox:AioSandboxProvider"
     assert config.sandbox.replicas == SANDBOX_SLOTS
-    assert config.sandbox.environment == SLIM_SANDBOX_SERVICES, "the render copies the slim switches through unchanged"
+    assert config.sandbox.environment == SLIM_SANDBOX_ENV, "the render copies the slim sandbox environment through unchanged"
     assert config.sandbox.ready_timeout == 120
     assert config.sandbox.network.mode == "allowlist"
     assert config.run_events.backend == "db"
@@ -1958,7 +1962,9 @@ def test_summary_line_reports_missing_secret(render_config: ModuleType, tmp_path
     args = ["--template", str(TEMPLATE), "--catalog", str(CATALOG), "--output", str(output), *(["--check"] if check else [])]
     assert render_config.main(args) == 0
     captured = capsys.readouterr()
-    assert f"agents=on; {fragment}; sign-in=" in captured.out
+    before_sign_in, separator, _ = captured.out.partition("; sign-in=")
+    assert separator
+    assert f"agents=on; {fragment}; connections=" in before_sign_in
     assert "x" * 31 not in captured.out + captured.err
     assert output.exists() is not check
 
@@ -2050,3 +2056,24 @@ def test_deployment_wide_telegram_routes_refused_in_bundle(render_config: Module
             assert response.json()["detail"] == "Channel provider is not enabled"
     assert not path.exists()
     assert repo.mock_calls == []
+
+
+@pytest.mark.parametrize(("host", "expected"), [("company.example.com", "https://company.example.com"), ("127.0.0.1", None), ("host", None), ("", None), ("123.456", None)])
+def test_connections_use_the_public_host_and_an_explicit_verification_setting(render_config, host, expected):
+    """Only a public hostname permits sign-in and only an explicit test setting offers undated entries."""
+    env = {**_base_environ(), "HARTMESH_PUBLIC_HOST": host, "HARTMESH_CONNECTION_VERIFY": "on"}
+    document, _ = render_config.render(yaml.safe_load(TEMPLATE.read_text(encoding="utf-8")), (), env)
+    assert document["connection_sign_in"] == {"public_base_url": expected, "verification": True}
+    assert "not set" in render_config.connection_summary(document, env)
+    summary = render_config.connection_summary(document, {**env, "HARTMESH_PROVIDER_KEYS_SECRET": "a" * 32})
+    assert summary == ("connections=on; " if expected else "connections=on, no sign-in (HARTMESH_PUBLIC_HOST is not a public host name); ")
+
+
+def test_connections_refuse_template_overrides_and_invalid_verification_values(render_config):
+    """A customer template cannot opt into test services or replace the callback origin."""
+    template = yaml.safe_load(TEMPLATE.read_text(encoding="utf-8"))
+    with pytest.raises(render_config.RenderError, match="HARTMESH_CONNECTION_VERIFY must be `on` or absent"):
+        render_config.render(template, (), {**_base_environ(), "HARTMESH_CONNECTION_VERIFY": "true"})
+    template["connection_sign_in"] = {"verification": True}
+    with pytest.raises(render_config.RenderError, match="template `connection_sign_in`"):
+        render_config.render(template, (), _base_environ())

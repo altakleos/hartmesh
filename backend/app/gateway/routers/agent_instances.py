@@ -295,7 +295,9 @@ async def instance_connections(instance_id: str, request: Request):
     owner = agent_access.manages((await service.get(actor=actor, instance_id=instance_id)).access)
     if not await run_file_io(agent_connections_enabled):
         return {"connections": []}
-    rows = await run_file_io(list_connections, instance_id, manager=owner)
+    from app.gateway.deps import is_admin_user
+
+    rows = await run_file_io(list_connections, instance_id, manager=owner, administrator=owner and await is_admin_user(request))
     if owner:
         # Name nobody whose account is gone as the person who switched a connection on.
         gone = set()

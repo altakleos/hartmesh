@@ -1,0 +1,330 @@
+"""Browser authorization code flow for a fixed, installation-enabled service."""
+
+import asyncio
+import base64
+import binascii
+import hashlib
+import json
+import secrets
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from urllib.parse import parse_qsl, urlencode, urlsplit
+
+from sqlalchemy import delete, select
+
+from app.connections.authority import hold_person, lock_company_administrator
+from app.connections.store import ConnectionRefusal, unavailable
+from deerflow.mcp.service_catalog import ServiceEntry
+from deerflow.mcp.service_http import ServiceTransportError, access_expiry, post_service_json
+from deerflow.persistence.service_connections.model import ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow, ServiceSignInRow
+from deerflow.persistence.service_connections.sql import ServiceConnectionRepository
+from deerflow.utils.file_io import await_drained
+
+
+@dataclass(frozen=True)
+class Client:
+    client_id: str
+    secret: str | None = field(default=None, repr=False)
+
+    def fields(self):
+        return {"client_id": self.client_id, **({"client_secret": self.secret} if self.secret is not None else {})}
+
+
+def _now():
+    return datetime.now(UTC)
+
+
+def _safe_text(value, *, redact=()):
+    if not isinstance(value, str):
+        return None
+    for secret in redact:
+        if secret:
+            value = value.replace(secret, "[redacted]")
+    return "".join(c for c in value if c.isprintable())[:200] or None
+
+
+def _error_message(body, *, redact=()):
+    parts = [_safe_text(body.get(key), redact=redact) for key in ("error", "error_description")]
+    return ": ".join(part for part in parts if part)[:200] or None
+
+
+def _return_path(value):
+    if not isinstance(value, str) or len(value) > 512 or not value.startswith("/") or value.startswith("//") or any(c in "\\:#" or ord(c) < 32 or ord(c) == 127 for c in value):
+        return "/workspace"
+    return value
+
+
+def _redirect(path, value):
+    path = _return_path(path)
+    route, separator, query = path.partition("?")
+    # A return marker from an older visit must not outrank this callback.
+    if separator and any(key == "connection_return" for key, _ in parse_qsl(query, keep_blank_values=True)):
+        query = urlencode([(key, v) for key, v in parse_qsl(query, keep_blank_values=True) if key != "connection_return"])
+        path = route + ("?" + query if query else "")
+    return path + ("&" if "?" in path else "?") + "connection_return=" + value
+
+
+def _hash(raw):
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+async def _write(func, *args):
+    return await await_drained(asyncio.to_thread(func, *args))
+
+
+def _setup_needed(entry, *, unreadable=False):
+    return ConnectionRefusal("setup-needed", f"{entry.name} is not set up on this installation right now. An administrator can set it up in Settings, Connections.", **({"cause": "secret-unreadable"} if unreadable else {}))
+
+
+def _entry(session, service, service_id, scope, user, administrator, *, returning=False):
+    if service.reason is not None:
+        raise unavailable(service.reason)
+    entry = service.catalog.entry(service_id)
+    if entry is None:
+        # A tombstone can be revealed only through a connection visible to this caller.
+        requested = select(ServiceConnectionRow.id).where(ServiceConnectionRow.service_id == service_id, ServiceConnectionRow.scope == scope, ServiceConnectionRow.owner_user_id == (user if scope == "personal" else None)).limit(1)
+        if returning or ((scope == "personal" or administrator) and session.scalar(requested)):
+            raise ConnectionRefusal("no-longer-offered", f"{service_id} is no longer offered. You can only disconnect it.")
+        raise ConnectionRefusal("service-unknown", "This service is not on the list of services.", status=404)
+    switch = session.get(ConnectionServiceRow, service_id, with_for_update=True)
+    if not switch or not switch.enabled:
+        raise ConnectionRefusal("service-off", f"{entry.name} is switched off for this company. Ask an administrator to switch it on.")
+    if getattr(entry.kinds, scope) != "sign-in":
+        raise ConnectionRefusal("kind-not-offered", f"{entry.name} cannot be connected this way.", scope=scope)
+    if scope == "company" and not administrator:
+        raise ConnectionRefusal("not-administrator", "Only an administrator can do this.", status=403)
+    return entry
+
+
+def _client(service, entry, row, session):
+    if row is None:
+        raise _setup_needed(entry)
+    secret = None
+    if entry.client == "provided":
+        secret = service.store.open_client_secret(row, session=session)
+        if secret is None:
+            raise _setup_needed(entry, unreadable=True)
+    if row.source != entry.client or row.redirect_uri != service.return_address or row.refused_at is not None:
+        raise _setup_needed(entry)
+    return Client(row.client_id, secret)
+
+
+async def post_service(entry: ServiceEntry, url: str, *, form=None, document=None, timeout=15):
+    try:
+        return await post_service_json(url, form=form, document=document, timeout=timeout)
+    except ServiceTransportError:
+        raise ConnectionRefusal("unreachable", f"{entry.name} could not be reached. Try again in a few minutes.", status=502) from None
+
+
+@dataclass(frozen=True)
+class NeedRegistration:
+    entry: ServiceEntry
+    previous: str | None
+
+
+def _start(service, service_id, scope, user, administrator, return_to, registration):
+    if service.reason is not None:
+        raise unavailable(service.reason)
+    with service.store.transaction(write=True) as session:
+        hold_person(session, user)
+        entry = _entry(session, service, service_id, scope, user, administrator)
+        row = session.get(ConnectionClientRow, entry.client_key, with_for_update=True)
+        now = _now()
+        if registration is not None:
+            previous, new = registration
+            winner = ServiceConnectionRepository(session).register_client(entry.client_key, client_id=new, redirect_uri=service.return_address, set_at=now, expected_client_id=previous)
+            if winner is None:
+                raise _setup_needed(entry)
+            row = session.get(ConnectionClientRow, entry.client_key, populate_existing=True)
+        if registration is None and entry.client == "registered" and (row is None or row.redirect_uri != service.return_address or row.refused_at is not None):
+            return NeedRegistration(entry, row.client_id if row else None)
+        client = _client(service, entry, row, session)
+        state, verifier = secrets.token_urlsafe(32), secrets.token_urlsafe(64)
+        hashed = _hash(state)
+        session.execute(delete(ServiceSignInRow).where(ServiceSignInRow.user_id == user, ServiceSignInRow.expires_at < now - timedelta(days=1)))
+        previous_rows = select(ServiceSignInRow.state_hash).where(ServiceSignInRow.user_id == user, ServiceSignInRow.consumed_at.is_(None)).order_by(ServiceSignInRow.created_at.desc(), ServiceSignInRow.state_hash.desc()).offset(9)
+        session.execute(delete(ServiceSignInRow).where(ServiceSignInRow.state_hash.in_(previous_rows)))
+        session.add(
+            ServiceSignInRow(
+                state_hash=hashed,
+                user_id=user,
+                service_id=service_id,
+                scope=scope,
+                client_id=client.client_id,
+                code_verifier_enc=service.store.cipher.wrap(f"service-sign-in:{hashed}:verifier", verifier),
+                return_to=_return_path(return_to),
+                created_at=now,
+                expires_at=now + timedelta(minutes=15),
+            )
+        )
+        params = {"response_type": "code", "client_id": client.client_id, "redirect_uri": service.return_address}
+        if entry.scopes:
+            params["scope"] = " ".join(entry.scopes)
+        params.update(state=state, code_challenge=base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode(), code_challenge_method="S256")
+        if entry.resource:
+            params["resource"] = entry.resource
+        return entry.authorization_endpoint + ("&" if "?" in entry.authorization_endpoint else "?") + urlencode(params | entry.authorize_params)
+
+
+async def start(service, service_id, *, scope, user, administrator, return_to, product):
+    args = service, service_id, scope, user, administrator, return_to
+    result = await _write(_start, *args, None)
+    if not isinstance(result, NeedRegistration):
+        return result
+    entry = result.entry
+    document = {
+        "client_name": f"{product} ({urlsplit(service.return_address).netloc})",
+        "redirect_uris": [service.return_address],
+        "grant_types": ["authorization_code", "refresh_token"],
+        "response_types": ["code"],
+        "token_endpoint_auth_method": "none",
+    }
+    if entry.scopes:
+        document["scope"] = " ".join(entry.scopes)
+    status, body = await post_service(entry, entry.registration_endpoint, document=document)
+    new = body.get("client_id")
+    if not 200 <= status < 300 or not isinstance(new, str) or not new.strip() or len(new) > 255:
+        detail = _error_message(body, redact=[v for k in ("client_secret", "registration_access_token") if isinstance(v := body.get(k), str)])
+        raise ConnectionRefusal("registration-refused", f"{entry.name} refused to register this installation.", status=502, **({"service_message": detail} if administrator and detail else {}))
+    return await _write(_start, *args, (result.previous, new))
+
+
+@dataclass(frozen=True)
+class Exchange:
+    entry: ServiceEntry
+    client: Client
+    verifier: str = field(repr=False)
+    path: str
+    scope: str
+
+
+def _consume(service, hashed, user, administrator, params):
+    if service.store.sessions is None:
+        return _redirect("/workspace", "invalid")
+    with service.store.transaction(write=True) as session:
+        hold_person(session, user)
+        row = session.get(ServiceSignInRow, hashed, with_for_update=True)
+        if row is None or row.user_id != user:
+            return _redirect("/workspace", "invalid")
+        location = _redirect(row.return_to, "1")
+        if row.consumed_at is not None or row.outcome is not None:
+            return location
+        now = _now()
+        repo = ServiceConnectionRepository(session)
+        expires_at = row.expires_at if row.expires_at.tzinfo else row.expires_at.replace(tzinfo=UTC)
+
+        def stop(outcome, detail=None):
+            repo.record_outcome(hashed, user, outcome=outcome, detail=detail, now=now)
+            return location
+
+        if expires_at <= now:
+            return stop("state-expired")
+        if not repo.consume_sign_in(hashed, user, now):
+            return stop("state-invalid")
+        detail = _safe_text(params.get("error_description"), redact=(params.get("code"), params.get("state")))
+        if "error" in params:
+            return stop("declined" if params["error"] == "access_denied" else "service-refused", detail)
+        entry = service.catalog.entry(row.service_id)
+        if not params.get("code") or (entry and entry.issuer and "iss" in params and params["iss"] != entry.issuer):
+            return stop("service-refused", detail)
+        try:
+            entry = _entry(session, service, row.service_id, row.scope, user, administrator, returning=True)
+            registered = session.get(ConnectionClientRow, entry.client_key, with_for_update=True)
+            if not registered or registered.client_id != row.client_id:
+                return stop("setup-needed")
+            client = _client(service, entry, registered, session)
+        except ConnectionRefusal as exc:
+            return stop(exc.reason)
+        verifier = service.store.open(f"service-sign-in:{hashed}:verifier", row.code_verifier_enc)
+        if verifier is None:
+            return stop("state-invalid")
+        return Exchange(entry, client, verifier.key, location, row.scope)
+
+
+def _account_label(entry, token):
+    if entry.account_label is None or not isinstance(token, str):
+        return None
+    try:
+        _, body, _ = token.split(".")
+        data = json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
+    except (ValueError, binascii.Error, UnicodeError, RecursionError):
+        return None
+    return _safe_text(data.get(entry.account_label.claim)) if isinstance(data, dict) else None
+
+
+def _finish(service, hashed, user, administrator, exchange, outcome, detail, invalid_client, tokens):
+    with service.store.transaction(write=True) as session:
+        if exchange.scope == "company" and administrator:
+            administrator = lock_company_administrator(session, user)
+        else:
+            hold_person(session, user)
+        pending = session.get(ServiceSignInRow, hashed, with_for_update=True)
+        if pending is None or pending.user_id != user or pending.outcome is not None:
+            return
+        repo = ServiceConnectionRepository(session)
+        now = _now()
+        if pending.scope == "company" and not administrator:
+            repo.record_outcome(hashed, user, outcome="not-administrator", detail=None, now=now)
+            return
+        if invalid_client:
+            repo.mark_client_refused(exchange.entry.client_key, exchange.client.client_id, now)
+        if tokens is not None:
+            try:
+                entry = _entry(session, service, pending.service_id, pending.scope, user, administrator, returning=True)
+                row = session.get(ConnectionClientRow, entry.client_key, with_for_update=True)
+                if row is None or row.client_id != exchange.client.client_id or _client(service, entry, row, session) != exchange.client:
+                    raise _setup_needed(entry)
+            except ConnectionRefusal as exc:
+                outcome = exc.reason
+            else:
+
+                def wrap(row_id):
+                    access = service.store.cipher.wrap(f"service-connection:{row_id}:access", tokens["access_token"])
+                    refresh = tokens.get("refresh_token")
+                    return access, service.store.cipher.wrap(f"service-connection:{row_id}:refresh", refresh) if isinstance(refresh, str) and refresh else None
+
+                seconds = tokens.get("expires_in")
+                granted = tokens.get("scope")
+                _, reconnected = repo.save_connection(
+                    service_id=pending.service_id,
+                    scope=pending.scope,
+                    owner_user_id=user if pending.scope == "personal" else None,
+                    method="sign-in",
+                    client_id=exchange.client.client_id,
+                    connected_by=user,
+                    connected_at=now,
+                    account_label=_account_label(entry, tokens.get("id_token")),
+                    scopes_granted=granted.split() if isinstance(granted, str) else list(entry.scopes),
+                    access_expires_at=access_expiry(now.timestamp(), seconds),
+                    wrap_for_id=wrap,
+                )
+                outcome = "reconnected" if reconnected else "connected"
+        repo.record_outcome(hashed, user, outcome=outcome, detail=detail, now=now)
+
+
+async def callback(service, *, user, administrator, parameters):
+    if not parameters.get("state"):
+        return _redirect("/workspace", "invalid")
+    hashed = _hash(parameters["state"])
+    result = await _write(_consume, service, hashed, user, administrator, parameters)
+    if isinstance(result, str):
+        return result
+    entry = result.entry
+    form = {"grant_type": "authorization_code", "code": parameters["code"], "redirect_uri": service.return_address, "code_verifier": result.verifier, **result.client.fields()}
+    if entry.resource:
+        form["resource"] = entry.resource
+
+    async def exchange():
+        try:
+            status, body = await post_service(entry, entry.token_endpoint, form=form)
+        except ConnectionRefusal as exc:
+            await _write(_finish, service, hashed, user, administrator, result, exc.reason, None, False, None)
+        else:
+            valid = 200 <= status < 300 and isinstance(body.get("access_token"), str) and bool(body["access_token"]) and isinstance(body.get("token_type"), str) and body["token_type"].lower() == "bearer"
+            detail = (
+                None if valid else _error_message(body, redact=[parameters["state"], result.verifier, result.client.secret, form["code"], *[v for k in ("access_token", "refresh_token", "id_token") if isinstance(v := body.get(k), str)]])
+            )
+            await _write(_finish, service, hashed, user, administrator, result, "exchange-failed", detail, not valid and body.get("error") == "invalid_client", body if valid else None)
+
+    await await_drained(exchange())
+    return result.path

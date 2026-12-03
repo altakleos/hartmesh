@@ -16,7 +16,7 @@ const SETTINGS_SECTIONS = new Set<SettingsSectionId>([
   "channels",
   "integrations",
   "memory",
-  "tools",
+  "connections",
   "subagents",
   "skills",
   "notification",
@@ -26,6 +26,7 @@ const SETTINGS_SECTIONS = new Set<SettingsSectionId>([
 
 function asSettingsSection(value: string | null): SettingsSectionId | null {
   if (!value) return null;
+  if (value === "tools") return "connections";
   return SETTINGS_SECTIONS.has(value as SettingsSectionId)
     ? (value as SettingsSectionId)
     : null;

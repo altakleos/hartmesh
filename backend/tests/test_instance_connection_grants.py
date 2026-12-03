@@ -26,7 +26,7 @@ def test_grant_round_trip_and_same_name_replacement(tmp_path, monkeypatch):
     assert first["future"] == [1]
     connections.change_grant("employee", choice["id"], "second", give=True)
     assert json.loads(file.read_text()) == first
-    assert connections.list_connections("employee", manager=False) == [{"name": "records", "host": "example.test"}]
+    assert connections.list_connections("employee", manager=False) == [{"name": "records", "service_name": None, "host": "example.test"}]
     [given] = connections.list_connections("employee", manager=True)
     assert given["given"] and given["given_at"]
     assert "token-in-path" not in json.dumps(given) and "test-only" not in json.dumps(given)
@@ -89,7 +89,7 @@ def test_unknown_grant_entries_are_inert_and_preserved(tmp_path, monkeypatch):
     assert stored["agentConnections"]["agents"]["employee"][key] == entries[key]
     connections.change_grant("employee", a["id"], "alice", give=False)
     assert key not in json.loads(file.read_text())["agentConnections"]["agents"]["employee"]
-    assert connections.list_connections("employee", manager=False) == [{"name": "b", "host": "b.example.com"}]
+    assert connections.list_connections("employee", manager=False) == [{"name": "b", "service_name": None, "host": "b.example.com"}]
 
 
 def test_embedded_registry_writes_mask_only_binding_and_retire_replacements(tmp_path, monkeypatch):

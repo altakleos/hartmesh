@@ -64,7 +64,7 @@ no customer-facing storage notice exposes byte capacities or pool terminology.
    changes retire probes, and unmount retires probes, status/history and UI
    callbacks. Picker and submission share model fallback; an authoritative empty
    catalog preserves the draft and prevents sending.
-   Settings > Tools MCP switch calls the targeted `PATCH /api/mcp/config`
+   Settings > Connections > Add by address MCP switch calls the targeted `PATCH /api/mcp/config`
    mutation, disables switches until that mutation's success refetch completes,
    displays the backend error `detail` through a toast, and invalidates
    `["mcpConfig"]` only after success.

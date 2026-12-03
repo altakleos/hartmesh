@@ -4,7 +4,7 @@
 # Always invoked as `sh render.sh` (the bundle carries no exec bits). Reads two
 # contract keys from the environment, edits three anchored lines of the
 # verbatim copy of docker/nginx/nginx.conf, and never runs envsubst over the
-# file: the config carries 99 bare `$name` nginx variables and no `${...}`
+# file: the config carries bare `$name` nginx variables and no `${...}`
 # placeholders, so unconstrained substitution would blank every proxy header.
 #
 #   server_name _;            -> server_name ${HARTMESH_PUBLIC_HOST};
