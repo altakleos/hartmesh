@@ -48,7 +48,7 @@ class NativeResidentContainmentScopes:
         return bridge is None or not bridge.residents.ready or any(record.phase == "retiring" and any(root.backing_handle == backing_handle for root in record.roots) for record in bridge.residents.records())
 
     @asynccontextmanager
-    async def __call__(self, attachments, captured):
+    async def __call__(self, attachments, captured, *, deadline=None):
         from deerflow.community.aio_sandbox.resident_containment import ResidentContainmentWorker
 
         if attachments.files is not self.files or attachments.provider is not self.adapter:
@@ -87,7 +87,16 @@ class NativeResidentContainmentScopes:
             )
         )
         scope = _Scope(self, attachments, captured, records, bindings, finished)
-        scope.worker = ResidentContainmentWorker(provider=self.provider, adapter=self.adapter, gate=gate, reservation=reservation, records=records, roots_guard=scope.guard_roots)
+        scope.worker = ResidentContainmentWorker(
+            provider=self.provider,
+            adapter=self.adapter,
+            gate=gate,
+            reservation=reservation,
+            records=records,
+            roots_guard=scope.guard_roots,
+            deadline=deadline,
+            recovery=deadline is not None,
+        )
         try:
             yield scope
         finally:

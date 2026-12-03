@@ -13,7 +13,7 @@ import tempfile
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -546,15 +546,17 @@ def _thread_projection_is_fresh(
     return manifest_before == manifest_after and manifest_before.get("view_signature") == view_sig
 
 
-def _load_public_skills(storage: SkillStorage, *, enabled_only: bool) -> list[Skill]:
+def load_public_skills(storage: SkillStorage, *, enabled_only: bool) -> list[Skill]:
+    """Read bundled packages and their shared state, including shadowed names."""
     from deerflow.config.extensions_config import ExtensionsConfig
+    from deerflow.skills.storage.skill_storage import walk_skill_directories
 
     public_root = storage.get_skills_root_path() / SkillCategory.PUBLIC.value
     if not public_root.is_dir():
         return []
     extensions = ExtensionsConfig.from_file()
     skills: list[Skill] = []
-    for current_root, dir_names, file_names in os.walk(public_root, followlinks=True):
+    for current_root, dir_names, file_names in walk_skill_directories(public_root):
         dir_names[:] = sorted(name for name in dir_names if not name.startswith("."))
         if SKILL_MD_FILE not in file_names:
             continue
@@ -571,7 +573,7 @@ def _load_public_skills(storage: SkillStorage, *, enabled_only: bool) -> list[Sk
             continue
         enabled = extensions.is_skill_enabled(skill.name, SkillCategory.PUBLIC.value)
         if not enabled_only or enabled:
-            skills.append(skill)
+            skills.append(replace(skill, enabled=enabled))
     return skills
 
 
@@ -588,8 +590,8 @@ def _rebuild_public_locked(storage: SkillStorage, paths: SkillProjectionPaths) -
     try:
         for _attempt in range(_MAX_REBUILD_ATTEMPTS):
             before = _source_signature(storage, "public")
-            all_public_skills = _load_public_skills(storage, enabled_only=False)
-            enabled_public_skills = _load_public_skills(storage, enabled_only=True)
+            all_public_skills = load_public_skills(storage, enabled_only=False)
+            enabled_public_skills = load_public_skills(storage, enabled_only=True)
             _replace_category(
                 paths.public,
                 _by_relative_path(enabled_public_skills, SkillCategory.PUBLIC),
@@ -897,7 +899,7 @@ def skill_projection_mutation(
     with managed_name_writes(storage, mutation_names), _projection_lock(scope_root):
         if remove_names:
             names = set(remove_names)
-            skills = _load_public_skills(storage, enabled_only=False) if scope == "public" else storage.load_skills(enabled_only=False)
+            skills = load_public_skills(storage, enabled_only=False) if scope == "public" else storage.load_skills(enabled_only=False)
             for skill in skills:
                 root = category_roots.get(skill.category)
                 if skill.name not in names or root is None:

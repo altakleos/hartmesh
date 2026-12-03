@@ -9,7 +9,10 @@ import {
 } from "@testing-library/react";
 import { cloneElement, type ReactElement, type ReactNode } from "react";
 
-const routing = rs.hoisted(() => ({ pathname: "/workspace/chats/new" }));
+const routing = rs.hoisted(() => ({
+  pathname: "/workspace/chats/new",
+  searchParams: new URLSearchParams(),
+}));
 const server = rs.hoisted(() => ({
   result: { tag: "gateway_unavailable" } as unknown,
 }));
@@ -19,6 +22,7 @@ rs.mock("next/headers", () => ({
 rs.mock("next/navigation", () => ({
   useRouter: () => ({ push: () => undefined }),
   usePathname: () => routing.pathname,
+  useSearchParams: () => routing.searchParams,
 }));
 rs.mock("@/core/static-mode", () => ({ isStaticWebsiteOnly: () => false }));
 rs.mock("@/core/config", () => ({ getBackendBaseURL: () => "" }));

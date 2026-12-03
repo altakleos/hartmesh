@@ -14,6 +14,8 @@ import {
   SkillRequestError,
   uploadSkillArchive,
   cloneSkill,
+  enableSkill,
+  loadSkills,
 } from "@/core/skills/api";
 
 const mockedFetch = rs.mocked(fetcher);
@@ -31,6 +33,23 @@ beforeEach(() => {
 });
 
 describe("skills api", () => {
+  test("includes shadowed public baselines only for Settings and targets the selected scope", async () => {
+    mockedFetch.mockImplementation(async () =>
+      jsonResponse(200, { skills: [] }),
+    );
+    await loadSkills();
+    await loadSkills(true);
+    await enableSkill("bundled", false);
+    await enableSkill("bundled", false, "public");
+    await enableSkill("bundled", true, "owner");
+    expect(mockedFetch.mock.calls.map(([url]) => url)).toEqual([
+      "/backend/api/skills",
+      "/backend/api/skills?include_public_baselines=true",
+      "/backend/api/skills/bundled",
+      "/backend/api/skills/bundled?scope=public",
+      "/backend/api/skills/bundled?scope=owner",
+    ]);
+  });
   test("copies a registered source with the selected name and explicit override consent", async () => {
     mockedFetch.mockResolvedValueOnce(
       jsonResponse(200, {

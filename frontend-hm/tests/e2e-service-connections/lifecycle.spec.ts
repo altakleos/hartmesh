@@ -109,10 +109,34 @@ for (const { profile, scope } of journeys) {
         "both Gmail and Google Calendar",
       );
     }
-    await confirmation
-      .getByRole("button", { name: "Disconnect", exact: true })
-      .click();
+    const accountURL = new URL("/api/connections/" + profile.id, baseURL);
+    accountURL.searchParams.set("scope", scope);
+    let accountDeletes = 0;
+    page.on("request", (req) => {
+      if (
+        req.method() === "DELETE" &&
+        new URL(req.url()).pathname.startsWith("/api/connections/")
+      )
+        accountDeletes++;
+    });
+    const [deletion] = await Promise.all([
+      page.waitForResponse(
+        (reply) =>
+          reply.request().method() === "DELETE" &&
+          reply.url() === accountURL.href,
+      ),
+      confirmation
+        .getByRole("button", { name: "Disconnect", exact: true })
+        .click(),
+    ]);
+    expect(deletion.status()).toBe(200);
+    // These four verification profiles publish a revocation endpoint and acknowledge it.
+    const canRevoke = ["notion", "atlassian", "linear", "canva"].includes(
+      profile.id,
+    );
+    expect(await deletion.json()).toEqual({ revoked: canRevoke ? true : null });
     await expect(connect).toBeVisible();
+    expect(accountDeletes).toBe(1);
     if (evidence && operation) {
       const removed = await request.post(
         fixtureURL + "/fixture/call/" + profile.id,

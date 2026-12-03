@@ -83,7 +83,13 @@ export function SaveToLibraryButton({
     }
   }
   const refusal = !!error && (
-    <AgentFileRefusal reader={reader} error={error} file={file} action />
+    <AgentFileRefusal
+      reader={reader}
+      error={error}
+      file={file}
+      action
+      unavailableMessage={copy.libraryUnavailable(file)}
+    />
   );
   return (
     <>
