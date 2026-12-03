@@ -108,3 +108,19 @@ Normal lookups return entries with a verification date. The operator's verificat
 installation can include undated entries. Invalid definitions are omitted with
 a diagnostic naming just the service and field. The capability catalogue and
 file-based MCP configuration have separate loaders.
+
+The Gateway installs a connection store for its runtime lifetime. Build catalogue
+servers with `stored_definitions` in a worker thread. Keep the issued
+`StoredConnectionDefinition` in memory when passing it to
+`discover_service_connection`. A serialized config carries no authority to use
+the store. Discovery and calls use the public-address-only HTTP client. The
+discovery cache retains tool schemas for ten minutes. Each call reads the
+current row, checks its owner and allowed action, and obtains fresh headers.
+
+Token renewal holds a database-clock lease across the HTTPS request. Keep SQL
+transactions short, release the lease on failure and check ownership when
+writing the result. A 401 can trigger a single renewal and retry. A 403 or a
+transport failure can leave the outcome of a call uncertain. The caller
+receives the error without repeating the action. The focused runtime tests
+exercise the MCP transport and rotate a shared grant from independent worker
+processes on SQLite and PostgreSQL.

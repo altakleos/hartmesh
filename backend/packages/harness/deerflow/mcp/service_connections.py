@@ -1,22 +1,49 @@
-"""Access to the connection store installed by the Gateway for a runtime lifetime."""
+"""Catalogue-backed definitions, restricted MCP discovery and per-call authorization."""
 
 from __future__ import annotations
 
+import asyncio
+import threading
+import time
+from collections import OrderedDict
 from contextlib import AbstractContextManager
+from contextvars import ContextVar
+from dataclasses import dataclass, field
 from typing import Protocol
 
+import httpx
+from pydantic import PrivateAttr
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
+from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
+from deerflow.config.extensions_config import ExtensionsConfig, McpServerConfig
+from deerflow.mcp.headers import apply_header_overrides, illegal_header_value_reason
 from deerflow.mcp.service_catalog import ServiceCatalog
+from deerflow.persistence.service_connections.model import ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow
+from deerflow.persistence.user.access import DisabledIdentityRow, issuer_key, local_account
+from deerflow.persistence.user.model import UserRow
 
 
 class ConnectionStore(Protocol):
     catalog: ServiceCatalog
+    cipher: object | None
 
     def transaction(self, *, write: bool = False) -> AbstractContextManager[Session]: ...
 
+    def inspect_credentials(self, row): ...
+
+    def open_connection_secrets(self, row, *, session=None): ...
+
+    def open_client_secret(self, row, *, session=None): ...
+
 
 _store: ConnectionStore | None = None
+_generation = 0
+_cache = OrderedDict()
+_cache_lock = threading.Lock()
+DISCOVERY_SECONDS = 20
+_CACHE_SECONDS = 600
 
 
 def get_connection_store() -> ConnectionStore | None:
@@ -24,6 +51,418 @@ def get_connection_store() -> ConnectionStore | None:
 
 
 def set_connection_store(store: ConnectionStore | None) -> ConnectionStore | None:
-    global _store
-    previous, _store = _store, store
+    global _store, _generation
+    with _cache_lock:
+        _generation += 1
+        previous, _store = _store, store
+        _cache.clear()
     return previous
+
+
+_GUIDANCE = {
+    "switched-off": "An administrator switched this service off for the company.",
+    "no-longer-offered": "This service is no longer offered.",
+    "removed": "This connection was disconnected.",
+    "tool-not-offered": "This connection does not offer that action.",
+    "unreachable": "The service could not be reached. Check whether the action completed before repeating it.",
+    "not-owner": "This connection belongs to another person.",
+    "account-off": "The account this connection belongs to is turned off.",
+    "busy": "{service} was not used: the connection was being renewed and the wait ran out, so nothing was sent. Try again in a moment. The connection does not need reconnecting; do not tell the person to reconnect it.",
+}
+
+
+class ServiceConnectionUnavailable(RuntimeError):
+    def __init__(self, reason, *, service="The service", guidance=None, tool_artifact=None):
+        self.reason = reason
+        self.guidance = guidance or _GUIDANCE.get(reason, "The service connection could not be used.").format(service=service)
+        self.tool_artifact = tool_artifact
+        super().__init__(self.guidance)
+
+
+class ConnectionNeedsReconnect(ServiceConnectionUnavailable):
+    def __init__(self, definition, state_reason=None, *, administrator=False, setup_needed=False):
+        data = definition.service_connection
+        name = data["label"].rsplit(" (", 1)[0]
+        from deerflow.config.ui_config import DEFAULT_PRODUCT_NAME
+
+        product = getattr(definition.store_for_use(), "product_name", DEFAULT_PRODUCT_NAME)
+        self.ask_admin = data["scope"] == "personal" and not administrator and (state_reason == "secret-unreadable" or setup_needed)
+        if data["scope"] == "company":
+            guidance = f"{name} was not used: the company's {name} connection needs reconnecting. An administrator can reconnect it in {product} on the web, under Settings > Connections."
+        elif not administrator and state_reason == "secret-unreadable":
+            guidance = f"{name} was not used: {product} cannot read your {name} connection right now. Ask an administrator. Reconnecting would not repair it; do not tell the person to reconnect it."
+        elif not administrator and setup_needed:
+            guidance = (
+                f"{name} was not used: your {name} connection needs reconnecting, and an administrator must first set {name} up again for your company. "
+                "Ask an administrator. Reconnecting now would not work; do not tell the person to reconnect it yet."
+            )
+        else:
+            guidance = f"{name} was not used: your {name} connection needs reconnecting. Reconnect it in {product} on the web, under Settings > Connections, then ask again."
+        card = dict(kind="reconnect", service_id=data["service_id"], service_name=name, scope=data["scope"], owner_user_id=data["owner_user_id"])
+        super().__init__("needs-reconnect", guidance=guidance, tool_artifact={"connection_card": card})
+
+
+class StoredConnectionDefinition(McpServerConfig):
+    """Provenance remains in memory; deserializing a config yields an ordinary MCP server."""
+
+    _generation: int = PrivateAttr(default=-1)
+    _shared_synth: bool = PrivateAttr(default=False)
+
+    def bind(self, store):
+        with _cache_lock:
+            if _store is not store:
+                raise ServiceConnectionUnavailable("removed")
+            self._generation = _generation
+
+    def store_for_use(self):
+        with _cache_lock:
+            if self._generation != _generation or _store is None:
+                raise ServiceConnectionUnavailable("removed")
+            return _store
+
+
+def http_status_of(error: BaseException) -> int | None:
+    """The MCP SDK wraps transport exceptions in one or more AnyIO task groups."""
+    if isinstance(error, httpx.HTTPStatusError):
+        return error.response.status_code
+    if isinstance(error, BaseExceptionGroup):
+        return next((status for child in error.exceptions if (status := http_status_of(child)) is not None), None)
+    return None
+
+
+def _discovery_reason(exc):
+    from deerflow.mcp.discovery_errors import discovery_failure
+
+    status = http_status_of(exc)
+    if status is not None and status >= 500:
+        return "unreachable"
+    return discovery_failure(exc)
+
+
+def account_active(db, owner):
+    if owner is None:
+        return True
+    user = db.get(UserRow, owner)
+    if user is None or user.released_at is not None:
+        return False
+    if local_account(user):
+        return db.get(DisabledIdentityRow, (LOCAL_ACCOUNT_ISSUER, owner)) is None
+    query = select(DisabledIdentityRow.subject).where(DisabledIdentityRow.subject == user.oauth_id, DisabledIdentityRow.issuer != LOCAL_ACCOUNT_ISSUER)
+    if user.oauth_issuer:
+        query = query.where(DisabledIdentityRow.issuer == issuer_key(user.oauth_issuer))
+    return db.scalar(query.limit(1)) is None
+
+
+def credentials_unreadable(store, db, row, entry, *, row_open=None):
+    if row_open is None:
+        row_open = all(opened is not None for _, _, opened in store.inspect_credentials(row))
+    if not row_open:
+        return True
+    if row.method != "sign-in" or entry.client != "provided":
+        return False
+    client = db.get(ConnectionClientRow, entry.client_key)
+    return bool(client and client.client_id == row.client_id and client.client_secret_enc is not None and store.inspect_client(client) is None)
+
+
+def _build(store, db, row, *, shared_synth=False):
+    from deerflow.agent_instances.connections import catalogue_binding_secret
+
+    entry = store.catalog.entry(row.service_id)
+    switch = db.get(ConnectionServiceRow, row.service_id)
+    unusable = None
+    if not entry:
+        unusable = "no-longer-offered"
+    elif not store.cipher or not (switch and switch.enabled):
+        unusable = "switched-off"
+    elif row.state != "connected" or credentials_unreadable(store, db, row, entry):
+        unusable = "needs-reconnect"
+    name = entry.name if entry else row.service_id
+    personal = row.scope == "personal"
+    label = name + (" (yours)" if personal else " (company)")
+    allowed = None
+    if entry:
+        allowed = getattr(entry.tools, row.scope)
+        if personal and shared_synth and entry.tools.shared_synth is not None:
+            allowed = entry.tools.shared_synth
+    data = dict(connection_id=row.id, service_id=row.service_id, scope=row.scope, owner_user_id=row.owner_user_id, allowed_tools=None if allowed is None else list(allowed), label=label, unusable=unusable)
+    definition = StoredConnectionDefinition(
+        enabled=unusable is None and account_active(db, row.owner_user_id),
+        type="http",
+        url=entry.mcp_url if entry else None,
+        description=f"{label} {entry.description.en}" if entry else label,
+        personal_public_network=True,
+        capability={"id": f"service-connection:{row.id}", "instance_binding_secret": catalogue_binding_secret(row.id)},
+        service_connection=data,
+    )
+    definition.bind(store)
+    definition._shared_synth = shared_synth
+    return definition
+
+
+def _name(definition):
+    data = definition.service_connection
+    return ("my_" if data["scope"] == "personal" else "") + data["service_id"]
+
+
+def stored_definitions(*, owner_user_id=None, company=True, shared_synth=False):
+    """Return company definitions and/or just this owner's definitions. Call in a worker thread."""
+    store = get_connection_store()
+    if store is None:
+        return {}
+    predicates = []
+    if company:
+        predicates.append(ServiceConnectionRow.scope == "company")
+    if owner_user_id is not None:
+        predicates.append(ServiceConnectionRow.owner_user_id == owner_user_id)
+    if not predicates:
+        return {}
+    with store.transaction() as db:
+        rows = db.scalars(select(ServiceConnectionRow).where(or_(*predicates)).order_by(ServiceConnectionRow.service_id))
+        definitions = (_build(store, db, row, shared_synth=shared_synth) for row in rows)
+        return {_name(item): item for item in definitions}
+
+
+def _current(row_id, *, shared_synth=False):
+    store = get_connection_store()
+    if store is None:
+        raise ServiceConnectionUnavailable("removed")
+    with store.transaction() as db:
+        row = db.get(ServiceConnectionRow, row_id)
+        if row is None:
+            raise ServiceConnectionUnavailable("removed")
+        return _build(store, db, row, shared_synth=shared_synth)
+
+
+def key_headers(entry, values):
+    fields = entry.key_fields or ()
+    if not fields or not isinstance(values, dict) or values.keys() != {field.name for field in fields}:
+        raise ValueError("Incorrect connection fields.")
+    result = {}
+    for item in fields:
+        value = values[item.name]
+        if not isinstance(value, str) or not 1 <= len(value) <= 2000 or illegal_header_value_reason(item.prefix + value):
+            raise ValueError("Invalid connection field.")
+        result[item.header] = item.prefix + value
+    return result
+
+
+@dataclass(repr=False)
+class _Discovery:
+    definition: StoredConnectionDefinition
+    headers: dict = field(repr=False)
+    names: list = field(default_factory=list)
+
+
+_discovery: ContextVar[_Discovery | None] = ContextVar("service_discovery", default=None)
+
+
+def prepare_service_client(definition, connection):
+    """Attach headers only while opening discovery. Returned tools retain no initial credential."""
+    admission = _discovery.get()
+    if not admission or admission.definition is not definition:
+        raise ServiceConnectionUnavailable("changed")
+
+    public_factory = connection["httpx_client_factory"]
+
+    def restricted(headers=None, timeout=None, auth=None):
+        active = _discovery.get()
+        if active and active.definition is definition:
+            headers = apply_header_overrides(headers, active.headers)
+        return public_factory(headers=headers, timeout=timeout, auth=auth)
+
+    connection["httpx_client_factory"] = restricted
+
+
+def include_service_tool(definition, original_name, tool):
+    data = definition.service_connection
+    admission = _discovery.get()
+    if admission and admission.definition is definition:
+        admission.names.append(original_name)
+    if data["allowed_tools"] is not None and original_name not in data["allowed_tools"]:
+        return False
+    name = data["label"].rsplit(" (", 1)[0]
+    prefix = "Your" if data["scope"] == "personal" else "Company"
+    tool.description = f"{prefix} {name}: {tool.description or ''}"
+    return True
+
+
+def service_connection_interceptor(definition):
+    async def intercept(request, handler):
+        from deerflow.mcp.service_credentials import authorized_operation
+        from deerflow.runtime.user_context import resolve_runtime_user_id
+
+        async def send(headers):
+            return await handler(request.override(headers=apply_header_overrides(request.headers, headers)))
+
+        try:
+            return await authorized_operation(definition, send, tool=request.name, user_id=resolve_runtime_user_id(request.runtime))
+        except ServiceConnectionUnavailable:
+            raise
+        except Exception as exc:
+            if _discovery_reason(exc) in {"unreachable", "timeout", "address-not-public"}:
+                raise ServiceConnectionUnavailable("unreachable") from None
+            raise
+
+    return intercept
+
+
+async def _list_tools(definition, headers):
+    from deerflow.mcp.tools import get_mcp_tools_by_server
+
+    name = _name(definition)
+    admission = _Discovery(definition, headers)
+    token = _discovery.set(admission)
+    try:
+        config = ExtensionsConfig(mcpServers={name: definition})
+        grouped = await get_mcp_tools_by_server(config, server_names={name}, raise_on_error=True)
+        if name not in grouped:
+            raise ServiceConnectionUnavailable("unreachable")
+        return grouped[name].tools, admission.names
+    finally:
+        _discovery.reset(token)
+        admission.headers = {}
+
+
+async def discover_service_connection(name, *, expected_definition, fresh=False):
+    from deerflow.mcp.cache import CompanyServerTools
+    from deerflow.mcp.service_credentials import authorized_operation
+
+    if not isinstance(expected_definition, StoredConnectionDefinition) or expected_definition._generation != _generation:
+        return CompanyServerTools(reason="changed")
+    try:
+        async with asyncio.timeout(DISCOVERY_SECONDS):
+            data = expected_definition.service_connection
+            definition = await asyncio.to_thread(_current, data["connection_id"], shared_synth=expected_definition._shared_synth)
+            if name != _name(definition) or definition != expected_definition:
+                return CompanyServerTools(reason="changed")
+            if not definition.enabled:
+                if data["unusable"] == "needs-reconnect":
+                    from deerflow.mcp.service_credentials import _read
+
+                    await asyncio.to_thread(_read, definition, None, None)
+                raise ServiceConnectionUnavailable(data["unusable"] or "account-off")
+            cache_key = (definition._generation, definition.model_dump_json(), definition._shared_synth)
+            with _cache_lock:
+                cached = _cache.get(cache_key)
+                if not fresh and cached and time.monotonic() < cached[0]:
+                    _cache.move_to_end(cache_key)
+                    return cached[1]
+
+            async def discover(headers):
+                return await _list_tools(definition, headers)
+
+            tools, _ = await authorized_operation(definition, discover, deadline=time.monotonic() + DISCOVERY_SECONDS)
+            latest = await asyncio.to_thread(_current, data["connection_id"], shared_synth=definition._shared_synth)
+            if latest != definition:
+                return CompanyServerTools(reason="changed")
+            result = CompanyServerTools(tools=tools, definition=definition)
+            with _cache_lock:
+                _cache[cache_key] = (time.monotonic() + _CACHE_SECONDS, result)
+                _cache.move_to_end(cache_key)
+                if len(_cache) > 256:
+                    _cache.popitem(last=False)
+            return result
+    except TimeoutError:
+        denied = ServiceConnectionUnavailable("busy", service=expected_definition.service_connection["label"].rsplit(" (", 1)[0])
+        return CompanyServerTools(reason=denied.reason, unavailable=denied)
+    except ServiceConnectionUnavailable as exc:
+        exc.__context__ = exc.__cause__ = None
+        return CompanyServerTools(reason=exc.reason, unavailable=exc.with_traceback(None))
+    except Exception as exc:
+        return CompanyServerTools(reason=_discovery_reason(exc))
+
+
+async def probe_service_key(service_id, values):
+    """List names before saving a typed company credential. A probe cannot publish callable tools."""
+    store = get_connection_store()
+    if store is None:
+        raise ServiceConnectionUnavailable("removed")
+    entry = store.catalog.entry(service_id)
+    if entry is None or entry.kinds.company != "key":
+        raise ServiceConnectionUnavailable("no-longer-offered")
+
+    def enabled():
+        with store.transaction() as db:
+            switch = db.get(ConnectionServiceRow, service_id)
+            return store.cipher is not None and switch is not None and switch.enabled
+
+    if not await asyncio.to_thread(enabled):
+        raise ServiceConnectionUnavailable("switched-off")
+    headers = key_headers(entry, values)
+    data = dict(connection_id=None, service_id=service_id, scope="company", owner_user_id=None, allowed_tools=None, label=entry.name + " (company)", unusable=None)
+    definition = StoredConnectionDefinition(type="http", url=entry.mcp_url, personal_public_network=True, service_connection=data)
+    definition.bind(store)
+    try:
+        async with asyncio.timeout(DISCOVERY_SECONDS):
+            _, names = await _list_tools(definition, headers)
+            return names
+    except Exception as exc:
+        reason = "refused" if http_status_of(exc) in (401, 403) else _discovery_reason(exc)
+        raise ServiceConnectionUnavailable(reason) from None
+
+
+async def probe_connection(row_id, *, verification=False):
+    """Fresh Check. A successful, version-fenced tool listing can restore a saved connection."""
+    from deerflow.mcp.service_credentials import authorized_operation
+
+    names = None
+    problem = None
+    try:
+        async with asyncio.timeout(DISCOVERY_SECONDS):
+            deadline = time.monotonic() + DISCOVERY_SECONDS
+            definition = await asyncio.to_thread(_current, row_id)
+            unusable = definition.service_connection["unusable"]
+            if unusable not in (None, "needs-reconnect"):
+                raise ServiceConnectionUnavailable(unusable)
+            definition = definition.model_copy(update={"enabled": True})
+
+            async def discover(headers):
+                return await _list_tools(definition, headers)
+
+            _, names = await authorized_operation(definition, discover, check=True, deadline=deadline)
+    except ConnectionNeedsReconnect:
+        pass
+    except ServiceConnectionUnavailable as exc:
+        if exc.reason == "busy":
+            problem = "timeout"
+        elif exc.reason == "changed":
+            pass  # Return the current generation’s state, discarding the stale listing.
+        elif exc.reason in ("unreachable", "bad-token-format"):
+            problem = "unreachable"
+        else:
+            raise
+    except Exception as exc:
+        reason = _discovery_reason(exc)
+        if http_status_of(exc) == 403:
+            problem = "refused"
+        else:
+            problem = reason if reason in ("timeout", "not-mcp") else "unreachable"
+    latest = await asyncio.to_thread(_current, row_id)
+    current = latest.service_connection["unusable"]
+    if current not in (None, "needs-reconnect"):
+        raise ServiceConnectionUnavailable(current)
+    result = dict(state=current or "connected", tool_count=len(names) if names is not None else None, problem=problem)
+    if verification:
+        result["tool_names"] = names
+    return result
+
+
+def needing_reconnect(owner_user_id):
+    """Enabled services whose unusable credentials should be named to this requester's ordinary run."""
+    from deerflow.mcp.service_credentials import _needs
+
+    result = []
+    store = get_connection_store()
+    if store is None or store.cipher is None:
+        return result
+    with store.transaction() as db:
+        rows = db.scalars(select(ServiceConnectionRow).where(or_(ServiceConnectionRow.scope == "company", ServiceConnectionRow.owner_user_id == owner_user_id)))
+        for row in rows:
+            definition = _build(store, db, row)
+            if definition.service_connection["unusable"] != "needs-reconnect" or not account_active(db, row.owner_user_id):
+                continue
+            entry = store.catalog.entry(row.service_id)
+            unreadable = credentials_unreadable(store, db, row, entry)
+            detail = _needs(store, db, definition, row, entry, "secret-unreadable" if unreadable else row.state_reason)
+            result.append((entry.name, row.scope, detail.ask_admin))
+    return sorted(result)
