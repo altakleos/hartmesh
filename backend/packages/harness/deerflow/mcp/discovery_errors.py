@@ -6,7 +6,7 @@ from typing import Literal
 
 import httpx
 
-DiscoveryReason = Literal["changed", "refused", "unreachable", "not-mcp", "timeout", "bad-token-format", "address-not-public"]
+DiscoveryReason = Literal["changed", "busy", "refused", "unreachable", "not-mcp", "timeout", "bad-token-format", "address-not-public"]
 
 
 class InvalidCredentialHeader(ValueError):
