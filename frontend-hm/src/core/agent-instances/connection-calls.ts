@@ -23,7 +23,9 @@ export function connectionCallsOf(
   for (const event of events) {
     const changes = field(field(event, "content"), "changes");
     const id = field(changes, "call_id");
-    const connection = field(changes, "connection_name");
+    const service = field(changes, "service_name");
+    const connection =
+      typeof service === "string" ? service : field(changes, "connection_name");
     const outcome = field(changes, "outcome");
     const reason = field(changes, "reason");
     if (
@@ -70,6 +72,14 @@ export function connectionCallText(
     return t.synths.conversation.usedCompany(call.connection);
   const copy = t.synths.connections.callRefused;
   switch (call.reason) {
+    case "needs-reconnect":
+      return "";
+    case "no-longer-offered":
+      return copy.noLongerOffered(call.connection);
+    case "busy":
+      return copy.busy(call.connection);
+    case "tool-not-offered":
+      return copy.toolNotOffered(call.connection);
     case "removed":
     case "switched-off":
       return copy.changed(call.connection);

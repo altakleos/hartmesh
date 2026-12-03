@@ -1945,7 +1945,14 @@ still retain their error or partial-result status.
 
 #### MCP Server
 
-Administrators can open **Settings → Tools → Add connection** to enter a
+Open **Settings → Connections** to sign in to an available service with your own
+account. Use **Check**, **Reconnect**, or **Disconnect** to manage it. The same
+page shows which company connections are working. Administrators can switch
+services on, set up sign-in, and connect an account for the company. A company
+connection can be used in everyone’s chats and in the synths whose owners
+switch it on.
+
+Administrators can open **Settings → Connections → Add by address** to enter a
 remote MCP service’s HTTPS address and optional service-account token.
 **Save and check** reports how many tools the service offers. A failed check
 leaves the connection saved for editing. Use **Check** to try again, or
@@ -1978,9 +1985,12 @@ in `config.yaml`, then restart the hosting runtime. Local MCP creation,
 reconfiguration, and activation additionally need an exact launch definition in
 `approved_local_mcp_definitions`; bundled capability names grant no approval.
 Ordinary use of enabled tools and personal remote MCP connections remains available.
-The UI reports effective operations, including ownership and host support. Global
-skill changes, managed integration installation, and global cache reloads remain
-operator operations. See [customer administration](backend/docs/CONFIGURATION.md#customer-administration).
+The UI reports effective operations, including ownership and host support.
+In **Settings → Skills → Provided**, signed-in administrators can turn bundled
+public skills on or off for everyone in the deployment. Members with access to
+Skills can check each skill’s status. The operator manages bundled packages,
+integration installation, and global cache reloads.
+See [customer administration](backend/docs/CONFIGURATION.md#customer-administration).
 
 When private skill management is delegated, authenticated owners can copy a
 Provided skill, import an archive, edit their private packages, restore history,

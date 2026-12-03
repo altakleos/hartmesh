@@ -27,6 +27,7 @@ import { hasCeiling } from "@/core/agent-instances/presentation";
 import { synthRefusal } from "@/core/agent-instances/refusals";
 import type { SynthView } from "@/core/agent-instances/synths";
 import { useAuth } from "@/core/auth/AuthProvider";
+import { fill } from "@/core/connections/presentation";
 import { useI18n } from "@/core/i18n/hooks";
 import { usePeople } from "@/core/people/hooks";
 
@@ -203,6 +204,10 @@ function ConnectionControls({
           )}
           <ul className="space-y-2">
             {items.map((row) => {
+              const reason =
+                row.reason && Object.hasOwn(copy.reasons, row.reason)
+                  ? copy.reasons[row.reason]
+                  : copy.unsupported;
               const date = row.given_at ? dateText(row.given_at, locale) : null;
               const person = row.given_by
                 ? people.get(row.given_by)?.person
@@ -218,9 +223,11 @@ function ConnectionControls({
               return (
                 <li key={row.id} className="space-y-1 rounded-lg border p-3">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-medium">{row.name}</span>
+                    <span className="font-medium">
+                      {row.service_name ?? row.name}
+                    </span>
                     <Switch
-                      aria-label={row.name}
+                      aria-label={row.service_name ?? row.name}
                       checked={row.given}
                       disabled={
                         !canWrite ||
@@ -237,15 +244,25 @@ function ConnectionControls({
                   {row.host && (
                     <p className="text-muted-foreground text-xs">{row.host}</p>
                   )}
+                  {row.account_label && user?.system_role === "admin" && (
+                    <p>
+                      {fill(t.connections.agent.account, {
+                        account: row.account_label,
+                      })}
+                    </p>
+                  )}
                   {row.description && <p>{row.description}</p>}
+                  {row.service_id === "gmail" && (
+                    <p>{t.connections.limits.gmail.company}</p>
+                  )}
                   {row.given && date && (
                     <p>{by ? copy.givenBy(by, date) : copy.givenOn(date)}</p>
                   )}
                   {row.reason && (
                     <p>
-                      {Object.hasOwn(copy.reasons, row.reason)
-                        ? copy.reasons[row.reason]
-                        : copy.unsupported}
+                      {typeof reason === "function"
+                        ? reason(instance.name)
+                        : reason}
                     </p>
                   )}
                 </li>
@@ -264,7 +281,10 @@ function ConnectionControls({
         <DialogContent className="max-h-[85dvh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>
-              {copy.giveTitle(instance.name, choice?.name ?? "")}
+              {copy.giveTitle(
+                instance.name,
+                choice?.service_name ?? choice?.name ?? "",
+              )}
             </DialogTitle>
             <DialogDescription>
               {copy.giveScope(instance.name)}

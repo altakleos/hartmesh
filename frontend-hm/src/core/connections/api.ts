@@ -1,0 +1,77 @@
+import { request, write } from "@/core/agent-instances/api";
+import { getBackendBaseURL } from "@/core/config";
+
+import { signInReturnPath } from "./presentation";
+import type { Connections, Scope } from "./types";
+const base = () => getBackendBaseURL() + "/api/connections";
+const service = (id: string) => base() + "/" + encodeURIComponent(id);
+export function loadConnections(signal?: AbortSignal, returned = false) {
+  return request<Connections>(base() + (returned ? "?returned=1" : ""), {
+    signal,
+  });
+}
+export async function signIn(
+  id: string,
+  scope: Scope,
+  settings: boolean,
+  signal: AbortSignal,
+) {
+  const return_to = signInReturnPath(
+    window.location.pathname,
+    window.location.search,
+    settings,
+  );
+  const { authorize_url } = await write<{ authorize_url: string }>(
+    service(id) + "/sign-in",
+    "POST",
+    { scope, return_to },
+    signal,
+  );
+  const target = new URL(authorize_url);
+  if (target.protocol !== "https:" || target.username || target.password)
+    throw new Error("Invalid sign-in destination");
+  if (!signal.aborted) window.location.assign(target.href);
+}
+export function checkConnection(id: string, scope: Scope, signal: AbortSignal) {
+  return request<{
+    state: string;
+    problem: "timeout" | "unreachable" | "not-mcp" | "refused" | null;
+  }>(service(id) + "/check?scope=" + scope, { method: "POST", signal });
+}
+export function disconnect(id: string, scope: Scope, signal: AbortSignal) {
+  return request<{ revoked: boolean | null }>(service(id) + "?scope=" + scope, {
+    method: "DELETE",
+    signal,
+  });
+}
+export const saveKey = (
+  id: string,
+  fields: Record<string, string>,
+  signal: AbortSignal,
+) => write(service(id) + "/key", "PUT", fields, signal);
+export const switchService = (
+  id: string,
+  enabled: boolean,
+  signal: AbortSignal,
+) =>
+  write(
+    base() + "/services/" + encodeURIComponent(id),
+    "PUT",
+    { enabled },
+    signal,
+  );
+const client = (key: string) => base() + "/clients/" + encodeURIComponent(key);
+export const saveClient = (
+  key: string,
+  id: string,
+  secret: string,
+  signal: AbortSignal,
+) =>
+  write(
+    client(key),
+    "PUT",
+    secret ? { client_id: id, client_secret: secret } : { client_id: id },
+    signal,
+  );
+export const removeClient = (key: string, signal: AbortSignal) =>
+  request(client(key), { method: "DELETE", signal });

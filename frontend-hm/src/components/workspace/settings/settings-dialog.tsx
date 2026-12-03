@@ -11,7 +11,7 @@ import {
   SparklesIcon,
   UsersRoundIcon,
   UserIcon,
-  WrenchIcon,
+  PlugIcon,
 } from "lucide-react";
 import dynamic from "next/dynamic";
 import { useEffect, useMemo, useState } from "react";
@@ -33,6 +33,8 @@ import { useBranding } from "@/core/features";
 import { useCustomerAdministration, useTelegram } from "@/core/features/hooks";
 import { useI18n } from "@/core/i18n/hooks";
 import { cn } from "@/lib/utils";
+
+import { ConnectionAttention } from "../connections/attention";
 
 import {
   resolveActiveSection,
@@ -95,9 +97,11 @@ const SkillSettingsPage = dynamic(
     import("./skill-settings-page").then((module) => module.SkillSettingsPage),
   { loading: SettingsPageLoading },
 );
-const ToolSettingsPage = dynamic(
+const ConnectionsSettingsPage = dynamic(
   () =>
-    import("./tool-settings-page").then((module) => module.ToolSettingsPage),
+    import("../connections/settings-page").then(
+      (module) => module.ConnectionsSettingsPage,
+    ),
   { loading: SettingsPageLoading },
 );
 const SubagentSettingsPage = dynamic(
@@ -195,7 +199,7 @@ export function SettingsDialog(props: SettingsDialogProps) {
         label: t.settings.sections.memory,
         icon: BrainIcon,
       },
-      { id: "tools", label: t.settings.sections.tools, icon: WrenchIcon },
+      { id: "connections", label: t.connections.section, icon: PlugIcon },
       {
         id: "subagents",
         label: t.settings.sections.subagents,
@@ -215,7 +219,7 @@ export function SettingsDialog(props: SettingsDialogProps) {
       t.settings.sections.channels,
       t.settings.sections.integrations,
       t.settings.sections.memory,
-      t.settings.sections.tools,
+      t.connections.section,
       t.settings.sections.subagents,
       t.settings.sections.skills,
       t.settings.sections.notification,
@@ -271,6 +275,7 @@ export function SettingsDialog(props: SettingsDialogProps) {
                     >
                       <Icon className="size-4" />
                       <span>{label}</span>
+                      {id === "connections" && <ConnectionAttention />}
                     </button>
                   </li>
                 );
@@ -290,7 +295,9 @@ export function SettingsDialog(props: SettingsDialogProps) {
                     <AppearanceSettingsPage />
                   )}
                   {activeVisibleSection === "memory" && <MemorySettingsPage />}
-                  {activeVisibleSection === "tools" && <ToolSettingsPage />}
+                  {activeVisibleSection === "connections" && (
+                    <ConnectionsSettingsPage />
+                  )}
                   {activeVisibleSection === "subagents" && (
                     <SubagentSettingsPage />
                   )}

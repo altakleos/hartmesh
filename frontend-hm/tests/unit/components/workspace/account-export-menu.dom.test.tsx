@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 
+rs.mock("@/components/workspace/connections/attention", () => ({
+  ConnectionAttention: () => null,
+}));
 const staticMode = rs.hoisted(() => ({ value: false }));
 rs.mock("@/core/static-mode", () => ({
   isStaticWebsiteOnly: () => staticMode.value,

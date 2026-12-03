@@ -2,19 +2,33 @@ import { expect, test } from "@playwright/test";
 
 import { mockLangGraphAPI } from "./utils/mock-api";
 
+test.beforeEach(async ({ page }) => {
+  await page.route("**/api/connections", (r) =>
+    r.fulfill({
+      json: {
+        administrator: true,
+        sign_in: true,
+        reason: null,
+        return_address: null,
+        returned: null,
+        services: [],
+      },
+    }),
+  );
+});
+
 for (const entry of [
   {
     locale: "en-US",
     settings: "Settings",
-    personal:
-      "Personal chats, custom agents and schedules use their configured connections.",
+    personal: "For a service that is not in the list above",
     grants:
       "A synth's owner switches company connections on for that synth on its Settings tab.",
   },
   {
     locale: "zh-CN",
     settings: "设置",
-    personal: "个人对话、自定义智能体和定时任务使用各自配置的连接。",
+    personal: "适用于上方列表以外的服务",
     grants: "Synth 的所有者可以在该 Synth 的设置标签页为它开启公司连接。",
   },
 ] as const) {
