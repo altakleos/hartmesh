@@ -298,15 +298,20 @@ def test_blocking_io_ci_workflow_owns_dedicated_suite() -> None:
 def test_blocking_io_shards_cover_every_group_and_preserve_the_required_gate() -> None:
     workflow = yaml.safe_load((REPO_ROOT / ".github" / "workflows" / "backend-blocking-io-tests.yml").read_text(encoding="utf-8"))
     shard = workflow["jobs"]["blocking-io-shard"]
-    assert shard["timeout-minutes"] == 15
+    assert shard["timeout-minutes"] == 25
     assert shard["strategy"]["fail-fast"] is False
-    assert shard["strategy"]["matrix"] == {"shard": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28]}
+    import json
+    import re
+
+    matrix = shard["strategy"]["matrix"]["shard"]
+    assert "inputs.shards == '28'" in matrix
+    assert [json.loads(array) for array in re.findall(r"'(\[[^']+\])'", matrix)] == [list(range(1, 29)), list(range(1, 7))]
     calls = [step["run"] for step in shard["steps"] if step.get("run", "").startswith("make test-blocking-io")]
-    assert calls == ["make test-blocking-io SPLITS=28 GROUP=${{ matrix.shard }}"]
-    for group in range(1, 29):
-        command = _dry_run_make_target("test-blocking-io", "SPLITS=28", f"GROUP={group}")
+    assert calls == ["make test-blocking-io SPLITS=${{ strategy.job-total }} GROUP=${{ matrix.shard }}"]
+    for group in range(1, 7):
+        command = _dry_run_make_target("test-blocking-io", "SPLITS=6", f"GROUP={group}")
         assert "pytest tests/blocking_io" in command
-        assert "--splits 28" in command and f"--group {group}" in command
+        assert "--splits 6" in command and f"--group {group}" in command
         assert "--splitting-algorithm least_duration" in command
         assert "--durations-path=.test_durations" in command
         assert "--store-durations" not in command
@@ -314,7 +319,14 @@ def test_blocking_io_shards_cover_every_group_and_preserve_the_required_gate() -
     gate = workflow["jobs"]["backend-blocking-io"]
     assert gate["needs"] == ["blocking-io-shard"]
     assert "always()" in gate["if"]
-    assert [step["run"] for step in gate["steps"]] == ['test "${{ needs.blocking-io-shard.result }}" = success']
+    verify = next(step["run"] for step in gate["steps"] if "blocking_io_evidence.py verify" in step.get("run", ""))
+    upload = next(step["with"] for step in gate["steps"] if step.get("uses", "").startswith("actions/upload-artifact@"))
+    assert upload["name"] == "strict-io-outcomes-${{ github.run_attempt }}"
+    assert upload["if-no-files-found"] == "error"
+    assert upload["path"] == "outcomes.json" and f"--write-summary {upload['path']}" in verify
+    events = workflow.get("on", workflow.get(True))
+    assert set(events) == {"workflow_call", "workflow_dispatch", "push"}
+    assert events["workflow_dispatch"]["inputs"]["shards"]["options"] == ["6", "28"]
 
 
 def test_windows_workflow_collects_all_five_policy_checks() -> None:

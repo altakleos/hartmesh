@@ -1,9 +1,12 @@
 """Qualify packaged profiles across Gateway, database and ordinary run tools using local services."""
 
 import asyncio
+import ipaddress
 import json
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from types import SimpleNamespace
+from unittest.mock import Mock
 from urllib.parse import parse_qs
 from uuid import uuid4
 
@@ -19,6 +22,7 @@ from app.gateway.auth import config as auth_config
 from app.gateway.auth.jwt import create_access_token
 from app.gateway.auth.local_provider import LocalAuthProvider
 from app.gateway.auth.repositories.sqlite import SQLiteUserRepository
+from deerflow.mcp import personal_network
 from deerflow.mcp import service_connections as runtime
 from deerflow.mcp.personal_network import personal_httpx_client_factory
 from deerflow.persistence.service_connections.model import ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow
@@ -80,6 +84,91 @@ async def ordinary_tool(entry, provider, scope="company"):
 
 def counts(provider):
     return len(provider.bodies("/mcp")), len(provider.bodies("/token"))
+
+
+@pytest.fixture(params=[False, True], ids=["default-endpoints", "tenant-endpoints"])
+def private_endpoint(request, monkeypatch):
+    """Require a policy check on the expected URL and zero downstream provider requests."""
+    monkeypatch.delenv("DEER_FLOW_TENANT_WRITTEN_ENDPOINTS", raising=False)
+    if request.param:
+        monkeypatch.setenv("DEER_FLOW_TENANT_WRITTEN_ENDPOINTS", "on")
+
+    @contextmanager
+    def blocked(provider, url):
+        before = provider.calls()
+        validate = Mock(wraps=personal_network.validate_public_http_url)
+        resolve = Mock(return_value=[ipaddress.ip_address("127.0.0.1")])
+        with monkeypatch.context() as patch:
+            patch.setenv("DEER_FLOW_PRIVATE_ENDPOINTS", f"{provider.host}:443")
+            patch.setattr(personal_network, "resolve_host_addresses", resolve)
+            patch.setattr(personal_network, "validate_public_http_url", validate)
+            yield
+        assert {call.args[0] for call in validate.call_args_list} == {url}
+        assert {call.args[0] for call in resolve.call_args_list} == {provider.host}
+        assert provider.calls() == before
+
+    return blocked
+
+
+@pytest.mark.asyncio
+async def test_private_service_address_blocks_registration_exchange_renewal_and_cancellation(gateway, private_endpoint):
+    """A tenant-listed private destination receives no client registration, code, or token."""
+    env = gateway("notion")
+    [entry] = env.entries
+    provider = env.providers[entry.id]
+    path = f"{ROOT}/{entry.id}"
+    async with env.client as client:
+        await enable(client, entry, provider)
+        with private_endpoint(provider, entry.registration_endpoint):
+            start = await client.post(path + "/sign-in", json={"scope": "company"})
+            assert start.status_code == 502 and start.json()["reason"] == "unreachable"
+
+        start = await client.post(path + "/sign-in", json={"scope": "company"})
+        async with personal_httpx_client_factory() as browser:
+            approval = await browser.get(start.json()["authorize_url"])
+        with private_endpoint(provider, entry.token_endpoint):
+            assert (await client.get(approval.headers["location"])).status_code == 303
+            assert (await client.get(ROOT + "?returned=1")).json()["returned"]["outcome"] == "unreachable"
+
+        await connect(client, entry, provider)
+        with env.sessions.begin() as session:
+            session.scalars(select(ServiceConnectionRow)).one().access_expires_at = 1
+        with private_endpoint(provider, entry.token_endpoint):
+            response = await client.post(path + "/check?scope=company")
+            assert response.status_code == 200 and response.json()["problem"] == "unreachable"
+        with private_endpoint(provider, entry.revocation_endpoint):
+            response = await client.delete(path + "?scope=company")
+            assert response.status_code == 200 and response.json() == {"revoked": False}
+        with env.sessions() as session:
+            assert session.scalar(select(ServiceConnectionRow.id)) is None
+
+
+@pytest.mark.asyncio
+async def test_private_service_address_blocks_key_check_discovery_and_issued_tool(gateway, private_endpoint):
+    """A service becoming private prevents a key probe, discovery, and use of a previously issued tool."""
+    env = gateway("stripe")
+    [entry] = env.entries
+    provider = env.providers[entry.id]
+    path = f"{ROOT}/{entry.id}"
+    async with env.client as client:
+        await enable(client, entry, provider)
+        with private_endpoint(provider, entry.mcp_url):
+            response = await client.put(path + "/key", json={"api_key": provider.key})
+            assert response.status_code == 502 and response.json()["reason"] == "unreachable"
+        await connect(client, entry, provider)
+        definition = runtime.stored_definitions()[entry.id]
+        available = await runtime.discover_service_connection(entry.id, expected_definition=definition, fresh=True)
+        tool = available.tools[0]
+        assert await tool.ainvoke({}) is not None
+        with private_endpoint(provider, entry.mcp_url):
+            response = await client.post(path + "/check?scope=company")
+            assert response.status_code == 200 and response.json()["problem"] == "unreachable"
+        with private_endpoint(provider, entry.mcp_url):
+            blocked = await runtime.discover_service_connection(entry.id, expected_definition=definition, fresh=True)
+            assert blocked.reason == "address-not-public" and not blocked.tools
+        with private_endpoint(provider, entry.mcp_url), pytest.raises(runtime.ServiceConnectionUnavailable) as refused:
+            await tool.ainvoke({})
+        assert refused.value.reason == "unreachable"
 
 
 def assert_recorded_action(row, projection, prefix, actor, start, end):
