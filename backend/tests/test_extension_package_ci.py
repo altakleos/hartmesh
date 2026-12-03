@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 import yaml
 from packaging.requirements import Requirement
+from support.ci_paths import trigger_paths
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 TEST_STEP = "Test bundled extension packages that ship tests"
@@ -32,7 +33,7 @@ def _tested_packages() -> list[Path]:
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
 def test_contract_and_example_changes_trigger_the_package_check(event: str) -> None:
-    paths = _workflow()["on"][event]["paths"]
+    paths = trigger_paths("extension-package-check.yml", event)
     assert "examples/deerflow-extension-*/**" in paths
     assert "backend/packages/extension-api/**" in paths
 

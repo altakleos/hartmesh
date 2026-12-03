@@ -5602,7 +5602,10 @@ immediately after starting any deployment that is not loopback-only.
 
 ## Contributing
 
-We welcome contributions! Please see [CONTRIBUTING.md](CONTRIBUTING.md) for development setup, workflow, and guidelines.
+The [contributing guide](CONTRIBUTING.md) covers development setup and the pull request workflow.
+Mark a draft ready for review to start its required checks. Open **PR gate** in the
+Checks tab to see the result. The [testing guide](CONTRIBUTING.md#testing) explains
+which changes run the full suite.
 
 Backend `make test` runs four duration-balanced shards concurrently and reports
 failure if any shard fails. Use `make test TEST_JOBS=1` to run the shards sequentially.
