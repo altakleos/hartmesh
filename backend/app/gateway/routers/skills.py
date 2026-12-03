@@ -13,12 +13,13 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from starlette.datastructures import FormData, Headers, UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
 
+from app.gateway.auth_disabled import AUTH_SOURCE_SESSION
 from app.gateway.authz import (
     _AuthorizationUnavailable,
     _is_internal_caller,
     resolve_skill_authorization,
 )
-from app.gateway.customer_administration import require_customer_management_for_request, require_private_skill_owner, require_provider_operation
+from app.gateway.customer_administration import require_customer_management_for_request, require_private_skill_owner, require_provider_operation, resolve_customer_management_actor
 from app.gateway.deps import get_config, get_optional_user_from_request, require_admin_user
 from app.gateway.path_utils import resolve_thread_virtual_path
 from app.gateway.skill_export import ExportClientDisconnected, ExportLease, SkillExportManifestResponse, SkillExportResponse, export_http_error, run_export_work
@@ -46,6 +47,7 @@ from deerflow.skills import Skill
 from deerflow.skills.diagnostics import SkillLoadDiagnostic
 from deerflow.skills.export import SkillExportError, build_skill_export, export_manifest
 from deerflow.skills.installer import SkillAlreadyExistsError, SkillSecurityScanError
+from deerflow.skills.projection import load_public_skills
 from deerflow.skills.security_scanner import scan_skill_content
 from deerflow.skills.security_static_scanner import (
     StaticFinding,
@@ -53,7 +55,7 @@ from deerflow.skills.security_static_scanner import (
     StaticScannerError,
     enforce_static_scan,
 )
-from deerflow.skills.storage import SkillStorage, get_or_new_user_skill_storage
+from deerflow.skills.storage import SkillStorage, get_or_new_skill_storage, get_or_new_user_skill_storage
 from deerflow.skills.types import SKILL_MD_FILE, SkillCategory
 from deerflow.utils.atomic_write import cleanup_failed_atomic_write
 from deerflow.utils.file_io import await_drained
@@ -392,7 +394,7 @@ def _assert_extensions_config_readable() -> None:
         raise RuntimeError(f"Failed to load extensions config from {config_path} ({_describe_load_failure(e)})") from None
 
 
-def _load_user_skills(config: AppConfig) -> list[Skill]:
+def _load_user_skills(config: AppConfig, *, include_public_baselines: bool = False) -> list[Skill]:
     """Load every skill visible to the caller's storage, enabled or not.
 
     Blocking filesystem IO: always call this via ``asyncio.to_thread``.
@@ -402,7 +404,12 @@ def _load_user_skills(config: AppConfig) -> list[Skill]:
     (#5747 moved the same call off the loop for ``get_custom_skill``).
     """
     _assert_extensions_config_readable()
-    return _get_user_skill_storage(config).load_skills(enabled_only=False)
+    skills = _get_user_skill_storage(config).load_skills(enabled_only=False)
+    if not include_public_baselines:
+        return skills
+    public = load_public_skills(get_or_new_skill_storage(app_config=config), enabled_only=False)
+    rows = {(skill.name, skill.category): skill for skill in [*skills, *public]}
+    return sorted(rows.values(), key=lambda skill: skill.name)
 
 
 def _copy_uploaded_skill_archive(source: BinaryIO) -> Path:
@@ -568,7 +575,7 @@ async def _require_private_skill_visibility(request: Request, config: AppConfig,
     summary="List All Skills",
     description=("Retrieve a list of all available skills from both public and custom directories. When authorization is enabled, only skills visible to the caller's role are returned."),
 )
-async def list_skills(request: Request, config: AppConfig = Depends(get_config)) -> SkillsListResponse:
+async def list_skills(request: Request, config: AppConfig = Depends(get_config), include_public_baselines: bool = False) -> SkillsListResponse:
     """List all skills visible to the caller.
 
     Uses user-scoped storage: loads public (global) + custom (user-level +
@@ -580,7 +587,7 @@ async def list_skills(request: Request, config: AppConfig = Depends(get_config))
     yields an empty list (fail-closed) or all skills (fail-open).
     """
     try:
-        skills = await asyncio.to_thread(_load_user_skills, config)
+        skills = await asyncio.to_thread(_load_user_skills, config, include_public_baselines=include_public_baselines)
     except Exception as e:
         logger.error(f"Failed to load skills: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail="Failed to load skills.") from e
@@ -1279,33 +1286,50 @@ def _write_extensions_skill_state(
     "/skills/{skill_name}",
     response_model=SkillResponse,
     summary="Update Skill",
-    description=("Update a skill's enabled status (admin only). Public skills persist to the shared extensions_config.json; custom/legacy skills persist to per-user storage when available, otherwise to the shared configuration."),
+    description="Signed-in administrators can toggle bundled public skills for everyone. Delegated private management updates only the owner's state. Set scope=public to select a bundled skill even when its name is overridden.",
 )
-async def update_skill(skill_name: str, body: SkillUpdateRequest, request: Request, config: AppConfig = Depends(get_config)) -> SkillResponse:
-    require_customer_management_for_request(request, "local_skill_management")
-    await require_private_skill_owner(request)
+async def update_skill(skill_name: str, body: SkillUpdateRequest, request: Request, config: AppConfig = Depends(get_config), scope: Literal["public", "owner"] | None = None) -> SkillResponse:
+    public_admin = scope != "owner" and getattr(request.state, "auth_source", None) == AUTH_SOURCE_SESSION and (await resolve_customer_management_actor(request)).administrator
+    if not public_admin:
+        if scope == "public":
+            raise HTTPException(403, _ADMIN_REQUIRED_DETAIL)
+        require_customer_management_for_request(request, "local_skill_management")
+        await require_private_skill_owner(request)
+    skill_name = skill_name.replace("\r\n", "").replace("\n", "")
     await _require_private_skill_visibility(request, config, skill_name)
     try:
-        skill_name = skill_name.replace("\r\n", "").replace("\n", "")
 
-        def _load_storage_and_skills() -> tuple[SkillStorage, list[Skill]]:
-            # Worker thread: storage construction and skill enumeration both walk
-            # the filesystem.
-            storage = _get_user_skill_storage(config)
-            return storage, storage.load_skills(enabled_only=False)
+        def _select_skill() -> tuple[SkillStorage, Skill | None]:
+            # Existing callers address the effective skill. Settings can select
+            # the shared baseline explicitly when a private copy shadows it.
+            if scope != "public":
+                storage = _get_user_skill_storage(config)
+                effective = next((s for s in storage.load_skills(enabled_only=False) if s.name == skill_name), None)
+                if not public_admin or effective is None or effective.category != SkillCategory.PUBLIC:
+                    return storage, effective
+            shared = get_or_new_skill_storage(app_config=config)
+            return shared, next((s for s in load_public_skills(shared, enabled_only=False) if s.name == skill_name), None)
 
-        storage, skills = await asyncio.to_thread(_load_storage_and_skills)
-        skill = next((s for s in skills if s.name == skill_name), None)
+        storage, skill = await asyncio.to_thread(_select_skill)
 
+        public_target = scope == "public" or (skill is not None and skill.category == SkillCategory.PUBLIC)
+        if public_target and not public_admin:
+            raise HTTPException(403, _ADMIN_REQUIRED_DETAIL)
+        if not public_target and public_admin:
+            require_customer_management_for_request(request, "local_skill_management")
+            await require_private_skill_owner(request)
         if skill is None:
             raise HTTPException(status_code=404, detail=f"Skill '{skill_name}' not found")
 
-        if skill.category == SkillCategory.PUBLIC:
-            require_provider_operation()
-
-        _get_owned_private_skill_storage(config, storage=storage)
+        if not public_target:
+            _get_owned_private_skill_storage(config, storage=storage)
 
         async def _persist_state() -> None:
+            if public_target:
+                await asyncio.to_thread(_write_extensions_skill_state, storage, skill_name, body.enabled, rebuild_public_projection=True)
+                await refresh_skills_system_prompt_cache_async()
+                await _publish_skills_cache_reset(None)
+                return
             await asyncio.to_thread(storage.set_skill_enabled_state, skill_name, body.enabled)
             # Owner-scoped state: refresh the caller's cache here and publish
             # the same scope to peer Gateway processes in the drained tail.
@@ -1315,7 +1339,10 @@ async def update_skill(skill_name: str, body: SkillUpdateRequest, request: Reque
 
         await await_drained(_drain_skill_mutation("state update", _persist_state))
 
-        skills = await asyncio.to_thread(_load_user_skills, config)
+        if public_target:
+            skills = await asyncio.to_thread(load_public_skills, storage, enabled_only=False)
+        else:
+            skills = await asyncio.to_thread(_load_user_skills, config)
         updated_skill = next((s for s in skills if s.name == skill_name), None)
 
         if updated_skill is None:

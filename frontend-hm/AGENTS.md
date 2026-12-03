@@ -5,15 +5,17 @@ from the pinned upstream `../frontend/`; port deliberately. HTTP/SSE/WebSocket
 and `../contracts/` define the backend boundary; see [isolation](../docs/FRONTEND_ISOLATION.md).
 
 Management UI uses `useCustomerAdministration()` from `/api/features`, keyed by
-account ID and role, with missing flags denied. Never derive mutation authority
-from admin role alone. Delegated private owners receive the Skills section in
+account ID and role, with missing flags denied. Private skill management requires
+delegation. Delegated private owners receive the Skills section in
 business profile without privileged developer sections. Skill queries and clone
 previews are keyed/fenced by account and role. Provided/Private tabs show server
 origin; copies default to distinct names and same-name overrides require a
 separate explicit choice. Archive override consent is account-local and never
 implies replacing an existing private package. Account unmount or capability
 retirement fences pending upload results/findings; the server still drains
-admitted mutations. Public skills stay read-only; skill drafts can still be
+admitted mutations. Settings includes shadowed public baselines and sends an
+explicit mutation scope. Signed-in admins may switch bundled skills for the
+deployment. Synthetic sessions show read-only status. Skill drafts can still be
 created as artifacts. Local MCP controls require effective delegation, remote
 preferences retain their existing behavior, and managed integration installation
 is provider-only. EN/ZH notices use configured provider links.

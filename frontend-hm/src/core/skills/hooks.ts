@@ -12,11 +12,16 @@ import {
 
 import { loadSkills } from ".";
 
-export function useSkills() {
+export function useSkills(includePublicBaselines = false) {
   const { user } = useAuth();
   const { data, isLoading, error } = useQuery({
-    queryKey: ["skills", user?.id ?? null, user?.system_role ?? null],
-    queryFn: () => loadSkills(),
+    queryKey: [
+      "skills",
+      user?.id ?? null,
+      user?.system_role ?? null,
+      includePublicBaselines,
+    ],
+    queryFn: () => loadSkills(includePublicBaselines),
     retry: (count, err) => !(err instanceof SkillRequestError) && count < 3,
   });
   return { skills: data ?? [], isLoading, error };
@@ -28,11 +33,13 @@ export function useEnableSkill() {
     mutationFn: async ({
       skillName,
       enabled,
+      scope,
     }: {
       skillName: string;
       enabled: boolean;
+      scope?: "public" | "owner";
     }) => {
-      await enableSkill(skillName, enabled);
+      await enableSkill(skillName, enabled, scope);
     },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["skills"] });
