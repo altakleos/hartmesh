@@ -118,15 +118,16 @@ sandbox:
   # stops its on-demand start). Left running in the container: the sandbox
   # API server and its nginx (the relay is a separate sidecar, unchanged).
   # The switches stop services; the node, npx and python3 runtimes that bash
-  # and the public skills invoke are unaffected (checked). Measured on a
-  # development host under gVisor
-  # at one CPU: ready in 10.2 s and 238 MiB idle against 20.2 s and 1,209 MiB
-  # for the full profile (README: "Slim services profile"). Each value must
-  # stay the quoted string "true": the image's entrypoint compares strings,
-  # and the harness types this mapping as text.
+  # and the public skills invoke are unaffected (checked). With the former
+  # prewarmed kernel, measurements on a development host under gVisor at one
+  # CPU were 10.2 s to ready and 238 MiB idle against 20.2 s and 1,209 MiB
+  # for the full profile (README: "Slim services profile"). The harness
+  # expects strings. DISABLE_JUPYTER controls JupyterLab, and JUPYTER_POOL_SIZE
+  # controls how many kernels the Python API server starts at boot.
   environment:
     DISABLE_BROWSER: "true"
     DISABLE_JUPYTER: "true"
+    JUPYTER_POOL_SIZE: "0"
     DISABLE_CODE_SERVER: "true"
     DISABLE_VNC: "true"
     DISABLE_MCP_BROWSER: "true"
