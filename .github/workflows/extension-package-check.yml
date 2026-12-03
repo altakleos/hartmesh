@@ -1,16 +1,7 @@
 name: Extension Package Check
 
 on:
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
-    paths:
-      - 'examples/deerflow-extension-*/**'
-      - 'scripts/check_extension.py'
-      - 'backend/packages/extension-api/**'
-      - 'backend/packages/harness/deerflow/extensions/**'
-      - 'backend/pyproject.toml'
-      - 'backend/uv.lock'
-      - '.github/workflows/extension-package-check.yml'
+  workflow_call:
   push:
     branches: [main, "*-dev"]
     paths:
