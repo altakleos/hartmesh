@@ -7,9 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.2.0+hartmesh.93] - 2026-12-03
+
+### Service connections
+
+- Open **Settings → Connections** to connect and check your own account, or reconnect it after access expires. Administrators manage company accounts and choose which services the installation offers.
+- Adding, editing or toggling a connection by address now requires an administrator. Member requests to change personal address definitions or install a personal capability return HTTP 403. Members can still use and delete their existing personal address connections. A new address definition cannot use a catalogue service name or a name beginning with `my_`.
+- Releasing a seat deletes that person's connections and pending sign-ins. The operator sees how many connections were deleted and how many cancellations providers confirmed. Company accounts stay connected.
+- The default installation offers none of the nine catalogue services. The following entries have no recorded verification date in this release — `gmail`, `google-calendar`, `hubspot`, `notion`, `atlassian`, `linear`, `canva`, `stripe`, and `highlevel`. The optional `HARTMESH_CONNECTION_VERIFY=on` setting makes these entries available only on a dedicated verification installation.
+
+### Manage bundled public skills
+
+Signed-in company administrators can use **Settings → Skills → Provided** to turn a bundled public skill off or back on for everyone. Other users can view its status. The shared setting applies across Gateway processes and preserves saved preferences on private copies.
+
+### Slim Docker sandboxes
+
+New slim Docker sandboxes start with an empty Jupyter kernel pool. The Compose profile sets `JUPYTER_POOL_SIZE` to `"0"` alongside `DISABLE_JUPYTER: "true"`, which keeps JupyterLab off.
+
+### Synth workspace recovery and files
+
+HartMesh can close an idle Synth workspace after it verifies the loss of an original Docker resource and checks the surviving resources. The next message can start a fresh workspace. When a library save fails, the file card shows the available recovery instructions. If there are none, it names the file and explains that the save failed.
+
+### Contributor checks
+
+GitHub now requires the `PR gate` check before merging to `main`. Changes confined to designated documentation files, UI components, or stylesheets run a smaller set of checks. Pull requests that need mounted Compose tests run storage and recovery on separate stacks.
+
 ### Schema changes
 
-Migration `0060_connection_sign_in` follows `0059_synths`. It creates four empty tables for service switches, installation clients, encrypted connections and pending sign-ins. The upgrade preserves existing connections configured by address. Take a data-disk snapshot before upgrading and keep the provider-keys secret separately. Returning to a release with an earlier database revision requires restoring its snapshot.
+`0060_connection_sign_in` follows `0059_synths`. It adds four initially empty tables, `connection_services`, `connection_clients`, `service_connections`, and `service_sign_ins`, for service switches, installation clients, connected accounts, and pending sign-ins. Connections configured by address survive the upgrade. Take a data-disk snapshot before upgrading and keep the provider-keys secret separately. Returning to .92 requires restoring the earlier snapshot.
 
 ## [2.2.0+hartmesh.92] - 2026-12-02
 

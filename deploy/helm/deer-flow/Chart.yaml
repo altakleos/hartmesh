@@ -2,8 +2,8 @@ apiVersion: v2
 name: deer-flow
 description: DeerFlow — LangGraph-based AI super-agent (gateway + frontend + nginx + sandbox provisioner) deployed to Kubernetes.
 type: application
-version: 2.2.0+hartmesh.92
-appVersion: "2.2.0+hartmesh.92"
+version: 2.2.0+hartmesh.93
+appVersion: "2.2.0+hartmesh.93"
 keywords:
   - deerflow
   - langgraph
