@@ -372,6 +372,11 @@ suites, plus the specialized checks selected by
 `.github/pr-check-paths.json`. Changes to the selection policy exercise all
 checks. The gate verifies each selected result before reporting success.
 
+Triage labels open, ready pull requests when GitHub requests their checks.
+Every four hours it revisits up to twelve open PRs in creation order, rotating
+pages to include forks waiting for approval and PRs with merge conflicts.
+It reads GitHub's current file list, labels and contributor association.
+
 For PRs that need mounted Compose acceptance, GitHub runs storage and agent
 tests on one stack and recovery tests on another. Main and signed acceptance
 use the full rehearsal on one stack. See the
