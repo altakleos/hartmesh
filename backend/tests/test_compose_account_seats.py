@@ -9,6 +9,7 @@ from _storage_spaces_test_support import create_synth_tables, make_storage_fixtu
 
 from app.gateway.auth.models import User
 from app.gateway.auth.repositories.sqlite import SQLiteUserRepository
+from deerflow.persistence.service_connections.model import ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow, ServiceSignInRow
 from deerflow.persistence.user.access import DisabledIdentityRow, IdentityHoldRow, RoleLimitRow
 from deerflow.persistence.user.model import UserRow
 
@@ -18,7 +19,7 @@ async def seated_accounts(tmp_path, request):
     async for files, sf, catalog in make_storage_fixture(tmp_path, request):
         async with sf.kw["bind"].begin() as connection:
             await connection.run_sync(UserRow.__table__.create)
-            for row in (DisabledIdentityRow, IdentityHoldRow, RoleLimitRow):
+            for row in (DisabledIdentityRow, IdentityHoldRow, RoleLimitRow, ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow, ServiceSignInRow):
                 await connection.run_sync(row.__table__.create)
             await create_synth_tables(connection)
         yield SQLiteUserRepository(sf), sf, files, catalog

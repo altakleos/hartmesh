@@ -197,6 +197,11 @@ def test_make_lead_agent_uses_server_auth_identity_for_all_user_scoped_inputs(mo
         captured["prompt_user_id"] = kwargs.get("user_id")
         return "system prompt"
 
+    def reconnect_prompt(user_id):
+        captured["connections_user_id"] = user_id
+        return "\n\n<connections_needing_reconnect/>"
+
+    monkeypatch.setattr(lead_agent_module, "_reconnect_prompt", reconnect_prompt)
     monkeypatch.setattr(lead_agent_module, "load_agent_config", _load_agent_config)
     monkeypatch.setattr(lead_agent_module, "_load_enabled_available_skills", _load_skills)
     monkeypatch.setattr(lead_agent_module, "build_middlewares", _build_middlewares)
@@ -206,7 +211,7 @@ def test_make_lead_agent_uses_server_auth_identity_for_all_user_scoped_inputs(mo
     monkeypatch.setattr(lead_agent_module, "build_tracing_callbacks", lambda: [])
     monkeypatch.setattr(tools_module, "get_available_tools", lambda **kwargs: [])
 
-    lead_agent_module._make_lead_agent(
+    graph = lead_agent_module._make_lead_agent(
         {
             "configurable": {
                 "agent_name": "researcher",
@@ -220,7 +225,9 @@ def test_make_lead_agent_uses_server_auth_identity_for_all_user_scoped_inputs(mo
         app_config=app_config,
     )
 
+    assert graph["system_prompt"].endswith("<connections_needing_reconnect/>")
     assert captured == {
+        "connections_user_id": "authenticated-user",
         "agent_config_user_id": "authenticated-user",
         "skills_user_id": "authenticated-user",
         "middleware_user_id": "authenticated-user",
@@ -1598,3 +1605,14 @@ def test_internal_make_lead_agent_applies_the_required_thinking_contract(monkeyp
     assert captured == {"thinking_enabled": True, "reasoning_effort": "low"}
     assert config["metadata"]["thinking_enabled"] is True
     assert config["metadata"]["reasoning_effort"] == "low"
+
+
+def test_connection_guidance_distinguishes_own_company_and_administrator_repair(monkeypatch):
+    from deerflow.mcp import service_connections
+
+    monkeypatch.setattr(service_connections, "needing_reconnect", lambda owner: [])
+    assert lead_agent_module._reconnect_prompt("user") == ""
+    monkeypatch.setattr(service_connections, "needing_reconnect", lambda owner: [("Gmail", "company", False), ("Gmail", "personal", True), ("HubSpot", "personal", False)])
+    prompt = lead_agent_module._reconnect_prompt("user")
+    assert "- Gmail (the company's)\n- Gmail (the person's own; ask an administrator, do not tell them to reconnect it)\n- HubSpot (the person's own)" in prompt
+    assert prompt.endswith("</connections_needing_reconnect>")
