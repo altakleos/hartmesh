@@ -116,11 +116,15 @@ class ManualClock:
         finally:
             self._waiters.remove(entry)
 
+    def advance_wall(self, delta: timedelta) -> None:
+        """Move wall time while tasks scheduled on the monotonic clock stay asleep."""
+        self._now += delta
+
     def advance(self, seconds: float) -> None:
         if seconds < 0:
             raise ValueError("clock cannot move backward")
         self._monotonic += seconds
-        self._now += timedelta(seconds=seconds)
+        self.advance_wall(timedelta(seconds=seconds))
         for deadline, waiter in self._waiters:
             if deadline <= self._monotonic and not waiter.done():
                 waiter.set_result(None)
