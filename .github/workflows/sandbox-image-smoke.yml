@@ -181,7 +181,7 @@ jobs:
 
       - name: Exercise the slim services profile at the tenant limits
         # The tenant Compose profile ships every sandbox with the image's six
-        # DISABLE_* switches (deploy/compose/config.yaml sandbox.environment)
+        # DISABLE_* switches and a zero kernel pool (config.yaml sandbox.environment)
         # at the shipped memory and pid limits (deploy/compose/compose.yaml).
         # The entrypoint that reads the switches lives in the vendor base, so
         # this run is the only proof that the built image still honours them:
@@ -198,6 +198,7 @@ jobs:
             --pids-limit 256 \
             --env DISABLE_BROWSER=true \
             --env DISABLE_JUPYTER=true \
+            --env JUPYTER_POOL_SIZE=0 \
             --env DISABLE_CODE_SERVER=true \
             --env DISABLE_VNC=true \
             --env DISABLE_MCP_BROWSER=true \
@@ -244,6 +245,14 @@ jobs:
           if ! printf '%s' "$slim_report_response" | jq -e '.data.exit_code == 0' >/dev/null; then
             printf '%s\n' "$slim_report_response"
             echo "::error::slim sandbox could not render the report inside the shipped memory limit"
+            exit 1
+          fi
+
+          # Inspect arguments after the report gives background startup time
+          # to finish. The kernel launcher runs under the python process name.
+          process_args="$(docker exec "$container_id" ps -eo args=)"
+          if grep -Fq ipykernel_launcher <<< "$process_args"; then
+            echo "::error::slim sandbox prewarmed a Jupyter kernel"
             exit 1
           fi
 
