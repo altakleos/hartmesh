@@ -1,3 +1,5 @@
+import type { connectionsEn } from "./connections-en";
+
 export interface StorageUnavailableTranslations {
   serverNotReady: string;
   serverCheckFailed: string;
@@ -16,6 +18,9 @@ export interface StorageUnavailableTranslations {
 }
 
 export interface Translations {
+  connections: Omit<typeof connectionsEn, "refusals"> & {
+    refusals: Record<string, string>;
+  };
   people: {
     you: string;
     youInline: string;
@@ -379,7 +384,11 @@ export interface Translations {
         | "long-running"
         | "ambiguous",
         string
-      >;
+      > &
+        Record<
+          "needs-reconnect" | "no-longer-offered",
+          (name: string) => string
+        >;
     };
     welcome: {
       title: (name: string) => string;
@@ -754,6 +763,9 @@ export interface Translations {
       companyReadOnlyOwnerless: (name: string, names: string) => string;
       companyNone: (name: string) => string;
       callRefused: {
+        busy: (connection: string) => string;
+        noLongerOffered: (connection: string) => string;
+        toolNotOffered: (connection: string) => string;
         changed: (connection: string) => string;
         notSwitchedOn: (connection: string, name: string) => string;
         token: (connection: string) => string;

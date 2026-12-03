@@ -1,0 +1,145 @@
+"use client";
+import { useQueryClient } from "@tanstack/react-query";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { useEffect, useRef } from "react";
+import { toast } from "sonner";
+
+import { useAuth } from "@/core/auth/AuthProvider";
+import { loadConnections } from "@/core/connections/api";
+import {
+  connectionKey,
+  refusal,
+  useConnectionCopy,
+} from "@/core/connections/hooks";
+import { signInReturnPath } from "@/core/connections/presentation";
+import type { Connections } from "@/core/connections/types";
+
+import { getSettingsDialogSnapshot } from "../settings/settings-dialog-store";
+
+export const returnNoticeKey = (id: string, role: string) => [
+  "connection-return-notice",
+  id,
+  role,
+];
+export function WorkspaceConnectionReturn() {
+  const search = useSearchParams();
+  const { user } = useAuth();
+  const marker = search.get("connection_return");
+  if (!user || (marker !== "invalid" && marker !== "1")) return null;
+  return (
+    <ConsumeReturn
+      key={JSON.stringify([user.id, user.system_role, marker])}
+      id={user.id}
+      role={user.system_role}
+      marker={marker}
+    />
+  );
+}
+function ConsumeReturn({
+  id,
+  role,
+  marker,
+}: {
+  id: string;
+  role: string;
+  marker: string;
+}) {
+  const client = useQueryClient();
+  const pathname = usePathname(),
+    search = useSearchParams().toString(),
+    router = useRouter();
+  const { copy, fmt } = useConnectionCopy();
+  const pending = useRef<Promise<Connections> | null>(null);
+  const handled = useRef(false);
+  useEffect(() => {
+    let active = true;
+    // React can replay effects or re-render while this single-use read is pending.
+    // A replay attaches to the original read. Only the current identity can display it.
+    async function consume() {
+      let notice = "",
+        success = false;
+      if (marker === "invalid") notice = refusal(copy, "state-invalid", false);
+      else {
+        pending.current ??= loadConnections(undefined, true);
+        try {
+          const data = await pending.current;
+          if (!active || handled.current) return;
+          const returned = data.returned;
+          if (returned) {
+            const row = data.services.find(
+              (s) => s.service_id === returned.service_id,
+            );
+            const c = row?.[returned.scope];
+            const account = c && "account_label" in c ? c.account_label : null;
+            const args = {
+              service: row?.name ?? returned.service_id,
+              account: account ?? "",
+              detail: returned.detail ?? "",
+            };
+            const admin = role === "admin" && data.administrator;
+            success =
+              returned.outcome === "connected" ||
+              returned.outcome === "reconnected";
+            if (success)
+              notice = fmt(
+                returned.outcome === "reconnected"
+                  ? copy.return.reconnected
+                  : account
+                    ? copy.return.connectedAs
+                    : copy.return.connected,
+                args,
+              );
+            else {
+              notice =
+                fmt(copy.return.failed, args) +
+                " " +
+                fmt(
+                  refusal(copy, returned.outcome, admin, {
+                    cause: data.reason,
+                  }),
+                  args,
+                );
+              if (admin && returned.detail)
+                notice += " " + fmt(copy.return.serviceSaid, args);
+            }
+          }
+          client.setQueryData(connectionKey(id, role), {
+            ...data,
+            returned: null,
+          });
+          void client.invalidateQueries({ queryKey: ["features", id, role] });
+        } catch {
+          if (!active) return;
+        }
+      }
+      if (!active || handled.current) return;
+      handled.current = true;
+      const settings = new URLSearchParams(search).get("settings");
+      const dialog = getSettingsDialogSnapshot();
+      if (notice) {
+        if (
+          settings === "connections" ||
+          settings === "tools" ||
+          (dialog.open && dialog.section === "connections")
+        )
+          client.setQueryData(returnNoticeKey(id, role), notice);
+        else
+          toast(
+            notice +
+              (success &&
+              /\/(?:chats|conversations)\/(?!new(?:\/|$))[^/]+/.test(pathname)
+                ? " " + copy.return.askAgain
+                : ""),
+          );
+      }
+      router.replace(signInReturnPath(pathname, search, false), {
+        scroll: false,
+      });
+    }
+    void consume();
+    return () => {
+      active = false;
+    };
+  }, [id, role, marker, pathname, search, router, client, fmt, copy]);
+  return null;
+}

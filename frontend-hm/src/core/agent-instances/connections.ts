@@ -6,6 +6,8 @@ import { instanceBaseURL, request } from "./api";
 import { hasCeiling } from "./presentation";
 
 export type ConnectionReason =
+  | "needs-reconnect"
+  | "no-longer-offered"
   | "switched-off"
   | "not-remote"
   | "per-person-credentials"
@@ -16,10 +18,13 @@ export type ConnectionReason =
 interface VisibleConnection {
   name: string;
   host: string;
+  service_name?: string | null;
 }
 export interface ManagedConnection extends VisibleConnection {
   id: string;
   description: string;
+  service_id?: string | null;
+  account_label?: string | null;
   given: boolean;
   given_at: string | null;
   given_by: string | null;
@@ -36,7 +41,7 @@ export function isManaged(row: AgentConnection): row is ManagedConnection {
 export function activeConnectionNames(rows: AgentConnection[]) {
   return rows
     .filter((row) => !isManaged(row) || (row.given && row.reason === null))
-    .map((row) => row.name);
+    .map((row) => row.service_name ?? row.name);
 }
 export function useInstanceConnections(
   instance: { id: string; generation: number; access?: string },
