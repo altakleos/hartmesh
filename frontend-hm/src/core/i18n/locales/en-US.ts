@@ -889,6 +889,8 @@ export function createEnUS(product: string): Translations {
         conversationEmpty: (name) =>
           `No files yet. Attach one, or ask ${name} to make one.`,
         saveToLibrary: "Save to library",
+        libraryUnavailable: (file) =>
+          `Couldn't save ${file} to the library right now.`,
         saveTitle: (file, name) => `Save ${file} to ${name}'s library?`,
         saveBody: (name) =>
           `Everyone ${name} is shared with will be able to open it. The library keeps its own copy, which stays when the original is deleted.`,
