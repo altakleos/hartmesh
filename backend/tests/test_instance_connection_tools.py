@@ -379,6 +379,7 @@ async def test_remote_observes_committed_sending_event_before_it_answers(tmp_pat
     import sqlite3
     import threading
 
+    from _compose_connection_evidence import registry_assignment_call
     from langchain_core.messages import AIMessage
     from langgraph.graph import END, START, MessagesState, StateGraph
     from langgraph.prebuilt import ToolNode
@@ -445,6 +446,7 @@ async def test_remote_observes_committed_sending_event_before_it_answers(tmp_pat
                     call.cancel()
                 await asyncio.gather(call, return_exceptions=True)
         events = await store.list_events("chat", "run", user_id="requester")
+        assert all(registry_assignment_call(event["content"]["changes"], instance_id=bound.instance.id, connection_id=tool.connection_id, name="notes") for event in events)
         outcomes = [event["content"]["changes"]["outcome"] for event in events]
         assert outcomes == (["sending"] if interrupt else ["sending", "made"])
     finally:
