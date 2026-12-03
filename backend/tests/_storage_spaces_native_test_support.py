@@ -4,9 +4,12 @@ import errno
 import os
 import re
 import sqlite3
+import stat
 import subprocess
 import time
 from contextlib import closing
+from dataclasses import dataclass
+from pathlib import Path
 
 from deerflow.spaces.docker import ATTACHMENT_LABEL, HOST_LABEL
 
@@ -26,6 +29,32 @@ def read_loop_binding(sysfs):
 def _loop_identity(sysfs):
     current = sysfs.stat()
     return current.st_dev, current.st_ino
+
+
+@dataclass(frozen=True)
+class FreshFixtureLoop:
+    """Identities observed when the fixture created its destination loop."""
+
+    sysfs: Path
+    sysfs_identity: tuple[int, int]
+    node: Path
+    node_stat: os.stat_result
+
+    def verify_identity(self):
+        if _loop_identity(self.sysfs) != self.sysfs_identity:
+            raise RuntimeError("Fresh loop sysfs identity changed")
+        current = self.node.lstat()
+        initial = self.node_stat
+        if not stat.S_ISBLK(current.st_mode) or (current.st_dev, current.st_ino, current.st_rdev) != (initial.st_dev, initial.st_ino, initial.st_rdev):
+            raise RuntimeError("Fresh loop canonical node changed")
+
+    def require_unbound(self):
+        try:
+            (self.sysfs / "loop").stat()
+        except FileNotFoundError:
+            self.verify_identity()
+        else:
+            raise RuntimeError("Fresh loop device is already bound")
 
 
 def _wait_for_loop_retirement(sysfs, expected, retiring_binding, deadline, clock, sleep):
@@ -55,7 +84,7 @@ def _wait_for_loop_retirement(sysfs, expected, retiring_binding, deadline, clock
         sleep(0.05)
 
 
-def remount_fixture_loop(spec, sysfs, node, *, runner=subprocess.run, clock=time.monotonic, sleep=time.sleep):
+def remount_fixture_loop(spec, sysfs, fresh, *, runner=subprocess.run, clock=time.monotonic, sleep=time.sleep):
     """Remount on the fresh loop after the verified mount's autoclear binding retires."""
     identity = _loop_identity(sysfs)
     original = read_loop_binding(sysfs)
@@ -63,7 +92,9 @@ def remount_fixture_loop(spec, sysfs, node, *, runner=subprocess.run, clock=time
         raise RuntimeError("Original loop binding does not match the verified image")
     runner(["umount", str(spec.mount_path)], check=True, timeout=30)
     _wait_for_loop_retirement(sysfs, identity, original, clock() + 5, clock, sleep)
-    runner(["mount", "-o", f"loop={node},nodev,nosuid,nodiscard", str(spec.image_path), str(spec.mount_path)], check=True, timeout=30)
+    fresh.require_unbound()
+    runner(["mount", "-o", f"loop={fresh.node},nodev,nosuid,nodiscard", str(spec.image_path), str(spec.mount_path)], check=True, timeout=30)
+    fresh.verify_identity()
 
 
 def remove_owned_loop(control, number, sysfs, *, expected, retiring_binding=None, ioctl=None, clock=time.monotonic, sleep=time.sleep):

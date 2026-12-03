@@ -24,7 +24,7 @@ from pathlib import Path
 
 import pytest
 import pytest_asyncio
-from _storage_spaces_native_test_support import prepare_consumer_container, read_loop_binding, read_sqlite_page_snapshot, remount_fixture_loop, remove_owned_loop
+from _storage_spaces_native_test_support import FreshFixtureLoop, prepare_consumer_container, read_loop_binding, read_sqlite_page_snapshot, remount_fixture_loop, remove_owned_loop
 
 from deerflow.spaces.backings import BackingUnavailable, PreparedVolumeCatalog
 
@@ -89,8 +89,9 @@ def _allow_disposable_loop_deallocation(catalog, spec):
         assert stat.S_ISBLK(created.st_mode) and created.st_rdev == device
         if created_here:
             node_identity = created.st_dev, created.st_ino
+        fresh = FreshFixtureLoop(sysfs, sysfs_identity, node, created)
         previous_sysfs = Path("/sys/dev/block") / f"{os.major(verified.device)}:{os.minor(verified.device)}"
-        remount_fixture_loop(spec, previous_sysfs, node)
+        remount_fixture_loop(spec, previous_sysfs, fresh)
         root = os.open(spec.mount_path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         snapshot = _snapshot(spec, root, image)
         assert os.fstat(root).st_dev == device
@@ -98,12 +99,14 @@ def _allow_disposable_loop_deallocation(catalog, spec):
         retiring_binding = read_loop_binding(sysfs)
         limit = Path(f"/sys/dev/block/{snapshot[0]}/queue/discard_max_bytes")
         assert int(limit.read_text(encoding="ascii")) > 0
+        fresh.verify_identity()
         yield node
     finally:
         try:
             if root is not None:
                 try:
                     if qualified:
+                        fresh.verify_identity()
                         assert _snapshot(spec, root, image) == snapshot
                 finally:
                     os.close(root)

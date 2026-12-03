@@ -3,6 +3,7 @@
 import ast
 import errno
 import sqlite3
+import stat
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
@@ -252,13 +253,16 @@ def test_loop_retirement_propagates_unrelated_attribute_errors(tmp_path, monkeyp
     assert caught.value.errno == errno.EIO
 
 
-@pytest.mark.parametrize("outcome", ["retired", "busy", "wrong-image", "wrong-range", "rebound", "replaced", "unmount-error"])
-def test_control_remount_waits_for_its_previous_loop_binding(tmp_path, outcome):
-    from _storage_spaces_native_test_support import remount_fixture_loop
+@pytest.mark.parametrize("outcome", ["retired", "busy", "wrong-image", "wrong-range", "rebound", "replaced", "unmount-error", "fresh-sysfs", "fresh-node", "fresh-bound", "fresh-type", "fresh-rdev", "after-mount-sysfs", "after-mount-node"])
+def test_control_remount_waits_for_its_previous_loop_binding(tmp_path, monkeypatch, outcome):
+    from _storage_spaces_native_test_support import FreshFixtureLoop, remount_fixture_loop
 
     mount = tmp_path / "volume"
     image = tmp_path / "fixture.img"
     node = tmp_path / "fresh-node"
+    node.touch()
+    fresh = tmp_path / "fresh-device"
+    fresh.mkdir()
     spec = SimpleNamespace(mount_path=mount, image_path=image, host_image_path="/host/fixture.img")
     sysfs = tmp_path / "previous-device"
     binding = sysfs / "loop"
@@ -272,6 +276,35 @@ def test_control_remount_waits_for_its_previous_loop_binding(tmp_path, outcome):
         (binding / name).write_text(value, encoding="utf-8")
     calls = []
     now = [0.0]
+    node_type, rdev = stat.S_IFBLK, 19
+    lstat = Path.lstat
+
+    def node_info(path):
+        meta = lstat(path)
+        if path == node:
+            # A disposable ordinary file supplies the inode. The device
+            # metadata is synthetic; this test never opens a block device.
+            return SimpleNamespace(st_dev=meta.st_dev, st_ino=meta.st_ino, st_mode=node_type, st_rdev=rdev)
+        return meta
+
+    monkeypatch.setattr(Path, "lstat", node_info)
+    original = fresh.stat()
+    destination = FreshFixtureLoop(fresh, (original.st_dev, original.st_ino), node, node.lstat())
+
+    def replace_destination():
+        nonlocal node_type, rdev
+        if outcome in {"fresh-sysfs", "after-mount-sysfs"}:
+            fresh.rename(tmp_path / "original-fresh-device")
+            fresh.mkdir()
+        elif outcome in {"fresh-node", "after-mount-node"}:
+            node.rename(tmp_path / "original-fresh-node")
+            node.touch()
+        elif outcome == "fresh-bound":
+            (fresh / "loop").mkdir()
+        elif outcome == "fresh-type":
+            node_type = stat.S_IFREG
+        elif outcome == "fresh-rdev":
+            rdev += 1
 
     def run(command, *, check, timeout):
         assert check and timeout == 30
@@ -284,11 +317,15 @@ def test_control_remount_waits_for_its_previous_loop_binding(tmp_path, outcome):
             assert not binding.exists()
             assert command == ["mount", "-o", f"loop={node},nodev,nosuid,nodiscard", str(image), str(mount)]
             calls.append("mount")
+            if outcome.startswith("after-mount"):
+                replace_destination()
 
     def sleep(seconds):
         assert seconds == 0.05 and calls == ["unmount"]
         now[0] += 1
-        if outcome == "retired":
+        if outcome == "retired" or outcome.startswith(("fresh-", "after-mount")):
+            if outcome.startswith("fresh-"):
+                replace_destination()
             for attribute in binding.iterdir():
                 attribute.unlink()
             binding.rmdir()
@@ -299,11 +336,15 @@ def test_control_remount_waits_for_its_previous_loop_binding(tmp_path, outcome):
             sysfs.mkdir()
 
     def handoff():
-        remount_fixture_loop(spec, sysfs, node, runner=run, clock=lambda: now[0], sleep=sleep)
+        remount_fixture_loop(spec, sysfs, destination, runner=run, clock=lambda: now[0], sleep=sleep)
 
     if outcome == "retired":
         handoff()
         assert calls == ["unmount", "mount"] and now == [1]
+    elif outcome.startswith(("fresh-", "after-mount")):
+        with pytest.raises(RuntimeError, match="changed|bound"):
+            handoff()
+        assert calls == (["unmount", "mount"] if outcome.startswith("after-mount") else ["unmount"])
     elif outcome == "busy":
         with pytest.raises(TimeoutError, match="retire"):
             handoff()
