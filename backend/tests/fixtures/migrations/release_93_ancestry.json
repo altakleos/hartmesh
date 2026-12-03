@@ -1,6 +1,6 @@
 {
   "release": "v2.2.0+hartmesh.93",
-  "migration_source_commit": "d78eea79bb545a0051087a5b79d0b416fe36af58",
+  "migration_source_commit": "15273e25c3bb2d0ba7a898173d99f78a1ce26669",
   "head": "0060_connection_sign_in",
   "revisions": {
     "0001_baseline": {
