@@ -6,11 +6,12 @@ WORKFLOW = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "sand
 
 
 def test_pull_request_proxy_build_has_read_only_permissions():
-    workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    workflow = yaml.safe_load(WORKFLOW.with_name("validate-proxy.yml").read_text(encoding="utf-8"))
     validate = workflow["jobs"]["validate"]
     build = next(step for step in validate["steps"] if step["name"] == "Build image")
 
-    assert validate["if"] == "github.event_name == 'pull_request'"
+    assert set(workflow[True]) == {"workflow_call"}
+    assert set(workflow["jobs"]) == {"validate"}
     assert validate["permissions"] == {"contents": "read"}
     assert build["with"]["push"] is False
 

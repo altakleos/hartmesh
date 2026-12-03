@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from support.ci_paths import trigger_paths
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -22,7 +23,7 @@ def _workflow() -> dict:
 
 @pytest.mark.parametrize("event", ["push", "pull_request"])
 def test_skill_script_changes_trigger_skill_review_ci(event: str) -> None:
-    paths = _workflow()["on"][event]["paths"]
+    paths = trigger_paths("skill-review-ci.yml", event)
     assert "tests/skills/**" in paths
     assert "skills/public/**" in paths
 

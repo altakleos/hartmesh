@@ -1,31 +1,7 @@
 name: Message search measurement
 
 on:
-  pull_request:
-    paths:
-      - ".github/workflows/message-search-measurement.yml"
-      - "scripts/docker_acceptance.py"
-      - "docker/acceptance/compose.yaml"
-      - "docker/acceptance/compose.postgres-redis.yaml"
-      - "docker/acceptance/acceptance-config.yaml"
-      - "docker/acceptance/provider.py"
-      - "docker/acceptance/title-search/**"
-      - "docker/acceptance/message-search/**"
-      - "backend/extensions/sources/hartmesh-message-search/**"
-      - "frontend-hm/src/components/workspace/conversation-message-*.tsx"
-      - "frontend-hm/src/components/workspace/conversation-title-results.tsx"
-      - "frontend-hm/src/app/workspace/chats/page.tsx"
-      - "frontend-hm/tests/e2e-message-search-measurement/**"
-      - "frontend-hm/playwright.message-search-measurement.config.ts"
-      - "frontend-hm/src/components/workspace/thread-list-virtualizer.tsx"
-      - "frontend-hm/src/core/threads/conversation-search.ts"
-      - "backend/packages/extension-api/deerflow_extension_api/search.py"
-      - "backend/packages/harness/deerflow/runtime/events/store/db.py"
-      - "backend/packages/harness/deerflow/runtime/runs/manager.py"
-      - "backend/app/gateway/search_storage.py"
-      - "backend/app/gateway/search_corpus.py"
-      - "backend/app/gateway/routers/search.py"
-      - "backend/app/gateway/routers/threads.py"
+  workflow_call:
   workflow_dispatch:
     inputs:
       backend_image:
@@ -64,7 +40,7 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm exec playwright install chromium --with-deps
       - name: Measure source build
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         run: |
           python3 scripts/docker_acceptance.py --measure-messages --stores postgres-redis \
             --artifacts "$RUNNER_TEMP/message-search"
