@@ -1,8 +1,7 @@
 name: Compose instances
 
 on:
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_call:
   push:
     branches: [main]
   workflow_dispatch:
@@ -42,8 +41,11 @@ permissions:
 
 jobs:
   bundle-instances:
-    name: Storage and agents in the Compose bundle (Linux Docker)
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    name: ${{ matrix.lane == 'full' && 'Storage and agents in the Compose bundle (Linux Docker)' || format('Compose bundle ({0})', matrix.lane) }}
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: ${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group') && '["storage-agents","recovery"]' || '["full"]') }}
     runs-on: ubuntu-26.04
     timeout-minutes: ${{ (inputs.verify_agent_jobs || inputs.verify_file_browser || inputs.verify_shared_snapshots || (github.event_name == 'workflow_dispatch' && inputs.connections != 'skip')) && 110 || 60 }}
     env:
@@ -389,7 +391,7 @@ jobs:
           tail -n 1 "$EVIDENCE/prepare-again.json" | jq -e '.command == "prepare" and .returncode == 0 and .verdict == "nothing-to-do" and (.prepared_now | add) == 0 and .prepared == {"user": 3, "synth": 5, "company": 1} and .fstab.changed == false and (.problems | length) == 0'
 
       - name: 13 Run the acceptance tests
-        if: github.event_name != 'workflow_dispatch' || (inputs.connections == 'skip' && !inputs.verify_file_browser && !inputs.verify_shared_snapshots && !inputs.verify_agent_jobs)
+        if: matrix.lane != 'recovery' && (github.event_name != 'workflow_dispatch' || (inputs.connections == 'skip' && !inputs.verify_file_browser && !inputs.verify_shared_snapshots && !inputs.verify_agent_jobs))
         working-directory: backend
         run: |
           env PYTHONPATH="$PWD" PYTHON_DOTENV_DISABLED=1 \
@@ -460,8 +462,29 @@ jobs:
           jq -e --arg image "$BACKEND_REF" --arg mode "$SNAPSHOT_QUALIFICATION_MODE" --arg rev "$SNAPSHOT_BACKEND_REVISION" '.backend.ref == $image and .mode == $mode and .revision == $rev and .pending_after == 0 and .retried_without_duplicates and .continuation.file_count == 1 and .continuation.seed_count == .visible_messages and .continuation.artifact_sha256 == .operations[0].sha256 and (.operations | length) == 3 and all(.operations[]; .settled == "complete|host-reconciled" and .publication_order == "fact-before-name")' "$EVIDENCE/snapshot-publications.json"
           jq -e --arg image "$BACKEND_REF" '.complete and .backend.ref == $image' "$EVIDENCE/agent-sharing.json"
 
+      - name: Prepare the synth for recovery on a fresh stack
+        if: matrix.lane == 'recovery'
+        working-directory: backend
+        env:
+          HARTMESH_REQUIRE_BUNDLE_INSTANCES: '1'
+          HARTMESH_BUNDLE_URL: http://localhost:2026
+          HARTMESH_BUNDLE_PROJECT_DIR: /opt/hartmesh
+          HARTMESH_BUNDLE_ENV_FILE: /srv/hartmesh/.env
+          HARTMESH_BUNDLE_ADMIN_EMAIL: admin@example.com
+          HARTMESH_BUNDLE_ADMIN_PASSWORD: 'Acceptance-Admin-2026!'
+          HARTMESH_BUNDLE_RUNTIME: hartmesh-ci
+        run: |
+          # Home and manager recovery use the synth created by the employee fixture.
+          PYTHONPATH="$PWD" PYTHON_DOTENV_DISABLED=1 .venv/bin/python -m pytest \
+            tests/test_compose_instance_acceptance.py::test_pool_verifies_inside_the_gateway_container_without_host_image_path \
+            tests/test_compose_instance_acceptance.py::test_work_activation_on_a_real_workspace_settles_succeeded_and_submits_the_outcome \
+            -p no:randomly -q --tb=short --maxfail=1 --junitxml="$EVIDENCE/recovery-setup.xml"
+          test "$(grep -o '<testcase ' "$EVIDENCE/recovery-setup.xml" | wc -l)" = 2
+          if grep -q '<skipped' "$EVIDENCE/recovery-setup.xml"; then exit 1; fi
+
       - name: Qualify interrupted Shared operations
-        if: github.event_name != 'workflow_dispatch' || (inputs.connections == 'skip' && !inputs.verify_file_browser && !inputs.verify_shared_snapshots && !inputs.verify_agent_jobs)
+        id: shared
+        if: matrix.lane != 'storage-agents' && (github.event_name != 'workflow_dispatch' || (inputs.connections == 'skip' && !inputs.verify_file_browser && !inputs.verify_shared_snapshots && !inputs.verify_agent_jobs))
         env:
           HARTMESH_REQUIRE_BUNDLE_INSTANCES: '1'
           HARTMESH_BUNDLE_URL: http://localhost:2026
@@ -485,7 +508,7 @@ jobs:
           sudo python3 ../docker/acceptance/mounted_devices.py after-gateway --previous "$EVIDENCE/mounted-devices-before.json" > "$EVIDENCE/mounted-devices-after-gateway.json"
 
       - name: Measure Home settlement and the first fresh answer
-        if: github.event_name != 'workflow_dispatch' || (inputs.connections == 'skip' && !inputs.verify_file_browser && !inputs.verify_shared_snapshots && !inputs.verify_agent_jobs)
+        if: matrix.lane != 'storage-agents' && (github.event_name != 'workflow_dispatch' || (inputs.connections == 'skip' && !inputs.verify_file_browser && !inputs.verify_shared_snapshots && !inputs.verify_agent_jobs))
         env:
           HARTMESH_REQUIRE_BUNDLE_INSTANCES: '1'
           HARTMESH_BUNDLE_URL: http://localhost:2026
@@ -504,7 +527,7 @@ jobs:
           jq -e '.active_chat.status == "success" and (.active_chat.run_id | length) > 0 and .active_chat.run_id != .run_id and .closure_reason == "outcome-uncertain"' "$EVIDENCE/workspace-settlement-chat.json"
 
       - name: Observe manager acceptance during the last model call
-        if: github.event_name != 'workflow_dispatch' || (inputs.connections == 'skip' && !inputs.verify_file_browser && !inputs.verify_shared_snapshots && !inputs.verify_agent_jobs)
+        if: matrix.lane != 'storage-agents' && (github.event_name != 'workflow_dispatch' || (inputs.connections == 'skip' && !inputs.verify_file_browser && !inputs.verify_shared_snapshots && !inputs.verify_agent_jobs))
         working-directory: backend
         env:
           HARTMESH_REQUIRE_BUNDLE_INSTANCES: '1'
@@ -595,7 +618,7 @@ jobs:
 
       - name: 14 Check that the stack stops cleanly
         env:
-          SHARED_MEASURED: ${{ github.event_name != 'workflow_dispatch' || (inputs.connections == 'skip' && !inputs.verify_file_browser && !inputs.verify_shared_snapshots && !inputs.verify_agent_jobs) }}
+          SHARED_MEASURED: ${{ steps.shared.outcome == 'success' }}
         run: |
           $C logs --no-color > "$EVIDENCE/compose-before-down.log" 2>&1
           $C ps -a > "$EVIDENCE/services-before-down.txt"
@@ -677,6 +700,17 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: bundle-instances-${{ github.run_attempt }}
+          name: bundle-instances-${{ github.run_attempt }}${{ matrix.lane != 'full' && format('-{0}', matrix.lane) || '' }}
           path: ${{ github.workspace }}/bundle-evidence
           retention-days: 14
+
+  compose-result:
+    name: Compose acceptance result
+    if: always()
+    needs: [bundle-instances]
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Require every selected Compose stack to pass
+        env:
+          RESULT: ${{ needs.bundle-instances.result }}
+        run: test "$RESULT" = success

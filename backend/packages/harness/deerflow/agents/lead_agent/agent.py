@@ -872,6 +872,30 @@ def _load_enabled_available_skills(available_skills: set[str] | None, *, app_con
     return [skill for skill in skills if skill.name in available_skills]
 
 
+def _reconnect_prompt(user_id: str) -> str:
+    from deerflow.agent_instances.contract import Refusal
+    from deerflow.mcp.service_connections import needing_reconnect
+
+    try:
+        connections = needing_reconnect(user_id)
+    except Refusal:
+        # A temporarily unavailable connection store cannot supply instructions.
+        return ""
+    if not connections:
+        return ""
+    lines = ["<connections_needing_reconnect>", "These connections stopped working and give you no tools in this run:"]
+    for name, scope, ask_admin in connections:
+        if scope == "company":
+            whose = "the company's"
+        elif ask_admin:
+            whose = "the person's own; ask an administrator, do not tell them to reconnect it"
+        else:
+            whose = "the person's own"
+        lines.append(f"- {name} ({whose})")
+    lines.extend(("If the person asks for something one of them would give, say that it needs reconnecting in Settings, Connections. For the company's, say that an administrator can reconnect it.", "</connections_needing_reconnect>"))
+    return "\n\n" + "\n".join(lines)
+
+
 def make_lead_agent(config: RunnableConfig):
     """LangGraph graph factory; keep the signature compatible with LangGraph Server."""
     return assemble_lead_agent(config).graph
@@ -1751,6 +1775,8 @@ def _assemble_lead_agent_body(config: RunnableConfig, *, app_config: AppConfig) 
         from deerflow.agent_instances.connection_tools import CONNECTION_GUIDANCE
 
         system_prompt += CONNECTION_GUIDANCE
+    if resolved_user_id and not instance_execution and not is_bootstrap and not cfg.get("is_subagent"):
+        system_prompt += _reconnect_prompt(resolved_user_id)
     if instance_execution:
         graph_middlewares[0].allowed_tool_names = instance_tool_names(final_tools, graph_middlewares, external_positions)
         if instance_execution.execution_allowed:

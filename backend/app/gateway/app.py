@@ -37,6 +37,7 @@ from app.gateway.routers import (
     capabilities,
     channel_connections,
     channels,
+    connections,
     console,
     continued_conversations,
     conversation_files,
@@ -966,6 +967,7 @@ async def _gateway_lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         logger.warning("Upload staging file cleanup skipped", exc_info=True)
 
     # Initialize LangGraph runtime components (StreamBridge, RunManager, checkpointer, store)
+    from app.connections.lifetime import connection_service_lifetime
     from app.gateway.chat_storage import chat_storage_lifecycle
     from app.gateway.gateway_observation import gateway_observation_lifetime
     from app.gateway.mcp_oauth_tokens import mcp_oauth_token_persistence
@@ -977,12 +979,15 @@ async def _gateway_lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         gateway_observation_lifetime(enabled=startup_config.storage_spaces.enabled, started_at=entered_at),
         managed_pool_runtime(app, startup_config.storage_spaces),
         personal_mcp_authority(),
+        connection_service_lifetime(app, startup_config) as connection_service,
         mcp_oauth_token_persistence(startup_config),
         storage_spaces_lifecycle(app),
         chat_storage_lifecycle(app, enabled=startup_config.storage_spaces.enabled),
         _runtime_with_mcp_pool_shutdown(app, startup_config),
     ):
         logger.info("LangGraph runtime initialised")
+        # The runtime bootstrap has applied pending migrations before the sweep.
+        await asyncio.to_thread(connection_service.startup)
         if getattr(app.state, "provider_keys_applied", False):
             # Keys set in the product were applied and the config reloaded
             # inside the runtime's start; what starts from here builds on it.
@@ -1624,6 +1629,12 @@ This gateway provides runtime endpoints for agent runs plus custom endpoints for
     app.include_router(capabilities.router)
     app.include_router(mcp.router)
     app.include_router(personal_mcp.router)
+    from app.connections import sign_in_routes
+    from app.connections.access_log import install_callback_log_filter
+
+    install_callback_log_filter()
+    app.include_router(connections.router)
+    app.include_router(sign_in_routes.router, prefix="/api/connections", tags=["connections"])
 
     # Durable MCP tasks are scoped to their owning thread.
     app.include_router(mcp_tasks.router)

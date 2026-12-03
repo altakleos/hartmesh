@@ -78,8 +78,7 @@ takes precedence; invalid values fall back to that default, and
 
 Durable MCP notification trust and retry rules: [run admission](../../docs/run-admission.md).
 
-CORS origins, browser session cookies, Personal Access Tokens and localhost
-persistence: [details](../../docs/gateway-guidance-details.md#browser-transport-and-credentials).
+CORS, cookies, PATs, local persistence and seat-release credentials: [details](../../docs/gateway-guidance-details.md#browser-transport-and-credentials).
 
 Channel proof: [input](../../docs/channel-execution.md) and
 [output](../../docs/RUN_OUTPUT_EVIDENCE.md); status alone is insufficient.

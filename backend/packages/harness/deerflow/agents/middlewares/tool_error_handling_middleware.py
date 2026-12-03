@@ -3,7 +3,7 @@
 import asyncio
 import logging
 import secrets
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from typing import TYPE_CHECKING, override
 
 from langchain.agents import AgentState
@@ -179,8 +179,10 @@ class ToolErrorHandlingMiddleware(AgentMiddleware[AgentState]):
         guidance = getattr(exc, "guidance", None)
         if isinstance(guidance, str) and guidance.strip():
             content = f"Error: Tool '{tool_name}' failed: {guidance.strip()}"
+        artifact = getattr(exc, "tool_artifact", None)
         message = ToolMessage(
             content=content,
+            artifact=dict(artifact) if isinstance(artifact, Mapping) else None,
             tool_call_id=tool_call_id,
             name=tool_name,
             status="error",

@@ -121,8 +121,9 @@ async function readErrorDetail(response: Response): Promise<SkillErrorDetail> {
   };
 }
 
-export async function loadSkills() {
-  const skills = await fetch(`${getBackendBaseURL()}/api/skills`);
+export async function loadSkills(includePublicBaselines = false) {
+  const query = includePublicBaselines ? "?include_public_baselines=true" : "";
+  const skills = await fetch(`${getBackendBaseURL()}/api/skills${query}`);
   if (!skills.ok) {
     const detail = await readErrorDetail(skills);
     throw new SkillRequestError(skills.status, detail.message, detail);
@@ -131,9 +132,14 @@ export async function loadSkills() {
   return json.skills as Skill[];
 }
 
-export async function enableSkill(skillName: string, enabled: boolean) {
+export async function enableSkill(
+  skillName: string,
+  enabled: boolean,
+  scope?: "public" | "owner",
+) {
+  const query = scope ? `?scope=${scope}` : "";
   const response = await fetch(
-    `${getBackendBaseURL()}/api/skills/${skillName}`,
+    `${getBackendBaseURL()}/api/skills/${encodeURIComponent(skillName)}${query}`,
     {
       method: "PUT",
       headers: {

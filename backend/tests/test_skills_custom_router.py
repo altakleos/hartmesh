@@ -1194,7 +1194,7 @@ def test_denied_public_toggle_preserves_global_state_and_all_users_cache(monkeyp
     monkeypatch.setattr("deerflow.agents.lead_agent.prompt.clear_skills_system_prompt_cache", _clear)
     monkeypatch.setattr("app.gateway.routers.skills.refresh_user_skills_system_prompt_cache_async", _refresh)
 
-    app = _make_test_app(SimpleNamespace())
+    app = _make_test_app(SimpleNamespace(), user_factory=_make_member_user)
 
     with TestClient(app) as client:
         response = client.put("/api/skills/public-skill", json={"enabled": False})
@@ -1240,7 +1240,7 @@ def test_denied_public_toggle_does_not_create_extensions_config(monkeypatch, tmp
     monkeypatch.setattr(skills_router.ExtensionsConfig, "resolve_config_path", staticmethod(_resolve_config_path))
     monkeypatch.setattr(skills_router, "reload_extensions_config", lambda: None)
 
-    with TestClient(_make_test_app(SimpleNamespace())) as client:
+    with TestClient(_make_test_app(SimpleNamespace(), user_factory=_make_member_user)) as client:
         response = client.put("/api/skills/public-skill", json={"enabled": False})
 
     assert response.status_code == 403, response.text
@@ -1294,7 +1294,7 @@ def test_private_delegation_cannot_toggle_public_baseline_or_projection(monkeypa
     before = config_path.read_bytes()
 
     try:
-        with TestClient(_make_test_app(config)) as client:
+        with TestClient(_make_test_app(config, user_factory=_make_member_user)) as client:
             response = client.put("/api/skills/public-skill", json={"enabled": False})
 
         assert response.status_code == 403, response.text

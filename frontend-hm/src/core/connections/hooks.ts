@@ -1,0 +1,150 @@
+"use client";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useLayoutEffect, useRef, useState } from "react";
+
+import { InstanceApiError } from "@/core/agent-instances/api";
+import { useAuth } from "@/core/auth/AuthProvider";
+import { useBranding } from "@/core/features/hooks";
+import { useI18n } from "@/core/i18n/hooks";
+import type { Translations } from "@/core/i18n/locales/types";
+
+import { loadConnections } from "./api";
+import { fill, valueIn } from "./presentation";
+import type { Unavailability } from "./types";
+export const connectionKey = (
+  id: string | undefined,
+  role: string | undefined,
+) => ["connections", id, role] as const;
+export function useConnections() {
+  const { user } = useAuth();
+  return useQuery({
+    queryKey: connectionKey(user?.id, user?.system_role),
+    queryFn: ({ signal }) => loadConnections(signal),
+    enabled: !!user,
+    retry: false,
+    staleTime: 0,
+    refetchOnWindowFocus: "always",
+  });
+}
+type Copy = Translations["connections"];
+export function availabilityText(
+  copy: Copy,
+  reason: Unavailability,
+  admin: boolean,
+) {
+  if (!admin) return copy.unavailable.notice;
+  switch (reason) {
+    case "no-public-host":
+      return copy.unavailable.noPublicHostForAdmin;
+    case "no-database":
+      return copy.unavailable.noDatabaseForAdmin;
+    case "no-secret":
+      return copy.unavailable.noSecretForAdmin;
+    default:
+      return copy.refusals["sign-in-unavailableForAdmin"] ?? copy.actionFailed;
+  }
+}
+export function refusal(
+  copy: Copy,
+  code: string | undefined,
+  admin: boolean,
+  extra: Record<string, unknown> = {},
+) {
+  if (
+    code === "sign-in-unavailable" &&
+    (extra.cause === "no-secret" ||
+      extra.cause === "no-database" ||
+      extra.cause === "no-public-host")
+  )
+    return availabilityText(copy, extra.cause, admin);
+  if (admin && code === "setup-needed" && extra.cause === "secret-unreadable")
+    return (
+      copy.refusals["setup-neededSecretUnreadableForAdmin"] ?? copy.actionFailed
+    );
+  return (
+    (admin ? valueIn(copy.refusals, code + "ForAdmin") : undefined) ??
+    valueIn(copy.refusals, code) ??
+    copy.actionFailed
+  );
+}
+export function useConnectionCopy(service = "") {
+  const { t, locale } = useI18n();
+  const { providerName, supportURL } = useBranding();
+  const provider = providerName ?? t.agentInstances.providerFallback;
+  const fmt = (
+    sentence: string,
+    values: Record<string, string | number> = {},
+  ) =>
+    fill(sentence, { service, product: t.pages.appName, provider, ...values });
+  return {
+    t,
+    copy: t.connections,
+    fmt,
+    locale,
+    language: locale === "zh-CN" ? ("zh" as const) : ("en" as const),
+    provider,
+    providerName,
+    supportURL,
+  };
+}
+/** Mutations and their feedback belong to a single mounted identity and row. */
+export function useConnectionAction(service: string, admin: boolean) {
+  const { copy, fmt } = useConnectionCopy(service);
+  const { user } = useAuth();
+  const client = useQueryClient();
+  const owner = useRef<AbortController | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  useLayoutEffect(() => () => owner.current?.abort(), []);
+  async function run<T>(
+    work: (signal: AbortSignal) => Promise<T>,
+    success?: (value: T) => void,
+    options?: { setup?: boolean },
+  ) {
+    if (owner.current) return;
+    const abort = new AbortController();
+    owner.current = abort;
+    setBusy(true);
+    setError("");
+    try {
+      const result = await work(abort.signal);
+      if (!abort.signal.aborted) success?.(result);
+    } catch (err) {
+      if (!abort.signal.aborted) {
+        const e = err instanceof InstanceApiError ? err : null;
+        let text =
+          options?.setup && e?.reason === "setup-needed"
+            ? copy.setup.secretNeeded
+            : refusal(copy, e?.reason, admin, e?.extra);
+        text = fmt(text, {
+          name: typeof e?.extra.name === "string" ? e.extra.name : service,
+        });
+        if (
+          admin &&
+          e?.reason === "registration-refused" &&
+          typeof e.extra.service_message === "string"
+        )
+          text +=
+            " " +
+            fmt(copy.return.serviceSaid, { detail: e.extra.service_message });
+        setError(text);
+      }
+    } finally {
+      if (!abort.signal.aborted) {
+        await Promise.all([
+          client.invalidateQueries({
+            queryKey: connectionKey(user?.id, user?.system_role),
+          }),
+          client.invalidateQueries({
+            queryKey: ["features", user?.id, user?.system_role],
+          }),
+        ]);
+        if (!abort.signal.aborted) {
+          owner.current = null;
+          setBusy(false);
+        }
+      }
+    }
+  }
+  return { busy, error, setError, run };
+}

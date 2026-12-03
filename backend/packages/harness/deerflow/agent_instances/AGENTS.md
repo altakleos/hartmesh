@@ -504,3 +504,5 @@ acceptance checker. A persisted final-turn decision follows terminal items.
 Pass the bounded deadline summary to the lead per model call. Only trusted
 counts and item positions enter the summary, and it stays out of checkpoints.
 The helper's environment receives its own restricted authority and workspace.
+
+Build company catalogue definitions from the installed connection store when checking synth grants. Only the per-synth binding is written to the company file. Resolve the binding and the live definition again before a call and after the journal records sending. Return the service account label only to a synth owner with the administrator role.

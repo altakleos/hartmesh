@@ -1,0 +1,272 @@
+"""Use scoped credentials with database-fenced refreshes. No network call holds a transaction."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import time
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from uuid import uuid4
+
+from sqlalchemy import select, update
+
+from deerflow.mcp.headers import illegal_header_value_reason
+from deerflow.mcp.service_connections import ConnectionNeedsReconnect, ServiceConnectionUnavailable, account_active, credentials_unreadable, http_status_of, key_headers
+from deerflow.mcp.service_http import ServiceTransportError, access_expiry, post_service_json
+from deerflow.persistence.channel_leases.sql import db_now
+from deerflow.persistence.service_connections.model import ConnectionClientRow, ConnectionServiceRow, ServiceConnectionRow
+from deerflow.persistence.service_connections.sql import ServiceConnectionRepository
+from deerflow.persistence.user.access import holds_admin_role
+from deerflow.persistence.user.model import UserRow
+
+logger = logging.getLogger("deerflow.mcp.service_connections")
+
+REFRESH_SECONDS = 10
+LEASE_POLL_SECONDS = 0.2
+LEASE_WAIT_SECONDS = 12
+LEASE_RENEW_SECONDS = 5
+
+
+@dataclass(frozen=True, repr=False)
+class Access:
+    id: str
+    version: int
+    method: str
+    access: str
+    refresh: str | None
+    expiry: float | None
+    entry: object
+    client_id: str | None
+    state: str
+    scope: str
+    live_lease: bool
+
+    def headers(self):
+        if self.method == "key":
+            try:
+                return key_headers(self.entry, json.loads(self.access))
+            except (TypeError, ValueError):
+                raise ServiceConnectionUnavailable("bad-token-format") from None
+        if illegal_header_value_reason(self.access):
+            raise ServiceConnectionUnavailable("bad-token-format")
+        return {"Authorization": "Bearer " + self.access}
+
+
+def _needs(store, db, definition, row, entry, reason=None):
+    user = db.get(UserRow, row.owner_user_id) if row.owner_user_id else None
+    administrator = holds_admin_role(db, user)
+    client = db.get(ConnectionClientRow, entry.client_key) if entry.client == "provided" and user else None
+    needs_setup = entry.client == "provided" and (not client or client.refused_at is not None or store.inspect_client(client) is None or getattr(store, "return_address", client.redirect_uri) != client.redirect_uri)
+    return ConnectionNeedsReconnect(definition, reason or row.state_reason, administrator=administrator, setup_needed=needs_setup)
+
+
+def _read(definition, tool, user_id, *, check=False):
+    data = definition.service_connection
+    store = definition.store_for_use()
+    with store.transaction(write=True) as db:
+        row = db.get(ServiceConnectionRow, data["connection_id"], with_for_update=True)
+        if row is None or (row.service_id, row.scope, row.owner_user_id) != (data["service_id"], data["scope"], data["owner_user_id"]):
+            raise ServiceConnectionUnavailable("removed")
+        if row.owner_user_id and tool is not None and user_id != row.owner_user_id:
+            raise ServiceConnectionUnavailable("not-owner")
+        entry = store.catalog.entry(row.service_id)
+        if entry is None or entry.mcp_url != definition.url or getattr(entry.kinds, row.scope) != row.method:
+            raise ServiceConnectionUnavailable("no-longer-offered")
+        switch = db.get(ConnectionServiceRow, row.service_id)
+        if not store.cipher or not switch or not switch.enabled:
+            raise ServiceConnectionUnavailable("switched-off")
+        if not account_active(db, row.owner_user_id):
+            raise ServiceConnectionUnavailable("account-off")
+        if tool is not None:
+            allowed = getattr(entry.tools, row.scope)
+            if row.scope == "personal" and definition._shared_synth and entry.tools.shared_synth is not None:
+                allowed = entry.tools.shared_synth
+            if allowed is not None and tool not in allowed:
+                raise ServiceConnectionUnavailable("tool-not-offered")
+        secrets = store.open_connection_secrets(row, session=db)
+        if credentials_unreadable(store, db, row, entry, row_open=secrets is not None):
+            raise _needs(store, db, definition, row, entry, "secret-unreadable")
+        if row.state != "connected" and not check:
+            raise _needs(store, db, definition, row, entry)
+        db.refresh(row)
+        live_lease = bool(row.refresh_lease_owner and row.refresh_lease_until and row.refresh_lease_until >= db.scalar(select(db_now(db.get_bind().dialect.name))))
+        return Access(row.id, row.version, row.method, secrets[0], secrets[1], row.access_expires_at, entry, row.client_id, row.state, row.scope, live_lease)
+
+
+def _repository(store, operation, *args, **kwargs):
+    with store.transaction(write=True) as db:
+        return operation(ServiceConnectionRepository(db), *args, **kwargs)
+
+
+def _reject(store, access, reason, lease=None, *, refused_client=False):
+    """Reconnect/delete invalidates both the version and the token-holder's authority."""
+    now = datetime.now(UTC)
+    with store.transaction(write=True) as db:
+        row = ServiceConnectionRow.__table__
+        predicate = (row.c.id == access.id, row.c.version == access.version)
+        if lease:
+            predicate += (row.c.refresh_lease_owner == lease,)
+        changed = db.execute(update(row).where(*predicate).values(state="needs-reconnect", state_reason=reason, state_since=now, last_error_at=now, version=row.c.version + 1, refresh_lease_owner=None, refresh_lease_until=None)).rowcount
+        if changed and refused_client:
+            ServiceConnectionRepository(db).mark_client_refused(access.entry.client_key, access.client_id, now)
+    if changed:
+        logger.info("connections: %s %s needs reconnecting (%s)", access.entry.id, access.scope, reason)
+    return bool(changed)
+
+
+def _refresh_form(store, access):
+    form = {"grant_type": "refresh_token", "refresh_token": access.refresh, "client_id": access.client_id}
+    if access.entry.resource:
+        form["resource"] = access.entry.resource
+    if access.entry.token_endpoint_auth_method == "client_secret_post":
+        with store.transaction(write=True) as db:
+            client = db.get(ConnectionClientRow, access.entry.client_key, with_for_update=True)
+            if client is None or client.client_id != access.client_id:
+                return None
+            secret = store.open_client_secret(client, session=db)
+            if secret is None:
+                raise ServiceConnectionUnavailable("unreachable")
+            form["client_secret"] = secret
+    return form
+
+
+def _finish(store, access, owner, body):
+    value = body.get("access_token")
+    if not isinstance(value, str) or not value or illegal_header_value_reason(value) or str(body.get("token_type", "")).lower() != "bearer":
+        raise ServiceConnectionUnavailable("unreachable")
+    refresh = body.get("refresh_token", access.refresh)
+    if not isinstance(refresh, str) or not refresh:
+        raise ServiceConnectionUnavailable("unreachable")
+    expires = access_expiry(time.time(), body.get("expires_in"))
+    return _repository(
+        store,
+        ServiceConnectionRepository.finish_refresh,
+        access.id,
+        owner,
+        access_token_enc=store.cipher.wrap(f"service-connection:{access.id}:access", value),
+        refresh_token_enc=store.cipher.wrap(f"service-connection:{access.id}:refresh", refresh),
+        access_expires_at=expires,
+    )
+
+
+async def _under_lease(store, access, owner):
+    async def maintain():
+        while True:
+            await asyncio.sleep(LEASE_RENEW_SECONDS)
+            if not await asyncio.to_thread(_repository, store, ServiceConnectionRepository.renew_refresh, access.id, owner):
+                return
+
+    keeper = asyncio.create_task(maintain())
+    request = None
+    try:
+        form = await asyncio.to_thread(_refresh_form, store, access)
+        if form is None:
+            return await asyncio.to_thread(_reject, store, access, "client-replaced", owner)
+        request = asyncio.create_task(post_service_json(access.entry.token_endpoint, form=form, timeout=REFRESH_SECONDS))
+        finished, _ = await asyncio.wait((request, keeper), return_when=asyncio.FIRST_COMPLETED)
+        if keeper in finished:
+            keeper.result()
+            return
+        try:
+            status, body = request.result()
+        except ServiceTransportError:
+            raise ServiceConnectionUnavailable("unreachable") from None
+        if not 200 <= status < 300:
+            error = body.get("error")
+            if status == 403 or status >= 500:
+                raise ServiceConnectionUnavailable("unreachable")
+            if error == "invalid_client":
+                return await asyncio.to_thread(_reject, store, access, "client-replaced", owner, refused_client=True)
+            elif status in (400, 401) or error == "invalid_grant":
+                return await asyncio.to_thread(_reject, store, access, "renewal-refused", owner)
+            else:
+                raise ServiceConnectionUnavailable("unreachable")
+        else:
+            await asyncio.to_thread(_finish, store, access, owner, body)
+    finally:
+        tasks = [keeper] if request is None else [keeper, request]
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        await asyncio.to_thread(_repository, store, ServiceConnectionRepository.release_refresh, access.id, owner)
+
+
+async def _renew(definition, access, read, deadline):
+    store = definition.store_for_use()
+    owner = str(uuid4())
+    version = access.version
+    wait_until = min(deadline, time.monotonic() + LEASE_WAIT_SECONDS)
+    access = await read()
+    if access.version != version:
+        return access
+    while True:
+        can_finish = deadline - time.monotonic() >= REFRESH_SECONDS
+        if not can_finish and not access.live_lease:
+            raise ServiceConnectionUnavailable("busy", service=access.entry.name)
+        if can_finish and await asyncio.to_thread(_repository, store, ServiceConnectionRepository.claim_refresh, access.id, version=version, lease_owner=owner):
+            rejected = await _under_lease(store, access, owner)
+            current = await read()
+            if rejected and current.state != "connected":
+                await asyncio.to_thread(_read, definition, None, None)
+            if current.version == version:
+                raise ServiceConnectionUnavailable("busy", service=access.entry.name)
+            return current
+        current = await read()
+        if current.version != version:
+            return current
+        access = current
+        remaining = wait_until - time.monotonic()
+        if remaining <= 0:
+            raise ServiceConnectionUnavailable("busy", service=access.entry.name)
+        await asyncio.sleep(min(remaining, LEASE_POLL_SECONDS))
+
+
+async def authorized_operation(definition, operation, *, tool=None, user_id=None, deadline=float("inf"), check=False):
+    async def read():
+        return await asyncio.to_thread(_read, definition, tool, user_id, check=check)
+
+    access = await read()
+    renewable = access.method == "sign-in" and access.refresh is not None
+    if renewable and (check and access.state != "connected" or access.expiry is not None and access.expiry <= time.time() + 60):
+        access = await _renew(definition, access, read, deadline)
+    for attempt in range(2):
+        try:
+            result = await operation(access.headers())
+        except Exception as exc:
+            if http_status_of(exc) != 401:
+                raise
+        else:
+            if check:
+                if not await asyncio.to_thread(_checked, definition.store_for_use(), access):
+                    raise ServiceConnectionUnavailable("changed")
+            elif tool is not None:
+                try:
+                    await asyncio.to_thread(_repository, definition.store_for_use(), ServiceConnectionRepository.record_success, access.id, datetime.now(UTC))
+                except Exception:
+                    # The external action already completed. A missing activity timestamp must not invite a replay.
+                    logger.warning("connections: could not record a successful %s %s call", access.entry.id, access.scope)
+            return result
+        if attempt == 0 and access.method == "sign-in" and access.refresh:
+            access = await _renew(definition, access, read, deadline)
+            continue
+        await asyncio.to_thread(_reject, definition.store_for_use(), access, "key-refused" if access.method == "key" else "token-refused")
+        current = await read()
+        if current.state != "connected":
+            raise ConnectionNeedsReconnect(definition)
+        raise ServiceConnectionUnavailable("changed")
+    raise AssertionError("Unexpected authorization retry")
+
+
+def _checked(store, access):
+    now = datetime.now(UTC)
+    with store.transaction(write=True) as db:
+        row = ServiceConnectionRow.__table__
+        if access.state != "connected":
+            changed = db.execute(update(row).where(row.c.id == access.id, row.c.version == access.version).values(state="connected", state_reason=None, state_since=now, last_ok_at=now, version=row.c.version + 1))
+            return bool(changed.rowcount)
+        if db.scalar(select(row.c.version).where(row.c.id == access.id).with_for_update()) != access.version:
+            return False
+        ServiceConnectionRepository(db).record_success(access.id, now)
+        return True

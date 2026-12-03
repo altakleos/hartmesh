@@ -197,10 +197,10 @@ services:
       HARTMESH_SANDBOX_RESOLV_CONF: ${HARTMESH_SANDBOX_RESOLV_CONF:-/run/systemd/resolve/resolv.conf}
       # Per-sandbox limits from the memory budget (README: "Memory budget").
       # The sandbox runs the image's slim services profile (config.yaml
-      # `sandbox.environment`). 1 GiB, not the 512 MiB of 2026-09-15: a slim
-      # sandbox already holds 436 to 484 MiB right after boot (the API server,
-      # the Jupyter kernel it starts regardless of DISABLE_JUPYTER, gVisor's
-      # own memory and the image's page cache), so at 512 MiB a 5,000-row
+      # `sandbox.environment`). At the time of the memory measurements, the
+      # slim sandbox held 436 to 484 MiB right after boot (the API server,
+      # its then-prewarmed Jupyter kernel, gVisor's memory and the image's
+      # page cache), so at 512 MiB a 5,000-row
       # report thrashed its page cache for 289 s on the tenant class; at
       # 1 GiB it peaked at 713 MiB with no reclaim (README: "Two 1 GiB
       # slots"). Two slots with their relays sit on the same 5.0 GiB line

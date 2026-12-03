@@ -1,0 +1,133 @@
+"""Database transactions and installation-bound secret handling for service connections."""
+
+from __future__ import annotations
+
+from contextlib import contextmanager, nullcontext
+from datetime import UTC, datetime, timedelta
+
+from sqlalchemy import delete, select
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session, sessionmaker
+
+from app.gateway.provider_keys.cipher import ProviderKeyCipher, UnreadableProviderKey
+from deerflow.agent_instances.contract import Refusal
+from deerflow.mcp.service_catalog import ServiceCatalog
+from deerflow.persistence.service_connections.model import ConnectionClientRow, ServiceConnectionRow, ServiceSignInRow
+from deerflow.persistence.service_connections.sql import ServiceConnectionRepository
+
+
+class ConnectionRefusal(Refusal):
+    """Browser and operator descriptions of one refusal, with no stored secrets."""
+
+    def __init__(self, reason: str, detail: str, *, operator_message: str | None = None, status=409, **extra):
+        super().__init__(detail, reason=reason, status=status, **extra)
+        self.operator_message = operator_message if operator_message is not None else detail
+
+
+def unavailable(cause: str) -> ConnectionRefusal:
+    return ConnectionRefusal("sign-in-unavailable", "Connections cannot be made on this installation right now. Ask your provider.", operator_message=f"sign-in-unavailable: {cause}", cause=cause)
+
+
+class ConnectionStore:
+    """The harness and the CLI use synchronous sessions on the application's configured database."""
+
+    def __init__(self, sessions: sessionmaker[Session] | None, cipher: ProviderKeyCipher | None, catalog: ServiceCatalog):
+        self.sessions = sessions
+        self.cipher = cipher
+        self.catalog = catalog
+
+    @contextmanager
+    def transaction(self, *, write: bool = False):
+        if self.sessions is None:
+            raise unavailable("no-database")
+        try:
+            with self.sessions.begin() as session:
+                connection = session.connection()
+                if connection.dialect.name == "sqlite":
+                    connection.exec_driver_sql("BEGIN IMMEDIATE" if write else "BEGIN")
+                elif not write:
+                    connection.exec_driver_sql("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+                yield session
+        except SQLAlchemyError as exc:
+            origin = getattr(exc, "orig", None)
+            missing = getattr(origin, "sqlstate", None) == "42P01" or str(origin).startswith("no such table:")
+            message = "the database has no connection tables; this release has not started on it yet" if missing else "the database cannot be reached: database operation failed"
+            raise ConnectionRefusal("sign-in-unavailable", "The connections database is unavailable.", operator_message=message, status=503) from None
+
+    def open(self, variable: str, ciphertext: str | None):
+        """Return an opened value, or None when unavailable or unreadable. Never log plaintext or row ids."""
+        if not self.cipher or not ciphertext:
+            return None
+        try:
+            return self.cipher.unwrap(variable, ciphertext)
+        except UnreadableProviderKey:
+            return None
+
+    @staticmethod
+    def credential_columns(row):
+        """Each field has a distinct binding to its purpose and stored row."""
+        purpose = "access" if row.method == "sign-in" else "key"
+        yield "access_token_enc", f"service-connection:{row.id}:{purpose}", row.access_token_enc
+        if row.refresh_token_enc is not None:
+            yield "refresh_token_enc", f"service-connection:{row.id}:refresh", row.refresh_token_enc
+
+    def inspect_credentials(self, row):
+        return [(column, variable, self.open(variable, ciphertext)) for column, variable, ciphertext in self.credential_columns(row)]
+
+    def inspect_client(self, client):
+        return self.open(f"connection-client:{client.client_key}:secret", client.client_secret_enc)
+
+    def _rotate_client(self, row, opened, session=None):
+        if opened is None or not opened.under_previous:
+            return 0
+        wrapped = self.cipher.wrap(f"connection-client:{row.client_key}:secret", opened.key)
+        with nullcontext(session) if session is not None else self.transaction(write=True) as writer:
+            written = ServiceConnectionRepository(writer).rewrap_client(row.client_key, expected=row.client_secret_enc, ciphertext=wrapped)
+        return 1 if written else None
+
+    def _rotate_credentials(self, row, inspected, session=None):
+        changed = {column: self.cipher.wrap(variable, value.key) for column, variable, value in inspected if value is not None and value.under_previous}
+        if not changed:
+            return 0
+        with nullcontext(session) if session is not None else self.transaction(write=True) as writer:
+            written = ServiceConnectionRepository(writer).rewrap_connection(
+                row.id, version=row.version, access_token_enc=changed.get("access_token_enc", row.access_token_enc), refresh_token_enc=changed.get("refresh_token_enc", row.refresh_token_enc)
+            )
+        return len(changed) if written else None
+
+    def open_client_secret(self, row, *, session=None):
+        """Open for use and rotate if needed. A superseded read gives the caller no credential.
+
+        Supply the active writer for a compound operation, or pass a detached row.
+        """
+        value = self.inspect_client(row)
+        if value is None or self._rotate_client(row, value, session) is None:
+            return None
+        return value.key
+
+    def open_connection_secrets(self, row, *, session=None):
+        """Open access/key and optional refresh together, observing any concurrent token replacement."""
+        inspected = self.inspect_credentials(row)
+        if any(value is None for _, _, value in inspected) or self._rotate_credentials(row, inspected, session) is None:
+            return None
+        values = {column: value.key for column, _, value in inspected}
+        return values["access_token_enc"], values.get("refresh_token_enc")
+
+    def sweep(self) -> int:
+        """Retire expired verifier rows and rewrap previous ciphertext with the original write fences."""
+        if self.sessions is None:
+            return 0
+        with self.transaction(write=True) as session:
+            session.execute(delete(ServiceSignInRow).where(ServiceSignInRow.expires_at < datetime.now(UTC) - timedelta(days=1)))
+        if self.cipher is None:
+            return 0
+
+        # A large installation must not keep its SQLite writer or PostgreSQL
+        # row locks for the time it takes to open the whole credential store.
+        with self.transaction() as session:
+            clients = list(session.scalars(select(ConnectionClientRow).where(ConnectionClientRow.client_secret_enc.is_not(None))))
+            connections = list(session.scalars(select(ServiceConnectionRow)))
+            session.expunge_all()
+        changed = sum(self._rotate_client(client, self.inspect_client(client)) or 0 for client in clients)
+        changed += sum(self._rotate_credentials(row, self.inspect_credentials(row)) or 0 for row in connections)
+        return changed

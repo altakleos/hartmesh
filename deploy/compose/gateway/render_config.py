@@ -647,6 +647,30 @@ def _telegram_sections(document: dict[str, Any], environ: Mapping[str, str]) -> 
     document["channels"] = {"max_concurrency": 8}
 
 
+def _connection_sign_in_section(document: dict[str, Any], environ: Mapping[str, str]) -> None:
+    if "connection_sign_in" in document:
+        raise RenderError("template `connection_sign_in` must be absent; HARTMESH_PUBLIC_HOST and HARTMESH_CONNECTION_VERIFY select it")
+    verification = environ.get("HARTMESH_CONNECTION_VERIFY", "")
+    if verification not in {"", "on"}:
+        raise RenderError("HARTMESH_CONNECTION_VERIFY must be `on` or absent")
+    host = environ.get(PUBLIC_HOST_ENV, "").strip()
+    public = _HOSTNAME.fullmatch(host) and "." in host and any(c.isalpha() for c in host)
+    document["connection_sign_in"] = {"public_base_url": f"https://{host}" if public else None, "verification": verification == "on"}
+
+
+def connection_summary(document: Mapping[str, Any], environ: Mapping[str, str]) -> str:
+    secret = environ.get("HARTMESH_PROVIDER_KEYS_SECRET", "").strip()
+    if not secret:
+        return "connections=on, nothing can be connected (HARTMESH_PROVIDER_KEYS_SECRET not set); "
+    if len(secret) < 32:
+        return "connections=on, nothing can be connected (HARTMESH_PROVIDER_KEYS_SECRET is shorter than 32 characters); "
+    if 0 < len(environ.get("HARTMESH_PROVIDER_KEYS_SECRET_PREVIOUS", "").strip()) < 32:
+        return "connections=on, nothing can be connected (HARTMESH_PROVIDER_KEYS_SECRET_PREVIOUS is shorter than 32 characters); "
+    if not document["connection_sign_in"]["public_base_url"]:
+        return "connections=on, no sign-in (HARTMESH_PUBLIC_HOST is not a public host name); "
+    return "connections=on; "
+
+
 def telegram_summary(document: Mapping[str, Any], environ: Mapping[str, str]) -> str:
     if not document.get("telegram_bots", {}).get("enabled", False):
         return "telegram=off; "
@@ -1091,6 +1115,7 @@ def render(
     document["agent_connections"] = {"packages": [], **connections, "enabled": connection_mode == "on"}
     _storage_sections(document, environ)
     _telegram_sections(document, environ)
+    _connection_sign_in_section(document, environ)
 
     problems: list[str] = []
     _credential_problems(document, (), problems)
@@ -1172,7 +1197,7 @@ def main(argv: list[str] | None = None) -> int:
         sign_in_line += f" (provider {SIGN_ON_PROVIDER_ID}, callback https://{os.environ[PUBLIC_HOST_ENV].strip()}/api/v1/auth/callback/{SIGN_ON_PROVIDER_ID}{membership})"
     else:
         sign_in_line += f" (registration {select_local_registration(os.environ)})"
-    summary = f"models from {source}; egress={select_egress(os.environ)}; {storage_summary(document)}{telegram_summary(document, os.environ)}{sign_in_line}; provider keys found: {providers}; sandbox ready_timeout={budget}s, capacity_wait_timeout={slot_wait}s; {bundle_line}"
+    summary = f"models from {source}; egress={select_egress(os.environ)}; {storage_summary(document)}{telegram_summary(document, os.environ)}{connection_summary(document, os.environ)}{sign_in_line}; provider keys found: {providers}; sandbox ready_timeout={budget}s, capacity_wait_timeout={slot_wait}s; {bundle_line}"
     if args.check:
         print(f"render_config: {args.template} renders ({summary})")
         return 0

@@ -1933,12 +1933,12 @@ class RunJournal(BaseCallbackHandler):
         self._feed_generation += 1
         # Use only the receipt's identifiers and classified outcome. The model
         # arguments, transport configuration and raw errors never reach logs.
-        correlation = {key: changes.get(key) for key in ("connection_id", "connection_name", "instance_id", "call_id", "origin", "package", "outcome", "reason")}
+        correlation = {key: changes.get(key) for key in ("connection_id", "connection_name", "instance_id", "call_id", "origin", "package", "outcome", "reason", "scope", "service_id")}
         correlation.update(run_id=self.run_id, thread_id=self.thread_id, user_id=receipts[0].get("user_id"))
         correlation = {key: "".join(c if c.isprintable() else " " for c in value[:192]) if isinstance(value, str) else None for key, value in correlation.items()}
         logger.info(
             "Company connection call recorded run=%(run_id)s thread=%(thread_id)s user=%(user_id)s connection=%(connection_id)s name=%(connection_name)s "
-            "instance=%(instance_id)s call=%(call_id)s origin=%(origin)s package=%(package)s outcome=%(outcome)s reason=%(reason)s",
+            "instance=%(instance_id)s call=%(call_id)s origin=%(origin)s package=%(package)s scope=%(scope)s service=%(service_id)s outcome=%(outcome)s reason=%(reason)s",
             correlation,
             extra=correlation,
         )

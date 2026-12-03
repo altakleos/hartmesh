@@ -248,6 +248,46 @@ def test_bundle_gate_requires_disk_backed_fixtures_and_exact_named_cases():
     assert "storage-init quiesce" in shutdown
 
 
+def test_source_lanes_run_on_separate_stacks_and_release_keeps_one_evidence_bundle():
+    workflow = yaml.safe_load((ROOT / ".github/workflows/compose-instances.yml").read_text(encoding="utf-8"))
+    assert set(workflow[True]) == {"workflow_call", "workflow_dispatch", "push"}
+    jobs = workflow["jobs"]
+    job = jobs["bundle-instances"]
+    strategy = job["strategy"]
+    assert strategy["fail-fast"] is False
+    assert strategy["matrix"]["lane"] == """${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group') && '["storage-agents","recovery"]' || '["full"]') }}"""
+    steps = {step["name"]: step for step in job["steps"] if "name" in step}
+    bootstrap = "11 Start the bundle, whose first start prepares every Space"
+    shutdown = "14 Check that the stack stops cleanly"
+    assert "if" not in steps[bootstrap] and "if" not in steps[shutdown]
+    core = steps["13 Run the acceptance tests"]
+    assert core["if"].startswith("matrix.lane != 'recovery' && (")
+    shared = steps["Qualify interrupted Shared operations"]
+    home = steps["Measure Home settlement and the first fresh answer"]
+    manager = steps["Observe manager acceptance during the last model call"]
+    assert shared["if"] == home["if"] == manager["if"] == core["if"].replace("!= 'recovery'", "!= 'storage-agents'")
+    assert steps[shutdown]["env"]["SHARED_MEASURED"] == "${{ steps.shared.outcome == 'success' }}"
+    assert shared["id"] == "shared"
+    seed = steps["Prepare the synth for recovery on a fresh stack"]
+    order = list(steps)
+    assert order.index(bootstrap) < order.index(seed["name"]) < order.index(shared["name"]) < order.index(home["name"]) < order.index(manager["name"]) < order.index(shutdown)
+    assert seed["if"] == "matrix.lane == 'recovery'"
+    assert seed["run"].index("::" + STORAGE_TESTS[0]) < seed["run"].index("::" + STORAGE_TESTS[12])
+    assert "-p no:randomly" in seed["run"] and "recovery-setup.xml" in seed["run"]
+    assert steps["Upload evidence"]["with"]["name"] == """bundle-instances-${{ github.run_attempt }}${{ matrix.lane != 'full' && format('-{0}', matrix.lane) || '' }}"""
+
+
+def test_compose_result_rejects_every_incomplete_matrix():
+    workflow = yaml.safe_load((ROOT / ".github/workflows/compose-instances.yml").read_text(encoding="utf-8"))
+    gate = workflow["jobs"]["compose-result"]
+    assert gate["if"] == "always()" and gate["needs"] == ["bundle-instances"]
+    (step,) = gate["steps"]
+    assert step["env"]["RESULT"] == "${{ needs.bundle-instances.result }}"
+    for status in ("success", "failure", "skipped", "cancelled", ""):
+        result = subprocess.run(["bash", "-eu", "-c", step["run"]], env={"RESULT": status}, capture_output=True)
+        assert (result.returncode == 0) == (status == "success")
+
+
 def test_no_manual_mode_starts_an_older_bundle_on_the_pool_of_synth_slots():
     """The older releases refuse a synth slot, so no qualification starts one on this data: the way back is the snapshot."""
     text = (ROOT / ".github/workflows/compose-instances.yml").read_text(encoding="utf-8")

@@ -1,6 +1,10 @@
 import { expect, test, type Route } from "@playwright/test";
 
-import { handleRunStream, mockLangGraphAPI } from "./utils/mock-api";
+import {
+  handleRunStream,
+  isSkillsCollection,
+  mockLangGraphAPI,
+} from "./utils/mock-api";
 
 function textFromMessageContent(content: unknown) {
   if (typeof content === "string") {
@@ -618,7 +622,12 @@ test.describe("Chat workspace", () => {
   }) => {
     // Registered after the shared mock, so it wins: nothing rejects these
     // names when the skill is created.
-    await page.route("**/api/skills", (route) =>
+    const catalog = page.waitForRequest(
+      (request) =>
+        request.method() === "GET" &&
+        isSkillsCollection(new URL(request.url())),
+    );
+    await page.route(isSkillsCollection, (route) =>
       route.fulfill({
         status: 200,
         contentType: "application/json",
@@ -653,6 +662,7 @@ test.describe("Chat workspace", () => {
     await expect(textarea).toBeVisible({ timeout: 15_000 });
 
     await textarea.fill("/comp");
+    expect(new URL((await catalog).url()).search).toBe("");
     // Reserved outside chip mode: the builtin is offered, the skill is not.
     await expect(
       page.getByRole("option", { name: /compact/i }),

@@ -305,7 +305,13 @@ events {{
 }}
 
 http {{
-    access_log {_nginx_path(log_dir / "nginx-access.log")};
+    map $uri $log_connection_request {{
+        default 1;
+        /api/connections/callback 0;
+        /api/connections/callback/ 0;
+    }}
+    log_format connection_callback '$remote_addr [$time_local] "$request_method $uri $server_protocol" $status upstream_status=$upstream_status';
+    access_log {_nginx_path(log_dir / "nginx-access.log")} combined if=$log_connection_request;
     client_body_temp_path {_nginx_path(temp_dir / "client_body")};
     proxy_temp_path {_nginx_path(temp_dir / "proxy")};
     fastcgi_temp_path {_nginx_path(temp_dir / "fastcgi")};
@@ -349,6 +355,15 @@ http {{
         }}
 
         location /api/ {{
+            # nginx error messages can include the entire request. Keep callback diagnostics query-free.
+            location ~ ^/api/connections/callback/?$ {{
+                access_log {_nginx_path(log_dir / "nginx-access.log")} connection_callback;
+                error_log /dev/null;
+                proxy_pass http://deerflow_gateways;
+{_PROXY_HEADERS}
+                proxy_set_header Connection '';
+            }}
+
 {_PROXY_HEADERS}
             proxy_set_header Connection '';
             proxy_pass http://deerflow_gateways;

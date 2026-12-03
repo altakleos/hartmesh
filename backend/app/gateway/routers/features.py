@@ -261,10 +261,32 @@ class ThreadActivityFeature(BaseModel):
     available: bool = Field(..., description="Whether GET /api/thread-activity, POST /api/threads/{thread_id}/read and the thread search `unread` field work (SQL persistence)")
 
 
+class ConnectionSignInFeature(BaseModel):
+    enabled: bool = False
+    reason: Literal["no-secret", "no-database", "no-public-host"] | None = "no-database"
+    attention: int = 0
+    verification: bool = False
+
+
+async def _connection_sign_in(request: Request) -> ConnectionSignInFeature:
+    from app.gateway.auth_disabled import AUTH_SOURCE_SESSION
+    from app.gateway.deps import is_admin_user
+
+    service = getattr(request.app.state, "connection_service", None)
+    if service is None:
+        return ConnectionSignInFeature()
+    if getattr(request.state, "auth_source", None) != AUTH_SOURCE_SESSION:
+        return ConnectionSignInFeature(reason=service.reason, enabled=service.reason is None, verification=service.verification)
+    user = await get_current_user_from_request(request)
+    projection = await run_file_io(service.feature, str(user.id), await is_admin_user(request))
+    return ConnectionSignInFeature.model_validate(projection)
+
+
 class FeaturesResponse(BaseModel):
     """Frontend-facing feature availability flags."""
 
     customer_administration: CustomerAdministrationFeature = Field(default_factory=CustomerAdministrationFeature)
+    connection_sign_in: ConnectionSignInFeature = Field(default_factory=ConnectionSignInFeature)
     file_browser: FileBrowserFeature
     shared_conversations: SharedConversationsFeature = Field(default_factory=SharedConversationsFeature)
     storage_spaces: StorageSpacesFeature = Field(default_factory=StorageSpacesFeature)
@@ -328,6 +350,7 @@ async def list_features(request: Request, response: Response, config: AppConfig 
         run_inputs=getattr(getattr(request.app.state, "run_manager", None), "input_store", None) is not None,
         agents_api=AgentsApiFeature(enabled=config.agents_api.enabled),
         telegram=telegram_feature(request.app, config),
+        connection_sign_in=await _connection_sign_in(request),
         browser_control=BrowserControlFeature(enabled=browser.available),
         # MCP task bindings and the submitter are startup-scoped. Report the
         # capability that actually started rather than a hot-reloaded config

@@ -1,0 +1,116 @@
+"""Seat release commits only its own rows and cancels through the restricted provider client."""
+
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+from urllib.parse import parse_qs
+
+import pytest
+from sqlalchemy import select
+from support.service_endpoint_stub import ServiceEndpointStub, route_service_stubs
+from test_compose_user_assignment import account_storage as account_storage
+from test_compose_user_assignment import seated_accounts as seated_accounts
+
+from app.connections.cipher import connections_cipher
+from app.connections.service import build_service
+from app.gateway.auth.accounts import AccountsCommand
+from app.gateway.auth.models import User
+from deerflow.mcp.service_catalog import ServiceCatalog, load_service_catalog
+from deerflow.persistence.service_connections.model import ConnectionClientRow, ServiceConnectionRow, ServiceSignInRow
+from deerflow.persistence.service_connections.sql import ServiceConnectionRepository
+
+
+def seed(db, *, owner, peer, cipher, provider):
+    now = datetime.now(UTC)
+    repo = ServiceConnectionRepository(db)
+    db.add(
+        ConnectionClientRow(
+            client_key="google", client_id=provider.client_id, client_secret_enc=cipher.wrap("connection-client:google:secret", provider.client_secret), source="provided", redirect_uri="https://web.test/return", set_by=owner, set_at=now
+        )
+    )
+    for scope, user, service, token in (("personal", owner, "gmail", "own-token"), ("personal", owner, "retired", "old-token"), ("personal", peer, "gmail", "peer-token"), ("company", None, "gmail", "company-token")):
+        repo.save_connection(
+            scope=scope,
+            owner_user_id=user,
+            service_id=service,
+            method="sign-in",
+            client_id=provider.client_id,
+            connected_by=owner,
+            connected_at=now,
+            account_label=None,
+            scopes_granted=[],
+            access_expires_at=None,
+            wrap_for_id=lambda row_id, value=token: (cipher.wrap(f"service-connection:{row_id}:access", "access-" + value), cipher.wrap(f"service-connection:{row_id}:refresh", value)),
+        )
+    for index, user in enumerate((owner, owner, peer)):
+        db.add(
+            ServiceSignInRow(
+                state_hash=str(index) * 64,
+                user_id=user,
+                service_id="gmail",
+                scope="company" if index == 0 else "personal",
+                client_id=provider.client_id,
+                code_verifier_enc="wrapped",
+                return_to="/workspace",
+                created_at=now,
+                expires_at=now + timedelta(minutes=15),
+            )
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("provider_status", [200, 503])
+async def test_release_removes_personal_connections_and_all_pending_sign_ins_before_cancelling(account_storage, monkeypatch, provider_status):
+    """The company's access and a colleague's account survive, and retries cannot revoke them."""
+    _, users, sf, *_ = account_storage
+    owner = str((await users.create_user(User(email="owner@example.com", password_hash="fixture"))).id)
+    peer = str((await users.create_user(User(email="peer@example.com", password_hash="fixture"))).id)
+    with ServiceEndpointStub("gmail") as provider:
+        provider.revocation_status = provider_status
+        route_service_stubs(monkeypatch, provider)
+        entry = load_service_catalog(verification=True).entry("gmail").model_copy(update={"revocation_endpoint": provider.endpoint("revoke")})
+        env = {"HARTMESH_PROVIDER_KEYS_SECRET": "secret" * 8}
+        service = build_service(SimpleNamespace(), environ=env, catalog=ServiceCatalog([entry], (), verification=True))
+        # All reads and writes here borrow the existing account transaction.
+        command = AccountsCommand(users, tokens=None, schedules=None, connection_service=service)
+        async with sf.begin() as db:
+            await db.run_sync(seed, owner=owner, peer=peer, cipher=connections_cipher(env), provider=provider)
+        await command.run("disable", account_id=owner)
+        async with sf() as db:
+            assert len((await db.scalars(select(ServiceConnectionRow))).all()) == 4
+        assert not provider.bodies("/revoke")
+
+        rollback = command._remove_released_connections
+
+        def interrupt(db, account_id):
+            rollback(db, account_id)
+            raise RuntimeError("release interrupted")
+
+        with monkeypatch.context() as temporary:
+            temporary.setattr(command, "_remove_released_connections", interrupt)
+            with pytest.raises(RuntimeError, match="release interrupted"):
+                await command.run("release-seat", account_id=owner)
+        async with sf() as db:
+            assert len((await db.scalars(select(ServiceConnectionRow))).all()) == 4
+            assert len((await db.scalars(select(ServiceSignInRow))).all()) == 3
+        assert not provider.calls()
+
+        from app.connections import accounts
+
+        cancel_access = accounts.cancel_access
+
+        async def check_committed(cancellation):
+            async with sf() as db:
+                remaining = list(await db.scalars(select(ServiceConnectionRow)))
+                assert {(r.scope, r.owner_user_id, r.connected_by) for r in remaining} == {("company", None, owner), ("personal", peer, owner)}
+                assert list(await db.scalars(select(ServiceSignInRow.user_id))) == [peer]
+            return await cancel_access(cancellation)
+
+        monkeypatch.setattr(accounts, "cancel_access", check_committed)
+        result = await command.run("release-seat", account_id=owner)
+        assert result["connections"] == {"deleted": 2, "cancelled": int(provider_status == 200)}
+        requests = provider.bodies("/revoke")
+        assert len(requests) == 1
+        assert parse_qs(requests[0].decode())["token"] == ["own-token"]
+        again = await command.run("release-seat", account_id=owner)
+        assert again["connections"] == {"deleted": 0, "cancelled": 0}
+        assert provider.bodies("/revoke") == requests

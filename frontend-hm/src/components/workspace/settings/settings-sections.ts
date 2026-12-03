@@ -19,7 +19,7 @@ export type SettingsSectionId =
   | "channels"
   | "integrations"
   | "memory"
-  | "tools"
+  | "connections"
   | "subagents"
   | "skills"
   | "notification"
@@ -27,7 +27,7 @@ export type SettingsSectionId =
   | "about";
 
 export const DEVELOPER_SETTINGS_SECTIONS: ReadonlySet<SettingsSectionId> =
-  new Set(["integrations", "tools", "subagents", "skills"]);
+  new Set(["integrations", "subagents", "skills"]);
 
 export function visibleSettingsSections<T extends { id: string }>(
   sections: readonly T[],

@@ -46,6 +46,10 @@ test.each([
       expect(say(outcome)).toBe(t.synths.conversation.usedCompany("Calendar"));
     for (const outcome of ["refused", "failed"])
       for (const [reason, text] of [
+        ["no-longer-offered", copy.noLongerOffered("Calendar")],
+        ["busy", copy.busy("Calendar")],
+        ["tool-not-offered", copy.toolNotOffered("Calendar")],
+        ["needs-reconnect", ""],
         ["removed", copy.changed("Calendar")],
         ["switched-off", copy.changed("Calendar")],
         ["not-given", copy.notSwitchedOn("Calendar", "Nova")],
@@ -59,3 +63,16 @@ test.each([
         expect(say(outcome, reason)).toBe(text);
   },
 );
+
+test("uses the catalogue name for a company call", () => {
+  expect(
+    connectionCallsOf([
+      event({
+        call_id: "c",
+        connection_name: "gmail",
+        service_name: "Gmail",
+        outcome: "succeeded",
+      }),
+    ]).get("c")?.connection,
+  ).toBe("Gmail");
+});

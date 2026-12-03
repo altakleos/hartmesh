@@ -1337,6 +1337,9 @@ The [Compose runbook](deploy/compose/README.md#storage-and-agents) describes
 account assignment, seat release, pending cleanup and whole-disk snapshot restore.
 Turning an account off retains its seat and files; permanent release uses the
 operator account tool, and storage becomes reusable only after verified cleanup.
+Releasing a seat also deletes the person's service connections and pending
+sign-ins. The command reports how many connections it deleted and how many
+cancellations the services confirmed. Company connections stay with the company.
 
 `/api/features` reports storage readiness, account seats, synth allowances and the caller's file readiness. `/health` reports storage and agent
 status without exposing counts or paths. Deployments can disable generic Space
@@ -1946,7 +1949,14 @@ still retain their error or partial-result status.
 
 #### MCP Server
 
-Administrators can open **Settings → Tools → Add connection** to enter a
+Open **Settings → Connections** to sign in to an available service with your own
+account. Use **Check**, **Reconnect**, or **Disconnect** to manage it. The same
+page shows which company connections are working. Administrators can switch
+services on, set up sign-in, and connect an account for the company. A company
+connection can be used in everyone’s chats and in the synths whose owners
+switch it on.
+
+Administrators can open **Settings → Connections → Add by address** to enter a
 remote MCP service’s HTTPS address and optional service-account token.
 **Save and check** reports how many tools the service offers. A failed check
 leaves the connection saved for editing. Use **Check** to try again, or
@@ -1979,9 +1989,12 @@ in `config.yaml`, then restart the hosting runtime. Local MCP creation,
 reconfiguration, and activation additionally need an exact launch definition in
 `approved_local_mcp_definitions`; bundled capability names grant no approval.
 Ordinary use of enabled tools and personal remote MCP connections remains available.
-The UI reports effective operations, including ownership and host support. Global
-skill changes, managed integration installation, and global cache reloads remain
-operator operations. See [customer administration](backend/docs/CONFIGURATION.md#customer-administration).
+The UI reports effective operations, including ownership and host support.
+In **Settings → Skills → Provided**, signed-in administrators can turn bundled
+public skills on or off for everyone in the deployment. Members with access to
+Skills can check each skill’s status. The operator manages bundled packages,
+integration installation, and global cache reloads.
+See [customer administration](backend/docs/CONFIGURATION.md#customer-administration).
 
 When private skill management is delegated, authenticated owners can copy a
 Provided skill, import an archive, edit their private packages, restore history,
@@ -2012,6 +2025,8 @@ A new synth conversation can open before its first reply without waiting for
 its tools to finish loading.
 
 While signed in, you can leave a synth’s Files tab during an upload and return to its original folder to see the result. If the connection drops, HartMesh checks the original operation and shows the filename the Home saved. Changing accounts or losing access clears the transfer from view.
+
+A connected service supplies separate tools for your own account and the company's account. Custom agents can select a specific connection. A synth can use a company connection only when its owner has switched it on for that synth. Reconnecting the account keeps that switch. Disconnecting it ends the grant. If an administrator loses access while the service is checking a replacement company key or completing sign-in, the company keeps its existing connection.
 
 Personal chats, custom agents and schedules use their configured MCP connections. When company connections are enabled, a synth’s owner can switch selected company connections on under **Settings**. Everyone with access sees the connection names and hosts. The synth can use a company connection without asking first, using the service account configured for it. A person who uses the synth can ask it to send information it can read to the connected service. Helpers and personal connections are excluded. Open the conversation on the web for connection activity.
 
@@ -2066,6 +2081,18 @@ downloading a partial transcript. Public demos export their bundled messages.
 Capability Center groups plugins by office collaboration, documents and knowledge, search and research, business and data, and development and operations. The directory includes setup references alongside existing MCP configurations and Lark. Recommended integrations and built-in support do not imply an installed or verified connection; the Installed filter shows configured MCP entries and installed Lark only.
 
 Personal MCP connections configured in the web interface are persisted per user.
+For catalogue services, an operator can inspect the installation with
+`python -m app.connections.cli status` or list the services with
+`python -m app.connections.cli services` from the Gateway's backend directory.
+The commands report the HTTPS return address, service switches and client setup.
+Services start switched off. A release with no verified entries offers none to users.
+The `set-client` command accepts the client secret on standard input.
+
+When a service is enabled and its client is ready, sign in at the service
+in the same browser session that started the connection. The browser returns
+to the workspace, where the Gateway reports whether the connection succeeded.
+Reconnecting updates the saved connection and keeps its existing assignments.
+Disconnecting removes access from HartMesh even if the service is unreachable.
 Personal MCP HTTP/SSE connections admitted under the public-network policy load TLS trust off the Gateway event loop, while retaining public-address checks, certificate verification and per-origin connection isolation.
 Unexpected failures when changing deployment or personal MCP configuration return fixed error messages; exception details stay in server logs.
 Deployment tools remain shared. Administrators can add, edit, enable, disable and delete shared MCP servers under **Platform provided**; ordinary users see their status without controls. An administrator can check a saved, enabled HTTP or SSE connection to see how many tools it currently offers. The check has a 20-second limit and uses the deployment’s usual address restrictions. Personal plugin switches affect only the signed-in user's connections. See [connection ownership](docs/capability-center.md#personal-and-deployment-mcp-configuration).
@@ -5589,7 +5616,10 @@ immediately after starting any deployment that is not loopback-only.
 
 ## Contributing
 
-We welcome contributions! Please see [CONTRIBUTING.md](CONTRIBUTING.md) for development setup, workflow, and guidelines.
+The [contributing guide](CONTRIBUTING.md) covers development setup and the pull request workflow.
+Mark a draft ready for review to start its required checks. Open **PR gate** in the
+Checks tab to see the result. The [testing guide](CONTRIBUTING.md#testing) explains
+which changes run the full suite.
 
 Backend `make test` runs four duration-balanced shards concurrently and reports
 failure if any shard fails. Use `make test TEST_JOBS=1` to run the shards sequentially.

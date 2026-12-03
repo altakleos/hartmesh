@@ -1,0 +1,19 @@
+"""Keep the installation's connection service available until runtime shutdown."""
+
+import asyncio
+from contextlib import asynccontextmanager
+
+from app.connections.service import build_service
+from deerflow.mcp.service_connections import set_connection_store
+
+
+@asynccontextmanager
+async def connection_service_lifetime(app, config):
+    service = await asyncio.to_thread(build_service, config)
+    previous = set_connection_store(service.store if service.store.sessions is not None else None)
+    app.state.connection_service = service
+    try:
+        yield service
+    finally:
+        app.state.connection_service = None
+        set_connection_store(previous)

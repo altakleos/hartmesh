@@ -271,6 +271,154 @@ def _skill_content(name: str, description: str = "Demo skill") -> str:
     return f"---\nname: {name}\ndescription: {description}\n---\n\n# {name}\n"
 
 
+@pytest.mark.parametrize(
+    "phase,method,url",
+    [
+        ("selection", "PUT", "/api/skills/bundled"),
+        ("selection", "PUT", "/api/skills/bundled?scope=public"),
+        ("selection", "GET", "/api/skills?include_public_baselines=true"),
+        ("validation", "PUT", "/api/skills/bundled?scope=public"),
+        ("projection", "PUT", "/api/skills/bundled?scope=public"),
+        ("response", "PUT", "/api/skills/bundled?scope=public"),
+    ],
+)
+def test_public_skill_errors_keep_shared_config_private(shared_config, monkeypatch, tmp_path, caplog, phase, method, url):
+    import logging
+
+    root = tmp_path / "skills"
+    _write_public_skill(root, "bundled", "Test skill")
+    config = _skills_config(root)
+    monkeypatch.setattr("deerflow.config.get_app_config", lambda: config)
+    monkeypatch.setattr("deerflow.config.paths.get_paths", lambda: Paths(base_dir=tmp_path))
+    marker = "private-test-value"
+    monkeypatch.setenv("SKILL_TEST_VALUE", marker)
+    invalid = {"mcpServers": {"example": {"type": "stdio", "command": "example", "args": "$SKILL_TEST_VALUE"}}}
+    broken_path = tmp_path / "private-config-directory" / "extensions_config.json"
+    broken_path.parent.mkdir()
+    broken_path.write_text(json.dumps(invalid), encoding="utf-8")
+
+    if phase in {"selection", "response"}:
+        load = skills_router.load_public_skills
+        calls = 0
+
+        def read_public(storage, *, enabled_only):
+            nonlocal calls
+            calls += 1
+            if phase == "selection" or calls == 2:
+                monkeypatch.setenv("DEER_FLOW_EXTENSIONS_CONFIG_PATH", str(broken_path))
+            return load(storage, enabled_only=enabled_only)
+
+        monkeypatch.setattr(skills_router, "load_public_skills", read_public)
+    elif phase == "validation":
+        validate = skills_router.validate_raw_extensions_config
+        monkeypatch.setattr(skills_router, "validate_raw_extensions_config", lambda raw: validate(invalid))
+    else:
+
+        def projection_failure(*args):
+            raise OSError(f"{broken_path} {marker}")
+
+        monkeypatch.setattr("deerflow.skills.projection._rebuild_public_locked", projection_failure)
+
+    with TestClient(_make_test_app(config)) as client, caplog.at_level(logging.INFO, logger=skills_router.__name__):
+        response = client.request(method, url, json={"enabled": True} if method == "PUT" else None)
+    assert response.status_code == 500
+    detail = "Failed to update skill." if method == "PUT" else "Failed to load skills."
+    assert response.json() == {"detail": detail}
+    assert marker not in caplog.text
+    assert str(tmp_path) not in caplog.text
+    assert ("OSError" if phase == "projection" else "ValidationError") in caplog.text
+
+
+def test_admin_public_switch_updates_all_users_and_preserves_private_override(shared_config, monkeypatch, tmp_path):
+    from deerflow.skills.projection import rebuild_skill_projections
+
+    root = tmp_path / "skills"
+    _write_public_skill(root, "bundled", "Bundled description")
+    config = _skills_config(root)
+    monkeypatch.setattr("deerflow.config.get_app_config", lambda: config)
+    monkeypatch.setattr("deerflow.config.paths.get_paths", lambda: Paths(base_dir=tmp_path))
+    monkeypatch.setenv("SKILL_TEST_VALUE", "resolved-test-value")
+    raw_server = {"type": "stdio", "command": "example", "env": {"EXAMPLE": "$SKILL_TEST_VALUE"}}
+    shared_config.path.write_text(json.dumps({"skills": {"bundled": {"enabled": True}}, "middlewares": ["pkg:Middleware"], "mcpServers": {"example": raw_server}}), encoding="utf-8")
+    admin = User(email="admin@example.com", password_hash="unused", system_role="admin")
+    app = make_authed_test_app(user_factory=lambda: admin, signed_in=True, bind_current_user=True)
+    config.authorization = AuthorizationConfig(enabled=False)
+    app.dependency_overrides[get_config] = lambda: config
+    app.include_router(skills_router.router)
+    owner_store = UserScopedSkillStorage(str(admin.id), host_path=str(root), app_config=config)
+    projected = rebuild_skill_projections(owner_store).public / "bundled" / "SKILL.md"
+    assert projected.is_file()
+    peer = SharedResetMarkerTracker(shared_config.marker, clock=shared_config.clock)
+    assert peer.poll() is None
+    member = User(email="member@example.com", password_hash="unused", system_role="user")
+    reader = make_authed_test_app(user_factory=lambda: member, signed_in=True, bind_current_user=True)
+    reader.dependency_overrides[get_config] = lambda: config
+    reader.include_router(skills_router.router)
+
+    def check_prompts(enabled):
+        for user in ("alice", "bob"):
+            assert ("Bundled description" in prompt_module.get_skills_prompt_section(app_config=config, user_id=user)) is enabled
+
+    with TestClient(app) as client, TestClient(reader) as other:
+        check_prompts(True)
+        assert other.get("/api/skills/bundled").json()["enabled"] is True
+        # Existing clients send just the name, with no private management grant.
+        response = client.put("/api/skills/bundled", json={"enabled": False})
+        assert response.status_code == 200, response.text
+        assert response.json()["enabled"] is False
+        assert "user_id" not in _marker_payload(shared_config)
+        assert other.get("/api/skills/bundled").json()["enabled"] is False
+        first_marker = _marker_payload(shared_config)["generation"]
+        shared_config.clock.advance(1.0)
+        assert peer.poll() == SharedResetChange(user_ids=None, generation=first_marker)
+        assert not projected.exists()
+        check_prompts(False)
+
+        package = owner_store.get_custom_skill_file("bundled")
+        package.parent.mkdir(parents=True)
+        original = _skill_content("bundled", "Private description")
+        package.write_text(original, encoding="utf-8")
+        owner_store.set_skill_enabled_state("bundled", False)
+        assert [(s["category"], s["description"]) for s in client.get("/api/skills").json()["skills"]] == [("custom", "Private description")]
+        settings = client.get("/api/skills?include_public_baselines=true").json()["skills"]
+        assert {(s["category"], s["description"], s["enabled"]) for s in settings} == {("custom", "Private description", False), ("public", "Bundled description", False)}
+        assert client.put("/api/skills/bundled", json={"enabled": True}).status_code == 403
+        response = client.put("/api/skills/bundled?scope=public", json={"enabled": True})
+        assert response.status_code == 200, response.text
+        assert (response.json()["category"], response.json()["enabled"]) == ("public", True)
+        assert projected.is_file()
+        check_prompts(True)
+        assert "user_id" not in _marker_payload(shared_config)
+        assert other.get("/api/skills/bundled").json()["enabled"] is True
+        assert _marker_payload(shared_config)["generation"] != first_marker
+        shared_config.clock.advance(1.0)
+        assert peer.poll() == SharedResetChange(user_ids=None, generation=_marker_payload(shared_config)["generation"])
+        assert owner_store.get_skill_enabled_state("bundled") is False
+        assert package.read_text(encoding="utf-8") == original
+        persisted = json.loads(shared_config.path.read_text(encoding="utf-8"))
+        assert persisted["middlewares"] == ["pkg:Middleware"]
+        assert persisted["mcpServers"] == {"example": raw_server}
+
+        # A stale private switch cannot disable the public skill after its
+        # same-name override disappears, even for a fully delegated admin.
+        from deerflow.runtime.customer_administration import CustomerAdministrationPolicy
+
+        app.state.customer_administration_policy = CustomerAdministrationPolicy(local_skill_management=True)
+        package.unlink()
+        assert client.put("/api/skills/bundled?scope=owner", json={"enabled": False}).status_code == 403
+        assert other.get("/api/skills/bundled").json()["enabled"] is True
+
+        for category_dir in [root / "custom" / "legacy-only", owner_store.get_custom_skill_dir("private-only"), tmp_path / "integrations" / "skills" / "provider" / "integration-only"]:
+            category_dir.mkdir(parents=True)
+            (category_dir / "SKILL.md").write_text(_skill_content(category_dir.name), encoding="utf-8")
+            before = shared_config.path.read_bytes()
+            row = client.get(f"/api/skills/{category_dir.name}")
+            assert row.status_code == 200, row.text
+            assert row.json()["category"] != "public"
+            assert client.put(f"/api/skills/{category_dir.name}?scope=public", json={"enabled": True}).status_code == 404
+            assert shared_config.path.read_bytes() == before
+
+
 async def _allow_scan(*_args, **_kwargs):
     from deerflow.skills.security_scanner import ScanResult
 
