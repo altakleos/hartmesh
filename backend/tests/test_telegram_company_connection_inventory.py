@@ -97,10 +97,21 @@ async def test_shared_telegram_synth_uses_only_senders_limited_gmail_and_deliver
     (tmp_path / "extensions_config.json").write_text('{"mcpServers":{}}', encoding="utf-8")
     final = "The requested message has been read."
     wire = WorkerProviderWire([chat_completions_stream(tool=("my_gmail_get_message", {})), chat_completions_stream(text_value=final, identity="chatcmpl-done")], chat_completions_stream(text_value="Reading"))
+    loop = asyncio.get_running_loop()
+    offered = loop.create_future()
+    release_reply = loop.create_future()
+
+    async def hold_first_offer(request):
+        tools = json.loads(request.content or b"{}").get("tools")
+        if tools:
+            if not offered.done():
+                offered.set_result({tool["function"]["name"] for tool in tools})
+            await asyncio.shield(release_reply)
+
     env = capture_environment
     with ServiceEndpointStub("gmail") as stub:
         entry = load_service_catalog(verification=True).entry("gmail").model_copy(update={"mcp_url": stub.endpoint("mcp"), "token_endpoint": stub.endpoint("token")})
-        install_provider_wire(monkeypatch, wire, loopback_port=stub.port)
+        install_provider_wire(monkeypatch, wire, loopback_port=stub.port, before_async_reply=hold_first_offer if disable_sender else None)
         # Keep the localhost service adapter scoped to the public-only client. Model traffic has its own fake transport.
         monkeypatch.setattr(personal_network, "httpx", SimpleNamespace(**vars(httpx)))
         route_service_stubs(monkeypatch, stub)
@@ -109,7 +120,7 @@ async def test_shared_telegram_synth_uses_only_senders_limited_gmail_and_deliver
             if url.get_backend_name() == "postgresql":
                 async with env.sf() as session:
                     schema = await session.scalar(text("SELECT current_schema()"))
-                engine = create_engine(url.set(drivername="postgresql+psycopg"), connect_args={"options": "-c search_path=" + schema})
+                engine = create_engine(url.set(drivername="postgresql+psycopg"), connect_args={"options": f"-c search_path={schema} -c lock_timeout=5s"})
             else:
                 engine = create_engine(url.set(drivername="sqlite"))
             store = ConnectionStore(sessionmaker(engine), connections_cipher({"HARTMESH_PROVIDER_KEYS_SECRET": "A" * 40}), ServiceCatalog([entry], (), verification=True))
@@ -135,25 +146,40 @@ async def test_shared_telegram_synth_uses_only_senders_limited_gmail_and_deliver
                     )
                     db.add(SynthConnectionGrantRow(agent_instance_id=worker.instance.id, connection_id=row_id, user_id=owner, granted_at=now))
                 if disable_sender:
-                    # The first model response requests a tool that was already issued to this sender.
-                    planned = wire.replies[0]
+                    acquiring = asyncio.Event()
 
-                    def disable_and_reply():
-                        with store.sessions.begin() as db:
+                    def disable_account():
+                        loop.call_soon_threadsafe(acquiring.set)
+                        with store.transaction(write=True) as db:
                             db.add(DisabledIdentityRow(issuer=LOCAL_ACCOUNT_ISSUER, subject=owner, disabled_at=now))
                             db.delete(db.get(SynthConnectionGrantRow, (worker.instance.id, row_id)))
-                        return planned
 
-                    wire.replies[0] = disable_and_reply
-                    await finish_turn(worker)
-                    # Turning off the account can end Telegram's observation before the worker finishes.
-                    async with asyncio.timeout(15):
-                        while True:
-                            async with env.sf() as db:
-                                run_id = await db.scalar(select(RunEventRow.run_id).where(RunEventRow.event_type == "middleware:connection_call"))
-                            if run_id:
-                                break
-                            await asyncio.sleep(0.05)
+                    async with asyncio.TaskGroup() as tasks:
+                        turn_task = tasks.create_task(finish_turn(worker))
+                        try:
+                            async with asyncio.timeout(45):
+                                assert "my_gmail_get_message" in await offered
+                                # Only this event loop can release the outstanding SQLite writer.
+                                async with env.sf() as holder:
+                                    if env.dialect == "sqlite":
+                                        await holder.execute(text("BEGIN IMMEDIATE"))
+                                    writer = tasks.create_task(asyncio.to_thread(disable_account))
+                                    await acquiring.wait()
+                                    await holder.rollback()
+                                await writer
+                                release_reply.set_result(None)
+                        finally:
+                            if not release_reply.done():
+                                release_reply.cancel()
+                    turn = turn_task.result()
+                    async with env.sf() as db:
+                        assert await db.get(DisabledIdentityRow, (LOCAL_ACCOUNT_ISSUER, owner)) is not None
+                        assert await db.get(SynthConnectionGrantRow, (worker.instance.id, row_id)) is None
+                        run_id = (await db.scalars(select(RunRow.run_id).where(RunRow.metadata_json["channel_turn_id"].as_string() == turn.record.publication_id))).one()
+                    # Removing access can stop Telegram's observation before the worker publishes its refusal.
+                    record = await worker.app.state.run_manager.get(run_id, user_id=owner)
+                    if record is not None and record.task is not None:
+                        await asyncio.wait_for(asyncio.shield(record.task), 15)
                 else:
                     run_id = (await propose(worker)).run_id
                 async with env.sf() as db:
@@ -161,9 +187,11 @@ async def test_shared_telegram_synth_uses_only_senders_limited_gmail_and_deliver
                     receipts = await db.scalars(select(RunEventRow.content).where(RunEventRow.run_id == run_id, RunEventRow.event_type == "middleware:connection_call").order_by(RunEventRow.seq))
                     changes = [json.loads(content)["changes"] for content in receipts]
                 inventory = {tool["function"]["name"] for tool in json.loads(wire.lead_bodies[0])["tools"]}
+                assert not wire.errors, wire.errors
                 assert "my_gmail_get_message" in inventory and not inventory.intersection({"my_gmail_send_message", "my_gmail_reply", "my_gmail_forward"})
                 delivered = [call.parameters.get("text", "") for call in worker.normal.calls if call.endpoint in {"sendMessage", "editMessageText"}]
                 if disable_sender:
+                    assert row.status in {"success", "error", "timeout", "interrupted"}, row.status
                     assert not any(b'"tools/call"' in body for body in stub.bodies("/mcp"))
                     assert [(e["outcome"], e["reason"], e["scope"], e["owner_user_id"]) for e in changes] == [("refused", "account-off", "personal", owner)]
                 else:
