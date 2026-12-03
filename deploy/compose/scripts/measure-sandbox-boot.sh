@@ -80,7 +80,7 @@ cleanup() {
 trap 'cleanup' EXIT
 trap 'echo "measure-sandbox-boot: interrupted" >&2; exit 130' INT TERM
 
-SLIM=(-e DISABLE_BROWSER=true -e DISABLE_JUPYTER=true -e DISABLE_CODE_SERVER=true -e DISABLE_VNC=true -e DISABLE_MCP_BROWSER=true -e DISABLE_NODEJS_REPL=true)
+SLIM=(-e DISABLE_BROWSER=true -e DISABLE_JUPYTER=true -e JUPYTER_POOL_SIZE=0 -e DISABLE_CODE_SERVER=true -e DISABLE_VNC=true -e DISABLE_MCP_BROWSER=true -e DISABLE_NODEJS_REPL=true)
 HARDENING=(--user 1000:1000 --cap-drop=ALL --security-opt no-new-privileges --security-opt seccomp=builtin --network none)
 # MOUNTS is a deliberate word-split list of docker arguments.
 # shellcheck disable=SC2206

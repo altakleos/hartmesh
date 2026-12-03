@@ -2395,9 +2395,13 @@ writable roots, packages, history and state files. Private reads/history/exports
 remain available to their authenticated owners when delegation is disabled. A
 server-authored private-owner grant admits ordinary users without broad admin
 authority; PAT credentials remain denied. Linked operator packages can
-still be read. Public/global toggles, global skill reload, global MCP cache reset,
-and managed integration installation use operator tools instead of customer HTTP
-credentials. Skill drafts and Shared archives remain inert until explicit,
+still be read. A signed-in administrator can switch a bundled public skill on or
+off for the entire deployment through **Settings → Skills → Provided**, independent
+of private skill delegation. The switch updates the shared `extensions_config.json`
+and enabled skill projection. A private copy retains its owner’s preference while
+the deployment and source enablement limits apply. Global skill reload, global MCP
+cache reset, and managed integration installation use operator tools.
+Skill drafts and Shared archives remain inert until explicit,
 authorized installation.
 
 Local MCP admission validates the final merged definition under its existing
