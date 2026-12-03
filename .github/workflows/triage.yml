@@ -1,12 +1,8 @@
 name: Triage
 
-# One workflow for all event-driven PR/issue labeling. Replaces the former
-# pr-labeler / pr-triage / issue-triage workflows (and drops actions/labeler).
+# This workflow reads GitHub metadata. It runs from the default branch for
+# requested checks and scheduled reconciliation, without downloading PR code or artifacts.
 #
-# Design notes:
-#   * All jobs are pure-metadata: they read changed-file lists / PR fields / the
-#     review payload via the API and write labels. PR code is NEVER checked out
-#     or executed, so pull_request_target is safe here.
 #   * Each job only reconciles labels in namespaces IT owns
 #     (area:* / size/* / risk:* / needs-validation). It never touches labels
 #     applied by maintainers or other tools (bug, priority, etc.). first-time-
@@ -16,34 +12,90 @@ name: Triage
 #     of thrashing.
 
 on:
-  pull_request_target:
-    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_run:
+    workflows: ["Pull request checks"]
+    types: [requested]
+  schedule:
+    - cron: '37 */4 * * *'
   pull_request_review:
     types: [submitted]
   issues:
     types: [opened]
 
-permissions:
-  contents: read
-  pull-requests: write
-  issues: write
+permissions: {}
 
 jobs:
-  # ── PR: area / size / risk / needs-validation / first-time ─────────────────
-  pr-labels:
-    if: github.event_name == 'pull_request_target' && github.event.pull_request.draft == false
+  select-prs:
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request')
     runs-on: ubuntu-latest
-    concurrency:
-      group: triage-pr-${{ github.event.pull_request.number }}
-      cancel-in-progress: true
+    permissions:
+      pull-requests: read
+    outputs:
+      numbers: ${{ steps.select.outputs.result }}
     steps:
-      - name: Apply PR labels from live state
-        uses: actions/github-script@v8
+      - name: Select open pull requests from repository metadata
+        id: select
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
         with:
           script: |
-            const pr = context.payload.pull_request;
             const { owner, repo } = context.repo;
-            const num = pr.number;
+            const repository = Number(process.env.GITHUB_REPOSITORY_ID);
+            const list = { owner, repo, state: 'open' };
+            const eligible = pr => pr.state === 'open' && !pr.draft && pr.base.repo.id === repository;
+            if (context.eventName === 'workflow_run') {
+              const run = context.payload.workflow_run;
+              if (run.event !== 'pull_request' || run.path !== '.github/workflows/pr-gate.yml' ||
+                  run.repository.id !== repository || !run.head_repository?.owner?.login || !run.head_branch || !run.head_sha) return [];
+              // GitHub can omit associated PRs for a fork. Verify the numeric repository and exact revision.
+              const head = run.head_repository.owner.login + ':' + run.head_branch;
+              const pulls = await github.paginate(github.rest.pulls.list, { ...list, head, per_page: 100 });
+              return pulls.filter(pr => eligible(pr) && pr.head.repo?.id === run.head_repository.id &&
+                pr.head.ref === run.head_branch && pr.head.sha === run.head_sha).map(pr => pr.number);
+            }
+            // An unapproved fork or conflicting PR may have no requested check run.
+            // Rotate through stable creation order without scanning the whole repository each time.
+            const options = { ...list, sort: 'created', direction: 'asc', per_page: 12 };
+            const first = await github.rest.pulls.list({ ...options, page: 1 });
+            const links = first.headers.link || '';
+            const last = links.match(/<([^>]+)>;\s*rel="last"/);
+            if (!last && links.includes('rel="next"')) throw new Error('Missing final pull request page');
+            const pages = last ? Number(new URL(last[1]).searchParams.get('page')) : 1;
+            if (!Number.isSafeInteger(pages) || pages < 1) throw new Error('Invalid final pull request page');
+            const page = 1 + Math.floor(Date.now() / (4 * 60 * 60 * 1000)) % pages;
+            const { data } = page === 1 ? first : await github.rest.pulls.list({ ...options, page });
+            return data.filter(eligible).map(pr => pr.number);
+
+  # ── PR: area / size / risk / needs-validation / first-time ─────────────────
+  pr-labels:
+    needs: select-prs
+    if: needs.select-prs.outputs.numbers != '[]' && needs.select-prs.outputs.numbers != ''
+    runs-on: ubuntu-latest
+    permissions:
+      # The Issues labels API also serves pull requests. Scope writes to the target resource.
+      pull-requests: write
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        number: ${{ fromJSON(needs.select-prs.outputs.numbers) }}
+    concurrency:
+      group: triage-pr-${{ matrix.number }}
+      cancel-in-progress: false
+    steps:
+      - name: Apply PR labels from live state
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        env:
+          PR_NUMBER: ${{ matrix.number }}
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const num = Number(process.env.PR_NUMBER);
+            const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number: num });
+            if (pr.number !== num || pr.state !== 'open' || pr.draft || pr.base.repo.id !== Number(process.env.GITHUB_REPOSITORY_ID)) return;
+            if (context.eventName === 'workflow_run') {
+              const run = context.payload.workflow_run;
+              if (pr.head.repo?.id !== run.head_repository?.id || pr.head.ref !== run.head_branch || pr.head.sha !== run.head_sha) return;
+            }
 
             // ---- live changed files ----
             const files = await github.paginate(github.rest.pulls.listFiles, {
@@ -122,9 +174,8 @@ jobs:
             const toRemove = current.filter(n => owned(n) && !desired.has(n));
             const toAdd = [...desired].filter(n => !current.includes(n));
 
-            // first-time-contributor: add-only, on opened, real users only.
-            if (context.payload.action === 'opened' &&
-                pr.user.type === 'User' &&
+            // GitHub's live association also covers an opening missed by the upstream workflow.
+            if (pr.user.type === 'User' &&
                 ['FIRST_TIME_CONTRIBUTOR', 'FIRST_TIMER'].includes(pr.author_association) &&
                 !current.includes('first-time-contributor')) {
               toAdd.push('first-time-contributor');
@@ -148,12 +199,14 @@ jobs:
   reviewing:
     if: github.event_name == 'pull_request_review'
     runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
     concurrency:
       group: triage-review-${{ github.event.pull_request.number }}
       cancel-in-progress: false
     steps:
       - name: Add reviewing label for maintainer reviews
-        uses: actions/github-script@v8
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
         with:
           script: |
             const { owner, repo } = context.repo;
@@ -193,12 +246,14 @@ jobs:
   issue-triage:
     if: github.event_name == 'issues'
     runs-on: ubuntu-latest
+    permissions:
+      issues: write
     concurrency:
       group: triage-issue-${{ github.event.issue.number }}
       cancel-in-progress: false
     steps:
       - name: Add needs-triage label
-        uses: actions/github-script@v8
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
         with:
           script: |
             const { owner, repo } = context.repo;
