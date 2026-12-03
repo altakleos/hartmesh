@@ -7,6 +7,8 @@ import re
 import subprocess
 from pathlib import Path
 
+from support.ci_paths import trigger_paths
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SU_SHIM = REPO_ROOT / "docker/sandbox/su-shim.sh"
 SANDBOX_DOCKERFILE = REPO_ROOT / "docker/sandbox/Dockerfile"
@@ -265,11 +267,9 @@ def test_sandbox_smoke_builds_and_renders_a_business_report_on_the_built_image()
 
 
 def test_sandbox_smoke_runs_when_a_public_skill_script_changes() -> None:
-    workflow = SANDBOX_SMOKE_WORKFLOW.read_text(encoding="utf-8")
-
-    # Both the push and the pull_request trigger list the skill paths the job exercises.
-    for path in ('"skills/public/data-analysis/**"', '"skills/public/business-report/**"', '"backend/tests/skills/**"'):
-        assert workflow.count(path) == 2, path
+    for event in ("push", "pull_request"):
+        paths = trigger_paths(SANDBOX_SMOKE_WORKFLOW.name, event)
+        assert {"skills/public/data-analysis/**", "skills/public/business-report/**", "backend/tests/skills/**"} <= set(paths)
 
 
 def test_sandbox_smoke_runs_the_slim_services_profile_at_the_tenant_limits() -> None:
@@ -285,7 +285,7 @@ def test_sandbox_smoke_runs_the_slim_services_profile_at_the_tenant_limits() -> 
     workflow = SANDBOX_SMOKE_WORKFLOW.read_text(encoding="utf-8")
     switches = yaml.safe_load(TENANT_TEMPLATE.read_text(encoding="utf-8"))["sandbox"]["environment"]
     gateway = yaml.safe_load(TENANT_COMPOSE.read_text(encoding="utf-8"))["services"]["gateway"]["environment"]
-    assert len(switches) == 6 and all(value == "true" for value in switches.values())
+    assert switches["JUPYTER_POOL_SIZE"] == "0"
     slim = workflow[workflow.index("Exercise the slim services profile") :]
     for key, value in switches.items():
         assert f"--env {key}={value}" in slim, key
@@ -295,6 +295,7 @@ def test_sandbox_smoke_runs_the_slim_services_profile_at_the_tenant_limits() -> 
     for flag in ("--user 1000:1000", "--cap-drop=ALL", "--security-opt=no-new-privileges"):
         assert flag in slim, flag
     assert "ps -eo comm= | grep -Ei " in slim and "chrom|jupyter|code-server|tigervnc|websocat|openbox" in slim, "the switched-off services must not be running (matched on process names)"
+    assert 'docker exec "$container_id" ps -eo args=' in slim and "grep -Fq ipykernel_launcher" in slim, "the kernel launcher runs under the python process name"
     # One run that builds and renders all three formats, which is what the skill
     # now asks for: one interpreter start inside the shipped slot, not four.
     assert "python3 $R build /mnt/smoke/example_services_export_small.xls" in slim and "--render pdf,docx,xlsx" in slim, "the report path builds and renders inside the slim limits, in one run"

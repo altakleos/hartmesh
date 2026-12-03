@@ -292,7 +292,7 @@ class TelegramSupervisor:
                 self._copy_decision = False
             self.settings = self.settings or SettingsRepository(self.session_factory, self.config)
             self.outbox = self.outbox or Outbox(self.session_factory, config=self.config, clock=self._clock)
-            self.callbacks = CallbackRepository(self.session_factory, config=self.config)
+            self.callbacks = CallbackRepository(self.session_factory, config=self.config, clock=self._clock)
             self.prompts = Prompts(self.callbacks)
             from app.telegram_bots.forms import Forms
 

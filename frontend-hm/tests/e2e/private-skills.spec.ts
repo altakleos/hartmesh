@@ -1,6 +1,6 @@
-import { expect, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 
-import { mockLangGraphAPI } from "./utils/mock-api";
+import { isSkillsCollection, mockLangGraphAPI } from "./utils/mock-api";
 
 const source = {
   source_id: "integrations:provider/office/helper",
@@ -8,6 +8,98 @@ const source = {
   category: "integrations",
   enabled: true,
 };
+
+async function refreshBrowserSession(page: Page) {
+  // The mocked suite begins with a synthetic server-rendered user. Let the
+  // mounted auth provider fetch the browser's fixture identity on tab focus.
+  await expect(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
+  await Promise.all([
+    page.waitForResponse(
+      (response) => new URL(response.url()).pathname === "/api/v1/auth/me",
+    ),
+    page.evaluate(() => document.dispatchEvent(new Event("visibilitychange"))),
+  ]);
+}
+
+for (const role of ["admin", "user"] as const) {
+  test(`bundled public skill switch for a signed-in ${role}`, async ({
+    page,
+  }) => {
+    const skill = {
+      name: "bundled-skill",
+      description: "Bundled workflow",
+      category: "public",
+      enabled: true,
+    };
+    mockLangGraphAPI(page, { skills: [skill] });
+    await page.route("**/api/v1/auth/me", (route) =>
+      route.fulfill({
+        json: {
+          id: `signed-in-${role}`,
+          email: `${role}@example.test`,
+          system_role: role,
+          needs_setup: false,
+        },
+      }),
+    );
+    await page.route("**/api/features", (route) =>
+      route.fulfill({
+        json: {
+          ui: { profile: "business", starters: [] },
+          customer_administration: { local_skill_management: role === "user" },
+        },
+      }),
+    );
+    const writes: boolean[] = [];
+    await page.route(
+      (url) => url.pathname === "/api/skills/bundled-skill",
+      async (route) => {
+        expect(route.request().method()).toBe("PUT");
+        expect(new URL(route.request().url()).search).toBe("?scope=public");
+        const body: { enabled: boolean } = route.request().postDataJSON();
+        writes.push(body.enabled);
+        skill.enabled = body.enabled;
+        await route.fulfill({ json: skill });
+      },
+    );
+
+    const settingsCatalog = page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return (
+        isSkillsCollection(url) &&
+        url.searchParams.get("include_public_baselines") === "true"
+      );
+    });
+    await page.goto("/workspace/chats/new?settings=skills");
+    expect((await settingsCatalog).ok()).toBe(true);
+    const settings = page.getByRole("dialog", { name: "Settings" });
+    const toggle = settings.getByRole("switch", {
+      name: "bundled-skill (Bundled public skill)",
+    });
+    await expect(
+      settings.getByText(/everyone in this deployment/),
+    ).toBeVisible();
+    await refreshBrowserSession(page);
+    await expect(toggle).toBeChecked();
+    if (role === "user") {
+      await expect(
+        settings.getByRole("button", { name: "Tools", exact: true }),
+      ).toHaveCount(0);
+      await expect(
+        settings.getByRole("button", { name: "Copy provided skill" }),
+      ).toBeVisible();
+      await expect(toggle).toBeDisabled();
+      expect(writes).toEqual([]);
+      return;
+    }
+    await expect(toggle).toBeEnabled();
+    await toggle.click();
+    await expect(toggle).not.toBeChecked();
+    await toggle.click();
+    await expect(toggle).toBeChecked();
+    expect(writes).toEqual([false, true]);
+  });
+}
 
 test("delegated ordinary owner copies a provided skill and sees private provenance", async ({
   page,
@@ -33,7 +125,7 @@ test("delegated ordinary owner copies a provided skill and sees private provenan
     }),
   );
   let copied = false;
-  await page.route("**/api/skills", (route) =>
+  await page.route(isSkillsCollection, (route) =>
     route.fulfill({
       json: {
         skills: [
@@ -92,6 +184,7 @@ test("delegated ordinary owner copies a provided skill and sees private provenan
   });
   await page.goto("/workspace/chats/new?settings=skills");
   const settings = page.getByRole("dialog", { name: "Settings" });
+  await refreshBrowserSession(page);
   await expect(
     settings.getByRole("button", { name: "Tools", exact: true }),
   ).toHaveCount(0);

@@ -20,6 +20,7 @@ from skill_review_waivers import (
     parse_manifest,
     validate_manifest_against_facts,
 )
+from support.ci_paths import trigger_paths
 from support.symlinks import symlink_or_skip
 
 from deerflow.skills.review.analyzer import analyze_skill_package
@@ -308,11 +309,10 @@ def test_main_fails_closed_on_malformed_head_manifest(tmp_path: Path, monkeypatc
     assert "Invalid waiver manifest" in capsys.readouterr().err
 
 
-def test_workflow_triggers_on_waiver_implementation_and_manifest() -> None:
-    workflow = (REPO_ROOT / ".github/workflows/skill-review-ci.yml").read_text(encoding="utf-8")
-
-    assert workflow.count('"scripts/skill_review_waivers.py"') == 2
-    assert workflow.count('".github/skill-review-waivers.v1.json"') == 2
+@pytest.mark.parametrize("event", ["push", "pull_request"])
+def test_workflow_triggers_on_waiver_implementation_and_manifest(event) -> None:
+    paths = trigger_paths("skill-review-ci.yml", event)
+    assert {"scripts/skill_review_waivers.py", ".github/skill-review-waivers.v1.json"} <= set(paths)
 
 
 def test_run_review_keeps_waived_error_visible_and_passes(tmp_path: Path, monkeypatch, capsys) -> None:
