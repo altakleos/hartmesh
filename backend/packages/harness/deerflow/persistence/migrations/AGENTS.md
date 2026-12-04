@@ -1,4 +1,7 @@
-Current head `0060_connection_sign_in` adds four empty tables after
+Head `0061_synth_connection_grants` adds an empty personal grant table with cascading
+references to synths and service connections. A rollback drops only the grants.
+
+`0060_connection_sign_in` adds four empty tables after
 `0059_synths`. Keep the company and personal uniqueness predicates on both
 SQLite and PostgreSQL. Returning to a release that predates these tables
 requires restoring its pre-upgrade snapshot.

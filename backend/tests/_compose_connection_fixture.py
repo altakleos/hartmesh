@@ -109,6 +109,8 @@ def stored_snapshot(engine, cipher):
             for row in rows:
                 verify_ciphertext(name, row, cipher)
             snapshot[name] = {"count": len(rows), "digest": digest(rows)}
+            if name == GRANTS:
+                snapshot[name]["bindings_sha256"] = digest([[row["agent_instance_id"], row["connection_id"], row["user_id"]] for row in rows])
     return snapshot
 
 
@@ -123,6 +125,22 @@ def new_empty_tables(saved, tables):
 def compare_upgrade(saved, candidate):
     assert saved["files"] == candidate["files"], "existing by-address configuration, token or grant changed"
     return {"preserved_tables": sorted(saved["tables"]), "new_empty_tables": new_empty_tables(saved["tables"], candidate["tables"]), "by_address": "preserved"}
+
+
+def compare_candidate_write(before, after, owner, instance):
+    assert before != after, "the candidate left no observable change"
+    if GRANTS not in before:
+        return None
+    bindings = [[instance, PERSONAL_ID, owner]] if instance else []
+    grants = after[GRANTS]
+    assert grants["count"] == len(bindings) and grants["bindings_sha256"] == digest(bindings), "the candidate did not persist the expected personal grant bindings"
+    return grants
+
+
+def compare_restore(saved, restored, new_tables):
+    assert set(new_tables).isdisjoint(restored["tables"]), "the restored database still contains a candidate-only table"
+    assert restored == saved, "the older snapshot did not restore its exact connection data"
+    return {"tables": restored["tables"], "by_address": "restored", "candidate_tables_absent": sorted(new_tables)}
 
 
 def address_files(owner, instance, actor, endpoint, *, seed=False):

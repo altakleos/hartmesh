@@ -2915,6 +2915,8 @@ on Homes that still have retained workspaces. An older Gateway can hold up
 unrelated synths when it encounters that combination during start-up. These
 steps apply between releases that both carry `0059_synths` and have the same
 database head. The `ai check-rollback` command checks synth operations.
+Migration `0061_synth_connection_grants` follows `0060_connection_sign_in` and starts with every personal connection switch off. Keep the deployment snapshot from before this upgrade for rollback.
+
 When upgrading from `0059_synths` to `0060_connection_sign_in`, take a
 pre-upgrade snapshot. Restore that snapshot and the matching provider-keys
 secret to return to the earlier bundle.

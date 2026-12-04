@@ -143,6 +143,7 @@ async def create_synth_tables(connection):
     """The tables an account command changes the synths of a person in."""
     from deerflow.persistence.agent_instances import model
     from deerflow.persistence.agent_instances.work import AgentWorkRow
+    from deerflow.persistence.service_connections.model import ServiceConnectionRow, SynthConnectionGrantRow
     from deerflow.persistence.thread_meta.model import ThreadMetaRow
 
     rows = (
@@ -157,6 +158,8 @@ async def create_synth_tables(connection):
         model.AgentConversationParticipantRow,
         model.AgentMemoryRow,
         model.SynthLibraryEntryRow,
+        ServiceConnectionRow,
+        SynthConnectionGrantRow,
     )
     await connection.run_sync(Base.metadata.create_all, tables=[row.__table__ for row in rows])
 

@@ -24,6 +24,7 @@ from deerflow.persistence.agent_instances.work import AgentWorkAttemptRow, Agent
 from deerflow.persistence.base import Base
 from deerflow.persistence.run.model import RunChangeClockRow, RunRow
 from deerflow.persistence.run.sql import RunRepository
+from deerflow.persistence.service_connections.model import ServiceConnectionRow, SynthConnectionGrantRow
 from deerflow.persistence.spaces.files import SpaceBackingRow, SpaceFileOperationRow
 from deerflow.persistence.spaces.lifecycle import SpaceAttachmentRow, SpaceMountRow, StorageHostReplacementRow
 from deerflow.persistence.spaces.model import SpaceRow
@@ -48,6 +49,8 @@ async def operator(tmp_path, request, monkeypatch):
             AgentInstanceGrantRow,
             AgentLifecycleRow,
             AgentMemoryRow,
+            ServiceConnectionRow,
+            SynthConnectionGrantRow,
             SynthLibraryEntryRow,
             AgentWorkRow,
             AgentWorkAttemptRow,

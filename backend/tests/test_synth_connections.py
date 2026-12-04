@@ -133,14 +133,14 @@ def test_a_long_job_for_a_synth_assembles_no_tools_in_the_personal_batch_worker(
     assert not service._repository.mock_calls
 
 
-def test_no_route_or_table_grants_a_persons_own_connection_to_a_synth():
-    """The design adds no way to give a synth a person's connection; the existing routes are the company's switches."""
+def test_connection_switch_routes_and_personal_grant_storage():
+    """Each stored personal switch identifies its synth and connection."""
     from app.gateway.routers import agent_instances
-    from deerflow.persistence.base import Base
+    from deerflow.persistence.service_connections.model import SynthConnectionGrantRow
 
     paths = {route.path for route in agent_instances.router.routes if "onnection" in route.path or "personal" in route.path}
     assert paths == {"/api/agent-instances/{instance_id}/connections", "/api/agent-instances/{instance_id}/connections/{connection_id}"}
-    assert [name for name in Base.metadata.tables if ("connection" in name or "mcp" in name) and ("personal" in name or "grant" in name)] == []
+    assert tuple(SynthConnectionGrantRow.__table__.primary_key.columns.keys()) == ("agent_instance_id", "connection_id")
 
 
 def _switch_on(execution, file, stubs):
