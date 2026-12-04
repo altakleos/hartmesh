@@ -99,7 +99,7 @@ Scheduled-task runtime note:
 - The chat tool's `trial` action only returns an owner-checked task card and `requires_user_action=run_once_now`; it never dispatches from text. The authenticated owner uses the card or scheduled-tasks page action, which calls the existing trigger endpoint. Preserve owner, thread and capability checks. Do not add natural-language authorization allowlists.
 - `schedule_task` parameters carry types only; value rules come back as the same
   coded results as REST (`contracts/scheduled_task_errors_contract.json`).
-- Scheduled background runs resolve to the `scheduled` interaction policy through trusted `context.non_interactive=true` and therefore exclude `ask_clarification` from the lead-agent tool list. The legacy `context.non_interactive=true` key remains accepted only for internally authenticated scheduler calls during migration; arbitrary HTTP/IM clients cannot set it.
+- Scheduled background runs resolve to the `scheduled` interaction policy through trusted `context.non_interactive=true` and exclude `ask_clarification` from the lead-agent tool list. When a parent delegates through `task`, its interaction policy also restricts the child’s tools alongside the child’s configured denials. The legacy `context.non_interactive=true` key remains accepted only for internally authenticated scheduler calls during migration; arbitrary HTTP/IM clients cannot set it.
 
 Durable MCP task-management tools are added only while the process-local task submitter is installed. They expose bounded local task fields, including whether cancellation was requested, but never the remote handle. Cancellation records that request durably and returns immediately; the background service owns the remote call and retries. They are ordinary business tools under the agent's own authorization, like every other tool.
 
@@ -162,3 +162,5 @@ Task delegation validates context mode, host Bash policy and registry membership
 in a read-only preflight on the assembly pool before constructing an executor,
 assembling tools or capturing history. Config and registry fallback reads stay
 off-loop. Invalid delegation never consumes or supersedes source work.
+
+Run inspection uses the requesting run and thread scope. The ACP adapter selects the configured model through the agent protocol before sending its first prompt.

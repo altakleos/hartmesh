@@ -100,6 +100,16 @@ export function ScheduledTaskScheduleInput({
   const [parts, setParts] = useState<CronParts>(
     () => parseCron(initial.schedule_spec.cron ?? "0 9 * * *").parts,
   );
+  const storedRunAt = initial.schedule_spec.run_at;
+  // A later daylight-saving fold and sub-millisecond digits cannot be
+  // reconstructed from the native input's wall time alone.
+  const originalInstant = useRef(
+    initial.schedule_type === "once" &&
+      storedRunAt &&
+      /[T ].*(?:Z|[+-]\d{2}:?\d{2})$/i.test(storedRunAt)
+      ? storedRunAt
+      : undefined,
+  );
   const [runAtLocal, setRunAtLocal] = useState<string>(
     initial.schedule_type === "once" && initial.schedule_spec.run_at
       ? utcToZonedLocalInput(
@@ -124,7 +134,9 @@ export function ScheduledTaskScheduleInput({
   // value always matches what the user sees in the preview.
   useEffect(() => {
     if (scheduleType === "once") {
-      const runAt = runAtLocal ? zonedLocalToUtcIso(runAtLocal, timezone) : "";
+      const runAt =
+        originalInstant.current ??
+        (runAtLocal ? zonedLocalToUtcIso(runAtLocal, timezone) : "");
       onChangeRef.current({
         schedule_type: "once",
         schedule_spec: runAt ? { run_at: runAt } : {},
@@ -303,13 +315,25 @@ export function ScheduledTaskScheduleInput({
       ) : (
         <Input
           type="datetime-local"
-          value={runAtLocal}
-          onChange={(e) => setRunAtLocal(e.target.value)}
+          step="any"
+          // The native control accepts at most milliseconds. The form state
+          // retains API-created microseconds until the user edits this field.
+          value={runAtLocal.replace(/(\.\d{3})\d+$/, "$1")}
+          onChange={(e) => {
+            originalInstant.current = undefined;
+            setRunAtLocal(e.target.value);
+          }}
           aria-label={labels.fields.runAt}
         />
       )}
 
-      <Select value={timezone} onValueChange={setTimezone}>
+      <Select
+        value={timezone}
+        onValueChange={(value) => {
+          if (value !== timezone) originalInstant.current = undefined;
+          setTimezone(value);
+        }}
+      >
         <SelectTrigger className="w-full" data-testid="schedule-timezone">
           <SelectValue />
         </SelectTrigger>

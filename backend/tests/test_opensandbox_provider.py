@@ -32,6 +32,7 @@ import pytest
 from deerflow.community.opensandbox.provider import OpenSandboxProvider, _import_sdk
 from deerflow.community.opensandbox.sandbox import OpenSandboxSandbox
 from deerflow.config.paths import Paths
+from deerflow.sandbox.exceptions import SandboxCapacityExceededError
 
 
 @dataclass
@@ -287,6 +288,215 @@ def _box(
     )
 
 
+def test_wait_policy_preserves_the_legacy_soft_cap(monkeypatch: pytest.MonkeyPatch) -> None:
+    provider, sdk = _install(monkeypatch, config={"replicas": 1, "overflow_policy": "wait"})
+    try:
+        provider.acquire("thread-1")
+        provider.acquire("thread-2")
+        assert len(sdk.create_calls) == 2
+    finally:
+        provider.shutdown()
+
+
+def test_reject_policy_enforces_capacity_and_transfers_warm_slots(monkeypatch: pytest.MonkeyPatch) -> None:
+    provider, sdk = _install(monkeypatch, config={"replicas": 1, "overflow_policy": "reject"})
+    try:
+        first_id = provider.acquire("thread-1")
+        with pytest.raises(SandboxCapacityExceededError) as caught:
+            provider.acquire("thread-2")
+        assert caught.value.details["code"] == SandboxCapacityExceededError.CODE
+        assert caught.value.details["active"] == 1
+        assert caught.value.details["replicas"] == 1
+        assert caught.value.details["retryable"] is True
+        assert caught.value.details["retry_after_seconds"] == OpenSandboxProvider.CAPACITY_RETRY_AFTER_SECONDS
+        assert len(sdk.create_calls) == 1
+
+        provider.release(first_id)
+        second_id = provider.acquire("thread-2")
+        assert sdk.remotes[0].destroy_calls == 1
+        assert len(sdk.create_calls) == 2
+        with pytest.raises(SandboxCapacityExceededError):
+            provider.acquire("thread-3")
+        assert len(sdk.create_calls) == 2
+        assert provider.get(second_id) is not None
+    finally:
+        provider.shutdown()
+
+
+def test_reject_policy_reserves_capacity_during_inflight_create(monkeypatch: pytest.MonkeyPatch) -> None:
+    first_create_entered = threading.Event()
+    release_first_create = threading.Event()
+    second_finished = threading.Event()
+    factory_calls = 0
+
+    def remote_factory(index: int) -> _FakeRemote:
+        nonlocal factory_calls
+        factory_calls += 1
+        if factory_calls == 1:
+            first_create_entered.set()
+            assert release_first_create.wait(timeout=5)
+        return _FakeRemote(f"remote-{factory_calls}")
+
+    provider, sdk = _install(
+        monkeypatch,
+        sdk=_FakeSandboxClass(remote_factory=remote_factory),
+        config={"replicas": 1, "overflow_policy": "reject"},
+    )
+    results: dict[str, str] = {}
+    errors: dict[str, Exception] = {}
+
+    def acquire(name: str) -> None:
+        try:
+            results[name] = provider.acquire(name)
+        except Exception as exc:
+            errors[name] = exc
+        finally:
+            if name == "thread-2":
+                second_finished.set()
+
+    first = threading.Thread(target=acquire, args=("thread-1",))
+    second = threading.Thread(target=acquire, args=("thread-2",))
+    try:
+        first.start()
+        assert first_create_entered.wait(timeout=5)
+        second.start()
+        assert second_finished.wait(timeout=5)
+        assert isinstance(errors.get("thread-2"), SandboxCapacityExceededError)
+        assert errors["thread-2"].details["reserved"] == 1
+        assert len(sdk.create_calls) == 1
+    finally:
+        release_first_create.set()
+        first.join(timeout=5)
+        second.join(timeout=5)
+        provider.shutdown()
+    assert not first.is_alive()
+    assert not second.is_alive()
+    assert "thread-1" not in errors
+    assert results["thread-1"]
+
+
+def test_reject_policy_releases_capacity_after_create_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    factory_calls = 0
+
+    def fail_first_create(index: int) -> _FakeRemote:
+        nonlocal factory_calls
+        factory_calls += 1
+        if factory_calls == 1:
+            raise RuntimeError("synthetic create failure")
+        return _FakeRemote(f"remote-{factory_calls}")
+
+    provider, sdk = _install(
+        monkeypatch,
+        sdk=_FakeSandboxClass(remote_factory=fail_first_create),
+        config={"replicas": 1, "overflow_policy": "reject"},
+    )
+    try:
+        with pytest.raises(RuntimeError, match="synthetic create failure"):
+            provider.acquire("thread-1")
+        assert provider.acquire("thread-2")
+        assert len(sdk.create_calls) == 2
+    finally:
+        provider.shutdown()
+
+
+def test_reject_policy_keeps_a_warm_slot_counted_during_reclaim(monkeypatch: pytest.MonkeyPatch) -> None:
+    provider, sdk = _install(monkeypatch, config={"replicas": 1, "overflow_policy": "reject"})
+    try:
+        sandbox_id = provider.acquire("thread-1")
+        provider.release(sandbox_id)
+        sandbox = provider._warm_pool[sandbox_id][0]
+
+        def verify_health():
+            with pytest.raises(SandboxCapacityExceededError) as exc:
+                provider.acquire("thread-2")
+            assert exc.value.reserved == 1
+            return True
+
+        monkeypatch.setattr(sandbox, "ping", verify_health)
+        assert provider.acquire("thread-1") == sandbox_id
+        assert len(sdk.create_calls) == 1
+    finally:
+        provider.shutdown()
+
+
+def test_shutdown_during_warm_health_check_cannot_start_a_new_remote(monkeypatch):
+    provider, sdk = _install(monkeypatch, config={"replicas": 1, "overflow_policy": "reject"})
+    sandbox_id = provider.acquire("thread-1")
+    provider.release(sandbox_id)
+    sandbox = provider._warm_pool[sandbox_id][0]
+
+    def shutdown_during_health_check():
+        provider.shutdown()
+        return True
+
+    monkeypatch.setattr(sandbox, "ping", shutdown_during_health_check)
+    with pytest.raises(RuntimeError, match="shut down"):
+        provider.acquire("thread-1")
+    assert len(sdk.create_calls) == 1
+    assert sandbox.is_closed
+    assert not provider._reserved_creates
+
+
+def test_reject_policy_counts_an_idle_sandbox_until_its_deletion_finishes(monkeypatch: pytest.MonkeyPatch) -> None:
+    provider, sdk = _install(monkeypatch, config={"replicas": 1, "overflow_policy": "reject"})
+    deleting, finish = threading.Event(), threading.Event()
+    try:
+        provider.release(provider.acquire("thread-1"))
+        remote = sdk.remotes[0]
+
+        def slow_destroy() -> None:
+            deleting.set()
+            assert finish.wait(timeout=5)
+            remote.destroy_calls += 1
+
+        remote.destroy = slow_destroy
+        reaper = threading.Thread(target=provider._reap_expired_warm, args=(1e-9,))
+        reaper.start()
+        assert deleting.wait(timeout=5)
+        with pytest.raises(SandboxCapacityExceededError) as caught:
+            provider.acquire("thread-2")
+        assert caught.value.details["transitioning"] == 1
+        assert len(sdk.create_calls) == 1
+        finish.set()
+        reaper.join(timeout=5)
+        assert provider.acquire("thread-2")
+        assert len(sdk.create_calls) == 2
+    finally:
+        finish.set()
+        provider.shutdown()
+
+
+def test_reject_policy_refuses_a_replacement_when_eviction_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    provider, sdk = _install(monkeypatch, config={"replicas": 1, "overflow_policy": "reject"})
+    try:
+        provider.release(provider.acquire("thread-1"))
+
+        def failing_destroy() -> None:
+            raise RuntimeError("synthetic deletion timeout")
+
+        sdk.remotes[0].destroy = failing_destroy
+        for thread_id in ("thread-2", "thread-3"):
+            with pytest.raises(SandboxCapacityExceededError) as caught:
+                provider.acquire(thread_id)
+            assert caught.value.details["transitioning"] == 1
+        assert len(sdk.create_calls) == 1
+        assert provider._reserved_creates == set()
+    finally:
+        provider.shutdown()
+
+
+def test_burst_policy_warns_that_opensandbox_keeps_the_soft_cap(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level(logging.WARNING, logger="deerflow.community.opensandbox.provider"):
+        provider, sdk = _install(monkeypatch, config={"replicas": 1, "overflow_policy": "burst"})
+    try:
+        assert "overflow_policy 'burst' is E2B-only" in caplog.text
+        provider.acquire("thread-1")
+        provider.acquire("thread-2")
+        assert len(sdk.create_calls) == 2
+    finally:
+        provider.shutdown()
+
+
 def test_missing_sdk_has_actionable_error(monkeypatch: pytest.MonkeyPatch) -> None:
     for module_name in (
         "opensandbox",
@@ -527,6 +737,31 @@ def test_provider_rejects_non_finite_timeouts(
 ) -> None:
     with pytest.raises(ValueError, match=message):
         _install(monkeypatch, config={config_key: value})
+
+
+def test_unconfirmed_cleanup_after_bootstrap_keeps_capacity_and_scope(monkeypatch):
+    class UnconfirmedRemote(_FakeRemote):
+        def destroy(self):
+            self.destroy_calls += 1
+            raise RuntimeError("unconfirmed")
+
+    sdk = _FakeSandboxClass(lambda index: UnconfirmedRemote(f"remote-{index}", bootstrap_exit_code=17))
+    provider, _ = _install(monkeypatch, sdk=sdk, config={"replicas": 2, "overflow_policy": "reject"})
+    try:
+        with pytest.raises(RuntimeError, match="bootstrap"):
+            provider.acquire("thread-1", user_id="owner")
+        with pytest.raises(SandboxCapacityExceededError) as retry:
+            provider.acquire("thread-1", user_id="owner")
+        assert retry.value.transitioning == 1
+        assert len(sdk.create_calls) == 1
+        with pytest.raises(RuntimeError, match="bootstrap"):
+            provider.acquire("thread-2", user_id="owner")
+        with pytest.raises(SandboxCapacityExceededError) as full:
+            provider.acquire("thread-3", user_id="owner")
+        assert full.value.transitioning == 2
+        assert len(sdk.create_calls) == 2
+    finally:
+        provider.shutdown()
 
 
 @pytest.mark.parametrize("exit_code", [17, None])
@@ -1565,6 +1800,90 @@ def test_terminal_error_evicts_active_sandbox(monkeypatch: pytest.MonkeyPatch) -
     assert provider.get(sandbox_id) is None
     assert sdk.remotes[0].destroy_calls == 1
     provider.shutdown()
+
+
+@pytest.mark.parametrize("warm", [False, True], ids=["active", "warm"])
+def test_late_terminal_failure_cannot_evict_replacement(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, warm: bool) -> None:
+    paths = Paths(base_dir=tmp_path)
+    monkeypatch.setattr("deerflow.config.paths.get_paths", lambda: paths)
+    provider, sdk = _install(monkeypatch)
+    try:
+        sandbox_id = provider.acquire("thread-1", user_id="user-1")
+        old = provider.get(sandbox_id)
+        assert isinstance(old, OpenSandboxSandbox)
+        notify = old._on_terminal_failure
+        assert notify is not None
+        notification_started = threading.Event()
+        resume_notification = threading.Event()
+        notification_delivered = threading.Event()
+
+        def delay_notification(failed_id: str, reason: str) -> None:
+            # The adapter has released its operation lock when it calls us.
+            delayed = threading.current_thread() is worker
+            if delayed:
+                notification_started.set()
+                if not resume_notification.wait(10):
+                    return
+            notify(failed_id, reason)
+            if delayed:
+                notification_delivered.set()
+
+        monkeypatch.setattr(old, "_on_terminal_failure", delay_notification)
+        old_remote = sdk.remotes[0]
+        old_remote.command_error = _TerminalApiError("old command endpoint is gone", status_code=404)
+        results: list[str] = []
+        worker = threading.Thread(target=lambda: results.append(old.execute_command("true")))
+        worker.start()
+        try:
+            assert notification_started.wait(10)
+            old_remote.renew_error = _TerminalApiError("old sandbox expired", status_code=410)
+            assert provider.acquire("thread-1", user_id="user-1") == sandbox_id
+            replacement = provider.get(sandbox_id)
+            assert isinstance(replacement, OpenSandboxSandbox)
+            assert replacement.id == old.id == sandbox_id
+            assert replacement.remote_id != old.remote_id
+            if warm:
+                provider.release(sandbox_id)
+                assert provider.get(sandbox_id) is None
+        finally:
+            resume_notification.set()
+            worker.join(10)
+
+        assert not worker.is_alive()
+        assert notification_delivered.is_set()
+        assert results == ["Error: old command endpoint is gone"]
+        assert [remote.destroy_calls for remote in sdk.remotes] == [1, 0]
+        if not warm:
+            assert provider.get(sandbox_id) is replacement
+            assert replacement.execute_command("true") == "(no output)"
+        assert provider.acquire("thread-1", user_id="user-1") == sandbox_id
+        assert provider.get(sandbox_id) is replacement
+        assert len(sdk.create_calls) == 2
+    finally:
+        provider.shutdown()
+
+
+def test_terminal_error_evicts_current_warm_sandbox(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    paths = Paths(base_dir=tmp_path)
+    monkeypatch.setattr("deerflow.config.paths.get_paths", lambda: paths)
+    provider, sdk = _install(monkeypatch)
+    try:
+        sandbox_id = provider.acquire("thread-1", user_id="user-1")
+        box = provider.get(sandbox_id)
+        assert box is not None
+        provider.release(sandbox_id)
+        assert sandbox_id in provider._warm_pool
+        assert sdk.remotes[0].destroy_calls == 0
+
+        sdk.remotes[0].command_error = _TerminalApiError("warm sandbox is gone")
+        assert box.execute_command("true") == "Error: warm sandbox is gone"
+        assert sandbox_id not in provider._warm_pool
+        assert sdk.remotes[0].destroy_calls == 1
+        assert provider.acquire("thread-1", user_id="user-1") == sandbox_id
+        assert provider.get(sandbox_id) is not box
+        assert len(sdk.create_calls) == 2
+    finally:
+        provider.shutdown()
 
 
 def test_concurrent_same_scope_acquire_creates_once(monkeypatch: pytest.MonkeyPatch) -> None:

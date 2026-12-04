@@ -22,6 +22,12 @@ on:
       - 'backend/app/gateway/**'
       - 'backend/tests/conftest.py'
       - 'backend/tests/support/**'
+      - 'backend/extension_test_fixtures/agent_teams_gateway.py'
+      - 'backend/tests/test_agent_teams_postgres_store.py'
+      - 'backend/tests/test_agent_teams_postgres_flow.py'
+      - 'backend/tests/test_agent_teams_storage_config.py'
+      - 'backend/tests/test_agent_teams_storage_lifecycle.py'
+      - 'backend/tests/blocking_io/test_agent_teams_storage_offloop.py'
       - 'backend/tests/test_agent_teams_plugin.py'
       - 'backend/tests/test_bookmark_plugin.py'
       - 'backend/tests/test_bundled_extension_ci.py'
@@ -63,7 +69,7 @@ jobs:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
           POSTGRES_DB: deerflow_test
-        ports: [5432:5432]
+        ports: ['127.0.0.1:5432:5432']
         options: >-
           --health-cmd "pg_isready -U postgres"
           --health-interval 10s
@@ -89,5 +95,12 @@ jobs:
       - name: Run bundled extension behavior tests
         working-directory: backend
         env:
-          DEERFLOW_TEST_WORKFLOW_POSTGRES: postgresql://postgres:postgres@localhost:5432/deerflow_test
+          PYTEST_ADDOPTS: -v
+          DEERFLOW_TEST_WORKFLOW_POSTGRES: postgresql://postgres:postgres@127.0.0.1:5432/deerflow_test
+          TEST_POSTGRES_URI: postgresql://postgres:postgres@127.0.0.1:5432/deerflow_test
+          UV_NO_SYNC: '1'
         run: make test-bundled-extensions
+
+      - name: Check team storage event-loop isolation
+        working-directory: backend
+        run: uv run --no-sync pytest tests/blocking_io/test_agent_teams_storage_offloop.py -q

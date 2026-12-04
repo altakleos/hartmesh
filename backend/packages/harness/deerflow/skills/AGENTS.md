@@ -96,3 +96,5 @@ for enrolled owners without a mutation runtime. Keep the scan off the event loop
 Projection readers and mutation writers share the reentrant owner lock. Both use
 `utils.file_lock.retry_until_locked` for contention-only OS lock retries; preserve
 deadlines, cancellation checks and the shared descriptor for nested reads.
+
+The private skill routes and the skill management tool share the owner-scoped `custom_skill_mutation` lock. Re-read scan inputs after acquiring it. Read and append history records with `locked_history_file` so concurrent processes observe complete records. Archive installation validates every member and the regular-file manifest before writing the skill.

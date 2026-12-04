@@ -100,6 +100,7 @@ import {
 } from "@/core/tasks/subtask-result";
 import type { AgentTarget } from "@/core/telegram-bots/web-pages";
 import type { AgentThreadState } from "@/core/threads";
+import { stringArg } from "@/core/tools/utils";
 import {
   runActivityLabel,
   useTurnProgress,
@@ -1523,8 +1524,10 @@ export function MessageList({
                 const files = new Set<string>();
                 for (const message of group.messages) {
                   if (hasPresentFiles(message)) {
-                    const presentFiles =
-                      extractPresentFilesFromMessage(message);
+                    const presentFiles = extractPresentFilesFromMessage(
+                      message,
+                      group.messages,
+                    );
                     for (const file of presentFiles) files.add(file);
                   }
                 }
@@ -1577,13 +1580,14 @@ export function MessageList({
                         );
                         const task: Subtask = {
                           id: taskId,
-                          subagent_type: toolCall.args.subagent_type,
+                          subagent_type:
+                            stringArg(toolCall.args, "subagent_type") ?? "",
                           description: resolveSubtaskDescription(
-                            toolCall.args.description,
-                            toolCall.args.prompt,
+                            stringArg(toolCall.args, "description"),
+                            stringArg(toolCall.args, "prompt") ?? "",
                             t.subtasks.subtask,
                           ),
-                          prompt: toolCall.args.prompt,
+                          prompt: stringArg(toolCall.args, "prompt") ?? "",
                           status,
                           ...(status === "failed"
                             ? { error: t.subtasks.failed }

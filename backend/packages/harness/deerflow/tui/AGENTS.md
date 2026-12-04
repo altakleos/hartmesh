@@ -26,6 +26,8 @@ This is cooperative cancellation, not rollback of a committed write or ordering
 of normally completed title writes. Preserve coroutine-originated errors and
 keep the background loop usable for subsequent writes.
 
+Periodic spinner and transcript callbacks check `App.is_running` before accessing mounted widgets.
+
 Thread switching must reject active runs both before resolving/opening a picker
 and when applying the picker callback, which may outlive the idle state in which
 it opened. Keep the current thread and transcript unchanged when rejecting a

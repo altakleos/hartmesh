@@ -126,7 +126,7 @@ from deerflow.trace_context import DEERFLOW_TRACE_METADATA_KEY, ensure_trace_con
 from deerflow.utils.assembly_io import run_assembly
 from deerflow.utils.file_io import await_drained, run_file_io
 from deerflow.utils.goal_objective import normalize_goal_objective
-from deerflow.utils.messages import ORIGINAL_USER_CONTENT_KEY, SENDER_ID_KEY, SENDER_NAME_KEY, SHARED_HISTORY_KEY, UNTRUSTED_INPUT_KEY
+from deerflow.utils.messages import FOLLOWS_IMPORTED_HISTORY_KEY, IMPORTED_HISTORY_CHANNEL, IMPORTED_HISTORY_KEY, ORIGINAL_USER_CONTENT_KEY, SENDER_ID_KEY, SENDER_NAME_KEY, SHARED_HISTORY_KEY, UNTRUSTED_INPUT_KEY
 from deerflow.utils.thread_id import validate_thread_id
 
 logger = logging.getLogger(__name__)
@@ -155,7 +155,7 @@ async def reserve_checkpoint_write(
     thread_id: str,
     *,
     user_id: str | None = None,
-) -> AsyncIterator[None]:
+) -> AsyncIterator[RunRecord]:
     """Serialize an out-of-run checkpoint writer against all thread operations."""
     run_manager = get_run_manager(request)
     from app.gateway.agent_conversations import evidence_user_id
@@ -166,8 +166,8 @@ async def reserve_checkpoint_write(
             thread_id,
             kind=ThreadOperationKind.checkpoint_write,
             user_id=user_id,
-        ):
-            yield
+        ) as reservation:
+            yield reservation
 
 
 _TERMINAL_RUN_STATUSES = {
@@ -200,6 +200,8 @@ _SERVER_OWNED_MESSAGE_METADATA_KEYS = (
             SCHEDULED_ORIGIN_KEY,
             PACKAGE_MESSAGE_KEY,
             SHARED_HISTORY_KEY,
+            IMPORTED_HISTORY_KEY,
+            FOLLOWS_IMPORTED_HISTORY_KEY,
             # Who sent a message of a synth's conversation: the Gateway says.
             SENDER_ID_KEY,
             SENDER_NAME_KEY,
@@ -671,7 +673,7 @@ def _normalize_input_messages(
 #: State channels only the server writes. ``goal_outcome`` is the "goal met"
 #: record that clearing a satisfied goal writes; a caller copy would forge one.
 #: The loop middleware alone writes frequency caps and their run identity.
-SERVER_OWNED_STATE_CHANNELS = frozenset({"sandbox", "thread_data", "viewed_images", "goal_outcome", "applied_run_inputs", LOOP_CAP_STATE_KEY})
+SERVER_OWNED_STATE_CHANNELS = frozenset({"sandbox", "thread_data", "viewed_images", "goal_outcome", "applied_run_inputs", LOOP_CAP_STATE_KEY, IMPORTED_HISTORY_CHANNEL})
 
 #: The ``write_todos`` status contract the todo middleware renders.
 _TODO_STATUSES = frozenset({"pending", "in_progress", "completed", "blocked", "waiting"})
@@ -1181,6 +1183,7 @@ _CONTEXT_CONFIGURABLE_KEYS: frozenset[str] = frozenset(
     {
         "model_name",
         "mode",
+        "mode_default_fields",
         "thinking_enabled",
         "reasoning_effort",
         "is_plan_mode",
@@ -1356,6 +1359,12 @@ def merge_run_context_overrides(config: dict[str, Any], context: Mapping[str, An
             existing_runtime_context["locale"] = locale
     for section in (existing_configurable, existing_runtime_context):
         if isinstance(section, dict):
+            # A previous turn's mode preset only applies when this request sends it again.
+            previous_defaults = section.pop("mode_default_fields", None)
+            if isinstance(previous_defaults, list):
+                for field in ("thinking_enabled", "reasoning_effort"):
+                    if field in previous_defaults:
+                        section.pop(field, None)
             for key in _MODEL_SELECTION_CONTEXT_KEYS:
                 section.pop(key, None)
     if isinstance(existing_runtime_context, dict) and "client" in existing_runtime_context:
@@ -1370,6 +1379,14 @@ def merge_run_context_overrides(config: dict[str, Any], context: Mapping[str, An
 
     configurable = config.setdefault("configurable", {})
     runtime_context = config.setdefault("context", {})
+    if isinstance(mode_fields := context.get("mode_default_fields"), list):
+        context = dict(context)
+        defaults = [key for key in ("thinking_enabled", "reasoning_effort") if key in mode_fields and key in context]
+        for key in defaults:
+            # A preset cannot replace an explicit value supplied in body.config.
+            if any(isinstance(section, dict) and key in section for section in (configurable, runtime_context)):
+                context.pop(key)
+        context["mode_default_fields"] = [key for key in defaults if key in context]
     # UI language is public request data, never a checkpoint default. An
     # explicit invalid/null value clears a legacy config.context preference.
     if "locale" in context and isinstance(runtime_context, dict):

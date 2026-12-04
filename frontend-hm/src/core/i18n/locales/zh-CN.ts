@@ -1458,6 +1458,7 @@ export function createZhCN(product: string): Translations {
         "运行中请发送纯文字，附件和斜杠命令请等当前任务结束后发送。",
       runInputUnavailable:
         "尚未确认消息是否送达，请检查任务状态后重试，输入内容已保留。",
+      send: "发送",
       stopRun: "停止当前任务",
       runInputQueued: "排队中",
       runInputSteering: "等待加入当前任务",
@@ -1995,6 +1996,7 @@ export function createZhCN(product: string): Translations {
       branchCreated: "已创建分叉对话",
       branchFailed: "创建分叉对话失败。",
       streamReplayGap: "部分实时更新已过期，已从持久化状态恢复对话。",
+      sandboxBusy: "沙箱暂时不可用，请稍后重试。",
       streamServerError: (status) =>
         `服务暂时不可用（HTTP ${status}），请稍后重试。`,
       outlineLabel: "对话章节",

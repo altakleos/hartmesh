@@ -38,3 +38,11 @@ for the SDK default.
   replace.** Reject path traversal and an existing linked destination.
 - **Synchronization is best effort.** A failure keeps the previous complete
   copy, and a file deleted in the sandbox stays on the host.
+
+## Capacity and client identity
+
+With `overflow_policy: reject`, count active, warm, creating and retiring
+remotes. Hold a reservation across warm health checks. Once creation returns
+a remote, failed bootstrap or cleanup keeps its slot occupied until confirmed
+deletion or the server-side lifetime ends. Terminal callbacks must match the
+exact client before removing an entry. Benchmarks report unconfirmed remote IDs.

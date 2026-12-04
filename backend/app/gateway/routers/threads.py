@@ -30,12 +30,15 @@ from app.gateway.agent_discovery import THREAD_BINDING_HEADER_NAME
 from app.gateway.authz import _is_internal_caller, authorize_model_use, require_permission
 from app.gateway.checkpoint_lineage import (
     CheckpointLineageError,
+    CheckpointLineageTimeoutError,
     CheckpointParentMissingError,
-    find_checkpoint_before_message,
+    CheckpointStartsAtTargetError,
     find_checkpoint_before_message_chronologically,
+    find_replay_checkpoint_before_message,
     history_parent_index,
     is_duration_only_checkpoint,
     parent_from_history_index,
+    replay_lineage_timeout_http_error,
     resolve_history_versions,
     resolve_stamp_candidate_versions,
 )
@@ -303,22 +306,20 @@ async def _find_branch_replay_base(
 ) -> Any | None:
     """Resolve a replay base while preserving unlinked legacy histories."""
 
+    thread_id = config.get("configurable", {}).get("thread_id", "")
     try:
-        return await find_checkpoint_before_message(
-            accessor,
-            snapshot,
-            target_human_id,
-            max_depth=_BRANCH_HISTORY_RAW_SCAN_LIMIT,
-        )
+        return await find_replay_checkpoint_before_message(accessor, snapshot, target_human_id)
+    except CheckpointStartsAtTargetError:
+        return None
+    except CheckpointLineageTimeoutError as exc:
+        raise replay_lineage_timeout_http_error(thread_id, exc) from exc
     except CheckpointParentMissingError:
-        thread_id = config.get("configurable", {}).get("thread_id", "")
         logger.debug(
             "Could not resolve parent lineage for branch thread %s; falling back to history scan",
             sanitize_log_param(thread_id),
             exc_info=True,
         )
     except CheckpointLineageError as exc:
-        thread_id = config.get("configurable", {}).get("thread_id", "")
         logger.warning(
             "Rejected unsafe checkpoint lineage for branch thread %s",
             sanitize_log_param(thread_id),
@@ -329,10 +330,8 @@ async def _find_branch_replay_base(
     try:
         history = await accessor.ahistory(config, limit=_BRANCH_HISTORY_RAW_SCAN_LIMIT)
     except _CHECKPOINT_MODE_ERRORS as exc:
-        thread_id = config.get("configurable", {}).get("thread_id", "")
         raise _checkpoint_mode_http_error(exc, thread_id) from exc
     except Exception as exc:
-        thread_id = config.get("configurable", {}).get("thread_id", "")
         logger.exception("Failed to scan replay checkpoint history for thread %s", sanitize_log_param(thread_id))
         raise HTTPException(status_code=500, detail="Failed to inspect checkpoint history") from exc
 
@@ -341,7 +340,7 @@ async def _find_branch_replay_base(
         logger.warning(
             "Could not locate branch user message %s in chronological history for thread %s",
             sanitize_log_param(target_human_id),
-            sanitize_log_param(config.get("configurable", {}).get("thread_id", "")),
+            sanitize_log_param(thread_id),
         )
     return replay_base
 
@@ -1305,7 +1304,7 @@ async def _branch_thread_with_reservation(
     branch_from_latest_turn = await _branch_targets_latest_turn(source_accessor, source_config, target_message_ids)
 
     new_thread_id = str(uuid.uuid4())
-    from app.gateway.chat_branch import native_branch_scope
+    from app.gateway.chat_branch import BranchWrites, native_branch_scope
 
     options = {
         "source_record": source_record,
@@ -1316,12 +1315,11 @@ async def _branch_thread_with_reservation(
         "branch_from_latest_turn": branch_from_latest_turn,
         "new_thread_id": new_thread_id,
     }
-    if synth is not None:
-        # The branch thread is reserved before anything of it is written, and held until the answer.
-        async with get_run_manager(request).reserve_thread_operation(new_thread_id, kind=ThreadOperationKind.branch, user_id=synth.actor.subject_id):
-            return await _materialize_branch(thread_id, body, request, synth=synth, native_mode=None, **options)
-    async with native_branch_scope(request, thread_id, new_thread_id, latest=branch_from_latest_turn, ordinary=True) as native_mode:
-        return await _materialize_branch(thread_id, body, request, synth=None, native_mode=native_mode, **options)
+    owner = synth.actor.subject_id if synth is not None else get_trusted_internal_owner_user_id(request) or get_effective_user_id()
+    async with reserve_checkpoint_write(request, new_thread_id, user_id=owner) as reservation:
+        writes = BranchWrites(get_run_manager(request), reservation)
+        async with native_branch_scope(request, thread_id, new_thread_id, latest=branch_from_latest_turn, ordinary=synth is None, writes=writes) as native_mode:
+            return await _materialize_branch(thread_id, body, request, synth=synth, native_mode=native_mode, writes=writes, **options)
 
 
 async def _materialize_branch(
@@ -1338,22 +1336,8 @@ async def _materialize_branch(
     branch_from_latest_turn,
     new_thread_id,
     native_mode,
+    writes,
 ):
-    if synth is None:
-        return await _materialize_branch_rows(
-            thread_id,
-            body,
-            request,
-            source_record=source_record,
-            source_accessor=source_accessor,
-            synth=None,
-            snapshot=snapshot,
-            parent_checkpoint_id=parent_checkpoint_id,
-            replay_base_tuple=replay_base_tuple,
-            branch_from_latest_turn=branch_from_latest_turn,
-            new_thread_id=new_thread_id,
-            native_mode=native_mode,
-        )
     created = []
     try:
         return await _materialize_branch_rows(
@@ -1370,22 +1354,32 @@ async def _materialize_branch(
             new_thread_id=new_thread_id,
             native_mode=native_mode,
             created=created,
+            writes=writes,
         )
     except BaseException:
         # A refused or failed branch is deleted before the answer, still under its reservation:
         # thread, checkpoints, events and folder. Its binding stays, as after any Delete.
-        if created:
+        if created and synth is None:
+            from app.gateway.chat_branch import _rollback_target
+
+            try:
+                await _rollback_target(request, new_thread_id, writes.reservation.user_id, write=writes.write)
+            except ConflictError:
+                raise
+            except Exception:
+                logger.exception("Failed to clean up incomplete branch %s", sanitize_log_param(new_thread_id))
+        elif created:
             from app.gateway.deps import get_thread_store
             from app.gateway.refusals import SynthUnavailable
 
             try:
                 try:
-                    await _delete_thread_data_with_reservation(new_thread_id, request)
+                    await writes.write(_delete_thread_data_with_reservation, new_thread_id, request)
                 except SynthUnavailable:
                     # The person's access ended while the branch was made, so the delete refuses them:
                     # the host removes what the branch made, which no one else has seen.
-                    await get_thread_store(request).delete(new_thread_id, user_id=None)
-                    await delete_thread_remains(request, new_thread_id)
+                    await writes.write(get_thread_store(request).delete, new_thread_id, user_id=None)
+                    await writes.write(delete_thread_remains, request, new_thread_id)
             except Exception as error:
                 logger.warning("A failed branch %s stays until it is removed (%s)", sanitize_log_param(new_thread_id), type(error).__name__)
         raise
@@ -1405,7 +1399,8 @@ async def _materialize_branch_rows(
     branch_from_latest_turn,
     new_thread_id,
     native_mode,
-    created=None,
+    writes,
+    created,
 ):
     from app.gateway.deps import get_thread_store
 
@@ -1447,10 +1442,13 @@ async def _materialize_branch_rows(
     if synth is not None:
         from app.gateway.synth_branch import Rewrite
 
-        await synth.create(new_thread_id, metadata=branch_metadata, display_name=display_name)
-        created.append(new_thread_id)
+        async def create_synth():
+            await synth.create(new_thread_id, metadata=branch_metadata, display_name=display_name)
+            created.append(new_thread_id)
+
+        await writes.write(create_synth)
         # The whole working folder, whichever reply was chosen; the copied paths then name it.
-        await synth.copy(new_thread_id)
+        await writes.write(synth.copy, new_thread_id)
         rewrite = Rewrite(thread_id, new_thread_id)
 
     # Copy materialized values with replace semantics: reducer channels must
@@ -1470,7 +1468,11 @@ async def _materialize_branch_rows(
         branch_reducer_fields = THREAD_STATE_REDUCER_FIELDS
 
     def branch_values(source_snapshot: Any, *, replaces: Any = None) -> dict[str, Any]:
+        from deerflow.utils.messages import IMPORTED_HISTORY_CHANNEL, imported_history_source
+
         source_values = dict(source_snapshot.values)
+        if source := imported_history_source(source_values):
+            source_values[IMPORTED_HISTORY_CHANNEL] = source
         values: dict[str, Any] = {}
         for key, value in source_values.items():
             if key in _BRANCH_EXCLUDED_CHANNELS:
@@ -1501,26 +1503,6 @@ async def _materialize_branch_rows(
         "created_at": now,
     }
     new_config.setdefault("metadata", {}).update(checkpoint_metadata_updates)
-    try:
-        head_config = new_config
-        if replay_base_tuple is not None:
-            head_config = await branch_accessor.aupdate(
-                new_config,
-                branch_values(replay_base_tuple),
-                as_node="branch",
-            )
-            head_config.setdefault("metadata", {}).update(checkpoint_metadata_updates)
-        await branch_accessor.aupdate(
-            head_config,
-            branch_values(snapshot, replaces=replay_base_tuple),
-            as_node="branch",
-        )
-    except _CHECKPOINT_MODE_ERRORS as exc:
-        raise _checkpoint_mode_http_error(exc, new_thread_id) from exc
-    except Exception:
-        logger.exception("Failed to write branch checkpoint for thread %s", sanitize_log_param(new_thread_id))
-        raise HTTPException(status_code=500, detail="Failed to create branch") from None
-
     branch_assistant_id = source_record.get("assistant_id")
     try:
         custom_agent_name(branch_assistant_id)
@@ -1535,7 +1517,7 @@ async def _materialize_branch_rows(
             # seeding still needs its identity to admit the seed producer.
             return await thread_store.get(new_thread_id, user_id=None)
         try:
-            return await thread_store.create(
+            record = await thread_store.create(
                 new_thread_id,
                 assistant_id=branch_assistant_id,
                 display_name=display_name,
@@ -1546,17 +1528,44 @@ async def _materialize_branch_rows(
         except ProjectNotAssignableError:
             raise
         except Exception:
-            logger.exception("Failed to write branch thread_meta for %s", sanitize_log_param(new_thread_id))
-            raise HTTPException(status_code=500, detail="Failed to create branch") from None
+            record = await thread_store.get(new_thread_id, **thread_owner_kwargs)
+            if record is None or not all((record.get("metadata") or {}).get(key) == value for key, value in branch_metadata.items()):
+                raise HTTPException(500, "Failed to create branch") from None
+        created.append(new_thread_id)
+        return record
 
     try:
-        branch_record = await _write_branch_row(source_project_id)
+        branch_record = await writes.write(_write_branch_row, source_project_id)
     except ProjectNotAssignableError:
         # The source project became unassignable (archived, or deleted in a
         # race that cleared the source row's membership after our read): keep
         # the branch usable as an unassigned thread — the pre-inheritance
         # behavior for sources without an active project.
-        branch_record = await _write_branch_row(None)
+        branch_record = await writes.write(_write_branch_row, None)
+
+    try:
+        head_config = new_config
+        if replay_base_tuple is not None:
+            head_config = await writes.write(
+                branch_accessor.aupdate,
+                new_config,
+                branch_values(replay_base_tuple),
+                as_node="branch",
+            )
+            head_config.setdefault("metadata", {}).update(checkpoint_metadata_updates)
+        await writes.write(
+            branch_accessor.aupdate,
+            head_config,
+            branch_values(snapshot, replaces=replay_base_tuple),
+            as_node="branch",
+        )
+    except ConflictError:
+        raise
+    except _CHECKPOINT_MODE_ERRORS as exc:
+        raise _checkpoint_mode_http_error(exc, new_thread_id) from exc
+    except Exception:
+        logger.exception("Failed to write branch checkpoint for thread %s", sanitize_log_param(new_thread_id))
+        raise HTTPException(status_code=500, detail="Failed to create branch") from None
 
     # The thread feed (GET /messages, /messages/page) reads the run-event
     # store, not checkpoints, and a fresh branch has no run_events — so the
@@ -1566,7 +1575,7 @@ async def _materialize_branch_rows(
     # from. Best-effort: on failure the branch stays usable, with history
     # visible only through the checkpoint overlay until it is re-branched.
     try:
-        async with reserve_history_seed(request, new_thread_id) as reservation:
+        async with reserve_history_seed(request, new_thread_id, existing=writes.reservation) as reservation:
             seeded = _checkpoint_messages(snapshot)
             seed_events = build_branch_history_seed_events(
                 rewrite(seeded) if rewrite is not None else seeded,
@@ -1577,10 +1586,12 @@ async def _materialize_branch_rows(
             if seed_events:
                 event_store = get_run_event_store(request)
                 if reservation is None or not await event_store.list_messages(new_thread_id, limit=1, user_id=None):
-                    await write_history_seed(request, seed_events, reservation=reservation, seed_kind="branch", thread=branch_record)
+                    await writes.write(write_history_seed, request, seed_events, reservation=reservation, seed_kind="branch", thread=branch_record)
                 history_seed_mode = "seeded"
             else:
                 history_seed_mode = "skipped_empty"
+    except ConflictError:
+        raise
     except Exception:
         logger.exception("Failed to seed branch history run-events for thread %s", sanitize_log_param(new_thread_id))
         history_seed_mode = "failed"
@@ -1592,9 +1603,10 @@ async def _materialize_branch_rows(
     elif native_mode is not None:
         workspace_clone_mode = native_mode
     elif branch_from_latest_turn:
-        workspace_clone_mode = await _copy_branch_user_data(thread_id, new_thread_id)
+        workspace_clone_mode = await writes.write(_copy_branch_user_data, thread_id, new_thread_id)
     else:
         workspace_clone_mode = "skipped_historical_turn"
+    await writes.check()
     return ThreadBranchResponse(
         thread_id=new_thread_id,
         parent_thread_id=thread_id,

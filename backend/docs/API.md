@@ -268,6 +268,15 @@ is not restored from history. A valid goal explicitly supplied in run input
 still replaces it. Historical replay clears the old `goal_outcome`, because
 the previous answer's verdict does not certify the replacement answer.
 
+#### Branch and Replay Lookup
+
+`POST /api/threads/{thread_id}/branches`,
+`POST /api/threads/{thread_id}/runs/regenerate/prepare`, and
+`POST /api/threads/{thread_id}/runs/edit-regenerate/prepare` share a deadline
+for finding the replay base on the checkpoint lineage. If that lookup expires,
+the response is HTTP 504 with detail
+`Timed out resolving the checkpoint before the target user message`.
+
 ### Runs
 
 #### Create Run
@@ -405,9 +414,11 @@ the next request without restarting the Gateway. IM channel runs get the same
 default unless a channel `session.config` sets `recursion_limit` (GitHub channel
 runs have their own floor; see
 [CONFIGURATION.md](CONFIGURATION.md#recursion-limits)); embedded
-`DeerFlowClient` runs retain their own defaults and override paths. A run that
-reaches the limit ends with status `error` and `stop_reason: "recursion_capped"`;
-its stream `error` event and the `/wait` error envelope use the name
+`DeerFlowClient` runs retain their own defaults and override paths. When the current graph
+invocation has a terminal checkpoint at the limit, the Gateway finalizes the run
+normally. A run with work remaining at the limit ends with status `error` and
+`stop_reason: "recursion_capped"`. Its stream `error` event and the `/wait`
+error envelope use the name
 `GraphRecursionError`, and the message lists up to five outputs the run created
 but did not present.
 
@@ -1187,6 +1198,11 @@ archive metadata cannot grant provenance or management authority. Clones remain
 subject to both source-name and target-name deployment disable settings. Their
 origin survives edits and rollback; provider upgrades preserve private bytes.
 
+An archive that is not a valid skill returns `400`, for example one with unsafe
+or conflicting member paths, invalid frontmatter, a member CRC-32 mismatch found
+during extraction, or a `SKILL.md` that is missing or is not a file. A skill name
+that already exists returns `409`.
+
 #### Upload and Install Skill
 
 Upload a local `.skill` archive and install it as the caller's private skill.
@@ -1311,6 +1327,12 @@ GET /api/skills/custom/{skill_name}/history
 
 An invalid skill name returns `400`; a skill with neither a `SKILL.md` nor
 recorded history returns `404`.
+
+Each entry's `prev_content` is the content that change replaced. Edits,
+rollbacks and deletions through these routes and the agent's `skill_manage` tool
+take one lock per user, also across Gateway processes that share the home
+volume, so they cannot interleave. An agent patch is refused, and nothing is
+written, when `SKILL.md` changed while the patch was being scanned.
 
 #### Rollback Custom Skill
 
@@ -2149,6 +2171,24 @@ X-Accel-Buffering: no
 when the frontend runs with `pnpm start` and no nginx) from gzipping and therefore
 buffering the stream; `X-Accel-Buffering: no` does the same for nginx. A reverse
 proxy you put in front of the Gateway should not compress `text/event-stream`.
+
+### SSE run errors
+
+An `error` event from the run worker carries a JSON object with `message` and
+`name`. If the error supplies a string `code`, the event also includes that code
+and any of these fields that have the expected type.
+
+| Field | When included |
+|---|---|
+| `retryable` | The error supplies a boolean indicating whether retrying may help. |
+| `retry_after_seconds` | The error supplies a finite number of seconds to wait before retrying. Missing values, booleans, `NaN`, and infinities are omitted. |
+
+Errors without a string `code` carry only `message` and `name`. Sandbox capacity
+errors use `SANDBOX_CAPACITY_EXCEEDED`.
+
+The JavaScript LangGraph SDK's `StreamError` exposes `message` and `name` from
+the payload. To use the optional fields, read the JSON `data` from the raw SSE
+`error` event.
 
 ### SSE replay retention and gaps
 

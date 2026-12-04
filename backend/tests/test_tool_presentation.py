@@ -507,3 +507,29 @@ def test_instance_bash_stops_if_home_cwd_is_unavailable(tmp_path, monkeypatch):
     runtime.context[AGENT_EXECUTION_CONTEXT_KEY] = execution()
     sandbox_tools.bash_tool.func(runtime, "touch " + shlex.quote(str(output)), "", None, "call-cwd")
     assert not output.exists()
+
+
+@pytest.mark.parametrize("host_bash_allowed", [False, True])
+def test_instance_shell_refuses_host_local_handle(monkeypatch, host_bash_allowed):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from test_agent_execution_runtime import execution
+
+    from deerflow.agent_instances.conversations import AGENT_EXECUTION_CONTEXT_KEY
+    from deerflow.sandbox.local.local_sandbox import LocalSandbox
+
+    runtime = SimpleNamespace(
+        config={},
+        state={"sandbox": {"sandbox_id": "local:owner:thread"}},
+        context={"thread_id": "thread", AGENT_EXECUTION_CONTEXT_KEY: execution()},
+    )
+    sandbox = Mock(spec=LocalSandbox)
+    dispatch = Mock(return_value="result")
+    monkeypatch.setattr(sandbox_tools, "ensure_sandbox_initialized", lambda runtime: sandbox)
+    monkeypatch.setattr(sandbox_tools, "ensure_thread_directories_exist", lambda runtime: None)
+    monkeypatch.setattr(sandbox_tools, "is_host_bash_allowed", lambda: host_bash_allowed)
+    monkeypatch.setattr(sandbox_tools, "_execute_bash_command", dispatch)
+    result = sandbox_tools.bash_tool.func(runtime, "report", tool_call_id="managed")
+    dispatch.assert_not_called()
+    assert isinstance(result, str) and result.startswith("Error:")

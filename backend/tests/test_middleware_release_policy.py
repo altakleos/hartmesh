@@ -127,7 +127,7 @@ def _make_loop_detection_middleware():
 def test_loop_result_aware_policy_changes_release_identity():
     policies = collect_release_policies([_make_loop_detection_middleware()])
     parameters = policies["LoopDetectionMiddleware"]
-    assert parameters["repetition_key"] == "call_and_result_v1"
+    assert parameters["repetition_key"] == "call_and_source_result_v2"
     assert parameters["read_prediction"] == "refresh_after_successful_write"
     assert parameters["frequency_action"] == "limit_calls_by_tool"
     legacy = {"LoopDetectionMiddleware": {key: value for key, value in parameters.items() if key != "repetition_key"}}
@@ -342,6 +342,35 @@ def test_todo_completion_reminder_template_changes_assembly_identity(monkeypatch
     baseline = _middleware_fingerprint(TodoMiddleware())
 
     monkeypatch.setattr(todo_middleware, "_format_completion_reminder", lambda _todos: "<system_reminder>changed</system_reminder>")
+
+    assert _middleware_fingerprint(TodoMiddleware()) != baseline
+
+
+def test_todo_reminder_template_changes_assembly_identity(monkeypatch):
+    """Model-visible persisted reminder text belongs in the assembly fingerprint.
+
+    The edited / truncated / cleared templates are hashed with an empty item
+    list, so per-run todo content stays out while a wording change still
+    changes the descriptor.
+    """
+    from deerflow_extension_api import canonical_hash
+
+    from deerflow.agents.middlewares import todo_middleware
+    from deerflow.agents.middlewares.todo_middleware import TodoMiddleware
+
+    baseline_params = TodoMiddleware().release_policy_parameters()
+    assert baseline_params["todo_reminder_template_hash"] == canonical_hash(
+        "\n".join(
+            (
+                todo_middleware._build_todo_reminder("", edited_after_write=True).content,
+                todo_middleware._build_todo_reminder("", edited_after_write=False).content,
+                todo_middleware._build_todo_cleared_notice().content,
+            )
+        )
+    )
+    baseline = _middleware_fingerprint(TodoMiddleware())
+
+    monkeypatch.setattr(todo_middleware, "_TODO_REMINDER_FOOTER", "changed footer")
 
     assert _middleware_fingerprint(TodoMiddleware()) != baseline
 

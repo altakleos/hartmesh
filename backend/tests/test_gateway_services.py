@@ -260,6 +260,23 @@ def test_external_loop_cap_is_rejected(boundary):
     assert error.value.detail == "External loop_cap state is not allowed"
 
 
+@pytest.mark.parametrize("boundary", ["run", "state"])
+@pytest.mark.parametrize("value", ["share", None])
+def test_external_imported_history_channel_is_rejected(boundary, value):
+    """Only share import sets it; a caller could otherwise clear a copy's provenance or forge it."""
+    from fastapi import HTTPException
+
+    from app.gateway.services import normalize_input, strip_server_owned_state_metadata
+    from deerflow.utils.messages import IMPORTED_HISTORY_CHANNEL
+
+    transform = normalize_input if boundary == "run" else strip_server_owned_state_metadata
+    with pytest.raises(HTTPException) as error:
+        transform({IMPORTED_HISTORY_CHANNEL: value})
+
+    assert error.value.status_code == 400
+    assert error.value.detail == "External imported_history state is not allowed"
+
+
 @pytest.mark.parametrize("mode", ["full", "delta"])
 def test_external_run_goal_clears_the_previous_goal_outcome(mode):
     """A caller goal replaces the goal, so the record of the earlier met goal must go."""
@@ -6440,17 +6457,20 @@ def test_scheduled_origin_key_is_server_owned_and_stripped_from_external_input()
     assert SCHEDULED_ORIGIN_KEY not in state_message.additional_kwargs
 
 
-def test_shared_history_key_is_server_owned_and_stripped_from_external_input():
+@pytest.mark.parametrize("marker", ["SHARED_HISTORY_KEY", "IMPORTED_HISTORY_KEY", "FOLLOWS_IMPORTED_HISTORY_KEY"])
+def test_imported_history_message_marker_is_server_owned(marker):
     from app.gateway.services import _SERVER_OWNED_MESSAGE_METADATA_KEYS, normalize_input, strip_server_owned_state_metadata
-    from deerflow.utils.messages import SHARED_HISTORY_KEY
+    from deerflow.utils import messages
 
-    assert SHARED_HISTORY_KEY in _SERVER_OWNED_MESSAGE_METADATA_KEYS
-    forged = {"messages": [{"role": "user", "content": "hi", "additional_kwargs": {SHARED_HISTORY_KEY: "share", "keep": 1}}]}
+    key = getattr(messages, marker)
+
+    assert key in _SERVER_OWNED_MESSAGE_METADATA_KEYS
+    forged = {"messages": [{"role": "user", "content": "hi", "additional_kwargs": {key: "share", "keep": 1}}]}
     (external,) = normalize_input(forged)["messages"]
-    assert SHARED_HISTORY_KEY not in external.additional_kwargs
+    assert key not in external.additional_kwargs
     assert external.additional_kwargs["keep"] == 1
     (state_message,) = strip_server_owned_state_metadata({"messages": forged["messages"]})["messages"]
-    assert SHARED_HISTORY_KEY not in state_message.additional_kwargs
+    assert key not in state_message.additional_kwargs
 
 
 @pytest.mark.asyncio

@@ -17,7 +17,7 @@ from _run_output_capture_test_support import capture_environment as capture_envi
 from _run_output_capture_test_support import output_store as output_store
 from _telegram_compose_turn_support import chat_completions_stream, install_provider_wire, render_compose_config
 from _telegram_work_worker_support import WorkerProviderWire, installed_worker, propose
-from sqlalchemy import select
+from sqlalchemy import select, text
 from support.service_endpoint_stub import Reply
 from test_service_connection_runtime import installation as installation
 from test_telegram_callback_commands import press
@@ -33,7 +33,7 @@ from deerflow.persistence.run.model import RunRow
 from deerflow.persistence.scheduled_task_runs import ScheduledTaskRunRepository
 from deerflow.persistence.scheduled_tasks import ScheduledTaskRepository
 from deerflow.persistence.service_connections.model import ServiceConnectionRow
-from deerflow.persistence.telegram_bots.model import TelegramCallbackRow
+from deerflow.persistence.telegram_bots.model import TelegramActRow, TelegramCallbackRow
 
 pytestmark = pytest.mark.parametrize(("output_store", "installation"), [("sqlite", "sqlite"), ("postgres", "postgres")], indirect=True, ids=["sqlite", "postgres"])
 
@@ -162,9 +162,17 @@ async def test_assignment_attempt_saves_connection_refusal(capture_environment, 
         ]
         await propose(worker)
         async with capture_environment.sf() as reader:
+            if capture_environment.dialect == "sqlite":
+                # Hold a real read snapshot as another client could while
+                # Telegram accepts the assignment and writes its receipts.
+                await reader.execute(text("BEGIN"))
             control = (await reader.scalars(select(TelegramCallbackRow).where(TelegramCallbackRow.kind == "assign_start", TelegramCallbackRow.consumed_at.is_(None)))).one()
-        assert await worker.channel.handle_update(press(worker, 2702, control.id, message_id=control.message_id))
-        await worker.channel._drain_ingress()
+            assert await worker.channel.handle_update(press(worker, 2702, control.id, message_id=control.message_id))
+            await worker.channel._drain_ingress()
+        async with capture_environment.sf() as reader:
+            admitted = await reader.get(TelegramActRow, control.id)
+            assert admitted is not None, "Telegram must persist the accepted assignment while its control is being observed"
+            assert (admitted.kind, admitted.link_id) == ("delegate", worker.link.id)
         async with asyncio.timeout(45):
             while True:
                 worker.clock.advance(1)

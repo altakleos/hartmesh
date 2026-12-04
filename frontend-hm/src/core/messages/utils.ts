@@ -3,6 +3,7 @@ import type { AIMessage, Message } from "@langchain/langgraph-sdk";
 import { extractAssignmentCard } from "./chat-tools";
 import { extractHumanInputRequest } from "./human-input";
 import { importedFileReceipt } from "./imported-file";
+import { isErrorToolMessage } from "./tool-error";
 
 interface GenericMessageGroup<T = string> {
   type: T;
@@ -883,7 +884,10 @@ export function isClarificationToolMessage(message: Message) {
   );
 }
 
-export function extractPresentFilesFromMessage(message: Message) {
+export function extractPresentFilesFromMessage(
+  message: Message,
+  results: readonly Message[] = [],
+) {
   if (message.type === "tool") {
     return presentedFilesOfToolResult(message);
   }
@@ -894,9 +898,22 @@ export function extractPresentFilesFromMessage(message: Message) {
   for (const toolCall of message.tool_calls ?? []) {
     if (
       toolCall.name === "present_files" &&
-      Array.isArray(toolCall.args.filepaths)
+      Array.isArray(toolCall.args?.filepaths) &&
+      !results.some(
+        (result) =>
+          result.type === "tool" &&
+          toolCall.id &&
+          result.tool_call_id === toolCall.id &&
+          (isErrorToolMessage(result) ||
+            extractTextFromMessage(result).startsWith("Error:")),
+      )
     ) {
-      files.push(...(toolCall.args.filepaths as string[]));
+      files.push(
+        ...toolCall.args.filepaths.filter(
+          (path: unknown): path is string =>
+            typeof path === "string" && path.trim() !== "",
+        ),
+      );
     }
   }
   // A runtime-tagged answer carries its files on the message itself rather

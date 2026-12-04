@@ -3753,9 +3753,12 @@ knowledge service; artifacts do not automatically enable citations. It also appe
 in the extension catalog with localized installation-guide metadata.
 Reopening a bookmark resolves the conversation's current agent through the host, so
 custom-agent conversations retain their original chat entry point, including older bookmarks.
+The [child-history inventory](docs/guide/subagents.md#inspect-one-threads-child-history) reads a consistent SQLite snapshot for a single thread.
 The independent [Agent teams example](examples/deerflow-extension-agent-teams/README.md)
 lets full Custom Agents collaborate through native `@` mentions, shared messages and
 asynchronous peer requests, with a separate team page and persistent member conversations.
+An operator can configure SQLite or PostgreSQL for the team store. A PostgreSQL
+schema admits one active team service and keeps artifacts and job receipts owner-scoped.
 Capability Center lists the example with localized installation information even before it is installed.
 Installation and activation remain deployment-controlled; Capability Center shows plugin
 information and status. Browser code runs as trusted same-origin code.

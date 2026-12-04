@@ -1727,3 +1727,39 @@ describe("an answer the runtime tagged because the turn presented nothing", () =
     ]);
   });
 });
+
+test("a failed tool result hides only its matching presented paths; host-published files remain available", () => {
+  const message = {
+    type: "ai",
+    content: "",
+    additional_kwargs: { presented_files: ["host.md"] },
+    tool_calls: [
+      {
+        id: "good",
+        name: "present_files",
+        args: { filepaths: ["good.md", 3, ""] },
+      },
+      { id: "bad", name: "present_files", args: { filepaths: ["denied.md"] } },
+      { id: "unfinished", name: "present_files", args: null },
+    ],
+  } as unknown as Message;
+  const rejected = {
+    type: "tool",
+    tool_call_id: "bad",
+    content: "permission denied",
+    additional_kwargs: { deerflow_tool_meta: { status: "error" } },
+  } as Message;
+  expect(extractPresentFilesFromMessage(message, [rejected])).toEqual([
+    "good.md",
+    "host.md",
+  ]);
+  expect(
+    extractPresentFilesFromMessage(message, [
+      {
+        ...rejected,
+        additional_kwargs: {},
+        content: "Error: denied",
+      } as Message,
+    ]),
+  ).toEqual(["good.md", "host.md"]);
+});

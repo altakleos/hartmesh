@@ -8,6 +8,11 @@ import {
   saveLocalSettings,
   saveThreadModelName,
 } from "@/core/settings/local";
+import {
+  getThreadEffortOverride,
+  reconcileThreadEffort,
+  rememberThreadEffortChoice,
+} from "@/core/settings/store";
 
 afterEach(() => {
   rs.unstubAllGlobals();
@@ -50,4 +55,29 @@ test("falls back when localStorage access is blocked", () => {
   expect(getThreadModelName("thread-1")).toBeUndefined();
   expect(() => saveLocalSettings(DEFAULT_LOCAL_SETTINGS)).not.toThrow();
   expect(() => saveThreadModelName("thread-1", "model-1")).not.toThrow();
+});
+
+test("remembered effort is per thread and retires when the selected model changes", () => {
+  const model = {
+    id: "id",
+    name: "first",
+    model: "a",
+    display_name: "First",
+    supports_reasoning_effort: true,
+  };
+  rememberThreadEffortChoice("first-chat", "high");
+  rememberThreadEffortChoice("second-chat", "low");
+  reconcileThreadEffort("first-chat", "first", model);
+  expect(getThreadEffortOverride("first-chat")).toBe("high");
+  reconcileThreadEffort("first-chat", "first", {
+    ...model,
+    name: "replacement",
+  });
+  expect(getThreadEffortOverride("first-chat")).toBeUndefined();
+  expect(getThreadEffortOverride("second-chat")).toBe("low");
+  reconcileThreadEffort("second-chat", "first", {
+    ...model,
+    supports_reasoning_effort: false,
+  });
+  expect(getThreadEffortOverride("second-chat")).toBeUndefined();
 });

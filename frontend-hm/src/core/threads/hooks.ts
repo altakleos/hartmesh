@@ -59,6 +59,7 @@ import {
 } from "../messages/utils";
 import type { FileInMessage } from "../messages/utils";
 import type { LocalSettings } from "../settings";
+import { getThreadEffortOverride } from "../settings/store";
 import { isSidecarThread, SIDECAR_METADATA_KEY } from "../sidecar/thread";
 import { useSubtaskContext, useUpdateSubtask } from "../tasks/context";
 import { taskEventToSubtaskUpdate } from "../tasks/lifecycle";
@@ -73,7 +74,7 @@ import {
   patchThread,
   type ThreadMetadataPatch,
 } from "./api";
-import { runFlagsForMode } from "./run-context";
+import { runFlagsForThread } from "./run-context";
 import {
   fetchRunInputState,
   LIVE_RUN_INPUT_STATUSES,
@@ -1848,7 +1849,18 @@ function getHttpStatus(error: unknown): number | undefined {
   return undefined;
 }
 
-function getStreamErrorToastMessage(error: unknown, t: Translations): string {
+export function getStreamErrorToastMessage(
+  error: unknown,
+  t: Translations,
+): string {
+  if (
+    typeof error === "object" &&
+    error !== null &&
+    (Reflect.get(error, "name") === "SandboxCapacityExceededError" ||
+      Reflect.get(error, "code") === "SANDBOX_CAPACITY_EXCEEDED")
+  ) {
+    return t.conversation.sandboxBusy;
+  }
   const status = getHttpStatus(error);
   if (status !== undefined && status >= 500 && status < 600) {
     return t.conversation.streamServerError(status);
@@ -2625,10 +2637,9 @@ export function useThreadStream({
                   ? {
                       ...context,
                       ...modelContext,
-                      ...runFlagsForMode(
+                      ...runFlagsForThread(
                         modelContext?.mode ?? context.mode,
-                        modelContext?.reasoning_effort ??
-                          context.reasoning_effort,
+                        getThreadEffortOverride(targetThread),
                       ),
                       thread_id: targetThread,
                     }
@@ -3220,10 +3231,10 @@ export function useThreadStream({
               ? { conversation_references: options.conversationReferences }
               : {}),
             ...options?.modelContext,
-            ...runFlagsForMode(
+            ...runFlagsForThread(
               options?.modelContext?.mode ?? context.mode,
-              options?.modelContext?.reasoning_effort ??
-                context.reasoning_effort,
+              getThreadEffortOverride(threadId),
+              extraContext,
             ),
             thread_id: threadId,
           },
@@ -3382,7 +3393,10 @@ export function useThreadStream({
           },
           context: {
             ...context,
-            ...runFlagsForMode(context.mode, context.reasoning_effort),
+            ...runFlagsForThread(
+              context.mode,
+              getThreadEffortOverride(threadId),
+            ),
             thread_id: threadId,
           },
         });

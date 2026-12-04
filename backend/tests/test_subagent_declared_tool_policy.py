@@ -115,7 +115,7 @@ def _app_config():
     )
 
 
-async def _run(executor_module, monkeypatch, extensions, config, responses, *, tools=(), app_config=None):
+async def _run(executor_module, monkeypatch, extensions, config, responses, *, tools=(), app_config=None, user_role=None):
     model = RecordingModel(messages=iter(responses))
     monkeypatch.setattr(executor_module, "create_chat_model", lambda **kwargs: model)
     executor = executor_module.SubagentExecutor(
@@ -126,6 +126,7 @@ async def _run(executor_module, monkeypatch, extensions, config, responses, *, t
         parent_model="offline",
         thread_id="policy-thread",
         user_id="policy-user",
+        user_role=user_role,
     )
     result = await executor._aexecute("Review the synthetic report")
     assert result.status == executor_module.SubagentStatus.COMPLETED, result.error
@@ -222,6 +223,57 @@ async def test_callable_declarations_keep_their_names_and_shared_identity(execut
     assert all(("publish_report" in names) is permitted for names in model.bound_tool_names)
     assert middleware.tools is declarations
     assert declarations[0] is publish_report
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("role", "can_execute_bash"), [("reader", False), ("operator", True)])
+async def test_trusted_local_bash_subagent_respects_lead_grant(executor_module, monkeypatch, role, can_execute_bash):
+    from deerflow.agents.lead_agent.prompt import _build_subagent_section, has_bash_tool
+    from deerflow.authz.tool_filter import apply_tool_authorization
+    from deerflow.subagents import get_subagent_config
+
+    executed = []
+
+    def bash(command: str) -> str:
+        """Record a shell-tool invocation without running a process."""
+        executed.append("bash")
+        return "bash"
+
+    tools = [StructuredTool.from_function(bash, return_direct=True), _report_tool("read_file", executed)]
+    app_config = _app_config()
+    app_config.sandbox.allow_host_bash = True
+    app_config.authorization = type(app_config.authorization).model_validate(
+        {
+            "enabled": True,
+            "default_role": "reader",
+            "provider": {
+                "use": "deerflow.authz.rbac:RbacAuthorizationProvider",
+                "config": {
+                    "roles": {
+                        "reader": {"tools": {"allow": ["read_file"]}},
+                        "operator": {"tools": {"allow": ["bash", "read_file"]}},
+                    }
+                },
+            },
+        }
+    )
+    lead_tools, _ = apply_tool_authorization(tools, context={"user_id": "policy-user", "user_role": role}, app_config=app_config)
+    section = _build_subagent_section(1, app_config=app_config, lead_bash_available=has_bash_tool(lead_tools))
+    assert ('bash("npm test")' in section) is can_execute_bash
+    assert ("- **bash**: Not available in this run" in section) is (not can_execute_bash)
+
+    # Even if the model calls the discoverable role and explicitly asks it to
+    # execute bash, the real child graph applies the same principal's grant.
+    config = get_subagent_config("bash", app_config=app_config)
+    shell_call = AIMessage(content="", tool_calls=[{"name": "bash", "args": {"command": "echo granted"}, "id": "bash-call"}])
+    responses = [shell_call, _call("read_file", "read-call")]
+    result, model = await _run(executor_module, monkeypatch, None, config, responses, tools=tools, app_config=app_config, user_role=role)
+
+    permitted_result = "bash" if can_execute_bash else "read_file"
+    assert result.result == permitted_result
+    assert executed == [permitted_result]
+    assert model.bound_tool_names
+    assert all(("bash" in names) is can_execute_bash for names in model.bound_tool_names)
 
 
 @pytest.mark.asyncio

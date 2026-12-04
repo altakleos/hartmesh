@@ -4,7 +4,7 @@ import errno
 import os
 import stat
 import uuid
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 
 from app.gateway.chat_cleanup import purge_private_tree
 from app.gateway.chat_files import ChatFileAccess
@@ -23,8 +23,9 @@ def _revision(info):
 class NativeBranchClone:
     mode = "current_thread_best_effort"
 
-    def __init__(self, prepared, target_thread_id):
+    def __init__(self, prepared, target_thread_id, *, writes=None):
         _validate_thread_id(target_thread_id)
+        self.writes = writes
         self.access = ChatFileAccess(prepared)
         self.target = target_thread_id
         self.filesystem = None
@@ -212,28 +213,57 @@ class NativeBranchClone:
                 self.filesystem.close()
                 self.filesystem = None
 
-        await await_drained(run_file_io(close))
+        try:
+            if self.filesystem is not None and self.published and not self.committed and self.writes is not None:
+                # Keep an exposed folder when owner confirmation fails. Always
+                # release our descriptors, including after a failed publish.
+                self.committed = True
+                await self.writes.check()
+                self.committed = False
+        finally:
+            await await_drained(run_file_io(close))
 
 
-async def _rollback_target(request, target, owner):
+class BranchWrites:
+    """A child branch can publish or roll back only while it owns admission."""
+
+    def __init__(self, manager, reservation):
+        self.manager = manager
+        self.reservation = reservation
+
+    async def check(self):
+        from deerflow.runtime.runs.manager import ConflictError
+
+        if not await self.manager.owns_active_admission(self.reservation) or self.reservation.ownership_lost:
+            raise ConflictError("Branch reservation was lost")
+
+    async def write(self, operation, /, *args, **kwargs):
+        async def perform():
+            await self.check()
+            return await operation(*args, **kwargs)
+
+        return await await_drained(perform())
+
+
+async def _rollback_target(request, target, owner, *, write=None):
     from app.gateway.deps import get_checkpointer, get_run_event_store, get_thread_store
     from app.gateway.routers.threads import _event_delete_owner_kwargs
 
-    delete_events = get_run_event_store(request).delete_by_thread
-    actions = [lambda: get_checkpointer(request).adelete_thread(target), lambda: delete_events(target, **_event_delete_owner_kwargs(delete_events, owner)), lambda: get_thread_store(request).delete(target, user_id=owner)]
-    first_error = None
-    for action in actions:
-        try:
-            await action()
-        except BaseException as exc:
-            if first_error is None:
-                first_error = exc
-    if first_error is not None:
-        raise first_error
+    async def direct(operation, *args, **kwargs):
+        return await operation(*args, **kwargs)
+
+    persist = write or direct
+    # Keep its owner row if checkpoint removal fails. An orphaned checkpoint
+    # would lose the identity that guards all access to these messages.
+    await persist(get_checkpointer(request).adelete_thread, target)
+    if getattr(request.app.state, "run_event_store", None) is not None:
+        delete_events = get_run_event_store(request).delete_by_thread
+        await persist(delete_events, target, **_event_delete_owner_kwargs(delete_events, owner))
+    await persist(get_thread_store(request).delete, target, user_id=owner)
 
 
 @asynccontextmanager
-async def native_branch_scope(request, source, target, *, latest, ordinary):
+async def native_branch_scope(request, source, target, *, latest, ordinary, writes=None):
     from app.gateway.chat_storage import prepare_chat_request
 
     prepared = await prepare_chat_request(request, source) if ordinary else None
@@ -246,24 +276,32 @@ async def native_branch_scope(request, source, target, *, latest, ordinary):
     owner = prepared.mounts.user_id
     clone = None
     mutations_started = False
+    rows_materialized = False
     mode = "skipped_historical_turn" if not latest else "no_personal_files"
-    async with get_run_manager(request).reserve_thread_operation(target, kind=ThreadOperationKind.branch, user_id=owner):
+    admission = nullcontext(writes.reservation) if writes is not None else get_run_manager(request).reserve_thread_operation(target, kind=ThreadOperationKind.branch, user_id=owner)
+    async with admission:
         async with conversation_gate(prepared.paths, target, user_id=owner):
             try:
                 if latest and prepared.mounts.user is not None:
                     async with conversation_gate(prepared.paths, source, user_id=owner):
-                        clone = NativeBranchClone(prepared, target)
+                        clone = NativeBranchClone(prepared, target, writes=writes)
                         await clone.stage(request, source)
-                        await clone.publish(request)
+                        if writes is None:
+                            await clone.publish(request)
+                        else:
+                            await writes.write(clone.publish, request)
                     mode = clone.mode
                 mutations_started = True
                 yield mode
+                rows_materialized = True
                 if clone is not None:
                     await clone.access.refresh(request)
+                    if writes is not None:
+                        await writes.check()
                     clone.committed = True
             except BaseException:
-                if mutations_started:
-                    await await_drained(_rollback_target(request, target, owner))
+                if mutations_started and (writes is None or rows_materialized):
+                    await await_drained(_rollback_target(request, target, owner, write=writes.write if writes else None))
                 raise
             finally:
                 if clone is not None:

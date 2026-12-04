@@ -29,7 +29,7 @@ from deerflow.runtime.journal import build_shared_history_seed_events
 from deerflow.runtime.runs.manager import ConflictError
 from deerflow.spaces.contract import SpaceConflict, SpaceDenied, SpaceNotFound
 from deerflow.spaces.filesystem import FilesystemUnavailable
-from deerflow.utils.messages import SHARED_HISTORY_KEY
+from deerflow.utils.messages import IMPORTED_HISTORY_CHANNEL, SHARED_HISTORY_KEY
 from deerflow.utils.thread_id import ThreadId
 
 logger = logging.getLogger(__name__)
@@ -151,7 +151,7 @@ async def _seed(request: Request, thread_id: str, publication_id: str, snapshot:
     if execution is not None:
         await execution.authority.require_ready(execution)
     if not existing:
-        await accessor.aupdate(config, {"messages": copied, "title": snapshot.title}, as_node="branch")
+        await accessor.aupdate(config, {"messages": copied, "title": snapshot.title, **({IMPORTED_HISTORY_CHANNEL: "share"} if copied else {})}, as_node="branch")
     if execution is None:
         await get_thread_store(request).update_display_name(thread_id, snapshot.title)
     else:

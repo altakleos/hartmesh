@@ -16,6 +16,7 @@ from deerflow.config.app_config import AppConfig, get_app_config
 from deerflow.runtime.checkpoint_state import CheckpointStateAccessor
 from deerflow.runtime.context_keys import CHECKPOINT_AGENT_NAME_METADATA_KEY, DEFAULT_AGENT_NAME_METADATA_VALUE
 from deerflow.utils.assembly_io import run_assembly
+from deerflow.utils.messages import IMPORTED_HISTORY_CHANNEL, imported_history_source
 
 logger = logging.getLogger(__name__)
 _AGENT_CONFIG_NOT_LOADED = object()
@@ -155,6 +156,7 @@ async def compact_thread_context(
     model_name: str | None = None,
     app_config: AppConfig | None = None,
     agent_execution=None,
+    memory_flush: bool = True,
 ) -> ThreadCompactionResult:
     """Summarize old messages in a thread and write a compacted checkpoint."""
     from deerflow.agent_instances.conversations import AgentExecution
@@ -209,7 +211,7 @@ async def compact_thread_context(
         app_config=resolved_app_config,
         keep=keep,
         run_model_name=run_model_name,
-        skip_memory_flush=not memory_enabled,
+        skip_memory_flush=not (memory_enabled and memory_flush),
     )
 
     channel_values = snapshot.values or {}
@@ -217,10 +219,12 @@ async def compact_thread_context(
     if not isinstance(messages, list) or not messages:
         return ThreadCompactionResult(thread_id=thread_id, compacted=False, reason="not_enough_messages")
 
+    imported_history = imported_history_source(channel_values)
     state = {
         "messages": list(messages),
         "summary_text": channel_values.get("summary_text"),
         "task_history": channel_values.get("task_history"),
+        IMPORTED_HISTORY_CHANNEL: imported_history,
     }
 
     runtime_context = {"thread_id": thread_id, "user_id": user_id}
@@ -259,6 +263,7 @@ async def compact_thread_context(
         {
             "messages": Overwrite(list(result.preserved_messages)),
             "summary_text": result.summary_text,
+            **({IMPORTED_HISTORY_CHANNEL: imported_history} if imported_history else {}),
             **({"task_history": result.task_history} if getattr(result, "task_history", None) is not None else {}),
         },
         as_node="manual_compaction",

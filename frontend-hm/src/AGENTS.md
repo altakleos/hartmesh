@@ -233,6 +233,8 @@ execution holds and never start work.
 `storage-busy` replaces the list, for the owner too. A save to the library of a shared synth
 asks first; repeat an unanswered one with its operation.
 
+Agent defaults can replace mode presets. A thread effort selection is explicit. The SDK sends session and live CSRF credentials only on same-origin requests.
+
 ### Interaction Ownership
 
 - `src/app/workspace/chats/[thread_id]/page.tsx` owns composer busy-state wiring.

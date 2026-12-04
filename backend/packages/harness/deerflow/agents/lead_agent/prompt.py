@@ -31,6 +31,7 @@ from deerflow.tools.builtins.tool_search import get_deferred_tools_prompt_sectio
 if TYPE_CHECKING:
     from deerflow.agents.runtime_scope import RuntimeScope
     from deerflow.config.app_config import AppConfig
+    from deerflow.skills.storage.skill_storage import SkillStorage
 
 logger = logging.getLogger(__name__)
 
@@ -273,7 +274,11 @@ def get_cached_enabled_skills() -> list[Skill]:
     return []
 
 
-def get_enabled_skills_for_config(app_config: AppConfig | None = None, user_id: str | None = None) -> list[Skill]:
+def get_enabled_skills_for_config(
+    app_config: AppConfig | None = None,
+    user_id: str | None = None,
+    skill_storage: SkillStorage | None = None,
+) -> list[Skill]:
     """Return enabled skills using the caller's config source and user scope.
 
     When a concrete ``app_config`` is supplied, cache the loaded skills by that
@@ -291,6 +296,8 @@ def get_enabled_skills_for_config(app_config: AppConfig | None = None, user_id: 
         # Instance activation must see current public packages even when a
         # legacy caller primed this config object's mixed-category cache.
         return list(get_or_new_skill_storage(app_config=app_config).load_skills(enabled_only=True))
+    if skill_storage is not None:
+        return list(skill_storage.load_skills(enabled_only=True))
     from deerflow.skills.mutations.guard import owner_is_managed
 
     if user_id is not None and (app_config is None or owner_is_managed(user_id)):
@@ -689,10 +696,9 @@ WORKING_DIRECTORY_TEMPLATE = """<working_directory existed="true">
 - Treat `/mnt/user-data/workspace` as your default current working directory for coding and file-editing tasks
 {workspace_scripts_guidance}
 - Final deliverables must be copied to `/mnt/user-data/outputs` and presented (Skill drafts remain ordinary artifacts until explicitly installed through authorized skill management)
-- When a `bash` command writes the deliverable, present it in that same call: name the files under `present`. This is the normal way to hand over a file you just made
-- Use `present_files` for a file that already exists: one from an earlier turn, or one no single command wrote
+{bash_presentation_guidance}- Use `present_files` for a file that already exists: one from an earlier turn, or one no single command wrote
 - Files a tool result reports under "Presented to the user" have registered output references; do not register them again
-- Same-call bash presentation validates observed file metadata. Registration is not immutable content or confirmed human retrieval; current access still applies
+- Registration is not immutable content or confirmed human retrieval; current access still applies
 {acp_section}
 </working_directory>"""
 
@@ -996,6 +1002,7 @@ def get_skills_prompt_section(
     *,
     app_config: AppConfig | None = None,
     user_id: str | None = None,
+    skill_storage: SkillStorage | None = None,
     skill_names: frozenset[str] | None = None,
 ) -> str:
     """Generate the skills prompt section.
@@ -1003,7 +1010,8 @@ def get_skills_prompt_section(
     When *skill_names* is provided, renders a compact ``<skill_index>`` (names
     only) so the LLM can discover skills via ``describe_skill``.  When omitted,
     falls back to the legacy full-metadata ``<available_skills>`` rendering for
-    backward compatibility.
+    backward compatibility. When *skill_storage* is provided, both the enabled
+    and disabled skill lists come from that request-scoped instance.
     """
     if app_config is None:
         try:
@@ -1025,6 +1033,8 @@ def get_skills_prompt_section(
         container_base_path = app_config.skills.container_path
         skill_evolution_enabled = app_config.skill_evolution.enabled
 
+    if skill_storage is not None:
+        container_base_path = skill_storage.get_container_root()
     from deerflow.runtime.customer_administration import private_skill_management_available
 
     skill_evolution_enabled = skill_evolution_enabled and private_skill_management_available(app_config)
@@ -1041,14 +1051,16 @@ def get_skills_prompt_section(
         )
 
     # ── Legacy full-metadata path — load ALL skills for disabled-skill section
-    if user_id:
+    if skill_storage is not None:
+        storage = skill_storage
+    elif user_id:
         storage = get_or_new_user_skill_storage(user_id, app_config=app_config)
     else:
         storage = get_or_new_skill_storage(app_config=app_config)
     all_skills = storage.load_skills(enabled_only=False)
     disabled_skills = [s for s in all_skills if not s.enabled]
 
-    skills = get_enabled_skills_for_config(app_config, user_id=user_id)
+    skills = get_enabled_skills_for_config(app_config, user_id=user_id, skill_storage=skill_storage)
 
     if not skills and not disabled_skills and not skill_evolution_enabled:
         return ""
@@ -1117,19 +1129,24 @@ def _build_acp_section(*, app_config: AppConfig | None = None, bash_available: b
     if not agents:
         return ""
 
+    file_guidance = (
+        "use `ls`, `read_file`, or `bash cp` to retrieve output files\n"
+        "- To deliver ACP output to the user: copy from `/mnt/acp-workspace/<file>` to `/mnt/user-data/outputs/<file>` in one `bash` call that names the destination under `present`"
+        if bash_available
+        else "use `ls` and `read_file` to retrieve output files"
+    )
     return (
         "\n**ACP Agent Tasks (invoke_acp_agent):**\n"
         "- ACP agents (e.g. codex, claude_code) run in their own independent workspace — NOT in `/mnt/user-data/`\n"
         "- When writing prompts for ACP agents, describe the task only — do NOT reference `/mnt/user-data` paths\n"
-        f"- ACP agent results are accessible at `/mnt/acp-workspace/` (read-only) — use {'`ls`, `read_file`, or `bash cp`' if bash_available else '`ls` and `read_file`'} to retrieve output files\n"
-        "- To deliver ACP output to the user: copy from `/mnt/acp-workspace/<file>` to `/mnt/user-data/outputs/<file>` in one `bash` call that names the destination under `present`"
+        f"- ACP agent results are accessible at `/mnt/acp-workspace/` (read-only) — {file_guidance}"
     )
 
 
 USER_FILES_PROMPT_LINE = (
     "- User files: `/mnt/user-data/files` - The user's own files, kept across conversations (`ls` it to see what they have). "
     "Copy a file here only when they ask you to keep it; deliverables still go to `/mnt/user-data/outputs`. "
-    "To hand over a file that is already here, copy it to `/mnt/user-data/outputs` and name the copy under `present` in that same call\n"
+    "To hand over a file that is already here, save a copy in `/mnt/user-data/outputs` and present the output copy\n"
 )
 
 
@@ -1297,6 +1314,7 @@ def apply_prompt_template(
     agent_soul: str | None = None,
     available_skills: set[str] | None = None,
     app_config: AppConfig | None = None,
+    skill_storage: SkillStorage | None = None,
     deferred_names: frozenset[str] = frozenset(),
     mcp_routing_hints_section: str = "",
     user_id: str | None = None,
@@ -1368,6 +1386,7 @@ def apply_prompt_template(
         available_skills,
         app_config=app_config,
         user_id=user_id,
+        skill_storage=skill_storage,
         skill_names=skill_names,
     )
 
@@ -1423,6 +1442,7 @@ def apply_prompt_template(
             user_files_section=user_files_section,
             preinstalled_libraries=preinstalled_libraries_section(app_config.sandbox, bash_available=bash_available),
             workspace_scripts_guidance=workspace_scripts_guidance,
+            bash_presentation_guidance=("- When a `bash` command writes the deliverable, present it in that same call: name the files under `present` to validate their observed metadata and register them\n" if bash_available else ""),
             acp_section=acp_and_mounts_section,
         )
     else:

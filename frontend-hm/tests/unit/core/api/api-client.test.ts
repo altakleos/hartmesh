@@ -5,6 +5,7 @@ import {
   cancelActiveThreadRun,
   clearReconnectRun,
   getAPIClient,
+  injectCsrfHeader,
   isInactiveRunStreamError,
   isRunNotCancellableError,
   StreamReplayGapError,
@@ -1113,4 +1114,32 @@ test("a transport failure during thread creation does not repeat the write", asy
     getAPIClient().threads.create({ threadId: "case" }),
   ).rejects.toThrow();
   expect(fetchFn).toHaveBeenCalledTimes(1);
+});
+
+test("SDK requests carry the current login cookie and CSRF token on the deployment origin", () => {
+  const base = new URL("https://chat.example/api/langgraph/threads");
+  rs.stubGlobal("window", { location: { origin: base.origin } });
+  const browser = { cookie: "csrf_token=first" };
+  rs.stubGlobal("document", browser);
+  expect(injectCsrfHeader(base, { method: "GET" })).toMatchObject({
+    credentials: "include",
+  });
+  expect(
+    new Headers(injectCsrfHeader(base, { method: "POST" }).headers).get(
+      "X-CSRF-Token",
+    ),
+  ).toBe("first");
+  browser.cookie = "csrf_token=rotated";
+  expect(
+    new Headers(injectCsrfHeader(base, { method: "PATCH" }).headers).get(
+      "X-CSRF-Token",
+    ),
+  ).toBe("rotated");
+  const external = injectCsrfHeader(new URL("https://other.example"), {
+    method: "DELETE",
+    headers: { "X-CSRF-Token": "private", Accept: "application/json" },
+  });
+  expect(external.credentials).toBe("omit");
+  expect(new Headers(external.headers).get("X-CSRF-Token")).toBeNull();
+  expect(new Headers(external.headers).get("Accept")).toBe("application/json");
 });

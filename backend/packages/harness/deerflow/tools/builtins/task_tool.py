@@ -18,6 +18,7 @@ from langchain_core.messages import ToolMessage
 from langgraph.config import get_stream_writer
 from langgraph.types import Command
 
+from deerflow.agents.interaction_policy import resolve_run_interaction_policy
 from deerflow.agents.middlewares.receipt_verification import verify_receipt_citations
 from deerflow.authz.principal import normalize_authz_attributes
 from deerflow.community.ragflow.sources import cited_source_artifact
@@ -33,7 +34,7 @@ from deerflow.models.selection import authorize_selected_model
 from deerflow.runtime.user_context import resolve_runtime_user_id
 from deerflow.sandbox.security import LOCAL_BASH_SUBAGENT_DISABLED_MESSAGE, is_host_bash_allowed
 from deerflow.subagents import SubagentExecutor, get_available_subagent_names, get_subagent_config
-from deerflow.subagents.acceptance_checks import check_acceptance_criteria, render_acceptance_section
+from deerflow.subagents.acceptance_checks import check_acceptance_criteria_async, render_acceptance_section
 from deerflow.subagents.capacity import SubagentExecutionCapacity, configured_subagent_queue_timeout_seconds
 from deerflow.subagents.config import resolve_subagent_model_name
 from deerflow.subagents.context_snapshot import ParentContextSnapshot
@@ -872,9 +873,8 @@ async def task_tool(
       when the assignment has clear specialist or context-isolation benefit, or is
       one of several independent, non-overlapping tasks that can actually run in
       parallel.
-    - **bash**: Command execution specialist for running bash commands. This is only
-      available when host bash is explicitly allowed or when using an isolated shell
-      sandbox such as `AioSandboxProvider`. Use it only for a bounded shell workflow
+    - **bash**: Command execution specialist that requires an isolated sandbox provider
+      such as `AioSandboxProvider`. Use it only for a bounded shell workflow
       with clear context-isolation or independent-parallel benefit.
       Routine git, build, test, or deploy operations are not sufficient reason to delegate.
 
@@ -1170,6 +1170,11 @@ async def _execute_delegation(runtime, prompt, subagent_type, tool_call_id, *, a
     if parent_available_skills is not None:
         overrides["skills"] = _merge_skill_allowlists(list(parent_available_skills), config.skills)
 
+    # The Gateway admits interaction flags before publishing runtime context.
+    # Carry the parent's disabled tools into a child, including embedded runs.
+    policy = resolve_run_interaction_policy({"configurable": runtime.config.get("configurable", {}) if runtime else {}, "context": parent_context})
+    if policy.disabled_tool_names:
+        overrides["disallowed_tools"] = sorted(set(config.disallowed_tools or ()) | policy.disabled_tool_names)
     if overrides:
         config = replace(config, **overrides)
 
@@ -1407,8 +1412,10 @@ async def _execute_delegation(runtime, prompt, subagent_type, tool_call_id, *, a
                 acceptance_verdict = None
                 if acceptance_criteria:
                     try:
-                        acceptance_verdict = await asyncio.to_thread(
-                            check_acceptance_criteria,
+                        # The async entry point decides sandbox:execute on this
+                        # event loop (loop-affine providers must be constructed
+                        # here) and offloads the checklist itself.
+                        acceptance_verdict = await check_acceptance_criteria_async(
                             acceptance_criteria,
                             runtime=runtime,
                             thread_data=thread_data,

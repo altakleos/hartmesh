@@ -34,17 +34,19 @@ import { submissionCreated, submissionFailed } from "./submission-lifecycle";
  * share :func:`readCsrfCookie` and :const:`STATE_CHANGING_METHODS` so
  * the contract stays in lockstep.
  */
-function injectCsrfHeader(_url: URL, init: RequestInit): RequestInit {
-  if (!isStateChangingMethod(init.method ?? "GET")) {
-    return init;
+export function injectCsrfHeader(url: URL, init: RequestInit): RequestInit {
+  if (typeof window === "undefined" || url.origin !== window.location?.origin) {
+    const headers = new Headers(init.headers);
+    headers.delete("X-CSRF-Token");
+    return { ...init, headers, credentials: "omit" };
   }
+  const request: RequestInit = { ...init, credentials: "include" };
+  if (!isStateChangingMethod(init.method ?? "GET")) return request;
   const token = readCsrfCookie();
-  if (!token) return init;
+  if (!token) return request;
   const headers = new Headers(init.headers);
-  if (!headers.has("X-CSRF-Token")) {
-    headers.set("X-CSRF-Token", token);
-  }
-  return { ...init, headers };
+  if (!headers.has("X-CSRF-Token")) headers.set("X-CSRF-Token", token);
+  return { ...request, headers };
 }
 
 // Run statuses that have reached a terminal state where no further streaming

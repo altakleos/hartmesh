@@ -1,9 +1,13 @@
+import type { Model } from "@/core/models/types";
+import type { ReasoningEffort } from "@/core/threads/run-context";
+
 import {
   DEFAULT_LOCAL_SETTINGS,
   LOCAL_SETTINGS_KEY,
   THREAD_MODEL_KEY_PREFIX,
   getLocalSettings,
   getThreadModelName,
+  safeLocalStorage,
   saveLocalSettings,
   saveThreadModelName,
   type LocalSettings,
@@ -18,6 +22,8 @@ export type LocalSettingsSetter = <K extends keyof LocalSettings>(
 
 const listeners = new Set<Listener>();
 const threadModelNames = new Map<string, string | undefined>();
+const THREAD_EFFORT_KEY_PREFIX = "deerflow.thread-reasoning-effort.";
+const threadEfforts = new Map<string, string | undefined>();
 
 let baseSettings: LocalSettings = DEFAULT_LOCAL_SETTINGS;
 let baseSettingsLoaded = false;
@@ -71,6 +77,7 @@ function handleStorage(event: StorageEvent) {
   if (event.key === null) {
     baseSettings = getLocalSettings();
     threadModelNames.clear();
+    threadEfforts.clear();
     emitChange();
     return;
   }
@@ -81,6 +88,11 @@ function handleStorage(event: StorageEvent) {
     return;
   }
 
+  if (event.key.startsWith(THREAD_EFFORT_KEY_PREFIX)) {
+    threadEfforts.delete(event.key.slice(THREAD_EFFORT_KEY_PREFIX.length));
+    emitChange();
+    return;
+  }
   if (!event.key.startsWith(THREAD_MODEL_KEY_PREFIX)) {
     return;
   }
@@ -113,6 +125,48 @@ export function getThreadModelSnapshot(threadId: string): string | undefined {
   }
 
   return threadModelNames.get(threadId);
+}
+
+export function getThreadEffortOverride(
+  threadId?: string | null,
+): ReasoningEffort | undefined {
+  if (!threadId) return undefined;
+  const effort = threadEfforts.has(threadId)
+    ? threadEfforts.get(threadId)
+    : safeLocalStorage.getItem(THREAD_EFFORT_KEY_PREFIX + threadId);
+  return effort === "minimal" ||
+    effort === "low" ||
+    effort === "medium" ||
+    effort === "high"
+    ? effort
+    : undefined;
+}
+
+export function rememberThreadEffortChoice(
+  threadId: string,
+  effort: string | undefined,
+) {
+  const key = THREAD_EFFORT_KEY_PREFIX + threadId;
+  const saved =
+    effort === undefined
+      ? safeLocalStorage.removeItem(key)
+      : safeLocalStorage.setItem(key, effort);
+  if (saved) threadEfforts.delete(threadId);
+  else threadEfforts.set(threadId, effort);
+  emitChange();
+}
+
+/** Another chat may have resolved the shared model before this one sees the catalog. */
+export function reconcileThreadEffort(
+  threadId: string,
+  previousModel: unknown,
+  model: Model,
+) {
+  if (typeof previousModel !== "string") return;
+  const effort = getThreadEffortOverride(threadId);
+  if (!effort) return;
+  if (previousModel !== model.name || !model.supports_reasoning_effort)
+    rememberThreadEffortChoice(threadId, undefined);
 }
 
 export const updateLocalSettings: LocalSettingsSetter = (key, value) => {

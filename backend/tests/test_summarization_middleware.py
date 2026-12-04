@@ -117,6 +117,46 @@ def test_before_summarization_hook_receives_messages_before_compression() -> Non
     assert [message.content for message in result["messages"][1:]] == ["user-2", "assistant-2"]
 
 
+def test_before_summarization_hook_receives_the_imported_history_channel() -> None:
+    """Compaction removes the copied messages and their marks; the hook still learns the thread is a copy."""
+    captured: list[SummarizationEvent] = []
+    middleware = _middleware(before_summarization=[captured.append])
+
+    middleware.before_model({"messages": _messages(), "imported_history": "share"}, _runtime())
+    middleware.before_model({"messages": _messages()}, _runtime())
+
+    assert [event.imported_history for event in captured] == ["share", None]
+
+
+@pytest.mark.anyio
+async def test_abefore_summarization_hook_receives_the_imported_history_channel() -> None:
+    captured: list[SummarizationEvent] = []
+    middleware = _middleware(before_summarization=[captured.append])
+
+    await middleware.abefore_model({"messages": _messages(), "imported_history": "share"}, _runtime())
+
+    assert [event.imported_history for event in captured] == ["share"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("async_hook", [False, True])
+@pytest.mark.parametrize(("donor_mark", "source", "expected"), [({"shared_history": {}}, None, "share"), ({"deerflow_imported_history": "share"}, None, "share"), ({"shared_history": True}, "unresolved", "unresolved"), ({}, None, None)])
+async def test_compaction_keeps_copy_provenance_after_legacy_donor_turn_is_removed(async_hook, donor_mark, source, expected):
+    events = []
+    middleware = _middleware(before_summarization=[events.append])
+    messages = _messages()
+    messages[0] = messages[0].model_copy(update={"additional_kwargs": donor_mark})
+    state = {"messages": messages}
+    if source:
+        state["imported_history"] = source
+
+    result = await middleware.abefore_model(state, _runtime()) if async_hook else middleware.before_model(state, _runtime())
+
+    assert [message.content for message in result["messages"][1:]] == ["user-2", "assistant-2"]
+    assert result.get("imported_history") == expected
+    assert events[0].imported_history == expected
+
+
 def test_compaction_preserves_all_state_system_messages_in_order() -> None:
     """State-level instructions, including legacy untagged reminders, stay authoritative."""
     captured: list[SummarizationEvent] = []

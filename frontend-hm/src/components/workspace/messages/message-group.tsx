@@ -46,6 +46,7 @@ import {
   extractReasoningContentFromMessage,
   extractTextFromMessage,
 } from "@/core/messages/utils";
+import { stringArg } from "@/core/tools/utils";
 import { extractTitleFromMarkdown } from "@/core/utils/markdown";
 import { env } from "@/env";
 import { cn } from "@/lib/utils";
@@ -614,7 +615,7 @@ function ToolCall({
   runId,
   messageId,
   name,
-  args,
+  args: rawArgs,
   result,
   hasToolMessage,
   isLast = false,
@@ -641,6 +642,10 @@ function ToolCall({
   libraryPath?: string;
   threadId?: string;
 }) {
+  const args =
+    rawArgs && typeof rawArgs === "object" && !Array.isArray(rawArgs)
+      ? rawArgs
+      : {};
   const { t } = useI18n();
   const { setOpen, autoOpen, autoSelect, selectedArtifact, select } =
     useArtifacts();
@@ -840,7 +845,7 @@ function ToolCall({
       </ChainOfThoughtStep>
     );
   } else if (name === "web_fetch") {
-    const url = (args as { url: string })?.url;
+    const url = stringArg(args, "url");
     let title = url;
     if (typeof result === "string") {
       const potentialTitle = extractTitleFromMarkdown(result);
@@ -869,12 +874,9 @@ function ToolCall({
       </ChainOfThoughtStep>
     );
   } else if (name === "ls") {
-    let description: string | undefined = (args as { description: string })
-      ?.description;
-    if (!description) {
-      description = t.toolCalls.listFolder;
-    }
-    const path: string | undefined = (args as { path: string })?.path;
+    const description =
+      stringArg(args, "description") ?? t.toolCalls.listFolder;
+    const path: string | undefined = stringArg(args, "path");
     return (
       <ChainOfThoughtStep
         key={id}
@@ -889,12 +891,8 @@ function ToolCall({
       </ChainOfThoughtStep>
     );
   } else if (name === "read_file") {
-    let description: string | undefined = (args as { description: string })
-      ?.description;
-    if (!description) {
-      description = t.toolCalls.readFile;
-    }
-    const { path } = args as { path: string; content: string };
+    const description = stringArg(args, "description") ?? t.toolCalls.readFile;
+    const path = stringArg(args, "path");
     return (
       <ChainOfThoughtStep
         key={id}
@@ -909,11 +907,7 @@ function ToolCall({
       </ChainOfThoughtStep>
     );
   } else if (name === "write_file" || name === "str_replace") {
-    let description: string | undefined = (args as { description: string })
-      ?.description;
-    if (!description) {
-      description = t.toolCalls.writeFile;
-    }
+    const description = stringArg(args, "description") ?? t.toolCalls.writeFile;
 
     return (
       <ChainOfThoughtStep
@@ -943,8 +937,7 @@ function ToolCall({
       </ChainOfThoughtStep>
     );
   } else if (name === "bash") {
-    const description: string | undefined = (args as { description: string })
-      ?.description;
+    const description: string | undefined = stringArg(args, "description");
     if (!description) {
       return (
         <ChainOfThoughtStep
@@ -954,7 +947,7 @@ function ToolCall({
         />
       );
     }
-    const command: string | undefined = (args as { command: string })?.command;
+    const command = stringArg(args, "command");
     return (
       <ChainOfThoughtStep
         key={id}
@@ -1017,8 +1010,7 @@ function ToolCall({
       />
     );
   } else {
-    const description: string | undefined = (args as { description: string })
-      ?.description;
+    const description: string | undefined = stringArg(args, "description");
     return (
       <ChainOfThoughtStep
         key={id}

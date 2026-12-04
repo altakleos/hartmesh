@@ -472,3 +472,5 @@ HartMesh keeps per-tool-call abort authority. Pending Bash admission owns exact
 cancellation events through lock/permit waits, dispatch, recovery and cleanup;
 bounded abort-ID history is never the only pending-call fence. An uncertain
 Bash close quarantines further session creation until sandbox recycle.
+
+On cancellation, interrupt every marked process group before terminating children so the shell cannot continue to the next command. Bound egress denial history, preserve surfaced undecided requests, and deny when the policy database cannot be read. Record a denial best effort. A failed journal write must still return a denial.

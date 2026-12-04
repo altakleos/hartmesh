@@ -423,7 +423,7 @@ class ThreadMetaRepository(ThreadMetaStore):
                 return
             if not await self._check_ownership(session, thread_id, resolved_user_id, mutation=True):
                 return
-            await session.execute(update(ThreadMetaRow).where(ThreadMetaRow.thread_id == thread_id).values(status=status, updated_at=datetime.now(UTC)))
+            await session.execute(update(ThreadMetaRow).where(ThreadMetaRow.thread_id == thread_id, ThreadMetaRow.user_id == row.user_id).values(status=status, updated_at=datetime.now(UTC)))
             await session.commit()
 
     async def update_metadata(

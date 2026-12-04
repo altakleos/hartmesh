@@ -466,6 +466,12 @@ export default function AgentChatPage() {
                     threadId={threadId}
                     draftThreadId={isNewThread ? "new" : threadId}
                     draftAgentName={agent_name}
+                    agentReasoning={
+                      isNewThread ||
+                      threadMetadata.data?.agent_instance === null
+                        ? agent
+                        : undefined
+                    }
                     defaultModelName={agent?.model}
                     defaultModelLoading={isAgentLoading}
                     autoFocus={isWelcomeMode}
