@@ -531,7 +531,7 @@ the compatibility requirement or dependent capability.
 | 289 | `196df841b` | Defer | The upstream attachment-upload-session cache is absent from the HartMesh product tree. Port weak file retention with the cache feature if that session implementation is adopted. |
 | 290 | `c3c95fa7b` | Adapt | Generation-fence in-flight catalog refreshes after invalidation, including global and per-user projections affected by admin skill toggles. |
 | 291 | `dbaaa1d9c` | Adopt | Retry Slack 429s at their actual attachment upload stage with a bound and Retry-After, preserving accepted operations and ambiguous outcomes. |
-| 292 | `4d0ed05a5` | Adapt | Add bounded fetch output and dynamic/iframe hints to the research workflow. Preserve endpoint restrictions and budgets during escalation. |
+| 292 | `4d0ed05a5` | Adapt | Cap extracted Markdown at the configured character count, append a bounded truncation notice and include retained and original counts in the tool metadata. Supply dynamic page and iframe hints while preserving endpoint restrictions and escalation budgets. |
 | 293 | `302ff6adf` | Adapt | Resolve the support bundle's runtime configuration with Gateway precedence while preserving diagnostic redaction. |
 | 294 | `e50247a8a` | Defer | Automatic stale closure changes HartMesh issue and PR governance. It needs a HartMesh maintenance policy before activating the upstream workflow. |
 | 295 | `f5af6a7de` | Defer | Thread case encoding includes a real Gateway startup migration of directories and changes the provisioner host path. Require ordinary-thread migration, backed/mounted-path exclusion, shared storage and rollback qualification first. |
