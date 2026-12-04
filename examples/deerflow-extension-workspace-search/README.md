@@ -5,6 +5,9 @@ provides title search, permission checks, highlighted excerpts and deep links;
 this package maintains the rebuildable message index. Requires a host with the
 extension-api 0.2.12 workspace search contribution.
 
+For a PostgreSQL upgrade, follow the
+[coordinated restart steps](../../docs/guide/workspace.md#postgresql-upgrade).
+
 From the repository root, install through the existing extension manager:
 
 ```sh
@@ -60,6 +63,10 @@ threads are seeded through the host history-migration reservation before
 indexing. SQL membership checks use batches of 250 thread IDs. Clean SQLite
 FTS projections survive restart; literal-fallback writes mark the projection
 dirty and the next FTS-capable startup repairs it.
+
+Concurrent refreshes publish against the owner and thread revision they
+observed. A refresh that falls behind another writer leaves the newer index
+intact and checks the current transcript on the next poll.
 
 Title matching keeps Python Unicode casefold semantics across SQL dialects,
 including German sharp-s. It scans metadata in batches of 200 and stops once

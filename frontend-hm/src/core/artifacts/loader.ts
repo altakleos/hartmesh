@@ -76,6 +76,7 @@ type ArtifactLoadOptions = {
 };
 
 type LoadedArtifactContent = {
+  svgImageUrl?: string;
   content: string;
   url: string;
   sha256: string | undefined;
@@ -262,7 +263,17 @@ async function readArtifactContent({
     // point instead of fabricating U+FFFD at the range boundary.
     let content: string;
     try {
-      content = new TextDecoder("utf-8", {
+      const bom =
+        resolveStoredArtifactLanguage(filepath) === "svg" && bytes.length >= 2
+          ? new DataView(
+              bytes.buffer,
+              bytes.byteOffset,
+              bytes.byteLength,
+            ).getUint16(0)
+          : 0;
+      const encoding =
+        bom === 0xfffe ? "utf-16le" : bom === 0xfeff ? "utf-16be" : "utf-8";
+      content = new TextDecoder(encoding, {
         fatal: isArtifactViewPath(filepath) || presentation !== undefined,
       }).decode(bytes, { stream: truncated });
     } catch (error) {
@@ -304,9 +315,21 @@ async function readArtifactContent({
     ) {
       return loadSourcePreview();
     }
+    let svgImageUrl: string | undefined;
+    if (
+      !projected &&
+      !truncated &&
+      resolveStoredArtifactLanguage(filepath) === "svg"
+    ) {
+      let binary = "";
+      for (let start = 0; start < bytes.length; start += 0x8000)
+        binary += String.fromCharCode(...bytes.subarray(start, start + 0x8000));
+      svgImageUrl = `data:image/svg+xml;base64,${btoa(binary)}`;
+    }
     return {
       content,
       url,
+      svgImageUrl,
       sha256,
       projected,
       truncated,

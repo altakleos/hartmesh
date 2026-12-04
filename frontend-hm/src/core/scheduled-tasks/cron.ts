@@ -28,6 +28,31 @@ export type ScheduleFormState = {
   timezone: string;
 };
 
+export function storedScheduleSpec(task: {
+  schedule_type: "once" | "cron";
+  schedule_spec: unknown;
+}): { cron?: string; run_at?: string } {
+  const spec = task.schedule_spec;
+  if (!spec || typeof spec !== "object") return {};
+  if (
+    task.schedule_type === "cron" &&
+    "cron" in spec &&
+    typeof spec.cron === "string" &&
+    spec.cron.trim()
+  ) {
+    return { cron: spec.cron };
+  }
+  if (
+    task.schedule_type === "once" &&
+    "run_at" in spec &&
+    typeof spec.run_at === "string" &&
+    spec.run_at.trim()
+  ) {
+    return { run_at: spec.run_at };
+  }
+  return {};
+}
+
 export type ScheduleLocale = "en" | "zh";
 
 export const WEEKDAYS: Weekday[] = [
@@ -305,13 +330,25 @@ export function zonedLocalToUtcIso(
  * Inverse of `zonedLocalToUtcIso`: render a stored UTC ISO as the datetime-local
  * wall value ("YYYY-MM-DDTHH:mm") in `timezone`. Used when editing a one-time task.
  */
+export function normalizeScheduleOffset(iso: string): string {
+  // Python accepts hour-only offsets and comma fractions. Convert the explicit
+  // timestamp into a form that browser Date implementations agree on.
+  return iso
+    .trim()
+    .replace(
+      /^(\d{4}-\d{2}-\d{2})[T ](\d{2})(?::(\d{2}))?(?::(\d{2}))?(?:[.,](\d+))?([+-]\d{2})$/,
+      (_, day, hh, mm, ss, fraction, offset) =>
+        `${day}T${hh}:${mm ?? "00"}:${ss ?? "00"}${fraction ? "." + fraction : ""}${offset}:00`,
+    );
+}
+
 export function utcToZonedLocalInput(iso: string, timezone: string): string {
   const wall = localWallTime.exec(iso.trim());
   if (wall) {
     const [, date, hour = "00", minute = "00", second, fraction] = wall;
     return `${date}T${hour}:${minute}${second || fraction ? ":" + (second ?? "00") : ""}${fraction ? "." + fraction : ""}`;
   }
-  const d = new Date(iso);
+  const d = new Date(normalizeScheduleOffset(iso));
   if (Number.isNaN(d.getTime())) {
     return "";
   }

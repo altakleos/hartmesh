@@ -7,8 +7,10 @@ The preceding merge and reference frontend were pinned at
 `ea1833bd7a04eba2a5d6989eaf03790e6a2496b0`. This run fixes the upstream
 target at `0f270dfc5b21a66f8489ceffd23da658195da226`.
 The table accounts for all 325 incoming commits in reverse topological order.
-Each disposition describes the intended treatment. The progress entries
-identify which rows have implementation and test evidence.
+Its dispositions cover 108 direct adoptions, 173 adaptations, six improvements
+already provided by HartMesh and 38 deferrals. Each row explains its scope,
+including any held parts of an adaptation. The progress entries identify
+the implementation and test evidence.
 
 1. **Gateway, runtime and provider reliability (rows 1–7).** [PR #683](https://github.com/altakleos/hartmesh/pull/683)
    incorporates upstream through `1e554721471e1df5cbbdf3224ba15d001a597efd`.
@@ -142,10 +144,60 @@ identify which rows have implementation and test evidence.
    offset during the repeated hour at the end of daylight saving time.
    Independent branch tests passed 22 cases, including cleanup when owner
    lookup fails after files were published.
-5. **Deployment and product changes.** Review ingress and broker credential
-   scope, the product login and model permissions, upstream reference provenance
-   and applicable ports to the product frontend. Review the final integration
-   against the complete source interval and qualify its tree in CI.
+5. **Deployment and product changes (rows 217–325).** The final upstream
+   parent is `0f270dfc5b21a66f8489ceffd23da658195da226` and the reference
+   frontend tree is `91f870b9602e7510432caf2eb301e7dead07206b`.
+   The Helm upgrade, credentials, names, mounts and ingress checks passed 28
+   cases locally. Two volume-reopen cases and the single-host Compose database
+   permission check require hosted Docker. Short dotted or numeric-leading
+   release names use a DNS-safe hashed Service name while the installed
+   credential Secret keeps its original name.
+   Provisioner rollback and orphan cleanup require the Pod's identity and
+   resource version. Only canonical sandbox Pods are eligible. Kubernetes
+   failures expose a fixed error category or HTTP status. Four failing
+   regressions passed after the correction, as did the full 158-case
+   provisioner and Kubernetes TLS selection. Independent review found two
+   more cases where a new or adopted Pod could report Running without a UID.
+   Both now require a confirmed identity. All 261 provisioner tests passed on
+   normal disk. Three failing Compose diagnostics
+   reproduced credential exposure. All 30 mocked launcher cases passed after
+   removing raw dotenv diagnostics.
+   The checked-in examples supply 18 documentation manifests with validated
+   optional icons and categories. The upstream-only postmortem example and
+   marketing gallery remain outside the installed HartMesh catalog. SQLite's
+   optimized search projection now supplies the stored owner to identify
+   legacy default-user TUI threads without rewriting named-agent routes.
+   The workspace-search, extension registry, retrieval and TUI selections
+   passed 151 cases with the file-sync test shim and two PostgreSQL skips.
+   A late writer could replace a peer's newer message index both on first
+   publication and on update. The SQL transaction now compares the observed
+   owner/thread revision before replacing any documents.
+   The workspace snapshot selection passed 55 cases, including link retargets
+   and bounded text capture. Wizard, support bundle and CI contract checks
+   passed 246 cases, and 39 mocked production log and selection checks passed.
+   Independent review covered the provider-specific subagent skill views,
+   managed workspaces and current grants on repeated slash-skill activation.
+   Local checks passed 1,471 provider/workspace cases, 1,322 file and search
+   cases and 883 public-skill cases, with 2, 16 and 3 conditional skips.
+   All seven changed public skill packages passed the repository policy using
+   the two existing trusted skill-creator subprocess waivers. The runtime
+   selection passed 2,021 cases with 121 skips. A separate Console, thread
+   usage and feature selection passed 75 with ten skips. All 23 blocking-I/O
+   router tests passed, including off-loop pricing reads with a mock SQLite
+   session. The final product unit suite passed 3,850 tests across 396 files.
+   Eight Chromium scenarios verified mobile/resized artifact panels, opaque
+   HTML previews, chat reconnection, browser notifications and sidecar chat
+   visibility. Eighty-two focused product cases covered the final UI changes.
+   The full five affected browser specs passed all 27 cases at their existing
+   deadlines after their sidecar fixture served the terminal stream when the
+   client reconnected. Product lint and TypeScript passed.
+   For the selected configuration, shared support bundles and their optional
+   doctor output retain useful file, section and syntax locations without
+   quoting raw malformed values. All 343 support, doctor and encoding cases
+   passed independently. Backend lint and formatting passed for 4,728 files.
+   The extracted WebSocket checks passed the existing account, sign-on-only,
+   setup and managed-conversation tests, including signed session tokens.
+   That selection passed 87 cases with 16 optional database skips.
 
 ## Earlier decisions revisited
 

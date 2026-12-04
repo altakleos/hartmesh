@@ -20,7 +20,7 @@ def setup_checkout(tmp_path: Path) -> Path:
     scripts = tmp_path / "scripts"
     scripts.mkdir()
     # HartMesh's wizard seeds frontend-hm/.env through scripts/frontend_env.py.
-    for name in ("doctor.py", "setup_wizard.py", "frontend_env.py"):
+    for name in ("doctor.py", "config_diagnostics.py", "setup_wizard.py", "frontend_env.py"):
         shutil.copyfile(REPO_ROOT / "scripts" / name, scripts / name)
     shutil.copytree(REPO_ROOT / "scripts" / "wizard", scripts / "wizard")
     (tmp_path / ".env.example").write_text("# test environment\n", encoding="utf-8")

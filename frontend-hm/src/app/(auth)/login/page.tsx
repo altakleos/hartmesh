@@ -57,8 +57,9 @@ export default function LoginPage() {
   );
   const [error, setError] = useState(
     errorParam && errorParam !== "no_seats_left"
-      ? (t.login.errors[errorParam as keyof typeof t.login.errors] ??
-          t.login.authFailed)
+      ? Object.hasOwn(t.login.errors, errorParam)
+        ? t.login.errors[errorParam as keyof typeof t.login.errors]
+        : t.login.authFailed
       : "",
   );
   // Soft hint shown after a failed login when SSO is configured: an SSO-only
@@ -299,10 +300,11 @@ export default function LoginPage() {
             {noSeatsError
               ? t.auth.noSeats
               : ((errorParam &&
-                  t.login.signOnOnlyErrors[
-                    errorParam as keyof typeof t.login.signOnOnlyErrors
-                  ]) ??
-                error)}
+                Object.hasOwn(t.login.signOnOnlyErrors, errorParam)
+                  ? t.login.signOnOnlyErrors[
+                      errorParam as keyof typeof t.login.signOnOnlyErrors
+                    ]
+                  : undefined) ?? error)}
           </p>
         )}
 

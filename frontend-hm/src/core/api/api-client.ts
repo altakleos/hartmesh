@@ -350,7 +350,7 @@ async function fetchWithThreadReadRetry(
 }
 
 function createCompatibleClient(isMock?: boolean): LangGraphClient {
-  if (isStaticWebsiteOnly() && !isMock) {
+  if (isStaticWebsiteOnly()) {
     return createStaticClient();
   }
 
@@ -520,6 +520,7 @@ function createStaticClient(): LangGraphClient {
   }) as typeof client.threads.update;
 
   client.runs.list = (async () => []) as typeof client.runs.list;
+  client.runs.cancel = (async () => undefined) as typeof client.runs.cancel;
   client.runs.stream = async function* () {
     /* empty */
   } as typeof client.runs.stream;
@@ -532,7 +533,11 @@ function createStaticClient(): LangGraphClient {
 
 const _clients = new Map<string, LangGraphClient>();
 export function getAPIClient(isMock?: boolean): LangGraphClient {
-  const cacheKey = isMock ? "mock" : "default";
+  const cacheKey = isStaticWebsiteOnly()
+    ? "static"
+    : isMock
+      ? "mock"
+      : "default";
   let client = _clients.get(cacheKey);
 
   if (!client) {

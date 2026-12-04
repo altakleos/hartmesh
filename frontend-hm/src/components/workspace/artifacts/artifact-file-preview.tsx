@@ -129,6 +129,7 @@ export function ArtifactDownloadFallback({
 }
 
 export function ArtifactFilePreview({
+  svgImageUrl,
   content,
   language,
   scrollKey,
@@ -136,6 +137,7 @@ export function ArtifactFilePreview({
   onTextSelection,
 }: {
   content: string;
+  svgImageUrl?: string;
   language: string;
   scrollKey: string;
   url?: string;
@@ -226,6 +228,16 @@ export function ArtifactFilePreview({
     };
   }, [content, language, scrollKey, url]);
 
+  if (language === "svg" && svgImageUrl) {
+    // The image decoding context keeps SVG script and navigation inactive.
+    return (
+      <img
+        alt={scrollKey}
+        className="size-full object-contain"
+        src={svgImageUrl}
+      />
+    );
+  }
   if (language === "markdown") {
     return (
       <div

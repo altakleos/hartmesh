@@ -287,12 +287,12 @@ async def test_checkpoint_branch_retains_instance_and_never_clones_requester_wor
 
 @pytest.mark.asyncio
 async def test_browser_socket_ownership_cannot_reopen_requester_sessions_for_bound_chats(instances):
-    from app.gateway.routers.browser import _browser_thread_owned_by
+    from app.gateway.stream_auth import thread_owned_by
 
     agents, authority, threads, sf = await conversations(instances)
     agent = await create(agents)
     chat = await authority.create(actor=ALICE, instance_id=agent.id, creation_id=operation())
-    assert not await _browser_thread_owned_by(threads, chat["thread_id"], "alice")
+    assert not await thread_owned_by(threads, chat["thread_id"], "alice")
 
 
 @pytest.mark.asyncio

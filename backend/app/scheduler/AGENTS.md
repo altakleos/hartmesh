@@ -34,3 +34,9 @@ A `success` run that carries a stop reason (a guard's, or the sandbox refusal's
 passes that reason on: `finalize_occurrence` decides, so recovery reads the run
 the same way ([lifecycle](../../packages/harness/deerflow/persistence/AGENTS.md#scheduled-task-lifecycle)).
 See test_scheduled_capacity_admission.py.
+
+A delayed launch carries the occurrence ID, lease owner and attempt generation
+through Gateway admission. Validate them in the transaction that creates the
+run. Serialize on the occurrence before the run change clock. Expired queued
+heads yield to eligible work. Running occurrences and pending execution
+retirement retain the physical conversation until settled.

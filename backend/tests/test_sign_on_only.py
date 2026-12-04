@@ -240,7 +240,7 @@ def test_every_other_path_that_resolves_a_user_applies_the_same_rule(users_db, m
     """The browser WebSocket and the LangGraph auth hook resolve a cookie outside the middleware."""
     from app.gateway.auth import create_access_token
     from app.gateway.deps import get_local_provider
-    from app.gateway.routers.browser import _authenticate_ws
+    from app.gateway.stream_auth import _authenticate_ws
 
     local = _client(monkeypatch, _local_config())
     assert local.post("/api/v1/auth/initialize", json=_ADMIN).status_code == 201

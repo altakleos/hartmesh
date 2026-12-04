@@ -33,7 +33,7 @@ export function extractCitationSources(markdown: string): CitationSource[] {
   for (const match of searchable.matchAll(CITATION_LINK_RE)) {
     const rawTitle = (match[1] ?? "").trim();
     const rawUrl = match[2] ?? "";
-    const url = normalizeUrl(rawUrl);
+    const url = normalizeCitationUrl(rawUrl);
     if (!url) {
       continue;
     }
@@ -82,7 +82,7 @@ function normalizeTitle(title: string, domain: string): string {
   return compact;
 }
 
-function normalizeUrl(value: string): string | null {
+export function normalizeCitationUrl(value: string): string | null {
   try {
     const url = new URL(value);
     if (url.protocol !== "http:" && url.protocol !== "https:") {

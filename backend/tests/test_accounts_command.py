@@ -211,7 +211,7 @@ def test_a_disabled_account_is_refused_by_the_browser_websocket_and_the_langgrap
     from app.gateway.auth import create_access_token
     from app.gateway.auth.config import AuthConfig, set_auth_config
     from app.gateway.langgraph_auth import authenticate
-    from app.gateway.routers.browser import _authenticate_ws
+    from app.gateway.stream_auth import _authenticate_ws
     from deerflow.config.app_config import AppConfig
     from deerflow.config.sandbox_config import SandboxConfig
 

@@ -47,7 +47,7 @@ from deerflow.community.warm_pool_lifecycle import (
     IDLE_CHECK_INTERVAL as _SHARED_IDLE_CHECK_INTERVAL,
 )
 from deerflow.config import get_app_config
-from deerflow.config.paths import VIRTUAL_PATH_PREFIX, get_paths, join_host_path
+from deerflow.config.paths import VIRTUAL_PATH_PREFIX, SkillSandboxScope, get_paths, join_host_path, sandbox_data_thread_id
 from deerflow.constants import DEFAULT_SKILLS_CONTAINER_PATH
 from deerflow.integrations.lark_cli import INTEGRATION_ID as LARK_CLI_INTEGRATION_ID
 from deerflow.integrations.lark_cli import (
@@ -78,7 +78,7 @@ from deerflow.runtime.turn_phases import (
 from deerflow.runtime.user_context import get_effective_user_id
 from deerflow.sandbox.acquire_serialization import AcquireSerializer
 from deerflow.sandbox.admission import ProviderAdmission
-from deerflow.sandbox.exceptions import SandboxCapacityExceededError, SandboxRuntimeAdmissionError
+from deerflow.sandbox.exceptions import SandboxCapacityExceededError, SandboxRuntimeAdmissionError, SandboxRuntimeError
 from deerflow.sandbox.identity import derive_sandbox_scope_token
 from deerflow.sandbox.lease import cleanup_unheld_sandbox, discard_sandbox_lease_manager, get_sandbox_lease_manager, run_sync_lifecycle_operation
 from deerflow.sandbox.sandbox import Sandbox
@@ -1748,7 +1748,10 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
 
     @staticmethod
     def _thread_skill_projection_active(thread_id: str, user_id: str) -> bool:
-        return get_paths().thread_skills_view_dir(thread_id, user_id=user_id).exists()
+        active = get_paths().thread_skills_view_dir(thread_id, user_id=user_id).exists()
+        if isinstance(thread_id, SkillSandboxScope) and not active:
+            raise SandboxRuntimeError("The isolated sandbox skill projection is missing")
+        return active
 
     @staticmethod
     def _policy_scoped_sandbox_id(
@@ -2038,6 +2041,8 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
                 )
             )
         except Exception as e:
+            if isinstance(thread_id, SkillSandboxScope):
+                raise
             logger.warning("Could not setup skills mounts: %s", e)
 
         return mounts
@@ -3400,10 +3405,11 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
 
             # One identity across policy IDs; preparing a lock never creates
             # data directories before the cross-process creation fence is held.
-            return conversation_lock_path(paths, thread_id, user_id=user_id)
+            return conversation_lock_path(paths, sandbox_data_thread_id(thread_id), user_id=user_id)
         else:
-            paths.ensure_thread_dirs(thread_id, user_id=user_id)
-            root = paths.thread_dir(thread_id, user_id=user_id)
+            logical_id = sandbox_data_thread_id(thread_id)
+            paths.ensure_thread_dirs(logical_id, user_id=user_id)
+            root = paths.thread_dir(logical_id, user_id=user_id)
         return root / f"{sandbox_id}.lock"
 
     def _storage_host(self):

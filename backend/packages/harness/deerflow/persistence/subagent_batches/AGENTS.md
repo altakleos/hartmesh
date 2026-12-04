@@ -30,3 +30,9 @@ under the existing batch-before-run lock. Keep actor IDs out of the projection.
 Run `tests/test_bound_batch_lifecycle.py` on SQLite and PostgreSQL for changes
 to admission, cancellation, recovery or item ownership. Ordinary and previous
 reader controls are in `tests/test_batch_scope_repository.py`.
+
+A submission's durable call identity and request digest distinguish a replay
+from changed work. Reauthorize a managed replay against its original owner,
+thread, incarnation and execution grant. Ordinary workers account for tokens on
+each item attempt at its recorded model and time. Managed conversation helpers
+already report usage through the owning run journal.

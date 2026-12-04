@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 
 from deerflow.config import get_app_config
 from deerflow.reflection import resolve_class
+from deerflow.sandbox.exceptions import SandboxRuntimeError
 from deerflow.sandbox.lease import run_sync_lifecycle_operation
 from deerflow.sandbox.sandbox import Sandbox
 
@@ -45,6 +46,24 @@ class SandboxProvider(ABC):
             self._register_signal_handlers()
         else:
             self._signal_handlers_deferred = True
+
+    def require_isolated_skill_scope(self) -> None:
+        """Require isolation and a live workspace shared with the thread sandbox."""
+        from deerflow.agent_instances.runtime import current_environment
+        from deerflow.config.paths import get_paths
+        from deerflow.spaces.chat_paths import ChatStoragePaths
+
+        provider_name = type(self).__name__
+        if current_environment() is not None or isinstance(get_paths(), ChatStoragePaths) or getattr(self, "requires_chat_storage_validation", False) is True:
+            raise SandboxRuntimeError("Attached workspaces require the current conversation's admitted skill projection")
+        if not self.supports_agent_skill_isolation:
+            raise SandboxRuntimeError(f"Sandbox provider {provider_name} cannot enforce subagent skill filesystem isolation")
+        if not self.uses_thread_data_mounts:
+            raise SandboxRuntimeError(
+                f"Sandbox provider {provider_name} cannot share the thread workspace with a separate subagent skill view. "
+                "For a task with a live lead using the default shared skill catalog, configure an explicit matching skills list on the lead to reuse its sandbox. "
+                "For request-scoped skill storage or separate skill views, use a provider with shared thread storage."
+            )
 
     @contextmanager
     def gateway_signal_handlers(self) -> Iterator[None]:

@@ -397,7 +397,7 @@ continuation manifests or duplicate baseline/evidence pipelines.
 python -m pip install -r tests/skills/requirements.txt
 python -m pytest tests/skills -q
 
-# Focused backend regression in an already prepared environment
+# Focused backend regression in a prepared environment (hosted CI uses 16 core shards)
 cd backend
 PYTHONPATH=. uv run --no-sync pytest tests/test_<feature>.py -q
 

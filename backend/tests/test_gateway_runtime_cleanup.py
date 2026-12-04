@@ -44,7 +44,7 @@ def _extract_nginx_location_block(content: str, location: str) -> str:
 
 
 def _assert_frontend_upgrade_header_is_conditional(content: str) -> None:
-    frontend_block = _extract_nginx_location_block(content, "/")
+    frontend_block = extract_location_block(content, "/")
 
     assert "map $http_upgrade $connection_upgrade" in content
     assert "proxy_set_header Upgrade $http_upgrade;" in frontend_block
@@ -145,6 +145,13 @@ def test_nginx_routes_official_langgraph_prefix_to_gateway_api():
         assert "proxy_pass http://langgraph" not in content
         assert "rewrite ^/api/langgraph/(.*) /api/$1 break;" in content
         assert "proxy_pass http://gateway" in content or "proxy_pass http://$gateway_upstream" in content
+
+
+@pytest.mark.parametrize("path", NGINX_CONFIGS)
+def test_nginx_keeps_the_provisioner_internal(path: str):
+    config = _read(path)
+    assert not re.search(r"^\s*(?:proxy_pass|set|server)\s+[^;#\n]*provisioner", config, re.M)
+    assert re.search(r"^\s*proxy_pass http://\$?gateway(?:_upstream)?;", extract_location_block(config, "/api/"), re.M)
 
 
 def test_nginx_defers_cors_to_gateway_allowlist():

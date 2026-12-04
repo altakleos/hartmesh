@@ -563,3 +563,13 @@ Memory stream writers recheck the captured generation after acquiring its condit
 Checkpoint history pages preserve canonical ordering. Version history keys even in operator-specified Redis namespaces. Thread deletion purges previous-format entries from that namespace, or the corresponding legacy default namespace.
 
 The worker accepts a step-limit completion only from its own terminal checkpoint. Normal file delivery, journal settlement and producer ownership checks still apply. A batched event may retry only when the store proves it did not commit.
+
+Gateway SQL checkpoint creation and deletion share a storage transaction fence
+through the configured saver, including the capture and cache wrappers. Recheck
+admission after staging a seed and before commit. Purge the history cache after
+deletion. These storage maintenance operations require Gateway lifecycle
+authority. Captured graphs write through their supervised savers.
+
+Closing a stream bridge stops new publications and subscriptions. Recheck
+closure after an awaited cursor lookup. When a Redis bridge borrows its client,
+it retires its producers and leaves that client's lifetime with its owner.

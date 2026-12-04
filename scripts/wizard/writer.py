@@ -190,6 +190,7 @@ def build_minimal_config(
     web_fetch_extra_config: dict | None = None,
     sandbox_use: str = "deerflow.sandbox.local:LocalSandboxProvider",
     allow_host_bash: bool = False,
+    sandbox_env_vars: list[str] | tuple[str, ...] | None = None,
     include_bash_tool: bool = False,
     include_write_tools: bool = True,
     channel_connection_providers: list[str] | None = None,
@@ -241,6 +242,12 @@ def build_minimal_config(
         sandbox_config["allow_host_bash"] = allow_host_bash
     else:
         sandbox_config.pop("allow_host_bash", None)
+    if sandbox_env_vars:
+        existing_env = sandbox_config.get("environment")
+        sandbox_env = dict(existing_env) if isinstance(existing_env, dict) else {}
+        for var_name in sandbox_env_vars:
+            sandbox_env[var_name] = f"${var_name}"
+        sandbox_config["environment"] = sandbox_env
     data["sandbox"] = sandbox_config
     if channel_connection_providers is not None:
         data["channel_connections"] = _build_channel_connections_config(channel_connection_providers)
@@ -273,6 +280,7 @@ def write_config_yaml(
     web_fetch_extra_config: dict | None = None,
     sandbox_use: str = "deerflow.sandbox.local:LocalSandboxProvider",
     allow_host_bash: bool = False,
+    sandbox_env_vars: list[str] | tuple[str, ...] | None = None,
     include_bash_tool: bool = False,
     include_write_tools: bool = True,
     channel_connection_providers: list[str] | None = None,
@@ -308,6 +316,7 @@ def write_config_yaml(
         web_fetch_extra_config=web_fetch_extra_config,
         sandbox_use=sandbox_use,
         allow_host_bash=allow_host_bash,
+        sandbox_env_vars=sandbox_env_vars,
         include_bash_tool=include_bash_tool,
         include_write_tools=include_write_tools,
         channel_connection_providers=channel_connection_providers,

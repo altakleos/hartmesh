@@ -31,11 +31,9 @@ https://github.com/user-attachments/assets/a8bcadc4-e040-4cf2-8fda-dd768b999c18
 
 - [**LLM Space**](https://github.com/deer-flow/llm-space) - 认识 DeerFlow 背后的秘密武器——一款桌面工具，用于原型化 agent 想法、检查 harness 的每个步骤、回放失败用例并基准测试性能。
 
-## 字节跳动火山引擎方舟 Coding Plan
+## BytePlus Agent Plan 与火山引擎方舟 Coding Plan
 
-- 我们推荐使用 Doubao-Seed-2.0-Code、DeepSeek v3.2 和 Kimi 2.5 运行 DeerFlow
-- [现在就加入 Coding Plan](https://www.volcengine.com/activity/codingplan?utm_campaign=deer_flow&utm_content=deer_flow&utm_medium=devrel&utm_source=OWO&utm_term=deer_flow)
-- [海外地区的开发者请点击这里](https://www.byteplus.com/en/activity/codingplan?utm_campaign=deer_flow&utm_content=deer_flow&utm_medium=devrel&utm_source=OWO&utm_term=deer_flow)
+安装向导提供可选的 BytePlus 模型预设。图像、幻灯片和视频技能使用同一密钥时需要单独启用。启用后，所有已配置沙箱中的命令都可读取此密钥。参见[模型配置](backend/docs/CONFIGURATION.md)。
 
 ## InfoQuest
 
@@ -54,7 +52,7 @@ DeerFlow 新近集成了 BytePlus 自研的智能搜索与抓取工具集——[
 - [🦌 DeerFlow - 2.0](#-deerflow---20)
   - [官网](#官网)
   - [姐妹项目](#姐妹项目)
-  - [字节跳动火山引擎方舟 Coding Plan](#字节跳动火山引擎方舟-coding-plan)
+  - [BytePlus Agent Plan 与火山引擎方舟 Coding Plan](#byteplus-agent-plan-与火山引擎方舟-coding-plan)
   - [InfoQuest](#infoquest)
   - [目录](#目录)
   - [一句话交给 Coding Agent 安装](#一句话交给-coding-agent-安装)
@@ -186,6 +184,14 @@ YAML 同名模型优先，已有任务保留原配置快照。托管模型使用
        model: claude-sonnet-4-6
        api_key: $OPPER_API_KEY
        base_url: https://api.opper.ai/v3/compat
+
+     - name: nvidia-nemotron-3.5-super-vl
+       display_name: Nemotron 3.5 Super VL 120B (NVIDIA NIM)
+       use: langchain_openai:ChatOpenAI
+       model: nvidia/nemotron-3.5-super-vl-120b-a12b
+       api_key: $NVIDIA_API_KEY
+       base_url: https://integrate.api.nvidia.com/v1
+       supports_vision: true
 
      - name: api-route-gpt-6.1-sol
        display_name: GPT 6.1 Sol (API Route)

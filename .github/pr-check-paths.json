@@ -174,7 +174,11 @@
     "backend/app/gateway/routers/search.py"
   ],
   "validate-chart.yml": [
+    "backend/tests/test_deploy_env_file.py",
+    "backend/tests/test_helm_upgrades_and_mounts.py",
     "deploy/helm/deer-flow/**",
+    "docker/docker-compose.postgres.yaml",
+    "docker/postgres-init.sql",
     "config.example.yaml",
     ".github/workflows/chart.yaml",
     "scripts/check_config_version.sh",

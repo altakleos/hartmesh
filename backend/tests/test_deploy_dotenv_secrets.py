@@ -57,7 +57,7 @@ case " $* " in
     for arg in "$@"; do printf "%s\\n" "$arg"; done > "$CAPTURE_CONFIG_ARGS"
     cat > "$CAPTURE_CONFIG_STDIN"
     if [ -n "${REAL_DOCKER:-}" ]; then exec "$REAL_DOCKER" "$@" < "$CAPTURE_CONFIG_STDIN"; fi
-    if [ "${FAKE_COMPOSE_CONFIG_RC:-0}" != 0 ]; then echo "fake compose: cannot load project" >&2; exit "$FAKE_COMPOSE_CONFIG_RC"; fi
+    if [ "${FAKE_COMPOSE_CONFIG_RC:-0}" != 0 ]; then echo "malformed dotenv value: example-private-value" >&2; exit "$FAKE_COMPOSE_CONFIG_RC"; fi
     key="$(sed -n 's/.*\\${\\([A-Za-z_][A-Za-z0-9_]*\\)}.*/\\1/p' "$CAPTURE_CONFIG_STDIN" | head -n 1)"
     value=""
     [ -z "${FAKE_COMPOSE_ENVIRONMENT:-}" ] || value="$(sed -n "s/^${key}=//p" "$FAKE_COMPOSE_ENVIRONMENT" | head -n 1)"
@@ -274,10 +274,34 @@ def test_deploy_stops_when_compose_cannot_interpolate_instead_of_guessing(tmp_pa
     assert config_args, "the script must have asked Compose"
     assert result.returncode != 0
     assert "could not resolve BETTER_AUTH_SECRET" in result.stderr
-    assert "fake compose: cannot load project" in result.stderr
+    assert "example-private-value" not in result.stdout + result.stderr
     assert not args, "no build was attempted"
     assert not observed
     assert not (home / PERSISTED_FILE["BETTER_AUTH_SECRET"]).exists()
+
+
+@pytest.mark.parametrize("probe", ["production", "development"])
+def test_compose_profile_and_provisioner_probes_keep_failed_dotenv_values_private(tmp_path, probe):
+    (tmp_path / ".env").write_text("PROVISIONER_API_KEY=example-private-value\n", encoding="utf-8")
+    shell = """
+    failing_compose() { echo 'bad dotenv: example-private-value' >&2; return 17; }
+    if [ "$1" = production ]; then
+        source "$2/scripts/compose-dotenv.sh"
+        DOCKER_DIR="$3"
+        compose_dotenv_json_value DEER_FLOW_COMPOSE_POSTGRES "$3/.env" failing_compose
+    else
+        source "$2/scripts/docker.sh"
+        PROJECT_ROOT="$3"
+        DOCKER_DIR="$3"
+        COMPOSE_BIN=(failing_compose)
+        unset PROVISIONER_API_KEY
+        load_proxy_env_from_dotenv
+    fi
+    """
+    result = subprocess.run([BASH, "-c", shell, "probe", probe, str(REPO_ROOT), str(tmp_path)], capture_output=True, text=True, timeout=10)
+    assert result.returncode != 0
+    assert "docker compose could not" in result.stderr
+    assert "example-private-value" not in result.stdout + result.stderr
 
 
 # ── Against real Compose clients, when installed ────────────────────────────

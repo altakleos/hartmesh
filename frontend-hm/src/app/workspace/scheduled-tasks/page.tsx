@@ -28,6 +28,7 @@ import {
 import { useDeveloperSurfacesVisible } from "@/core/features";
 import { useDocumentTitle } from "@/core/features";
 import { useI18n } from "@/core/i18n/hooks";
+import { storedScheduleSpec } from "@/core/scheduled-tasks/cron";
 import {
   useCreateScheduledTask,
   useUpdateScheduledTask,
@@ -236,7 +237,7 @@ export default function ScheduledTasksPage() {
     setTargetThreadId(task.thread_id ?? "");
     setCreateSchedule({
       schedule_type: task.schedule_type,
-      schedule_spec: { ...task.schedule_spec },
+      schedule_spec: storedScheduleSpec(task),
       timezone: task.timezone,
     });
     setFormError(null);
@@ -270,16 +271,9 @@ export default function ScheduledTasksPage() {
     }
     setEditTitle(selectedTask.title);
     setEditPrompt(selectedTask.prompt);
-    const spec = selectedTask.schedule_spec as {
-      cron?: string;
-      run_at?: string;
-    };
     setEditSchedule({
       schedule_type: selectedTask.schedule_type,
-      schedule_spec: {
-        cron: typeof spec.cron === "string" ? spec.cron : undefined,
-        run_at: typeof spec.run_at === "string" ? spec.run_at : undefined,
-      },
+      schedule_spec: storedScheduleSpec(selectedTask),
       timezone: selectedTask.timezone || "UTC",
     });
     // Depend on id only so a background refetch (same task, new object reference)
@@ -621,7 +615,12 @@ export default function ScheduledTasksPage() {
                             timezone: editSchedule.timezone || "UTC",
                           })
                         }
-                        disabled={updateTask.isPending}
+                        disabled={
+                          updateTask.isPending ||
+                          !(editSchedule.schedule_type === "once"
+                            ? editSchedule.schedule_spec.run_at
+                            : editSchedule.schedule_spec.cron)
+                        }
                       >
                         {st.edit.submit}
                       </Button>

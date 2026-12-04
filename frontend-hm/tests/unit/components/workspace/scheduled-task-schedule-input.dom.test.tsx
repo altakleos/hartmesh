@@ -48,3 +48,50 @@ test.each([
     });
   },
 );
+
+test("opening a saved cron without an expression leaves its replacement empty", () => {
+  const onChange = rs.fn();
+  render(
+    <I18nContext.Provider
+      value={{ locale: "en-US", setLocale: () => undefined, t: enUS }}
+    >
+      <ScheduledTaskScheduleInput
+        initial={{ schedule_type: "cron", schedule_spec: {}, timezone: "UTC" }}
+        scheduleTypeLocked
+        onChange={onChange}
+      />
+    </I18nContext.Provider>,
+  );
+  expect(onChange).toHaveBeenLastCalledWith({
+    schedule_type: "cron",
+    schedule_spec: {},
+    timezone: "UTC",
+  });
+});
+
+test("a stored unsupported timezone keeps its one-time schedule visible for repair", () => {
+  const onChange = rs.fn();
+  const view = render(
+    <I18nContext.Provider
+      value={{ locale: "en-US", setLocale: () => undefined, t: enUS }}
+    >
+      <ScheduledTaskScheduleInput
+        initial={{
+          schedule_type: "once",
+          schedule_spec: { run_at: "2026-12-07T01:02:03Z" },
+          timezone: "Removed/Zone",
+        }}
+        scheduleTypeLocked
+        onChange={onChange}
+      />
+    </I18nContext.Provider>,
+  );
+  expect(
+    view.container.querySelector("input[type=datetime-local]"),
+  ).toBeTruthy();
+  expect(onChange).toHaveBeenLastCalledWith({
+    schedule_type: "once",
+    schedule_spec: {},
+    timezone: "Removed/Zone",
+  });
+});

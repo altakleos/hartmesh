@@ -21,7 +21,10 @@ from langgraph.checkpoint.memory import InMemorySaver
 
 from app.gateway.auth.models import User
 from app.gateway.routers import threads
+from deerflow.persistence.engine import get_session_factory
+from deerflow.persistence.run.sql import RunRepository
 from deerflow.persistence.thread_meta import ThreadMetaRepository
+from deerflow.runtime.runs.manager import RunManager
 
 USER_A = User(
     id=UUID("00000000-0000-0000-0000-0000000000a1"),
@@ -56,6 +59,7 @@ def app_for(store, checkpointer, user):
     app = make_authed_test_app(user_factory=lambda: user, bind_current_user=True)
     app.state.thread_store = store
     app.state.checkpointer = checkpointer
+    app.state.run_manager = RunManager(store=RunRepository(get_session_factory()))
     app.include_router(threads.router)
     return app
 

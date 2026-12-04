@@ -22,12 +22,11 @@ async function stubUnmockedThreadEndpoints(page: Page, threadId: string) {
 }
 
 const MARKDOWN_ARTIFACT_PATH = "/mnt/user-data/outputs/presented-report.md";
-const HTML_ARTIFACT_PATH = "/mnt/user-data/outputs/presented-report.html";
 const MARKDOWN_THREAD_ID = "00000000-0000-0000-0000-000000003130";
-const HTML_THREAD_ID = "00000000-0000-0000-0000-000000003131";
 const EXPIRED_THREAD_ID = "00000000-0000-0000-0000-000000003132";
+const HTML_ARTIFACT_PATH = "/mnt/user-data/outputs/presented-report.html";
+const HTML_THREAD_ID = "00000000-0000-0000-0000-000000003131";
 const ARTIFACT_VIEWER_PATH = "/artifacts/view";
-
 function presentFilesMessages(path: string) {
   return [
     {
@@ -113,9 +112,7 @@ test.describe("Artifact viewer window", () => {
     await viewer.close();
   });
 
-  test("keeps html artifacts on the gateway URL so they stay downloads", async ({
-    page,
-  }) => {
+  test("opens HTML inside an opaque viewer frame", async ({ page }) => {
     mockLangGraphAPI(page, {
       threads: [
         {
@@ -158,9 +155,11 @@ test.describe("Artifact viewer window", () => {
 
     await expect
       .poll(() => new URL(opened.url()).pathname)
-      .toBe(
-        `/api/threads/${HTML_THREAD_ID}/artifacts/mnt/user-data/outputs/presented-report.html`,
-      );
+      .toBe(ARTIFACT_VIEWER_PATH);
+    await expect(opened.locator("iframe")).toHaveAttribute(
+      "sandbox",
+      "allow-scripts allow-forms",
+    );
 
     await opened.close();
   });

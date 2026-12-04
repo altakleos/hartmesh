@@ -5,6 +5,7 @@ import { DownloadIcon, ExternalLinkIcon, LoaderIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useStandaloneArtifactContent } from "@/core/artifacts/hooks";
 import { urlOfArtifact } from "@/core/artifacts/utils";
+import { resolveStoredArtifactLanguage } from "@/core/artifacts/viewer";
 import { useI18n } from "@/core/i18n/hooks";
 import { getFileIcon, getFileName } from "@/core/utils/files";
 
@@ -13,15 +14,7 @@ import {
   ArtifactFilePreview,
 } from "./artifact-file-preview";
 
-/**
- * Standalone markdown artifact window.
- *
- * The artifacts panel's "open in new window" action used to hand the browser
- * the raw Gateway response, which shows markdown as its own source. This
- * renders it with the same components the panel uses, so the new window is a
- * reader rather than a text dump. Markdown only — HTML and SVG artifacts stay
- * on the Gateway's download path so active content never runs in this origin.
- */
+/** An authenticated, standalone reader for the selected thread artifact. */
 export function ArtifactViewer({
   filepath,
   threadId,
@@ -32,9 +25,12 @@ export function ArtifactViewer({
   isMock?: boolean;
 }) {
   const { t } = useI18n();
+  const language = resolveStoredArtifactLanguage(filepath) ?? "text";
+  const isolated = language === "html" || language === "svg";
   const filename = getFileName(filepath);
   const {
     content,
+    svgImageUrl,
     url,
     truncated,
     previewBytes,
@@ -61,18 +57,21 @@ export function ArtifactViewer({
             {filepath}
           </div>
         </div>
-        <Button variant="ghost" size="sm" asChild>
-          <a
-            href={urlOfArtifact({ filepath, threadId, isMock })}
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <ExternalLinkIcon className="size-4" />
-            {t.artifactPreview.viewSource}
-          </a>
-        </Button>
+        {!isolated && (
+          <Button variant="ghost" size="sm" asChild>
+            <a
+              href={urlOfArtifact({ filepath, threadId, isMock })}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <ExternalLinkIcon className="size-4" />
+              {t.artifactPreview.viewSource}
+            </a>
+          </Button>
+        )}
         <Button variant="outline" size="sm" asChild>
           <a
+            aria-label={`${t.common.download} ${filename}`}
             href={urlOfArtifact({
               filepath,
               threadId,
@@ -116,10 +115,15 @@ export function ArtifactViewer({
             <LoaderIcon className="size-4 animate-spin" />
             {t.common.loading}
           </div>
+        ) : truncated && isolated ? (
+          <pre className="size-full overflow-auto whitespace-pre-wrap">
+            {content}
+          </pre>
         ) : (
           <ArtifactFilePreview
             content={content}
-            language="markdown"
+            svgImageUrl={svgImageUrl}
+            language={language}
             scrollKey={filepath}
             url={url}
           />
