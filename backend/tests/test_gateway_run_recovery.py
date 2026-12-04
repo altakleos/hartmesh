@@ -6,6 +6,7 @@ import asyncio
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import anyio
 import pytest
@@ -289,7 +290,8 @@ async def test_periodic_recovery_terminalizes_stream_without_thread_projection()
 
 
 @pytest.mark.anyio
-async def test_sqlite_runtime_reconciles_orphaned_runs_on_startup(monkeypatch):
+@pytest.mark.parametrize("blocked_retry", [False, True], ids=["retained", "pending-probe"])
+async def test_sqlite_runtime_reconciles_orphaned_runs_on_startup(monkeypatch, blocked_retry):
     """SQLite startup should recover stale active runs before serving requests."""
     app = FastAPI()
     config = SimpleNamespace(
@@ -299,6 +301,20 @@ async def test_sqlite_runtime_reconciles_orphaned_runs_on_startup(monkeypatch):
     )
     thread_store = _FakeThreadStore()
     stream_bridge = _FakeStreamBridge(existing_streams={"run-1"})
+    retry_started = asyncio.Event()
+    retry_cancelled = asyncio.Event()
+    if blocked_retry:
+
+        async def probe(_run_id):
+            if not retry_started.is_set() and stream_bridge.stream_exists.await_count == 1:
+                raise OSError("store unavailable")
+            retry_started.set()
+            try:
+                await asyncio.Future()
+            finally:
+                retry_cancelled.set()
+
+        stream_bridge.stream_exists = AsyncMock(side_effect=probe)
     _FakeRunManager.instances.clear()
     _FakeRunManager.recovered_runs = [SimpleNamespace(run_id="run-1", thread_id="thread-1")]
     _FakeRunManager.latest_by_thread = {}
@@ -320,7 +336,8 @@ async def test_sqlite_runtime_reconciles_orphaned_runs_on_startup(monkeypatch):
     monkeypatch.setattr(gateway_deps, "RunManager", _FakeRunManager)
 
     async with gateway_deps.langgraph_runtime(app, config):
-        pass
+        if blocked_retry:
+            await asyncio.wait_for(retry_started.wait(), timeout=2)
     await anyio.sleep(0)
 
     assert len(_FakeRunManager.instances) == 1
@@ -330,7 +347,8 @@ async def test_sqlite_runtime_reconciles_orphaned_runs_on_startup(monkeypatch):
     assert _FakeRunManager.instances[0].recovery_terminal_publisher is app.state.recovery_terminal_publisher
     assert _FakeRunManager.instances[0].list_by_thread_calls == [{"thread_id": "thread-1", "user_id": None, "limit": 1}]
     assert thread_store.status_updates == [("thread-1", "error", None)]
-    assert stream_bridge.publish_end_calls == ["run-1"]
+    assert retry_cancelled.is_set() == blocked_retry
+    assert stream_bridge.publish_end_calls == ([] if blocked_retry else ["run-1"])
     assert stream_bridge.cleanup_calls == []  # Shutdown cancels the unstarted retention delay.
 
 
@@ -411,3 +429,46 @@ async def test_sqlite_runtime_does_not_mark_thread_error_when_newer_run_is_succe
     assert thread_store.status_updates == []
     assert stream_bridge.publish_end_calls == ["old-running"]
     assert stream_bridge.cleanup_calls == []  # No delete was admitted before shutdown.
+
+
+@pytest.mark.anyio
+async def test_recovered_stream_end_retry_does_not_recreate_stream_cleaned_during_delay():
+    stream_bridge = _RetryingRecoveredStreamBridge()
+
+    cleanups = await gateway_deps._publish_recovered_run_stream_end(
+        stream_bridge,
+        [SimpleNamespace(run_id="run-1", thread_id="thread-1")],
+        cleanup_delay=0,
+    )
+    # Model another owner/retention cleanup winning before the delayed retry.
+    stream_bridge._existing_streams.clear()
+    await asyncio.gather(*(task for _run_id, task in cleanups))
+
+    assert stream_bridge.publish_attempts == 1
+    assert stream_bridge.publish_end_calls == []
+    assert stream_bridge.cleanup_calls == []
+    assert stream_bridge.expired_producer_cleanup_calls == ["run-1"]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("lease_delay", [None, 0])
+@pytest.mark.parametrize("second_probe", [True, False, OSError("still unavailable")], ids=["retained", "expired", "unknown"])
+async def test_recovery_rechecks_stream_after_temporarily_unavailable_store(lease_delay, second_probe):
+    bridge = _FakeStreamBridge()
+    bridge.producer_lease_retry_delay_seconds = lease_delay
+    bridge.stream_exists = AsyncMock(side_effect=[OSError("unavailable"), second_probe])
+    cleanups = await gateway_deps._publish_recovered_run_stream_end(bridge, [SimpleNamespace(run_id="orphan")], cleanup_delay=0)
+    await asyncio.gather(*(task for _, task in cleanups))
+    assert bridge.stream_exists.await_count == 2
+    assert bridge.publish_end_calls == (["orphan"] if second_probe is True else [])
+    assert bridge.cleanup_calls == ([("orphan", 0)] if second_probe is True else [])
+
+
+@pytest.mark.anyio
+async def test_failed_lease_retry_probe_does_not_publish_to_unknown_stream():
+    bridge = _RetryingRecoveredStreamBridge()
+    bridge.stream_exists = AsyncMock(side_effect=[True, OSError("unavailable")])
+    cleanups = await gateway_deps._publish_recovered_run_stream_end(bridge, [SimpleNamespace(run_id="run-1")], cleanup_delay=0)
+    await asyncio.gather(*(task for _, task in cleanups))
+    assert bridge.publish_attempts == 1
+    assert not bridge.cleanup_calls

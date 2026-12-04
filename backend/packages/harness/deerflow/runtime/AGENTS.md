@@ -557,3 +557,5 @@ same snapshot gate.
 HartMesh keeps the specialized `artifact_delivery_incomplete` stream verdict and
 durable stop reason. A terminal delivery-receipt persistence failure emits the
 ordinary `RunError` frame after terminal confirmation and before END.
+
+Memory stream writers recheck the captured generation after acquiring its condition. Retired or ended generations cannot consume event IDs.

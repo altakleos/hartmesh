@@ -118,7 +118,7 @@ jobs:
               ['area:sandbox',  [/^docker\//, /^backend\/packages\/harness\/deerflow\/sandbox\//, /(^|\/)Dockerfile$/]],
               ['area:skills',   [/^skills\//, /^backend\/packages\/harness\/deerflow\/skills\//, /^frontend(?:-hm)?\/src\/core\/skills\//]],
               ['area:mcp',      [/^backend\/packages\/harness\/deerflow\/mcp\//, /^frontend(?:-hm)?\/src\/core\/mcp\//]],
-              ['area:ci',       [/^\.github\//, /^scripts\//]],
+              ['area:ci',       [/^\.github\//, /^scripts\//, /^deploy\/helm\//]],
               ['area:docs',     [/^docs\//, /\.mdx?$/]],
               ['area:deps',     [/(^|\/)(pyproject\.toml|uv\.lock|package\.json|pnpm-lock\.yaml)$/]],
             ];

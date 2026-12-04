@@ -23,6 +23,7 @@ import os
 import tempfile
 from collections.abc import AsyncGenerator, Callable
 from contextlib import AsyncExitStack, asynccontextmanager
+from contextvars import Context
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar, cast
 
@@ -572,10 +573,42 @@ async def _retry_recovered_run_stream_end(
     *,
     retry_delay: float,
     cleanup_delay: float,
+    recheck_stream: bool,
+    schedule_cleanup: Callable[[str, float], None] | None,
 ) -> None:
     await asyncio.sleep(max(0.0, retry_delay))
-    await bridge.publish_end(run_id)
-    await bridge.cleanup(run_id, delay=cleanup_delay)
+    if recheck_stream:
+        stream_exists = getattr(bridge, "stream_exists", None)
+        if callable(stream_exists):
+            try:
+                if not await stream_exists(run_id):
+                    cleanup_expired_producer = getattr(bridge, "cleanup_expired_producer", None)
+                    if callable(cleanup_expired_producer):
+                        try:
+                            await cleanup_expired_producer(run_id)
+                        except Exception:
+                            logger.warning(
+                                "Failed to clean expired stream producer marker after retry for %s",
+                                run_id,
+                                exc_info=True,
+                            )
+                    logger.debug(
+                        "Skipping recovered stream end retry for %s: stream expired during retry delay",
+                        run_id,
+                    )
+                    return
+            except Exception:
+                logger.warning(
+                    "Failed to recheck recovered stream existence for %s",
+                    run_id,
+                    exc_info=True,
+                )
+                return
+    await await_drained(bridge.publish_end(run_id))
+    if schedule_cleanup is None:
+        await bridge.cleanup(run_id, delay=cleanup_delay)
+    else:
+        schedule_cleanup(run_id, cleanup_delay)
 
 
 async def _publish_recovered_run_stream_end(
@@ -589,21 +622,26 @@ async def _publish_recovered_run_stream_end(
     """Terminate retained streams for runs recovered as orphaned."""
     cleanup_tasks: list[tuple[str, asyncio.Task[None]]] = []
 
-    def schedule_retry(record: RunRecord) -> bool:
+    def schedule_retry(record: RunRecord, *, recheck_stream: bool, probe_failed: bool = False) -> None:
         retry_delay = getattr(
             bridge,
             "producer_lease_retry_delay_seconds",
             None,
         )
         if not isinstance(retry_delay, (int, float)) or isinstance(retry_delay, bool) or retry_delay < 0:
-            return False
+            if not probe_failed:
+                return
+            retry_delay = 0
         task = asyncio.create_task(
             _retry_recovered_run_stream_end(
                 bridge,
                 record.run_id,
                 retry_delay=float(retry_delay),
                 cleanup_delay=cleanup_delay,
-            )
+                recheck_stream=recheck_stream,
+                schedule_cleanup=schedule_cleanup,
+            ),
+            context=Context(),
         )
         task.add_done_callback(
             lambda task, run_id=record.run_id: _log_recovered_stream_cleanup_result(
@@ -614,11 +652,10 @@ async def _publish_recovered_run_stream_end(
         cleanup_tasks.append((record.run_id, task))
         if on_cleanup_scheduled is not None:
             on_cleanup_scheduled(record.run_id, task)
-        return True
 
     for record in recovered_runs:
         stream_exists = getattr(bridge, "stream_exists", None)
-        if stream_exists is not None:
+        if callable(stream_exists):
             try:
                 if not await stream_exists(record.run_id):
                     logger.debug("Skipping recovered stream end for %s: stream already expired", record.run_id)
@@ -636,12 +673,15 @@ async def _publish_recovered_run_stream_end(
                                 record.run_id,
                                 exc_info=True,
                             )
-                            cleaned = False
-                        if not cleaned:
-                            schedule_retry(record)
+                            schedule_retry(record, recheck_stream=True, probe_failed=True)
+                        else:
+                            if not cleaned:
+                                schedule_retry(record, recheck_stream=False)
                     continue
             except Exception:
                 logger.debug("Failed to check recovered stream existence for %s", record.run_id, exc_info=True)
+                schedule_retry(record, recheck_stream=True, probe_failed=True)
+                continue
         try:
             await bridge.publish_end(record.run_id)
         except Exception:
@@ -650,7 +690,7 @@ async def _publish_recovered_run_stream_end(
                 record.run_id,
                 exc_info=True,
             )
-            schedule_retry(record)
+            schedule_retry(record, recheck_stream=callable(stream_exists))
             continue
         if schedule_cleanup is not None:
             schedule_cleanup(record.run_id, cleanup_delay)
@@ -1146,6 +1186,7 @@ async def langgraph_runtime(app: FastAPI, startup_config: AppConfig) -> AsyncGen
                 recovered_runs,
                 cleanup_delay=cleanup_delay,
                 schedule_cleanup=stream_cleanups.schedule,
+                on_cleanup_scheduled=stream_cleanups.track_recovery_retry,
             )
             from app.gateway.work_execution import contain_orphaned_work
 

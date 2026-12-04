@@ -27,6 +27,14 @@ class StreamCleanupRegistry:
         self._tasks: dict[asyncio.Task[None], _Cleanup] = {}
         self._close_task: asyncio.Task[None] | None = None
 
+    def track_recovery_retry(self, run_id: str, task: asyncio.Task[None]) -> None:
+        """Cancel pending probes and drain in-flight END writes before bridge shutdown."""
+        if self._closed:
+            task.cancel()
+            return
+        self._tasks[task] = _Cleanup(run_id)
+        task.add_done_callback(lambda done: self._tasks.pop(done, None), context=Context())
+
     def schedule(self, run_id: str, delay: float) -> None:
         if self._closed:
             raise CaptureIOClosed() from None
