@@ -3,7 +3,7 @@
 import {
   createContext,
   useContext,
-  useEffect,
+  useLayoutEffect,
   useRef,
   type ReactNode,
 } from "react";
@@ -34,7 +34,8 @@ export function FileActionLifetimeProvider({
     toasts: new Set<string | number>(),
     signal: controller.current.signal,
   });
-  useEffect(() => {
+  // Retire this lifetime before the replacement workspace observes its new scope.
+  useLayoutEffect(() => {
     const current = lifetime.current;
     // StrictMode replays setup after cleanup on the same provider instance.
     // Future operations read the fresh signal; old requests stay aborted.

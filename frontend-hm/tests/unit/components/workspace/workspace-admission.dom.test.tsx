@@ -7,7 +7,12 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { cloneElement, type ReactElement, type ReactNode } from "react";
+import {
+  cloneElement,
+  useLayoutEffect,
+  type ReactElement,
+  type ReactNode,
+} from "react";
 
 const routing = rs.hoisted(() => ({
   pathname: "/workspace/chats/new",
@@ -228,6 +233,12 @@ test.each(["account", "role", "permissions"])(
     const app = render(await resolvedLayout(<Probe />));
     await screen.findByText("Account one");
     const original = lifetime!;
+    const originalSignal = original.signal;
+    routing.pathname = "/workspace/chats/another-thread";
+    app.rerender(await resolvedLayout(<Probe />));
+    expect(lifetime).toBe(original);
+    expect(lifetime!.signal).toBe(originalSignal);
+    expect(originalSignal.aborted).toBe(false);
     server.result = { tag: "gateway_unavailable" };
     app.rerender(await resolvedLayout(<Probe />));
     await screen.findByText("Account one");
@@ -281,7 +292,12 @@ test.each(["account", "role", "permissions"])(
         [user.id, user.system_role, ...(user.permissions ?? [])].join(" ")
       );
     }
+    const updatedScope = access(next);
     let lifetime: ReturnType<typeof useFileActionLifetime> | undefined;
+    const transition: {
+      originalSignal?: AbortSignal;
+      originalAbortedAtCommit?: boolean;
+    } = {};
     rs.spyOn(globalThis, "fetch").mockResolvedValue(Response.json(next));
     const reload = rs
       .spyOn(window.location, "reload")
@@ -289,9 +305,15 @@ test.each(["account", "role", "permissions"])(
     function Probe() {
       const auth = useAuth();
       lifetime = useFileActionLifetime();
+      const currentScope = access(auth.user);
+      useLayoutEffect(() => {
+        if (currentScope === updatedScope)
+          transition.originalAbortedAtCommit =
+            transition.originalSignal?.aborted;
+      }, [currentScope]);
       return (
         <>
-          <p>{access(auth.user)}</p>
+          <p>{currentScope}</p>
           <button onClick={() => void auth.refreshUser()}>
             Refresh account
           </button>
@@ -302,9 +324,12 @@ test.each(["account", "role", "permissions"])(
     const app = render(await resolvedLayout(<Probe />));
     await screen.findByText(access(one)!);
     const original = lifetime!;
+    transition.originalSignal = original.signal;
+    expect(transition.originalSignal.aborted).toBe(false);
     fireEvent.click(screen.getByRole("button", { name: "Refresh account" }));
     await screen.findByText(access(next)!);
     expect(original.signal.aborted).toBe(true);
+    expect(transition.originalAbortedAtCommit).toBe(true);
     expect(reload).not.toHaveBeenCalled();
     // A subsequent consistent SSR result preserves the new account. A newly
     // delivered conflicting result must still retire it before fresh checks.
