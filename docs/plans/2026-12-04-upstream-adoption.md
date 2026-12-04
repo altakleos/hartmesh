@@ -217,6 +217,10 @@ the implementation and test evidence.
    durable run lookup and checkpoint read. Both wait endpoints now recheck
    access before returning a reply or fallback status. Ten HTTP timing cases
    passed on SQLite, along with 161 SDK, disconnect and idempotency cases.
+   The Console HTTP fixture now creates the same batch tables as the existing
+   migration. It charges a batch item and a run to their actor and confirms
+   that losing access to the conversation removes both from the actor's
+   totals. The related selections passed 123 cases with 46 conditional skips.
 
 ## Earlier decisions revisited
 
