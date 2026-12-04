@@ -153,6 +153,11 @@ async def _owner_account(sessions, instance_id):
 async def installed_worker(e, monkeypatch, tmp_path, *, custody="personal"):
     config = await asyncio.to_thread(app_config.get_app_config)
     async with e.engine.begin() as connection:
+        if e.dialect == "sqlite":
+            # The installed Gateway uses WAL so readers can observe assignment
+            # state while independent Telegram receipt writers commit.
+            mode = await connection.exec_driver_sql("PRAGMA journal_mode=WAL")
+            assert mode.scalar_one() == "wal"
         await connection.run_sync(Base.metadata.create_all)
     users = SQLiteUserRepository(e.sf)
     async with e.sf.begin() as writer:
