@@ -5,6 +5,7 @@ stay in MCP process environment, never in tool arguments or discovery results.
 """
 
 import argparse
+import asyncio
 import base64
 import hashlib
 import hmac
@@ -19,6 +20,8 @@ import httpx
 from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 from pydantic import Field
+
+from deerflow.utils.file_io import await_drained
 
 MODULE = "deerflow.capabilities.business"
 CREDENTIALS = {
@@ -81,8 +84,19 @@ class BusinessClient:
 
         if self.http is not None:
             return await perform(self.http)
-        async with httpx.AsyncClient() as client:
-            return await perform(client)
+        client = None
+
+        def open_client():
+            nonlocal client
+            client = httpx.AsyncClient()
+            return client
+
+        try:
+            # Drain the worker before cleanup, even if cancelled while loading TLS.
+            return await perform(await await_drained(asyncio.to_thread(open_client)))
+        finally:
+            if client is not None:
+                await await_drained(client.aclose())
 
     async def send_message(self, content: str, message_type: Literal["text", "markdown"] = "text", title: str = "Notification") -> dict[str, Any]:
         if self.provider not in ("dingtalk", "wecom"):

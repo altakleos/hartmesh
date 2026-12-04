@@ -1386,6 +1386,10 @@ The checkpoint storage settings `database.checkpoint_channel_mode` and
 both are frozen when the process first builds an agent (including through
 `DeerFlowClient`) and require a process restart to change safely.
 
+When updating thread state through the Gateway, an explicit `as_node` must
+be a valid LangGraph node name. The API rejects reserved names before it
+writes the checkpoint. See the [Gateway API](backend/docs/API.md).
+
 In delta mode, a run selecting an older checkpoint reports an error before rewriting
 state if either the selected checkpoint or the current head has pending tool
 execution. For `Command(resume=...)`, other pending graph nodes also prevent the

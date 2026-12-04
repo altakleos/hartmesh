@@ -116,7 +116,8 @@ async def delete_project_memory(project_id: str, fact_id: str, request: Request)
 @storage_feature("hm.projects", write=True)
 async def promote_project_memory(project_id: str, fact_id: str, body: ProjectMemoryPromotion, request: Request) -> ProjectMemoryPromotionResponse:
     try:
-        result = await _memory_call(request, "promote", project_id, fact_id, max_bytes=_projects_config().instructions_max_bytes, expected_instructions=body.expected_instructions)
+        max_bytes = (await asyncio.to_thread(_projects_config)).instructions_max_bytes
+        result = await _memory_call(request, "promote", project_id, fact_id, max_bytes=max_bytes, expected_instructions=body.expected_instructions)
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     return ProjectMemoryPromotionResponse(instructions=result["instructions"], memory=ProjectMemoryResponse(**result["memory"]))
@@ -179,7 +180,11 @@ def _not_found() -> HTTPException:
 
 
 def _projects_config() -> ProjectsConfig:
-    """Projects config, falling back to defaults when the app config is unavailable."""
+    """Projects config, falling back to defaults when the app config is unavailable.
+
+    It reads the live config, so async routes call it, and the validator below
+    that uses it, through ``asyncio.to_thread``.
+    """
     try:
         return get_app_config().projects
     except (FileNotFoundError, RuntimeError):
@@ -203,7 +208,7 @@ def _validate_instructions_length(instructions: str | None) -> None:
 @require_permission("projects", "write")
 @storage_feature("hm.projects", write=True)
 async def create_project(body: ProjectCreateRequest, request: Request) -> ProjectResponse:
-    _validate_instructions_length(body.instructions)
+    await asyncio.to_thread(_validate_instructions_length, body.instructions)
     repo = _project_backend(request)
     return _to_response(await repo.create(name=body.name, instructions=body.instructions, presentation=body.presentation))
 
@@ -246,7 +251,7 @@ async def get_project(project_id: str, request: Request) -> ProjectResponse:
 @require_permission("projects", "write")
 @storage_feature("hm.projects", write=True)
 async def patch_project(project_id: str, body: ProjectPatchRequest, request: Request) -> ProjectResponse:
-    _validate_instructions_length(body.instructions)
+    await asyncio.to_thread(_validate_instructions_length, body.instructions)
     row = await _project_backend(request).patch(project_id, name=body.name, instructions=body.instructions, presentation=body.presentation)
     if row is None:
         raise _not_found()

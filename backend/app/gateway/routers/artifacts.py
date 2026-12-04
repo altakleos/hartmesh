@@ -23,7 +23,7 @@ from app.gateway.routers._artifact_projection import installed_projection, proje
 from app.gateway.routers._file_headers import _build_content_disposition
 from app.gateway.routers._file_http import DescriptorFileResponse
 from deerflow.agent_instances.contract import Refusal
-from deerflow.authz.sandbox_authz import safe_app_config
+from deerflow.authz.sandbox_authz import safe_app_config_async
 from deerflow.config.paths import make_safe_user_id
 from deerflow.files.store import SafeFileAccessUnavailable, StoreError, open_regular_source
 from deerflow.runtime import ConflictError, ThreadOperationKind
@@ -622,7 +622,7 @@ async def update_artifact(
                     sandbox_provider,
                     thread_id,
                     user_id=effective_user_id,
-                    app_config=safe_app_config(),
+                    app_config=await safe_app_config_async(),
                     owner_prefix="gateway:artifact",
                 )
                 sandbox = sandbox_lease.sandbox
