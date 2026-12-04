@@ -121,7 +121,8 @@ the implementation and test evidence.
    the table. The GitHub actor check from row 217 is included with row 213.
    The optional Agent Teams extension can use one owner-fenced PostgreSQL
    service or its existing SQLite store. The bundled extension CI supplies
-   PostgreSQL to the Agent Teams tests. The core shards exercise the workflow
+   PostgreSQL to the Agent Teams tests and reports results by module. Of the
+   25 store and flow cases, ten use the live database. The core shards exercise the workflow
    cluster against their own PostgreSQL service. Local storage configuration,
    lifecycle, off-loop and PostgreSQL validation tests passed 43 cases;
    ten require the hosted database. The two existing extension suites passed

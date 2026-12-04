@@ -95,6 +95,7 @@ jobs:
       - name: Run bundled extension behavior tests
         working-directory: backend
         env:
+          PYTEST_ADDOPTS: -v
           DEERFLOW_TEST_WORKFLOW_POSTGRES: postgresql://postgres:postgres@127.0.0.1:5432/deerflow_test
           TEST_POSTGRES_URI: postgresql://postgres:postgres@127.0.0.1:5432/deerflow_test
           UV_NO_SYNC: '1'
