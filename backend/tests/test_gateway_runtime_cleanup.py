@@ -5,11 +5,21 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+import pytest
+from support.nginx_conf import NGINX_CONFIGS, extract_location_block
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 def _read(path: str) -> str:
     return (REPO_ROOT / path).read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("path", (*NGINX_CONFIGS, "deploy/compose/nginx/nginx.conf"))
+def test_nginx_keeps_sandbox_management_internal(path):
+    config = _read(path)
+    assert not re.search(r"^\s*(?:proxy_pass|set|server)\s+[^;#\n]*provisioner", config, re.M)
+    assert re.search(r"^\s*proxy_pass http://\$?gateway(?:_upstream)?;", extract_location_block(config, "/api/"), re.M)
 
 
 def _extract_nginx_location_block(content: str, location: str) -> str:

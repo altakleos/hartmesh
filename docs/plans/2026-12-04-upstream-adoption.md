@@ -73,8 +73,8 @@ identify which rows have implementation and test evidence.
    followed a replay checkpoint. Freeze prior message IDs at the initial replay
    boundary. The mixed-order SQL fixture now creates only its own run tables.
    Worker rollback, Goal and recursion tests passed 194 cases. The two
-   previously order-dependent SQLite tests passed together on normal disk.
-   The broader 200-case selection passed with the local test-process sync shim.
+   previously order-dependent SQLite tests passed together. The entire
+   200-case selection passed both on normal disk and with the local sync shim.
    Independent
    sandbox, provider, skills and channel selections passed 2,264 with 19 skips.
    Additional selections passed 591 E2B, GitHub-token, transcription and Helm
@@ -83,7 +83,17 @@ identify which rows have implementation and test evidence.
    scope selection passed 105 tests. Product lint, TypeScript, 24 voice unit
    tests and 35 Chromium scenarios passed, including the Chinese side-chat send
    control. The four changed public skill
-   packages passed the existing review policy.
+   packages passed the existing review policy. This branch also integrates
+   ingress and provisioner fixes from rows 251 and 304 ahead of their ancestry.
+   All four shipped nginx configurations send management requests to the
+   Gateway. Kubernetes server overrides validate both the trusted CA and the
+   selected hostname. Credential refresh and broker-only mounts remain in place.
+   The provider and ingress selections passed 330 tests with six deselections;
+   independent checks included a real TLS handshake and Helm rendering with
+   the provisioner enabled and disabled. On the combined tree, the ingress,
+   TLS, chart and Compose profile selections passed 344 cases. The dedicated
+   voice and strict blocking-I/O checks passed 50 cases and product lint and
+   TypeScript passed again.
 4. **Runtime and persistence changes.** Resolve skill and sandbox ownership,
    fenced thread updates, recovery, run authority, optional extension stores
    and admitted tool calls with their existing HartMesh tests. Preserve published

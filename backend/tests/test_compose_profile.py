@@ -143,7 +143,6 @@ NGINX_VARIABLES = {
     "$connection_upgrade",
     "$scheme",
     "$frontend_upstream",
-    "$provisioner_upstream",
     "$http_x_forwarded_proto",
     # Upstream's loopback-host canonicalization (one cookie jar per host, #6156).
     "$loopback_canonical_host",
@@ -932,7 +931,7 @@ def test_profile_nginx_conf_is_a_verbatim_copy_of_the_compose_nginx_conf() -> No
     source = (PROFILE / "nginx" / "nginx.conf").read_text(encoding="utf-8")
     assert "${" not in source
     assert set(_BARE_VARIABLE.findall(source)) == NGINX_VARIABLES
-    assert len(_BARE_VARIABLE.findall(source)) == 143
+    assert len(_BARE_VARIABLE.findall(source)) == 137
 
 
 def test_agent_upload_routes_have_a_streaming_65_mebibyte_proxy_limit() -> None:

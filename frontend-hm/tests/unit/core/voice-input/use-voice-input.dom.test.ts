@@ -71,16 +71,12 @@ afterEach(() => {
 function setup(enabled = true) {
   const onTranscript = rs.fn();
   const onError = rs.fn();
+  const initialProps: { scope: string; available: boolean; viewer?: string } = {
+    scope: "thread-a",
+    available: enabled,
+  };
   const hook = renderHook(
-    ({
-      scope,
-      available,
-      viewer = "viewer-a",
-    }: {
-      scope: string;
-      available: boolean;
-      viewer?: string;
-    }) =>
+    ({ scope, available, viewer = "viewer-a" }) =>
       useVoiceInput({
         enabled: available,
         scope,
@@ -90,7 +86,7 @@ function setup(enabled = true) {
         onTranscript,
         onError,
       }),
-    { initialProps: { scope: "thread-a", available: enabled } },
+    { initialProps },
   );
   return { ...hook, onTranscript, onError };
 }

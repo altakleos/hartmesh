@@ -22,6 +22,8 @@ cd backend && python -m pytest tests -q -k "nginx or compose or sigterm"
 - **Place the browser-stream WebSocket location before the generic threads
   location** in the Docker, local and Helm nginx configs. nginx takes the first
   matching regex.
+- Sandbox management stays on the internal provisioner service. Public API
+  requests go to the Gateway in every maintained nginx configuration.
 - **Publish a port with an explicit bind address.** A bare `"${PORT}:2026"`
   binds `0.0.0.0`. Both Compose files default the host to `127.0.0.1`. Only the
   published nginx port is external.
