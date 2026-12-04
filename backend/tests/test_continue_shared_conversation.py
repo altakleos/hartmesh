@@ -64,6 +64,12 @@ def test_continue_uses_published_words_and_same_request_repairs_failed_feed(site
     response = site.client.post(url, json=body)
     assert response.status_code == 200, response.text
     conversation = response.json()["thread_id"]
+    from deerflow.utils.messages import IMPORTED_HISTORY_CHANNEL, own_messages_for_memory
+
+    state = site.app.state.checkpointer.get_tuple({"configurable": {"thread_id": conversation}})
+    values = state.checkpoint["channel_values"]
+    assert values[IMPORTED_HISTORY_CHANNEL] == "share"
+    assert own_messages_for_memory(values["messages"], values[IMPORTED_HISTORY_CHANNEL]) == []
     provenance = site.client.get(f"/api/threads/{conversation}/shared-history")
     assert provenance.status_code == 200, provenance.text
     proof = provenance.json()

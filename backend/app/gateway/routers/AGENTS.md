@@ -299,3 +299,9 @@ reads and deletes permissive: a scope an older release stored under a reserved
 name must stay exportable and clearable. Tests: `test_memory_router.py`.
 
 Continue under the caller’s capacity and write fence. Verify agent Use/readiness at offer and admission. Seed the requester’s exact destination/incarnation with the state writer and branch feed. Match seed event and message IDs for attribution; filter copied turns at memory enqueue. Distinguish stale choices from interrupted effects. Import via uploads or Home admission; recheck manifest and member inside the Home transaction and reuse its receipt.
+
+
+Branch creation follows the selected checkpoint's recorded parent chain.
+Reserve the child before publishing any files, metadata, checkpoints or history
+events. Keep its owner row if checkpoint cleanup fails. A superseded writer
+leaves the replacement owner's data intact.

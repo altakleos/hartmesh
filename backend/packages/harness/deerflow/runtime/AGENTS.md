@@ -561,3 +561,5 @@ ordinary `RunError` frame after terminal confirmation and before END.
 Memory stream writers recheck the captured generation after acquiring its condition. Retired or ended generations cannot consume event IDs.
 
 Checkpoint history pages preserve canonical ordering. Version history keys even in operator-specified Redis namespaces. Thread deletion purges previous-format entries from that namespace, or the corresponding legacy default namespace.
+
+The worker accepts a step-limit completion only from its own terminal checkpoint. Normal file delivery, journal settlement and producer ownership checks still apply. A batched event may retry only when the store proves it did not commit.

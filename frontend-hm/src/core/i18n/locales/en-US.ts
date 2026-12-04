@@ -1566,6 +1566,7 @@ export function createEnUS(product: string): Translations {
         "Send plain text while a task is running. Attachments and slash commands can be sent when it finishes.",
       runInputUnavailable:
         "The message was not confirmed. Check the task status and try again; your draft is kept.",
+      send: "Send",
       stopRun: "Stop current task",
       runInputQueued: "Queued",
       runInputSteering: "Waiting to apply",
@@ -2137,6 +2138,8 @@ export function createEnUS(product: string): Translations {
       branchFailed: "Failed to branch conversation.",
       streamReplayGap:
         "Some live updates expired. The conversation was restored from saved state.",
+      sandboxBusy:
+        "Sandboxes are temporarily unavailable. Please try again shortly.",
       streamServerError: (status) =>
         `The service is temporarily unavailable (HTTP ${status}). Please try again.`,
       outlineLabel: "Conversation outline",

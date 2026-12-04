@@ -3,11 +3,13 @@
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
+from uuid import UUID
 from zoneinfo import ZoneInfo
 
 import pytest
 from _router_auth_helpers import call_unwrapped
 
+from app.gateway.auth.models import User
 from app.gateway.auth_disabled import AUTH_SOURCE_AUTH_DISABLED, AUTH_SOURCE_INTERNAL, AUTH_SOURCE_PAT, AUTH_SOURCE_SESSION
 from app.gateway.authz import AuthContext
 from app.gateway.routers import scheduled_tasks
@@ -47,10 +49,10 @@ def _task(*, user_id="alice", origin="origin", **updates):
     }
 
 
-def _setup(monkeypatch, *, source=AUTH_SOURCE_SESSION, permissions=_PERMISSIONS, original_text="Run this task now", mode="interactive", task=None, enabled=True, tool_enabled=True):
+def _setup(monkeypatch, *, source=AUTH_SOURCE_SESSION, permissions=_PERMISSIONS, original_text="Run this task now", mode="interactive", task=None, enabled=True, tool_enabled=True, user=None):
     from app.gateway import scheduled_task_access as access
 
-    user = _user()
+    user = user or _user()
     repo = SimpleNamespace(
         get=AsyncMock(return_value=task or _task()),
         list_by_origin_thread=AsyncMock(return_value=[task or _task()]),
@@ -70,7 +72,7 @@ def _setup(monkeypatch, *, source=AUTH_SOURCE_SESSION, permissions=_PERMISSIONS,
     repo.update = AsyncMock(side_effect=update)
     occurrences = SimpleNamespace(request_stop=AsyncMock(return_value=True), task_ids_for_thread=AsyncMock(return_value=[]), list_by_task=AsyncMock(return_value=[]))
     service = SimpleNamespace(is_running=True, dispatch_task=AsyncMock(return_value={"outcome": "launched", "run_id": "trial-run", "thread_id": "trial-thread", "existing": False}))
-    threads = SimpleNamespace(get=AsyncMock(return_value={"user_id": "alice"}), check_access=AsyncMock(return_value=True))
+    threads = SimpleNamespace(get=AsyncMock(return_value={"user_id": str(user.id)}), check_access=AsyncMock(return_value=True))
     provider = SimpleNamespace(get_user=AsyncMock(return_value=user))
     config = AppConfig.model_validate({"sandbox": {"use": "deerflow.sandbox.local:LocalSandboxProvider"}, "scheduler": {"enabled": enabled, "tool_enabled": tool_enabled}})
     request = SimpleNamespace(state=SimpleNamespace(auth_source=source, user=user, auth=AuthContext(user, list(permissions))), app=SimpleNamespace(state=SimpleNamespace(scheduled_task_service=service)))
@@ -155,6 +157,48 @@ async def test_deleted_changed_or_revoked_owner_cannot_use_an_existing_grant(mon
     result = await capability.manage(action="list", request={})
     assert result["status_code"] == 401
     repo.list_manageable_from_thread.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("refusal_field", ["disabled_at", "released_at"])
+async def test_suspended_owner_loses_existing_schedule_write_authority(monkeypatch, refusal_field):
+    user = User(id=UUID(int=1), email="alice@example.com", oauth_provider="oidc", oauth_id="alice")
+    prepare, repo, _, _, _, provider, resolve, _ = _setup(monkeypatch, user=user)
+    capability = await prepare()
+    assert capability is not None
+    provider.get_user.return_value = user.model_copy(update={refusal_field: datetime.now(UTC)})
+    resolve.reset_mock()
+
+    result = await capability.manage(action="create", request={})
+
+    assert result["status_code"] == 401
+    repo.create.assert_not_awaited()
+    resolve.assert_not_awaited()
+    assert await prepare() is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("provider_account", [False, True], ids=["local", "provider"])
+async def test_sign_on_only_mode_rechecks_account_with_each_schedule_grant(monkeypatch, provider_account):
+    from app.gateway import scheduled_task_access as access
+    from deerflow.config import app_config
+
+    user = User(id=UUID(int=1), email="alice@example.com", oauth_provider="oidc" if provider_account else None)
+    prepare, repo, *_ = _setup(monkeypatch, user=user)
+    config = access.get_config()
+    monkeypatch.setattr(app_config, "get_app_config", lambda: config)
+    capability = await prepare()
+    assert capability is not None
+    config.auth.local.enabled = False
+
+    result = await capability.manage(action="list", request={})
+    if provider_account:
+        repo.list_manageable_from_thread.assert_awaited_once()
+        assert await prepare() is not None
+    else:
+        assert result["status_code"] == 401
+        repo.list_manageable_from_thread.assert_not_awaited()
+        assert await prepare() is None
 
 
 @pytest.mark.asyncio

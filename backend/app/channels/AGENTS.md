@@ -143,3 +143,5 @@ retries definite photo-format rejection once as the unchanged document; other
 errors retain normal delivery behavior. Feishu post top-level files add their
 placeholders after command detection; only their generated slots receive paths.
 WeCom strips leading mentions for known commands and accepts images up to10MiB.
+
+Slack reply retries honor the provider’s Retry-After delay. GitHub trigger authorization requires a webhook sender on each actionable event. Object membership counts only when the object author matches that sender. Webhook delivery supplies no tool credentials.

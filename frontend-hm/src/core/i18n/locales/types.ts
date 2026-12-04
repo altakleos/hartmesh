@@ -1251,6 +1251,7 @@ export interface Translations {
     runInputSend: string;
     runInputTextOnly: string;
     runInputUnavailable: string;
+    send: string;
     stopRun: string;
     runInputQueued: string;
     runInputSteering: string;
@@ -1690,6 +1691,7 @@ export interface Translations {
     branchCreated: string;
     branchFailed: string;
     streamReplayGap: string;
+    sandboxBusy: string;
     streamServerError: (status: number) => string;
     outlineLabel: string;
     outlineAttachmentFallback: string;

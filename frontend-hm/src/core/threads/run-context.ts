@@ -99,3 +99,26 @@ export function runFlagsForMode(
       (mode === undefined ? undefined : EFFORT_FOR_MODE[mode]),
   };
 }
+
+/** Run requests retain the distinction between a preset and the person's effort selection. */
+export function runFlagsForThread(
+  mode: ChatMode | undefined,
+  threadEffort: ReasoningEffort | undefined,
+  overrides?: Record<string, unknown>,
+) {
+  const effort = overrides?.reasoning_effort;
+  const explicitEffort =
+    effort === "minimal" ||
+    effort === "low" ||
+    effort === "medium" ||
+    effort === "high"
+      ? effort
+      : threadEffort;
+  const flags = runFlagsForMode(mode, explicitEffort);
+  const presetFields: string[] = [];
+  if (typeof overrides?.thinking_enabled === "boolean")
+    flags.thinking_enabled = overrides.thinking_enabled;
+  else presetFields.push("thinking_enabled");
+  if (explicitEffort === undefined) presetFields.push("reasoning_effort");
+  return { ...flags, mode_default_fields: presetFields };
+}

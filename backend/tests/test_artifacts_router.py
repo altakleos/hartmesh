@@ -1101,6 +1101,25 @@ def test_get_skill_archive_inline_returns_sha256_etag(tmp_path, monkeypatch) -> 
     assert response.headers["x-content-type-options"] == "nosniff"
 
 
+def test_get_skill_archive_trailing_slash_returns_404(tmp_path, monkeypatch) -> None:
+    # skills/export.py writes an explicit directory entry for each folder, so
+    # a trailing ".skill/" used to fall through the archive lookup's fallback
+    # match and answer 200 with the directory's empty body (#8500).
+    skill_path = tmp_path / "sample.skill"
+    with zipfile.ZipFile(skill_path, "w", compression=zipfile.ZIP_DEFLATED) as zip_ref:
+        zip_ref.writestr("skills/", b"")
+        zip_ref.writestr("skills/SKILL.md", b"# Sample\n")
+
+    monkeypatch.setattr(artifacts_router, "resolve_thread_virtual_path", lambda _thread_id, _path, user_id=None: skill_path)
+
+    app = make_authed_test_app()
+    app.include_router(artifacts_router.router)
+    with TestClient(app) as client:
+        response = client.get("/api/threads/thread-1/artifacts/mnt/user-data/outputs/sample.skill/")
+
+    assert response.status_code == 404
+
+
 @pytest.mark.parametrize(("filename", "content"), ACTIVE_ARTIFACT_CASES)
 def test_get_artifact_forces_download_for_active_content(tmp_path, monkeypatch, filename: str, content: str) -> None:
     artifact_path = tmp_path / filename
@@ -1525,3 +1544,21 @@ def test_artifact_at_editing_size_limit_keeps_a_saveable_content_revision(tmp_pa
 
     assert saved.status_code == 200
     assert artifact_path.read_bytes() == b"edited"
+
+
+def test_qualified_skill_descriptor_requires_a_member():
+    import io
+    import zipfile
+
+    from fastapi import HTTPException
+
+    from app.gateway.routers.artifacts import _load_qualified_skill_member
+
+    source = io.BytesIO()
+    with zipfile.ZipFile(source, "w") as archive:
+        archive.writestr("bundle/", "")
+        archive.writestr("bundle/SKILL.md", "skill content")
+    with pytest.raises(HTTPException) as error:
+        _load_qualified_skill_member(source, "")
+    assert error.value.status_code == 404
+    assert _load_qualified_skill_member(source, "SKILL.md")[0] == b"skill content"

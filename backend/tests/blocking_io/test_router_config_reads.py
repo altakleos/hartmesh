@@ -33,6 +33,8 @@ from fastapi import HTTPException
 import deerflow.authz.sandbox_authz as sandbox_authz
 import deerflow.community.browser_automation  # noqa: F401  (imported lazily by browser_stream)
 import deerflow.config as deerflow_config
+from app.gateway import scheduled_task_access
+from app.gateway.auth import mode as auth_mode
 from app.gateway.authz import Permissions
 from app.gateway.routers import agents, artifacts, browser, channel_connections, console, memory, projects, scheduled_tasks
 from deerflow.config.agents_api_config import load_agents_api_config_from_dict
@@ -310,6 +312,16 @@ async def test_scheduled_task_writes_read_the_config_off_the_loop(call, monkeypa
     with pytest.raises(_Stop):
         await call()
 
+    assert reads.on_loop == [False]
+
+
+async def test_schedule_capability_rechecks_sign_on_mode_off_the_loop(monkeypatch: pytest.MonkeyPatch) -> None:
+    reads = _ConfigRead(True)
+    user = SimpleNamespace(id="alice", oauth_provider=None)
+    monkeypatch.setattr(auth_mode, "sign_on_only", reads)
+    monkeypatch.setattr(scheduled_task_access, "get_local_provider", lambda: SimpleNamespace(get_user=AsyncMock(return_value=user)))
+
+    assert await scheduled_task_access._owner("alice", 0, auth_disabled_owner=False) is None
     assert reads.on_loop == [False]
 
 

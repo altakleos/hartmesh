@@ -214,6 +214,7 @@ def _format_hint(meta: ToolResultMeta) -> str:
     action_map = {
         "rewrite_query": "Try rephrasing your search query with different keywords or approach.",
         "try_alternative": "Consider using a different tool or strategy.",
+        "retry_later": "Wait before retrying. If the failure persists, tell the user to try again later.",
         "summarize": "Consider summarizing your current findings and moving forward.",
         "stop": "Do not retry this operation — it is not recoverable.",
         # Near-duplicate success results: recommended_next_action is "continue" by default,

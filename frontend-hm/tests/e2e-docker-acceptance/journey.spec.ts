@@ -87,7 +87,7 @@ async function importFromLinkedConversation(page: Page, sourceUrl: string) {
       r.request().method() === "POST" &&
       new URL(r.url()).pathname.endsWith("/runs/stream"),
   );
-  await page.getByRole("button", { name: "Submit", exact: true }).click();
+  await page.getByRole("button", { name: "Send", exact: true }).click();
   const stream = await admitted;
   expect(stream.status()).toBe(200);
   const source = new URL(sourceUrl).pathname.split("/").at(-1)!;
@@ -178,7 +178,7 @@ async function attachFromFirstConversation(page: Page, sourceThread: string) {
       request.method() === "POST" &&
       new URL(request.url()).pathname.endsWith("/runs/stream"),
   );
-  await page.getByRole("button", { name: "Submit", exact: true }).click();
+  await page.getByRole("button", { name: "Send", exact: true }).click();
   const request = await sent;
   const messages = (
     request.postDataJSON() as {
@@ -277,7 +277,7 @@ test("production Docker login, upload, streamed tools, files, history and confir
   );
   // The textbox can appear before model discovery enables submission.
   await expect(
-    page.getByRole("button", { name: "Submit", exact: true }),
+    page.getByRole("button", { name: "Send", exact: true }),
   ).toBeEnabled();
   await input.press("Enter");
   const stream = await streamed;

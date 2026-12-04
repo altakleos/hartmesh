@@ -99,6 +99,17 @@ def test_the_job_runs_the_bundled_target_in_the_backend() -> None:
     assert step["working-directory"] == "backend"
 
 
+def test_bundled_job_exercises_both_postgres_stores() -> None:
+    job = _workflow()["jobs"]["bundled-extension-tests"]
+    postgres = job["services"]["postgres"]
+    assert postgres["ports"] == ["127.0.0.1:5432:5432"]
+    env = postgres["env"]
+    database = f"{env['POSTGRES_USER']}:{env['POSTGRES_PASSWORD']}@127.0.0.1:5432/{env['POSTGRES_DB']}"
+    step = next(step for step in job["steps"] if step.get("run") == "make test-bundled-extensions")
+    for name in ("TEST_POSTGRES_URI", "DEERFLOW_TEST_WORKFLOW_POSTGRES"):
+        assert step["env"][name] == f"postgresql://{database}"
+
+
 def test_core_and_bundled_selections_stay_complementary() -> None:
     makefile = MAKEFILE.read_text(encoding="utf-8")
 

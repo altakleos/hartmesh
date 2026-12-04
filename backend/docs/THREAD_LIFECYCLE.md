@@ -8,10 +8,11 @@ walks `parent_config` rather than globally ordered checkpoint history so replay
 anchors stay on the selected lineage after regenerations create sibling branches.
 New conversation branches persist the pre-user replay anchor before their visible
 head through the state mutation graph, which preserves materialized state in both
-full and delta checkpoint modes. Only an explicitly absent legacy parent link may
-use chronological compatibility lookup; cycles, dangling links, and depth-limit
-exhaustion fail closed. Existing single-checkpoint branches are never repaired by
-copying a raw checkpoint because delta state is not self-contained in one tuple.
+full and delta checkpoint modes. Chronological compatibility lookup is available
+only when the checkpoint head has no recorded parent link. An explicit lineage
+that contains a cycle, a cross-scope pointer or an invalid link fails closed.
+Existing single-checkpoint branches are never repaired by copying a raw
+checkpoint because delta state is not self-contained in one tuple.
 Both lookups additionally require the replay base to be a **settled** checkpoint
 (`has_pending_tasks` — no scheduled `next` tasks). A checkpoint with pending tasks
 is a mid-run snapshot: resuming from it replays the writes of the node that was
@@ -25,7 +26,22 @@ edited one, and the model answered the question the edit was replacing (#4531).
 tasks; absence of evidence stays permissive there rather than failing closed.
 Edit replay resolves its base through the same lineage-first path as regenerate;
 it must pass `head_checkpoint` or it silently degrades to the chronological scan
-that cannot tell sibling branches apart.
+that cannot tell sibling branches apart. Branch, regenerate and edit replay
+follow parent pointers only within the authorized thread and checkpoint namespace.
+The linked lookup has a 30-second deadline and returns HTTP 504 on expiry.
+A checkpoint store timeout before that deadline follows the storage error path.
+An unlinked legacy head uses the bounded chronological lookup. When a linked
+root already contains only the first human message, a branch can copy its
+selected turn without a pre-user checkpoint. Regeneration still requires one.
+
+A branch reserves the child thread and creates its ownership record before
+writing its replay base and head. The gateway checks the child reservation
+before each write, including each step of rollback. If a peer takes over,
+the old request drains the write already in progress and returns HTTP 409
+when it detects the loss. If a checkpoint write fails while the gateway still
+holds the reservation, it removes the child checkpoints before removing the
+ownership row. If cleanup stops early, the owner can delete the incomplete
+branch through the regular thread deletion endpoint.
 
 ### Chat archive
 

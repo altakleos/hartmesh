@@ -37,6 +37,8 @@ def test_memory_only_observes_personal_turns_at_both_queues(monkeypatch, redact,
     event = SummarizationEvent(tuple(turns), (), "continued", None, runtime)
     summarization_hook.memory_flush_hook(event, policy)
     expected = memory_middleware.redact_queued_messages(personal, policy)
+    if copied:
+        expected = [m.model_copy(update={"additional_kwargs": {**m.additional_kwargs, "deerflow_follows_imported_history": True}}) for m in expected if isinstance(m, HumanMessage)]
     assert manager.add.call_args.args[1] == expected
     assert manager.add_nowait.call_args.args[1] == expected
     assert state["messages"] == turns

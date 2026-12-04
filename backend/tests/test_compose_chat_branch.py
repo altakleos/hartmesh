@@ -90,7 +90,7 @@ async def test_native_branch_revocation_before_publish_rolls_back_private_copy(t
     assert list(volume.control_path.iterdir()) == []
 
 
-@pytest.mark.parametrize("failure", [None, "checkpoint", "row", "final-admission"])
+@pytest.mark.parametrize("failure", [None, "checkpoint", "row-before-write", "row-ack-lost", "final-admission"])
 def test_native_branch_route_rolls_back_target_stores_and_files_on_failed_materialization(tmp_path, monkeypatch, failure):
     import asyncio
 
@@ -120,10 +120,12 @@ def test_native_branch_route_rolls_back_target_stores_and_files_on_failed_materi
 
     async def create(thread_id, **kwargs):
         nonlocal stored
+        if thread_id != "source" and failure == "row-before-write":
+            raise RuntimeError("Thread metadata write unavailable")
         result = await original_create(thread_id, **kwargs)
         if thread_id != "source":
             stored = True
-            if failure == "row":
+            if failure == "row-ack-lost":
                 raise RuntimeError("Partial thread metadata write")
         return result
 
@@ -151,7 +153,7 @@ def test_native_branch_route_rolls_back_target_stores_and_files_on_failed_materi
     target = app.state.run_manager.reservations[-1][0]
     assert target != "source", "A native branch must reserve its target before publication"
     assert (paths.sandbox_outputs_dir("source", user_id="alice") / "report.txt").read_bytes() == b"report"
-    if failure is None:
+    if failure in (None, "row-ack-lost"):
         assert response.status_code == 200, response.text
         assert response.json()["workspace_clone_mode"] == "current_thread_best_effort"
         assert (paths.sandbox_outputs_dir(target, user_id="alice") / "report.txt").read_bytes() == b"report"
@@ -332,3 +334,21 @@ async def test_branch_rollback_supports_legacy_event_store_owner_signature(monke
     request = SimpleNamespace(app=SimpleNamespace(state=state))
     await _rollback_target(request, "target", "alice")
     assert deleted == ["target"]
+
+
+@pytest.mark.asyncio
+async def test_unconfirmed_owner_closes_published_clone_descriptors_without_removing_folder(tmp_path, monkeypatch):
+    from app.gateway.chat_branch import NativeBranchClone
+
+    _, paths, prepared = branch_fixture(tmp_path)
+    (paths.sandbox_outputs_dir("source", user_id="alice") / "report").write_bytes(b"result")
+    monkeypatch.setattr(chat_storage, "prepare_chat_request", AsyncMock(return_value=prepared))
+    clone = NativeBranchClone(prepared, "target")
+    request = SimpleNamespace()
+    await clone.stage(request, "source")
+    await clone.publish(request)
+    clone.writes = SimpleNamespace(check=AsyncMock(side_effect=OSError("owner store unavailable")))
+    with pytest.raises(OSError, match="owner store unavailable"):
+        await clone.close()
+    assert clone.filesystem is None
+    assert (paths.sandbox_outputs_dir("target", user_id="alice") / "report").read_bytes() == b"result"

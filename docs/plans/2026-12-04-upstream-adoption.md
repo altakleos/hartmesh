@@ -94,10 +94,44 @@ identify which rows have implementation and test evidence.
    TLS, chart and Compose profile selections passed 344 cases. The dedicated
    voice and strict blocking-I/O checks passed 50 cases and product lint and
    TypeScript passed again.
-4. **Runtime and persistence changes.** Resolve skill and sandbox ownership,
-   fenced thread updates, recovery, run authority, optional extension stores
-   and admitted tool calls with their existing HartMesh tests. Preserve published
-   migrations and require additive revisions for new schema dependencies.
+4. **Ownership, persistence and product controls (rows 109–216).** The upstream
+   parent is `3b246c94262b0654ff291d9c0d2292d0c878c14a`; the reference
+   frontend tree is `79fb6d843a2cac356a12bc39f862ccdc7a3216ae`. Retain
+   the current migration chain and unattended-run permissions. Imported
+   coordination workers, PAT management grants, queued attachment bytes and
+   an additional mutable MCP credential store are deferred for the reasons in
+   the table. The GitHub actor check from row 217 is included with row 213.
+   The optional Agent Teams extension can use one owner-fenced PostgreSQL
+   service or its existing SQLite store. The bundled extension CI supplies
+   PostgreSQL to the Agent Teams tests. The core shards exercise the workflow
+   cluster against their own PostgreSQL service. Local storage configuration,
+   lifecycle, off-loop and PostgreSQL validation tests passed 43 cases;
+   ten require the hosted database. The two existing extension suites passed
+   200 cases with the local file-sync shim. On the unmodified disk one manual
+   scheduler tick admitted five of eight expected jobs during the combined
+   run. The isolated case passed on both the preceding and candidate trees.
+   Gateway startup verifies the operator's provisioner environment before
+   creating a sandbox. Invalid create requests originally echoed all supplied
+   environment values in a 422, including when a different field was missing.
+   Two regression cases reproduced this. The corrected provisioner and TLS
+   selections passed 125 cases. Configuration, doctor and wizard checks passed
+   275 cases, scheduling checks passed 334 and the Gateway startup, runtime,
+   extension admission and TUI selection passed 254 with two skips.
+   Independent review verified that each branch ancestor belongs to the requested
+   thread and checkpoint namespace. A copy with an unknown imported-history
+   boundary cannot contribute memory. A complete graph step and a delivered
+   file share the same run identity, and incomplete subagent writes keep the
+   evidence partial. The 278-case evidence and event selection passed with
+   37 optional skips. Seven Gateway suites passed 365 cases with 34 skips.
+   Direct sandbox callers retain typed capacity failures. Tool messages let
+   users retry after a valid interval and stop model retries. The offline
+   benchmark selection passed 412 cases with one skip. All five changed public
+   skills passed the existing review policy. The product suite passed 3,792
+   cases before the final schedule-editor regressions were added. The 45
+   schedule checks cover subsecond precision and retention of the original
+   offset during the repeated hour at the end of daylight saving time.
+   Independent branch tests passed 22 cases, including cleanup when owner
+   lookup fails after files were published.
 5. **Deployment and product changes.** Review ingress and broker credential
    scope, the product login and model permissions, upstream reference provenance
    and applicable ports to the product frontend. Review the final integration
@@ -236,11 +270,11 @@ the compatibility requirement or dependent capability.
 | 113 | `096210709` | Adapt | The optional Agent Teams PostgreSQL backend adds single-worker ownership, restart and artifact reconciliation. Keep the HartMesh example's own run/frozen-admission contracts and credential handling. Check both stores. |
 | 114 | `d6f1c1d0b` | Adopt | Regenerate one marked todo reminder from live state after an edit, escape user-controlled text and preserve other application messages. |
 | 115 | `4bd3c4c6a` | Adapt | Return the upstream Jina HTTP failure to the caller, including after truncation, while retaining URL validation and sanitized diagnostics. |
-| 116 | `a02099ca1` | Adapt | Repair deleted upstream PR links in translated changelog and reference documentation. Keep existing HartMesh release entries. |
+| 116 | `a02099ca1` | Adapt | The pinned frontend documentation carries the commit permalinks. Leave HartMesh's historical release notes in place. The same seven link repairs in the two changelogs can accompany release preparation. |
 | 117 | `b4eb44f06` | Defer | Parking a Boxd machine after the final claim depends on row 33. Qualify it together with managed storage and holder-scoped release. |
 | 118 | `30cdd2a7b` | Adapt | Add Redis Cluster ownership topology and same-slot operations as an opt-in. Preserve scoped sandbox ownership and cleanup and ensure failed cluster startup closes acquired clients. |
 | 119 | `43e6225c0` | Adopt | Filter malformed stored artifact rows before durable-context presentation, keep valid rows and their bounded count. Only present rows that pass HartMesh output authority. |
-| 120 | `17b8921ee` | Adapt | Remove host shell execution from the ordinary local-file provider and retain any explicit operator opt-in as scoped by configuration. Preserve managed workspaces, skill mounts, provider routing and subagent tool filtering. |
+| 120 | `17b8921ee` | Adapt | The local-file provider keeps its explicit operator opt-in for a trusted ordinary workflow. Refuse a host shell handle in managed instance runs before dispatch, including when the operator enabled ordinary host execution. Preserve isolated container shells, existing authorization and shell regression tests. |
 | 121 | `ae5319792` | Adopt | Parse each Markdown table delimiter cell for DingTalk and leave fenced or malformed tables alone. |
 | 122 | `e2b3f8542` | Adapt | Search archived thread history from the latest matching checkpoint when requested. Keep role filters, owner scope and exact checkpoint order for recaptured messages. |
 | 123 | `b504fe880` | Defer | Issuing new PAT agent/schedule/admin-subagent management permissions expands HartMesh's deliberately narrow route/scope allowlist. Requires resource-level grants and revocation coverage through every admitted configuration route. |
@@ -250,7 +284,7 @@ the compatibility requirement or dependent capability.
 | 127 | `0877d9d4c` | Defer | Starting/recovering autonomous coordination workers requires its own durable grants, task ledger and authoritative run admission. The generic upstream recovery loop does not implement HartMesh synth access, revocation or settlement. Keep routes, lifespan hooks and 0059 together with the coordination decision. |
 | 128 | `1e72197a5` | Adapt | Use the cheaper chat iterator path only for the client's own stream implementation, retaining values serialization for caller-overridden or wrapped streams. |
 | 129 | `b7d1c577e` | Adopt | Resolve the configured ACP executable against its operator environment before subprocess launch. Keep transport output sanitized and drain verbose stderr. |
-| 130 | `707640978` | Adopt | Re-read account disabled status during schedule authorization. HartMesh checks token version, setup and role in _owner but lacked this disabled check. |
+| 130 | `707640978` | Adapt | Re-read the persisted owner for initial schedule binding and each later action. Apply HartMesh’s shared off-loop account refusal for disabled or released accounts and local accounts made inert by sign-on-only mode. Retain token version, setup, role and explicit auth-disabled-mode checks. |
 | 131 | `e212596a0` | Adapt | Apply named-agent model profiles in the embedded client using the effective configured model for the tool chain. Preserve caller overrides and runtime scope. |
 | 132 | `6cefec0c9` | Adopt | A terminal OpenSandbox failure may retire only the instance whose callback fired, never a replacement for the same thread. |
 | 133 | `12ca6379a` | Adapt | Translate local-file mode guidance after the local shell policy change and match the actual product defaults. |
@@ -264,7 +298,7 @@ the compatibility requirement or dependent capability.
 | 141 | `fc0d4bd7b` | Adopt | Use stable output and preserved source digest for loop detection, ignoring per-call block identifiers without equating different outputs. |
 | 142 | `b5e9999b1` | Adopt | Skip stored artifact entries without a valid handle and normalize malformed consumed_by metadata when marking use. Depends on the artifact-registry presentation fix. |
 | 143 | `e59f35665` | Adapt | HartMesh filters SHARED_HISTORY_KEY when enqueuing memory. Preserve that marker during branch, compaction and private continuation and inspect restatements. Upstream's separate share-fork router and metadata cannot supply authority for HartMesh snapshots. |
-| 144 | `9982c9199` | Adapt | Offer veFaaS as an explicitly configured optional provider only after identity, working-directory mounts and signed API requests are compatible. Credentials stay operator-scoped and cloud provisioning cannot become a bundle default. |
+| 144 | `9982c9199` | Defer | The veFaaS provider restores files from legacy thread directories and exports the default account’s private skills to shared storage. Its snapshots lack HartMesh's managed Home, Space and per-run grants. Qualify storage binding, revocation and snapshot teardown before offering it. |
 | 145 | `6763d2ace` | Adapt | Convert MCP images into a supported text-only request view when the model lacks image support. Preserve original tool messages, raw receipts, output delivery and transport-specific formatting. |
 | 146 | `f81d1633a` | Defer | Persisting run settings for coordination workers depends on the deferred task/grant store and 0060 migration. Retain authoritative settings on HartMesh admissions. |
 | 147 | `fa20a53fa` | Adapt | Set the write_file output budget using the resolved model in the embedded client. Depends on named-agent model profiles. |
@@ -296,9 +330,9 @@ the compatibility requirement or dependent capability.
 | 173 | `5d2f9014c` | Adapt | Port translated accessible names for send and stop to frontend-hm with all its supported language fallbacks. |
 | 174 | `6e3746e04` | Adopt | Cancel the rest of a running AIO shell command and its child work within the command's owned execution context. Preserve other active sessions. |
 | 175 | `72ca21dd4` | Adapt | Resolve embedded-client reasoning effort from configured defaults, saved agent settings and explicit overrides with the proper precedence. |
-| 176 | `f56fb962d` | Adapt | Defer fresh OpenSandbox creation until a tool needs it, and synchronize a held or concurrently initializing sandbox's skill policy. Preserve per-principal projections. |
+| 176 | `f56fb962d` | Defer | The OpenSandbox lazy-creation and reuse change depends on the shared mutable skill projection deferred in row 90. Active runs require independent, revocable views. Replacement fencing and atomic capacity remain independently eligible in rows 132 and 187. |
 | 177 | `f9b7598fd` | Adapt | Support optional CPU/memory requests/limits for sandbox Pods after schema validation. Preserve existing resource defaults, broker-only mounts and request validation. |
-| 178 | `882063d83` | Adapt | Tie optional veFaaS prewarm, snapshots, resume and image precache to the provider's explicit capabilities, ownership and teardown. Depends on veFaaS provider adoption. Cloud-side effects require operator configuration. |
+| 178 | `882063d83` | Defer | Prewarming, snapshots, resume and image precaching depend on row 144. A reusable cloud snapshot needs a proven storage owner and bounded lifetime before it can be restored for another execution. |
 | 179 | `5f964ba2f` | Adopt | Fold line breaks in project names and summaries so shelf entries stay on one line. |
 | 180 | `526864b47` | Defer | This adds a second mutable credential authority and admin route for named agents, keyed by definition digest. HartMesh's signed-in person's credential, per-synth grant and per-dispatch revocation must be reconciled before admitting this runtime mode/migration. Preserve existing operator static named-agent bindings. |
 | 181 | `f3dfb5511` | Adapt | Serialize complete JSONL skill-history records, readers and operation mirroring via a file lock through short writes. Retain current owner-scoped directories and permissions. |
@@ -329,7 +363,7 @@ the compatibility requirement or dependent capability.
 | 206 | `e0886e967` | Adapt | Persist reasoning selection separately across chat/model switches and reject only an explicit off setting for a mandatory-thinking model. Keep synth settings and capability filters. |
 | 207 | `f189099c0` | Defer | The upstream schedule API adds delegation, batch and migration 0063. It requires live account/grant authority for the entire unattended run plus noninteractive/Goal budgets and synth tool policy before it can launch subagents. Preserve today's scheduled-run restrictions. |
 | 208 | `e45da192f` | Adopt | Honor fractional Retry-After and retry-after-ms in Claude requests with bounded handling shared with the Codex provider. |
-| 209 | `a92a87b96` | Adapt | Update veFaaS operator guidance and credential placeholders only for the supported provider surface. Keep HartMesh product landing and unrelated branding; depends on the provider and prewarm decisions. |
+| 209 | `a92a87b96` | Defer | The veFaaS operator instructions and credential placeholders require the provider and snapshot support deferred in rows 144 and 178. |
 | 210 | `d3109cafe` | Adapt | Port type-safe tool argument rendering to frontend-hm. Keep HartMesh file attribution, clarification state, task and verified receipt handling when a model returns malformed arguments. |
 | 211 | `9157cf129` | Adapt | Trim the provisioner secret consistently at both ends, preserve auth enforcement and redact it from all transport errors. Test the blank-key behavior in each applicable operator mode. |
 | 212 | `b21a4db15` | Adapt | Include session credentials in LangGraph SDK requests to the configured Gateway and preserve HartMesh's rotating CSRF token, reconnect/stream, static mode and origin rules. |
@@ -389,7 +423,7 @@ the compatibility requirement or dependent capability.
 | 266 | `fb44d17fe` | Adapt | Port artifact filename truncation to the product viewer so long labels leave preview controls accessible. |
 | 267 | `5f513a64a` | Adopt | Fence delayed in-memory cleanup by generation so retirement of a reused stream cannot discard new events. |
 | 268 | `dec0315c7` | Adapt | Refresh native Gemini SDK/presets and API assumptions with pinned compatible dependencies. Preserve managed model restrictions and default selection. |
-| 269 | `f65401aea` | Defer | OpenSandbox persistent volumes change workspace upload, recovery and deletion semantics. Qualify ordinary thread path ownership and the interaction with attached managed storage before exposing the opt-in. |
+| 269 | `f65401aea` | Adapt | The positive resource-quantity validation landed with row 17. Defer the OpenSandbox persistent-volume option and its upload, recovery and deletion paths until ordinary thread ownership and managed storage can be qualified together. |
 | 270 | `83f1776cb` | Adapt | Document the optional Langfuse environment and operator controls. Preserve existing trace privacy and secret handling. |
 | 271 | `92687743f` | Adapt | Honor persisted disconnect strategy for the run created by the waiting request and preserve authorized cancellation, captured results, Work accounting and terminal settlement. |
 | 272 | `be27d60c1` | Adapt | Resolve mounted runtime paths from the actual production env file, preserving checkout-relative behavior, shell precedence and non-executing dotenv parsing. |

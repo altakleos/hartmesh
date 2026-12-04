@@ -1,5 +1,14 @@
 """Sandbox-related exceptions with structured error information."""
 
+import sys
+
+
+def capacity_retry_after_seconds(value: object) -> float | None:
+    """Return a finite, nonnegative wait that can be serialized by tool and run clients."""
+    if isinstance(value, int | float) and not isinstance(value, bool) and 0 <= value <= sys.float_info.max:
+        return float(value)
+    return None
+
 
 class SandboxError(Exception):
     """Base exception for all sandbox-related errors."""

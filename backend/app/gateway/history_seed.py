@@ -1,7 +1,7 @@
 """Host-authorized history copies under durable thread-operation admission."""
 
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from dataclasses import dataclass
 
 from fastapi import Request
@@ -23,7 +23,7 @@ class HistorySeedReservation:
 
 
 @asynccontextmanager
-async def reserve_history_seed(request: Request, thread_id: str) -> AsyncIterator[HistorySeedReservation | None]:
+async def reserve_history_seed(request: Request, thread_id: str, *, existing: RunRecord | None = None) -> AsyncIterator[HistorySeedReservation | None]:
     """Keep snapshot reads and seed writes exclusive with delete and admission."""
     events = request.app.state.run_event_store
     manager = getattr(request.app.state, "run_manager", None)
@@ -39,11 +39,18 @@ async def reserve_history_seed(request: Request, thread_id: str) -> AsyncIterato
         return
     if runs._sf.kw.get("bind") is not events._sf.kw.get("bind") or threads._sf.kw.get("bind") is not events._sf.kw.get("bind"):
         raise RunEventProducerRejected("History seeding requires shared SQL lifecycle stores")
-    async with get_run_manager(request).reserve_thread_operation(
-        thread_id,
-        kind=ThreadOperationKind.checkpoint_write,
-        user_id=get_trusted_internal_owner_user_id(request),
-    ) as reservation:
+    if existing is not None and (existing.thread_id != thread_id or existing.operation_kind != ThreadOperationKind.checkpoint_write):
+        raise RunEventProducerRejected("Mismatched history seed reservation")
+    admission = (
+        nullcontext(existing)
+        if existing is not None
+        else get_run_manager(request).reserve_thread_operation(
+            thread_id,
+            kind=ThreadOperationKind.checkpoint_write,
+            user_id=get_trusted_internal_owner_user_id(request),
+        )
+    )
+    async with admission as reservation:
         yield HistorySeedReservation(reservation, await threads.get(thread_id, user_id=None))
 
 

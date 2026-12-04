@@ -34,14 +34,16 @@ from app.gateway.channel_execution import ChannelExecutionProofError
 from app.gateway.channel_execution_reads import ChannelReadDenied, ChannelReadMissing, channel_lookup_unavailable, channel_read_headers, channel_read_scope, strict_channel_read, validate_channel_messages, validate_channel_record
 from app.gateway.checkpoint_lineage import (
     CheckpointLineageError,
+    CheckpointLineageTimeoutError,
     CheckpointParentMissingError,
     checkpoint_configurable,
     checkpoint_messages,
-    find_checkpoint_before_message,
     find_checkpoint_before_message_chronologically,
+    find_replay_checkpoint_before_message,
     history_parent_index,
     is_duration_only_checkpoint,
     parent_from_history_index,
+    replay_lineage_timeout_http_error,
     resolve_history_versions,
     resolve_stamp_candidate_versions,
 )
@@ -206,7 +208,7 @@ async def _refresh_store_backed_run(run_mgr: Any, record: Any) -> Any:
     return record
 
 
-def _is_duration_only_checkpoint(checkpoint_tuple: Any, history_index: dict[tuple[str, str], Any], versions=None, parent_versions=None) -> bool:
+def _is_duration_only_checkpoint(checkpoint_tuple: Any, history_index: dict[tuple[str, str, str], Any], versions=None, parent_versions=None) -> bool:
     return is_duration_only_checkpoint(checkpoint_tuple, parent=parent_from_history_index(checkpoint_tuple, history_index), versions=versions, parent_versions=parent_versions)
 
 
@@ -750,12 +752,9 @@ async def _find_base_checkpoint_before_human(
         raise _checkpoint_mode_http_error(exc, thread_id) from exc
     if head_checkpoint is not None:
         try:
-            return await find_checkpoint_before_message(
-                accessor,
-                head_checkpoint,
-                human_message_id,
-                max_depth=REGENERATE_HISTORY_RAW_SCAN_LIMIT,
-            )
+            return await find_replay_checkpoint_before_message(accessor, head_checkpoint, human_message_id)
+        except CheckpointLineageTimeoutError as exc:
+            raise replay_lineage_timeout_http_error(thread_id, exc) from exc
         except _CHECKPOINT_MODE_ERRORS as exc:
             raise _checkpoint_mode_http_error(exc, thread_id) from exc
         except CheckpointParentMissingError:

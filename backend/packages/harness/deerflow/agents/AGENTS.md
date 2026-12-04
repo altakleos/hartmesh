@@ -71,3 +71,5 @@ memory audience and management policy and never inherits that human credential
 grant. Runtime capabilities never come from checkpoint or request copies.
 Delegations identify their dispatch message as well as run and provider call ID,
 so repeated provider IDs cannot merge different tasks or under-count the cap.
+
+Embedded skill storage is scoped to the resolved user and configured container path. Managed instances use their authorized projection.

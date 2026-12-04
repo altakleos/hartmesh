@@ -20,6 +20,7 @@ from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException, Request
 
+from app.gateway.auth.mode import account_refusal
 from app.gateway.auth_disabled import AUTH_DISABLED_USER_ID, AUTH_SOURCE_AUTH_DISABLED, AUTH_SOURCE_INTERNAL, AUTH_SOURCE_SESSION, get_auth_disabled_user, is_auth_disabled
 from app.gateway.authz import resolve_route_permissions
 from app.gateway.deps import get_config, get_local_provider, get_scheduled_task_repo, get_scheduled_task_run_repo, get_scheduled_task_service, get_thread_store
@@ -30,6 +31,7 @@ from deerflow.agents.interaction_policy import RunInteractionMode, RunInteractio
 from deerflow.persistence.scheduled_tasks import ActiveScheduledTaskMutationConflict
 from deerflow.scheduler import host_notes
 from deerflow.scheduler.runtime import SchedulerCapabilityMode, SchedulerRunCapability, scheduler_tools_enabled
+from deerflow.utils.file_io import run_file_io
 
 _MANAGE_PERMISSIONS = {
     "create": frozenset({"threads:write", "runs:create"}),
@@ -213,6 +215,8 @@ async def _owner(owner_id: str, token_version: int, *, auth_disabled_owner: bool
     else:
         user = await get_local_provider().get_user(owner_id)
     if user is None or str(user.id) != owner_id or getattr(user, "token_version", 0) != token_version or getattr(user, "needs_setup", False) or getattr(user, "system_role", None) == INTERNAL_SYSTEM_ROLE:
+        return None
+    if not auth_disabled_owner and await run_file_io(account_refusal, user) is not None:
         return None
     return user
 

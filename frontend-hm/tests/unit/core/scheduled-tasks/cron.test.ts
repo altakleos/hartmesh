@@ -366,3 +366,39 @@ describe("invalid cron preset fields", () => {
     }
   });
 });
+
+test.each([
+  ["2026-12-07T09:00.5", "Asia/Shanghai", "2026-12-07T01:00:00.5+00:00"],
+  [
+    "2026-12-07 09:00:45,123456",
+    "Asia/Shanghai",
+    "2026-12-07T01:00:45.123456+00:00",
+  ],
+  [
+    "2026-11-01T01:30:45.123",
+    "America/New_York",
+    "2026-11-01T05:30:45.123+00:00",
+  ],
+  [
+    "2026-03-08T02:30:45.123",
+    "America/New_York",
+    "2026-03-08T07:30:45.123+00:00",
+  ],
+])(
+  "preserves the scheduler's sub-minute precision for %s",
+  (wall, timezone, utc) => {
+    expect(
+      zonedLocalToUtcIso(utcToZonedLocalInput(wall, timezone), timezone),
+    ).toBe(utc);
+  },
+);
+test("offset-qualified stored schedule timestamps round-trip their exact fraction", () => {
+  const wall = utcToZonedLocalInput(
+    "2026-12-07T01:02:03.123456Z",
+    "Asia/Shanghai",
+  );
+  expect(wall).toBe("2026-12-07T09:02:03.123456");
+  expect(zonedLocalToUtcIso(wall, "Asia/Shanghai")).toBe(
+    "2026-12-07T01:02:03.123456+00:00",
+  );
+});

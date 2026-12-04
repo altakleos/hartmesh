@@ -79,9 +79,10 @@ class _FakeCompactionMiddleware:
 
 
 @pytest.mark.asyncio
-async def test_compact_thread_context_reads_materialized_state_and_overwrites_messages(monkeypatch):
+@pytest.mark.parametrize(("donor_mark", "expected_source"), [({}, None), ({"shared_history": True}, "share")])
+async def test_compact_thread_context_reads_materialized_state_and_overwrites_messages(monkeypatch, donor_mark, expected_source):
     messages = [
-        HumanMessage(content="old question"),
+        HumanMessage(content="old question", additional_kwargs=donor_mark),
         AIMessage(content="old answer"),
         HumanMessage(content="latest question"),
     ]
@@ -122,6 +123,7 @@ async def test_compact_thread_context_reads_materialized_state_and_overwrites_me
     assert update_config == accessor.snapshot.config
     assert isinstance(written_values["messages"], Overwrite)
     assert written_values["messages"].value == [messages[-1]]
+    assert written_values.get("imported_history") == expected_source
     assert written_values["summary_text"] == "COMPRESSED SUMMARY"
     assert as_node == "manual_compaction"
     assert middleware.prepare_calls == 1

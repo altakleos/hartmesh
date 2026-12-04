@@ -4,11 +4,12 @@ from __future__ import annotations
 
 from deerflow.agents.memory import get_memory_manager
 from deerflow.agents.memory.locale import with_memory_locale
-from deerflow.agents.middlewares.memory_middleware import personal_memory_messages, redact_queued_messages
+from deerflow.agents.middlewares.memory_middleware import redact_queued_messages
 from deerflow.agents.middlewares.summarization_middleware import SummarizationEvent
 from deerflow.config.memory_config import get_memory_config
 from deerflow.config.pii_redaction_config import PiiRedactionConfig
 from deerflow.runtime.user_context import resolve_runtime_user_id
+from deerflow.utils.messages import own_messages_for_memory
 
 
 def memory_flush_hook(event: SummarizationEvent, pii_redaction_config: PiiRedactionConfig | None = None) -> None:
@@ -25,7 +26,7 @@ def memory_flush_hook(event: SummarizationEvent, pii_redaction_config: PiiRedact
     if not get_memory_config().enabled or not event.thread_id:
         return
 
-    messages = personal_memory_messages(event.messages_to_summarize)
+    messages = own_messages_for_memory(list(event.messages_to_summarize), event.imported_history)
     if not messages:
         return
 

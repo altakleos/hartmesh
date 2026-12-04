@@ -26,6 +26,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type ChangeEvent,
   type ComponentProps,
   type ClipboardEvent,
@@ -67,6 +68,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { RetryContinuedFiles } from "@/components/workspace/shared-conversations/retry-files";
 import { hasCeiling } from "@/core/agent-instances/presentation";
+import type { Agent } from "@/core/agents/types";
 import { fetch } from "@/core/api/fetcher";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { getBackendBaseURL } from "@/core/config";
@@ -83,6 +85,12 @@ import {
 } from "@/core/messages/utils";
 import { useModels } from "@/core/models/hooks";
 import { selectAvailableModel } from "@/core/models/selection";
+import {
+  getThreadEffortOverride,
+  reconcileThreadEffort,
+  rememberThreadEffortChoice,
+  subscribe,
+} from "@/core/settings/store";
 import { useContinuedDraft } from "@/core/shared-conversations/handoff";
 import {
   buildReferenceMessageMetadata,
@@ -319,6 +327,7 @@ export function InputBox({
   threadId,
   draftThreadId = threadId,
   draftAgentName,
+  agentReasoning,
   defaultModelName,
   defaultModelLoading = false,
   initialValue,
@@ -384,6 +393,7 @@ export function InputBox({
    * model instead of silently snapping to the first configured model
    * (issue #4336). ``null`` / undefined = no agent default → use models[0].
    */
+  agentReasoning?: Pick<Agent, "thinking_enabled" | "reasoning_effort"> | null;
   defaultModelName?: string | null;
   /** Wait for the agent default before replacing an unavailable saved model. */
   defaultModelLoading?: boolean;
@@ -840,8 +850,18 @@ export function InputBox({
             ? t.inputBox.modelsLoadFailed
             : t.inputBox.modelsLoading;
 
+  const threadEffort = useSyncExternalStore(
+    subscribe,
+    () => getThreadEffortOverride(threadId),
+    () => undefined,
+  );
+  const displayedEffort =
+    threadEffort ??
+    agentReasoning?.reasoning_effort ??
+    reasoningEffortForMode(context.mode ?? "pro");
   useEffect(() => {
     if (!selectedModel) return;
+    reconcileThreadEffort(threadId, context.model_name, selectedModel);
     const nextMode = resolveChatMode(context.mode, selectedModel);
     if (context.model_name === selectedModel.name && context.mode === nextMode)
       return;
@@ -850,7 +870,7 @@ export function InputBox({
       model_name: selectedModel.name,
       mode: nextMode,
     });
-  }, [context, selectedModel, onContextChange]);
+  }, [context, selectedModel, onContextChange, threadId]);
 
   const supportReasoningEffort = useMemo(
     () => selectedModel?.supports_reasoning_effort ?? false,
@@ -1142,6 +1162,7 @@ export function InputBox({
       if (!model) {
         return;
       }
+      reconcileThreadEffort(threadId, context.model_name, model);
       onContextChange?.({
         ...context,
         model_name,
@@ -1150,7 +1171,7 @@ export function InputBox({
       });
       setModelDialogOpen(false);
     },
-    [disabled, onContextChange, context, models, polishingInput],
+    [disabled, onContextChange, context, models, polishingInput, threadId],
   );
 
   const handleModeSelect = useCallback(
@@ -1159,13 +1180,21 @@ export function InputBox({
         return;
       }
       const nextMode = resolveChatMode(mode, selectedModel);
+      rememberThreadEffortChoice(threadId, undefined);
       onContextChange?.({
         ...context,
         mode: nextMode,
         reasoning_effort: reasoningEffortForMode(nextMode),
       });
     },
-    [disabled, onContextChange, context, polishingInput, selectedModel],
+    [
+      disabled,
+      onContextChange,
+      context,
+      polishingInput,
+      selectedModel,
+      threadId,
+    ],
   );
 
   const handleReasoningEffortSelect = useCallback(
@@ -1173,12 +1202,13 @@ export function InputBox({
       if (disabled || polishingInput) {
         return;
       }
+      rememberThreadEffortChoice(threadId, effort);
       onContextChange?.({
         ...context,
         reasoning_effort: effort,
       });
     },
-    [disabled, onContextChange, context, polishingInput],
+    [disabled, onContextChange, context, polishingInput, threadId],
   );
 
   const handleGoalCommand = useCallback(
@@ -3172,126 +3202,127 @@ export function InputBox({
                 </DropdownMenuGroup>
               </PromptInputActionMenuContent>
             </PromptInputActionMenu>
-            {supportReasoningEffort && context.mode !== "flash" && (
-              <PromptInputActionMenu>
-                <PromptInputActionMenuTrigger
-                  className="hidden gap-1! px-2! sm:inline-flex"
-                  disabled={composerLocked}
-                >
-                  <div className="text-xs font-normal">
-                    {t.inputBox.reasoningEffort}:
-                    {context.reasoning_effort === "minimal" &&
-                      " " + t.inputBox.reasoningEffortMinimal}
-                    {context.reasoning_effort === "low" &&
-                      " " + t.inputBox.reasoningEffortLow}
-                    {(context.reasoning_effort === "medium" ||
-                      !context.reasoning_effort) &&
-                      " " + t.inputBox.reasoningEffortMedium}
-                    {context.reasoning_effort === "high" &&
-                      " " + t.inputBox.reasoningEffortHigh}
-                  </div>
-                </PromptInputActionMenuTrigger>
-                <PromptInputActionMenuContent className="w-70">
-                  <DropdownMenuGroup>
-                    <DropdownMenuLabel className="text-muted-foreground text-xs">
-                      {t.inputBox.reasoningEffort}
-                    </DropdownMenuLabel>
-                    <PromptInputActionMenu>
-                      <PromptInputActionMenuItem
-                        className={cn(
-                          context.reasoning_effort === "minimal"
-                            ? "text-accent-foreground"
-                            : "text-muted-foreground/65",
-                        )}
-                        onSelect={() => handleReasoningEffortSelect("minimal")}
-                      >
-                        <div className="flex flex-col gap-2">
-                          <div className="flex items-center gap-1 font-bold">
-                            {t.inputBox.reasoningEffortMinimal}
+            {supportReasoningEffort &&
+              (agentReasoning?.thinking_enabled ??
+                context.mode !== "flash") && (
+                <PromptInputActionMenu>
+                  <PromptInputActionMenuTrigger
+                    className="hidden gap-1! px-2! sm:inline-flex"
+                    disabled={composerLocked}
+                  >
+                    <div className="text-xs font-normal">
+                      {t.inputBox.reasoningEffort}:
+                      {displayedEffort === "minimal" &&
+                        " " + t.inputBox.reasoningEffortMinimal}
+                      {displayedEffort === "low" &&
+                        " " + t.inputBox.reasoningEffortLow}
+                      {(displayedEffort === "medium" || !displayedEffort) &&
+                        " " + t.inputBox.reasoningEffortMedium}
+                      {displayedEffort === "high" &&
+                        " " + t.inputBox.reasoningEffortHigh}
+                    </div>
+                  </PromptInputActionMenuTrigger>
+                  <PromptInputActionMenuContent className="w-70">
+                    <DropdownMenuGroup>
+                      <DropdownMenuLabel className="text-muted-foreground text-xs">
+                        {t.inputBox.reasoningEffort}
+                      </DropdownMenuLabel>
+                      <PromptInputActionMenu>
+                        <PromptInputActionMenuItem
+                          className={cn(
+                            displayedEffort === "minimal"
+                              ? "text-accent-foreground"
+                              : "text-muted-foreground/65",
+                          )}
+                          onSelect={() =>
+                            handleReasoningEffortSelect("minimal")
+                          }
+                        >
+                          <div className="flex flex-col gap-2">
+                            <div className="flex items-center gap-1 font-bold">
+                              {t.inputBox.reasoningEffortMinimal}
+                            </div>
+                            <div className="pl-2 text-xs">
+                              {t.inputBox.reasoningEffortMinimalDescription}
+                            </div>
                           </div>
-                          <div className="pl-2 text-xs">
-                            {t.inputBox.reasoningEffortMinimalDescription}
+                          {displayedEffort === "minimal" ? (
+                            <CheckIcon className="ml-auto size-4" />
+                          ) : (
+                            <div className="ml-auto size-4" />
+                          )}
+                        </PromptInputActionMenuItem>
+                        <PromptInputActionMenuItem
+                          className={cn(
+                            displayedEffort === "low"
+                              ? "text-accent-foreground"
+                              : "text-muted-foreground/65",
+                          )}
+                          onSelect={() => handleReasoningEffortSelect("low")}
+                        >
+                          <div className="flex flex-col gap-2">
+                            <div className="flex items-center gap-1 font-bold">
+                              {t.inputBox.reasoningEffortLow}
+                            </div>
+                            <div className="pl-2 text-xs">
+                              {t.inputBox.reasoningEffortLowDescription}
+                            </div>
                           </div>
-                        </div>
-                        {context.reasoning_effort === "minimal" ? (
-                          <CheckIcon className="ml-auto size-4" />
-                        ) : (
-                          <div className="ml-auto size-4" />
-                        )}
-                      </PromptInputActionMenuItem>
-                      <PromptInputActionMenuItem
-                        className={cn(
-                          context.reasoning_effort === "low"
-                            ? "text-accent-foreground"
-                            : "text-muted-foreground/65",
-                        )}
-                        onSelect={() => handleReasoningEffortSelect("low")}
-                      >
-                        <div className="flex flex-col gap-2">
-                          <div className="flex items-center gap-1 font-bold">
-                            {t.inputBox.reasoningEffortLow}
+                          {displayedEffort === "low" ? (
+                            <CheckIcon className="ml-auto size-4" />
+                          ) : (
+                            <div className="ml-auto size-4" />
+                          )}
+                        </PromptInputActionMenuItem>
+                        <PromptInputActionMenuItem
+                          className={cn(
+                            displayedEffort === "medium" || !displayedEffort
+                              ? "text-accent-foreground"
+                              : "text-muted-foreground/65",
+                          )}
+                          onSelect={() => handleReasoningEffortSelect("medium")}
+                        >
+                          <div className="flex flex-col gap-2">
+                            <div className="flex items-center gap-1 font-bold">
+                              {t.inputBox.reasoningEffortMedium}
+                            </div>
+                            <div className="pl-2 text-xs">
+                              {t.inputBox.reasoningEffortMediumDescription}
+                            </div>
                           </div>
-                          <div className="pl-2 text-xs">
-                            {t.inputBox.reasoningEffortLowDescription}
+                          {displayedEffort === "medium" || !displayedEffort ? (
+                            <CheckIcon className="ml-auto size-4" />
+                          ) : (
+                            <div className="ml-auto size-4" />
+                          )}
+                        </PromptInputActionMenuItem>
+                        <PromptInputActionMenuItem
+                          className={cn(
+                            displayedEffort === "high"
+                              ? "text-accent-foreground"
+                              : "text-muted-foreground/65",
+                          )}
+                          onSelect={() => handleReasoningEffortSelect("high")}
+                        >
+                          <div className="flex flex-col gap-2">
+                            <div className="flex items-center gap-1 font-bold">
+                              {t.inputBox.reasoningEffortHigh}
+                            </div>
+                            <div className="pl-2 text-xs">
+                              {t.inputBox.reasoningEffortHighDescription}
+                            </div>
                           </div>
-                        </div>
-                        {context.reasoning_effort === "low" ? (
-                          <CheckIcon className="ml-auto size-4" />
-                        ) : (
-                          <div className="ml-auto size-4" />
-                        )}
-                      </PromptInputActionMenuItem>
-                      <PromptInputActionMenuItem
-                        className={cn(
-                          context.reasoning_effort === "medium" ||
-                            !context.reasoning_effort
-                            ? "text-accent-foreground"
-                            : "text-muted-foreground/65",
-                        )}
-                        onSelect={() => handleReasoningEffortSelect("medium")}
-                      >
-                        <div className="flex flex-col gap-2">
-                          <div className="flex items-center gap-1 font-bold">
-                            {t.inputBox.reasoningEffortMedium}
-                          </div>
-                          <div className="pl-2 text-xs">
-                            {t.inputBox.reasoningEffortMediumDescription}
-                          </div>
-                        </div>
-                        {context.reasoning_effort === "medium" ||
-                        !context.reasoning_effort ? (
-                          <CheckIcon className="ml-auto size-4" />
-                        ) : (
-                          <div className="ml-auto size-4" />
-                        )}
-                      </PromptInputActionMenuItem>
-                      <PromptInputActionMenuItem
-                        className={cn(
-                          context.reasoning_effort === "high"
-                            ? "text-accent-foreground"
-                            : "text-muted-foreground/65",
-                        )}
-                        onSelect={() => handleReasoningEffortSelect("high")}
-                      >
-                        <div className="flex flex-col gap-2">
-                          <div className="flex items-center gap-1 font-bold">
-                            {t.inputBox.reasoningEffortHigh}
-                          </div>
-                          <div className="pl-2 text-xs">
-                            {t.inputBox.reasoningEffortHighDescription}
-                          </div>
-                        </div>
-                        {context.reasoning_effort === "high" ? (
-                          <CheckIcon className="ml-auto size-4" />
-                        ) : (
-                          <div className="ml-auto size-4" />
-                        )}
-                      </PromptInputActionMenuItem>
-                    </PromptInputActionMenu>
-                  </DropdownMenuGroup>
-                </PromptInputActionMenuContent>
-              </PromptInputActionMenu>
-            )}
+                          {displayedEffort === "high" ? (
+                            <CheckIcon className="ml-auto size-4" />
+                          ) : (
+                            <div className="ml-auto size-4" />
+                          )}
+                        </PromptInputActionMenuItem>
+                      </PromptInputActionMenu>
+                    </DropdownMenuGroup>
+                  </PromptInputActionMenuContent>
+                </PromptInputActionMenu>
+              )}
           </PromptInputTools>
           <PromptInputTools className="min-w-0 justify-end">
             {goalObjectiveCounter && (
@@ -3435,12 +3466,16 @@ export function InputBox({
                     }
                     variant="outline"
                     status={status}
-                    {...(status === "streaming" && canSendBusyInput
-                      ? {
-                          "aria-label": t.inputBox.stopRun,
-                          title: t.inputBox.stopRun,
-                        }
-                      : {})}
+                    aria-label={
+                      status === "streaming"
+                        ? t.inputBox.stopRun
+                        : t.inputBox.send
+                    }
+                    title={
+                      status === "streaming"
+                        ? t.inputBox.stopRun
+                        : t.inputBox.send
+                    }
                     onClick={(e) => {
                       if (status === "streaming") {
                         e.preventDefault();

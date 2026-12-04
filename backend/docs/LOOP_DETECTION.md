@@ -110,3 +110,13 @@ window decay, overrides, sync/async compiled-graph execution, and the cap
 across a real approval pause and checkpoint resume.
 
 Repeated calls at the same arguments can make progress when the paired successful tool results change. Repeated identical results, recurring result cycles, and equivalent failures still feed the loop detector. The independent per-tool call limit remains in effect for the run.
+
+The comparison ignores LangChain's generated ID on standard content blocks. It
+retains IDs inside the tool's own data. For output replaced by
+`ToolOutputBudgetMiddleware`, the transform record's `source_sha256` identifies
+the original result across calls that write previews to different files.
+
+The lead agent applies the subagent call limit before loop detection, so only
+the admitted batch contributes results. A successful `write_file` or
+`str_replace` invalidates the predicted result for older reads of the same
+path. Completed results remain in the repetition window.

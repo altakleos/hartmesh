@@ -258,6 +258,9 @@ export function describeSchedule(
   return zh ? `自定义 (${tz})` : `Custom (${tz})`;
 }
 
+const localWallTime =
+  /^(\d{4}-\d{2}-\d{2})(?:[T ]([01]\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?(?:[.,](\d+))?)?$/;
+
 /**
  * Convert a datetime-local wall value (interpreted in `timezone`) to a UTC ISO
  * string. The backend's `datetime.fromisoformat` treats naive strings as UTC,
@@ -267,29 +270,35 @@ export function zonedLocalToUtcIso(
   localValue: string,
   timezone: string,
 ): string {
-  const [date, time] = localValue.split("T");
-  const [y, mo, d] = (date ?? "").split("-").map(Number);
-  const [h, mi] = (time ?? "00:00").split(":").map(Number);
-  const refMs = Date.UTC(y ?? 1970, (mo ?? 1) - 1, d ?? 1, h ?? 0, mi ?? 0);
+  const match = localWallTime.exec(localValue.trim());
+  if (!match) throw new RangeError("Invalid scheduled wall time");
+  const [, date, hour = "00", minute = "00", second = "00", fraction] = match;
+  const [year, month, day] = date!.split("-").map(Number);
+  const refMs = Date.UTC(year!, month! - 1, day, Number(hour), Number(minute));
   // The offset at the wall-time-as-UTC instant is stale when a DST transition
   // sits between that instant and the real one (e.g. "03:30" the morning of
   // spring-forward resolves with the pre-transition offset, firing an hour
   // late and breaking the round-trip with `utcToZonedLocalInput`). Resolve
   // once, then re-derive the offset at the candidate instant; one correction
   // converges for real timezones.
-  let offsetMs = tzOffsetMs(timezone, new Date(refMs));
+  const offsetMs = tzOffsetMs(timezone, new Date(refMs));
   let utcMs = refMs - offsetMs;
   const correctedOffsetMs = tzOffsetMs(timezone, new Date(utcMs));
   if (correctedOffsetMs !== offsetMs) {
-    offsetMs = correctedOffsetMs;
-    utcMs = refMs - offsetMs;
+    const alternative = refMs - correctedOffsetMs;
+    // A skipped spring-forward wall time maps to the later instant, matching
+    // the scheduler. Otherwise the candidate matching the wall clock wins.
+    utcMs =
+      tzOffsetMs(timezone, new Date(alternative)) === correctedOffsetMs
+        ? alternative
+        : Math.max(utcMs, alternative);
   }
   const utc = new Date(utcMs);
   return `${utc.getUTCFullYear()}-${pad2(utc.getUTCMonth() + 1)}-${pad2(
     utc.getUTCDate(),
   )}T${pad2(utc.getUTCHours())}:${pad2(utc.getUTCMinutes())}:${pad2(
-    utc.getUTCSeconds(),
-  )}+00:00`;
+    Number(second),
+  )}${fraction ? "." + fraction : ""}+00:00`;
 }
 
 /**
@@ -297,15 +306,25 @@ export function zonedLocalToUtcIso(
  * wall value ("YYYY-MM-DDTHH:mm") in `timezone`. Used when editing a one-time task.
  */
 export function utcToZonedLocalInput(iso: string, timezone: string): string {
+  const wall = localWallTime.exec(iso.trim());
+  if (wall) {
+    const [, date, hour = "00", minute = "00", second, fraction] = wall;
+    return `${date}T${hour}:${minute}${second || fraction ? ":" + (second ?? "00") : ""}${fraction ? "." + fraction : ""}`;
+  }
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) {
     return "";
   }
   const offsetMs = tzOffsetMs(timezone, d);
   const local = new Date(d.getTime() + offsetMs);
+  const fraction = /[T ]\d{2}:\d{2}:\d{2}[.,](\d+)/.exec(iso)?.[1];
+  const suffix =
+    local.getUTCSeconds() || fraction
+      ? `:${pad2(local.getUTCSeconds())}${fraction ? "." + fraction : ""}`
+      : "";
   return `${local.getUTCFullYear()}-${pad2(local.getUTCMonth() + 1)}-${pad2(
     local.getUTCDate(),
-  )}T${pad2(local.getUTCHours())}:${pad2(local.getUTCMinutes())}`;
+  )}T${pad2(local.getUTCHours())}:${pad2(local.getUTCMinutes())}${suffix}`;
 }
 
 function tzOffsetMs(timezone: string, date: Date): number {

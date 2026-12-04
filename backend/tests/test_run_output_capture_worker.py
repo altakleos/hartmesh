@@ -53,7 +53,7 @@ async def _environment(environment, monkeypatch):
     return SimpleNamespace(events=events, manager=manager, record=record, human=human, model=model, calls=calls, graph=graph, bridge=bridge, graph_input={"messages": [human]})
 
 
-async def _execute(env, *, completed=None):
+async def _execute(env, *, completed=None, recursion_limit=None):
     def factory(**kwargs):
         env.journal = kwargs["config"]["context"]["__run_journal"]
         return env.graph
@@ -72,7 +72,7 @@ async def _execute(env, *, completed=None):
             ctx=RunContext(checkpointer=getattr(env, "checkpointer", None), event_store=env.events, on_run_completed=completed, schedule_stream_cleanup=schedule_cleanup),
             agent_factory=factory,
             graph_input=env.graph_input,
-            config={"run_id": uuid4(), "configurable": {"thread_id": env.record.thread_id}},
+            config={"run_id": uuid4(), "configurable": {"thread_id": env.record.thread_id}, **({"recursion_limit": recursion_limit} if recursion_limit is not None else {})},
         )
     finally:
         reset_current_user(token)
@@ -97,6 +97,28 @@ async def test_actual_worker_seals_exact_callback_source_and_genuine_sdk_human_i
     assert source["content"]["id"] == "genuine-model-id"
     assert source["content"]["content"] == "  Exact answer\nα"
     assert len(env.calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_captured_step_boundary_has_one_terminal_graph_event_and_exact_output(output_store, monkeypatch):
+    from langgraph.checkpoint.memory import InMemorySaver
+
+    env = await _environment(output_store, monkeypatch)
+    env.checkpointer = OwnedCheckpointSaver(InMemorySaver(), profile="memory", loop=asyncio.get_running_loop())
+
+    async def node(state, config):
+        return {"messages": [await env.model.ainvoke(state["messages"], config)]}
+
+    env.graph = _graph(node, checkpointer=env.checkpointer)
+    await _execute(env, recursion_limit=1)
+    row = await output_store.repository.get(env.record.run_id, user_id=RAW_OWNER)
+    outcomes = await env.events.list_events(env.record.thread_id, env.record.run_id, event_types=["run.end", "run.error"], user_id=RAW_OWNER)
+    assert [event["event_type"] for event in outcomes] == ["run.end"]
+    assert row["status"] == "success"
+    receipt = row["kwargs"]["output_evidence"]
+    assert receipt["kind"] == "text" and receipt["assistant_message_id"] == "genuine-model-id"
+    stored = await env.events.list_messages_by_run(env.record.thread_id, env.record.run_id, user_id=RAW_OWNER)
+    assert [event["content"]["content"] for event in stored if event["seq"] == receipt["event_seq"]] == ["  Exact answer\nα"]
 
 
 @pytest.mark.asyncio

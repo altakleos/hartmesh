@@ -162,3 +162,5 @@ Task delegation validates context mode, host Bash policy and registry membership
 in a read-only preflight on the assembly pool before constructing an executor,
 assembling tools or capturing history. Config and registry fallback reads stay
 off-loop. Invalid delegation never consumes or supersedes source work.
+
+Run inspection uses the requesting run and thread scope. The ACP adapter selects the configured model through the agent protocol before sending its first prompt.

@@ -18,7 +18,7 @@ from deerflow.config.memory_config import get_memory_config
 from deerflow.config.pii_redaction_config import PiiRedactionConfig
 from deerflow.runtime.user_context import resolve_runtime_user_id
 from deerflow.trace_context import DEERFLOW_TRACE_METADATA_KEY, resolve_trace_id
-from deerflow.utils.messages import ORIGINAL_USER_CONTENT_KEY, SHARED_HISTORY_KEY
+from deerflow.utils.messages import IMPORTED_HISTORY_CHANNEL, ORIGINAL_USER_CONTENT_KEY, own_messages_for_memory
 
 if TYPE_CHECKING:
     from deerflow.config.memory_config import MemoryConfig
@@ -28,7 +28,7 @@ logger = logging.getLogger(__name__)
 
 def personal_memory_messages(messages):
     """Exclude turns copied from a shared conversation from passive memory."""
-    return [message for message in messages if SHARED_HISTORY_KEY not in getattr(message, "additional_kwargs", {})]
+    return own_messages_for_memory(list(messages))
 
 
 def redact_queued_messages(messages: list, pii_redaction_config: PiiRedactionConfig | None) -> list:
@@ -214,7 +214,7 @@ class MemoryMiddleware(AgentMiddleware[MemoryMiddlewareState]):
             return None
 
         # Get messages from state
-        messages = personal_memory_messages(state.get("messages") or [])
+        messages = own_messages_for_memory(state.get("messages") or [], state.get(IMPORTED_HISTORY_CHANNEL))
         if not messages:
             logger.debug("No messages in state, skipping memory update")
             return None

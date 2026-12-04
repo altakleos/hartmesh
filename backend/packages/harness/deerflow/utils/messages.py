@@ -25,6 +25,71 @@ SUBAGENT_RESULT_MESSAGE_NAME = "subagent-result"
 #: legitimate frontend senders (quoted context, sidecar context, agent save).
 UNTRUSTED_INPUT_KEY = "untrusted_input"
 
+#: Server-owned mark on history copied in from someone else's conversation; the
+#: value names the source (``"share"``).  The model still sees the copied turns,
+#: but memory capture skips them: the importer did not say them, and extraction
+#: would otherwise record the other person's statements as the importer's facts.
+IMPORTED_HISTORY_KEY = "deerflow_imported_history"
+
+#: Server-owned thread-state channel set on a thread whose history was copied
+#: from someone else's conversation; the value names the source (``"share"``).
+#: It lives in state rather than thread metadata so that every checkpoint, a
+#: compacted head and a branch carry it: compaction removes the copied messages
+#: and their marks, and memory capture must still know the thread is a copy.
+IMPORTED_HISTORY_CHANNEL = "imported_history"
+
+#: :data:`IMPORTED_HISTORY_CHANNEL` value for a copy whose copied turns could
+#: not be told apart from the owner's: the history the import wrote is no longer
+#: readable. Memory capture skips such a thread rather than guess.
+IMPORTED_HISTORY_UNRESOLVED = "unresolved"
+
+
+def _is_imported_message(message: object) -> bool:
+    kwargs = message.get("additional_kwargs") if isinstance(message, Mapping) else getattr(message, "additional_kwargs", None)
+    return isinstance(kwargs, Mapping) and (SHARED_HISTORY_KEY in kwargs or bool(kwargs.get(IMPORTED_HISTORY_KEY)))
+
+
+def without_imported_history(messages: list[Any]) -> list[Any]:
+    """Drop copied turns marked by either the original or current Gateway."""
+    return [message for message in messages if not _is_imported_message(message)]
+
+
+def imported_history_source(state: Mapping) -> str | None:
+    """Preserve a copy's durable source, including when its last marked turns disappear."""
+    source = state.get(IMPORTED_HISTORY_CHANNEL)
+    if isinstance(source, str) and source:
+        return source
+    messages = state.get("messages")
+    if isinstance(messages, (list, tuple)) and any(_is_imported_message(message) for message in messages):
+        return "share"
+    return None
+
+
+#: Mark on queued memory copies, never on graph state: the conversation they
+#: come from continues history copied from someone else. An assistant reply can
+#: restate that person's details, so extraction must not read them as the user's.
+FOLLOWS_IMPORTED_HISTORY_KEY = "deerflow_follows_imported_history"
+
+
+def own_messages_for_memory(messages: list[Any], imported_history: object = None) -> list[Any]:
+    """Drop imported history and mark the remaining copies when the thread is a copy.
+
+    *imported_history* is the thread's :data:`IMPORTED_HISTORY_CHANNEL` value.
+    The thread also counts as a copy when a message carries the import mark,
+    which covers state written before the channel existed. Nothing is
+    returned for :data:`IMPORTED_HISTORY_UNRESOLVED`.
+    """
+    if imported_history == IMPORTED_HISTORY_UNRESOLVED:
+        return []
+    own = without_imported_history(messages)
+    is_copy = len(own) != len(messages) or bool(imported_history)
+    if not is_copy:
+        return own
+    # A reply or compaction summary can repeat the other person’s details.
+    # Only a newly authored user turn can contribute personal memory in a copy.
+    return [message.model_copy(update={"additional_kwargs": {**message.additional_kwargs, FOLLOWS_IMPORTED_HISTORY_KEY: True}}) for message in own if is_real_user_message(message)]
+
+
 #: Suffix ``DynamicContextMiddleware``'s ID-swap gives the real user message; the
 #: reminder SystemMessage takes the original id so ``add_messages`` can replace it
 #: in place.  It lives here rather than beside the middleware because the message

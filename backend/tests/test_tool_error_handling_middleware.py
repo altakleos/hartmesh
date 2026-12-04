@@ -196,16 +196,8 @@ def test_build_subagent_runtime_middlewares_threads_app_config_to_llm_middleware
             SandboxAuditMiddleware=FakeSandboxAuditMiddleware,
         ),
     )
-    monkeypatch.setitem(
-        sys.modules,
-        "deerflow.agents.middlewares.input_sanitization_middleware",
-        _module(
-            "deerflow.agents.middlewares.input_sanitization_middleware",
-            InputSanitizationMiddleware=FakeInputSanitizationMiddleware,
-            neutralize_untrusted_tags=lambda value: value,
-            frame_untrusted_text=lambda value: value,
-        ),
-    )
+    # Other real middleware import this module's framing constants.
+    monkeypatch.setattr("deerflow.agents.middlewares.input_sanitization_middleware.InputSanitizationMiddleware", FakeInputSanitizationMiddleware)
 
     middlewares = build_subagent_runtime_middlewares(app_config=app_config, lazy_init=False)
 
@@ -459,6 +451,7 @@ def test_lead_runtime_middlewares_pass_agent_skills_to_sandbox(
         "lazy_init": True,
         "available_skills": {"allowed-skill"},
         "owns_agent_skill_projection": True,
+        "skill_storage": None,
     }
 
 
@@ -489,6 +482,7 @@ def test_lead_runtime_middlewares_can_delegate_skill_projection_ownership(
         "lazy_init": True,
         "available_skills": {"bootstrap"},
         "owns_agent_skill_projection": False,
+        "skill_storage": None,
     }
 
 

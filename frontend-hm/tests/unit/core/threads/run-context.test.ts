@@ -5,6 +5,7 @@ import {
   reasoningEffortForMode,
   resolveChatMode,
   runFlagsForMode,
+  runFlagsForThread,
 } from "@/core/threads/run-context";
 
 /**
@@ -140,5 +141,26 @@ describe("resolveChatMode", () => {
     expect(resolveChatMode("pro", THINKING_ONLY)).toBe("pro");
     expect(resolveChatMode("ultra", THINKING_ONLY)).toBe("ultra");
     expect(resolveChatMode("flash", THINKING_ONLY)).toBe("flash");
+  });
+});
+
+it("marks only mode presets as overridable by agent defaults", () => {
+  expect(runFlagsForThread("ultra", undefined)).toMatchObject({
+    reasoning_effort: "high",
+    mode_default_fields: ["thinking_enabled", "reasoning_effort"],
+  });
+  expect(runFlagsForThread("pro", "high")).toMatchObject({
+    reasoning_effort: "high",
+    mode_default_fields: ["thinking_enabled"],
+  });
+  expect(
+    runFlagsForThread("pro", undefined, {
+      thinking_enabled: false,
+      reasoning_effort: "low",
+    }),
+  ).toMatchObject({
+    thinking_enabled: false,
+    reasoning_effort: "low",
+    mode_default_fields: [],
   });
 });
