@@ -12,6 +12,9 @@ from scripts.benchmark.deermem_eviction.policy import evaluate_case
 from scripts.benchmark.deermem_eviction.pool import PreparedCase, build_case
 from scripts.benchmark.deermem_eviction.results import summarize_policy_results, write_policy_run
 
+pytestmark = pytest.mark.benchmark
+
+
 BACKEND_ROOT = Path(__file__).parents[1]
 EVAL_ROOT = BACKEND_ROOT / "scripts" / "benchmark" / "deermem_eviction"
 

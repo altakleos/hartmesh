@@ -1075,6 +1075,11 @@ make docker-logs    # View logs
 `make docker-start` starts `provisioner` only when `config.yaml` uses provisioner mode (`sandbox.use: deerflow.community.aio_sandbox:AioSandboxProvider` with `provisioner_url`). Direct Compose users can add `--profile provisioner` to the dev command for the same mode; the default stack does not require Kubernetes.
 With `USERDATA_PVC_NAME`, sandbox data, extra mounts and Lark broker credentials share one `user-data` volume with separate `subPath` mounts, avoiding duplicate references to the same claim on NFS CSI drivers.
 
+The Gateway reaches the provisioner over the internal service network. The public
+nginx endpoint forwards API requests to the Gateway. Deployments that override
+the Kubernetes API address should configure the certificate name and trusted CA
+as described in the [provisioner guide](docker/provisioner/README.md).
+
 Docker builds use the upstream `uv` registry by default. The gateway image installs with `uv sync --locked`, and `uv.lock` pins `https://pypi.org/simple`, so `UV_INDEX_URL` has to keep that value: exporting a mirror such as `https://pypi.tuna.tsinghua.edu.cn/simple` fails the build with ``The lockfile at `uv.lock` needs to be updated, but `--locked` was provided`` (reproduce in an already-synced environment with `cd backend && UV_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple uv sync --locked --check`; if the environment itself is stale, `--check` reports that instead for either index, so use `uv lock --check` to see it without syncing). Installing from a mirror requires regenerating the lock or dropping `--locked`, and both change what the image installs, so keep the default index for a checkout you intend to contribute back. `NPM_REGISTRY=https://registry.npmmirror.com` is independent of this: it applies to the frontend image's `pnpm` install and to the gateway image's Lark CLI install (`@larksuite/cli`, which `backend/Dockerfile` installs with npm).
 
 Local AIO sandbox control traffic is always direct: loopback/private addresses,
@@ -1405,6 +1410,8 @@ execution. For `Command(resume=...)`, other pending graph nodes also prevent the
 rewrite, except for the synthetic input entry node. Resume pending work from the
 latest checkpoint; to regenerate completed work, submit new input there. Full-mode
 resumes and ordinary replay without pending execution keep their existing behavior.
+
+For custom Redis cache prefixes, follow the [checkpoint history cache upgrade](docs/guide/deployment.md#redis-checkpoint-history-cache-upgrade) when upgrading.
 
 The optional `database.checkpoint_cache` section (delta channel mode only)
 caches materialized checkpoint histories: `type` is `memory` (default) or
@@ -3891,7 +3898,9 @@ The Web UI composer supports `@` references at the cursor or through the `@` but
 
 After picking an inline reference, typing continues immediately after it. Moving the cursor keeps the position you chose, including when editing text beside a reference.
 
-The Web UI composer also supports browser-based voice dictation when the browser exposes the Web Speech API. The microphone button transcribes speech into the local draft only; DeerFlow receives only the transcribed text, while audio handling is delegated to the browser or operating system speech-recognition service according to that environment's policy. Users can review or edit the text before sending. Dictation keeps words separated when browsers trim transcript segments, preserves Chinese and Japanese joins, and attaches leading punctuation and percent signs without adding spaces.
+By default, the web composer supports browser dictation when the browser exposes the Web Speech API. In that mode, the microphone button transcribes speech into the local draft only; DeerFlow receives only the transcribed text, while audio handling is delegated to the browser or operating system speech-recognition service according to that environment's policy. Users can review or edit the text before sending. Dictation keeps words separated when browsers trim transcript segments, preserves Chinese and Japanese joins, and attaches leading punctuation and percent signs without adding spaces.
+
+Operators can configure an OpenAI-compatible speech-to-text service under `voice_input`. In an eligible signed-in workspace composer, the user records audio and the Gateway sends it to that service for transcription. The result stays in the draft for review. The endpoint and credential remain on the Gateway.
 
 New business chats open directly on the composer. Developer workspaces also
 show a short product description.

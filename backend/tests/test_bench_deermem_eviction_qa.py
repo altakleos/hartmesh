@@ -14,6 +14,9 @@ from scripts.benchmark.deermem_eviction.provider import ProviderCallError, Provi
 from scripts.benchmark.deermem_eviction.qa import build_answer_task, render_answer_messages
 from scripts.benchmark.deermem_eviction.runner import ensure_run_config_identity, response_path, run_answer_calls, verify_run_identity
 
+pytestmark = pytest.mark.benchmark
+
+
 EVAL_ROOT = Path(__file__).parents[1] / "scripts" / "benchmark" / "deermem_eviction"
 
 

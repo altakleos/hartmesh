@@ -36,6 +36,16 @@ make docker-logs    # View logs
 `make docker-start` starts `provisioner` only when `config.yaml` uses provisioner mode (`sandbox.use: deerflow.community.aio_sandbox:AioSandboxProvider` with `provisioner_url`). Direct Compose users can add `--profile provisioner` to the dev command for the same mode; the default stack does not require Kubernetes.
 With `USERDATA_PVC_NAME`, sandbox data, extra mounts and Lark broker credentials share one `user-data` volume with separate `subPath` mounts, avoiding duplicate references to the same claim on NFS CSI drivers.
 
+Sandbox management uses the Gateway's internal provisioner connection. Docker,
+the Compose distribution and Helm send public API traffic to the Gateway.
+Internal operator clients that previously used the public `/api/sandboxes`
+route must switch to `http://provisioner:8002/api/sandboxes` on the service
+network. Authenticate each management request with the `X-API-Key` header
+matching `PROVISIONER_API_KEY`. An unset key disables management requests.
+When the provisioner overrides the Kubernetes API address, its TLS client
+verifies the certificate using the configured cluster identity and trust bundle.
+See the [provisioner guide](../../docker/provisioner/README.md).
+
 Docker builds use the upstream `uv` registry by default. The gateway image installs with `uv sync --locked`, and `uv.lock` pins `https://pypi.org/simple`, so `UV_INDEX_URL` has to keep that value: exporting a mirror such as `https://pypi.tuna.tsinghua.edu.cn/simple` fails the build with ``The lockfile at `uv.lock` needs to be updated, but `--locked` was provided`` (reproduce in an already-synced environment with `cd backend && UV_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple uv sync --locked --check`; if the environment itself is stale, `--check` reports that instead for either index, so use `uv lock --check` to see it without syncing). Installing from a mirror requires regenerating the lock or dropping `--locked`, and both change what the image installs, so keep the default index for a checkout you intend to contribute back. `NPM_REGISTRY=https://registry.npmmirror.com` is independent of this: it applies to the frontend image's `pnpm` install and to the gateway image's Lark CLI install (`@larksuite/cli`, which `backend/Dockerfile` installs with npm).
 
 Local AIO sandbox control traffic is always direct: loopback/private addresses,
@@ -114,7 +124,7 @@ make up     # Build images and start all production services
 make down   # Stop and remove containers
 ```
 
-Access: http://localhost:2026
+Open the workspace at `http://localhost:2026/workspace`. If you set the Compose `PORT` variable, use that port instead.
 
 `make up` waits for the Gateway `/health` endpoint before reporting success.
 If the Gateway does not become healthy within the startup window, deployment
@@ -311,6 +321,15 @@ rolling upgrade, route keyed runs with ID-less input and their retries to
 upgraded workers until all Gateway workers are upgraded; older workers may
 reject those retries with 409. See the [run API contract](../../backend/docs/API.md#create-run).
 
+### Redis checkpoint history cache upgrade
+
+The v2 cache rebuilds histories under a new default prefix. Deleting or pruning
+a thread also purges its v1 entries for the same database, including entries
+without expiry. If `database.checkpoint_cache.key_prefix` is set, stop all
+workers using that prefix, clear this deployment's Redis checkpoint history
+keys, and then start the upgraded workers. Custom prefixes keep the same name
+across cache versions.
+
 ## Option 2: Local Development
 
 If you prefer running services locally:
@@ -410,7 +429,7 @@ in their names are left alone.
 `make start` and `make start-daemon` rebuild the frontend with `next build` on
 every run. To reuse the last build instead, pass `SKIP_FRONTEND_BUILD=1` (or add
 `--skip-frontend-build` when calling `./scripts/serve.sh --prod` directly). This
-is opt-in: it fails fast when `frontend/.next` has no completed build.
+is opt-in: it fails fast when `frontend-hm/.next` has no completed build.
 
 Gateway owns `/api/langgraph/*` and translates those public LangGraph-compatible paths to its native `/api/*` routers behind nginx.
 
@@ -418,13 +437,16 @@ Cold agent imports during run creation use a dedicated worker pool, keeping
 unrelated Gateway requests responsive while the agent stack loads. A failed
 factory import prevents the run from being admitted.
 
-For a read-only demo without the Gateway, run `make build-static` from `frontend/`,
-then `HOSTNAME=127.0.0.1 PORT=3000 node --env-file=.env .next/standalone/server.js`
-from the same directory. The build includes public demo assets and resolves
-supported demo API reads locally; writes are unavailable. To display the homepage
-GitHub star count, set `GITHUB_OAUTH_TOKEN` in `frontend/.env` before starting Node.
-The token stays on the server; missing credentials or GitHub failures hide the
-count. Restart Node after changing the token; no rebuild is needed.
+For the product's read-only demo, run these commands from `frontend-hm/`.
+
+```bash
+make build-static
+cp -R public .next/standalone/
+HOSTNAME=127.0.0.1 PORT=3000 node .next/standalone/server.js
+```
+
+Open the saved demo at `http://127.0.0.1:3000/workspace`. The standalone server
+reads the demo files from its public directory and starts without an env file.
 
 ## LangGraph Studio (Optional)
 

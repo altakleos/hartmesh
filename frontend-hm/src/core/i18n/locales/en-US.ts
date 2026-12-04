@@ -1470,6 +1470,19 @@ export function createEnUS(product: string): Translations {
       inputPolishFailed: "Failed to polish input.",
       inputPolishUndo: "Undo polish",
       inputPolishCancel: "Cancel polishing",
+      voiceRecordingStart:
+        "Record audio and send it to the configured transcription service.",
+      voiceRecordingUnsupported:
+        "Recording requires HTTPS (or localhost) and a browser that supports microphone recording.",
+      voiceRecordingListening:
+        "Recording… Finish to review or polish your text.",
+      voiceInputStarting: "Waiting for microphone…",
+      voiceInputFinishing: "Transcribing audio…",
+      voiceInputCancel: "Cancel voice input",
+      voiceInputTooLarge:
+        "Recording exceeds the size limit. Please try a shorter recording.",
+      voiceInputUnavailable:
+        "Voice input is no longer enabled. Your draft has been kept.",
       voiceInputStartLabel: "Dictate with voice",
       voiceInputStopLabel: "Stop voice input",
       voiceInputStart: `Dictate with voice. ${product} receives only transcribed text; audio is handled by your browser or system speech service.`,

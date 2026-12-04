@@ -664,7 +664,15 @@ class ThreadHistoryRequest(BaseModel):
     """Request body for checkpoint history."""
 
     limit: int = Field(default=10, ge=1, le=100, description="Maximum entries")
-    before: str | None = Field(default=None, description="Cursor for pagination")
+    before: str | None = Field(
+        default=None,
+        description=(
+            "Inclusive checkpoint ID cursor. The page starts with the cursor checkpoint if it still exists, "
+            "followed by older checkpoints up to `limit` entries. If retention removed the cursor, the page starts "
+            "with the first surviving older checkpoint, if any. When continuing, skip the first entry only if "
+            "its `checkpoint_id` equals `before`."
+        ),
+    )
 
 
 class ThreadBranchRequest(BaseModel):
@@ -2443,9 +2451,11 @@ async def get_thread_history(
                 # must not clear a local override, while an achieved outcome
                 # is carried so the met goal still renders. Internal sandbox
                 # state stays private.
-                for key in ("artifacts", "todos"):
-                    if (value := materialized_values.get(key)) is not None:
-                        values.update(serialize_channel_values_for_api({key: value}))
+                if (artifacts := materialized_values.get("artifacts")) is not None:
+                    values.update(serialize_channel_values_for_api({"artifacts": artifacts}))
+                if isinstance(todos := materialized_values.get("todos"), list):
+                    valid_todos = [todo for todo in todos if isinstance(todo, dict) and isinstance(todo.get("content"), str)]
+                    values.update(serialize_channel_values_for_api({"todos": valid_todos}))
                 if is_active_goal(goal := materialized_values.get("goal")):
                     values["goal"] = goal
                 outcome = materialized_values.get(GOAL_OUTCOME_CHANNEL)

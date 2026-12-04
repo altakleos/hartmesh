@@ -8,6 +8,8 @@ import pytest
 
 from scripts.benchmark.deermem_eviction.dataset import DatasetIntegrityError, build_distractor_bank, extract_evidence, load_longmemeval
 
+pytestmark = pytest.mark.benchmark
+
 
 def _row(question_id: str, question_type: str, content: str) -> dict[str, object]:
     return {

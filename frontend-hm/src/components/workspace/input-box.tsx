@@ -70,7 +70,11 @@ import { hasCeiling } from "@/core/agent-instances/presentation";
 import { fetch } from "@/core/api/fetcher";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { getBackendBaseURL } from "@/core/config";
-import { useFeatures, selectConversationReferenceLimit } from "@/core/features";
+import {
+  useFeatures,
+  selectConversationReferenceLimit,
+  selectVoiceInput,
+} from "@/core/features";
 import { useI18n } from "@/core/i18n/hooks";
 import { polishInputDraft } from "@/core/input-polish/api";
 import {
@@ -85,6 +89,7 @@ import {
   type SidecarContext,
 } from "@/core/sidecar";
 import { useSkills } from "@/core/skills/hooks";
+import { isStaticWebsiteOnly } from "@/core/static-mode";
 import { DEFAULT_MAX_SUGGESTIONS } from "@/core/suggestions/api";
 import { useSuggestionsConfig } from "@/core/suggestions/hooks";
 import type { AgentThreadContext, GoalState } from "@/core/threads";
@@ -124,6 +129,7 @@ import {
   type UploadLimits,
   type UploadLimitViolation,
 } from "@/core/uploads";
+import { appendVoiceTranscript } from "@/core/voice-input/api";
 import {
   appendSpeechTranscript,
   getSpeechRecognitionConstructor,
@@ -134,6 +140,7 @@ import {
   type BrowserSpeechRecognition,
   type SpeechRecognitionErrorKind,
 } from "@/core/voice-input/speech-recognition";
+import { useVoiceInput } from "@/core/voice-input/use-voice-input";
 import { isIMEComposing } from "@/lib/ime";
 import { cn } from "@/lib/utils";
 
@@ -180,6 +187,10 @@ import { ModeHoverGuide } from "./mode-hover-guide";
 import { ReferenceAttachmentSummary, useMaybeSidecar } from "./sidecar";
 import { SlashSkillChip } from "./slash-skill-chip";
 import { Tooltip } from "./tooltip";
+import {
+  VoiceInputButton as RecordingButton,
+  VoiceInputStatus,
+} from "./voice-input-controls";
 
 type InputMode = "flash" | "thinking" | "pro" | "ultra";
 
@@ -290,6 +301,7 @@ function buildHiddenConversationQuoteMessage({
 export function InputBox({
   className,
   allowAttachments = true,
+  allowTranscription = false,
   conversationFilePicker = false,
   attachmentsUnavailable = false,
   storageRefusal,
@@ -320,6 +332,7 @@ export function InputBox({
 }: Omit<ComponentProps<typeof PromptInput>, "onSubmit"> & {
   assistantId?: string | null;
   allowAttachments?: boolean;
+  allowTranscription?: boolean;
   conversationFilePicker?: boolean;
   attachmentsUnavailable?: boolean;
   storageRefusal?: ThreadRunRefusal | null;
@@ -591,6 +604,67 @@ export function InputBox({
   const [followupsLoading, setFollowupsLoading] = useState(false);
   const [polishingInput, setPolishingInput] = useState(false);
   const [voiceListening, setVoiceListening] = useState(false);
+  const recordingBase = useRef({ text: "", revision: 0 });
+  const { data: voiceCapability, isSuccess: hasVoiceCapability } =
+    useFeatures(selectVoiceInput);
+  const configuredRecording = !!(
+    hasVoiceCapability &&
+    voiceCapability &&
+    user &&
+    allowTranscription &&
+    !isStaticWebsiteOnly() &&
+    !isMock &&
+    hasCeiling(user.permissions, "runs:create")
+  );
+  const {
+    phase: recordingPhase,
+    supported: recordingSupported,
+    start: startRecording,
+    stop: stopRecording,
+    abort: abortRecording,
+  } = useVoiceInput({
+    enabled:
+      configuredRecording &&
+      !voiceListening &&
+      !disabled &&
+      !polishingInput &&
+      !runInputSending,
+    scope: JSON.stringify([
+      threadId,
+      draftThreadId,
+      draftAgentName,
+      context.agent_name,
+      agentFiles?.id,
+    ]),
+    viewer: user?.id ?? "",
+    maxBytes: voiceCapability?.max_audio_bytes ?? 0,
+    maxSeconds: voiceCapability?.max_duration_seconds ?? 0,
+    onTranscript(transcript) {
+      const { text, revision } = recordingBase.current;
+      if (latestInputText.current === text && editRevision.current === revision)
+        setTextInput(appendVoiceTranscript(text, transcript));
+    },
+    onError(code) {
+      const messages = {
+        permission_denied: t.inputBox.voiceInputPermissionDenied,
+        microphone_unavailable: t.inputBox.voiceInputMicrophoneUnavailable,
+        unsupported: t.inputBox.voiceRecordingUnsupported,
+        too_large: t.inputBox.voiceInputTooLarge,
+        unavailable: t.inputBox.voiceInputUnavailable,
+        no_speech: t.inputBox.voiceInputNoSpeech,
+        failed: t.inputBox.voiceInputFailed,
+      };
+      toast.error(messages[code]);
+    },
+  });
+  const recording = recordingPhase !== "idle";
+  const showRecording =
+    configuredRecording && recordingSupported && !voiceListening;
+  useLayoutEffect(() => {
+    if (recording && textInput.value !== recordingBase.current.text)
+      abortRecording();
+  }, [abortRecording, recording, textInput.value]);
+
   const [inputPolishUndo, setInputPolishUndo] = useState<{
     originalText: string;
     rewrittenText: string;
@@ -1435,6 +1509,7 @@ export function InputBox({
 
   const handleSubmit = useCallback(
     async (message: PromptInputMessage) => {
+      if (recording) throw new Error("Recording in progress");
       references.cancelLookups();
       if (agentFiles?.uploading)
         return Promise.reject(new Error("Files are still being saved."));
@@ -1551,6 +1626,7 @@ export function InputBox({
     },
     [
       abortVoiceInput,
+      recording,
       agentFiles?.uploading,
       context.mode,
       context.reasoning_effort,
@@ -1663,6 +1739,20 @@ export function InputBox({
   const isMockThread = isMock === true;
   const composerLocked =
     isComposerDisabled || polishingInput || runInputSending;
+  const toggleRecording = () => {
+    if (recording) {
+      stopRecording();
+    } else if (showRecording && !composerLocked) {
+      recordingBase.current = {
+        text: textInput.value,
+        revision: editRevision.current,
+      };
+      void startRecording();
+      if (inlineSkillTextRef.current)
+        focusContentEditableEnd(inlineSkillTextRef.current);
+      else textareaRef.current?.focus();
+    }
+  };
   const draftSubmitAction = getInputSubmitAction({
     text: selectedSlashSkill
       ? `/${selectedSlashSkill.name} ${textInput.value}`
@@ -1679,6 +1769,7 @@ export function InputBox({
     inputPolishUndo !== null &&
     (textInput.value ?? "") === inputPolishUndo.rewrittenText;
   const inputPolishDisabled =
+    recording ||
     isComposerDisabled ||
     isMockThread ||
     polishingInput ||
@@ -2561,14 +2652,51 @@ export function InputBox({
         multiple
         onSubmit={handleSubmit}
         {...props}
+        onKeyDownCapture={(event) => {
+          props.onKeyDownCapture?.(event);
+          if (
+            event.defaultPrevented ||
+            !showRecording ||
+            isIMEComposing(event) ||
+            event.repeat
+          )
+            return;
+          if (
+            event.ctrlKey &&
+            !event.metaKey &&
+            !event.altKey &&
+            !event.shiftKey &&
+            event.key.toLowerCase() === "m"
+          ) {
+            event.preventDefault();
+            event.stopPropagation();
+            toggleRecording();
+          } else if (recording && event.key === "Escape") {
+            event.preventDefault();
+            event.stopPropagation();
+            abortRecording();
+          } else if (
+            recording &&
+            event.key === "Enter" &&
+            !event.shiftKey &&
+            (event.target === textareaRef.current ||
+              (event.target instanceof Node &&
+                inlineSkillTextRef.current?.contains(event.target)))
+          ) {
+            event.preventDefault();
+            event.stopPropagation();
+            stopRecording();
+          }
+        }}
         onInputCapture={(event) => {
           const target = event.target;
           if (
             target instanceof HTMLElement &&
             (target.tagName === "TEXTAREA" ||
               target.closest('[role="textbox"]'))
-          )
+          ) {
             editRevision.current++;
+          }
           props.onInputCapture?.(event);
         }}
       >
@@ -2586,6 +2714,7 @@ export function InputBox({
           </div>
         )}
         <PromptInputHeader className="flex-wrap px-3 pt-3 pb-0 empty:hidden">
+          <VoiceInputStatus phase={recordingPhase} onCancel={abortRecording} />
           {references.references.map((reference) => {
             const title =
               reference.title ?? t.inputBox.conversationReference.untitled;
@@ -2828,12 +2957,14 @@ export function InputBox({
                   }}
                 />
               )}
-            <VoiceInputButton
-              disabled={composerLocked}
-              listening={voiceListening}
-              supported={voiceInputSupported}
-              onToggle={toggleVoiceInput}
-            />
+            {!showRecording && (
+              <VoiceInputButton
+                disabled={composerLocked}
+                listening={voiceListening}
+                supported={voiceInputSupported}
+                onToggle={toggleVoiceInput}
+              />
+            )}
             <Tooltip
               content={
                 polishingInput
@@ -3269,9 +3400,19 @@ export function InputBox({
                   className="rounded-full"
                   variant="outline"
                   status={runInputSending ? "submitted" : "ready"}
-                  disabled={composerLocked || !textInput.value.trim()}
+                  disabled={
+                    recording || composerLocked || !textInput.value.trim()
+                  }
                 />
               </>
+            )}
+            {showRecording && (
+              <RecordingButton
+                disabled={composerLocked}
+                phase={recordingPhase}
+                supported={recordingSupported}
+                onToggle={toggleRecording}
+              />
             )}
             {(status !== "streaming" || allowStop) && (
               <Tooltip
@@ -3287,7 +3428,8 @@ export function InputBox({
                     disabled={
                       status === "streaming"
                         ? stopDisabled || polishingInput
-                        : composerLocked ||
+                        : recording ||
+                          composerLocked ||
                           agentFiles?.uploading === true ||
                           (draftNeedsModel && Boolean(modelSubmitError))
                     }

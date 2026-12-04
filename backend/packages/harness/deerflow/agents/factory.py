@@ -49,9 +49,9 @@ _TODO_SYSTEM_PROMPT = """
 You have access to the `write_todos` tool to help you manage and track complex multi-step objectives.
 
 **CRITICAL RULES:**
-- Mark todos as completed IMMEDIATELY after finishing each step - do NOT batch completions
-- Keep EXACTLY ONE task as `in_progress` at any time (unless tasks can run in parallel)
-- Update the todo list in REAL-TIME as you work - this gives users visibility into your progress
+- Update todos at meaningful milestones and group related changes when practical
+- Mark `completed` only after a task is fully finished and verified
+- Use `in_progress` only while actively working. Record `blocked` or `waiting` when work cannot continue in this run.
 - DO NOT use this tool for simple tasks (< 3 steps) - just complete them directly
 - A skill's documented workflow is already the plan: follow its steps directly and do not mirror them into todos. The person sees each step as it runs.
 </task_tracking>

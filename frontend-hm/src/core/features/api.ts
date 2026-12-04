@@ -59,7 +59,29 @@ export function selectConversationReferenceLimit(
     : 0;
 }
 
+export interface VoiceInputFeature {
+  enabled: boolean;
+  max_audio_bytes: number;
+  max_duration_seconds: number;
+}
+
+export function selectVoiceInput(
+  features: FeaturesResponse,
+): VoiceInputFeature | null {
+  const voice = features.voice_input;
+  if (
+    voice?.enabled !== true ||
+    !Number.isInteger(voice.max_audio_bytes) ||
+    voice.max_audio_bytes <= 0 ||
+    !Number.isInteger(voice.max_duration_seconds) ||
+    voice.max_duration_seconds <= 0
+  )
+    return null;
+  return voice;
+}
+
 export interface FeaturesResponse {
+  voice_input?: VoiceInputFeature;
   connection_sign_in?: {
     enabled: boolean;
     reason: string | null;

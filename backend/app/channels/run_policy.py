@@ -27,19 +27,10 @@ _VALID_INTERACTION_MODES = frozenset({"interactive", "webhook", "scheduled", "au
 class ChannelRunPolicy:
     """Per-channel knobs applied by :meth:`ChannelManager._apply_channel_policy`.
 
-    Webhook-driven channels (GitHub today; others later) need four
-    things the generic interactive-chat path does not: a higher
-    ``recursion_limit`` for autonomous long runs, suppression of
-    ``ask_clarification`` (no human is synchronously present), a
-    credentials provider that mints platform tokens for the agent, and
-    an opt-out from the per-sender bound-identity gate (authenticity is
-    enforced at the webhook route by HMAC, and there is no equivalent
-    of a per-user ``/connect`` handshake to perform).
-
-    Declaring all four on one dataclass keeps the channel's run
-    behavior in a single discoverable place and turns "add a new
-    webhook channel" into a one-row registration instead of touching
-    multiple separate methods on the manager.
+    The GitHub webhook authenticates a delivery at its route, so its runs
+    skip the per-sender connection handshake, disable clarification, and use
+    a higher recursion limit. A verified delivery grants no GitHub tool
+    credentials. Other channel integrations can declare their own policy.
 
     Attributes:
         interaction_mode: Explicit interaction mode forwarded to the lead agent.

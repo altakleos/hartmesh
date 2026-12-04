@@ -38,3 +38,5 @@ precedence for the same ID. For duplicate archives, use the first rowid version
 and its truncation flag, matching reads by ID; offsets must use that same text.
 When changing excerpts, read the boundary rules in `docs/task-continuity.md` and
 run tests through the actual search/read tools.
+
+Report blocked work explicitly when progress requires input. Preserve the verified delivery evidence that the hosted worker uses to judge completion.

@@ -2136,6 +2136,29 @@ def test_get_thread_history_preserves_rendered_channels_without_exposing_interna
     assert response.json()[1]["values"] == {"title": "August review"}
 
 
+def test_history_todo_extras_use_the_same_wire_serializer_as_thread_state() -> None:
+    from datetime import timedelta
+
+    from deerflow.runtime.serialization import serialize_channel_values_for_api
+
+    app, _store, _checkpointer = _build_thread_app()
+    todo = {"content": "Recheck the result", "status": "waiting", "elapsed": timedelta(seconds=30), "score": float("inf")}
+    snapshot = SimpleNamespace(
+        config={"configurable": {"checkpoint_id": "todo-extra"}},
+        parent_config={},
+        metadata={},
+        values={"todos": [None, todo]},
+        created_at="2026-10-02T00:00:00Z",
+        next=(),
+    )
+    accessor = SimpleNamespace(ahistory=AsyncMock(return_value=[snapshot]))
+    with patch.object(threads, "build_thread_checkpoint_state_accessor", AsyncMock(return_value=(accessor, {}))), TestClient(app) as client:
+        response = client.post("/api/threads/todo-extra/history", json={"limit": 1})
+
+    assert response.status_code == 200
+    assert response.json()[0]["values"]["todos"] == serialize_channel_values_for_api({"todos": [todo]})["todos"]
+
+
 def test_get_thread_history_associates_tool_messages_from_checkpoint_turn() -> None:
     app, _store, checkpointer = _build_thread_app()
     app.state.run_event_store = SimpleNamespace(find_latest_ai_message_run_ids=AsyncMock(return_value={}))
@@ -4080,6 +4103,45 @@ def _create_extension_thread(client, checkpointer, custom_factory, mode, thread_
     created = client.post("/api/threads", json={"thread_id": thread_id, "metadata": {}, "assistant_id": "extension-agent"})
     assert created.status_code == 200, created.text
     asyncio.run(_seed_extension_source(checkpointer, custom_factory, mode, thread_id))
+
+
+@pytest.mark.parametrize("mode", ["full", "delta"])
+@pytest.mark.parametrize(
+    ("latest_todos", "expected_todos"),
+    [
+        ([{"content": "Verify the result", "status": "completed"}], [{"content": "Verify the result", "status": "completed"}]),
+        ([], []),
+        (None, None),
+        ([None, {"content": {"invalid": True}}, {"content": "Keep this task", "status": "pending"}], [{"content": "Keep this task", "status": "pending"}]),
+    ],
+)
+def test_history_head_preserves_current_todos(monkeypatch, mode, latest_todos, expected_todos) -> None:
+    app, _store, checkpointer = _build_thread_app()
+    custom_factory = _wire_extension_agent(monkeypatch, app, checkpointer, mode)
+    thread_id = f"todo-head-{mode}"
+
+    async def write_todos():
+        accessor = CheckpointStateAccessor.bind(custom_factory(), checkpointer, mode=mode)
+        config = {"configurable": {"thread_id": thread_id, "checkpoint_ns": ""}}
+        await accessor.aupdate(config, {"todos": [{"content": "Older task", "status": "pending"}]}, as_node="model")
+        await accessor.aupdate(config, {"todos": latest_todos}, as_node="model")
+
+    with TestClient(app) as client:
+        _create_extension_thread(client, checkpointer, custom_factory, mode, thread_id)
+        if latest_todos is not None:
+            asyncio.run(write_todos())
+        head_response = client.post(f"/api/threads/{thread_id}/history", json={"limit": 1})
+        history_response = client.post(f"/api/threads/{thread_id}/history", json={"limit": 10})
+
+    assert head_response.status_code == history_response.status_code == 200
+    history = history_response.json()
+    assert head_response.json() == history[:1]
+    if expected_todos is None:
+        assert "todos" not in history[0]["values"]
+    else:
+        assert history[0]["values"]["todos"] == expected_todos
+    assert len(history) > 1
+    assert all("todos" not in entry["values"] for entry in history[1:])
 
 
 @pytest.mark.parametrize("mode", ["full", "delta"])

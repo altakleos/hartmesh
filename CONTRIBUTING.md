@@ -455,6 +455,8 @@ verify SSL and SQLite imports before launching fixture gateways.
 
 ### Test and diagnostics notes
 
+Offline benchmark script tests run with `cd backend && make test-benchmark`. The PR gate runs this suite for changes to the benchmark inputs, shared test infrastructure or backend implementation.
+
 Backend `make test` runs four duration-balanced shards concurrently and reports
 failure if any shard fails. Use `make test TEST_JOBS=1` to run the shards sequentially.
 It excludes live external-API, blocking-I/O and bundled-extension coverage.

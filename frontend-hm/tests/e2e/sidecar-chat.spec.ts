@@ -162,7 +162,10 @@ async function expectComposerHeightsEqual(page: Page) {
 
 async function expectSidecarModelPinnedToSubmit(page: Page) {
   const metrics = await page.evaluate(() => {
-    const getComposerMetrics = (placeholderPattern: RegExp) => {
+    const getComposerMetrics = (
+      placeholderPattern: RegExp,
+      submitLabel: string,
+    ) => {
       const textarea = Array.from(document.querySelectorAll("textarea")).find(
         (element) =>
           placeholderPattern.test(element.getAttribute("placeholder") ?? ""),
@@ -177,7 +180,7 @@ async function expectSidecarModelPinnedToSubmit(page: Page) {
           const box = button.getBoundingClientRect();
           const text = button.textContent?.trim();
           return {
-            label: text ? text : (button.getAttribute("aria-label") ?? ""),
+            label: button.getAttribute("aria-label") ?? text ?? "",
             left: Math.round(box.left),
             right: Math.round(box.right),
           };
@@ -186,7 +189,7 @@ async function expectSidecarModelPinnedToSubmit(page: Page) {
       const model = buttons.find(
         (button) => button.label === "DeepSeek V4 Pro",
       );
-      const submit = buttons.find((button) => button.label === "Submit");
+      const submit = buttons.find((button) => button.label === submitLabel);
 
       return {
         formLeft: Math.round(formBox.left),
@@ -204,8 +207,8 @@ async function expectSidecarModelPinnedToSubmit(page: Page) {
     };
 
     return {
-      main: getComposerMetrics(/how can i assist you/i),
-      sidecar: getComposerMetrics(/deeper follow-up/i),
+      main: getComposerMetrics(/how can i assist you/i, "Submit"),
+      sidecar: getComposerMetrics(/deeper follow-up/i, "Send"),
     };
   });
 
@@ -281,7 +284,7 @@ async function expectSidecarModelHiddenWhenCompact(page: Page) {
 
   expect(metrics).not.toBeNull();
   expect(metrics!.labels).toContain("Pro");
-  expect(metrics!.labels).toContain("Submit");
+  expect(metrics!.labels).toContain("Send");
   expect(metrics!.labels).not.toContain("DeepSeek V4 Pro");
   expect(metrics!.overflows).toBe(false);
 }
@@ -403,6 +406,43 @@ async function openSidecarAndExpectNoAnimatedScroll(page: Page) {
 }
 
 test.describe("Side chat", () => {
+  test("names the side chat send button in the viewer's language", async ({
+    page,
+    context,
+    baseURL,
+  }) => {
+    mockLangGraphAPI(page, {
+      threads: [
+        { thread_id: MOCK_THREAD_ID, title: "演示对话" },
+        {
+          thread_id: MOCK_SIDECAR_THREAD_ID,
+          title: "跟进问题",
+          metadata: {
+            deerflow_sidecar: true,
+            parent_thread_id: MOCK_THREAD_ID,
+            sidecar_context_type: "referenced_message",
+            sidecar_context_label: "Selected assistant text #2",
+            sidecar_context_count: 1,
+            referenced_message_id: "parent-ai-1",
+            referenced_message_ids: ["parent-ai-1"],
+            referenced_message_role: "assistant",
+            referenced_message_roles: ["assistant"],
+          },
+        },
+      ],
+    });
+    await context.addCookies([
+      { name: "locale", value: "zh-CN", url: baseURL! },
+    ]);
+    await page.goto(`/workspace/chats/${MOCK_THREAD_ID}`);
+    await page.getByTestId("sidecar-header-trigger").click();
+    await expect(
+      page
+        .getByTestId("sidecar-panel")
+        .getByRole("button", { name: "发送", exact: true }),
+    ).toBeVisible();
+  });
+
   test("creates a hidden sidecar thread from selected quoted text", async ({
     page,
   }) => {

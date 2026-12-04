@@ -25,8 +25,12 @@ identify which rows have implementation and test evidence.
    passed 17 cases. An independent rerun of the recovery, retention and cleanup
    groups passed 68 cases and verified shutdown during an in-flight END.
    Backend formatting and lint, product frontend lint and type checks, and
-   the guidance budget check passed.
-2. **Admission, providers and artifact editing (rows 8–32).** The next upstream
+   the guidance budget check passed. The [hosted run](https://github.com/altakleos/hartmesh/actions/runs/47312337276)
+   passed all 46 selected jobs. The ten skipped jobs matched the path classifier.
+   The merge on main, `602ed92ff9b803b0ee0ee880db65c80435ac0f89`,
+   has the tested tree `42578ee66a7100d21a5d3c52ab68b13b92973450`.
+2. **Admission, providers and artifact editing (rows 8–32).** [PR #684](https://github.com/altakleos/hartmesh/pull/684).
+   The next upstream
    parent is `5d69e6e21c31f76bc42be041d1d40f776c1d9ecb`; the reference
    frontend tree is `c9003345633b880dcd3878bcf45f227365b14d47`.
    The product quotes text from the authorized artifact view. Applying a
@@ -67,10 +71,45 @@ identify which rows have implementation and test evidence.
    reject colons. Both existing Telegram filename regressions failed before
    the fix. After independent review, channel and upload suites passed 441
    cases with 68 conditional skips.
-3. **Provider, tool and channel changes.** Group offline provider compatibility,
-   message normalization, per-channel delivery and scheduler correctness by
-   their independent test fixtures. Qualify configurable transports using
-   synthetic recipients and credentials.
+3. **Runtime, sandbox tools, channels and voice (rows 33–108).** The upstream
+   parent is `1dafd8a3b45fbb9b98ca13ab3291c8f432bc81ed` and the reference
+   frontend tree is `943dbb8268d4bd1e686a769fa5bbe44faaf8141b`. The
+   product can use an operator-configured transcription service in a signed-in
+   chat. The Gateway checks run authority, and the browser discards recordings
+   if the viewer or conversation changes. Deployment nginx strips internal
+   credentials on this route. The browser recognition fallback remains available.
+   Runtime changes cover scoped cache invalidation, non-text MCP results, tool
+   progress, worker outcomes and memory cleanup. GitHub webhook runs lose the
+   implicit shell token. Boxd and OpenSandbox's shared private-skill publication
+   remain deferred under the ownership constraints recorded below.
+   Independent review reproduced a run marked successful when provider failure
+   followed a replay checkpoint. Freeze prior message IDs at the initial replay
+   boundary. The mixed-order SQL fixture now creates only its own run tables.
+   The release descriptor records result-aware loop detection, reads refreshed
+   after writes and the existing per-tool cap. The release identity regression
+   failed before this correction. All 370 release policy and loop checks passed.
+   Worker rollback, Goal and recursion tests passed 194 cases. The two
+   previously order-dependent SQLite tests passed together. The entire
+   200-case selection passed both on normal disk and with the local sync shim.
+   Independent
+   sandbox, provider, skills and channel selections passed 2,264 with 19 skips.
+   Additional selections passed 591 E2B, GitHub-token, transcription and Helm
+   checks, 73 history and state cases, and 772 Gateway and configuration tests.
+   The dedicated benchmark lane passed 409 with one skip. The CI and deployment
+   scope selection passed 105 tests. Product lint, TypeScript, 24 voice unit
+   tests and 35 Chromium scenarios passed, including the Chinese side-chat send
+   control. The four changed public skill
+   packages passed the existing review policy. This branch also integrates
+   ingress and provisioner fixes from rows 251 and 304 ahead of their ancestry.
+   All four shipped nginx configurations send management requests to the
+   Gateway. Kubernetes server overrides validate both the trusted CA and the
+   selected hostname. Credential refresh and broker-only mounts remain in place.
+   The provider and ingress selections passed 330 tests with six deselections;
+   independent checks included a real TLS handshake and Helm rendering with
+   the provisioner enabled and disabled. On the combined tree, the ingress,
+   TLS, chart and Compose profile selections passed 344 cases. The dedicated
+   voice and strict blocking-I/O checks passed 50 cases and product lint and
+   TypeScript passed again.
 4. **Runtime and persistence changes.** Resolve skill and sandbox ownership,
    fenced thread updates, recovery, run authority, optional extension stores
    and admitted tool calls with their existing HartMesh tests. Preserve published
@@ -130,9 +169,9 @@ the compatibility requirement or dependent capability.
 | 30 | `39fa6447e` | Adopt | Normalize line breaks in the provider-reported OIDC callback error before logging; do not include raw sensitive callback parameters. |
 | 31 | `8547666a3` | Adopt | Add the explicitly configured DeepSeek web search provider under the existing search interface. Preserve provider selection, bounded snippets, URL restrictions and credential handling. |
 | 32 | `5d69e6e21` | Adapt | Map a race between owning a thread and moving its now-deleted row to 404. Include the existing owner/project predicates and avoid leaking either resource's existence. |
-| 33 | `e0cccd6b3` | Adapt | Add Boxd as an optional sandbox provider subject to operator selection, owner-scoped acquisition, cleanup and resource limits. Keep HartMesh's managed sandbox behavior for existing providers. |
+| 33 | `e0cccd6b3` | Defer | Boxd bootstraps and copies outputs through global user-data paths. Managed reads and publication require an operation-scoped storage capability. Revisit after the provider can use it. |
 | 34 | `778dbe456` | Defer | The proposed durable coordination tables and ordering contract are dependencies of a separate worker execution model. Reconcile the migration graph, current principal and existing Work/instance state machine before activation. |
-| 35 | `ccc1d1ea1` | Adapt | Handle unavailable or throwing browser storage when restoring project attachments in frontend-hm. Do not lose live form state or project authorization. |
+| 35 | `ccc1d1ea1` | Defer | The upstream project attachment composer is absent from the product. Ordinary HartMesh file attachments use a separate implementation. Revisit this browser-storage fix with the project UI. |
 | 36 | `6b463d1f1` | Adapt | Keep user data directories searchable while preserving sandbox boundary checks and exclusion of genuine repository noise. Include managed workspace search offsets/globs. |
 | 37 | `25a744a99` | Adapt | Use observed progress and per-run todo states when detecting loops. Preserve bounded retries, terminal/blocked semantics, and HartMesh's own continuation and work-state rules. |
 | 38 | `c9ecf577c` | Adopt | Render rollingUpdate only for a RollingUpdate Helm strategy; Kubernetes rejects a Recreate deployment carrying that field. |
@@ -148,13 +187,13 @@ the compatibility requirement or dependent capability.
 | 48 | `0ed574383` | Adapt | Reject malformed artifact lists at external state input. Preserve the separation between client-supplied paths and server-approved/presented artifacts. |
 | 49 | `047805137` | Defer | Three suite deletions are justified only for upstream's tested tree; verify each mutation and fork-selected gate before removing HartMesh tests. |
 | 50 | `a0c3968f2` | Adapt | Claim the channel failure reply before releasing its dedupe key. Keep HartMesh Telegram persistence/receipt ownership, retry safety and existing secret-safe message formatting. |
-| 51 | `5bb4da91e` | Adapt | Separate offline benchmarks only with equivalent mandatory resolution in HartMesh CI. The fork's trusted change classifier and provider-native qualification drive applicable checks. |
+| 51 | `5bb4da91e` | Adapt | Run offline benchmark scripts in a separately selected, mandatory PR gate job. Include application and harness changes and the fork’s split benchmark suites. Keep sixteen core shards and main-push qualification. |
 | 52 | `8113420c8` | Adapt | Generate titles after a real complete exchange, ignoring queued hints/control events and keeping HartMesh title overrides and thread access. |
 | 53 | `92d884b6d` | Adopt | Replace the dead framework documentation URL in the guide while preserving HartMesh-specific middleware references. |
 | 54 | `e3edd0511` | Defer | The 76-file upstream test deletion spans fork-owned regressions and named CI suites. Retain these until per-file behavior, gate selectors and replacement evidence have been audited. |
 | 55 | `271f6e9ad` | Adopt | Match the todo reminder's terminal status list to the completion guard so an already accounted-for terminal item cannot request more work. |
 | 56 | `c4ba92114` | Defer | Generic per-user remote MCP OAuth proposes a separate credential model, callback and migration. HartMesh has managed company and personal Connections authorities and current-grant checks. Reconcile encrypted token ownership, callbacks, sender and revocation before supporting additional remote servers. |
-| 57 | `715d50851` | Adapt | Allow OpenSandbox 1.x only where the deployed adapter's lifecycle, renewal and resource mapping are qualified. Preserve the existing SDK compatibility path and lock. |
+| 57 | `715d50851` | Adapt | Qualify optional OpenSandbox SDK 1.2.1 with its real client over a local test transport. Exercise creation, owner metadata, resource settings, bootstrap, renewal and destruction. |
 | 58 | `1bd99c5ad` | Adopt | Keep native DeepSeek cache-hit counters even when a generic usage envelope is present. Preserve current provider routing and pricing metadata. |
 | 59 | `6addd93d3` | Adapt | Explain the deployed HartMesh workspace URL using its published nginx address/port and operator override. Avoid copying upstream addresses over HartMesh defaults. |
 | 60 | `8a6eb9c89` | Adopt | Restore queued hints if a model attempt returns empty and retries, consuming each only once after useful model output. |
@@ -163,18 +202,18 @@ the compatibility requirement or dependent capability.
 | 63 | `cd518c347` | Adapt | Exclude fallback evidence inherited from a previous checkpoint when deciding the current run outcome. Preserve local verified-delivery failures, ownership loss and rollback. |
 | 64 | `649963148` | Defer | Upstream downgrades missing artifacts to an advisory for all non-Goal runs. HartMesh worker validates run-bound presented files and enforces verified output deliveries outside Goal mode. Preserve that contract. |
 | 65 | `7afb74999` | Adopt | Validate provider video download destinations on every applicable fetch and avoid forwarding provider credentials through arbitrary redirects. |
-| 66 | `62b7009f5` | Adapt | Carry any needed Next patch upgrade into frontend-hm's own package and lock. The upstream-reference frontend is updated exclusively with its pinned snapshot. |
+| 66 | `62b7009f5` | Already provided | The product package and lockfile already resolve Next.js 16.4.5. Advance the upstream reference. |
 | 67 | `9337f5b03` | Already provided | HartMesh already classifies backend/frontend impact in its trusted gate and resolves checks for unaffected scopes. Keep native, Compose, lockfile and fork-specific dependencies in that classifier. |
 | 68 | `b41bd8b2e` | Adopt | Share bounded rate-limit cooldowns only among explicitly grouped quota peers. Avoid retaining or reporting credentials in bucket names or logs. |
 | 69 | `40ef4f6ac` | Adapt | Check public target URLs before calling hosted web readers. Retain existing exceptions only for separately configured operator-owned endpoints and never disclose private input URLs to a hosted reader. |
 | 70 | `2abcfa425` | Adopt | Honor user-specified search-glob data paths while preserving implicit exclusions for general repository sweeps and sandbox traversal controls. |
 | 71 | `57cc925e5` | Adapt | Scan archive text independently of filename extension using bounded binary/text detection. Preserve HartMesh's trusted-base skill waivers, blockers, limits and custom-skill policies. |
-| 72 | `8f1a6cddf` | Adapt | Update wcmatch to 11.2 through the HartMesh backend lock and run the search glob/skill ignore regressions for changed matching semantics. |
+| 72 | `8f1a6cddf` | Adapt | Use wcmatch 11.2. E2B 2.30.0 requires wcmatch below 11, so take E2B 2.64.0 and its transport dependencies at upstream versions. |
 | 73 | `db55b1322` | Defer | The optional postmortem example reads sealed runtime evidence. Integrate with current caller entitlements, evidence redaction and extension ABI first, especially for shared Work and instance runs. |
 | 74 | `317ced803` | Adopt | Follow same-origin MiniMax API redirects only after checking each destination, credential scope, protocol and bounded redirect count. |
 | 75 | `9e85b2f36` | Already provided | HartMesh continued_conversations._seed writes server-owned SHARED_HISTORY_KEY on copied turns. Both the passive memory middleware and summarization hook filter it; test_shared_history_memory.py covers forged and imported markers. Upstream public-token share imports remain deferred. |
 | 76 | `088189683` | Adopt | Redact inline base64 from MCP tool error strings before exposing errors; combine with binary error handling from 90ca57e97. |
-| 77 | `6b1680c8d` | Adopt | Scope a shared-handoff test to hosts supporting the actual POSIX-only primitive, leaving portable contract coverage enabled. |
+| 77 | `6b1680c8d` | Already provided | The optional model-initiated shared-handoff tool and its upstream-only test case are absent. Keep the ordinary managed output-delivery fixture active on every supported platform. |
 | 78 | `d834188dc` | Adopt | Rebuild the DeerMem index only from the owner's intended memory buckets so auxiliary files cannot become facts. |
 | 79 | `7810b807f` | Adopt | Validate generated skill directory names and package only regular files. Preserve symlink/traversal protections and deterministic packaging. |
 | 80 | `2c98fe40d` | Adopt | Split long Discord code blocks while preserving balanced fences and platform message limits, including long lines and surrounding text. |
@@ -184,10 +223,10 @@ the compatibility requirement or dependent capability.
 | 84 | `ee72fe281` | Adapt | Port the accessible sidecar send label to the product locales, including fallback/locale parity, in frontend-hm. |
 | 85 | `5eb78f653` | Adapt | HartMesh already supports local browser speech recognition via core/voice-input. Add optional configured-service dictation only through authenticated, size-limited audio processing, preserving fallback, language and user-confirmed composition. |
 | 86 | `0ebf8ce7b` | Defer | The artifact import writer check applies to upstream share_fork.py and its public-copy flow, absent in HartMesh. Preserve fail-closed non-POSIX behavior when adopting that flow. |
-| 87 | `1c286b933` | Adapt | Merge persisted todos into authorized thread history without letting client history updates overwrite server-owned task state. |
+| 87 | `1c286b933` | Adapt | HartMesh already restores artifacts and todos on the history head. Filter malformed todo entries and preserve an explicit empty list. Keep the managed artifact projection and owner-scoped messages. |
 | 88 | `3de205c5c` | Adopt | Validate all provider-returned image download URLs before fetching them, protecting credentials and existing local output preservation. |
 | 89 | `e09cd88c2` | Adopt | Honor escaped backslash parity when splitting DingTalk table cells, preserving literal separator examples. |
-| 90 | `6f9d6cd7c` | Adapt | Project enabled OpenSandbox skills for the actual principal and selected agent. Intersect bundled deployment state, private/managed user grants, and sandbox access before synchronizing. |
+| 90 | `6f9d6cd7c` | Defer | Remote skill publication can replace the projection under another live holder of the same physical sandbox. User and thread keys do not establish that holder’s lifetime and current grants. Revisit with holder-scoped replacement and revocation. |
 | 91 | `559c2ccc9` | Adapt | Update demo startup instructions to the appropriate HartMesh checkout/compose paths while preserving runtime config requirements for non-static deployments. |
 | 92 | `9809784e9` | Adapt | Apply named-agent tool groups in the embedded client without relaxing instance authorization, principal resolution or sandbox restrictions. |
 | 93 | `9ba9bfad4` | Adopt | Reject a compaction summary with a provider length cap; retain the original transcript and avoid committing truncated memory. |
@@ -214,7 +253,7 @@ the compatibility requirement or dependent capability.
 | 114 | `d6f1c1d0b` | Adopt | Regenerate one marked todo reminder from live state after an edit, escape user-controlled text and preserve other application messages. |
 | 115 | `4bd3c4c6a` | Adapt | Return the upstream Jina HTTP failure to the caller, including after truncation, while retaining URL validation and sanitized diagnostics. |
 | 116 | `a02099ca1` | Adapt | Repair deleted upstream PR links in translated changelog and reference documentation. Keep existing HartMesh release entries. |
-| 117 | `b4eb44f06` | Adopt | Park a boxd machine only when its last claim releases it. Depends on the optional boxd provider introduction and its replacement fencing. |
+| 117 | `b4eb44f06` | Defer | Parking a Boxd machine after the final claim depends on row 33. Qualify it together with managed storage and holder-scoped release. |
 | 118 | `30cdd2a7b` | Adapt | Add Redis Cluster ownership topology and same-slot operations as an opt-in. Preserve scoped sandbox ownership and cleanup and ensure failed cluster startup closes acquired clients. |
 | 119 | `43e6225c0` | Adopt | Filter malformed stored artifact rows before durable-context presentation, keep valid rows and their bounded count. Only present rows that pass HartMesh output authority. |
 | 120 | `17b8921ee` | Adapt | Remove host shell execution from the ordinary local-file provider and retain any explicit operator opt-in as scoped by configuration. Preserve managed workspaces, skill mounts, provider routing and subagent tool filtering. |
@@ -339,7 +378,7 @@ the compatibility requirement or dependent capability.
 | 239 | `75e4c7902` | Adapt | Explain which TUI threads use the Gateway and therefore appear on the web to the signed-in owner. |
 | 240 | `579b12bbe` | Adapt | Make uploaded datasets searchable on remote sandboxes regardless of noisy extension. Preserve scoped mount/discovery policy for managed Spaces and skill projections. |
 | 241 | `fa1a037c4` | Adapt | Reject malformed entries inside wrapped MCP definitions and preserve an ordinary bare server named mcpServers in the product editor. |
-| 242 | `729a40b07` | Adopt | Include the EFBIG oversized-read fix with the Boxd provider if adopted. It depends on that implementation and must never truncate an original file before a replacement. |
+| 242 | `729a40b07` | Defer | The oversized-read file-preservation fix applies to Boxd, deferred in row 33. Include this regression when qualifying the provider. |
 | 243 | `82c94ebe8` | Adapt | Associate embedded tool progress with the active thread/run config and preserve event filtering for account and instance streams. Pair with 46648fb78. |
 | 244 | `2bbb362db` | Adopt | Cap bytes actually read when a local file grows between stat and read, and test oversize errors. Pair with 8e5a1202c. |
 | 245 | `6ff94e093` | Adapt | Repair missing initial checkpoints only through an authorized idempotent thread create. Preserve a newer checkpoint, shared initialization state, account restrictions and instance lease binding. |
@@ -423,3 +462,8 @@ the compatibility requirement or dependent capability.
 | 323 | `7ef565ba7` | Adapt | Replay an active slash skill across model calls within its turn while checking the current skill projection and revocation after cache invalidation or compaction. |
 | 324 | `830027f1d` | Adapt | Preserve accepted batches after a source fails, while gating automatic continuation on committed success. Keep Work terminal/cancellation semantics and retry idempotence with ce6eabd42. |
 | 325 | `0f270dfc5` | Adopt | Add MiniMax M4 to optional managed presets after the earlier MiniMax M3.1 Flash change. |
+
+## Hosted merge evidence
+
+- [PR #684](https://github.com/altakleos/hartmesh/pull/684) merged as `9aff29f4ac04f2123958f06b821eb7854a391bee` with tested tree `cca01e480ea2b9dc9b0cc2b3d59447e931d5f6e5`. Its [hosted check run](https://github.com/altakleos/hartmesh/actions/runs/47331016568) passed 53 jobs. The path and workflow rules accounted for all 4 skips.
+- Two backend shards on the first tools candidate exposed the same stale OpenSandbox test fixture for full and ranged reads. The corrected test injects a refusal at the SDK file boundary and checks that the caller receives the original exception. The local read and provider suites passed 348 cases with one optional skip. With the optional OpenSandbox SDK installed, all 349 passed.

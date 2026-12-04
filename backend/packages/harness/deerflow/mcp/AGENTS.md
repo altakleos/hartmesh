@@ -127,3 +127,5 @@ processes on SQLite and PostgreSQL.
 
 Personal definitions saved under ordinary-user policy before address writes
 became administrator-only keep their original owner and public-network checks.
+
+Non-text error payloads stay out of model-visible MCP diagnostics. Disconnected session teardown remains supervised on its owning loop after the caller’s bounded wait expires.

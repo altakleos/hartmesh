@@ -12,6 +12,11 @@ DeerFlow supports multiple sandbox execution modes:
 - **Docker Execution** (runs sandbox code in isolated Docker containers)
 - **Docker Execution with Kubernetes** (runs sandbox code in Kubernetes pods via provisioner service)
 
+Local bash tool status follows the process exit code, including timeout failures.
+Successful commands may print `Error:` or JSON containing an `error` field without
+being marked as failed. Output is still subject to the configured redaction and
+size limits; those transformations do not change the execution status.
+
 The optional [Tenki provider](../../backend/packages/harness/deerflow/community/tenki/README.md)
 retains failed termination handles for retry and rejects late acquisitions after
 reset or shutdown. If shutdown reports outstanding work, retry after its SDK
@@ -25,6 +30,12 @@ filtering and read-only mounts still apply. Configured category mounts such as
 `build` or `logs` remain searchable; ignore rules apply inside each mount. A broken
 category mount stops the root search, and the Gateway warning log identifies its
 virtual path.
+
+Explicit `glob` patterns and `grep` file filters can name data directories such
+as `logs/*.txt`, `**/logs/*.txt` or `.cache/*.txt`, even outside the user-data
+mounts. Generic searches keep ignoring those directories outside user data.
+Repository metadata, dependency directories and in-flight `.upload-*.part`
+files remain filtered.
 
 Sandbox references in conversation state are server-owned. External run and
 thread-state APIs reject caller-supplied `sandbox` values; when restoring a
@@ -366,10 +377,10 @@ recording the others. A concurrent scratch-file removal therefore does not
 discard the whole snapshot or suppress detection of other produced outputs.
 This remains a best-effort scan, not an atomic filesystem snapshot.
 
-`present_shared_artifact` publishes another conversation's persisted output using `origin_thread_id + path + sha256`. Same-user, runtime-home-confined reads and writes reject path traversal, symlinks and changed content; an existing destination with different content is retained, while identical concurrent handoffs succeed. Successful handoffs count as run delivery and archive receipts. The current POSIX implementation does not acquire a source sandbox or cross user boundaries.
-
-When you reopen the destination conversation, the Artifacts sidebar restores
-files from confirmed handoffs.
+To copy a presented file, choose **From a conversation** in the attachment
+menu. The picker checks access to the source and destination. Personal chats
+keep their copy in uploads. Giving a file to a synth requires confirmation
+and places the copy in the receiving conversation's folder.
 
 Files presented through `present_files` remain part of the thread's artifact state, and the Web UI restores the artifact panel and selected document after a page refresh. Long artifact lists scroll within the panel on desktop and in the mobile drawer, keeping every file reachable. When a completed response successfully presents between 2 and 50 files, its final file card also offers one ZIP download. Archive membership comes from the terminal delivery receipt rather than browser-supplied paths, and the ZIP contains the current file versions, which may have changed since the response. The currently selected formal artifact is refreshed once when the run finishes so edits become visible without a manual reload. Existing UTF-8 text artifacts under `/mnt/user-data/outputs` can also be edited and explicitly saved from the panel on Unix and Windows while the thread is idle; saves use content revisions to prevent overwriting agent changes. A delayed background read cannot replace a successfully saved revision in the editor; cancelled preview and full-file reads also abort their HTTP requests. Source previews also recognize extensionless `Dockerfile` and `Makefile` artifacts by their file names. Unknown file types, including names such as `constructor` and `__proto__`, retain the download fallback.
 
@@ -433,6 +444,10 @@ continue to accept URL-encoded paths.
 The `write_file` guidance reflects the active model's output token limit, including custom-agent and thinking-mode overrides. For longer documents, the agent is guided to write sections with `append=True`; models without a known limit receive no numeric budget hint.
 
 With `AioSandboxProvider`, shell execution runs inside isolated containers. With `LocalSandboxProvider`, file tools still map to per-thread directories on the host, but host `bash` is disabled by default because it is not a secure isolation boundary. Re-enable host bash only for fully trusted local workflows. Host bash commands have a wall-clock timeout, and long-lived processes should be started in the background with output redirected to a workspace log. If local command startup fails after spawning a child, DeerFlow attempts to kill and reap that child before propagating the startup error. On Windows, Git Bash/MSYS argument-conversion exclusions are limited to safe non-root virtual path prefixes, so host-native CLI launchers retain their normal MSYS compatibility. When the local sandbox falls back to PowerShell, it captures output as UTF-8 so CJK text does not depend on the Gateway host locale.
+
+On Windows, relative paths in local commands start in the thread workspace.
+PowerShell supports spaces and typographic apostrophes in the workspace path.
+The `cmd.exe` fallback supports workspace paths on a local or mapped drive.
 
 Docker AIO sandboxes default to their existing open egress behavior for
 compatibility. Operators can set `sandbox.network.mode` to `isolated` or

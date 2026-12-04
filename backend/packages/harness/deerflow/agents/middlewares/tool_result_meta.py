@@ -40,6 +40,7 @@ class ToolResultMeta:
     #: itself and holds for every address this turn. Only a tool that saw the
     #: transport stamps it; a result without the key reads as ``origin``.
     error_scope: Literal["origin", "provider"] = "origin"
+    exit_code: int | None = None
 
 
 _UNKNOWN_ERROR: dict[str, object] = {

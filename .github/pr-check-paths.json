@@ -1,4 +1,17 @@
 {
+  "backend-benchmark-tests.yml": [
+    ".github/workflows/backend-benchmark-tests.yml",
+    "backend/Makefile",
+    "backend/app/**",
+    "backend/packages/**",
+    "backend/pyproject.toml",
+    "backend/scripts/benchmark/**",
+    "backend/tests/conftest.py",
+    "backend/tests/support/**",
+    "backend/tests/test_bench_*.py",
+    "backend/tests/test_benchmark_ci.py",
+    "backend/uv.lock"
+  ],
   "backend-windows-live-policy.yml": [
     ".github/workflows/backend-windows-live-policy.yml",
     "backend/packages/harness/deerflow/workspace_changes/**",

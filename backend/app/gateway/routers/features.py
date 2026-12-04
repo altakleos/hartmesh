@@ -22,6 +22,7 @@ from app.gateway.customer_administration import request_customer_administration_
 from app.gateway.deps import get_config, get_current_user_from_request
 from app.gateway.internal_auth import get_trusted_internal_owner_user_id
 from app.gateway.routers.thread_activity import thread_activity_available
+from app.gateway.routers.voice_input import composer_voice_allowed
 from app.gateway.run_models import MAX_CONVERSATION_REFERENCES
 from app.gateway.search_corpus import available_message_search_provider
 from app.telegram_bots.router import telegram_feature
@@ -282,6 +283,12 @@ async def _connection_sign_in(request: Request) -> ConnectionSignInFeature:
     return ConnectionSignInFeature.model_validate(projection)
 
 
+class VoiceInputFeature(BaseModel):
+    enabled: bool = False
+    max_audio_bytes: int = 0
+    max_duration_seconds: int = 0
+
+
 class FeaturesResponse(BaseModel):
     """Frontend-facing feature availability flags."""
 
@@ -306,6 +313,7 @@ class FeaturesResponse(BaseModel):
     thread_activity: ThreadActivityFeature
     run_inputs: bool = False
     message_search: bool = False
+    voice_input: VoiceInputFeature = Field(default_factory=VoiceInputFeature)
 
 
 @router.get(
@@ -338,7 +346,9 @@ async def list_features(request: Request, response: Response, config: AppConfig 
     except Exception:
         logger.exception("People-search availability could not be read")
         people_search = "exact"
+    voice = getattr(config, "voice_input", None)
     return FeaturesResponse(
+        voice_input=VoiceInputFeature(enabled=True, max_audio_bytes=voice.max_audio_bytes, max_duration_seconds=voice.max_duration_seconds) if voice is not None and composer_voice_allowed(request) else VoiceInputFeature(),
         shared_conversations=sharing,
         file_browser=FileBrowserFeature.for_storage(storage, instances),
         storage_spaces=storage,

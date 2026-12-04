@@ -71,6 +71,7 @@ from deerflow.config.tool_search_config import ToolSearchConfig, load_tool_searc
 from deerflow.config.typesafe_config import TypeSafeConfig, load_typesafe_config_from_dict
 from deerflow.config.ui_config import UiConfig
 from deerflow.config.verification_config import VerificationConfig
+from deerflow.config.voice_input_config import VoiceInputConfig
 from deerflow.env import load_selected_env_file
 from deerflow.extensions.loader import ExtensionSpec
 
@@ -381,6 +382,7 @@ class AppConfig(BaseModel):
     )
     loop_detection: LoopDetectionConfig = Field(default_factory=LoopDetectionConfig, description="Loop detection middleware configuration")
     tool_progress: ToolProgressConfig = Field(default_factory=ToolProgressConfig, description="Tool progress state machine middleware configuration")
+    voice_input: VoiceInputConfig | None = Field(default=None, description="Optional operator-configured composer transcription service.")
     verification: VerificationConfig = Field(default_factory=VerificationConfig, description="Subagent result verification (receipts, checklist, judge)")
     read_before_write: ReadBeforeWriteConfig = Field(default_factory=ReadBeforeWriteConfig, description="Read-before-write file gate middleware configuration")
     harness_guard: HarnessGuardConfig = Field(default_factory=HarnessGuardConfig, description="HarnessGuard tool-loop interceptor middleware configuration")
@@ -396,7 +398,7 @@ class AppConfig(BaseModel):
         default_factory=AccountExportConfig,
         description="Limits for a person's download of all their own data: part size, free space kept, expiry and how many are prepared at once.",
     )
-    model_config = ConfigDict(extra="allow")
+    model_config = ConfigDict(extra="allow", hide_input_in_errors=True)
     database: DatabaseConfig = Field(
         default_factory=DatabaseConfig,
         description=format_field_description(

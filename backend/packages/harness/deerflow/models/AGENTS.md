@@ -306,3 +306,5 @@ HTTPX stream; offload trust loading, keep retry sleeps cancellable and drain
 client close across repeated cancellation. Regressions use offline serialization
 and real loopback EOF. Replayed vLLM reasoning remains token-countable while
 staying outside summarization input.
+
+Model deployments in the same explicit quota group share rate-limit cooldowns. Keep native DeepSeek cache-hit usage when the provider also emits a generic usage envelope.

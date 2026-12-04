@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import errno
+import json
 import logging
 import os
 import re
@@ -396,6 +397,53 @@ def test_create_forwards_secure_access(monkeypatch: pytest.MonkeyPatch, configur
 
     assert sdk.create_calls[0]["secure_access"] is expected
     provider.shutdown()
+
+
+def test_installed_sdk_creates_renews_and_destroys_provider_sandbox(monkeypatch: pytest.MonkeyPatch) -> None:
+    pytest.importorskip("opensandbox")
+    import httpx
+
+    create_body = {}
+    lifecycle = []
+
+    def transport(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if request.method == "POST" and path.endswith("/sandboxes"):
+            create_body.update(json.loads(request.content))
+            lifecycle.append("create")
+            return httpx.Response(202, json={"id": "box", "createdAt": "2026-01-01T00:00:00Z", "status": {"state": "Running"}, "entrypoint": []})
+        if request.method == "GET" and "/endpoints/" in path:
+            return httpx.Response(200, json={"endpoint": "execd.example"})
+        if request.method == "GET" and path == "/ping":
+            return httpx.Response(200)
+        if request.method == "POST" and path == "/command":
+            lifecycle.append("bootstrap")
+            return httpx.Response(200, text='data: {"type":"execution_complete","timestamp":1,"execution_time":1}\n\n', headers={"content-type": "text/event-stream"})
+        if request.method == "POST" and path.endswith("/renew-expiration"):
+            lifecycle.append("renew")
+            return httpx.Response(200, json={"expiresAt": "2026-01-02T00:00:00Z"})
+        if request.method == "DELETE" and path.endswith("/sandboxes/box"):
+            lifecycle.append("destroy")
+            return httpx.Response(204)
+        raise AssertionError((request.method, path))
+
+    sandbox_cls, connection_cls, opts_cls = _import_sdk()
+    mock_transport = httpx.MockTransport(transport)
+    monkeypatch.setattr("deerflow.community.opensandbox.provider._import_sdk", lambda: (sandbox_cls, lambda **kwargs: connection_cls(**kwargs, transport=mock_transport), opts_cls))
+    config = {"domain": "control.example", "protocol": "https", "resource": {"cpu": "2"}, "resource_requests": {"cpu": "1"}, "ready_timeout": 1}
+    monkeypatch.setattr("deerflow.community.opensandbox.provider.get_app_config", lambda: _stub_config(config))
+    provider = OpenSandboxProvider()
+    try:
+        sandbox = provider.get(provider.acquire("thread", user_id="owner"))
+        assert sandbox is not None
+        sandbox.renew()
+    finally:
+        provider.shutdown()
+
+    assert lifecycle == ["create", "bootstrap", "renew", "destroy"]
+    assert create_body["resourceLimits"] == {"cpu": "2"}
+    assert create_body["resourceRequests"] == {"cpu": "1"}
+    assert create_body["metadata"] == {"deer_flow_provider": "opensandbox", "deer_flow_thread": "thread", "deer_flow_user": "owner"}
 
 
 def test_create_keeps_sdk_default_resources_when_unset(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1444,13 +1492,28 @@ def test_download_rejects_outside_virtual_prefix_before_sdk_call() -> None:
     assert remote.files.calls == []
 
 
-def test_missing_file_api_404_does_not_evict_sandbox() -> None:
+@pytest.mark.parametrize("line_range", [{}, {"start_line": 2, "end_line": 3}])
+def test_missing_file_api_404_raises_file_not_found_without_evicting(caplog: pytest.LogCaptureFixture, line_range: dict) -> None:
+    # Same contract as LocalSandbox: the read-before-write gate and read_file tell "missing" from "unreadable" by the
+    # exception type, and a file an agent is about to create is not an error worth an ERROR log line.
     invalidated: list[tuple[str, str]] = []
     remote = _FakeRemote("remote")
     remote.file_error = _TerminalApiError("file not found", status_code=404)
     box = _box(remote, on_terminal_failure=lambda sandbox_id, reason: invalidated.append((sandbox_id, reason)))
-    assert box.read_file("/mnt/user-data/workspace/missing.txt").startswith("Error:")
+    with caplog.at_level(logging.DEBUG), pytest.raises(FileNotFoundError, match="/mnt/user-data/workspace/missing.txt") as raised:
+        box.read_file("/mnt/user-data/workspace/missing.txt", **line_range)
+    assert raised.value.__cause__ is remote.file_error
+    assert not [record for record in caplog.records if record.levelno >= logging.WARNING]
     assert invalidated == []
+
+
+def test_unreadable_file_still_returns_the_error_string(caplog: pytest.LogCaptureFixture) -> None:
+    remote = _FakeRemote("remote")
+    remote.file_error = _TerminalApiError("internal error", status_code=500)
+    box = _box(remote)
+    with caplog.at_level(logging.ERROR):
+        assert box.read_file("/mnt/user-data/workspace/x.txt").startswith("Error:")
+    assert any("Failed to read OpenSandbox file" in record.getMessage() for record in caplog.records)
 
 
 def test_terminal_renewal_failure_evicts_before_operation() -> None:
@@ -1465,6 +1528,31 @@ def test_terminal_renewal_failure_evicts_before_operation() -> None:
     assert box.execute_command("true") == "Error: sandbox expired"
     assert invalidated == [("sandbox-id", "sandbox expired")]
     assert remote.commands.calls == []
+
+
+def test_renewal_404_on_read_reports_the_dead_sandbox_not_a_missing_file() -> None:
+    # A renewal 404 means the sandbox expired server-side: evict it and keep its error, so neither read_file's
+    # not_found answer nor the read-before-write gate mistakes a dead sandbox for a file that doesn't exist yet.
+    invalidated: list[tuple[str, str]] = []
+    remote = _FakeRemote("remote")
+    remote.renew_error = _TerminalApiError("sandbox expired")
+    box = _box(
+        remote,
+        sandbox_timeout=timedelta(minutes=5),
+        on_terminal_failure=lambda sandbox_id, reason: invalidated.append((sandbox_id, reason)),
+    )
+    assert box.read_file("/mnt/user-data/workspace/notes.md") == "Error: sandbox expired"
+    assert invalidated == [("sandbox-id", "sandbox expired")]
+    assert remote.files.calls == []
+
+
+def test_renewal_404_on_append_raises_instead_of_starting_an_empty_file() -> None:
+    remote = _FakeRemote("remote")
+    remote.renew_error = _TerminalApiError("sandbox expired")
+    box = _box(remote, sandbox_timeout=timedelta(minutes=5))
+    with pytest.raises(_TerminalApiError, match="sandbox expired"):
+        box.write_file("/mnt/user-data/workspace/notes.md", "more", append=True)
+    assert remote.files.calls == []
 
 
 def test_terminal_error_evicts_active_sandbox(monkeypatch: pytest.MonkeyPatch) -> None:

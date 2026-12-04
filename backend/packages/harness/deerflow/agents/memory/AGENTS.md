@@ -686,3 +686,5 @@ Project memory is an explicit legacy-project opt-in and never selects a managed
 Space or employee memory audience through the human-memory hook. Binding a
 portable storage port copies configuration and removes that ambient project hook
 from its independent updater and queue. Human memory keeps its original hook.
+
+DeerMem rebuilds its document index from the owner’s memory buckets and bounds its parsed-document cache. OpenViking refuses non-owner writes before applying the configured write-failure policy.
