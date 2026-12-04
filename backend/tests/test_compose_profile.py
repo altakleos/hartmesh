@@ -932,7 +932,7 @@ def test_profile_nginx_conf_is_a_verbatim_copy_of_the_compose_nginx_conf() -> No
     source = (PROFILE / "nginx" / "nginx.conf").read_text(encoding="utf-8")
     assert "${" not in source
     assert set(_BARE_VARIABLE.findall(source)) == NGINX_VARIABLES
-    assert len(_BARE_VARIABLE.findall(source)) == 138
+    assert len(_BARE_VARIABLE.findall(source)) == 143
 
 
 def test_agent_upload_routes_have_a_streaming_65_mebibyte_proxy_limit() -> None:
@@ -2003,8 +2003,8 @@ def test_show_web_page_tool_in_template(render_config: ModuleType) -> None:
     assert resolve_variable(entry["use"]).name == "show_web_page"
 
 
-def test_config_version_is_68() -> None:
-    assert yaml.safe_load(TEMPLATE.read_text(encoding="utf-8"))["config_version"] == yaml.safe_load(_example_config())["config_version"] == 68
+def test_config_version_is_69() -> None:
+    assert yaml.safe_load(TEMPLATE.read_text(encoding="utf-8"))["config_version"] == yaml.safe_load(_example_config())["config_version"] == 69
 
 
 def test_rendered_bundle_section_validates(render_config: ModuleType) -> None:

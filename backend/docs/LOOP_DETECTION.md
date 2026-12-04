@@ -108,3 +108,5 @@ no cap.
 `backend/tests/test_loop_detection_middleware.py` covers mixed-tool batches,
 window decay, overrides, sync/async compiled-graph execution, and the cap
 across a real approval pause and checkpoint resume.
+
+Repeated calls at the same arguments can make progress when the paired successful tool results change. Repeated identical results, recurring result cycles, and equivalent failures still feed the loop detector. The independent per-tool call limit remains in effect for the run.

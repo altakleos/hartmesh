@@ -453,6 +453,10 @@ export default function AgentChatPage() {
                     isRunning={thread.isLoading}
                   />
                   <InputBox
+                    allowTranscription={
+                      isNewThread ||
+                      threadMetadata.data?.agent_instance === null
+                    }
                     conversationFilePicker
                     className={cn(
                       "bg-background/5 w-full",

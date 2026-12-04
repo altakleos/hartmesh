@@ -1,6 +1,6 @@
 """Thread deletion treats configured cache namespaces as literal Redis keys."""
 
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 
@@ -24,7 +24,8 @@ async def test_purge_escapes_namespace_and_filters_results(prefix, thread_id, si
     # Exercise the actual purge method without needing a running Redis server.
     # The expected SCAN pattern is a wire-level Redis glob contract; returned
     # keys also include a foreign namespace to pin the final deletion fence.
-    cache = RedisCheckpointHistoryCache.__new__(RedisCheckpointHistoryCache)
+    with patch("deerflow.runtime.checkpoint_cache.redis._create_client"):
+        cache = RedisCheckpointHistoryCache("redis://unused", serde=Mock(), ttl_seconds=60)
     client = AsyncMock()
     cache._client = client
     client.connection_pool = Mock()
@@ -51,7 +52,8 @@ async def test_purge_escapes_namespace_and_filters_results(prefix, thread_id, si
 
 @pytest.mark.anyio
 async def test_purge_does_not_unlink_empty_filtered_page():
-    cache = RedisCheckpointHistoryCache.__new__(RedisCheckpointHistoryCache)
+    with patch("deerflow.runtime.checkpoint_cache.redis._create_client"):
+        cache = RedisCheckpointHistoryCache("redis://unused", serde=Mock(), ttl_seconds=60)
     cache._client = AsyncMock()
     cache._client.connection_pool = Mock()
     cache._client.connection_pool.get_encoder.return_value.encode.side_effect = lambda value: value.encode("utf-8")
@@ -63,7 +65,8 @@ async def test_purge_does_not_unlink_empty_filtered_page():
 @pytest.mark.anyio
 async def test_purge_uses_client_encoding_for_byte_key_fence():
     """A non-UTF-8 Redis client must still unlink its own non-ASCII keys."""
-    cache = RedisCheckpointHistoryCache.__new__(RedisCheckpointHistoryCache)
+    with patch("deerflow.runtime.checkpoint_cache.redis._create_client"):
+        cache = RedisCheckpointHistoryCache("redis://unused", serde=Mock(), ttl_seconds=60)
     client = AsyncMock()
     cache._client = client
     client.connection_pool = Mock()

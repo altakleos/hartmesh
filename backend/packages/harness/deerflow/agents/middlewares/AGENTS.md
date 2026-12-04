@@ -258,3 +258,5 @@ new entries of the same run. The delegation ledger pairs each tool result with
 its issuing AIMessage, retaining distinct dispatch IDs when providers reuse call
 IDs. A delayed Steer report remains sanitized history in child context snapshots.
 Compaction preserves agreed constraints, approval conditions and unresolved work.
+
+The loop detector compares paired call results to distinguish productive rereads from repetitions. The independent per-tool cap persists across model and middleware instances. Keep retry warnings available through empty-response retries.

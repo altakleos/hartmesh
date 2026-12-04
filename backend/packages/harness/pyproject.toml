@@ -98,7 +98,7 @@ boxlite = ["boxlite>=0.9.7"]
 tenki = ["tenki>=1.4.0"]
 # OpenSandbox remote sandbox provider (deerflow.community.opensandbox). The
 # sync SDK is loaded only when this provider is selected.
-opensandbox = ["opensandbox>=0.1.15,<0.2.0"]
+opensandbox = ["opensandbox>=1.1.0,<2.0.0"]
 # Agent observability (Monocle). Optional so a default install stays free of the
 # OpenTelemetry stack; only pulled in when MONOCLE_TRACING is used.
 monocle = ["monocle_apptrace>=0.8.8"]

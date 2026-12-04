@@ -3,9 +3,14 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from scripts.benchmark.deermem_eviction.config import load_evaluation_config
 from scripts.benchmark.deermem_eviction.grading import GRADER_VERSION
 from scripts.benchmark.deermem_eviction.stats import exact_mcnemar, paired_bootstrap_difference
+
+pytestmark = pytest.mark.benchmark
+
 
 EVAL_ROOT = Path(__file__).parents[1] / "scripts" / "benchmark" / "deermem_eviction"
 RESULTS_ROOT = EVAL_ROOT / "results" / "pr4789-reproduction-v1"

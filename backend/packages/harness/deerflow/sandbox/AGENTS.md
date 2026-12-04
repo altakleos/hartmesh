@@ -179,23 +179,23 @@ symlinks, and visible depth/size bounds.
 
 **Optional AIO prewarm**: default off, managed async AIO only. Require the server-owned cleanup marker; direct SDK stays lazy. Preserve authorization, execution-owner cleanup, runtime-only handles, permit limits and normal eviction under the [prewarm lifecycle rules](../../../../docs/CONFIGURATION.md#sandbox).
 
-AIO, E2B, OpenSandbox, Tenki and BoxLite use `SandboxReadFailure` from
-`read_file_contract.py` only for caught failures or an explicit failed response.
-Direct callers retain string compatibility. Shared reads detect this exact host
-carrier before empty/range/truncation handling; tool metadata uses the original
-exception type/status and preserved safe text. Plain file text cannot gain this
-identity. Failed reads never receive read marks; unknown causes stay unknown.
+AIO, E2B, OpenSandbox, Tenki and BoxLite return `SandboxReadFailure` only
+for exceptions or explicit failed responses. Preserve its string API, safe text
+and original type/status. Detect the host carrier before range, truncation or
+empty checks. Plain file text cannot forge a failure. Never mark failed reads.
 
 ## Short ranged reads
 
-Small successful ranges under uploads/workspace may render source line numbers
-for an actual tool call. Their `N | ` labels are display text, never source bytes.
-Keep full reads, provider errors, truncation markers and output evidence exact;
-read-before-write state tracks the canonical requested range independently.
-Host-path masking stops at commas as well as colons, so adjacent path lists do
-not expose unmasked siblings.
+Small successful tool reads in uploads/workspace may display `N | ` line
+numbers. Keep source bytes, full reads, errors, truncation and output evidence
+exact. Track the canonical range for read-before-write. Mask host paths on both
+sides of commas and colons.
 
 Ordinary provider `uses_personal_and_shared_mounts` is independent of
 `uses_thread_data_mounts`. Local mappings and AIO local containers expose both
 live areas. The provisioner omits those binds even with a shared thread-data
 mount. Native consumers must use fresh per-role chat admission.
+
+Keep user logs searchable and repository noise filtered. Windows commands start
+in the workspace and stop on a directory-change failure. Preserve provider exit
+status with receipts. Never inject a GitHub installation token into a shell.

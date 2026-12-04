@@ -916,6 +916,7 @@ export default function ChatPage() {
                           />
                         )}
                         <InputBox
+                          allowTranscription={legacyCapabilities}
                           allowStop={stop.allowed}
                           stopDisabled={stop.busy}
                           allowAttachments={

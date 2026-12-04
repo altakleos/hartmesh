@@ -228,9 +228,9 @@ Provider cleanup tests use concrete configuration models and event gates.
 Surface owner-task failures while awaiting lifecycle events; join owners and
 event waiters during teardown.
 
-`test_bench_sandbox_prewarm.py` controls observation timestamps through the
-benchmark module's clock binding. Keep asyncio's clock real, initialize
-`Trace.started` from the controlled clock, and advance ticks at event gates.
+Mark `test_bench_*.py` with `benchmark` for `make test-benchmark`. Prewarm tests
+set `Trace.started` from the benchmark clock and advance it at event gates; keep
+asyncio time real.
 
 `test_bench_opensandbox.py` owns provider-independent sandbox benchmark CLI
 validation. Invalid timing values must be rejected through real `main()` before

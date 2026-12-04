@@ -12,6 +12,9 @@ from scripts.benchmark.deermem_eviction.report import AnswerRowIntegrityError, c
 from scripts.benchmark.deermem_eviction.runner import response_path
 from scripts.benchmark.deermem_eviction.stats import exact_mcnemar, paired_bootstrap_difference
 
+pytestmark = pytest.mark.benchmark
+
+
 EVAL_ROOT = Path(__file__).parents[1] / "scripts" / "benchmark" / "deermem_eviction"
 
 

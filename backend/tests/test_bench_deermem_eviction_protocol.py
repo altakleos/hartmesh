@@ -9,6 +9,9 @@ from scripts.benchmark.deermem_eviction.dataset import DatasetIntegrityError, Ev
 from scripts.benchmark.deermem_eviction.manifest import OfficialManifest
 from scripts.benchmark.deermem_eviction.protocol import _distractors, validate_official_selection
 
+pytestmark = pytest.mark.benchmark
+
+
 SCENARIO_ORDER = ["confirmation_help", "access_help", "confidence_control", "noisy_signal_control"]
 
 

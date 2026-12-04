@@ -114,7 +114,7 @@ make up     # Build images and start all production services
 make down   # Stop and remove containers
 ```
 
-Access: http://localhost:2026
+Open the workspace at `http://localhost:2026/workspace`. If you set the Compose `PORT` variable, use that port instead.
 
 `make up` waits for the Gateway `/health` endpoint before reporting success.
 If the Gateway does not become healthy within the startup window, deployment
@@ -311,6 +311,15 @@ rolling upgrade, route keyed runs with ID-less input and their retries to
 upgraded workers until all Gateway workers are upgraded; older workers may
 reject those retries with 409. See the [run API contract](../../backend/docs/API.md#create-run).
 
+### Redis checkpoint history cache upgrade
+
+The v2 cache rebuilds histories under a new default prefix. Deleting or pruning
+a thread also purges its v1 entries for the same database, including entries
+without expiry. If `database.checkpoint_cache.key_prefix` is set, stop all
+workers using that prefix, clear this deployment's Redis checkpoint history
+keys, and then start the upgraded workers. Custom prefixes keep the same name
+across cache versions.
+
 ## Option 2: Local Development
 
 If you prefer running services locally:
@@ -410,7 +419,7 @@ in their names are left alone.
 `make start` and `make start-daemon` rebuild the frontend with `next build` on
 every run. To reuse the last build instead, pass `SKIP_FRONTEND_BUILD=1` (or add
 `--skip-frontend-build` when calling `./scripts/serve.sh --prod` directly). This
-is opt-in: it fails fast when `frontend/.next` has no completed build.
+is opt-in: it fails fast when `frontend-hm/.next` has no completed build.
 
 Gateway owns `/api/langgraph/*` and translates those public LangGraph-compatible paths to its native `/api/*` routers behind nginx.
 
@@ -418,13 +427,16 @@ Cold agent imports during run creation use a dedicated worker pool, keeping
 unrelated Gateway requests responsive while the agent stack loads. A failed
 factory import prevents the run from being admitted.
 
-For a read-only demo without the Gateway, run `make build-static` from `frontend/`,
-then `HOSTNAME=127.0.0.1 PORT=3000 node --env-file=.env .next/standalone/server.js`
-from the same directory. The build includes public demo assets and resolves
-supported demo API reads locally; writes are unavailable. To display the homepage
-GitHub star count, set `GITHUB_OAUTH_TOKEN` in `frontend/.env` before starting Node.
-The token stays on the server; missing credentials or GitHub failures hide the
-count. Restart Node after changing the token; no rebuild is needed.
+For the product's read-only demo, run these commands from `frontend-hm/`.
+
+```bash
+make build-static
+cp -R public .next/standalone/
+HOSTNAME=127.0.0.1 PORT=3000 node .next/standalone/server.js
+```
+
+Open the saved demo at `http://127.0.0.1:3000/workspace`. The standalone server
+reads the demo files from its public directory and starts without an env file.
 
 ## LangGraph Studio (Optional)
 

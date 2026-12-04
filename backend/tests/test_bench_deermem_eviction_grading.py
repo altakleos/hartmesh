@@ -8,6 +8,9 @@ import pytest
 from scripts.benchmark.deermem_eviction.config import load_evaluation_config
 from scripts.benchmark.deermem_eviction.grading import GRADER_VERSION, OVERLAP_THRESHOLD, grade_answer, normalize_answer
 
+pytestmark = pytest.mark.benchmark
+
+
 EVAL_ROOT = Path(__file__).parents[1] / "scripts" / "benchmark" / "deermem_eviction"
 
 

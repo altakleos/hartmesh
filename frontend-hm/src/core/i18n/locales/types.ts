@@ -1178,6 +1178,14 @@ export interface Translations {
     inputPolishFailed: string;
     inputPolishUndo: string;
     inputPolishCancel: string;
+    voiceRecordingStart: string;
+    voiceRecordingUnsupported: string;
+    voiceRecordingListening: string;
+    voiceInputStarting: string;
+    voiceInputFinishing: string;
+    voiceInputCancel: string;
+    voiceInputTooLarge: string;
+    voiceInputUnavailable: string;
     voiceInputStartLabel: string;
     voiceInputStopLabel: string;
     voiceInputStart: string;

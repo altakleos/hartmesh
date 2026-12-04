@@ -1406,6 +1406,8 @@ rewrite, except for the synthetic input entry node. Resume pending work from the
 latest checkpoint; to regenerate completed work, submit new input there. Full-mode
 resumes and ordinary replay without pending execution keep their existing behavior.
 
+For custom Redis cache prefixes, follow the [checkpoint history cache upgrade](docs/guide/deployment.md#redis-checkpoint-history-cache-upgrade) when upgrading.
+
 The optional `database.checkpoint_cache` section (delta channel mode only)
 caches materialized checkpoint histories: `type` is `memory` (default) or
 `redis`, and `max_entries: 0` disables the cache. The `redis` backend is
@@ -3891,7 +3893,9 @@ The Web UI composer supports `@` references at the cursor or through the `@` but
 
 After picking an inline reference, typing continues immediately after it. Moving the cursor keeps the position you chose, including when editing text beside a reference.
 
-The Web UI composer also supports browser-based voice dictation when the browser exposes the Web Speech API. The microphone button transcribes speech into the local draft only; DeerFlow receives only the transcribed text, while audio handling is delegated to the browser or operating system speech-recognition service according to that environment's policy. Users can review or edit the text before sending. Dictation keeps words separated when browsers trim transcript segments, preserves Chinese and Japanese joins, and attaches leading punctuation and percent signs without adding spaces.
+By default, the web composer supports browser dictation when the browser exposes the Web Speech API. In that mode, the microphone button transcribes speech into the local draft only; DeerFlow receives only the transcribed text, while audio handling is delegated to the browser or operating system speech-recognition service according to that environment's policy. Users can review or edit the text before sending. Dictation keeps words separated when browsers trim transcript segments, preserves Chinese and Japanese joins, and attaches leading punctuation and percent signs without adding spaces.
+
+Operators can configure an OpenAI-compatible speech-to-text service under `voice_input`. In an eligible signed-in workspace composer, the user records audio and the Gateway sends it to that service for transcription. The result stays in the draft for review. The endpoint and credential remain on the Gateway.
 
 New business chats open directly on the composer. Developer workspaces also
 show a short product description.

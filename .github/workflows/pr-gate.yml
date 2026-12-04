@@ -61,6 +61,11 @@ jobs:
     if: contains(fromJSON(needs.scope.outputs.specialized), 'backend-windows-live-policy.yml') || contains(fromJSON(needs.scope.outputs.specialized), '*')
     uses: ./.github/workflows/backend-windows-live-policy.yml
 
+  backend-benchmark-tests:
+    needs: scope
+    if: contains(fromJSON(needs.scope.outputs.specialized), 'backend-benchmark-tests.yml') || contains(fromJSON(needs.scope.outputs.specialized), '*')
+    uses: ./.github/workflows/backend-benchmark-tests.yml
+
   bundled-extension-tests:
     needs: scope
     if: contains(fromJSON(needs.scope.outputs.specialized), 'bundled-extension-tests.yml') || contains(fromJSON(needs.scope.outputs.specialized), '*')
@@ -141,6 +146,7 @@ jobs:
       - docker-acceptance
       - storage-init-memory
       - backend-windows-live-policy
+      - backend-benchmark-tests
       - bundled-extension-tests
       - e2e-tests
       - extension-package-check

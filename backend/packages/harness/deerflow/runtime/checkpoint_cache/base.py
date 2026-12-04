@@ -20,7 +20,12 @@ import hashlib
 from dataclasses import dataclass
 from typing import Any, Protocol
 
-CACHE_FORMAT_VERSION = 1
+# v2: delta-history composition now keeps the inner saver's canonical
+# ``writes_sort_key`` order instead of re-sorting by ``task_id``. Entries
+# cached under v1 may hold mis-ordered histories yet still pass
+# ``valid_history_entry`` (a shape-only check), so upgraded readers skip
+# them with a versioned key even when a deployment overrides the prefix.
+CACHE_FORMAT_VERSION = 2
 
 
 def valid_history_entry(entry: Any, *, channel: str | None = None) -> bool:
@@ -43,7 +48,7 @@ def make_history_key(
     are hashed with NUL separators so namespaces containing ':' cannot
     produce ambiguous keys.
     """
-    digest = hashlib.sha256(f"{checkpoint_ns}\x00{checkpoint_id}\x00{channel}".encode()).hexdigest()[:24]
+    digest = hashlib.sha256(f"{CACHE_FORMAT_VERSION}\x00{checkpoint_ns}\x00{checkpoint_id}\x00{channel}".encode()).hexdigest()[:24]
     return f"{key_prefix}:{thread_id}:{digest}"
 
 

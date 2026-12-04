@@ -362,6 +362,27 @@ def test_the_bash_tool_presents_the_files_its_command_wrote(tmp_path: Path, monk
     assert result.update["messages"][0].tool_call_id == "call-7"
 
 
+@pytest.mark.parametrize("exit_code", [0, 3])
+def test_bash_keeps_exit_evidence_and_presentation_in_the_same_tool_message(tmp_path, monkeypatch, exit_code):
+    from deerflow.sandbox.sandbox import CommandOutput
+
+    outputs = _outputs(tmp_path)
+
+    def execute(sandbox, command, *, runtime, env, timeout=None):
+        _written(outputs, "result.txt")
+        return CommandOutput("generated result", exit_code)
+
+    _patch_remote_bash(monkeypatch, execute)
+    path = f"{OUT}/result.txt"
+    result = sandbox_tools.bash_tool.func(_runtime(outputs), "render", present=[path], tool_call_id="call")
+    assert isinstance(result, Command)
+    assert result.update["artifacts"] == [path]
+    [message] = result.update["messages"]
+    assert message.tool_call_id == "call" and message.status == ("error" if exit_code else "success")
+    assert message.additional_kwargs[PRESENTED_FILES_KEY] == [path]
+    assert message.additional_kwargs["deerflow_tool_meta"]["exit_code"] == exit_code
+
+
 def test_a_file_the_command_did_not_write_is_refused_even_though_it_exists(tmp_path: Path, monkeypatch) -> None:
     """The moment is taken before the command runs, so a build that fails cannot deliver last turn's file as new."""
     outputs_dir = _outputs(tmp_path)
@@ -379,7 +400,7 @@ def test_a_file_the_command_did_not_write_is_refused_even_though_it_exists(tmp_p
 def test_the_bash_tool_presents_on_the_local_sandbox_path_too(tmp_path: Path, monkeypatch) -> None:
     outputs_dir = _outputs(tmp_path)
 
-    def execute(sandbox, command, *, runtime, env, timeout=None):
+    def execute(sandbox, command, *, runtime, env, timeout=None, cwd=None):
         _written(outputs_dir, "r.pdf")
         return "Rendered pdf: /host/path/r.pdf\n"
 

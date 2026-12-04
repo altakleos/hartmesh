@@ -230,3 +230,5 @@ instances before the tool-policy audit. Other database backends fail explicitly
 when enabled. This history grants no resumable Work or tool approval semantics.
 Durable batches refresh the current principal before queue entry and again after
 capacity admission; stored roles do not preserve authority.
+
+Clamp queue, execution, polling, and cleanup waits to their scheduling budgets. The successful terminal transition owns timeout reporting when completion races a poll timeout.
