@@ -537,6 +537,11 @@ only loopback. Download `catalogue-lifecycle.json` for the verified build SHA,
 image digests and tool names. Provider accounts and live verification dates
 require the separate checks in the operator's connections runbook.
 
+The same receipt records the ordinary-chat suggestion check. Chromium dismisses
+one saved offer, signs in from another and returns to that conversation. The
+previously issued tool must stop offering Gmail after the personal connection
+is saved.
+
 Read the workflow attempt's `connections.json` and JUnit results for browser,
 assignment, and revocation outcomes. `connection-opening-browser.xml` covers
 the loopback Chromium checks. When the mounted browser uses **Reload conversation**,

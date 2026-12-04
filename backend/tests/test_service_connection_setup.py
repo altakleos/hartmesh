@@ -270,6 +270,7 @@ def test_operator_status_preserves_an_existing_sqlite_file_and_never_creates_a_m
     assert not db_path.exists()
     with sqlite3.connect(db_path) as connection:
         assert connection.execute("PRAGMA journal_mode").fetchone() == ("delete",)
+
     service = build_service(config, existing_only=True)
     try:
         with pytest.raises(ConnectionRefusal) as missing:
@@ -279,3 +280,46 @@ def test_operator_status_preserves_an_existing_sqlite_file_and_never_creates_a_m
         service.close()
     with sqlite3.connect(db_path) as connection:
         assert connection.execute("PRAGMA journal_mode").fetchone() == ("delete",)
+
+
+@pytest.mark.asyncio
+async def test_offer_rechecks_current_person_setup_and_switches_at_each_call(installation):
+    from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
+    from deerflow.persistence.user.access import DisabledIdentityRow
+    from deerflow.persistence.user.model import UserRow
+    from deerflow.runtime.user_context import bind_authenticated_user
+    from deerflow.tools.builtins.suggest_connection_tool import connection_suggestion, suggestion_source
+
+    build, sessions, _ = installation
+    service = build()
+    with sessions.begin() as db:
+        for model in (UserRow, DisabledIdentityRow):
+            model.__table__.create(db.connection())
+        db.add_all([UserRow(id=owner, email=f"{owner}@example.test") for owner in ("ana", "ben")])
+    for slug in ("gmail", "notion", "stripe"):
+        service.set_enabled(slug, True, "admin")
+    with suggestion_source(service.suggestible_entries):
+        tool, prompt = connection_suggestion("ana", product="Workspace", channel=None)
+        assert "- notion:" in prompt and "- gmail:" not in prompt and "- stripe:" not in prompt
+        service.set_client("google", "id", "secret", "admin")
+        with sessions.begin() as db:
+            _seed(db, "bens-row", owner="ben")
+        tool, prompt = connection_suggestion("ana", product="Workspace", channel=None)
+        assert "- gmail:" in prompt
+        assert "- gmail:" not in connection_suggestion("ben", product="Workspace", channel=None)[1]
+        call = {"type": "tool_call", "name": "suggest_connection", "args": {"service_id": "gmail"}, "id": "call"}
+        result = await tool.ainvoke(call)
+        assert result.artifact == {"connection_card": {"kind": "connect", "service_id": "gmail", "service_name": "Gmail"}}
+        with bind_authenticated_user("ben"):
+            assert (await tool.ainvoke(call)).artifact is None
+        channel, _ = connection_suggestion("ana", product="Workspace", channel="telegram")
+        result = await channel.ainvoke(call)
+        assert result.artifact is None and "in Workspace on the web" in result.content
+        service.set_enabled("gmail", False, "admin")
+        result = await tool.ainvoke(call)
+        assert result.artifact is None and result.content == "gmail cannot be offered. Do not suggest it again in this run."
+        service.set_enabled("gmail", True, "admin")
+        with sessions.begin() as db:
+            db.add(DisabledIdentityRow(issuer=LOCAL_ACCOUNT_ISSUER, subject="ana", disabled_at=NOW))
+        assert (await tool.ainvoke(call)).artifact is None
+        assert connection_suggestion("absent", product="Workspace", channel=None) == (None, "")

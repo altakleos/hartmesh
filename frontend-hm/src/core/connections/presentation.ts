@@ -59,6 +59,38 @@ function object(value: unknown): Record<string, unknown> | null {
     ? (value as Record<string, unknown>)
     : null;
 }
+export interface SuggestedService {
+  callId: string;
+  serviceId: string;
+  serviceName: string;
+}
+
+export function suggestedServices(messages: readonly unknown[]) {
+  const cards = new Map<string, SuggestedService>();
+  for (const raw of messages) {
+    const message = object(raw);
+    if (
+      message?.type !== "tool" ||
+      message.name !== "suggest_connection" ||
+      typeof message.tool_call_id !== "string"
+    )
+      continue;
+    const value = object(object(message.artifact)?.connection_card);
+    if (
+      value?.kind === "connect" &&
+      typeof value.service_id === "string" &&
+      typeof value.service_name === "string"
+    ) {
+      cards.set(message.tool_call_id, {
+        callId: message.tool_call_id,
+        serviceId: value.service_id,
+        serviceName: value.service_name,
+      });
+    }
+  }
+  return cards;
+}
+
 export function connectionCards(
   messages: readonly unknown[],
   userID?: string | null,

@@ -87,6 +87,7 @@ _BLOCKED_TAG_NAMES: frozenset[str] = frozenset(
         "skill_index",
         "available_skills",
         "disabled_skills",
+        "connections_available",
         "memory_tool_system",
         # The todo-list prompt section. It was once tagged
         # <todo_list_system>, which a model in one recorded trace

@@ -38,6 +38,7 @@
   "e2e-tests.yml": [
     "frontend-hm/**",
     "backend/app/connections/**",
+    "backend/packages/harness/deerflow/tools/builtins/suggest_connection_tool.py",
     "backend/tests/support/service_*.py",
     "backend/tests/support/mcp_endpoint_stubs.py",
     ".github/upstream-frontend.json",

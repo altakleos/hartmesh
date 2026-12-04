@@ -2,6 +2,14 @@ import { connectionRefusalsZh } from "./connection-refusals";
 
 export const connectionsZh = {
   refusals: connectionRefusalsZh,
+  suggest: {
+    line: "建议连接 {service}",
+    title: "连接 {service}？",
+    body: "{service} 可以帮上忙。连接你自己的 {service} 账号，然后再问一次。",
+    notNow: "暂不",
+    connected: "{service} 已连接。请再问一次以使用它。",
+    unavailable: "目前无法连接 {service}。",
+  },
   byAddress: {
     reservedName: "此名称已留给上方列表中的服务，或以 my_ 开头。请换一个名称。",
     heading: "按地址添加",

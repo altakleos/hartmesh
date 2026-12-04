@@ -5,6 +5,7 @@ import {
   connectionCards,
   serviceGroups,
   signInReturnPath,
+  suggestedServices,
 } from "@/core/connections/presentation";
 import type { ServiceView } from "@/core/connections/types";
 
@@ -17,6 +18,30 @@ const service = {
   personal: { state: "needs-reconnect", state_reason: "token-refused" },
 } as ServiceView;
 describe("account connections", () => {
+  it("matches a suggestion to its tool call when rendering saved history", () => {
+    const result = {
+      type: "tool",
+      name: "suggest_connection",
+      tool_call_id: "offer-1",
+      artifact: {
+        connection_card: {
+          kind: "connect",
+          service_id: "gmail",
+          service_name: "Gmail",
+        },
+      },
+    };
+    expect([
+      ...suggestedServices([
+        result,
+        { ...result, type: "ai", tool_call_id: "generated" },
+        { ...result, name: "search", tool_call_id: "unrelated" },
+        { ...result, tool_call_id: undefined },
+      ]).values(),
+    ]).toEqual([
+      { callId: "offer-1", serviceId: "gmail", serviceName: "Gmail" },
+    ]);
+  });
   it("groups available company accounts before retained accounts, even in the same category", () => {
     const active = {
       ...service,

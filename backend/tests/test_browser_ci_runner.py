@@ -86,7 +86,12 @@ def test_browser_ci_uses_and_verifies_host_python(workflow, job):
 def test_connection_gateway_changes_run_the_settings_browser_journey():
     workflow = "e2e-tests.yml"
     for event in ("pull_request", "push"):
-        assert {"backend/app/connections/**", "backend/tests/support/service_*.py", "backend/tests/support/mcp_endpoint_stubs.py"} <= set(trigger_paths(workflow, event))
+        assert {
+            "backend/app/connections/**",
+            "backend/tests/support/service_*.py",
+            "backend/tests/support/mcp_endpoint_stubs.py",
+            "backend/packages/harness/deerflow/tools/builtins/suggest_connection_tool.py",
+        } <= set(trigger_paths(workflow, event))
     job = _browser_job(workflow, "e2e-tests")
     checks = [step for step in job["steps"] if "playwright.service-connections.config.ts" in step.get("run", "")]
     assert len(checks) == 1

@@ -150,7 +150,17 @@ def test_one_star_does_not_match_a_slash(repo):
     assert classify(repo, base, commit(repo))["specialized"] == []
 
 
-@pytest.mark.parametrize("path", ["backend/app/connections/service.py", "backend/tests/support/service_gateway.py", "backend/tests/support/service_endpoint_stub.py", "backend/tests/support/mcp_endpoint_stubs.py"])
+@pytest.mark.parametrize(
+    "path",
+    [
+        "backend/app/connections/service.py",
+        "backend/tests/support/service_gateway.py",
+        "backend/tests/support/service_endpoint_stub.py",
+        "backend/tests/support/mcp_endpoint_stubs.py",
+        "backend/tests/support/service_suggestion_chat.py",
+        "backend/packages/harness/deerflow/tools/builtins/suggest_connection_tool.py",
+    ],
+)
 def test_connection_gateway_and_fixture_changes_select_the_settings_browser(repo, path):
     write(repo, MANIFEST, (ROOT / MANIFEST).read_text(encoding="utf-8"))
     base = commit(repo)

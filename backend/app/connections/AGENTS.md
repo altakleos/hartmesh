@@ -12,6 +12,11 @@ connection list. Registration, exchange and cancellation use the restricted
 HTTP client outside database transactions. Keep callback queries out of Gateway
 and nginx logs, including nginx diagnostics when the Gateway is unavailable.
 
+The Gateway supplies the ordinary chat suggestion tool with current personal
+sign-in choices. Check eligibility when assembling tools and again when called.
+Carry the service ID and display name in the tool artifact. The web client reads
+current service state before it offers sign-in from a saved conversation.
+
 After a key probe or company OAuth exchange, lock the administrator’s account row
 and person key before storing credentials. Read account eligibility and the current
 role ceiling in that transaction. A provider response confers no local authority.
