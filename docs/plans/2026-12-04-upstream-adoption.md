@@ -79,6 +79,9 @@ identify which rows have implementation and test evidence.
    Independent review reproduced a run marked successful when provider failure
    followed a replay checkpoint. Freeze prior message IDs at the initial replay
    boundary. The mixed-order SQL fixture now creates only its own run tables.
+   The release descriptor records result-aware loop detection, reads refreshed
+   after writes and the existing per-tool cap. The release identity regression
+   failed before this correction. All 370 release policy and loop checks passed.
    Worker rollback, Goal and recursion tests passed 194 cases. The two
    previously order-dependent SQLite tests passed together. The entire
    200-case selection passed both on normal disk and with the local sync shim.

@@ -129,7 +129,7 @@ def test_loop_result_aware_policy_changes_release_identity():
     parameters = policies["LoopDetectionMiddleware"]
     assert parameters["repetition_key"] == "call_and_result_v1"
     assert parameters["read_prediction"] == "refresh_after_successful_write"
-    assert parameters["frequency_action"] == "observe_only"
+    assert parameters["frequency_action"] == "limit_calls_by_tool"
     legacy = {"LoopDetectionMiddleware": {key: value for key, value in parameters.items() if key != "repetition_key"}}
     assert canonical_hash(policies) != canonical_hash(legacy)
 

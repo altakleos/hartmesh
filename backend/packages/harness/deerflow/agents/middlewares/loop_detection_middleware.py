@@ -688,6 +688,9 @@ class LoopDetectionMiddleware(AgentMiddleware[LoopDetectionState]):
 
     def release_policy_parameters(self) -> dict[str, object]:
         return {
+            "repetition_key": "call_and_result_v1",
+            "read_prediction": "refresh_after_successful_write",
+            "frequency_action": "limit_calls_by_tool",
             "warn_threshold": self.warn_threshold,
             "hard_limit": self.hard_limit,
             "window_size": self.window_size,
