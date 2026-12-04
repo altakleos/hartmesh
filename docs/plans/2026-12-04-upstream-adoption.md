@@ -212,6 +212,10 @@ the implementation and test evidence.
    stream. Tests cover interrupted downloads, invalid UTF-8, literal error
    text, safe diagnostics and the full-file hash after a ranged read. The
    combined provider, read-before-write and file-read suites passed 703 cases.
+   Independent reviewers traced participant removal across the live wait,
+   durable run lookup and checkpoint read. Both wait endpoints now recheck
+   access before returning a reply or fallback status. Ten HTTP timing cases
+   passed on SQLite, along with 161 SDK, disconnect and idempotency cases.
 
 ## Earlier decisions revisited
 
@@ -501,7 +505,7 @@ the compatibility requirement or dependent capability.
 | 268 | `dec0315c7` | Adapt | Refresh native Gemini SDK/presets and API assumptions with pinned compatible dependencies. Preserve managed model restrictions and default selection. |
 | 269 | `f65401aea` | Adapt | The positive resource-quantity validation landed with row 17. Defer the OpenSandbox persistent-volume option and its upload, recovery and deletion paths until ordinary thread ownership and managed storage can be qualified together. |
 | 270 | `83f1776cb` | Adapt | Document the optional Langfuse environment and operator controls. Preserve existing trace privacy and secret handling. |
-| 271 | `92687743f` | Adapt | Honor persisted disconnect strategy for the run created by the waiting request and preserve authorized cancellation, captured results, Work accounting and terminal settlement. |
+| 271 | `92687743f` | Adapt | Apply the persisted disconnect strategy only to the request that created the run. Both wait endpoints recheck conversation access after reading the final checkpoint or durable status. Preserve authorized cancellation, captured results, Work accounting and terminal settlement. |
 | 272 | `be27d60c1` | Adapt | Resolve mounted runtime paths from the actual production env file, preserving checkout-relative behavior, shell precedence and non-executing dotenv parsing. |
 | 273 | `91927db27` | Defer | The upstream advisory artifact-delivery wording depends on earlier receipt policy 649963148. Preserve the guarantee for tasks whose outputs require verified delivery evidence. |
 | 274 | `8c663e820` | Adapt | Allow ConfigMap item mappings for skill directory layout, keeping existing managed skill projections and read-only mounting. |

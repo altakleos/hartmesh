@@ -739,30 +739,80 @@ async def test_completed_run_evidence_granted_on_a_person_follows_the_read_rule(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("route", ["thread", "stateless"])
-async def test_a_reply_waited_for_is_not_given_to_a_person_who_left_while_it_ran(instances, monkeypatch, route):
+@pytest.mark.parametrize(
+    ("route", "leave_when"),
+    [
+        ("thread", "wait"),
+        ("stateless", "wait"),
+        ("thread", "checkpoint"),
+        ("stateless", "checkpoint"),
+        ("thread", "empty-checkpoint"),
+        ("stateless", "empty-checkpoint"),
+        ("thread", "failed-checkpoint"),
+        ("stateless", "failed-checkpoint"),
+        ("thread", "durable-status"),
+        ("thread", "joined-durable-status"),
+    ],
+)
+async def test_a_reply_waited_for_is_not_given_to_a_person_who_left_while_it_ran(instances, monkeypatch, route, leave_when):
     from app.gateway.routers import runs, thread_runs
+    from app.gateway.services import RunStart
     from deerflow.runtime.runs.schemas import RunStatus
 
     case = await people_case(instances, monkeypatch)
     chat = await case.conversation(BOB)
-    await join(case.sf, {"thread_id": chat}, CAROL)
-    case.app.state.stream_bridge = SimpleNamespace(supports_cross_process=False)
+    reused = leave_when in {"durable-status", "joined-durable-status"}
+    joined = leave_when == "joined-durable-status"
+    checks = []
+
+    async def leave():
+        await join(case.sf, {"thread_id": chat}, BOB, left=True)
 
     async def started(body, thread_id, request, **_):
-        await join(case.sf, {"thread_id": chat}, BOB, left=True)
-        return SimpleNamespace(run_id="reply", task=None, status=RunStatus.success, error=None, idempotency_reused=False, store_only=False)
+        assert thread_id == chat
+        checks.append("admission")
+        record = SimpleNamespace(run_id="reply", task=object() if leave_when == "wait" else None, status=RunStatus.success, error=None, store_only=reused)
+        return RunStart(record, created=not reused, reused=reused)
+
+    async def wait(bridge, record, request, manager, *, apply_on_disconnect):
+        assert apply_on_disconnect is (not reused)
+        checks.append("wait")
+        if leave_when == "wait":
+            await leave()
+        return True
+
+    async def stored(run_id):
+        assert run_id == "reply"
+        checks.append("durable-status")
+        await leave()
+        return {"status": "error", "error": "private run error"}
+
+    async def checkpoint(_config):
+        checks.append("checkpoint")
+        await leave()
+        if leave_when == "failed-checkpoint":
+            raise OSError("checkpoint unavailable")
+        config = {} if leave_when == "empty-checkpoint" else {"configurable": {"checkpoint_id": "answer"}}
+        return SimpleNamespace(config=config, values={"messages": []})
 
     async def state(*_args, **_kwargs):
-        raise AssertionError("the state is read for a person outside the conversation")
+        return SimpleNamespace(aget=checkpoint), {}
 
-    for module in (runs, thread_runs):
-        monkeypatch.setattr(module, "start_run", started)
-        monkeypatch.setattr(module, "abuild_checkpoint_state_accessor", state)
+    case.app.state.run_manager = SimpleNamespace(_store=SimpleNamespace(get=stored))
+    case.app.state.stream_bridge = SimpleNamespace(supports_cross_process=joined)
+    module = thread_runs if route == "thread" else runs
+    monkeypatch.setattr(module, "start_run_reporting_reuse", started)
+    monkeypatch.setattr(module, "wait_for_run_completion", wait)
+    monkeypatch.setattr(module, "abuild_checkpoint_state_accessor", state)
     body = {"input": {"messages": [{"role": "user", "content": "hi"}]}}
     if route == "stateless":
         body["config"] = {"configurable": {"thread_id": chat}}
     async with case.client(BOB) as client:
         client.cookies.set("csrf_token", "token")
         answer = await client.post(f"/api/threads/{chat}/runs/wait" if route == "thread" else "/api/runs/wait", json=body, headers={"X-CSRF-Token": "token"})
+
+    if reused:
+        assert checks == (["admission", "wait", "durable-status"] if joined else ["admission", "durable-status"])
+    else:
+        assert checks == ["admission", "wait" if leave_when == "wait" else "checkpoint"]
     assert (answer.status_code, answer.content) == (404, UNAVAILABLE)

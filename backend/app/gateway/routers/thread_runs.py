@@ -28,6 +28,7 @@ from langchain_core.messages import BaseMessage
 from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 
+from app.gateway.agent_conversations import require_conversation
 from app.gateway.artifact_archive import ArtifactArchiveError, ArtifactArchiveResult, build_artifact_archive
 from app.gateway.authz import require_cancel_permission_if, require_permission
 from app.gateway.channel_execution import ChannelExecutionProofError
@@ -1236,6 +1237,7 @@ async def wait_run(
     # serializing whatever checkpoint happens to exist.
     if getattr(record, "store_only", False) and not getattr(bridge, "supports_cross_process", False):
         record = await _refresh_store_backed_run(run_mgr, record)
+        await require_conversation(request, thread_id)
         return serialize_wait_run_status(record)
 
     if record.task is not None or getattr(record, "store_only", False):
@@ -1244,21 +1246,17 @@ async def wait_run(
         completed = await wait_for_run_completion(bridge, record, request, run_mgr, apply_on_disconnect=started.created)
     else:
         completed = True
-    # The caller may have left a synth's conversation while its reply ran.
-    from app.gateway.agent_conversations import require_conversation
-
-    await require_conversation(request, thread_id)
-
     if completed:
         record = await _refresh_store_backed_run(run_mgr, record)
-        if record.status == RunStatus.error:
-            # A failure before the first checkpoint leaves an earlier answer at
-            # the thread head. Return this run's error, never that old state.
-            return serialize_wait_run_status(record)
+    # Membership can change while the run or its durable status is being read.
+    await require_conversation(request, thread_id)
+    if completed and record.status == RunStatus.error:
+        return serialize_wait_run_status(record)
 
     # Idempotent reuse is not bound to a run-specific checkpoint id. The latest
     # thread head may be a later run, so do not claim it as this run's result.
     if completed and not reused:
+        state = None
         try:
             accessor, config = await abuild_checkpoint_state_accessor(
                 request,
@@ -1268,9 +1266,12 @@ async def wait_run(
             snapshot = await accessor.aget(config)
             snapshot_config = snapshot.config or {}
             if snapshot_config.get("configurable", {}).get("checkpoint_id"):
-                return hide_context(request, thread_id, serialize_channel_values_for_api(snapshot.values))
+                state = serialize_channel_values_for_api(snapshot.values)
         except Exception:
             logger.exception("Failed to fetch final state for run %s", record.run_id)
+        await require_conversation(request, thread_id)
+        if state is not None:
+            return hide_context(request, thread_id, state)
 
     return serialize_wait_run_status(record)
 
