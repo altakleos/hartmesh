@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.2.0+hartmesh.94] - 2026-12-04
+
+### Connect a service from chat
+
+An ordinary chat can offer to connect your own account when an available service could help with your request. Select **Connect**, sign in and ask again. **Not now** dismisses the offer in that browser. Telegram directs you to Settings on the web. Saved conversations check current availability before showing an action.
+
+The default installation offers none of the nine catalogue services. The following entries have no recorded verification date in this release — `gmail`, `google-calendar`, `hubspot`, `notion`, `atlassian`, `linear`, `canva`, `stripe`, and `highlevel`.
+
+### Schema changes
+
+No database schema changes since v2.2.0+hartmesh.93.
+
 ## [2.2.0+hartmesh.93] - 2026-12-03
 
 ### Service connections
