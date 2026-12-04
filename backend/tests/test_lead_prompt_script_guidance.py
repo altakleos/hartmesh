@@ -51,6 +51,7 @@ def test_prompt_keeps_script_guidance_when_bash_is_bound(render):
     assert SCRIPT_GUIDANCE in prompt
     assert "Avoid hardcoding `/mnt/user-data/...` inside generated scripts" in prompt
     assert NO_BASH_GUIDANCE not in prompt
+    assert "present it in that same call" in prompt
 
 
 def test_prompt_drops_script_guidance_without_bash(render):
@@ -59,6 +60,8 @@ def test_prompt_drops_script_guidance_without_bash(render):
     assert SCRIPT_GUIDANCE not in prompt
     assert "inside generated scripts" not in prompt
     assert NO_BASH_GUIDANCE in prompt
+    assert "that same call" not in prompt
+    assert "Use `present_files`" in prompt
     # The rest of the workspace section is unchanged.
     assert "Treat `/mnt/user-data/workspace` as your default current working directory" in prompt
     assert "Final deliverables must be copied to `/mnt/user-data/outputs`" in prompt
@@ -70,10 +73,17 @@ def test_prompt_defaults_to_the_script_guidance(render):
 
 
 @pytest.mark.parametrize("max_concurrent", [1, 3])
-def test_subagent_section_agrees_with_the_lead_about_bash(render, max_concurrent):
+@pytest.mark.parametrize(
+    ("sandbox_use", "allow_host_bash"),
+    [
+        pytest.param("deerflow.sandbox.local:LocalSandboxProvider", True, id="trusted-local"),
+        pytest.param("deerflow.community.aio_sandbox:AioSandboxProvider", False, id="isolated"),
+    ],
+)
+def test_subagent_section_agrees_with_the_lead_about_bash(render, max_concurrent, sandbox_use, allow_host_bash):
     # The provider supports bash, but the lead's own tools can lack it
     # (for example a custom agent's tool_groups); the bash subagent inherits those groups.
-    config = _app_config(sandbox_use="deerflow.community.aio_sandbox:AioSandboxProvider")
+    config = _app_config(sandbox_use=sandbox_use, allow_host_bash=allow_host_bash)
 
     with_bash = render(config, subagent_enabled=True, max_concurrent_subagents=max_concurrent, bash_available=True)
     without_bash = render(config, subagent_enabled=True, max_concurrent_subagents=max_concurrent, bash_available=False)
@@ -94,8 +104,8 @@ def test_subagent_section_agrees_with_the_lead_about_bash(render, max_concurrent
 
 
 @pytest.mark.parametrize("max_concurrent", [1, 3])
-def test_subagent_examples_drop_shell_work_on_local_provider(render, max_concurrent):
-    prompt = render(_app_config(allow_host_bash=True), subagent_enabled=True, max_concurrent_subagents=max_concurrent, bash_available=False)
+def test_subagent_examples_drop_shell_work_when_host_bash_is_off(render, max_concurrent):
+    prompt = render(_app_config(allow_host_bash=False), subagent_enabled=True, max_concurrent_subagents=max_concurrent, bash_available=False)
 
     assert "- **bash**:" not in prompt
     assert "Run a routine test, build, or git command" not in prompt
@@ -117,9 +127,12 @@ def test_subagent_examples_do_not_name_a_bash_subagent_that_is_not_offered(rende
 def test_acp_section_only_suggests_bash_cp_with_bash(render):
     config = _app_config(acp_agents={"codex": SimpleNamespace()})
 
-    assert "use `ls`, `read_file`, or `bash cp` to retrieve output files" in render(config, bash_available=True)
+    with_bash = render(config, bash_available=True)
+    assert "use `ls`, `read_file`, or `bash cp` to retrieve output files" in with_bash
+    assert "in one `bash` call" in with_bash
     without_bash = render(config, bash_available=False)
     assert "bash cp" not in without_bash
+    assert "in one `bash` call" not in without_bash
     assert "use `ls` and `read_file` to retrieve output files" in without_bash
 
 

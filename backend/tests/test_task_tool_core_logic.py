@@ -676,16 +676,18 @@ def test_bound_task_tool_sync_path_uses_the_explicit_capacity(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "parent_context",
+    "parent_context,can_ask",
     [
-        {"user_id": "channel-owner", "channel_user_id": "ou_group_sender_1"},
-        {"user_id": "schedule-owner", "non_interactive": True},
+        ({"user_id": "channel-owner", "channel_user_id": "ou_group_sender_1"}, True),
+        ({"user_id": "schedule-owner", "non_interactive": True}, False),
+        ({"user_id": "webhook-owner", "channel_name": "github"}, False),
     ],
-    ids=["channel", "scheduled"],
+    ids=["channel", "scheduled", "webhook"],
 )
-def test_task_tool_forwards_parent_identity_to_executor(monkeypatch, parent_context):
+def test_task_tool_forwards_parent_identity_to_executor(monkeypatch, parent_context, can_ask):
     runtime = _make_runtime()
     runtime.context.update(parent_context)
+    catalog_config = _make_subagent_config()
     captured = {}
 
     class DummyExecutor:
@@ -697,7 +699,7 @@ def test_task_tool_forwards_parent_identity_to_executor(monkeypatch, parent_cont
 
     monkeypatch.setattr(task_tool_module, "SubagentStatus", FakeSubagentStatus)
     monkeypatch.setattr(task_tool_module, "SubagentExecutor", DummyExecutor)
-    monkeypatch.setattr(task_tool_module, "get_subagent_config", lambda _name, **_kwargs: _make_subagent_config())
+    monkeypatch.setattr(task_tool_module, "get_subagent_config", lambda _name, **_kwargs: catalog_config)
     monkeypatch.setattr(
         task_tool_module,
         "get_background_task_result",
@@ -719,7 +721,10 @@ def test_task_tool_forwards_parent_identity_to_executor(monkeypatch, parent_cont
     assert message.content == "Task Succeeded. Result: done"
     assert captured["executor_kwargs"]["user_id"] == parent_context["user_id"]
     assert captured["executor_kwargs"]["channel_user_id"] == parent_context.get("channel_user_id")
-    assert ("ask_clarification" in captured["executor_kwargs"]["config"].disallowed_tools) is ("non_interactive" in parent_context)
+    denied_tools = captured["executor_kwargs"]["config"].disallowed_tools
+    assert "task" in denied_tools
+    assert ("ask_clarification" not in denied_tools) is can_ask
+    assert catalog_config.disallowed_tools == ["task"]
 
 
 def test_task_tool_forwards_is_internal_true_to_executor(monkeypatch):

@@ -172,10 +172,7 @@ class TestStreamUsageIntegration:
         ]
         agent = _make_agent_mock(chunks)
 
-        with (
-            patch.object(client, "_ensure_agent"),
-            patch.object(client, "_agent", agent),
-        ):
+        with patch.object(client, "_ensure_agent", return_value=(agent, None)):
             events = list(client.stream("hi", thread_id="t1"))
 
         # Find the AI text messages-tuple event
@@ -208,10 +205,7 @@ class TestStreamUsageIntegration:
         ]
         agent = _make_agent_mock(chunks)
 
-        with (
-            patch.object(client, "_ensure_agent"),
-            patch.object(client, "_agent", agent),
-        ):
+        with patch.object(client, "_ensure_agent", return_value=(agent, None)):
             events = list(client.stream("hi", thread_id="t1"))
 
         # Find the end event
@@ -234,10 +228,7 @@ class TestStreamUsageIntegration:
         ]
         agent = _make_agent_mock(chunks)
 
-        with (
-            patch.object(client, "_ensure_agent"),
-            patch.object(client, "_agent", agent),
-        ):
+        with patch.object(client, "_ensure_agent", return_value=(agent, None)):
             events = list(client.stream("hi", thread_id="t1"))
 
         # messages-tuple AI event should NOT have usage_metadata
@@ -275,10 +266,7 @@ class TestStreamUsageIntegration:
         ]
         agent = _make_agent_mock(chunks)
 
-        with (
-            patch.object(client, "_ensure_agent"),
-            patch.object(client, "_agent", agent),
-        ):
+        with patch.object(client, "_ensure_agent", return_value=(agent, None)):
             events = list(client.stream("search", thread_id="t1"))
 
         # Final AI text event should have usage_metadata
