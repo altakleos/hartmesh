@@ -53,6 +53,44 @@ export function connectionCallsOf(
   return calls;
 }
 
+const CONNECTION_CALL_PAGE_SIZE = 2_000;
+
+/** Read the run's receipts in the Gateway's ascending sequence order. */
+export async function fetchConnectionCalls(
+  threadId: string,
+  runId: string,
+  signal: AbortSignal,
+): Promise<Map<string, ConnectionCall>> {
+  const endpoint = `${getBackendBaseURL()}/api/threads/${encodeURIComponent(threadId)}/runs/${encodeURIComponent(runId)}/events`;
+  const params = new URLSearchParams({
+    event_types: "middleware:connection_call",
+    limit: String(CONNECTION_CALL_PAGE_SIZE),
+  });
+  const calls = new Map<string, ConnectionCall>();
+  let afterSeq = 0;
+
+  for (;;) {
+    signal.throwIfAborted();
+    const page = await request<unknown>(`${endpoint}?${params}`, { signal });
+    signal.throwIfAborted();
+    if (!Array.isArray(page) || page.length > CONNECTION_CALL_PAGE_SIZE)
+      throw new Error("Invalid connection receipt page");
+
+    for (const [id, call] of connectionCallsOf(page)) calls.set(id, call);
+    if (page.length < CONNECTION_CALL_PAGE_SIZE) return calls;
+
+    const lastSeq = field(page.at(-1), "seq");
+    if (
+      typeof lastSeq !== "number" ||
+      !Number.isSafeInteger(lastSeq) ||
+      lastSeq <= afterSeq
+    )
+      throw new Error("Connection receipt cursor did not advance");
+    afterSeq = lastSeq;
+    params.set("after_seq", String(afterSeq));
+  }
+}
+
 export function useConnectionCall(
   threadId: string,
   runId: string,
@@ -63,11 +101,7 @@ export function useConnectionCall(
   const query = useQuery({
     queryKey: ["connection-calls", user?.id, threadId, runId],
     enabled: !!user,
-    queryFn: ({ signal }) =>
-      request<unknown>(
-        `${getBackendBaseURL()}/api/threads/${encodeURIComponent(threadId)}/runs/${encodeURIComponent(runId)}/events?event_types=${encodeURIComponent("middleware:connection_call")}&limit=2000`,
-        { signal },
-      ).then(connectionCallsOf),
+    queryFn: ({ signal }) => fetchConnectionCalls(threadId, runId, signal),
     retry: false,
     staleTime: 0,
     refetchOnWindowFocus: false,
