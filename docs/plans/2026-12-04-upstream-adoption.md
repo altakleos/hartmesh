@@ -462,3 +462,7 @@ the compatibility requirement or dependent capability.
 | 323 | `7ef565ba7` | Adapt | Replay an active slash skill across model calls within its turn while checking the current skill projection and revocation after cache invalidation or compaction. |
 | 324 | `830027f1d` | Adapt | Preserve accepted batches after a source fails, while gating automatic continuation on committed success. Keep Work terminal/cancellation semantics and retry idempotence with ce6eabd42. |
 | 325 | `0f270dfc5` | Adopt | Add MiniMax M4 to optional managed presets after the earlier MiniMax M3.1 Flash change. |
+
+## Hosted merge evidence
+
+- [PR #684](https://github.com/altakleos/hartmesh/pull/684) merged as `9aff29f4ac04f2123958f06b821eb7854a391bee` with tested tree `cca01e480ea2b9dc9b0cc2b3d59447e931d5f6e5`. Its [hosted check run](https://github.com/altakleos/hartmesh/actions/runs/47331016568) passed 53 jobs. The path and workflow rules accounted for all 4 skips.
