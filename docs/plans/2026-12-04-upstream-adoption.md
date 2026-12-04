@@ -126,6 +126,10 @@ identify which rows have implementation and test evidence.
    200 cases with the local file-sync shim. On the unmodified disk one manual
    scheduler tick admitted five of eight expected jobs during the combined
    run. The isolated case passed on both the preceding and candidate trees.
+   A second normal-disk selection passed 389 of 390 cases. Two ticks did
+   not yet admit the healthy job after restart, while all eight frozen slots
+   survived. This isolated case also passed on both trees. With the local
+   sync shim, all 390 passed. Hosted CI runs on an ordinary filesystem.
    Gateway startup verifies the operator's provisioner environment before
    creating a sandbox. Invalid create requests originally echoed all supplied
    environment values in a 422, including when a different field was missing.
