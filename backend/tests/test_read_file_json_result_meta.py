@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
@@ -177,12 +178,13 @@ async def test_read_file_async_initialization_failure_has_producer_state(monkeyp
 @pytest.mark.asyncio
 @pytest.mark.parametrize("mode", ["sync", "async"])
 @pytest.mark.parametrize("ranged", [False, True])
-@pytest.mark.parametrize("kind,category", [("validation", "unknown"), ("response_failed", "unknown"), ("missing", "not_found"), ("permission", "permission"), ("timeout", "transient"), ("unknown", "unknown"), ("literal", None)])
+@pytest.mark.parametrize(
+    "kind,category", [("invalid_utf8", "unknown"), ("interrupted", "unknown"), ("missing", "not_found"), ("permission", "permission"), ("timeout", "transient"), ("unknown", "unknown"), ("literal", None), ("text", None)]
+)
 async def test_remote_read_status_comes_from_provider_outcome_not_file_text(monkeypatch, mode, ranged, kind, category):
-    from unittest.mock import MagicMock, patch
+    from unittest.mock import Mock, patch
 
-    from agent_sandbox.types import ResponseFileReadResult
-    from pydantic import ValidationError
+    import httpx
 
     from deerflow.agents.middlewares.read_before_write_middleware import READ_MARK_KEY
     from deerflow.community.aio_sandbox.aio_sandbox import AioSandbox
@@ -191,41 +193,47 @@ async def test_remote_read_status_comes_from_provider_outcome_not_file_text(monk
 
     push_current_app_config(AppConfig(sandbox={"use": "deerflow.community.aio_sandbox:AioSandboxProvider"}))
     try:
-        text = "Error: permission denied is literal file content.\n"
+        path = "/mnt/user-data/outputs/response.txt"
+        first_line = "Error: permission denied is literal file content." if kind == "literal" else "First line."
+        text = f"{first_line}\r\nSecond line.\r\nOutside the range.\n"
         failure = {"missing": FileNotFoundError("arbitrary wording"), "permission": PermissionError("arbitrary wording"), "timeout": TimeoutError("arbitrary wording"), "unknown": RuntimeError("no such file: prose proves no category")}.get(
             kind
         )
-        if kind == "validation":
-            try:
-                ResponseFileReadResult.model_validate({"success": False, "message": "read refused", "data": {}})
-            except ValidationError as exc:
-                failure = exc
+
+        def download_file(*, path):
+            if failure:
+                raise failure
+            yield text[:5].encode()
+            if kind == "interrupted":
+                raise httpx.RemoteProtocolError("stream stopped before the final chunk")
+            yield b"\xff" if kind == "invalid_utf8" else text[5:].encode()
+
         with patch("deerflow.community.aio_sandbox.aio_sandbox.AioSandboxClient"):
             sandbox = AioSandbox("remote-read-status", "http://sandbox.invalid")
-        sandbox._client.file.read_file = MagicMock(side_effect=failure, return_value=SimpleNamespace(data=SimpleNamespace(content=text)))
-        if kind == "response_failed":
-            sandbox._client.file.read_file.return_value = ResponseFileReadResult.model_validate({"success": False, "message": "read refused", "data": {"file": "/mnt/user-data/outputs/response.txt", "content": text}})
+        sandbox._client.file.download_file = Mock(side_effect=download_file)
         monkeypatch.setattr(tools, "ensure_sandbox_initialized", lambda *_args, **_kwargs: sandbox)
         monkeypatch.setattr(tools, "ensure_sandbox_initialized_async", AsyncMock(return_value=sandbox))
         monkeypatch.setattr(tools, "is_local_sandbox", lambda *_args: False)
-        arguments = {"path": "/mnt/user-data/outputs/response.txt", **({"start_line": 1, "end_line": 2} if ranged else {})}
+        arguments = {"path": path, **({"start_line": 1, "end_line": 2} if ranged else {})}
         model = _ScriptedModel(messages=iter([AIMessage(content="", tool_calls=[{"name": "read_file", "args": arguments, "id": "remote-read"}]), AIMessage(content="Done.")]))
         graph = create_agent(model, tools=[tools.read_file_tool], middleware=[ToolReceiptMiddleware(render_mode="delegation_only"), ReadBeforeWriteMiddleware(), ToolErrorHandlingMiddleware()], state_schema=ThreadState)
         state = {"messages": [HumanMessage(content="Read the file.")], "sandbox": {"sandbox_id": sandbox.id}, "thread_directories_created": True}
         context = {"thread_id": "remote-read-status", "user_id": "default"}
         result = graph.invoke(state, context=context) if mode == "sync" else await graph.ainvoke(state, context=context)
         message = next(message for message in result["messages"] if isinstance(message, ToolMessage))
-        expected = "success" if kind == "literal" else "error"
-        assert message.additional_kwargs[TOOL_META_KEY]["status"] == expected
+        expected = "success" if category is None else "error"
+        assert message.status == message.additional_kwargs[TOOL_META_KEY]["status"] == expected
+        assert message.additional_kwargs[TOOL_META_KEY]["source"] == "tool_return"
         assert message.additional_kwargs[TOOL_META_KEY]["error_type"] == category
         assert message.additional_kwargs[TOOL_RECEIPT_KEY]["status"] == expected
-        if kind == "literal":
-            assert message.content == text
+        sandbox._client.file.download_file.assert_called_with(path=path)
+        if category is None:
+            assert message.content == (f"{first_line}\nSecond line." if ranged else text)
+            if kind == "text":
+                assert message.additional_kwargs[READ_MARK_KEY] == {"path": path, "hash": hashlib.sha256(text.encode()).hexdigest()}
         else:
-            assert message.content.startswith("Error:")
+            assert message.content == f"Error: file not found or unreadable: {path}"
             assert READ_MARK_KEY not in message.additional_kwargs
-        if ranged:
-            assert any(call.kwargs.get("start_line") == 0 and call.kwargs.get("end_line") == 2 for call in sandbox._client.file.read_file.call_args_list)
     finally:
         pop_current_app_config()
 
@@ -253,7 +261,7 @@ def test_legacy_provider_errors_remain_strings_and_keep_their_source_exception(m
     failure = PermissionError("synthetic provider read refusal")
     read = Mock(side_effect=failure)
     if api == "aio":
-        sandbox._client = SimpleNamespace(file=SimpleNamespace(read_file=read))
+        sandbox._client = SimpleNamespace(file=SimpleNamespace(download_file=read))
     elif api == "e2b":
         sandbox._client = SimpleNamespace(files=SimpleNamespace(read=read))
     elif api == "open":
@@ -264,7 +272,11 @@ def test_legacy_provider_errors_remain_strings_and_keep_their_source_exception(m
         sandbox._fs_op = lambda call: call(SimpleNamespace(read_text=read))
     result = sandbox.read_file("/mnt/user-data/outputs/data.txt", **({"start_line": 1, "end_line": 2} if ranged else {}))
     assert isinstance(result, str)
-    assert result == "Error: synthetic provider read refusal"
+    if api == "aio":
+        assert result == "Error: file not found or unreadable: /mnt/user-data/outputs/data.txt"
+        read.assert_called_once_with(path="/mnt/user-data/outputs/data.txt")
+    else:
+        assert result == "Error: synthetic provider read refusal"
     assert isinstance(result, SandboxReadFailure)
     assert result.error is failure
 
