@@ -16,8 +16,9 @@ def safe_inbound_filename(value: Any, fallback: str) -> str:
     if not isinstance(value, str):
         return fallback
     try:
-        # A colon makes a name read as a URI or a bot token, and no file system needs one.
-        candidate = normalize_filename(value.strip()).replace(":", "_")
+        # Channel display names can contain colons. Validate the exact spelling
+        # that will enter the upload pipeline after translating that punctuation.
+        candidate = normalize_filename(value.strip().replace(":", "_"))
     except (UnicodeError, ValueError):
         return fallback
     if is_upload_staging_file(candidate) or any(ord(char) < 32 for char in candidate):
