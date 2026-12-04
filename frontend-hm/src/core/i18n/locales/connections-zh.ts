@@ -1,6 +1,52 @@
 import { connectionRefusalsZh } from "./connection-refusals";
 
 export const connectionsZh = {
+  synth: {
+    heading: "你的连接",
+    intro:
+      "开启你自己的某个连接后，{name} 只会在你发送消息时使用它，并以你的账号行事。其他人看不到也无法更改你的开关。",
+    memory:
+      "对话中的其他人（包括以后加入的人）都会看到你的连接带回的内容。{name} 从中了解到的内容会被当作你告诉它的内容：它会进入 {name} 的记忆，并可能在与现在或以后的任何共享对象交谈时用到。",
+    empty:
+      "你还没有自己的连接。请先在“设置 > 连接”中连接服务，再回到这里开启。",
+    switchLabel: "允许 {name} 使用你的 {service}",
+    removedNote:
+      "当你失去对 {name} 的访问权限、你的账号被停用或你断开该服务时，开关会被移除，且不会恢复。",
+    activeOwn: "你的 {service}",
+    usedOwn: "使用了你的 {service}",
+    usedOther: "使用了 {person} 的 {service}",
+    otherNeedsReconnect:
+      "{person} 的 {service} 需要重新连接，因此未被使用。只有 {person} 可以重新连接。",
+    otherAskAdministrator:
+      "{person} 的 {service} 需要重新连接，因此未被使用。需要管理员先处理。",
+    callRefused: {
+      "not-granted": "未使用 {person} 的 {service}：它已对 {name} 关闭。",
+      "not-requester":
+        "未使用 {person} 的 {service}：只有当本人发送消息时，{name} 才会使用其个人连接。",
+      "account-off": "未使用 {person} 的 {service}：{person} 的账号已停用。",
+      removed: "未使用 {person} 的 {service}：它已断开连接。",
+      "switched-off":
+        "未使用 {person} 的 {service}：管理员已为公司关闭 {service}。",
+      "no-longer-offered":
+        "未使用 {person} 的 {service}：{product} 已不再提供 {service}。",
+      busy: "未使用 {person} 的 {service}：该连接正在续期且等待超时，因此未发送任何内容。请稍后重试。",
+      other:
+        "{person} 的 {service} 没有返回 {name} 可用的结果。请先检查该服务，再重试。",
+    },
+    ownCallRefused: {
+      "not-granted": "未使用 你的 {service}：它已对 {name} 关闭。",
+      "not-requester":
+        "未使用 你的 {service}：只有当本人发送消息时，{name} 才会使用其个人连接。",
+      "account-off": "未使用 你的 {service}：你的账号已停用。",
+      removed: "未使用 你的 {service}：它已断开连接。",
+      "switched-off": "未使用 你的 {service}：管理员已为公司关闭 {service}。",
+      "no-longer-offered":
+        "未使用 你的 {service}：{product} 已不再提供 {service}。",
+      busy: "未使用 你的 {service}：该连接正在续期且等待超时，因此未发送任何内容。请稍后重试。",
+      other:
+        "你的 {service} 没有返回 {name} 可用的结果。请先检查该服务，再重试。",
+    },
+  },
   refusals: connectionRefusalsZh,
   suggest: {
     line: "建议连接 {service}",
@@ -42,7 +88,7 @@ export const connectionsZh = {
   page: {
     title: "连接",
     description:
-      "连接你工作中使用的服务，{product} 就能在你的对话和自定义智能体中替你使用它们。你在服务自己的页面登录，无需在这里输入密码。",
+      "连接你工作中使用的服务，{product} 就能在你的对话、自定义智能体以及你为其开启这些连接的每个 Synth 中替你使用它们。你在服务自己的页面登录，无需在这里输入密码。",
   },
   category: {
     "mail-and-calendar": "邮件和日历",
@@ -77,7 +123,7 @@ export const connectionsZh = {
   disconnect: {
     button: "断开连接",
     title: "断开 {service}？",
-    body: "{product} 会删除此连接，你的对话和自定义智能体将不再使用你的 {service} 账号。",
+    body: "{product} 会删除此连接，你的对话、自定义智能体以及你为其开启此连接的每个 Synth 将不再使用你的 {service} 账号。",
     revokes: "{product} 还会请求 {service} 取消你授予的访问权限。",
     removeAtGoogle:
       "在此断开连接后，你的另一个 Google 连接仍然可用。从你的 Google 账号中移除 {product}，会同时撤销对该账号的 Gmail 和 Google 日历的访问权限。",
@@ -116,7 +162,8 @@ export const connectionsZh = {
   },
   admin: {
     yourHeading: "你的连接",
-    yourHelp: "你自己的账号。只有你会在自己的对话和自定义智能体中使用它们。",
+    yourHelp:
+      "你自己的账号，会在你的对话、自定义智能体以及你为其开启这些连接的每个 Synth 中为你所用。",
     yourEmpty: "目前没有可连接的服务。请在「服务」中开启。",
   },
   company: {

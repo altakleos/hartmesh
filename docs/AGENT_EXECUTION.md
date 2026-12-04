@@ -204,10 +204,9 @@ the same instance and Space, instead of copying requester directories. Children
 inherit that native filesystem authority; a smaller tool list does not narrow
 it, and the child prompt states this scope.
 
-The requester supplies attribution and current provider ceilings, rather than
-My Files, private memory, private skills or personal credentials. Instance
-definitions may reference currently enabled public skills. Private/legacy
-skill packages and personal MCP credentials stay outside the instance. With
+The requester supplies attribution and current provider ceilings. My Files,
+private memory and private or legacy skills stay outside the synth. Instance
+definitions may reference currently enabled public skills. With
 `agent_connections.enabled` on, the owner of a synth can switch an eligible company
 HTTP/SSE connection on or off for it through `PUT` or `DELETE` on
 `/api/agent-instances/{id}/connections/{selector}`; anyone else with access gets
@@ -217,10 +216,18 @@ from the same instance’s `GET /connections` response. Anyone else with access 
 `service_name` holds the catalogue display name, or `null` for a connection
 added by address. Switching a connection
 off preserves its grant; deleting and recreating the connection requires a fresh
-grant. A switch stays on when the owner changes. A synth is never given a tool from
-a person's own connections: its runs and its helpers are assembled without them,
-whoever sends the message. Composer
-uploads use the direct agent file routes below.
+grant. A switch stays on when the owner changes.
+
+Every person with access can list their own connections through
+`GET /api/agent-instances/{id}/my-connections`. A `PUT` or `DELETE` to
+`/api/agent-instances/{id}/my-connections/{service_id}` changes one of their
+switches. These controls work on an ownerless synth. A reply can use the
+sender’s enabled connections. Shared synths apply each service’s shared tool
+list when it has one. Helpers, assignments, packages and batch follow-ups have
+no personal tools. Disconnecting, removing access to the synth or disabling an
+account clears its affected switches.
+
+Composer uploads use the direct agent file routes below.
 Public package bytes are captured with bounded readers, copied and verified in
 a content-addressed Space cache; they count against Space quotas. Run evidence
 records the admitted package revision separately from the current host skill
@@ -381,8 +388,9 @@ refuses used memory or provenance; configuration format is unchanged.
 ## Lifecycle and product controls
 
 **Synths** (`/workspace/synths`) lists the synths a person owns or uses. Each
-synth has Conversations, Files and Assignments. The owner also has Settings for
-its brief, sharing, company connections, memory and Telegram policy.
+synth has Conversations, Files, Assignments and Settings. Everyone with access can
+change their personal connection switches in Settings. The owner also manages
+the brief, sharing, company connections, memory and Telegram policy.
 
 The existing chat page uses the canonical thread row’s `agent_instance` binding. A failed or unknown binding keeps legacy actions and file
 requests unavailable. Bound conversations do not prewarm a sandbox or expose

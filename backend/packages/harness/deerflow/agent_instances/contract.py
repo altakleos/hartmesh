@@ -20,6 +20,10 @@ class AgentDenied(PermissionError):
         self.reason = reason
 
 
+class HumanIdentityUnavailable(AgentDenied):
+    """The previously admitted person no longer resolves as an active caller."""
+
+
 class AgentConflict(RuntimeError):
     """Stale instance generation or reused creation identity with another intent."""
 

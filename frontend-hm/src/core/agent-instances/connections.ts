@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 
 import { useAuth } from "@/core/auth/AuthProvider";
+import type { ConnectionState } from "@/core/connections/types";
 
 import { instanceBaseURL, request } from "./api";
 import { hasCeiling } from "./presentation";
@@ -85,5 +86,61 @@ export function setConnection(
   return request<void>(
     instanceBaseURL(instance) + "/connections/" + encodeURIComponent(id),
     { method: give ? "PUT" : "DELETE", signal },
+  );
+}
+
+export interface PersonalGrant {
+  service_id: string;
+  name: string;
+  account_label: string | null;
+  state: ConnectionState;
+  granted: boolean;
+  granted_at: string | null;
+  limited: boolean;
+}
+
+export function usePersonalGrants(
+  instance: { id: string; generation: number; access?: string },
+  refreshWhileVisible = false,
+) {
+  const { user } = useAuth();
+  const key = [
+    "agent-instances",
+    user?.id,
+    user?.permissions,
+    instance.id,
+    "my-connections",
+    instance.generation,
+    instance.access,
+  ] as const;
+  const query = useQuery({
+    queryKey: key,
+    enabled: !!user && hasCeiling(user.permissions, "agents:read"),
+    queryFn: ({ signal }) =>
+      request<{ connections: PersonalGrant[] }>(
+        instanceBaseURL(instance.id) + "/my-connections",
+        { signal },
+      ),
+    retry: false,
+    refetchOnWindowFocus: "always",
+    refetchInterval: refreshWhileVisible ? 30_000 : false,
+  });
+  return {
+    query,
+    key,
+    rows: query.isError ? [] : (query.data?.connections ?? []),
+  };
+}
+export function changePersonalGrant(
+  instance: string,
+  service: string,
+  granted: boolean,
+  signal: AbortSignal,
+) {
+  return request<void>(
+    instanceBaseURL(instance) +
+      "/my-connections/" +
+      encodeURIComponent(service),
+    { method: granted ? "PUT" : "DELETE", signal },
   );
 }

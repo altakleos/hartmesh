@@ -1,11 +1,14 @@
 import type { Message } from "@langchain/langgraph-sdk";
 import { afterEach, beforeEach, expect, test, rs } from "@rstest/core";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 
 const state = rs.hoisted(() => ({
   select: rs.fn(),
   setOpen: rs.fn(),
   role: "user",
+  viewer: "reader",
+  events: rs.fn(),
 }));
 rs.mock("@/components/workspace/connections/reconnect-cards", () => ({
   ReconnectCards: ({ cards }: { cards: { service_name: string }[] }) => (
@@ -27,12 +30,11 @@ rs.mock("@/components/workspace/browser-view", () => ({
 rs.mock("@/components/workspace/messages/markdown-content", () => ({
   MarkdownContent: () => null,
 }));
-rs.mock("@/components/workspace/messages/connection-use", () => ({
-  ConnectionUse: ({ callId, runId }: { callId: string; runId: string }) =>
-    `Connection of ${callId} in ${runId}`,
+rs.mock("@/core/agent-instances/api", () => ({
+  request: state.events,
 }));
 rs.mock("@/core/auth/AuthProvider", () => ({
-  useAuth: () => ({ user: { id: "reader", system_role: state.role } }),
+  useAuth: () => ({ user: { id: state.viewer, system_role: state.role } }),
 }));
 rs.mock("@/components/workspace/person-name", () => ({
   usePersonName: () => "Jordan",
@@ -81,16 +83,24 @@ function show(
   messages: Message[] = [write],
   isLoading = true,
 ) {
+  const client = new QueryClient();
   return render(
-    <I18nProvider initialLocale="en-US">
-      <ConversationFilesContext.Provider value={value}>
-        <MessageGroup
-          messages={messages}
-          threadId="thread"
-          isLoading={isLoading}
-        />
-      </ConversationFilesContext.Provider>
-    </I18nProvider>,
+    <MessageGroup
+      messages={messages}
+      threadId="thread"
+      isLoading={isLoading}
+    />,
+    {
+      wrapper: ({ children }) => (
+        <QueryClientProvider client={client}>
+          <I18nProvider initialLocale="en-US">
+            <ConversationFilesContext.Provider value={value}>
+              {children}
+            </ConversationFilesContext.Provider>
+          </I18nProvider>
+        </QueryClientProvider>
+      ),
+    },
   );
 }
 test("blocked sites remain visible below collapsed command steps and repeated hosts appear once", () => {
@@ -212,32 +222,97 @@ test("the synth's own save names the file, and a refused save does not claim it"
   );
   expect(screen.queryByText(/Researcher saved/)).toBeNull();
 });
-test("a step of a synth asks which connection it used, and one of an ordinary chat does not", () => {
-  const call = [
-    {
-      id: "calendar",
-      type: "ai",
-      content: "",
-      run_id: "run",
-      tool_calls: [{ id: "call", name: "calendar_list", args: {} }],
+const gmailCall = {
+  id: "request",
+  type: "ai",
+  content: "",
+  run_id: "run",
+  tool_calls: [{ id: "call", name: "my_gmail_get_message", args: {} }],
+} as Message;
+const gmailReceipt = {
+  seq: 1,
+  content: {
+    changes: {
+      call_id: "call",
+      scope: "personal",
+      owner_user_id: "sender",
+      service_name: "Gmail",
+      outcome: "made",
     },
-    {
-      type: "tool",
-      id: "listed",
-      tool_call_id: "call",
-      name: "calendar_list",
-      content: "Done",
-    },
-  ] as unknown as Message[];
-  for (const agent of [binding, null]) {
-    const view = show({ locked: false, sentence: null, agent }, call, false);
-    expect(screen.queryByText("Connection of call in run") !== null).toBe(
-      agent !== null,
-    );
-    view.unmount();
-  }
+  },
+};
+function savedCall(content: Message["content"], callId = "call"): Message[] {
+  return [
+    gmailCall,
+    { type: "tool", id: "result", tool_call_id: callId, content },
+  ];
+}
+
+test.each([
+  { kind: "text", content: "Done" },
+  { kind: "empty", content: [] },
+  {
+    kind: "image-only",
+    content: [
+      {
+        type: "image_url" as const,
+        image_url: "https://example.test/screenshot.png",
+      },
+    ],
+  },
+])(
+  "a saved synth call with a $kind result names the account for each viewer",
+  async ({ content }) => {
+    state.events.mockResolvedValue([gmailReceipt]);
+    for (const [viewer, label] of [
+      ["sender", "Used your Gmail"],
+      ["reader", "Used Jordan's Gmail"],
+    ] as const) {
+      state.viewer = viewer;
+      const view = show(
+        { locked: false, sentence: null, agent: binding },
+        savedCall(content),
+        false,
+      );
+      expect(await screen.findByText(label)).toBeDefined();
+      expect(state.events).toHaveBeenCalledWith(
+        expect.stringContaining(
+          "/api/threads/thread/runs/run/events?event_types=middleware%3Aconnection_call",
+        ),
+        expect.anything(),
+      );
+      view.unmount();
+    }
+  },
+);
+test("a synth shows attribution once its own tool result arrives", async () => {
+  state.events.mockResolvedValue([gmailReceipt]);
+  const view = show(
+    { locked: false, sentence: null, agent: binding },
+    savedCall([], "other"),
+    true,
+  );
+  expect(state.events).not.toHaveBeenCalled();
+  view.rerender(
+    <MessageGroup
+      messages={savedCall([])}
+      threadId="thread"
+      isLoading={false}
+    />,
+  );
+  expect(await screen.findByText("Used Jordan's Gmail")).toBeDefined();
+});
+test("an ordinary chat does not fetch synth connection receipts", () => {
+  show(
+    { locked: false, sentence: null, agent: null },
+    savedCall("Done"),
+    false,
+  );
+  expect(state.events).not.toHaveBeenCalled();
 });
 beforeEach(() => {
+  state.viewer = "reader";
+  state.events.mockReset().mockResolvedValue([]);
   state.select.mockReset();
   state.setOpen.mockReset();
 });

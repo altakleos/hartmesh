@@ -11,6 +11,90 @@ import { mockLangGraphAPI, MOCK_THREAD_ID } from "./utils/mock-api";
 
 const copy = enUS.agentInstances.connections;
 
+test("a shared reader grants and withdraws a personal connection across reloads", async ({
+  page,
+}) => {
+  const state = await setupAgents(page, {
+    instance: synth({ ...SHARED, sharing: "shared" }),
+    role: "user",
+  });
+  state.feature.agent_instances!.connections = true;
+  const base = "/api/agent-instances/" + state.instance.id;
+  const writes: string[] = [];
+  let granted = false;
+  await page.route("**" + base + "/connections", (route) =>
+    route.fulfill({ json: { connections: [] } }),
+  );
+  page.on("request", (request) => {
+    const path = new URL(request.url()).pathname;
+    if (
+      path.startsWith(base) &&
+      ["DELETE", "PUT", "POST", "PATCH"].includes(request.method())
+    )
+      writes.push(request.method() + " " + path.slice(base.length));
+  });
+  await page.route("**" + base + "/my-connections", (route) =>
+    route.fulfill({
+      json: {
+        connections: [
+          {
+            service_id: "gmail",
+            name: "Gmail",
+            account_label: "reader@example.test",
+            state: "connected",
+            granted,
+            granted_at: granted ? "2026-01-15T10:00:00Z" : null,
+            limited: true,
+          },
+          {
+            service_id: "notion",
+            name: "Notion",
+            account_label: null,
+            state: "connected",
+            granted: false,
+            granted_at: null,
+            limited: false,
+          },
+        ],
+      },
+    }),
+  );
+  await page.route("**" + base + "/my-connections/gmail", (route) => {
+    granted = route.request().method() === "PUT";
+    return route.fulfill({ status: 204 });
+  });
+  await page.goto(
+    "/workspace/instances?instance=" +
+      state.instance.id +
+      "&tab=settings&section=my-connections",
+  );
+  const section = page.getByRole("region", { name: "Your connections" });
+  const gmail = section.getByRole("switch", {
+    name: "Let Researcher use your Gmail",
+  });
+  const notion = section.getByRole("switch", {
+    name: "Let Researcher use your Notion",
+  });
+  await expect(section).toContainText(
+    "The other people in the conversation, now or later",
+  );
+  await expect(section).toContainText("cannot send, reply or forward");
+  await expect(section).toContainText("reader@example.test");
+  await expect(gmail).not.toBeChecked();
+  await expect(notion).not.toBeChecked();
+  await gmail.click();
+  await expect(gmail).toBeChecked();
+  await page.reload();
+  await expect(gmail).toBeChecked();
+  await expect(notion).not.toBeChecked();
+  await gmail.click();
+  await expect(gmail).not.toBeChecked();
+  expect(writes).toEqual([
+    "PUT /my-connections/gmail",
+    "DELETE /my-connections/gmail",
+  ]);
+});
+
 test("the owner reviews who can use a company connection, switches it on and off", async ({
   page,
 }, testInfo) => {

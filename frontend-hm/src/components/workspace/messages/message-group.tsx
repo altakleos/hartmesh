@@ -279,6 +279,9 @@ function MessageGroupComponent({
       <ToolCall
         key={step.id}
         {...step}
+        hasToolMessage={
+          step.id !== undefined && toolData.toolCallResults.has(step.id)
+        }
         suggestedName={
           step.id ? suggestions.get(step.id)?.serviceName : undefined
         }
@@ -613,6 +616,7 @@ function ToolCall({
   name,
   args,
   result,
+  hasToolMessage,
   isLast = false,
   isLoading = false,
   deferBrowserPreview = false,
@@ -628,6 +632,7 @@ function ToolCall({
   name: string;
   args: Record<string, unknown>;
   result?: string | Record<string, unknown>;
+  hasToolMessage: boolean;
   isLast?: boolean;
   isLoading?: boolean;
   deferBrowserPreview?: boolean;
@@ -1019,11 +1024,7 @@ function ToolCall({
         key={id}
         label={resolveLabel(description ?? t.toolCalls.useTool(name))}
         description={
-          conversation.agent &&
-          threadId &&
-          runId &&
-          id &&
-          result !== undefined ? (
+          conversation.agent && threadId && runId && id && hasToolMessage ? (
             <ConnectionUse
               threadId={threadId}
               runId={runId}
@@ -1107,11 +1108,9 @@ function indexToolCallData(messages: Message[]) {
         : null;
     if (typeof libraryPath === "string" && libraryPath)
       libraryPaths.set(toolCallId, libraryPath);
-    if (!toolCallResults.has(toolCallId)) {
-      const result = extractTextFromMessage(message);
-      if (result) {
-        toolCallResults.set(toolCallId, result);
-      }
+    // Presence records a completed call even when its result has no text.
+    if (!toolCallResults.get(toolCallId)) {
+      toolCallResults.set(toolCallId, extractTextFromMessage(message));
     }
 
     if (!browserViews.has(toolCallId)) {

@@ -1781,9 +1781,12 @@ def _assemble_lead_agent_body(config: RunnableConfig, *, app_config: AppConfig) 
         runtime_scope=build_runtime_scope(execution=instance_execution, tools=authorized_tools, memory_enabled=memory_enabled and resolved_app_config.memory.enabled),
     )
     if connection_status is not None:
-        from deerflow.agent_instances.connection_tools import CONNECTION_GUIDANCE
+        from deerflow.agent_instances.connection_tools import CONNECTION_GUIDANCE, personal_connection_guidance
+        from deerflow.config.product_identity import identity_for
 
         system_prompt += CONNECTION_GUIDANCE
+        if getattr(connection_status, "personal_names", None):
+            system_prompt += personal_connection_guidance(connection_status, identity_for(resolved_app_config)["name"], authorized_tools)
     if resolved_user_id and not instance_execution and not is_bootstrap and not cfg.get("is_subagent"):
         system_prompt += _reconnect_prompt(resolved_user_id)
         if suggestion is not None and any(tool is suggestion for tool in authorized_tools):

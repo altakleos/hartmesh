@@ -598,6 +598,27 @@ jobs:
           pnpm --dir frontend-hm exec playwright install --with-deps chromium
           bash docker/acceptance/connections/catalogue.sh
 
+      - name: Qualify personal connection senders on the installed signed pair
+        if: github.event_name == 'workflow_dispatch' && inputs.connections == 'bundle-default' && inputs.backend_image != '' && inputs.frontend_image != ''
+        env:
+          HARTMESH_VERIFY_PERSONAL_SENDERS: signed
+          HARTMESH_REQUIRE_BUNDLE_INSTANCES: '1'
+          HARTMESH_BUNDLE_URL: http://localhost:2026
+          HARTMESH_BUNDLE_PROJECT_DIR: /opt/hartmesh
+          HARTMESH_BUNDLE_ENV_FILE: /srv/hartmesh/.env
+          HARTMESH_BUNDLE_ADMIN_EMAIL: admin@example.com
+          HARTMESH_BUNDLE_ADMIN_PASSWORD: 'Acceptance-Admin-2026!'
+          HARTMESH_BUNDLE_RUNTIME: hartmesh-ci
+        working-directory: backend
+        run: |
+          PYTHONPATH="$PWD" PYTHON_DOTENV_DISABLED=1 .venv/bin/python -m pytest -m live tests/test_compose_personal_senders.py \
+            -q --tb=short --maxfail=1 --junitxml="$EVIDENCE/personal-senders.xml"
+          jq -e --arg rev "$GITHUB_SHA" --arg backend "$BACKEND_REF" --arg frontend "$HARTMESH_BROWSER_FRONTEND" \
+            '.complete and .stage == "passed" and .revision == $rev and .images.backend.ref == $backend and .images.frontend.ref == $frontend
+             and all(.images[]; .revision == $rev) and [.turns[].account] == ["alpha","beta","alpha","beta"]
+             and [.turns[].outcomes] == [["sending","made"],["sending","made"],[],["sending","made"]]
+             and .turns[2].before == .turns[2].after and .turns[3].after.alpha == .turns[2].after.alpha' "$EVIDENCE/personal-senders.json"
+
       - name: Qualify the workspace browser on the installed managed bundle
         if: github.event_name == 'workflow_dispatch' && inputs.verify_file_browser
         env:

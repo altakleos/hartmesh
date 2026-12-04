@@ -251,7 +251,7 @@ class ProviderWire:
         return httpx.Response(200, headers={"content-type": "text/event-stream"}, stream=_Body(body), request=request)
 
 
-def install_provider_wire(monkeypatch, wire, *, loopback_port=None):
+def install_provider_wire(monkeypatch, wire, *, loopback_port=None, before_async_reply=None):
     """Replaces only outbound transports; the Gateway's own ASGI client never uses them."""
 
     actual_async = httpx.AsyncHTTPTransport.handle_async_request
@@ -260,6 +260,8 @@ def install_provider_wire(monkeypatch, wire, *, loopback_port=None):
     async def handle_async(self, request):
         if loopback_port is not None and request.url.host == "127.0.0.1" and request.url.port == loopback_port:
             return await actual_async(self, request)
+        if before_async_reply is not None:
+            await before_async_reply(request)
         return wire.respond(request)
 
     def handle_sync(self, request):

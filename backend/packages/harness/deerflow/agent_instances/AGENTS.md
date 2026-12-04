@@ -25,20 +25,18 @@ re-read that the person's account is on. `brief.py` builds a revision from the
 brief and settings sent; a revision's `owner_id` is who wrote it and gives nothing.
 The Gateway's `agent_sharing.stop_work_of` cancels a removed person's work after the commit.
 
-`connections.py` stores instance grants in the same locked extensions-config
-write as the registry-owned installation binding. Re-read grants and eligibility
-from the current file. Keep catalog selections independent; edits and disable
-preserve a grant, and a recreated installation needs a new grant. The embedded
-client omits the private binding. Only the synth's owner switches a connection
-on or off: `owner_gate.py` answers a person with access who is not the owner
-`not-owner`, any person with access to an ownerless synth `ownerless`, and a
-person without access `unavailable`, under the synth's row lock. The owner sees
-the registry and the switches; everyone else with access sees only the names and
-hosts of the connections switched on. A switch outlives its writer and a change of
-owner. A synth uses company connections only: a run is assembled with
-`include_mcp=False`, so no tool from a person's own store (`user_tools.py`) reaches it,
-whoever sends, owns or shares it (`tests/test_synth_connections.py` pins every
-assembly site).
+Company grants and registry bindings share the locked extensions-config write.
+Edits, disablement and owner changes preserve the grant. Recreation requires a
+new one. Catalog selections are independent, and embedded clients omit bindings.
+Only owners change company grants. Under the synth row lock, `owner_gate.py`
+returns `not-owner`, `ownerless` or `unavailable`. Other readers see switched-on
+names and hosts. Only an administrator who owns the synth sees its account labels.
+Resolve the live file or stored definition and binding before and after the sending receipt.
+
+Synths exclude personal MCP files (`include_mcp=False`). Only foreground
+replies use the sender’s grants. Recheck membership, grant, service and account
+at dispatch. Shared synths apply the shared tool limit. On denied human admission,
+report `account-off` only for the sender’s own issued tool and confirmed account state.
 
 Idle-only withdrawal shares the resident Home admission lock from the idle
 check through the committed generation change. Release it before physical
@@ -504,5 +502,3 @@ acceptance checker. A persisted final-turn decision follows terminal items.
 Pass the bounded deadline summary to the lead per model call. Only trusted
 counts and item positions enter the summary, and it stays out of checkpoints.
 The helper's environment receives its own restricted authority and workspace.
-
-Build company catalogue definitions from the installed connection store when checking synth grants. Only the per-synth binding is written to the company file. Resolve the binding and the live definition again before a call and after the journal records sending. Return the service account label only to a synth owner with the administrator role.

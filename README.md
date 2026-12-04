@@ -82,8 +82,9 @@ Those conversations use the adopted definition and one qualified Docker Home
 across chats, for its owner and the people it is shared with. They inherit no requester
 files, private skills, memory or credentials. When the operator enables company
 connections, the owner of a synth can switch a selected company HTTP or SSE
-connection on for it. Everyone with access sees its name and host. No tool from a
-person's own connections reaches a synth, whoever is talking to it.
+connection on for it. Everyone with access sees its name and host. People can
+also enable their own service connections individually in the synth's Settings.
+Only a reply to that person's message can use the personal connections they enabled.
 Synths can still propose and report work in Telegram with no company connections.
 DeerMem facts and summaries use a
 separate instance scope, with current audience checks and stale-write fencing.
@@ -2035,7 +2036,7 @@ While signed in, you can leave a synth’s Files tab during an upload and return
 
 A connected service supplies separate tools for your own account and the company's account. Custom agents can select a specific connection. A synth can use a company connection only when its owner has switched it on for that synth. Reconnecting the account keeps that switch. Disconnecting it ends the synth's grant. Disconnecting Gmail or Google Calendar in HartMesh leaves the other connection in place. Removing HartMesh from the Google account that granted access ends access to both services for that Google account. For a company connection, the holder of the Google account used for company sign-in can do this. If an administrator loses access while the service is checking a replacement company key or completing sign-in, the company keeps its existing connection.
 
-Personal chats, custom agents and schedules use their configured MCP connections. When company connections are enabled, a synth’s owner can switch selected company connections on under **Settings**. Everyone with access sees the connection names and hosts. The synth can use a company connection without asking first, using the service account configured for it. A person who uses the synth can ask it to send information it can read to the connected service. Helpers and personal connections are excluded. Open the conversation on the web for connection activity.
+Personal chats, custom agents and schedules use their configured MCP connections. When company connections are enabled, a synth’s owner can switch selected company connections on under **Settings**. Everyone with access sees the connection names and hosts. The synth can use a company connection without asking first, using the service account configured for it. A person who uses the synth can ask it to send information it can read to the connected service. Each person can also switch their own services on under **Settings → Your connections**. A synth uses those accounts only when replying to that person’s message. Helpers, packages and assignments have no personal connections. Open the conversation on the web to see whose account each action used.
 
 Inline MCP audio results are not supported. Stdio tools report an explicit error, matching HTTP/SSE tools, rather than treating base64 audio as a successful text result.
 When durable MCP background tasks are enabled, agents can use `list_background_tasks(status="failed")` or `status="input_required"` to find failed tasks or tasks awaiting input in the current chat. Other supported statuses are `submitted`, `working`, `completed`, and `cancelled`; omitting the status preserves existing behavior. The database applies the filter before limiting results to the 20 most recent matching tasks. When combined with `active_only=true`, both filters apply: active statuses are `submitted`, `working`, and `input_required`, so terminal statuses return an empty list. `GET /api/threads/{thread_id}/mcp-tasks` supports the same `status` and `active_only` filters before its `limit` (default 50, range 1–100); for example, `?status=failed&limit=20`. Unknown statuses return 422, and omitting the filters preserves the existing response.

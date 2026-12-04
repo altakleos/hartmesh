@@ -8,7 +8,7 @@ from _config_singleton_guard import restore_config_singletons  # noqa: F401 -- a
 from _run_output_capture_test_support import capture_environment as capture_environment
 from _run_output_capture_test_support import output_store as output_store
 from _telegram_compose_turn_support import chat_completions_stream, install_provider_wire, render_compose_config
-from _telegram_work_worker_support import WorkerProviderWire, installed_worker, propose
+from _telegram_work_worker_support import WorkerProviderWire, finish_turn, installed_worker, propose
 from sqlalchemy import select
 from support.mcp_endpoint_stubs import EndpointStub
 from test_telegram_supervisor import _supervisor_logging as _supervisor_logging
@@ -70,3 +70,135 @@ async def test_telegram_employee_connection_inventory(capture_environment, monke
             assert calls[0]["call_id"] == calls[1]["call_id"]
             assert all(call["instance_id"] == worker.instance.id and call["origin"] == "message" for call in calls)
             assert any("echo:" + marker in body for body in wire.lead_bodies[1:])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("disable_sender", [False, True])
+async def test_shared_telegram_synth_uses_only_senders_limited_gmail_and_delivers_no_tool_line(capture_environment, monkeypatch, tmp_path, disable_sender):
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+
+    import httpx
+    from sqlalchemy import create_engine, text
+    from sqlalchemy.orm import sessionmaker
+    from support.service_endpoint_stub import Grant, ServiceEndpointStub, route_service_stubs
+
+    from app.connections.cipher import connections_cipher
+    from app.connections.store import ConnectionStore
+    from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
+    from deerflow.mcp import personal_network
+    from deerflow.mcp.service_catalog import ServiceCatalog, load_service_catalog
+    from deerflow.mcp.service_connections import set_connection_store
+    from deerflow.persistence.service_connections.model import ConnectionServiceRow, SynthConnectionGrantRow
+    from deerflow.persistence.service_connections.sql import ServiceConnectionRepository
+    from deerflow.persistence.user.access import DisabledIdentityRow
+
+    await asyncio.to_thread(render_compose_config, tmp_path, monkeypatch, keys={"OPENAI_API_KEY": "sk-synthetic", "HARTMESH_AGENT_CONNECTIONS": "on"}, tweak=lambda config: config.setdefault("agent_connections", {"enabled": True}))
+    (tmp_path / "extensions_config.json").write_text('{"mcpServers":{}}', encoding="utf-8")
+    final = "The requested message has been read."
+    wire = WorkerProviderWire([chat_completions_stream(tool=("my_gmail_get_message", {})), chat_completions_stream(text_value=final, identity="chatcmpl-done")], chat_completions_stream(text_value="Reading"))
+    loop = asyncio.get_running_loop()
+    offered = loop.create_future()
+    release_reply = loop.create_future()
+
+    async def hold_first_offer(request):
+        tools = json.loads(request.content or b"{}").get("tools")
+        if tools:
+            if not offered.done():
+                offered.set_result({tool["function"]["name"] for tool in tools})
+            await asyncio.shield(release_reply)
+
+    env = capture_environment
+    with ServiceEndpointStub("gmail") as stub:
+        entry = load_service_catalog(verification=True).entry("gmail").model_copy(update={"mcp_url": stub.endpoint("mcp"), "token_endpoint": stub.endpoint("token")})
+        install_provider_wire(monkeypatch, wire, loopback_port=stub.port, before_async_reply=hold_first_offer if disable_sender else None)
+        # Keep the localhost service adapter scoped to the public-only client. Model traffic has its own fake transport.
+        monkeypatch.setattr(personal_network, "httpx", SimpleNamespace(**vars(httpx)))
+        route_service_stubs(monkeypatch, stub)
+        async with installed_worker(env, monkeypatch, tmp_path, custody="company") as worker:
+            url = env.engine.url
+            if url.get_backend_name() == "postgresql":
+                async with env.sf() as session:
+                    schema = await session.scalar(text("SELECT current_schema()"))
+                engine = create_engine(url.set(drivername="postgresql+psycopg"), connect_args={"options": f"-c search_path={schema} -c lock_timeout=5s"})
+            else:
+                engine = create_engine(url.set(drivername="sqlite"))
+            store = ConnectionStore(sessionmaker(engine), connections_cipher({"HARTMESH_PROVIDER_KEYS_SECRET": "A" * 40}), ServiceCatalog([entry], (), verification=True))
+            previous = set_connection_store(store)
+            try:
+                owner = worker.link.owner_user_id
+                stub.authority.access["telegram-access"] = Grant(stub.client_id, None)
+                with store.transaction(write=True) as db:
+                    now = datetime.now(UTC)
+                    db.add(ConnectionServiceRow(service_id="gmail", enabled=True, enabled_by="admin", enabled_at=now))
+                    row_id, _ = ServiceConnectionRepository(db).save_connection(
+                        service_id="gmail",
+                        scope="personal",
+                        owner_user_id=owner,
+                        method="sign-in",
+                        client_id=stub.client_id,
+                        connected_by=owner,
+                        connected_at=now,
+                        account_label=None,
+                        scopes_granted=[],
+                        access_expires_at=None,
+                        wrap_for_id=lambda row_id: (store.cipher.wrap(f"service-connection:{row_id}:access", "telegram-access"), None),
+                    )
+                    db.add(SynthConnectionGrantRow(agent_instance_id=worker.instance.id, connection_id=row_id, user_id=owner, granted_at=now))
+                if disable_sender:
+                    acquiring = asyncio.Event()
+
+                    def disable_account():
+                        loop.call_soon_threadsafe(acquiring.set)
+                        with store.transaction(write=True) as db:
+                            db.add(DisabledIdentityRow(issuer=LOCAL_ACCOUNT_ISSUER, subject=owner, disabled_at=now))
+                            db.delete(db.get(SynthConnectionGrantRow, (worker.instance.id, row_id)))
+
+                    async with asyncio.TaskGroup() as tasks:
+                        turn_task = tasks.create_task(finish_turn(worker))
+                        try:
+                            async with asyncio.timeout(45):
+                                assert "my_gmail_get_message" in await offered
+                                # Only this event loop can release the outstanding SQLite writer.
+                                async with env.sf() as holder:
+                                    if env.dialect == "sqlite":
+                                        await holder.execute(text("BEGIN IMMEDIATE"))
+                                    writer = tasks.create_task(asyncio.to_thread(disable_account))
+                                    await acquiring.wait()
+                                    await holder.rollback()
+                                await writer
+                                release_reply.set_result(None)
+                        finally:
+                            if not release_reply.done():
+                                release_reply.cancel()
+                    turn = turn_task.result()
+                    async with env.sf() as db:
+                        assert await db.get(DisabledIdentityRow, (LOCAL_ACCOUNT_ISSUER, owner)) is not None
+                        assert await db.get(SynthConnectionGrantRow, (worker.instance.id, row_id)) is None
+                        run_id = (await db.scalars(select(RunRow.run_id).where(RunRow.metadata_json["channel_turn_id"].as_string() == turn.record.publication_id))).one()
+                    # Removing access can stop Telegram's observation before the worker publishes its refusal.
+                    record = await worker.app.state.run_manager.get(run_id, user_id=owner)
+                    if record is not None and record.task is not None:
+                        await asyncio.wait_for(asyncio.shield(record.task), 15)
+                else:
+                    run_id = (await propose(worker)).run_id
+                async with env.sf() as db:
+                    row = await db.get(RunRow, run_id)
+                    receipts = await db.scalars(select(RunEventRow.content).where(RunEventRow.run_id == run_id, RunEventRow.event_type == "middleware:connection_call").order_by(RunEventRow.seq))
+                    changes = [json.loads(content)["changes"] for content in receipts]
+                inventory = {tool["function"]["name"] for tool in json.loads(wire.lead_bodies[0])["tools"]}
+                assert not wire.errors, wire.errors
+                assert "my_gmail_get_message" in inventory and not inventory.intersection({"my_gmail_send_message", "my_gmail_reply", "my_gmail_forward"})
+                delivered = [call.parameters.get("text", "") for call in worker.normal.calls if call.endpoint in {"sendMessage", "editMessageText"}]
+                if disable_sender:
+                    assert row.status in {"success", "error", "timeout", "interrupted"}, row.status
+                    assert not any(b'"tools/call"' in body for body in stub.bodies("/mcp"))
+                    assert [(e["outcome"], e["reason"], e["scope"], e["owner_user_id"]) for e in changes] == [("refused", "account-off", "personal", owner)]
+                else:
+                    assert row.status == "success", row.error
+                    assert [(e["outcome"], e["scope"], e["owner_user_id"]) for e in changes] == [("sending", "personal", owner), ("made", "personal", owner)]
+                    assert any(final in message for message in delivered)
+                assert all("Gmail" not in message and "my_gmail_" not in message for message in delivered)
+            finally:
+                set_connection_store(previous)
+                engine.dispose()

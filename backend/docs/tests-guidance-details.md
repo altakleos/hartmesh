@@ -48,6 +48,10 @@ wiring through AST only; case 27 must still kill its in-flight attempt.
 
 ## Compose instance acceptance
 
+The signed `bundle-default` dispatch runs `test_compose_personal_senders.py` through ingress.
+It records per-member provider counts, run receipts and running image revisions. The ordinary
+27-case suite uses `HARTMESH_REQUIRE_BUNDLE_INSTANCES=1`.
+
 `test_compose_instance_acceptance.py` is opt-in live, gated by
 `HARTMESH_REQUIRE_BUNDLE_INSTANCES=1`; missing prerequisites fail when requested.
 The `bundle-instances` CI job requires all 27 storage/agent cases in order

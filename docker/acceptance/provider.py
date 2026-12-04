@@ -222,6 +222,9 @@ def reply(body: dict[str, Any]) -> dict[str, Any]:
     turn = messages[latest:]
     if not turn:
         raise ValueError("missing acceptance turn")
+    personal = re.search(r"\bacceptance:personal-sender:(read|withdrawn):([a-f0-9]{32})\b", message_text(turn[0]))
+    if personal:
+        return personal_sender_reply(personal[1], "call_personal_" + personal[2], offered, turn[1:])
     skill_match = re.search(r"acceptance:skill:(supplier-comparison|procedure-summary)(?:\s|$)", str(turn[0].get("content")))
     file_turn = not work_turn and skill_match is None and "acceptance:file" in str(turn[0].get("content"))
     notice_read = "acceptance:notice:read" in str(turn[0].get("content"))
@@ -313,6 +316,24 @@ def reply(body: dict[str, Any]) -> dict[str, Any]:
             }
         ]
     }
+
+
+def personal_sender_reply(phase, call_id, offered, tail):
+    name = "my_gmail_get_message"
+    if phase == "withdrawn":
+        if tail or any(tool.startswith("my_gmail_") for tool in offered):
+            raise ValueError("Withdrawn personal account still has tools")
+        return {"content": "Personal Gmail is unavailable."}
+    if name not in offered:
+        raise ValueError("Sender's personal read tool is missing")
+    if not tail:
+        return {"tool_calls": [{"id": call_id, "type": "function", "function": {"name": name, "arguments": "{}"}}]}
+    if len(tail) == 2 and tail[1].get("role") == "tool" and scripted_tool(tail[0], tail[1], call_id) == name:
+        for label in ("alpha", "beta"):
+            text = f"Personal notice for {label}."
+            if tail[1].get("content") == [{"type": "text", "text": text}]:
+                return {"content": text}
+    raise ValueError("Missing linked personal provider result")
 
 
 def notice_reply(body, turn):

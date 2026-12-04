@@ -3,6 +3,7 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 
 const state = rs.hoisted(() => ({
   held: false,
+  role: "user",
   connections: true,
   push: rs.fn(),
   refresh: rs.fn(),
@@ -16,7 +17,7 @@ rs.mock("@/core/auth/AuthProvider", () => ({
   useAuth: () => ({
     user: {
       id: "owner-1",
-      system_role: "user",
+      system_role: state.role,
       permissions: ["agents:read", "agents:write", "memory:read"],
     },
   }),
@@ -45,7 +46,13 @@ rs.mock("@/components/workspace/person-name", () => ({
 }));
 rs.mock("@/core/people/hooks", () => ({ usePeople: () => new Map() }));
 rs.mock("@/core/models/hooks", () => ({ useModels: () => ({ models: [] }) }));
-rs.mock("@/core/agent-instances/api", { spy: true });
+rs.mock("@/core/agent-instances/api", () => ({
+  ...rs.requireActual<typeof api>("@/core/agent-instances/api"),
+  changeInstanceLifecycle: rs.fn(),
+  getInstanceMemory: rs.fn(),
+  renameInstance: rs.fn(),
+  request: rs.fn(),
+}));
 rs.mock("@/core/agent-instances/synths", { spy: true });
 
 import { DeletedAgentNavigation } from "@/components/workspace/instances/delete-agent-dialog";
@@ -66,7 +73,7 @@ const copy = enUS.synths;
 const UNCONFIRMED =
   "It is not confirmed that the change was saved. Press Try again; nothing is done twice.";
 const REMOVED =
-  /Retire|Bring back|Can chat|Can see all work|Can manage|supervisor|Access|proposal|custom agent|AI employee|AI assistant|accepts assignments/i;
+  /Retire|Can chat|Can see all work|Can manage|supervisor|proposal|custom agent|AI employee|AI assistant|accepts assignments/i;
 function show(overrides: Partial<SynthDetail> = {}) {
   const instance = synthDetail({
     name: "Researcher",
@@ -90,6 +97,7 @@ const sent = () =>
   rs.mocked(api.changeInstanceLifecycle).mock.calls.map((call) => call[1]);
 beforeEach(() => {
   state.held = false;
+  state.role = "user";
   state.connections = true;
   state.push.mockReset();
   state.refresh.mockReset();
@@ -344,14 +352,16 @@ test("a shared synth has its list of people and Hand over, also while nobody was
   ).toBeDefined();
   expect(screen.queryByText(copy.private.note)).toBeNull();
 });
-test("a person it is shared with reads the people and the connections and changes nothing", async () => {
+test("a person with shared access can read company connections but cannot manage them", async () => {
   rs.mocked(synths.getSharing).mockResolvedValue({
     owner_id: "kim",
     people: [{ user_id: "owner-1" }],
   });
-  rs.mocked(api.request).mockResolvedValue({
-    connections: [{ name: "Notes", host: null }],
-  });
+  rs.mocked(api.request).mockImplementation(async (url) => ({
+    connections: String(url).endsWith("/my-connections")
+      ? []
+      : [{ name: "Notes", host: null }],
+  }));
   show({ access: "shared", owner_id: "kim" });
   await screen.findByText(copy.people.readOnly("Kim", "Researcher"));
   await screen.findByText(
@@ -368,9 +378,11 @@ test("says that nobody can change a synth without an owner until one is assigned
     owner_id: null,
     people: [{ user_id: "owner-1" }],
   });
-  rs.mocked(api.request).mockResolvedValue({
-    connections: [{ name: "Notes", host: null }],
-  });
+  rs.mocked(api.request).mockImplementation(async (url) => ({
+    connections: String(url).endsWith("/my-connections")
+      ? []
+      : [{ name: "Notes", host: null }],
+  }));
   show({ access: "shared", owner_id: null });
   await screen.findByText(copy.people.readOnlyOwnerless("Researcher"));
   await screen.findByText(
@@ -385,7 +397,133 @@ test.each(["owner", "shared"] as const)(
     if (access === "owner")
       await screen.findByRole("textbox", { name: copy.create.brief });
     expect(document.body.textContent).not.toMatch(REMOVED);
+    expect(screen.queryByText(/^Access$/i)).toBeNull();
     for (const button of screen.queryAllByRole("button"))
       expect(button.textContent).not.toMatch(/Retire|Bring back|Leave/);
+  },
+);
+
+test.each(["shared", "private"] as const)(
+  "the reader sees and changes only their %s synth switches",
+  async (sharing) => {
+    let granted = false;
+    rs.mocked(api.request).mockImplementation(async (url, init) => {
+      if (String(url).endsWith("/my-connections/gmail")) {
+        granted = init?.method === "PUT";
+        return undefined;
+      }
+      if (String(url).endsWith("/my-connections"))
+        return {
+          connections: [
+            {
+              service_id: "gmail",
+              name: "Gmail",
+              state: "connected",
+              granted,
+              account_label: "reader@example.test",
+              limited: sharing === "shared",
+            },
+          ],
+        };
+      return { connections: [] };
+    });
+    show({ sharing, access: sharing === "shared" ? "shared" : "owner" });
+    const toggle = await screen.findByRole("switch", {
+      name: "Let Researcher use your Gmail",
+    });
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    expect(
+      Boolean(
+        screen.queryByText(
+          /The other people in the conversation, now or later/,
+        ),
+      ),
+    ).toBe(sharing === "shared");
+    expect(Boolean(screen.queryByText(/cannot send, reply or forward/))).toBe(
+      sharing === "shared",
+    );
+    expect(screen.getByText("reader@example.test")).toBeTruthy();
+    fireEvent.click(toggle);
+    await waitFor(() =>
+      expect(toggle.getAttribute("aria-checked")).toBe("true"),
+    );
+  },
+);
+
+test("switches belonging to a reader remain removable during an installation hold", async () => {
+  state.connections = false;
+  const row = {
+    name: "Gmail",
+    state: "connected",
+    granted: true,
+    account_label: null,
+    limited: false,
+  };
+  rs.mocked(api.request).mockImplementation(async (url) => ({
+    connections: String(url).endsWith("/my-connections")
+      ? [
+          { ...row, service_id: "gmail" },
+          { ...row, name: "Notes", service_id: "notion", granted: false },
+        ]
+      : [],
+  }));
+  show({ access: "shared", owner_id: null });
+  const mine = await screen.findByRole("switch", {
+    name: "Let Researcher use your Gmail",
+  });
+  expect(mine.hasAttribute("disabled")).toBe(false);
+  expect(
+    screen
+      .getByRole("switch", { name: "Let Researcher use your Notes" })
+      .hasAttribute("disabled"),
+  ).toBe(true);
+});
+
+test.each([
+  [
+    "user",
+    "not-connected",
+    "There is no Gmail connection to change. The page now shows the current state.",
+  ],
+  [
+    "admin",
+    "service-off",
+    "Gmail is switched off. Switch it on under Services first.",
+  ],
+  ["user", "unexpected", enUS.connections.actionFailed],
+])(
+  "shows the %s the current result of a refused personal grant (%s)",
+  async (role, reason, message) => {
+    state.role = role;
+    let exists = true;
+    rs.mocked(api.request).mockImplementation(async (url, init) => {
+      if (init?.method === "PUT") {
+        exists = reason !== "not-connected";
+        throw new api.InstanceApiError(409, "", reason);
+      }
+      return {
+        connections:
+          String(url).endsWith("/my-connections") && exists
+            ? [
+                {
+                  name: "Gmail",
+                  service_id: "gmail",
+                  account_label: null,
+                  state: "connected",
+                  limited: false,
+                  granted: false,
+                },
+              ]
+            : [],
+      };
+    });
+    show({ access: "shared" });
+    const control = { name: "Let Researcher use your Gmail" };
+    fireEvent.click(await screen.findByRole("switch", control));
+    expect(await screen.findByText(message)).toBeTruthy();
+    if (reason === "not-connected")
+      await waitFor(() =>
+        expect(screen.queryByRole("switch", control)).toBeNull(),
+      );
   },
 );

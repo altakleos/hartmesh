@@ -34,6 +34,7 @@ import {
 } from "./lifecycle-actions";
 import { MemorySection } from "./memory-tab";
 import { PeopleSection } from "./people-section";
+import { PersonalConnections } from "./personal-connections";
 
 /** An address may name the section to show. */
 function Section({
@@ -41,7 +42,7 @@ function Section({
   heading,
   children,
 }: {
-  id: "people" | "connections" | "memory" | "telegram";
+  id: "people" | "connections" | "my-connections" | "memory" | "telegram";
   heading?: string;
   children: React.ReactNode;
 }) {
@@ -69,7 +70,7 @@ export function SettingsTab() {
   return isOwner(instance) ? <OwnerSettings /> : <SharedSettings />;
 }
 
-/** For a person it is shared with: there to read, and nothing can be changed. */
+/** People with shared access manage their own service grants here. */
 function SharedSettings() {
   const { instance, refresh } = useLifecycleActions();
   const { t } = useI18n();
@@ -82,6 +83,9 @@ function SharedSettings() {
       </Section>
       <Section id="connections" heading={copy.connections.heading}>
         <ConnectionsReadOnly instance={instance} />
+      </Section>
+      <Section id="my-connections" heading={t.connections.synth.heading}>
+        <PersonalConnections instance={instance} />
       </Section>
       <p>{copy.settings.automatic(instance.name)}</p>
     </section>
@@ -194,6 +198,9 @@ function OwnerSettings() {
           <OwnerConnections instance={instance} disabled={actions.busy} />
         </Section>
       )}
+      <Section id="my-connections" heading={t.connections.synth.heading}>
+        <PersonalConnections instance={instance} />
+      </Section>
       <Section id="memory" heading={copy.memory(instance.name)}>
         <MemorySection
           instance={instance}

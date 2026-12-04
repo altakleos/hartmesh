@@ -139,7 +139,12 @@ def test_connection_switch_routes_and_personal_grant_storage():
     from deerflow.persistence.service_connections.model import SynthConnectionGrantRow
 
     paths = {route.path for route in agent_instances.router.routes if "onnection" in route.path or "personal" in route.path}
-    assert paths == {"/api/agent-instances/{instance_id}/connections", "/api/agent-instances/{instance_id}/connections/{connection_id}"}
+    assert paths == {
+        "/api/agent-instances/{instance_id}/connections",
+        "/api/agent-instances/{instance_id}/connections/{connection_id}",
+        "/api/agent-instances/{instance_id}/my-connections",
+        "/api/agent-instances/{instance_id}/my-connections/{service_id}",
+    }
     assert tuple(SynthConnectionGrantRow.__table__.primary_key.columns.keys()) == ("agent_instance_id", "connection_id")
 
 
