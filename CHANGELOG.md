@@ -25,8 +25,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Gateway startup, shutdown and recovery handle interrupted streams and
   temporarily unavailable storage more reliably.
-- The Compose profile supports a bundled PostgreSQL database with a
-  database-scoped login. Configuration diagnostics omit secret values.
+- Source installs can opt in to bundled PostgreSQL with a database-scoped
+  login. Configuration diagnostics omit secret values. The HartMesh Compose
+  bundle uses configuration version 70.
 - Before upgrading from .95, take a snapshot of the data disk and keep the
   installation's configuration and wrapping key. Restore the snapshot and
   the .95 bundle if you need to roll back.
