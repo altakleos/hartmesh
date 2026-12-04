@@ -54,6 +54,13 @@ identify which rows have implementation and test evidence.
    workflow example's five-second deadline on local disk. Its 71 tests passed
    with the local test process's sync-disabling preload. CI runs without that
    preload and supplies the ordinary filesystem qualification.
+   Hosted blocking-I/O tests subsequently exposed three file-inventory and
+   Telegram delivery failures. The first-party graph included the new private
+   `loop_cap` checkpoint channel, so HartMesh's closed list of known state
+   fields refused to issue a capture profile. Recognize this exact middleware
+   field as auxiliary. Presentation still uses its existing four carriers, and
+   unknown fields and middleware continue to disqualify capture. The ordinary
+   and named-agent assemblies now qualify in full and delta mode.
 3. **Provider, tool and channel changes.** Group offline provider compatibility,
    message normalization, per-channel delivery and scheduler correctness by
    their independent test fixtures. Qualify configurable transports using
