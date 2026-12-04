@@ -47,7 +47,8 @@ async def rig(monkeypatch):
 
 
 def response(status, hint=None):
-    return httpx.Response(status, text="provider result", headers={} if hint is None else {"Retry-After": hint})
+    text = "provider result" if status == 200 else "private provider detail"
+    return httpx.Response(status, text=text, headers={} if hint is None else {"Retry-After": hint})
 
 
 @pytest.mark.parametrize("status", [429, 503])
@@ -65,16 +66,18 @@ async def test_missing_or_malformed(rig, status, hint):
     rig.post.side_effect = [response(status, hint), response(200)]
     result = await jina_client.JinaClient().crawl("https://example.com", max_retries=1)
     assert rig.post.await_count == (1 if status == 429 else 2)
-    assert result == ("Error: Jina API returned status 429: provider result" if status == 429 else "provider result")
+    assert result == ("Error: Jina API returned status 429" if status == 429 else "provider result")
     assert rig.waits == ([] if status == 429 else [0.5])
 
 
 @pytest.mark.parametrize("status", [429, 503])
 @pytest.mark.parametrize("hint", ["10", "11", "9" * 5000])
-async def test_cannot_fit_budget(rig, status, hint):
+async def test_cannot_fit_budget(rig, caplog, status, hint):
     rig.post.return_value = response(status, hint)
     result = await jina_client.JinaClient().crawl("https://example.com", max_retries=2, retry_budget_seconds=10)
-    assert result == f"Error: Jina API returned status {status}: provider result"
+    assert result == f"Error: Jina API returned status {status}"
+    assert result.status_code == status
+    assert "private provider detail" not in caplog.text
     assert rig.post.await_count == 1
     assert rig.waits == []
 
@@ -145,7 +148,7 @@ async def test_web_fetch_integration(rig, monkeypatch):
     config = SimpleNamespace(model_extra={"max_retries": 1, "retry_budget_seconds": 8, "proxy": "http://proxy:8080", "trust_env": False, "timeout": 6})
     monkeypatch.setattr(tools, "get_app_config", lambda: SimpleNamespace(get_tool_config=lambda name: config))
     rig.post.side_effect = [response(429, "7"), response(402, "1")]
-    assert await tools.web_fetch_tool.ainvoke({"url": "https://example.com"}) == "Error: Jina API returned status 402: provider result"
+    assert await tools.web_fetch_tool.ainvoke({"url": "https://example.com"}) == "Error: Jina API returned status 402"
     assert rig.waits == [7]
     assert len(rig.options) == 1
     assert rig.options[0]["proxy"] == "http://proxy:8080"

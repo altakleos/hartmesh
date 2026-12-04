@@ -173,7 +173,7 @@ async def test_logging_failure(transport, caplog, mode, failure):
                 await jina.JinaClient().crawl("https://example.invalid")
         else:
             result = await jina.JinaClient().crawl("https://example.invalid")
-            assert result == "body" if mode == "success" else result == "Error: Jina API returned status 403: body"
+            assert result == ("body" if mode == "success" else "Error: Jina API returned status 403")
     finally:
         jina.logger.removeHandler(handler)
 

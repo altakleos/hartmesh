@@ -134,11 +134,15 @@ async def test_gzip_counts_decoded_bytes(transport, limit):
     assert stream.closed
 
 
-@pytest.mark.parametrize("status,body,expected", [(400, b"bad", "status 400: bad"), (429, b"busy", "status 429: busy"), (200, b"  ", "empty response"), (200, b"", "empty response")])
-async def test_within_limit_errors(transport, status, body, expected):
+@pytest.mark.parametrize("status,body", [(400, b"bad"), (429, b"busy"), (200, b"  "), (200, b"")])
+async def test_within_limit_errors(transport, status, body):
     stream = respond(transport, [body], status)
     result = await JinaClient().crawl("https://example.com", max_response_bytes=4, max_retries=2)
-    assert result.startswith("Error:") and expected in result
+    if status == 200:
+        assert result == "Error: Jina API returned empty response"
+    else:
+        assert result == f"Error: Jina API returned status {status}"
+        assert result.status_code == status
     assert stream.closed and len(transport[1]) == 1
 
 
@@ -231,7 +235,8 @@ async def test_streaming_preserves_retry_after_policy(transport, monkeypatch, st
         sleep.assert_not_awaited()
         assert len(transport[1]) == 1
     elif budget == 5:
-        assert result == f"Error: Jina API returned status {status}: busy"
+        assert result == f"Error: Jina API returned status {status}"
+        assert result.status_code == status
         sleep.assert_not_awaited()
         assert len(transport[1]) == 1
     else:
