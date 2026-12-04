@@ -18,6 +18,7 @@ from langchain_core.messages import ToolMessage
 from langgraph.config import get_stream_writer
 from langgraph.types import Command
 
+from deerflow.agents.interaction_policy import resolve_run_interaction_policy
 from deerflow.agents.middlewares.receipt_verification import verify_receipt_citations
 from deerflow.authz.principal import normalize_authz_attributes
 from deerflow.community.ragflow.sources import cited_source_artifact
@@ -1169,6 +1170,11 @@ async def _execute_delegation(runtime, prompt, subagent_type, tool_call_id, *, a
     if parent_available_skills is not None:
         overrides["skills"] = _merge_skill_allowlists(list(parent_available_skills), config.skills)
 
+    # The Gateway admits interaction flags before publishing runtime context.
+    # Carry the parent's disabled tools into a child, including embedded runs.
+    policy = resolve_run_interaction_policy({"configurable": runtime.config.get("configurable", {}) if runtime else {}, "context": parent_context})
+    if policy.disabled_tool_names:
+        overrides["disallowed_tools"] = sorted(set(config.disallowed_tools or ()) | policy.disabled_tool_names)
     if overrides:
         config = replace(config, **overrides)
 
