@@ -10,6 +10,7 @@ import {
   createHtmlPreviewScrollKey,
   HTML_PREVIEW_SCROLL_MESSAGE_SOURCE,
 } from "@/core/artifacts/preview";
+import { rehypeArtifactSourceRanges } from "@/core/artifacts/selection-dom";
 import { urlOfArtifact } from "@/core/artifacts/utils";
 import { extractCitationSources } from "@/core/citations/sources";
 import {
@@ -132,12 +133,22 @@ export function ArtifactFilePreview({
   language,
   scrollKey,
   url,
+  onTextSelection,
 }: {
   content: string;
   language: string;
   scrollKey: string;
   url?: string;
+  onTextSelection?: (container: HTMLElement) => void;
 }) {
+  const selectionPlugins = useMemo(
+    () =>
+      [
+        ...(artifactMarkdownPlugins.rehypePlugins ?? []),
+        [rehypeArtifactSourceRanges, { source: content }],
+      ] as typeof artifactMarkdownPlugins.rehypePlugins,
+    [content],
+  );
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const scrollPositionRef = useRef({ x: 0, y: 0 });
   const scrollMessageKey = useMemo(
@@ -217,10 +228,22 @@ export function ArtifactFilePreview({
 
   if (language === "markdown") {
     return (
-      <div className="size-full overflow-auto px-4 py-3">
+      <div
+        className="size-full overflow-auto px-4 py-3"
+        onMouseUp={(event) => onTextSelection?.(event.currentTarget)}
+        onKeyUp={(event) => onTextSelection?.(event.currentTarget)}
+        onTouchEnd={(event) => onTextSelection?.(event.currentTarget)}
+        data-testid="artifact-markdown-preview"
+      >
         <SafeStreamdown
           className="min-w-0"
           {...artifactMarkdownPlugins}
+          mode={onTextSelection ? "static" : undefined}
+          rehypePlugins={
+            onTextSelection
+              ? selectionPlugins
+              : artifactMarkdownPlugins.rehypePlugins
+          }
           components={toStreamdownComponents({ a: ArtifactLink })}
         >
           {content ?? ""}

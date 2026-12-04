@@ -299,6 +299,14 @@ written after the caller merge and popped when the run has none, so a caller-sup
 is never authoritative. Absent the key — embedded `DeerFlowClient`, standalone LangGraph
 Server — the executor keeps its `get_loaded_extensions()` fallback.
 
+`on_task_stop` receives `TaskInfo.stop` with the staged or confirmed final status,
+error category and confirmation flag. The category is fixed host text; provider
+errors and unpresented output paths stay on the authorized run. For lead goals, the verdict exposes the decision fields
+and continuation count. Free-text evidence stays with the run evidence reader.
+Lead task metadata exposes only string `scheduled_task_id`, `scheduled_task_run_id`
+and `scheduled_trigger` values. Treat them as display data. Subagents have empty
+metadata. The start and stop snapshots compare as the same task identity.
+
 The lead worker awaits `on_task_start` after the run has started and awaits `on_task_stop`
 after completion persistence/hooks but before clearing any active finalizing barrier or
 publishing the stream end. A subagent with a parent `run_id` wraps its execution with the

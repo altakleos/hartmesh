@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import importlib
 import sys
 from types import ModuleType, SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
-from deerflow_extension_api import EXTENSION_TASK_STORE_KEY, ExtensionData, TaskInfo, TaskOutcome
+from deerflow_extension_api import EXTENSION_TASK_STORE_KEY, ExtensionData, TaskInfo, TaskOutcome, TaskStopDetail
 from langchain_core.messages import AIMessage
 
 from deerflow.extensions import reset_loaded_extensions, set_loaded_extensions
@@ -30,6 +31,9 @@ _MOCKED_MODULE_NAMES = (
 def env():
     """Import the real executor behind conftest's cycle-breaking mock."""
     reset_loaded_extensions()
+    # Load the executor's real dependencies while the cycle-breaking executor stub
+    # is installed. Replacing their parent packages first makes isolated runs fail.
+    importlib.import_module("deerflow.agents.middlewares.audit_context")
     original_modules = {name: sys.modules.get(name) for name in _MOCKED_MODULE_NAMES}
     original_executor = sys.modules.get("deerflow.subagents.executor")
     subagents_pkg = sys.modules.get("deerflow.subagents")
@@ -163,7 +167,11 @@ async def test_subagent_success_emits_shaped_start_and_completed_stop(monkeypatc
         parent_task_id="run-1",
         agent_name="researcher",
     )
-    assert recorder.stops == [(info, TaskOutcome.COMPLETED)]
+    assert info.stop is None
+    [(stopped_info, outcome)] = recorder.stops
+    assert stopped_info == info
+    assert stopped_info.stop == TaskStopDetail(status="completed")
+    assert outcome is TaskOutcome.COMPLETED
     assert recorder.stores[0] is recorder.stores[1]
     assert seen["context"][EXTENSION_TASK_STORE_KEY] is recorder.stores[0]
 
@@ -175,12 +183,14 @@ async def test_subagent_failure_and_cancellation_map_to_distinct_outcomes(monkey
     executor = _executor(env)
 
     async def _fail_before_agent(self, task):
-        raise RuntimeError("build failed")
+        raise RuntimeError("provider error carrying fixture-private-value")
 
     monkeypatch.setattr(env.SubagentExecutor, "_build_initial_state", _fail_before_agent)
     failed = await executor._aexecute("fail")
     assert failed.status is env.SubagentStatus.FAILED
     assert recorder.stops[-1][1] is TaskOutcome.FAILED
+    assert failed.error == "provider error carrying fixture-private-value"
+    assert recorder.stops[-1][0].stop == TaskStopDetail(status="failed", error="Subagent failed")
 
     monkeypatch.setattr(env.SubagentExecutor, "_build_initial_state", _noop_initial_state)
     monkeypatch.setattr(env.SubagentExecutor, "_create_agent", _create_agent_stub())
@@ -194,6 +204,7 @@ async def test_subagent_failure_and_cancellation_map_to_distinct_outcomes(monkey
     assert cancelled.status is env.SubagentStatus.CANCELLED
     assert recorder.stops[-1][1] is TaskOutcome.ABORTED
     assert recorder.stops[-1][0].task_id == "cancel-me"
+    assert recorder.stops[-1][0].stop.status == "cancelled"
 
 
 @pytest.mark.asyncio
@@ -209,7 +220,9 @@ async def test_subagent_base_exception_still_emits_failed_stop(monkeypatch, env)
     with pytest.raises(KeyboardInterrupt):
         await executor._aexecute("stop")
 
-    assert recorder.stops[0][1] is TaskOutcome.FAILED
+    [(stopped, outcome)] = recorder.stops
+    assert outcome is TaskOutcome.FAILED
+    assert stopped.stop == TaskStopDetail(status="failed", error="Subagent failed")
 
 
 @pytest.mark.asyncio

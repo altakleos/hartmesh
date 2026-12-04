@@ -36,6 +36,7 @@ import {
 } from "@/components/ui/select";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { CodeEditor } from "@/components/workspace/code-editor";
+import { hasCeiling } from "@/core/agent-instances/presentation";
 import {
   isArtifactViewPath,
   isArtifactViewRevision,
@@ -94,6 +95,7 @@ import {
 import { ArtifactView } from "./artifact-view";
 import { useArtifacts } from "./context";
 import { PluginArtifactPresentation } from "./plugin-artifact-presentation";
+import { useArtifactSelection } from "./use-artifact-selection";
 
 const WRITE_FILE_PREVIEW_REFRESH_INTERVAL_MS = 3000;
 
@@ -318,24 +320,39 @@ export function ArtifactFileDetail({
   useEffect(() => {
     // The side panel can unmount while its draft/editing state survives.
     // Resuming that edit must restore canonical source without another click.
-    if (installation && (isEditing || isDirty) && !fullContentRequested)
+    if (
+      (installation || truncated) &&
+      (isEditing || isDirty) &&
+      !fullContentRequested
+    )
       loadFullContent();
-  }, [installation, isEditing, isDirty, fullContentRequested, loadFullContent]);
-  const canEdit = canEditOpenedArtifact({
-    filepath,
-    isCodeFile,
-    isWriteFile,
-    isSkillFile,
-    isMock: Boolean(isMock),
-    hasRevision: typeof sha256 === "string" && sha256.length === 64,
-    isStaticWebsite: env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY === "true",
-  });
+  }, [
+    installation,
+    truncated,
+    isEditing,
+    isDirty,
+    fullContentRequested,
+    loadFullContent,
+  ]);
+  const canEdit =
+    !!user &&
+    hasCeiling(user.permissions, "threads:write") &&
+    canEditOpenedArtifact({
+      filepath,
+      isCodeFile,
+      isWriteFile,
+      isSkillFile,
+      isMock: Boolean(isMock),
+      hasRevision: typeof sha256 === "string" && sha256.length === 64,
+      isStaticWebsite: env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY === "true",
+    });
   const editorContent = isDirty ? activeDraft.draftContent : visibleContent;
 
   useEffect(() => {
     if (
       content === undefined ||
       sha256 === undefined ||
+      truncated ||
       isWriteFile ||
       projected
     ) {
@@ -355,6 +372,7 @@ export function ArtifactFileDetail({
     content,
     filepath,
     isWriteFile,
+    truncated,
     projected,
     setDrafts,
     sha256,
@@ -386,6 +404,33 @@ export function ArtifactFileDetail({
           manualViewMode.threadId === threadId
         ? manualViewMode.mode
         : artifactViewState.initialViewMode;
+  const selection = useArtifactSelection({
+    filepath,
+    threadId,
+    ownerId: user?.id,
+    source: editorContent,
+    revision: activeDraft.baselineSha256,
+    enabled:
+      !!user &&
+      !projected &&
+      isCodeFile &&
+      !isWriteFile &&
+      !isSkillFile &&
+      !isMock &&
+      !isLoading &&
+      !error &&
+      !thread.isLoading &&
+      !isSaving &&
+      env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true",
+    editable:
+      canEdit &&
+      !truncated &&
+      !thread.isLoading &&
+      !isSaving &&
+      !activeDraft.conflict &&
+      activeDraft.draftContent === editorContent &&
+      activeDraft.baselineSha256 === sha256,
+  });
   useEffect(() => {
     if (restoredViewMode) {
       setViewMode(restoredViewMode);
@@ -600,10 +645,13 @@ export function ArtifactFileDetail({
                   }
                 }}
               >
-                <ToggleGroupItem value="code">
+                <ToggleGroupItem
+                  value="code"
+                  aria-label={t.artifactPreview.viewSource}
+                >
                   <Code2Icon />
                 </ToggleGroupItem>
-                <ToggleGroupItem value="preview">
+                <ToggleGroupItem value="preview" aria-label={t.common.preview}>
                   <EyeIcon />
                 </ToggleGroupItem>
               </ToggleGroup>
@@ -837,6 +885,7 @@ export function ArtifactFileDetail({
         </div>
       </ArtifactHeader>
       <ArtifactContent className="flex flex-col p-0">
+        {selection.toolbar}
         {truncated && !(sourceView && effectiveViewMode === "preview") && (
           <div className="border-border bg-muted/40 flex shrink-0 items-center justify-between gap-3 border-b px-4 py-2 text-sm">
             <span className="text-muted-foreground">
@@ -996,6 +1045,7 @@ export function ArtifactFileDetail({
                 language={language}
                 scrollKey={filepathFromProps}
                 url={url}
+                onTextSelection={selection.onTextSelection}
               />
             )}
           {isCodeFile &&
@@ -1020,6 +1070,7 @@ export function ArtifactFileDetail({
                   }));
                 }}
                 onSave={() => void handleSave()}
+                onSelectionChange={selection.onSourceSelection}
                 language={language}
               />
             )}

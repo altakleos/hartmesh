@@ -6,7 +6,7 @@ import socket
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from langchain.agents import create_agent
@@ -21,6 +21,7 @@ from deerflow.agents.thread_state import ThreadState
 from deerflow.config.app_config import AppConfig
 from deerflow.config.paths import Paths
 from deerflow.config.sandbox_config import SandboxConfig
+from deerflow.extensions.registry import ExtensionRegistry
 from deerflow.runtime.events.store.memory import MemoryRunEventStore
 from deerflow.runtime.goal import build_goal_state, read_thread_goal, write_thread_goal
 from deerflow.runtime.runs import worker
@@ -51,6 +52,10 @@ class _ToolLoopModel(BaseChatModel):
 
 
 async def _run_until_recursion_cap(tmp_path: Path, *, with_goal: bool) -> dict[str, Any]:
+    observer = SimpleNamespace(on_task_start=AsyncMock(), on_task_stop=AsyncMock())
+    registry = ExtensionRegistry()
+    with registry.attributed_to("test:recursion-cap"):
+        registry.task_lifecycle(observer)
     evaluator_calls: list[Any] = []
     published: list[tuple[str, Any]] = []
 
@@ -89,7 +94,7 @@ async def _run_until_recursion_cap(tmp_path: Path, *, with_goal: bool) -> dict[s
                 bridge,
                 manager,
                 record,
-                ctx=worker.RunContext(checkpointer=saver, event_store=events, app_config=app_config),
+                ctx=worker.RunContext(checkpointer=saver, event_store=events, app_config=app_config, extensions=registry.build()),
                 agent_factory=lambda config: graph,
                 graph_input={"messages": [HumanMessage(content="Write the report in parts.")]},
                 config={"configurable": {"thread_id": record.thread_id}, "recursion_limit": 6},
@@ -101,6 +106,7 @@ async def _run_until_recursion_cap(tmp_path: Path, *, with_goal: bool) -> dict[s
         reset_current_user(token)
     return {
         "record": record,
+        "observer_stop": observer.on_task_stop.await_args.args[2].stop,
         "goal": goal,
         "error_frames": [data for event, data in published if event == "error"],
         "deliveries": [event["content"] for event in recorded if event["event_type"] == "run.delivery"],
@@ -124,6 +130,7 @@ async def test_recursion_cap_reports_a_plain_stop_with_unpresented_outputs(tmp_p
 
     assert record.status == RunStatus.error
     assert record.stop_reason == "recursion_capped"
+    assert result["observer_stop"].error == "Run reached its step limit"
     produced = [f"/mnt/user-data/outputs/part-{n}.md" for n in range(1, result["model_calls"] + 1)]
     assert result["model_calls"] >= 1
     assert record.error == (f"The run stopped at its step limit (recursion_limit=6) before finishing. Created but not presented: {', '.join(produced)}. Send a message to continue.")

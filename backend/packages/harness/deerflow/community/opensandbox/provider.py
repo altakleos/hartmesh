@@ -8,13 +8,16 @@ import ipaddress
 import logging
 import math
 import os
+import re
 import shlex
 import stat
+import sys
 import tempfile
 import threading
 import time
 import unicodedata
 import uuid
+from collections.abc import Mapping
 from datetime import timedelta
 from functools import partial
 from pathlib import Path, PurePosixPath
@@ -43,6 +46,7 @@ DEFAULT_REQUEST_TIMEOUT = 30.0
 DEFAULT_SANDBOX_TIMEOUT = 4 * 60 * 60
 DEFAULT_COMMAND_TIMEOUT = 10 * 60
 _BOOTSTRAP_TIMEOUT = 30.0
+_QUANTITY_RE = re.compile(r"\+?(?P<number>(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+))(?:[eE][+-]?[0-9]+|[KMGTPE]i|[numkMGTPE])?")
 _BOOTSTRAP_COMMAND = "mkdir -p /mnt/user-data/workspace /mnt/user-data/uploads /mnt/user-data/outputs"
 _WINDOWS_RESERVED_NAMES = frozenset({"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"} | {f"{prefix}{digit}" for prefix in ("COM", "LPT") for digit in "123456789¹²³"})
 
@@ -125,6 +129,32 @@ class OpenSandboxProvider(WarmPoolLifecycleMixin[OpenSandboxSandbox], SandboxPro
                 raise ValueError(f"sandbox.{name} must be true or false")
             return value
 
+        def resource_quantity(value: Any) -> str | None:
+            if isinstance(value, str):
+                quantity = value.strip()
+                match = _QUANTITY_RE.fullmatch(quantity)
+                if match and any(digit in "123456789" for digit in match["number"]):
+                    return quantity
+                return None
+            if isinstance(value, int | float) and not isinstance(value, bool) and 0 < value <= sys.float_info.max:
+                return str(value)
+            return None
+
+        def resource_option(name: str) -> dict[str, str] | None:
+            value = option(name)
+            if value is None:
+                return None
+            invalid = ValueError(f"sandbox.{name} must map resource names to positive quantities, e.g. {{cpu: '2', memory: 4Gi}}")
+            if not isinstance(value, Mapping):
+                raise invalid
+            resources: dict[str, str] = {}
+            for key, raw in value.items():
+                quantity = resource_quantity(raw)
+                if not isinstance(key, str) or not key.strip() or quantity is None:
+                    raise invalid
+                resources[key.strip()] = quantity
+            return resources or None
+
         api_key = option("api_key")
         domain = option("domain")
         protocol = option("protocol") or "http"
@@ -160,6 +190,8 @@ class OpenSandboxProvider(WarmPoolLifecycleMixin[OpenSandboxSandbox], SandboxPro
             "environment": environment,
             "replicas": replicas if replicas is not None else self.DEFAULT_REPLICAS,
             "idle_timeout": idle_timeout if idle_timeout is not None else self.DEFAULT_IDLE_TIMEOUT,
+            "resource": resource_option("resource"),
+            "resource_requests": resource_option("resource_requests"),
         }
 
     def _get_sdk(self) -> tuple[type[SandboxSync], type[ConnectionConfigSync], type[RunCommandOpts]]:
@@ -318,6 +350,8 @@ class OpenSandboxProvider(WarmPoolLifecycleMixin[OpenSandboxSandbox], SandboxPro
             ready_timeout=timedelta(seconds=self._config["ready_timeout"]),
             env=self._config["environment"] or None,
             metadata=metadata,
+            resource=self._config["resource"],
+            resource_requests=self._config["resource_requests"],
             connection_config=connection_config,
             secure_access=self._config["secure_access"],
         )

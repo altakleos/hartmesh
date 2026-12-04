@@ -393,6 +393,7 @@ async def _persist_delivery_receipt(
 
 _DELIVERY_INCOMPLETE_ERROR = "Artifact delivery incomplete: no produced output artifact was presented"
 _DELIVERY_RECEIPT_FAILED_ERROR = "Artifact delivery verification failed: terminal delivery receipt could not be persisted"
+_SCHEDULED_GOAL_CLEANUP_FAILED_ERROR = "Scheduled goal cleanup failed"
 _RECURSION_CAPPED_STOP_REASON = "recursion_capped"
 # Stream error frames and the /wait error envelope share one name for a run that
 # ends in error without an exception; the Gateway spells it the same way.
@@ -1352,8 +1353,11 @@ async def _run_agent(
     from deerflow.extensions.notify import (
         lead_task_id,
         lead_task_outcome,
+        lifecycle_goal_verdict,
+        lifecycle_run_metadata,
         notify_task_start,
         notify_task_stop,
+        stopped_task_info,
     )
 
     extensions = ctx.extensions if ctx.extensions is not None else get_loaded_extensions()
@@ -1828,6 +1832,7 @@ async def _run_agent(
                 thread_id=thread_id,
                 kind="lead",
                 agent_name=record.assistant_id,
+                metadata=lifecycle_run_metadata(record.metadata),
             )
             task_store = ExtensionData(task_id)
             # Seed the identity for every hook handed this store, not only
@@ -2781,7 +2786,8 @@ async def _run_agent(
                             deferred_finalization_interrupt = await _await_task_stop_after_host_cancellation(cleanup_task, deferred_finalization_interrupt)
                         except Exception:
                             logger.warning("Could not remove scheduled goal for run %s", run_id, exc_info=True)
-                            await run_manager.set_status(run_id, RunStatus.error, error="Scheduled goal cleanup failed", persist=False)
+                            await run_manager.set_status(run_id, RunStatus.error, error=_SCHEDULED_GOAL_CLEANUP_FAILED_ERROR, persist=False)
+                            terminal_error_frame = {"message": _SCHEDULED_GOAL_CLEANUP_FAILED_ERROR, "name": _RUN_ERROR_NAME}
 
                     if not capture_requested and not record.ownership_lost and (event_store is not None or scheduled_goal is not None or record.rollback_finalization_pending):
                         try:
@@ -2934,7 +2940,14 @@ async def _run_agent(
                             notify_task_stop(
                                 extensions,
                                 task_store,
-                                task_info,
+                                stopped_task_info(
+                                    task_info,
+                                    status=record.status.value,
+                                    has_error=bool(record.error),
+                                    step_limit_reached=record.stop_reason == _RECURSION_CAPPED_STOP_REASON,
+                                    goal_verdict=lifecycle_goal_verdict(record.goal_verdict),
+                                    persisted=not record.ownership_lost and record.terminal_status_persisted,
+                                ),
                                 lead_task_outcome(
                                     aborted=(record.abort_event.is_set() or record.status == RunStatus.interrupted),
                                     succeeded=record.status == RunStatus.success,
@@ -3032,7 +3045,9 @@ async def _run_agent(
                     # The host withdrew this run's I/O authority; publish nothing.
                     pass
                 elif terminal_stream_authorized:
-                    if terminal_error_frame is not None:
+                    # A late cancellation can replace a staged cleanup or delivery
+                    # error. Publish the frame only for the terminal error that won.
+                    if terminal_error_frame is not None and record.status == RunStatus.error and record.error == terminal_error_frame.get("message"):
                         await bridge.publish(
                             run_id,
                             "error",

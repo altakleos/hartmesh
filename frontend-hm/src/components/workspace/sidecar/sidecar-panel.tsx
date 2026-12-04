@@ -12,7 +12,15 @@ import {
   XIcon,
   ZapIcon,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
 import { toast } from "sonner";
 
 import { ConversationEmptyState } from "@/components/ai-elements/conversation";
@@ -48,6 +56,10 @@ import {
   DropdownMenuGroup,
   DropdownMenuLabel,
 } from "@/components/ui/dropdown-menu";
+import {
+  isArtifactRewriteClarification,
+  type ArtifactSelectionEdit,
+} from "@/core/artifacts/selection";
 import { useFileActionLifetime } from "@/core/file-areas/file-action-lifetime";
 import { useI18n } from "@/core/i18n/hooks";
 import {
@@ -63,6 +75,7 @@ import {
   buildParentConversationContext,
   buildReferenceMessageMetadata,
   buildSidecarContextPrompt,
+  isSameSidecarContext,
 } from "@/core/sidecar";
 import { createSidecarThread } from "@/core/sidecar/api";
 import {
@@ -100,6 +113,7 @@ import { useThread as useParentThread } from "../messages/context";
 import { ModeHoverGuide } from "../mode-hover-guide";
 import { Tooltip } from "../tooltip";
 
+import { ArtifactRewriteReview } from "./artifact-rewrite-review";
 import { type SidecarReference, useSidecar } from "./context";
 import { ReferenceAttachmentSummary } from "./reference-attachments";
 
@@ -132,6 +146,10 @@ function promptMessageFiles(message: PromptInputMessage) {
 export function SidecarPanel({ className }: { className?: string }) {
   const { t } = useI18n();
   const sidecar = useSidecar();
+  const currentSidecar = useRef(sidecar);
+  useLayoutEffect(() => {
+    currentSidecar.current = sidecar;
+  }, [sidecar]);
   const { thread: parentThread } = useParentThread();
   const [localSettings] = useLocalSettings();
   const {
@@ -156,9 +174,25 @@ export function SidecarPanel({ className }: { className?: string }) {
       mounted.current = false;
     };
   }, []);
+  const canSend = useCallback(
+    (parentId: string, edit: ArtifactSelectionEdit | null) => {
+      const current = currentSidecar.current;
+      return (
+        mounted.current &&
+        deleteLifetime.active &&
+        current.parentThreadId === parentId &&
+        (!edit || (current.open && current.artifactEdit?.id === edit.id))
+      );
+    },
+    [deleteLifetime],
+  );
   const [queuedSubmit, setQueuedSubmit] = useState<{
+    parentId: string;
+    targetId: string;
     message: PromptInputMessage;
     references: SidecarReference[];
+    artifactEdit: ArtifactSelectionEdit | null;
+    onSent: () => void;
   } | null>(null);
   const { data: uploadLimits } = useUploadLimits(
     sidecar.sidecarThreadId ?? sidecar.parentThreadId,
@@ -309,11 +343,15 @@ export function SidecarPanel({ className }: { className?: string }) {
   );
 
   const ensureSidecarThread = useCallback(
-    async (references: SidecarReference[]) => {
+    async (
+      references: SidecarReference[],
+      edit: ArtifactSelectionEdit | null,
+    ) => {
       if (sidecar.sidecarThreadId) {
         return sidecar.sidecarThreadId;
       }
       const restoredThreadId = await sidecar.restoreSidecarThread();
+      if (!canSend(sidecar.parentThreadId, edit)) return null;
       if (restoredThreadId) {
         return restoredThreadId;
       }
@@ -326,13 +364,19 @@ export function SidecarPanel({ className }: { className?: string }) {
           parentThreadId: sidecar.parentThreadId,
           context: references.map((reference) => reference.context),
         });
+        const activeId = currentSidecar.current.sidecarThreadId;
+        if (
+          !canSend(sidecar.parentThreadId, null) ||
+          (activeId && activeId !== created.thread_id)
+        )
+          return null;
         sidecar.setSidecarThreadId(created.thread_id);
         return created.thread_id;
       } finally {
         setCreatingThread(false);
       }
     },
-    [sidecar, t.sidecar.noContext],
+    [sidecar, canSend, t.sidecar.noContext],
   );
 
   const submitToSidecarThread = useCallback(
@@ -340,19 +384,38 @@ export function SidecarPanel({ className }: { className?: string }) {
       threadId: string,
       message: PromptInputMessage,
       references: SidecarReference[],
+      artifactEdit: ArtifactSelectionEdit | null,
       onSent?: () => void,
       additionalKwargs?: Record<string, unknown>,
     ) => {
+      if (
+        !canSend(sidecar.parentThreadId, artifactEdit) ||
+        currentSidecar.current.sidecarThreadId !== threadId
+      )
+        return;
       if (modelSubmitError || !selectedModel)
         throw new Error(modelSubmitError ?? t.inputBox.modelsUnavailable);
-      const contexts = references.map((reference) => reference.context);
+      const referencedContexts = references.map(
+        (reference) => reference.context,
+      );
+      const contexts = artifactEdit
+        ? [
+            artifactEdit.context,
+            ...referencedContexts.filter(
+              (context) => !isSameSidecarContext(context, artifactEdit.context),
+            ),
+          ]
+        : referencedContexts;
       const parentConversation = buildParentConversationContext(
         parentThread.messages,
       );
-      const hiddenContextPrompt =
+      let hiddenContextPrompt =
         contexts.length > 0 || parentConversation.length > 0
           ? buildSidecarContextPrompt(contexts, { parentConversation })
           : null;
+      if (artifactEdit) {
+        hiddenContextPrompt = `${hiddenContextPrompt ?? ""}\n\nRewrite only the first referenced passage (the artifact selection) according to the user's request. Other references provide context. Return the replacement text itself, without explanations or an enclosing code fence. Preserve surrounding Markdown structure when relevant. The user will review the replacement and apply it to the original file's draft; do not write or recreate that file in this side chat.`;
+      }
       await sendMessage(threadId, message, undefined, {
         modelContext: {
           model_name: selectedModel.name,
@@ -369,6 +432,7 @@ export function SidecarPanel({ className }: { className?: string }) {
           : [],
         additionalKwargs: {
           sidecar_visible_message: true,
+          ...(artifactEdit ? { artifact_selection_edit: artifactEdit.id } : {}),
           ...(contexts.length > 0
             ? buildReferenceMessageMetadata(contexts)
             : {}),
@@ -379,6 +443,7 @@ export function SidecarPanel({ className }: { className?: string }) {
     },
     [
       parentThread.messages,
+      canSend,
       sendMessage,
       sidecar.parentThreadId,
       sidecar.context,
@@ -396,6 +461,7 @@ export function SidecarPanel({ className }: { className?: string }) {
 
       let sent = false;
       const pendingReferences = [...sidecar.activeReferences];
+      const edit = sidecar.artifactEdit;
       await submitToSidecarThread(
         sidecar.sidecarThreadId,
         {
@@ -403,6 +469,14 @@ export function SidecarPanel({ className }: { className?: string }) {
           files: [],
         },
         pendingReferences,
+        edit &&
+          isArtifactRewriteClarification(
+            thread.messages,
+            edit.id,
+            request.request_id,
+          )
+          ? edit
+          : null,
         () => {
           sent = true;
           if (pendingReferences.length > 0) {
@@ -416,18 +490,21 @@ export function SidecarPanel({ className }: { className?: string }) {
       );
       return sent;
     },
-    [sidecar, submitToSidecarThread],
+    [sidecar, submitToSidecarThread, thread.messages],
   );
 
   useEffect(() => {
+    if (!queuedSubmit) return;
     if (
-      !queuedSubmit ||
-      !sidecar.sidecarThreadId ||
-      thread.isLoading ||
-      modelSubmitError
+      !canSend(queuedSubmit.parentId, queuedSubmit.artifactEdit) ||
+      (sidecar.sidecarThreadId !== null &&
+        sidecar.sidecarThreadId !== queuedSubmit.targetId)
     ) {
+      setQueuedSubmit(null);
       return;
     }
+    if (!sidecar.sidecarThreadId || thread.isLoading || modelSubmitError)
+      return;
 
     const nextSubmit = queuedSubmit;
     setQueuedSubmit(null);
@@ -435,13 +512,8 @@ export function SidecarPanel({ className }: { className?: string }) {
       sidecar.sidecarThreadId,
       nextSubmit.message,
       nextSubmit.references,
-      // Clear references only once the send genuinely proceeds; a send dropped
-      // by the in-flight guard leaves them attached instead of losing them.
-      () => {
-        if (nextSubmit.references.length > 0) {
-          sidecar.clearActiveReferences();
-        }
-      },
+      nextSubmit.artifactEdit,
+      nextSubmit.onSent,
     ).catch((error) => {
       toast.error(
         error instanceof Error ? error.message : t.sidecar.sendFailed,
@@ -449,6 +521,7 @@ export function SidecarPanel({ className }: { className?: string }) {
     });
   }, [
     queuedSubmit,
+    canSend,
     modelSubmitError,
     sidecar,
     sidecar.sidecarThreadId,
@@ -458,7 +531,7 @@ export function SidecarPanel({ className }: { className?: string }) {
   ]);
 
   const handleSubmit = useCallback(
-    async (message: PromptInputMessage) => {
+    async (message: PromptInputMessage, event: FormEvent<HTMLFormElement>) => {
       const text = message.text.trim();
       const files = promptMessageFiles(message);
       if ((!text && message.files.length === 0) || disabled) {
@@ -475,10 +548,30 @@ export function SidecarPanel({ className }: { className?: string }) {
       }
 
       const pendingReferences = [...sidecar.activeReferences];
+      const edit = sidecar.artifactEdit;
+      const submitter = (event.nativeEvent as SubmitEvent).submitter;
+      const artifactEdit =
+        submitter?.getAttribute("value") === "rewrite" ? edit : null;
+      const onSent = () => {
+        if (pendingReferences.length > 0) sidecar.clearActiveReferences();
+        if (edit && !artifactEdit) sidecar.clearArtifactEdit(edit.id);
+      };
       try {
         if (!sidecar.sidecarThreadId) {
-          await ensureSidecarThread(pendingReferences);
-          setQueuedSubmit({ message, references: pendingReferences });
+          const targetId = await ensureSidecarThread(
+            pendingReferences,
+            artifactEdit,
+          );
+          if (!targetId || !canSend(sidecar.parentThreadId, artifactEdit))
+            return;
+          setQueuedSubmit({
+            targetId,
+            parentId: sidecar.parentThreadId,
+            message,
+            references: pendingReferences,
+            artifactEdit,
+            onSent,
+          });
           return;
         }
 
@@ -486,11 +579,8 @@ export function SidecarPanel({ className }: { className?: string }) {
           sidecar.sidecarThreadId,
           message,
           pendingReferences,
-          () => {
-            if (pendingReferences.length > 0) {
-              sidecar.clearActiveReferences();
-            }
-          },
+          artifactEdit,
+          onSent,
         );
       } catch (error) {
         toast.error(
@@ -500,6 +590,7 @@ export function SidecarPanel({ className }: { className?: string }) {
     },
     [
       disabled,
+      canSend,
       modelSubmitError,
       ensureSidecarThread,
       reportUploadLimitViolations,
@@ -510,11 +601,16 @@ export function SidecarPanel({ className }: { className?: string }) {
     ],
   );
 
-  const discardDraftAndClose = useCallback(() => {
+  const clearSelectedReferences = useCallback(() => {
+    sidecar.clearArtifactEdit();
     sidecar.clearActiveReferences();
+  }, [sidecar]);
+
+  const discardDraftAndClose = useCallback(() => {
+    clearSelectedReferences();
     sidecar.setSidecarThreadId(null);
     sidecar.close();
-  }, [sidecar]);
+  }, [clearSelectedReferences, sidecar]);
 
   const handleDelete = useCallback(async () => {
     if (deleteInFlight.current || !deleteLifetime.active) return;
@@ -627,6 +723,15 @@ export function SidecarPanel({ className }: { className?: string }) {
         )}
       </div>
 
+      {sidecar.artifactEdit && (
+        <ArtifactRewriteReview
+          key={sidecar.artifactEdit.id}
+          edit={sidecar.artifactEdit}
+          messages={thread.messages}
+          disabled={disabled || !!thread.error || parentThread.isLoading}
+          onCancel={() => sidecar.clearArtifactEdit()}
+        />
+      )}
       <div className="bg-background/95 shrink-0 px-3 pt-3 pb-4 sm:px-4">
         {modelSubmitError && (
           <div
@@ -666,7 +771,7 @@ export function SidecarPanel({ className }: { className?: string }) {
                 <ReferenceAttachmentSummary
                   references={sidecar.activeReferences}
                   testId="sidecar-reference-attachment"
-                  onClear={() => sidecar.clearActiveReferences()}
+                  onClear={clearSelectedReferences}
                 />
               )}
             </PromptInputHeader>
@@ -708,6 +813,16 @@ export function SidecarPanel({ className }: { className?: string }) {
                     variant="outline"
                   />
                 </Tooltip>
+                {sidecar.artifactEdit && (
+                  <Button
+                    type="submit"
+                    value="rewrite"
+                    size="sm"
+                    disabled={disabled}
+                  >
+                    {t.artifactSelection.rewrite}
+                  </Button>
+                )}
               </PromptInputTools>
             </PromptInputFooter>
           </PromptInput>

@@ -175,7 +175,7 @@ function mockMessageRunId(message: unknown, fallback: string) {
   return fallback;
 }
 
-function visibleRunInputMessages(route: Route) {
+export function visibleRunInputMessages(route: Route) {
   try {
     const body = route.request().postDataJSON() as {
       input?: { messages?: unknown[] };
@@ -1729,6 +1729,11 @@ export function mockLangGraphAPI(page: Page, options?: MockAPIOptions) {
       body: JSON.stringify({ detail: "Agent not found" }),
     });
   });
+  return {
+    getThread: (id: string) =>
+      threads.find((thread) => thread.thread_id === id),
+    upsertThread,
+  };
 }
 
 // ---------------------------------------------------------------------------
