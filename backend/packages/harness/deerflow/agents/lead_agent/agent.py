@@ -998,6 +998,7 @@ _INVENTORY_STATE_KEYS = _PRESENTATION_STATE_KEYS | frozenset(
         # Queue/Steer receipts (#7729), written only by run-input control, which
         # an output-captured run never opens: auxiliary, never a presentation fragment.
         "applied_run_inputs",
+        # Both channels qualify a resume and stay out of captured presentations.
         LOOP_CAP_STATE_KEY,
         IMPORTED_HISTORY_CHANNEL,
     }

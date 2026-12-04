@@ -58,6 +58,13 @@ identify which rows have implementation and test evidence.
    workflow example's five-second deadline on local disk. Its 71 tests passed
    with the local test process's sync-disabling preload. CI runs without that
    preload and supplies the ordinary filesystem qualification.
+   Hosted blocking-I/O tests subsequently exposed three file-inventory and
+   Telegram delivery failures. The first-party graph included the new private
+   `loop_cap` checkpoint channel, so HartMesh's closed list of known state
+   fields refused to issue a capture profile. Recognize this exact middleware
+   field as auxiliary. Presentation still uses its existing four carriers, and
+   unknown fields and middleware continue to disqualify capture. The ordinary
+   and named-agent assemblies now qualify in full and delta mode.
 3. **Runtime, sandbox tools, channels and voice (rows 33–108).** The upstream
    parent is `1dafd8a3b45fbb9b98ca13ab3291c8f432bc81ed` and the reference
    frontend tree is `943dbb8268d4bd1e686a769fa5bbe44faaf8141b`. The
@@ -72,6 +79,9 @@ identify which rows have implementation and test evidence.
    Independent review reproduced a run marked successful when provider failure
    followed a replay checkpoint. Freeze prior message IDs at the initial replay
    boundary. The mixed-order SQL fixture now creates only its own run tables.
+   The release descriptor records result-aware loop detection, reads refreshed
+   after writes and the existing per-tool cap. The release identity regression
+   failed before this correction. All 370 release policy and loop checks passed.
    Worker rollback, Goal and recursion tests passed 194 cases. The two
    previously order-dependent SQLite tests passed together. The entire
    200-case selection passed both on normal disk and with the local sync shim.
