@@ -7,6 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.2.0+hartmesh.96] - 2026-12-04
+
+### Conversations, runs and files
+
+- The web app refreshes chat notifications and improves the artifact viewer
+  and schedule controls.
+- Resuming a run or regenerating a reply verifies that the user still has
+  access to the conversation and its stored state. If a participant loses
+  access while waiting for a run, the Gateway withholds the result.
+- Starting a chat with an attachment checks access to the source file before
+  creating the draft. Previously selected skills are checked again before use.
+- Managed storage verifies file contents even when the file size is unchanged.
+  Retention protects files on managed project shelves.
+
+### Deployment and upgrades
+
+- Gateway startup, shutdown and recovery handle interrupted streams and
+  temporarily unavailable storage more reliably.
+- The Compose profile supports a bundled PostgreSQL database with a
+  database-scoped login. Configuration diagnostics omit secret values.
+- Before upgrading from .95, take a snapshot of the data disk and keep the
+  installation's configuration and wrapping key. Restore the snapshot and
+  the .95 bundle if you need to roll back.
+
+### Schema changes
+
+No database schema changes since v2.2.0+hartmesh.95.
+
 ## [2.2.0+hartmesh.95] - 2026-12-04
 
 ### Use your own accounts in a synth
