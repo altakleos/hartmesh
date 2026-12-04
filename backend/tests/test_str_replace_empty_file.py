@@ -16,6 +16,9 @@ boundary and rewrote the file while still returning ``"OK"``. An empty
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
+from deerflow.constants import READ_BEFORE_WRITE_ELISION_PLACEHOLDER_TEMPLATE, WRITE_ELISION_PLACEHOLDER_TEMPLATE
 from deerflow.sandbox.local.local_sandbox import LocalSandbox
 from deerflow.sandbox.tools import str_replace_tool
 
@@ -59,6 +62,16 @@ def _str_replace(
     return result, target.read_text(encoding="utf-8")
 
 
+def test_failed_read_text_is_never_written_as_file_content(tmp_path, monkeypatch):
+    from deerflow.sandbox.read_file_contract import SandboxReadFailure
+
+    failure = SandboxReadFailure("Error: file not found or unreadable", OSError("failed to read"))
+    monkeypatch.setattr(LocalSandbox, "read_file", lambda *_args: failure)
+    result, retained = _str_replace(tmp_path, monkeypatch, old_str="not found", content="original")
+    assert result == str(failure)
+    assert retained == "original"
+
+
 def test_empty_file_with_non_empty_old_str_reports_not_found(tmp_path, monkeypatch) -> None:
     result, _ = _str_replace(tmp_path, monkeypatch, old_str="something")
     assert result.startswith("Error: String to replace not found in file")
@@ -85,3 +98,15 @@ def test_non_empty_file_with_empty_old_str_and_replace_all_is_a_no_op(tmp_path, 
     result, after = _str_replace(tmp_path, monkeypatch, old_str="", new_str="X", content=source, replace_all=True)
     assert result == "OK"
     assert after == source
+
+
+@pytest.mark.parametrize(
+    "placeholder",
+    [READ_BEFORE_WRITE_ELISION_PLACEHOLDER_TEMPLATE.format(chars=512, tool_name="str_replace"), WRITE_ELISION_PLACEHOLDER_TEMPLATE.format(chars=512)],
+    ids=["read-before-write", "tool-output-budget"],
+)
+def test_str_replace_can_remove_a_stored_placeholder(tmp_path, monkeypatch, placeholder: str) -> None:
+    result, after = _str_replace(tmp_path, monkeypatch, old_str=placeholder, new_str="", content=f"before\n{placeholder}\nafter\n")
+
+    assert result == "OK"
+    assert after == "before\n\nafter\n"

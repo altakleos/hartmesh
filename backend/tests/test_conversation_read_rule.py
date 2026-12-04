@@ -23,6 +23,7 @@ from deerflow.persistence.agent_instances.model import AgentConversationParticip
 from deerflow.persistence.base import Base
 from deerflow.persistence.run.model import RunChangeClockRow, RunRow
 from deerflow.persistence.run.sql import RunRepository
+from deerflow.persistence.subagent_batches import SubagentBatchItemRow, SubagentBatchRow
 from deerflow.runtime.run_origin import DEERFLOW_ORIGIN_KEY, make_origin
 from deerflow.runtime.runs.manager import RunManager
 
@@ -73,6 +74,31 @@ async def told(case, monkeypatch, *, kind="conversation"):
         (await session.get(RunRow, "finished")).total_tokens = 7
     await case.app.state.run_event_store.put(thread_id=chat, run_id="finished", category="message", event_type="llm.ai.response", content={"type": "ai", "id": "answer", "content": "Anna earns 90"})
     return chat, "finished"
+
+
+async def record_console_batch_usage(case, thread_id):
+    """One legacy unscoped batch attempt charged to Bob on this conversation."""
+    async with case.sf.begin() as session:
+        conn = await session.connection()
+        await conn.run_sync(Base.metadata.create_all, tables=[SubagentBatchRow.__table__, SubagentBatchItemRow.__table__])
+        session.add(
+            SubagentBatchRow(
+                id="batch",
+                user_id=BOB.subject_id,
+                thread_id=thread_id,
+                submission_key="submission",
+                title="Check",
+                subagent_type="general-purpose",
+                status="completed",
+                total_items=1,
+                max_live_items=1,
+                max_running_items=1,
+                max_attempts=1,
+                execution_spec={},
+            )
+        )
+        await session.flush()
+        session.add(SubagentBatchItemRow(id="item", batch_id="batch", item_key="check", position=0, prompt="Check", status="succeeded", attempt=1, model_name="m", token_usage={"total_tokens": 3}))
 
 
 class MessageScan:
@@ -305,6 +331,7 @@ async def test_no_list_search_count_or_number_shows_it_to_a_person_outside_it(in
         case.app.include_router(module.router)
     case.app.state.extensions = SimpleNamespace(workspace_search_providers=(("test", MessageScan()),))
     chat, _run = await told(case, monkeypatch)
+    await record_console_batch_usage(case, chat)
     person = await outside(case, chat, outsider)
     async with case.client(person) as client:
         for body in ({}, {"query": "Salar"}, {"status": "idle"}, {"metadata": {}}, {"archived": False}):
@@ -326,7 +353,7 @@ async def test_no_list_search_count_or_number_shows_it_to_a_person_outside_it(in
         stats = (await client.get("/api/console/stats")).json()
         assert [stats[name] for name in ("total_runs", "active_runs", "failed_runs", "total_threads", "total_tokens")] == [0, 0, 0, 0, 0]
         usage = (await client.get("/api/console/usage")).json()
-        assert (usage["total_tokens"], usage["total_runs"], usage["by_model"]) == (0, 0, {})
+        assert (usage["total_tokens"], usage["total_runs"], usage["total_batch_items"], usage["by_model"]) == (0, 0, 0, {})
         for params in ({}, {"cursor": "0:", "limit": 1}):
             assert (await client.get("/api/thread-activity", params=params)).json() == {"cursor": "0:", "threads": [], "truncated": False, "read_version": 0}
 
@@ -371,6 +398,7 @@ async def test_the_person_in_it_finds_it_in_every_one_of_those_places(instances,
         case.app.include_router(module.router)
     case.app.state.extensions = SimpleNamespace(workspace_search_providers=(("test", MessageScan()),))
     chat, run_id = await told(case, monkeypatch)
+    await record_console_batch_usage(case, chat)
     async with case.client(BOB) as client:
         assert [row["thread_id"] for row in (await client.post("/api/threads/search", json={"query": "Salar"})).json()] == [chat]
         assert [row["thread_id"] for row in (await client.post("/api/search", json={"query": "Salaries", "types": ["thread"]})).json()["items"]] == [chat]
@@ -379,8 +407,9 @@ async def test_the_person_in_it_finds_it_in_every_one_of_those_places(instances,
         assert (await client.get(f"/api/agent-instances/{case.agent.id}")).json()["activity"]["open_conversations"] == 1
         assert [(row["run_id"], row["thread_title"]) for row in (await client.get("/api/console/runs")).json()["runs"]] == [(run_id, "Salaries")]
         stats = (await client.get("/api/console/stats")).json()
-        assert (stats["total_runs"], stats["total_threads"], stats["total_tokens"]) == (1, 1, 7)
-        assert (await client.get("/api/console/usage")).json()["total_runs"] == 1
+        assert (stats["total_runs"], stats["total_threads"], stats["total_tokens"]) == (1, 1, 10)
+        usage = (await client.get("/api/console/usage")).json()
+        assert (usage["total_runs"], usage["total_batch_items"], usage["total_tokens"]) == (1, 1, 10)
         assert [item["thread_id"] for item in (await client.get("/api/thread-activity", params={"cursor": "0:"})).json()["threads"]] == [chat]
     # Added later, Carol reads all of it, also the replies that answered Bob.
     await case.add(BOB, chat, CAROL)
@@ -389,6 +418,8 @@ async def test_the_person_in_it_finds_it_in_every_one_of_those_places(instances,
             found = (await client.get(url)).json()
             assert "Anna earns 90" in json.dumps(found), url
         assert [row["run_id"] for row in (await client.get(f"/api/threads/{chat}/runs")).json()] == [run_id]
+        usage = (await client.get("/api/console/usage")).json()
+        assert (usage["total_runs"], usage["total_batch_items"], usage["total_tokens"]) == (0, 0, 0)
 
 
 @pytest.mark.asyncio
@@ -739,30 +770,80 @@ async def test_completed_run_evidence_granted_on_a_person_follows_the_read_rule(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("route", ["thread", "stateless"])
-async def test_a_reply_waited_for_is_not_given_to_a_person_who_left_while_it_ran(instances, monkeypatch, route):
+@pytest.mark.parametrize(
+    ("route", "leave_when"),
+    [
+        ("thread", "wait"),
+        ("stateless", "wait"),
+        ("thread", "checkpoint"),
+        ("stateless", "checkpoint"),
+        ("thread", "empty-checkpoint"),
+        ("stateless", "empty-checkpoint"),
+        ("thread", "failed-checkpoint"),
+        ("stateless", "failed-checkpoint"),
+        ("thread", "durable-status"),
+        ("thread", "joined-durable-status"),
+    ],
+)
+async def test_a_reply_waited_for_is_not_given_to_a_person_who_left_while_it_ran(instances, monkeypatch, route, leave_when):
     from app.gateway.routers import runs, thread_runs
+    from app.gateway.services import RunStart
     from deerflow.runtime.runs.schemas import RunStatus
 
     case = await people_case(instances, monkeypatch)
     chat = await case.conversation(BOB)
-    await join(case.sf, {"thread_id": chat}, CAROL)
-    case.app.state.stream_bridge = SimpleNamespace(supports_cross_process=False)
+    reused = leave_when in {"durable-status", "joined-durable-status"}
+    joined = leave_when == "joined-durable-status"
+    checks = []
+
+    async def leave():
+        await join(case.sf, {"thread_id": chat}, BOB, left=True)
 
     async def started(body, thread_id, request, **_):
-        await join(case.sf, {"thread_id": chat}, BOB, left=True)
-        return SimpleNamespace(run_id="reply", task=None, status=RunStatus.success, error=None, idempotency_reused=False, store_only=False)
+        assert thread_id == chat
+        checks.append("admission")
+        record = SimpleNamespace(run_id="reply", task=object() if leave_when == "wait" else None, status=RunStatus.success, error=None, store_only=reused)
+        return RunStart(record, created=not reused, reused=reused)
+
+    async def wait(bridge, record, request, manager, *, apply_on_disconnect):
+        assert apply_on_disconnect is (not reused)
+        checks.append("wait")
+        if leave_when == "wait":
+            await leave()
+        return True
+
+    async def stored(run_id):
+        assert run_id == "reply"
+        checks.append("durable-status")
+        await leave()
+        return {"status": "error", "error": "private run error"}
+
+    async def checkpoint(_config):
+        checks.append("checkpoint")
+        await leave()
+        if leave_when == "failed-checkpoint":
+            raise OSError("checkpoint unavailable")
+        config = {} if leave_when == "empty-checkpoint" else {"configurable": {"checkpoint_id": "answer"}}
+        return SimpleNamespace(config=config, values={"messages": []})
 
     async def state(*_args, **_kwargs):
-        raise AssertionError("the state is read for a person outside the conversation")
+        return SimpleNamespace(aget=checkpoint), {}
 
-    for module in (runs, thread_runs):
-        monkeypatch.setattr(module, "start_run", started)
-        monkeypatch.setattr(module, "abuild_checkpoint_state_accessor", state)
+    case.app.state.run_manager = SimpleNamespace(_store=SimpleNamespace(get=stored))
+    case.app.state.stream_bridge = SimpleNamespace(supports_cross_process=joined)
+    module = thread_runs if route == "thread" else runs
+    monkeypatch.setattr(module, "start_run_reporting_reuse", started)
+    monkeypatch.setattr(module, "wait_for_run_completion", wait)
+    monkeypatch.setattr(module, "abuild_checkpoint_state_accessor", state)
     body = {"input": {"messages": [{"role": "user", "content": "hi"}]}}
     if route == "stateless":
         body["config"] = {"configurable": {"thread_id": chat}}
     async with case.client(BOB) as client:
         client.cookies.set("csrf_token", "token")
         answer = await client.post(f"/api/threads/{chat}/runs/wait" if route == "thread" else "/api/runs/wait", json=body, headers={"X-CSRF-Token": "token"})
+
+    if reused:
+        assert checks == (["admission", "wait", "durable-status"] if joined else ["admission", "durable-status"])
+    else:
+        assert checks == ["admission", "wait" if leave_when == "wait" else "checkpoint"]
     assert (answer.status_code, answer.content) == (404, UNAVAILABLE)

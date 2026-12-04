@@ -349,6 +349,17 @@ that same run still end with `end`. Stateless `/api/langgraph/runs/stream`
 does not accept this header and keeps the existing missing-stream close of
 `end`; the `gap` signal is only on a thread-scoped creating retry.
 
+`on_disconnect` governs the creating request of `/runs/stream` and `/runs/wait`,
+thread-scoped and stateless. With the default `cancel`, the Gateway interrupts
+the run once when the client closes the connection before the run ends, for
+example after a client or proxy read timeout, so a retry on the same thread is
+admitted once the cancellation completes. The run can read `interrupted` while
+it is still finalizing, so a retry may briefly get 409; back off and retry.
+`continue` keeps the run going; read
+its result from the run record and thread state. A run that ends first is never
+cancelled. Observer joins never cancel. Neither does a `/runs/wait` retry with
+the same `Idempotency-Key`, whether the run is on this worker or another.
+
 **Request Body:**
 ```json
 {
@@ -1199,9 +1210,9 @@ subject to both source-name and target-name deployment disable settings. Their
 origin survives edits and rollback; provider upgrades preserve private bytes.
 
 An archive that is not a valid skill returns `400`, for example one with unsafe
-or conflicting member paths, invalid frontmatter, a member CRC-32 mismatch found
-during extraction, or a `SKILL.md` that is missing or is not a file. A skill name
-that already exists returns `409`.
+or conflicting member paths, invalid frontmatter, a damaged, encrypted, or
+unsupported archive member found during extraction, or a `SKILL.md` that is
+missing or is not a file. A skill name that already exists returns `409`.
 
 #### Upload and Install Skill
 
@@ -1641,6 +1652,26 @@ The `projects` config-block knobs the UI needs for client-side validation. Requi
 
 Values come from `projects.instructions_max_bytes` and `projects.trash_retention_days` in `config.yaml`; the documented defaults apply when the block is absent.
 
+#### Update project instructions
+
+```http
+PATCH /api/projects/{project_id}
+```
+
+```json
+{
+  "instructions": "Use metric units. Include a summary.",
+  "expected_instructions": "Use metric units."
+}
+```
+
+Requires `projects:write`. Send the exact instructions the draft was based on,
+including `""` if they were empty. If the saved text has changed, the gateway
+returns `409` and applies none of the fields in the request. Read the current
+project, merge the changes and retry with the newly reviewed text as
+`expected_instructions`. Omitting this optional field keeps the existing
+unconditional update behavior.
+
 ### Project Documents
 
 Per-project document shelf (Projects Phase 2). All routes fail closed: a missing or foreign project/document is `404` (never `403`); uploads and individual trash require an active project — archived projects answer `404` for those while keeping reads; a memory-backend deployment answers `503` `"Projects not available"`. Trashed rows are invisible to every route.
@@ -1840,6 +1871,10 @@ section, with `enabled`, `bots` (`ready` or `unavailable`), `reason`, `voice`
 Owner-scoped task management for `/workspace/scheduled-tasks`. Reads need
 `threads:read`; mutations need `threads:write`, and create, update, resume and
 trigger also need `runs:create`.
+
+Schedule edits, changes to either limit (`end_at` or `max_runs`), and resumes
+can return `409 task_changed` if another writer changes the schedule, status,
+next occurrence or either limit after validation. Reload the task and retry.
 
 ```http
 GET    /api/scheduled-tasks

@@ -2592,6 +2592,7 @@ async def _run_agent(
 
         # 8. Final status
         await _ensure_stream_producer_lease()
+        stop_reason = runtime_ctx.get("stop_reason")
         if record.abort_event.is_set():
             await _finish_cancellation(record.abort_action)
         elif llm_error_fallback_message or (journal is not None and journal.had_llm_error_fallback):
@@ -2606,12 +2607,19 @@ async def _run_agent(
                 error_msg = journal.llm_error_fallback_message
             error_reason = getattr(llm_error_fallback_message, "reason", None)
             error_msg = error_msg or "LLM provider failed after retries"
+            if stop_reason in GOAL_RUN_HARD_STOP_REASONS:
+                from deerflow.sandbox.lease import cancel_sandbox_execution_lease_async
+
+                try:
+                    await cancel_sandbox_execution_lease_async(runtime_ctx)
+                except Exception:
+                    logger.warning("Failed to stop commands after provider fallback for run %s", run_id, exc_info=True)
             await _ensure_finalizing_before_edit_failure(run_manager, record)
             cancel_action = await run_manager.set_status_if_not_cancelled(
                 run_id,
                 RunStatus.error,
                 error=error_msg,
-                stop_reason=MODEL_REFUSED_STOP_REASON if error_reason in MODEL_REFUSED_ERROR_REASONS else None,
+                stop_reason=stop_reason if stop_reason in GOAL_RUN_HARD_STOP_REASONS else MODEL_REFUSED_STOP_REASON if error_reason in MODEL_REFUSED_ERROR_REASONS else None,
                 **terminal_status_kwargs,
             )
             if cancel_action is not None:
@@ -2632,7 +2640,6 @@ async def _run_agent(
             # reason to a dedicated runtime.context channel, and the worker
             # collects the most severe / first / all reasons) instead of each
             # guard writing directly to the same key.
-            stop_reason = runtime_context.get("stop_reason") if runtime_context is not None else None
             if stop_reason in GOAL_RUN_HARD_STOP_REASONS:
                 from deerflow.sandbox.lease import cancel_sandbox_execution_lease_async
 
@@ -2702,8 +2709,9 @@ async def _run_agent(
             logger.warning("Failed to stop commands after run failure", exc_info=True)
         checkpoint_resume_rejected = isinstance(exc, CheckpointResumeRejected)
         error_msg = f"{exc}"
-        stop_status_kwargs: dict[str, Any] = {}
-        if isinstance(exc, GraphRecursionError) and evidence_execution_started:
+        guard_reason = (runtime_ctx or {}).get("stop_reason") if evidence_execution_started else None
+        stop_status_kwargs: dict[str, Any] = {"stop_reason": guard_reason} if guard_reason in GOAL_RUN_HARD_STOP_REASONS else {}
+        if isinstance(exc, GraphRecursionError) and evidence_execution_started and not stop_status_kwargs:
             # The run used up its step budget: an expected stop, not a crash.
             # Report it plainly with the outputs it never presented, and stand
             # the goal down without an evaluator call.

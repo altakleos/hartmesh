@@ -224,7 +224,7 @@ async def continue_conversation(request: Request, publication_id: str, body: Con
                 if isinstance(answerer, AgentAnswerer):
                     record, execution = await _agent_destination(request, body, snapshot, answerer, thread_id)
                 else:
-                    record = await _create_thread_locked(ThreadCreateRequest(thread_id=thread_id), request, thread_id, exact_owner=owner)
+                    record = await _create_thread_locked(ThreadCreateRequest(thread_id=thread_id), request, thread_id, exact_owner=owner, reservation=reservation.record if reservation is not None else None)
                 scope = await conversation_scope(request, thread_id)
                 if scope[0] != ("agent" if execution else "ordinary"):
                     raise HTTPException(404, "Thread not found")

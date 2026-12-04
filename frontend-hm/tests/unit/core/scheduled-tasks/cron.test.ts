@@ -4,6 +4,7 @@ import {
   describeSchedule,
   parseCron,
   serializeCron,
+  storedScheduleSpec,
   utcToZonedLocalInput,
   zonedLocalToUtcIso,
   type CronParts,
@@ -402,3 +403,27 @@ test("offset-qualified stored schedule timestamps round-trip their exact fractio
     "2026-12-07T01:02:03.123456+00:00",
   );
 });
+
+test.each([
+  ["2026-10-05T10:15+08", "2026-10-05T02:15"],
+  ["2026-10-05T10:15:49,125-03", "2026-10-05T13:15:49.125"],
+  ["2026-10-05", "2026-10-05T00:00"],
+])("renders the stored instant or local calendar date %s", (saved, local) => {
+  expect(utcToZonedLocalInput(saved, "UTC")).toBe(local);
+});
+
+test.each([
+  null,
+  [],
+  false,
+  { cron: 42 },
+  { run_at: "2026-12-07" },
+  { cron: "  " },
+])(
+  "malformed stored recurrence remains empty for editing and duplication",
+  (spec) => {
+    expect(
+      storedScheduleSpec({ schedule_type: "cron", schedule_spec: spec }),
+    ).toEqual({});
+  },
+);

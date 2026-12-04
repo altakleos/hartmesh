@@ -24,6 +24,7 @@ from app.gateway.services import (
     serialize_wait_run_status,
     sse_consumer,
     start_run,
+    start_run_reporting_reuse,
     wait_for_run_completion,
 )
 from app.gateway.sse_headers import sse_response_headers
@@ -75,11 +76,12 @@ async def stateless_wait(body: RunCreateRequest, request: Request) -> dict:
     await admit_run(request, thread_id)
     bridge = get_stream_bridge(request)
     run_mgr = get_run_manager(request)
-    record = await start_run(body, thread_id, request)
+    started = await start_run_reporting_reuse(body, thread_id, request)
+    record = started.record
 
     completed = True
     if record.task is not None:
-        completed = await wait_for_run_completion(bridge, record, request, run_mgr)
+        completed = await wait_for_run_completion(bridge, record, request, run_mgr, apply_on_disconnect=started.created)
     # The caller may have left a synth's conversation while its reply ran.
     await require_conversation(request, thread_id)
 
@@ -87,6 +89,7 @@ async def stateless_wait(body: RunCreateRequest, request: Request) -> dict:
         return serialize_wait_run_status(record)
 
     if completed:
+        state = None
         try:
             accessor, config = await abuild_checkpoint_state_accessor(
                 request,
@@ -96,11 +99,12 @@ async def stateless_wait(body: RunCreateRequest, request: Request) -> dict:
             snapshot = await accessor.aget(config)
             snapshot_config = snapshot.config or {}
             if snapshot_config.get("configurable", {}).get("checkpoint_id"):
-                # Marks the request when the thread is a synth's, so that its hidden messages are left out.
-                await require_conversation(request, thread_id)
-                return hide_context(request, thread_id, serialize_channel_values_for_api(snapshot.values))
+                state = serialize_channel_values_for_api(snapshot.values)
         except Exception:
             logger.exception("Failed to fetch final state for run %s", record.run_id)
+        await require_conversation(request, thread_id)
+        if state is not None:
+            return hide_context(request, thread_id, state)
 
     return {"status": record.status.value, "error": record.error}
 

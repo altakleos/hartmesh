@@ -2,7 +2,6 @@
 
 import asyncio
 import json
-from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
@@ -31,9 +30,12 @@ from deerflow.persistence.agent_instances.model import AgentConversationParticip
 from deerflow.persistence.agent_instances.work import AgentWorkRow
 from deerflow.persistence.base import Base
 from deerflow.persistence.channel_connections.model import ChannelConversationRow
+from deerflow.persistence.run.model import RunChangeClockRow, RunRow
+from deerflow.persistence.run.sql import RunRepository
 from deerflow.persistence.spaces.model import SpaceRow
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
 from deerflow.persistence.thread_meta.sql import ThreadMetaRepository
+from deerflow.runtime.runs.manager import RunManager
 from deerflow.spaces.contract import PrincipalRef, ResolvedPrincipal
 
 pytestmark = pytest.mark.asyncio
@@ -51,6 +53,8 @@ async def http_environment(db, monkeypatch):
         AgentConversationRow.__table__,
         AgentConversationParticipantRow.__table__,
         ThreadMetaRow.__table__,
+        RunRow.__table__,
+        RunChangeClockRow.__table__,
     ]
     async with db.engine.begin() as connection:
         if db.dialect == "sqlite":
@@ -70,7 +74,7 @@ async def http_environment(db, monkeypatch):
 
     instances = AgentInstances(None, InstanceDirectory(db.sessions, human=human))
     app.state.agent_conversations = AgentConversations(instances)
-    app.state.run_manager = SimpleNamespace()
+    app.state.run_manager = RunManager(RunRepository(db.sessions))
     app.include_router(threads.router)
     e.observed = []
 
@@ -183,7 +187,9 @@ async def test_sdk_strict_get_refuses_absent_remote_binding_authority(db, monkey
     try:
         with pytest.raises(httpx.HTTPStatusError) as failure:
             await e.threads.ensure_thread(e.link, inbound(e), origin=await origin(e))
+        assert failure.value.request.method == "GET"
         assert failure.value.response.status_code == 503
+        assert failure.value.response.json() == {"detail": "Thread binding authority unavailable"}
         assert await db.connections.get_thread_id(e.link.connection_id, str(e.link.chat_id)) is None
     finally:
         await close(e)

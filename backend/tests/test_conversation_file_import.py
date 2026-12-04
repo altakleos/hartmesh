@@ -8,10 +8,12 @@ from unittest.mock import AsyncMock
 import pytest
 from _router_auth_helpers import _make_stub_user, make_authed_test_app
 from fastapi.testclient import TestClient
+from langgraph.checkpoint.memory import InMemorySaver
 
 from app.gateway.deps import get_config
 from app.gateway.routers import uploads
 from deerflow.config.paths import Paths
+from deerflow.runtime import RunManager
 
 OUTPUT = "/mnt/user-data/outputs/notes.txt"
 BODY = {"source_thread_id": "earlier", "source_run_id": "answer", "path": OUTPUT}
@@ -133,12 +135,16 @@ def test_first_attachment_creates_draft_only_after_source_admission(site):
         return row
 
     site.app.state.thread_store.create = AsyncMock(side_effect=create)
-    site.app.state.checkpointer = SimpleNamespace(aput=AsyncMock())
+    site.app.state.checkpointer = InMemorySaver()
+    site.app.state.run_manager = RunManager()
+    checkpoint_config = {"configurable": {"thread_id": "later", "checkpoint_ns": ""}}
     draft = {**BODY, "create_destination": True}
     assert site.client.post(URL, json={**draft, "path": "/mnt/user-data/outputs/draft.txt"}).status_code == 404
     site.app.state.thread_store.create.assert_not_awaited()
+    assert site.app.state.checkpointer.get_tuple(checkpoint_config) is None
     response = site.client.post(URL, json=draft)
     assert response.status_code == 200, response.text
+    assert site.app.state.checkpointer.get_tuple(checkpoint_config) is not None
     assert site.rows["later"]["user_id"] == site.owner
     assert (site.destination / "notes.txt").read_bytes() == b"meeting notes"
 
@@ -154,11 +160,12 @@ def test_ownerless_row_appearing_during_draft_creation_is_not_claimed(site):
 
     site.app.state.thread_store.create = AsyncMock(side_effect=collision)
     site.app.state.thread_store.claim_unowned = AsyncMock()
-    site.app.state.checkpointer = SimpleNamespace(aput=AsyncMock())
+    site.app.state.checkpointer = InMemorySaver()
     response = site.client.post(URL, json={**BODY, "create_destination": True})
     assert response.status_code == 404, response.text
     assert site.rows["later"]["user_id"] is None
     site.app.state.thread_store.claim_unowned.assert_not_awaited()
+    assert site.app.state.checkpointer.get_tuple({"configurable": {"thread_id": "later", "checkpoint_ns": ""}}) is None
     assert list(site.destination.iterdir()) == []
 
 

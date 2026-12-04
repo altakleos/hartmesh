@@ -17,6 +17,9 @@ example = "deerflow_extension_example:install"
 [project.optional-dependencies]
 dev = [
     "httpx>=0.28,<1",
+    # The standalone tests construct a FastAPI app. Remove this bound when
+    # FastAPI supports OpenTelemetry's keyword-only get_logger from 1.46.
+    "opentelemetry-api<1.46",
     "pytest>=9,<10",
     "ruff>=0.14,<1",
 ]

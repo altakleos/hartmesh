@@ -211,13 +211,20 @@ async def test_tool_error_skips_extraction(transport, monkeypatch, limit):
 async def test_tool_real_extraction_preserves_output_cap(transport, monkeypatch):
     from deerflow.community.jina_ai import tools
 
-    monkeypatch.setattr("readabilipy.simple_json.have_node", lambda: False)
-    body = ("<html><title>Example</title><body><article><p>" + "Useful article text. " * 500 + "</p></article></body></html>").encode()
+    monkeypatch.setattr("deerflow.utils.readability._readability_js_available", lambda: False)
+    tail = "Distinct discarded ending."
+    prose = "Useful article text. " * 500 + tail
+    body = f"<html><title>Example</title><body><article><p>{prose}</p></article></body></html>".encode()
     config = SimpleNamespace(model_extra={"max_response_bytes": len(body)})
     monkeypatch.setattr(tools, "get_app_config", lambda: SimpleNamespace(get_tool_config=lambda name: config))
     stream = respond(transport, [body])
-    result = await tools.web_fetch_tool.ainvoke({"url": "https://example.com"})
-    assert "Useful article text." in result and len(result) == 4096
+    message = await tools.web_fetch_tool.ainvoke({"type": "tool_call", "name": "web_fetch", "id": "limited-article", "args": {"url": "https://example.com"}})
+    markdown = f"# Example\n\n{prose}"
+    notice = f"\n\n[web_fetch: truncated to the first 4096 of {len(markdown)} characters]"
+    assert message.content == markdown[:4096] + notice
+    assert tail not in message.content
+    signals = message.artifact["deerflow_fetch_signals"]
+    assert (signals["truncated"], signals["retained_chars"], signals["total_chars"]) == (True, 4096, len(markdown))
     assert stream.closed
 
 

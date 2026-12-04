@@ -45,7 +45,8 @@ async def test_feature_bytes_and_private_staging_use_separate_qualified_roots(tm
     assert not (tmp_path / "legacy").exists()
 
 
-def test_native_project_files_are_not_feature_orphans_and_same_size_edits_fail_shelf_integrity(tmp_path):
+@pytest.mark.parametrize("known_project", [True, False], ids=["catalogued", "uncatalogued"])
+def test_native_project_files_are_not_feature_orphans_and_same_size_edits_fail_shelf_integrity(tmp_path, known_project):
     import hashlib
     import os
     from datetime import UTC, datetime, timedelta
@@ -75,7 +76,8 @@ def test_native_project_files_are_not_feature_orphans_and_same_size_edits_fail_s
     orphan.write_bytes(b"temporary")
     os.utime(orphan, (cutoff.timestamp() - 1, cutoff.timestamp() - 1))
     report = SweepReport()
-    _reconcile_storage(paths, user_id="alice", rows=[], guard_cutoff=cutoff, report=report)
+    project_shelves = {("alice", project)} if known_project else set()
+    _reconcile_storage(paths, user_id="alice", project_shelves=project_shelves, rows=[], guard_cutoff=cutoff, report=report)
     assert original.read_bytes() == b"other"
     assert not orphan.exists()
     assert report.staging_removed == 1 and report.orphans_removed == 0

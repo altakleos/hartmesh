@@ -16,11 +16,11 @@ logger = logging.getLogger(__name__)
 _TRUSTED = object()
 
 
-async def _require_ordinary_source(app, record):
+async def _require_ordinary_source(app, thread_id, metadata, kwargs):
     from deerflow.runtime.run_origin import origin_kind_of
     from deerflow.runtime.runs.output import OUTPUT_CAPTURE_KEY
 
-    metadata, kwargs = record.metadata or {}, record.kwargs or {}
+    metadata, kwargs = metadata or {}, kwargs or {}
     if (
         any(metadata.get(key) is not None for key in ("agent_work_id", "agent_work_attempt_id", "agent_instance_id", "scheduled_task_id"))
         or any(kwargs.get(key) is not None for key in (OUTPUT_CAPTURE_KEY, "channel_execution"))
@@ -28,7 +28,7 @@ async def _require_ordinary_source(app, record):
     ):
         raise AgentRunError(422, "Automatic batch follow-ups require an ordinary chat Run")
     authority = getattr(app.state, "agent_conversations", None)
-    if authority is not None and await authority.binding(record.thread_id) is not None:
+    if authority is not None and await authority.binding(thread_id) is not None:
         raise AgentRunError(422, "Automatic batch follow-ups are unavailable for instance conversations")
 
 
@@ -71,7 +71,7 @@ class BatchContinuations:
 
         bound = known_agent_batch_scope(request.execution_spec)
         if bound is None:
-            await _require_ordinary_source(self.app, record)
+            await _require_ordinary_source(self.app, record.thread_id, record.metadata, record.kwargs)
         elif not self.agent_enabled or grant.get("source") != "session" or record.metadata.get("agent_instance_id") != bound.instance_id or await self.app.state.agent_conversations.binding(request.thread_id) != bound.instance_id:
             raise AgentRunError(403, "Agent conversation admission changed")
         captured = request.continuation_context or {}
@@ -128,18 +128,20 @@ class BatchContinuations:
         continuation = batch["continuation"]
         try:
             runs = await self.app.state.agent_runs_host.restore_batch_authority(user_id=batch["user_id"], grant=continuation["grant"])
-            record = await self.app.state.run_manager.get(batch["run_id"], user_id=batch["user_id"])
-            if record is None or record.thread_id != batch["thread_id"]:
+            # Recheck the live read grant and use committed state for admission.
+            # The run view may expose staged success before finalization commits.
+            async with runs._request("runs:read", batch["thread_id"]):
+                source = await self.app.state.run_store.get(batch["run_id"], user_id=batch["user_id"])
+            if source is None or source["thread_id"] != batch["thread_id"]:
                 return {"status": "suppressed"}
-            await _require_ordinary_source(self.app, record)
+            await _require_ordinary_source(self.app, source["thread_id"], source.get("metadata"), source.get("kwargs"))
             existing_id = await self.app.state.subagent_batch_repo.continuation_run_id(batch["id"], user_id=batch["user_id"])
             if existing_id is not None:
                 existing = await runs.get(thread_id=batch["thread_id"], run_id=existing_id)
                 return {"status": "dispatched", "run_id": existing.run_id}
-            source = await runs.get(thread_id=batch["thread_id"], run_id=batch["run_id"])
-            if source.status in ("pending", "running"):
+            if source["status"] in ("pending", "running"):
                 return None
-            if source.status != "success" or source.stop_reason in GOAL_RUN_HARD_STOP_REASONS:
+            if source["status"] != "success" or source.get("stop_reason") in GOAL_RUN_HARD_STOP_REASONS:
                 return {"status": "suppressed"}
             thread = await self.app.state.thread_store.get(batch["thread_id"], user_id=batch["user_id"])
             if thread is None or thread.get("incarnation") != continuation.get("thread_incarnation"):
@@ -218,16 +220,35 @@ class BatchContinuations:
                     return
             await self.app.state.run_manager.cancel(run_id)
 
+    async def _suppress_source_followups(self, run_id: str) -> None:
+        try:
+            affected = await self.app.state.subagent_batch_repo.suppress_run_continuations(run_id)
+        except Exception:
+            logger.warning("Batch follow-up suppression failed for run %s (non-fatal)", run_id, exc_info=True)
+            return
+        # Admission may have committed before the lease was revoked, even if the worker lost its reply.
+        for batch_id, user_id in affected:
+            try:
+                await self.cancel(batch_id, user_id)
+            except Exception:
+                logger.warning("Batch %s follow-up cancellation failed for run %s (non-fatal)", batch_id, run_id, exc_info=True)
+
     async def source_finished(self, record):
         if record.stop_reason == "goal_wakeup_superseded":
             return
-        if record.status == "success" and record.stop_reason not in GOAL_RUN_HARD_STOP_REASONS:
+        hard_stopped = record.stop_reason in GOAL_RUN_HARD_STOP_REASONS
+        if record.status == "success" and not hard_stopped:
             return
-        for batch in await self.app.state.subagent_batch_repo.list_continuation_batches_for_run(record.run_id):
-            try:
-                await self.app.state.subagent_batch_service.cancel_batch(batch_id=batch["id"], user_id=batch["user_id"])
-            except Exception:
-                logger.warning("Batch %s cancellation failed for run %s (non-fatal)", batch["id"], record.run_id, exc_info=True)
+        repo = self.app.state.subagent_batch_repo
+        rolled_back = getattr(record, "abort_action", None) == "rollback" and record.abort_event.is_set()
+        if record.status == "error" and not (hard_stopped or rolled_back):
+            await self._suppress_source_followups(record.run_id)
+        else:
+            for batch in await repo.list_continuation_batches_for_run(record.run_id):
+                try:
+                    await self.app.state.subagent_batch_service.cancel_batch(batch_id=batch["id"], user_id=batch["user_id"])
+                except Exception:
+                    logger.warning("Batch %s cancellation failed for run %s (non-fatal)", batch["id"], record.run_id, exc_info=True)
         goal = await read_thread_goal(self.app.state.checkpointer, record.thread_id)
         if goal and goal.get("status") == "active" and goal.get("created_at"):
-            await self.app.state.subagent_batch_repo.suppress_thread_continuations(record.thread_id, goal_created_at=goal["created_at"])
+            await repo.suppress_thread_continuations(record.thread_id, goal_created_at=goal["created_at"])

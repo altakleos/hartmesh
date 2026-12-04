@@ -1080,3 +1080,58 @@ def test_late_invalid_text_uses_the_decode_budget(tmp_path, monkeypatch):
     assert snapshot.files["/mnt/user-data/outputs/valid.txt"].content_unavailable_reason == "truncated"
     assert len(snapshot.files) == 7 and not snapshot.truncated
     assert all(file.sha256 for file in snapshot.files.values())
+
+
+def test_same_file_compares_symlink_status_and_target(tmp_path):
+    """Retargeted links and file/symlink swaps must count as changed (#8550).
+
+    Symlink snapshots never populate sha256, so a retargeted link (or a swap
+    between a regular file and a symlink) that keeps the same size and mtime
+    used to fall through to the size/mtime comparison and was reported
+    unchanged.
+    """
+    from deerflow.workspace_changes import FileSnapshot, WorkspaceSnapshot
+
+    def snap(*, symlink: bool, target: str | None, mtime_ns: int = 1_000) -> FileSnapshot:
+        return FileSnapshot(
+            path="/mnt/user-data/workspace/link",
+            root="workspace",
+            size=4,
+            mtime_ns=mtime_ns,
+            sha256=None,
+            symlink=symlink,
+            symlink_target=target,
+        )
+
+    def snapshot(snapshot_file: FileSnapshot) -> WorkspaceSnapshot:
+        return WorkspaceSnapshot(files={snapshot_file.path: snapshot_file})
+
+    # A timestamp-only update leaves a known target unchanged.
+    before = snapshot(snap(symlink=True, target="real.txt"))
+    after = snapshot(snap(symlink=True, target="real.txt", mtime_ns=2_000))
+    assert get_changed_paths(before, after) == set()
+
+    # Retargeted link with the same size and mtime is a change.
+    after = snapshot(snap(symlink=True, target="other.txt"))
+    assert get_changed_paths(before, after) == {"/mnt/user-data/workspace/link"}
+
+    # Regular file replaced by a symlink with the same size and mtime is a change.
+    before = snapshot(snap(symlink=False, target=None))
+    after = snapshot(snap(symlink=True, target=None))
+    assert get_changed_paths(before, after) == {"/mnt/user-data/workspace/link"}
+
+    # When neither target was recorded, use metadata to detect changes.
+    before = snapshot(snap(symlink=True, target=None))
+    after = snapshot(snap(symlink=True, target=None))
+    assert get_changed_paths(before, after) == set()
+
+    recreated = FileSnapshot(
+        path="/mnt/user-data/workspace/link",
+        root="workspace",
+        size=7,
+        mtime_ns=2_000,
+        sha256=None,
+        symlink=True,
+        symlink_target=None,
+    )
+    assert get_changed_paths(before, snapshot(recreated)) == {"/mnt/user-data/workspace/link"}

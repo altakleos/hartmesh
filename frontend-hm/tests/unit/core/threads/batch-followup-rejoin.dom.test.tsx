@@ -198,3 +198,28 @@ test("a completed stream is not rejoined from a stale pending run row", async ()
   await flush();
   expect(stream.joinStream).toHaveBeenCalledTimes(1);
 });
+
+test("a failed stream rejoin refreshes the canonical history when its run finishes", async () => {
+  const { client } = renderThread();
+  await flush();
+  const invalidate = rs.spyOn(client, "invalidateQueries");
+  stream.joinStream.mockRejectedValue(new Error("Stream unavailable"));
+  api.list.mockResolvedValue([pending]);
+  await act(async () => {
+    await client.invalidateQueries({ queryKey: ["thread", "thread-1"] });
+  });
+  await flush();
+  invalidate.mockClear();
+  api.list.mockResolvedValue([{ ...pending, status: "success" }]);
+  await act(async () => {
+    await client.invalidateQueries({ queryKey: ["thread", "thread-1"] });
+  });
+  await flush();
+  expect(
+    invalidate.mock.calls.some(
+      ([filter]) =>
+        filter?.queryKey?.[0] === "thread-messages" &&
+        filter.queryKey[1] === "thread-1",
+    ),
+  ).toBe(true);
+});

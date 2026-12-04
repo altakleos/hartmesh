@@ -20,6 +20,8 @@ export type ArtifactViewerTarget = {
  * panel cannot drift on what "this is markdown" means.
  */
 export function resolveStoredArtifactLanguage(filepath: string) {
+  if (/\.svg$/i.test(filepath)) return "svg";
+  if (/\.html?$/i.test(filepath)) return "html";
   if (filepath.endsWith(".skill")) {
     return "markdown";
   }
@@ -29,11 +31,7 @@ export function resolveStoredArtifactLanguage(filepath: string) {
 /**
  * Target for the artifacts panel's "open in new window" action.
  *
- * Markdown goes to the in-app viewer route, which renders it with the same
- * components as the panel instead of handing the browser a `text/markdown`
- * response it can only show as raw source. Everything else keeps the raw
- * Gateway URL — notably HTML/SVG, which the Gateway deliberately serves as a
- * download so active content never executes in the application origin.
+ * Read Markdown, sandboxed HTML and inert SVG images inside the viewer.
  */
 export function resolveArtifactOpenURL({
   filepath,
@@ -44,7 +42,11 @@ export function resolveArtifactOpenURL({
   threadId: string;
   isMock?: boolean;
 }) {
-  if (resolveStoredArtifactLanguage(filepath) !== "markdown") {
+  if (
+    !["markdown", "html", "svg"].includes(
+      resolveStoredArtifactLanguage(filepath) ?? "",
+    )
+  ) {
     return urlOfArtifact({ filepath, threadId, isMock });
   }
   return buildArtifactViewerURL({ filepath, threadId, isMock });

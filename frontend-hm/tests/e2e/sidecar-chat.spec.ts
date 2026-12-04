@@ -1,10 +1,15 @@
+import { createServer, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
+
 import { expect, test, type Page, type Route } from "@playwright/test";
 
 import {
   mockLangGraphAPI,
+  MOCK_RUN_ID,
   MOCK_SIDECAR_THREAD_ID,
   MOCK_THREAD_ID,
   MOCK_THREAD_ID_2,
+  runStreamThreadId,
 } from "./utils/mock-api";
 
 function textFromContent(content: unknown) {
@@ -733,7 +738,10 @@ test.describe("Side chat", () => {
       },
     );
     const fulfillSidecarRunStream = (route: Route) => {
-      const body = route.request().postDataJSON() as typeof streamBody;
+      const body =
+        route.request().method() === "POST"
+          ? (route.request().postDataJSON() as typeof streamBody)
+          : undefined;
       if (body?.input?.messages) {
         streamBody = body;
         sidecarThreadMessages = [
@@ -783,6 +791,12 @@ test.describe("Side chat", () => {
     );
     await page.route("**/api/langgraph/runs/stream", fulfillSidecarRunStream);
     await page.route("**/runs/stream", fulfillSidecarRunStream);
+    // A full-page navigation can interrupt the SDK before it consumes the
+    // last end frame. The Gateway replays that completed run on rejoin.
+    await page.route(
+      `**/threads/${MOCK_SIDECAR_THREAD_ID}/runs/run-${MOCK_SIDECAR_THREAD_ID}/stream*`,
+      fulfillSidecarRunStream,
+    );
 
     await page.goto(`/workspace/chats/${MOCK_THREAD_ID}`);
     await expect(
@@ -1589,5 +1603,121 @@ test.describe("Side chat", () => {
     await expect(page.getByTestId("sidecar-panel")).toBeHidden();
     // No thread was ever created, so closing must not issue a DELETE request.
     expect(deleteRequestFired).toBe(false);
+  });
+  test("keeps a running side chat out of the current chat list", async ({
+    page,
+  }) => {
+    mockLangGraphAPI(page, {
+      threads: [
+        {
+          thread_id: MOCK_THREAD_ID,
+          title: "Main conversation",
+          messages: [
+            { type: "human", id: "main-human", content: "Plan the feature." },
+            {
+              type: "ai",
+              id: "main-ai",
+              content: "Build it as a side conversation.",
+            },
+          ],
+        },
+        {
+          thread_id: MOCK_THREAD_ID_2,
+          title: "Second conversation",
+          messages: [{ type: "human", id: "second-human", content: "Hi." }],
+        },
+      ],
+    });
+    // A Gateway-like run stream that stays open: the response names the run
+    // in `Content-Location`, which is what reports the created run.
+    let liveRun: ServerResponse | undefined;
+    let runThreadId = "";
+    const server = createServer((_request, response) => {
+      response.writeHead(200, {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Expose-Headers": "Content-Location",
+        "Cache-Control": "no-cache",
+        "Content-Location": `/threads/${runThreadId}/runs/${MOCK_RUN_ID}`,
+        "Content-Type": "text/event-stream",
+      });
+      response.write(
+        `event: metadata\ndata: ${JSON.stringify({
+          run_id: MOCK_RUN_ID,
+          thread_id: runThreadId,
+        })}\n\n`,
+      );
+      liveRun = response;
+    });
+    await new Promise<void>((resolve) =>
+      server.listen(0, "127.0.0.1", () => resolve()),
+    );
+    const { port } = server.address() as AddressInfo;
+    await page.route("**/runs/stream", (route) => {
+      runThreadId = runStreamThreadId(route);
+      return route.continue({ url: `http://127.0.0.1:${port}/runs/stream` });
+    });
+    // Once the run starts, list fetches stay pending, as on a slow network:
+    // the visible chat list then shows the optimistic cache state.
+    let holdListFetches = false;
+    page.on("request", (request) => {
+      if (
+        request.method() === "POST" &&
+        request.url().includes("/runs/stream")
+      ) {
+        holdListFetches = true;
+      }
+    });
+    await page.route("**/threads/search", async (route) => {
+      while (holdListFetches) {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      return route.fallback();
+    });
+
+    try {
+      await page.goto(`/workspace/chats/${MOCK_THREAD_ID}`);
+      await expect(
+        page.getByText("Build it as a side conversation."),
+      ).toBeVisible({ timeout: 15_000 });
+      const secondChat = page.getByRole("link", {
+        name: "Second conversation",
+      });
+      await expect(secondChat).toBeVisible();
+
+      await selectTextAndClickToolbarButton(
+        page,
+        "Build it as a side conversation.",
+        "Ask in side chat",
+      );
+      const sidecarComposer = page.getByPlaceholder(/deeper follow-up/i);
+      await sidecarComposer.fill("Tell me more.");
+      const runStarted = page.waitForRequest(
+        (request) =>
+          request.method() === "POST" && request.url().includes("/runs/stream"),
+      );
+      await sidecarComposer.press("Enter");
+      await runStarted;
+      // Wait until the browser has accepted the run, not just until the server
+      // answered. The SDK stores the run for reconnecting and then calls
+      // `onCreated` in the same task, so the stored run means any run-created
+      // cache write has happened.
+      await expect
+        .poll(() =>
+          page.evaluate(
+            (key) => window.sessionStorage.getItem(key),
+            `lg:stream:${MOCK_SIDECAR_THREAD_ID}`,
+          ),
+        )
+        .toBe(MOCK_RUN_ID);
+      expect(runThreadId).toBe(MOCK_SIDECAR_THREAD_ID);
+
+      await expect(secondChat).toBeVisible();
+      await expect(page.locator(`a[href$="/${runThreadId}"]`)).toHaveCount(0);
+    } finally {
+      holdListFetches = false;
+      liveRun?.end(`event: end\ndata: {}\n\n`);
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 });

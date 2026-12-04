@@ -305,7 +305,7 @@ async def _aget_cached_route_provider(config: AuthorizationConfig) -> Authorizat
 
 
 async def resolve_route_permissions(
-    user: User,
+    user: User | SimpleNamespace,
     *,
     is_internal: bool,
     prepared_config: AuthorizationConfig | None = None,

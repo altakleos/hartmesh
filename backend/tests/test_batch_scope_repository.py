@@ -158,3 +158,14 @@ async def test_enabled_recovery_cancels_only_jobs_without_a_carry_record(repo):
     for key in ("supported", "future"):
         assert not await repo.cancel_unavailable_bound_batch(key, legacy_only=True)
         assert (await repo.get_batch(key, user_id="owner"))["status"] == "queued"
+
+
+async def test_run_accounted_and_unknown_scope_usage_are_excluded_from_batch_addition(repo):
+    for key, spec in (("ordinary", {}), ("bound", {"scope": KNOWN}), ("unknown", {"scope": {"kind": "future"}})):
+        await seed(repo, key, spec)
+        async with repo._sf.begin() as session:
+            await session.execute(update(SubagentBatchItemRow).where(SubagentBatchItemRow.batch_id == key).values(token_usage={"total_tokens": 10}))
+
+    usage = await repo.list_item_token_usage(user_id=None)
+    assert len(usage) == 2
+    assert sum(item["total_tokens"] for item in usage) == 20

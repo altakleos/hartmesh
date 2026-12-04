@@ -1011,6 +1011,7 @@ def _collect_host_hooks() -> dict[str, Any]:
     so a half-configured one must not run.
     """
     from deerflow.projects.memory import prepare_project_extraction
+    from deerflow.projects.rule_proposals import merge_project_captures
     from deerflow.trace_context import ensure_trace_context
 
     def scoped_project_extraction(messages, thread_id, user_id):
@@ -1020,6 +1021,7 @@ def _collect_host_hooks() -> dict[str, Any]:
 
     return {
         "project_memory": scoped_project_extraction,
+        "merge_queue_messages": merge_project_captures,
         "callbacks": LangfuseMemoryCallbacks(),
         "should_keep_hidden_message": _host_default_should_keep_hidden_message,
         "trace_context_manager": ensure_trace_context,

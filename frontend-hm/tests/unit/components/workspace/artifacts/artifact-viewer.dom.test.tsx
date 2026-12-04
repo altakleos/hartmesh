@@ -28,7 +28,7 @@ function Wrapper({ children }: PropsWithChildren) {
   );
 }
 
-function renderViewer(props?: { isMock?: boolean }) {
+function renderViewer(props?: { filepath?: string; isMock?: boolean }) {
   return render(
     <Wrapper>
       <ArtifactViewer filepath={filepath} threadId={threadId} {...props} />
@@ -38,6 +38,8 @@ function renderViewer(props?: { isMock?: boolean }) {
 
 describe("ArtifactViewer", () => {
   beforeEach(() => {
+    rs.spyOn(URL, "createObjectURL").mockReturnValue("blob:artifact-preview");
+    rs.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
     mockedLoadArtifactContent.mockResolvedValue({
       content: "# Quarterly report\n\nRevenue is up.",
       url: urlOfArtifact({ filepath, threadId }),
@@ -52,6 +54,7 @@ describe("ArtifactViewer", () => {
   afterEach(() => {
     cleanup();
     mockedLoadArtifactContent.mockReset();
+    rs.restoreAllMocks();
   });
 
   it("renders the markdown artifact with the app's markdown renderer", async () => {
@@ -115,6 +118,43 @@ describe("ArtifactViewer", () => {
     });
     expect(screen.queryByRole("button", { name: "Load full file" })).toBe(null);
   });
+
+  it.each([
+    ["html", "<h1>Report", "<h1>Report</h1>", "iframe"],
+    ["svg", '<svg xmlns="', '<svg xmlns="http://www.w3.org/2000/svg"/>', "img"],
+  ])(
+    "shows truncated .%s as text until the full file is loaded",
+    async (ext, prefix, fullContent, tag) => {
+      const path = `/mnt/user-data/outputs/report.${ext}`;
+      mockedLoadArtifactContent.mockImplementation(async ({ full }) => ({
+        content: full ? fullContent : prefix,
+        projected: false,
+        svgImageUrl:
+          ext === "svg" && full
+            ? `data:image/svg+xml;base64,${btoa(fullContent)}`
+            : undefined,
+        url: urlOfArtifact({ filepath: path, threadId }),
+        sha256: undefined,
+        truncated: !full,
+        previewBytes: full ? fullContent.length : prefix.length,
+        totalBytes: fullContent.length,
+      }));
+      const { container } = renderViewer({ filepath: path });
+      const loadFull = await screen.findByRole("button", {
+        name: "Load full file",
+      });
+      expect(container.querySelector("pre")?.textContent).toBe(prefix);
+      expect(container.querySelector(tag)).toBeNull();
+      expect(screen.queryByRole("link", { name: "View source" })).toBeNull();
+      expect(
+        screen.getByRole("link", { name: `Download report.${ext}` }),
+      ).toBeDefined();
+
+      loadFull.click();
+      await waitFor(() => expect(container.querySelector(tag)).not.toBeNull());
+      expect(container.querySelector("pre")).toBeNull();
+    },
+  );
 
   it("offers a download when the artifact cannot be loaded", async () => {
     mockedLoadArtifactContent.mockRejectedValue(new Error("boom"));

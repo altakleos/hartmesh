@@ -589,12 +589,14 @@ export function ArtifactFileDetail({
     }
   }, [threadId, filepath, isInstalling, t]);
   return (
-    <Artifact className={cn(className)}>
-      <ArtifactHeader className="px-2">
-        <div className="flex items-center gap-2">
-          <ArtifactTitle>
+    <Artifact className={cn("@container/artifact", className)}>
+      <ArtifactHeader className="shrink-0 flex-wrap gap-x-2 gap-y-1 px-2 @lg/artifact:grid @lg/artifact:grid-cols-[minmax(0,1fr)_auto_auto]">
+        <div className="flex max-w-full min-w-0 basis-full items-center gap-2">
+          <ArtifactTitle className="max-w-full min-w-0">
             {isWriteFile ? (
-              <div className="px-2">{getFileName(filepath)}</div>
+              <div className="px-2 wrap-anywhere" title={getFileName(filepath)}>
+                {getFileName(filepath)}
+              </div>
             ) : (
               <Select
                 value={filepath}
@@ -607,10 +609,13 @@ export function ArtifactFileDetail({
                   }
                 }}
               >
-                <SelectTrigger className="border-none bg-transparent! shadow-none select-none focus:outline-0 active:outline-0">
+                <SelectTrigger
+                  title={getFileName(filepath)}
+                  className="max-w-full border-none bg-transparent! shadow-none select-none focus:outline-0 active:outline-0 *:data-[slot=select-value]:block *:data-[slot=select-value]:truncate"
+                >
                   <SelectValue placeholder="Select a file" />
                 </SelectTrigger>
-                <SelectContent className="select-none">
+                <SelectContent className="max-w-[calc(100vw-2rem)] wrap-anywhere select-none">
                   <SelectGroup>
                     {artifactOptions.map((option) => (
                       <SelectItem key={option} value={option}>
@@ -623,12 +628,11 @@ export function ArtifactFileDetail({
             )}
           </ArtifactTitle>
         </div>
-        <div className="flex min-w-0 grow items-center justify-center gap-2">
+        <div className="flex max-w-full flex-wrap items-center gap-2 empty:hidden">
           {isCodeFile &&
             artifactViewState.canPreview &&
             (!truncated || sourceView) && (
               <ToggleGroup
-                className="mx-auto"
                 type="single"
                 variant="outline"
                 size="sm"
@@ -672,8 +676,8 @@ export function ArtifactFileDetail({
             </span>
           )}
         </div>
-        <div className="flex items-center gap-2">
-          <ArtifactActions>
+        <div className="ml-auto min-w-0 @lg/artifact:col-start-3">
+          <ArtifactActions className="flex-wrap justify-end">
             {canEdit && !isEditing && (
               <ArtifactAction
                 icon={PencilIcon}

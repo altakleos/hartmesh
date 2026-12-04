@@ -320,3 +320,18 @@ describe("the login page in sign-on-only mode", () => {
     expect(screen.queryByText("HartMesh")).toBeNull();
   });
 });
+
+it.each([false, true])(
+  "displays the generic login error for an inherited key in sign-on-only mode %s",
+  async (only) => {
+    search = "error=constructor";
+    installGateway(
+      { needs_setup: false, registration_enabled: true, sign_on_only: only },
+      [{ id: "company", display_name: "Sign in", type: "oidc" }],
+    );
+    renderLogin();
+    await waitFor(() =>
+      expect(screen.getByText(enUS.login.authFailed)).toBeTruthy(),
+    );
+  },
+);

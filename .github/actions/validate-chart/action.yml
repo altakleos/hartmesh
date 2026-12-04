@@ -43,3 +43,23 @@ runs:
     - name: config_version drift check
       shell: bash
       run: bash scripts/check_config_version.sh
+
+    - uses: astral-sh/setup-uv@v7
+      with:
+        version: "0.11.1"
+
+    - name: Verify Helm upgrades and PostgreSQL volume reuse
+      shell: bash
+      working-directory: backend
+      env:
+        DEERFLOW_TEST_HELM_POSTGRES: "1"
+      run: uv run --locked --group dev pytest tests/test_helm_upgrades_and_mounts.py -q
+
+    - name: Verify the database role created by the single-host Compose profile
+      shell: bash
+      working-directory: backend
+      env:
+        DEERFLOW_TEST_COMPOSE_POSTGRES: "1"
+      run: |
+        docker compose version
+        uv run --locked --group dev pytest tests/test_deploy_env_file.py::test_bundled_postgres_initializes_a_database_scoped_login -q

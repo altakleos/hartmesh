@@ -182,19 +182,16 @@ readable, read-only file is valid. `down` skips these checks and all secret
 resolution/generation so permission damage cannot prevent teardown. Coverage:
 `backend/tests/test_deploy_home_writability.py`.
 
-`doctor.py` checks the config file the Gateway would load, not a fixed
-`<checkout>/config.yaml`. It mirrors how `serve.sh` hands the two
-config-location variables to the Gateway: `.env` values for
-`DEER_FLOW_CONFIG_PATH` / `DEER_FLOW_PROJECT_ROOT` override the shell (other
-keys stay shell-first), an unquoted leading `~` in them expands as `source`
-does (a quoted one stays literal), and an unset or empty
-`DEER_FLOW_PROJECT_ROOT` becomes the checkout. It then asks the harness
-(`AppConfig.resolve_config_path`) instead of re-implementing its order. An
-override the Gateway would reject (`DEER_FLOW_CONFIG_PATH` missing,
-`DEER_FLOW_PROJECT_ROOT` not a directory) fails `config.yaml found` with the
-Gateway's error, and the config-dependent checks skip. Any failure to import
-the harness is reported, never raised: doctor diagnoses broken environments.
-Pinned by `backend/tests/test_doctor.py::TestMainConfigResolution`.
+`doctor.py` uses `AppConfig.resolve_config_path` after applying the local
+launcher rules. Checkout `.env` wins over the shell for
+`DEER_FLOW_CONFIG_PATH` and `DEER_FLOW_PROJECT_ROOT`; other keys stay
+shell-first. Unquoted leading tildes expand. An empty or unset project root
+defaults to the checkout. Invalid selectors fail the config-location check
+with the Gateway error; import failures remain diagnostic results. Doctor and
+the support bundle report malformed YAML by selected path, error class and
+available line/column, omitting source excerpts and parser messages.
+Tests: `backend/tests/test_doctor.py::TestMainConfigResolution`,
+`backend/tests/test_support_bundle.py`.
 
 Doctor screens Browserless fetch/capture and Crawl4AI, Firecrawl, and fastCRW
 fetch backends with the runtime's `validate_delegated_backend_url`, before
@@ -506,14 +503,14 @@ invalid bytes; no provider calls. Doctor covers both `_run` streams/pnpm capture
 
 ## Production dotenv selection
 
-`deploy.sh` resolves `DEER_FLOW_COMPOSE_ENV_FILE` from the checkout before
-creating state or probing secrets. Keep Compose interpolation, Gateway and
-provisioner env files, secret probes, and UV_EXTRAS discovery on that one path.
-Normalize host paths for Git Bash; quote path arguments rather than sourcing
-dotenv files. Unset/empty selection preserves the optional root .env default;
-explicit invalid files reject build/start before Docker. Stopping remains
-possible after the selected file is removed. Tests: `test_deploy_env_file.py`
-and the existing deployment/Compose suites.
+Resolve `DEER_FLOW_COMPOSE_ENV_FILE` and relative mounts from the checkout
+before creating state. Compose, Gateway, provisioner, secret probes and
+UV_EXTRAS use that file. Normalize and quote Git Bash paths. Never source dotenv.
+Empty selection uses optional root `.env`. Invalid explicit files reject build
+and start before Docker. Stop works after removal. Development forwards the
+shell-preferred provisioner key to both services. On interpolation failure,
+report the key or file and a syntax hint. Suppress raw diagnostics.
+`test_deploy_env_file.py` covers this contract.
 
 ## Storage startup memory qualification
 

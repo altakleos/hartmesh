@@ -85,7 +85,7 @@ async def test_fts_startup_skips_clean_rebuild_and_repairs_fallback_writes(index
         await original.start(ExtensionRuntimeDeps(session_factory=sf))
         assert not any(sql.strip() == "DELETE FROM extension_workspace_search_fts" for sql in statements)
         original._fts = False
-        await original._replace("alice", thread, "two", [message("fresh needle")])
+        await original._replace("alice", thread, "two", [message("fresh needle")], expected_revision="one")
         statements.clear()
         await original.start(ExtensionRuntimeDeps(session_factory=sf))
         assert any(sql.strip() == "DELETE FROM extension_workspace_search_fts" for sql in statements)

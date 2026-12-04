@@ -580,6 +580,7 @@ def _convert_call_tool_result(
 
     # Convert MCP content blocks to LangChain content blocks.
     lc_content = []
+    empty_resource_notice_count = 0
     resource_links: list[dict[str, Any]] = []
     is_error = bool(call_tool_result.isError)
     # Empty binary payloads cannot become LangChain blocks (``create_file_block``
@@ -641,9 +642,13 @@ def _convert_call_tool_result(
                 lc_content.append(create_text_block(text=_resolve_text(res.text)))
             elif isinstance(res, BlobResourceContents):
                 mime = res.mimeType or None
-                if is_error and not res.blob:
-                    kind = "image" if mime and mime.startswith("image/") else "file"
-                    empty_binary_shapes.append(f"{kind} ({mime or 'application/octet-stream'})")
+                if not res.blob:
+                    if is_error:
+                        kind = "image" if mime and mime.startswith("image/") else "file"
+                        empty_binary_shapes.append(f"{kind} ({mime or 'application/octet-stream'})")
+                    else:
+                        lc_content.append(create_text_block(text=f"Empty resource ({mime or 'application/octet-stream'})."))
+                        empty_resource_notice_count += 1
                     continue
                 if mime and mime.startswith("image/"):
                     lc_content.append(create_image_block(base64=res.blob, mime_type=mime))
@@ -683,7 +688,8 @@ def _convert_call_tool_result(
     if call_tool_result.structuredContent is not None:
         structured_content = call_tool_result.structuredContent
         artifact = {"structured_content": structured_content}
-        if not lc_content:
+        # Generated notices must not suppress the structured-only result.
+        if len(lc_content) == empty_resource_notice_count:
             projected = _resolve_structured_paths(structured_content) if thread_id is not None and user_id is not None else structured_content
             lc_content.append(create_text_block(text=json.dumps(projected, ensure_ascii=False)))
     if resource_links:
@@ -692,6 +698,25 @@ def _convert_call_tool_result(
         artifact["resource_links"] = resource_links
 
     return lc_content, artifact
+
+
+async def _structured_only_text_interceptor(request: Any, handler: Callable[[Any], Any]) -> Any:
+    """Add the JSON text fallback to a remote structured-only result.
+
+    HTTP and SSE tools use the adapter's conversion, which keeps
+    ``structuredContent`` only in the artifact, so a successful result with an
+    empty ``content`` list would reach the model as an empty tool result. This
+    gives it the same JSON text block that ``_convert_call_tool_result`` adds
+    for stdio. The block is part of the stored ``ToolMessage``, so the tool
+    output budget applies to it as it does to any other result.
+    """
+    from mcp.types import CallToolResult, TextContent
+
+    result = await handler(request)
+    if isinstance(result, CallToolResult) and not result.isError and not result.content and result.structuredContent is not None:
+        text = json.dumps(result.structuredContent, ensure_ascii=False)
+        return result.model_copy(update={"content": [TextContent(type="text", text=text)]})
+    return result
 
 
 def _resolve_session_init_timeout(server_cfg: Any) -> float | None:
@@ -1190,6 +1215,9 @@ def _prepare_server_client(
         resolver=resolve_variable,
         target_logger=logger,
     )
+    if transport != "stdio":
+        # Outermost, so it sees the result after every other interceptor.
+        tool_interceptors = [_structured_only_text_interceptor, *tool_interceptors]
     if initial_oauth_header and transport in ("sse", "http"):
         # Case-insensitive write: a static header spelled 'authorization'
         # must be replaced, not joined on the wire by a second field.

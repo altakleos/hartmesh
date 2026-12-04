@@ -135,6 +135,18 @@ def test_public_interactive_run_requires_the_authenticated_gateway_route(name):
     assert admitted_connection_origin(request, {}, None, assignment=False, config=None, extensions=None, telegram=True).kind == "message"
 
 
+@pytest.mark.parametrize("registered_route", [None, "cancel_run"], ids=["host-call", "other-authenticated-route"])
+def test_authenticated_session_without_an_interactive_route_has_no_connection_origin(registered_route):
+    from fastapi import Request
+
+    from app.gateway.company_connection_runs import admitted_connection_origin
+    from app.gateway.routers import thread_runs
+
+    route = None if registered_route is None else next(item for item in thread_runs.router.routes if item.name == registered_route)
+    request = Request({"type": "http", "route": route, "state": {"auth_source": "session"}, "method": "POST", "path": "/", "headers": []})
+    assert admitted_connection_origin(request, {}, None, assignment=False, config=None, extensions=None) is None
+
+
 def test_only_host_named_package_origin_grants_authority():
     from app.gateway.company_connection_runs import admitted_connection_origin
 
@@ -158,11 +170,104 @@ def test_all_known_host_origin_kinds_have_an_explicit_admission_decision():
         assert (actual.kind if actual else None) == expected
 
 
-def test_host_run_launch_sites_have_reviewed_origins():
+def _host_launch_calls(source, module):
+    """Find calls into Gateway admission, including imports local to a host launcher."""
     import ast
+    from collections import defaultdict
+    from importlib.util import resolve_name
+
+    targets = {
+        "app.gateway.services": {"start_run", "start_run_reporting_reuse", "_start_run"},
+        "app.gateway.routers.thread_runs": {"create_run"},
+    }
+    if "start_run" not in source and "create_run" not in source:
+        return
+    tree = ast.parse(source)
+    # Keep bare launch names and every possible imported spelling. Local
+    # imports in different functions can reuse one alias for different modules.
+    calls = defaultdict(set)
+
+    def register_module(alias, owner):
+        for target in targets[owner]:
+            calls[f"{alias}.{target}"].add(target)
+
+    for owner, names in targets.items():
+        register_module(owner, owner)
+        for target in names:
+            calls[target].add(target)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            parent = resolve_name("." * node.level + (node.module or ""), module.rpartition(".")[0])
+            for entry in node.names:
+                if entry.name in targets.get(parent, ()):
+                    calls[entry.asname or entry.name].add(entry.name)
+                elif (imported := f"{parent}.{entry.name}") in targets:
+                    register_module(entry.asname or entry.name, imported)
+        elif isinstance(node, ast.Import):
+            for entry in node.names:
+                if entry.name in targets:
+                    register_module(entry.asname or entry.name, entry.name)
+
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.AsyncFunctionDef, ast.FunctionDef)):
+            continue
+        todo = list(node.body)
+        while todo:
+            child = todo.pop()
+            if isinstance(child, (ast.AsyncFunctionDef, ast.FunctionDef, ast.ClassDef)):
+                continue
+            if isinstance(child, ast.Call) and isinstance(child.func, (ast.Name, ast.Attribute)):
+                for target in calls.get(ast.unparse(child.func), ()):
+                    yield node.name, target
+            todo.extend(ast.iter_child_nodes(child))
+
+
+def test_launch_inventory_tracks_imported_and_private_admission_paths():
+    code = """
+from app.gateway.services import start_run_reporting_reuse as start
+from . import services as local
+import app.gateway.services as gateway
+from .routers import thread_runs as routes
+
+async def new_launcher(client):
+    async def nested():
+        await local._start_run()
+    await start()
+    await gateway.start_run()
+    await app.gateway.services._start_run()
+    await routes.create_run()
+    await client.create_run()
+
+async def waits():
+    from app.gateway import services as launcher
+    return await launcher.start_run_reporting_reuse()
+
+async def records():
+    from app.gateway.routers import thread_runs as launcher
+    return await launcher.create_run()
+
+async def forwarded():
+    from app.gateway.future_dispatch import start_run
+    return await start_run()
+"""
+    assert sorted(_host_launch_calls(code, "app.gateway.future")) == [
+        ("forwarded", "start_run"),
+        ("nested", "_start_run"),
+        ("new_launcher", "_start_run"),
+        ("new_launcher", "create_run"),
+        ("new_launcher", "start_run"),
+        ("new_launcher", "start_run_reporting_reuse"),
+        ("records", "create_run"),
+        ("waits", "start_run_reporting_reuse"),
+    ]
+
+
+def test_host_run_launch_sites_have_reviewed_origins():
     from pathlib import Path
 
-    gateway = Path(__file__).resolve().parents[1] / "app" / "gateway"
+    app = Path(__file__).resolve().parents[1] / "app"
+    # Inventory the host entry points and both forwarding edges. Only the five
+    # registered interactive routes qualify merely by their authenticated route.
     expected = {
         ("extension_agent_runs.py", "_start", "create_run"),
         ("extension_agent_runs.py", "start_batch_followup", "start_run"),
@@ -172,37 +277,18 @@ def test_host_run_launch_sites_have_reviewed_origins():
         ("services.py", "launch_mcp_task_notification_run", "start_run"),
         ("routers/thread_runs.py", "create_run", "start_run"),
         ("routers/thread_runs.py", "stream_run", "start_run"),
-        ("routers/thread_runs.py", "wait_run", "start_run"),
+        ("routers/thread_runs.py", "wait_run", "start_run_reporting_reuse"),
         ("routers/runs.py", "stateless_stream", "start_run"),
-        ("routers/runs.py", "stateless_wait", "start_run"),
+        ("routers/runs.py", "stateless_wait", "start_run_reporting_reuse"),
+        ("services.py", "start_run", "start_run_reporting_reuse"),
+        ("services.py", "start_run_reporting_reuse", "_start_run"),
     }
     observed = []
-    for path in (gateway / "..").resolve().rglob("*.py"):
-        source = path.read_text(encoding="utf-8")
-        if "start_run" not in source and "create_run" not in source:
-            continue
-        tree = ast.parse(source)
-        aliases = {"start_run": "start_run", "create_run": "create_run"}
-        for imported in ast.walk(tree):
-            if isinstance(imported, ast.ImportFrom) and imported.module in {"app.gateway.services", "app.gateway.routers.thread_runs"}:
-                aliases.update({entry.asname or entry.name: entry.name for entry in imported.names if entry.name in {"start_run", "create_run"}})
-        for node in ast.walk(tree):
-            if not isinstance(node, (ast.AsyncFunctionDef, ast.FunctionDef)):
-                continue
-            todo = list(node.body)
-            while todo:
-                child = todo.pop()
-                if isinstance(child, (ast.AsyncFunctionDef, ast.FunctionDef, ast.ClassDef)):
-                    continue
-                if isinstance(child, ast.Call):
-                    called = child.func
-                    if isinstance(called, ast.Name):
-                        name = aliases.get(called.id)
-                    else:
-                        name = called.attr if isinstance(called, ast.Attribute) and isinstance(called.value, ast.Name) and called.value.id in {"services", "thread_runs"} else None
-                    if name in {"start_run", "create_run"}:
-                        observed.append((str(path.relative_to(gateway.parent)).removeprefix("gateway/"), node.name, name))
-                todo.extend(ast.iter_child_nodes(child))
+    for path in app.rglob("*.py"):
+        relative = path.relative_to(app)
+        module = ".".join(("app", *relative.with_suffix("").parts))
+        for caller, target in _host_launch_calls(path.read_text(encoding="utf-8"), module):
+            observed.append((relative.as_posix().removeprefix("gateway/"), caller, target))
     assert sorted(observed) == sorted(expected)
 
 

@@ -1,5 +1,11 @@
 ### IM Channels System (`app/channels/`)
 
+Slack snapshots outbound file bytes off the event loop and reuses them after a
+confirmed HTTP 429. Text and upload retries honor the bounded Retry-After
+budget. An ambiguous file completion goes through attachment failure feedback
+without resubmitting the upload.
+
+
 Store JSON decode errors follow corrupt-file recovery; SQL import keeps the original bytes.
 
 IM channels use `langgraph-sdk` HTTP; Gateway owns thread lifecycle.

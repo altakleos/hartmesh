@@ -289,6 +289,18 @@ class TestCheckConfigLoadable:
         result = doctor.check_config_loadable(cfg)
         assert result.status == "ok"
 
+    def test_schema_errors_report_the_declared_section_and_index_without_values(self, tmp_path, monkeypatch):
+        cfg = tmp_path / "active.yaml"
+        cfg.write_text("models:\n  - marker-from-fixture\n", encoding="utf-8")
+        extensions = tmp_path / "extensions.json"
+        extensions.write_text("{}", encoding="utf-8")
+        monkeypatch.setenv("DEER_FLOW_EXTENSIONS_CONFIG_PATH", str(extensions))
+
+        result = doctor.check_config_loadable(cfg)
+        assert result.status == "fail"
+        assert "models[0]" in result.detail
+        assert "marker-from-fixture" not in result.detail
+
     def test_invalid_config(self, tmp_path, monkeypatch):
         cfg = tmp_path / "config.yaml"
         cfg.write_text("config_version: 5\n")
@@ -299,7 +311,9 @@ class TestCheckConfigLoadable:
         monkeypatch.setattr(doctor, "_load_app_config", fail)
         result = doctor.check_config_loadable(cfg)
         assert result.status == "fail"
-        assert "bad config" in result.detail
+        assert str(cfg) in result.detail
+        assert "ValueError" in result.detail
+        assert "bad config" not in result.detail
 
 
 # ---------------------------------------------------------------------------
@@ -1487,6 +1501,30 @@ class TestMainConfigResolution:
         assert "✓ config.yaml found" in output
         assert "✓ models configured  (1 model(s))" in output
 
+    def test_resolved_launcher_view_wins_over_reexpanding_the_dotenv(self, tmp_path, runtime_path_env, capsys):
+        # The support bundle resolves the checkout `.env` against the launcher's
+        # runtime root and hands the selectors over already expanded. Re-reading
+        # `.env` here would expand `${DEER_FLOW_PROJECT_ROOT:-profile}` against
+        # the bundle's defaulted root, pick the checkout `profile/active.yaml`,
+        # and report a different file than the archive's own summary.
+        repo_root = _fake_checkout(tmp_path, runtime_path_env)
+        (repo_root / "backend" / "profile").mkdir(parents=True)
+        (repo_root / "profile").mkdir()
+        resolved = repo_root / "backend" / "profile" / "active.yaml"
+        resolved.parent.mkdir(parents=True, exist_ok=True)
+        resolved.write_text("config_version: 5\nmodels:\n  - name: resolved-model\n")
+        (repo_root / "profile" / "active.yaml").write_text("config_version: 5\nmodels: []\n")
+        (repo_root / ".env").write_text("DEER_FLOW_CONFIG_PATH=${DEER_FLOW_PROJECT_ROOT:-profile}/active.yaml\n")
+        runtime_path_env.setenv("DEER_FLOW_LAUNCHER_VIEW_RESOLVED", "1")
+        runtime_path_env.setenv("DEER_FLOW_PROJECT_ROOT", str(repo_root))
+        runtime_path_env.setenv("DEER_FLOW_CONFIG_PATH", str(resolved))
+
+        doctor.main()
+
+        output = capsys.readouterr().out
+        assert "✓ config.yaml found" in output
+        assert "✓ models configured  (1 model(s))" in output
+
     def test_dotenv_project_root_overrides_the_shell_like_make_dev(self, tmp_path, runtime_path_env, capsys):
         repo_root = _fake_checkout(tmp_path, runtime_path_env)
         (repo_root / "config.yaml").write_text("config_version: 5\nmodels:\n  - name: checkout-model\n")
@@ -1543,3 +1581,19 @@ class TestMainConfigResolution:
             assert exit_code == 1
             assert "✗ config.yaml found" in output
             assert str(Path("~/cfg.yaml")) in output
+
+    def test_dotenv_reference_expands_against_the_inherited_environment(self, tmp_path, runtime_path_env, capsys):
+        # serve.sh expands `.env` before the Gateway's own load, so
+        # `${NAME:-default}` sees only what the launcher inherited. A later
+        # assignment in the same file must not fill it again.
+        repo_root = _fake_checkout(tmp_path, runtime_path_env)
+        (repo_root / "backend").mkdir()
+        (repo_root / "backend" / "default.yaml").write_text("config_version: 5\nmodels: []\n")
+        (repo_root / "backend" / "alternate.yaml").write_text("config_version: 5\nmodels:\n  - name: alternate-model\n")
+        (repo_root / ".env").write_text("DEER_FLOW_CONFIG_PATH=${BUNDLE_FIXTURE_CONFIG:-default.yaml}\nBUNDLE_FIXTURE_CONFIG=alternate.yaml\n")
+
+        doctor.main()
+
+        output = capsys.readouterr().out
+        assert "✓ config.yaml found" in output
+        assert "✗ models configured  (no models found)" in output

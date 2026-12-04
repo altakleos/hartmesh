@@ -7,8 +7,10 @@ The preceding merge and reference frontend were pinned at
 `ea1833bd7a04eba2a5d6989eaf03790e6a2496b0`. This run fixes the upstream
 target at `0f270dfc5b21a66f8489ceffd23da658195da226`.
 The table accounts for all 325 incoming commits in reverse topological order.
-Each disposition describes the intended treatment. The progress entries
-identify which rows have implementation and test evidence.
+Its dispositions cover 107 direct adoptions, 175 adaptations, six improvements
+already provided by HartMesh and 37 deferrals. Each row explains its scope,
+including any held parts of an adaptation. The progress entries identify
+the implementation and test evidence.
 
 1. **Gateway, runtime and provider reliability (rows 1–7).** [PR #683](https://github.com/altakleos/hartmesh/pull/683)
    incorporates upstream through `1e554721471e1df5cbbdf3224ba15d001a597efd`.
@@ -153,10 +155,72 @@ identify which rows have implementation and test evidence.
    offset during the repeated hour at the end of daylight saving time.
    Independent branch tests passed 22 cases, including cleanup when owner
    lookup fails after files were published.
-5. **Deployment and product changes.** Review ingress and broker credential
-   scope, the product login and model permissions, upstream reference provenance
-   and applicable ports to the product frontend. Review the final integration
-   against the complete source interval and qualify its tree in CI.
+5. **Deployment and product changes (rows 217–325).** [PR #687](https://github.com/altakleos/hartmesh/pull/687)
+   integrates upstream parent `0f270dfc5b21a66f8489ceffd23da658195da226` and the reference
+   frontend tree is `91f870b9602e7510432caf2eb301e7dead07206b`.
+   The Helm upgrade, credentials, names, mounts and ingress checks passed 28
+   cases locally. Two volume-reopen cases and the single-host Compose database
+   permission check require hosted Docker. Short dotted or numeric-leading
+   release names use a DNS-safe hashed Service name while the installed
+   credential Secret keeps its original name.
+   Provisioner rollback and orphan cleanup require the Pod's identity and
+   resource version. Only canonical sandbox Pods are eligible. Kubernetes
+   failures expose a fixed error category or HTTP status. Four failing
+   regressions passed after the correction, as did the full 158-case
+   provisioner and Kubernetes TLS selection. Independent review found two
+   more cases where a new or adopted Pod could report Running without a UID.
+   Both now require a confirmed identity. All 261 provisioner tests passed on
+   normal disk. Three failing Compose diagnostics
+   reproduced credential exposure. All 30 mocked launcher cases passed after
+   removing raw dotenv diagnostics.
+   The checked-in examples supply 18 documentation manifests with validated
+   optional icons and categories. The upstream-only postmortem example and
+   marketing gallery remain outside the installed HartMesh catalog. SQLite's
+   optimized search projection now supplies the stored owner to identify
+   legacy default-user TUI threads without rewriting named-agent routes.
+   The workspace-search, extension registry, retrieval and TUI selections
+   passed 151 cases with the file-sync test shim and two PostgreSQL skips.
+   A late writer could replace a peer's newer message index both on first
+   publication and on update. The SQL transaction now compares the observed
+   owner/thread revision before replacing any documents.
+   The workspace snapshot selection passed 55 cases, including link retargets
+   and bounded text capture. Wizard, support bundle and CI contract checks
+   passed 246 cases, and 39 mocked production log and selection checks passed.
+   Independent review covered the provider-specific subagent skill views,
+   managed workspaces and current grants on repeated slash-skill activation.
+   Local checks passed 1,471 provider/workspace cases, 1,322 file and search
+   cases and 883 public-skill cases, with 2, 16 and 3 conditional skips.
+   All seven changed public skill packages passed the repository policy using
+   the two existing trusted skill-creator subprocess waivers. The runtime
+   selection passed 2,021 cases with 121 skips. A separate Console, thread
+   usage and feature selection passed 75 with ten skips. All 23 blocking-I/O
+   router tests passed, including off-loop pricing reads with a mock SQLite
+   session. The final product unit suite passed 3,850 tests across 396 files.
+   Eight Chromium scenarios verified mobile/resized artifact panels, opaque
+   HTML previews, chat reconnection, browser notifications and sidecar chat
+   visibility. Eighty-two focused product cases covered the final UI changes.
+   The full five affected browser specs passed all 27 cases at their existing
+   deadlines after their sidecar fixture served the terminal stream when the
+   client reconnected. Product lint and TypeScript passed.
+   For the selected configuration, shared support bundles and their optional
+   doctor output retain useful file, section and syntax locations without
+   quoting raw malformed values. All 343 support, doctor and encoding cases
+   passed independently. Backend lint and formatting passed for 4,728 files.
+   The extracted WebSocket checks passed the existing account, sign-on-only,
+   setup and managed-conversation tests, including signed session tokens.
+   That selection passed 87 cases with 16 optional database skips.
+   Full and ranged reads exercise OpenSandbox's file client and AIO's byte
+   stream. Tests cover interrupted downloads, invalid UTF-8, literal error
+   text, safe diagnostics and the full-file hash after a ranged read. The
+   combined provider, read-before-write and file-read suites passed 703 cases.
+   Independent reviewers traced participant removal across the live wait,
+   durable run lookup and checkpoint read. Both wait endpoints now recheck
+   access before returning a reply or fallback status. Ten HTTP timing cases
+   passed on SQLite, along with 161 SDK, disconnect and idempotency cases.
+   The Console HTTP fixture now creates the same batch tables as the existing
+   migration. It charges a batch item and a run to their actor and confirms
+   that losing access to the conversation removes both from the actor's
+   totals. The related selections passed 123 cases with 46 conditional skips.
 
 ## Earlier decisions revisited
 
@@ -446,7 +510,7 @@ the compatibility requirement or dependent capability.
 | 268 | `dec0315c7` | Adapt | Refresh native Gemini SDK/presets and API assumptions with pinned compatible dependencies. Preserve managed model restrictions and default selection. |
 | 269 | `f65401aea` | Adapt | The positive resource-quantity validation landed with row 17. Defer the OpenSandbox persistent-volume option and its upload, recovery and deletion paths until ordinary thread ownership and managed storage can be qualified together. |
 | 270 | `83f1776cb` | Adapt | Document the optional Langfuse environment and operator controls. Preserve existing trace privacy and secret handling. |
-| 271 | `92687743f` | Adapt | Honor persisted disconnect strategy for the run created by the waiting request and preserve authorized cancellation, captured results, Work accounting and terminal settlement. |
+| 271 | `92687743f` | Adapt | Apply the persisted disconnect strategy only to the request that created the run. Both wait endpoints recheck conversation access after reading the final checkpoint or durable status. Preserve authorized cancellation, captured results, Work accounting and terminal settlement. |
 | 272 | `be27d60c1` | Adapt | Resolve mounted runtime paths from the actual production env file, preserving checkout-relative behavior, shell precedence and non-executing dotenv parsing. |
 | 273 | `91927db27` | Defer | The upstream advisory artifact-delivery wording depends on earlier receipt policy 649963148. Preserve the guarantee for tasks whose outputs require verified delivery evidence. |
 | 274 | `8c663e820` | Adapt | Allow ConfigMap item mappings for skill directory layout, keeping existing managed skill projections and read-only mounting. |
@@ -467,7 +531,7 @@ the compatibility requirement or dependent capability.
 | 289 | `196df841b` | Defer | The upstream attachment-upload-session cache is absent from the HartMesh product tree. Port weak file retention with the cache feature if that session implementation is adopted. |
 | 290 | `c3c95fa7b` | Adapt | Generation-fence in-flight catalog refreshes after invalidation, including global and per-user projections affected by admin skill toggles. |
 | 291 | `dbaaa1d9c` | Adopt | Retry Slack 429s at their actual attachment upload stage with a bound and Retry-After, preserving accepted operations and ambiguous outcomes. |
-| 292 | `4d0ed05a5` | Adapt | Add bounded fetch output and dynamic/iframe hints to the research workflow. Preserve endpoint restrictions and budgets during escalation. |
+| 292 | `4d0ed05a5` | Adapt | Cap extracted Markdown at the configured character count, append a bounded truncation notice and include retained and original counts in the tool metadata. Supply dynamic page and iframe hints while preserving endpoint restrictions and escalation budgets. |
 | 293 | `302ff6adf` | Adapt | Resolve the support bundle's runtime configuration with Gateway precedence while preserving diagnostic redaction. |
 | 294 | `e50247a8a` | Defer | Automatic stale closure changes HartMesh issue and PR governance. It needs a HartMesh maintenance policy before activating the upstream workflow. |
 | 295 | `f5af6a7de` | Defer | Thread case encoding includes a real Gateway startup migration of directories and changes the provisioner host path. Require ordinary-thread migration, backed/mounted-path exclusion, shared storage and rollback qualification first. |
@@ -512,3 +576,11 @@ the compatibility requirement or dependent capability.
 - The embedded prompt now describes file delivery using tools the lead can actually call. A real child graph confirms that a reader cannot run a shell through delegation, including when the operator enables local Bash. Child tool assembly also applies the parent's interaction policy alongside the child's existing tool exclusions. The 276 delegation and scheduling cases passed, as did six graph cases for direct and extension tools in interactive and unattended runs.
 - After #685 merged, a [main-branch test](https://github.com/altakleos/hartmesh/actions/runs/47356042070/job/145120709865) saved the assignment's service refusal and then failed to reserve a SQLite writer during Telegram shutdown. The trace did not identify the lock holder. An overlapping reader and competing writers reproduced the problem with the fixture's rollback journal. The installed-worker fixture now matches the Gateway's write-ahead logging. The assignment test keeps a reader open and checks that the exact accepted operation and its settled refusal are durable. Both SQLite unattended runs and three sender-fence tests passed without extending their timeouts.
 - The last backend shard exposed remote file checks whose fixtures silently selected the configured local provider. Setting an explicit remote sandbox identity reproduced the intended protocol even on local-provider deployments. All 575 JSON, CSV and file criteria cases passed. Eight adapter cases separately confirmed that incomplete transport or an unresolved symlink leaves the result unchecked, while proven absence and complete invalid JSON give a definitive negative.
+- [PR #686](https://github.com/altakleos/hartmesh/pull/686) merged as `741fbf243aecf2de39120b846f765fd55e0574b1` with tested tree `d188a6adab98ea52d176224263c1e2dbec17f7f9`. Its [hosted check run](https://github.com/altakleos/hartmesh/actions/runs/47371888268) passed 60 jobs. The [bundled extension job](https://github.com/altakleos/hartmesh/actions/runs/47371888268/job/145176877400) passed all 25 Agent Teams store and flow cases, including ten that use PostgreSQL.
+- On the first final candidate the registry connection reset during the sandbox image download, before the native storage tests started. The independent chart job passed all 23 Helm cases, including both database volume layouts, and the Compose database login check. [Storage job](https://github.com/altakleos/hartmesh/actions/runs/47380600973/job/145210055589) · [Chart job](https://github.com/altakleos/hartmesh/actions/runs/47380600973/job/145210053807)
+- The trusted-proxy and credentials-key test wrappers intercepted the launcher's dotenv query as well as its final Compose command. A recording CLI reproduced the duplicate `config` argument and the lost response. The shared test renderer now passes the query through, preserving its arguments, stdin and stdout. All 56 focused checks passed with a recording CLI, including quoted CRLF, shell precedence and a checkout path containing spaces and an apostrophe. [Hosted launcher failure](https://github.com/altakleos/hartmesh/actions/runs/47380600973/job/145210056669)
+- The initial-checkpoint reservation also exposed three incomplete HTTP fixtures. Continued conversations now exercise a real reservation before the injected event-store failure and prove that repeating the request repairs the feed. The Telegram SDK fixture stores its reservation in the same database as the thread. It verifies that the strict GET reports missing binding authority and leaves the connection unmapped. The first-attachment fixture checks that an admitted source gets a destination checkpoint and refused sources or conflicting owners get none. Independent checks passed 136 cases across eight modules on disk. The Telegram SQLite selection passed all 61 cases. [Continuation and Telegram shard](https://github.com/altakleos/hartmesh/actions/runs/47380600973/job/145210056655) · [First-attachment shard](https://github.com/altakleos/hartmesh/actions/runs/47380600973/job/145210056807)
+- The Work interaction test now presents the admitted run's thread, metadata and arguments to the same check used by batch submission and recovery. It verifies the assigned Work and attempt IDs and the 422 refusal. The three interaction cases and 13 related SQLite cases passed. Four independent restart checks confirmed that Work, instance and newly bound sources could not launch a follow-up, while an ordinary source produced one stored run ID. [Work and batch shard](https://github.com/altakleos/hartmesh/actions/runs/47380600973/job/145210056768)
+- The connection-origin inventory now follows both wait routes into the service that reports run creation or reuse. It verifies the two internal forwarding calls as well as the eleven existing launch sites. Tests cover aliased imports and confirm that a session on an unrelated route has no connection origin. All 33 company-connection cases passed locally. [Hosted origin-inventory failure](https://github.com/altakleos/hartmesh/actions/runs/47380600973/job/145210056727)
+- The storage feature test now supplies the same owner/project shelf inventory as the retention service. It covers a managed shelf both present in and absent from the catalog. A separate SQLite check through the public sweep reported the exact document changed to different bytes of the same size, kept both the document and an unindexed native file, and removed the expired private staging file. [Hosted storage fixture](https://github.com/altakleos/hartmesh/actions/runs/47380600973/job/145210057057)
+- Native storage subsequently passed all 37 hosted cases. A separate package check resolved OpenTelemetry API 1.46.0 after its release between runs. It was the only changed version in the 50-package standalone example environment. FastAPI 0.165.1 called its logger with positional arguments which 1.46 requires by keyword. The example and skill-evolution test apps declare a temporary development dependency below 1.46. Fresh installs passed all 20 and 59 package tests respectively, with lint and formatting. The skill-evolution walkthrough uses the same development dependencies. [Native storage results](https://github.com/altakleos/hartmesh/actions/runs/47394585242/job/145256827411) · [Earlier package check](https://github.com/altakleos/hartmesh/actions/runs/47380600973/job/145210055940) · [Dependency failure](https://github.com/altakleos/hartmesh/actions/runs/47394585242/job/145256828016)

@@ -1,20 +1,11 @@
 ### Sandbox System
 
-Lazy projections: [contract](../../../../README.md#sandbox-system).
-Restore needs a thread ID, even forks.
+[Child skill views](../../../../../docs/guide/subagents.md) share thread data. Scope injected catalogs to the execution owner. Managed children retain admitted mounts. Check read-only skill/ACP roots before either tool path acquires a provider.
+[Lazy projections](../../../../README.md#sandbox-system). Restore requires a thread ID, including forks.
 
-Local Linux abort kills the selected call's process groups, then rescans exact
-environment markers for detached descendants forked during enumeration. Limit
-the sweep to eight passes/two seconds, checking the deadline per entry; preserve
-Gateway self-exclusion and call ownership. The spawning worker still owns reaping
-and pipe drains; abort must not change their timeouts or kill unrelated processes.
+Local Linux abort kills only owned process groups and rescans exact environment markers for detached children. Exclude Gateway. Limit to eight passes/two seconds, checking each entry. Workers retain reaping and pipe timeouts.
 
-Library guidance uses the operator's `python_libraries_profile: hartmesh`
-declaration, backed by the sandbox Dockerfile's import assertion. It is not a
-runtime probe. The initialized AIO provider's image/profile snapshot wins over
-reloaded config; cold prompt rendering reads config without creating a provider.
-Unknown environments get generic guidance; runs without bash omit the section.
-`test_sandbox_preinstalled.py` pins these boundaries and the asserted imports.
+Use declared `python_libraries_profile: hartmesh` and Dockerfile import assertions. Prefer the initialized AIO image/profile snapshot. Cold prompts only read config. Unknown environments get generic guidance. Omit it without Bash. See `test_sandbox_preinstalled.py`.
 
 Upstream's run-scoped cancellation (`command_scope.py`) is off for Local and AIO
 (`supports_command_cancellation = False`); per-call abort stays the stop path.

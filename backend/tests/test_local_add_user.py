@@ -275,7 +275,7 @@ def test_a_pending_setup_confines_every_session_path_and_no_other_credential(use
     from app.gateway.auth import create_access_token
     from app.gateway.auth.mode import owner_is_refused
     from app.gateway.langgraph_auth import authenticate
-    from app.gateway.routers.browser import _authenticate_ws
+    from app.gateway.stream_auth import _authenticate_ws
 
     admin = _admin(monkeypatch, _local(open_=False))
     _add(admin)

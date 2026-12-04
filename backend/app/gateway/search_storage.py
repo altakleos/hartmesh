@@ -33,7 +33,7 @@ async def sql_threads(corpus, *, check_actor):
     """Rank downstream using one scoped SQL read and just the fields the UI needs."""
     store = corpus.thread_store
     tm = ThreadMetaRow
-    stmt = select(tm.thread_id, tm.incarnation, tm.created_at, tm.updated_at, tm.assistant_id, tm.display_name, tm.project_id, tm.metadata_json)
+    stmt = select(tm.thread_id, tm.incarnation, tm.created_at, tm.updated_at, tm.user_id, tm.assistant_id, tm.display_name, tm.project_id, tm.metadata_json)
     authority = store.instance_authority if check_actor else None
     if authority is not None:
         bound = aliased(AgentConversationRow)

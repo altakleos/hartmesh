@@ -118,6 +118,7 @@ class ProjectsBehavior:
     def bind(self, session_factory):
         from deerflow.persistence.projects import ProjectDocumentRepository, ProjectRepository
 
+        self.session_factory = session_factory
         self.repository = ProjectRepository(session_factory)
         self.documents = ProjectDocumentRepository(session_factory)
 
@@ -126,6 +127,21 @@ class ProjectsBehavior:
             return await getattr(self.repository, operation)(user_id=user_id, **values)
         if operation in {"archive", "restore"}:
             return await self.repository.set_status(values["project_id"], "archived" if operation == "archive" else "active", user_id=user_id)
+        if operation == "memory":
+            from contextlib import nullcontext
+
+            from deerflow.projects.memory import ProjectMemoryRepository
+
+            method = values["method"]
+            if method not in {"get", "set_enabled", "delete", "promote", "track_rule", "retire_rule", "dismiss_rule_proposal"}:
+                raise ValueError("Unknown project memory operation")
+
+            def invoke(session):
+                repo = ProjectMemoryRepository(lambda: nullcontext(session))
+                return getattr(repo, method)(values["project_id"], user_id, *values["args"], **values["kwargs"])
+
+            async with self.session_factory() as session:
+                return await session.run_sync(invoke)
         if operation == "stage-document":
             stage_async = values.pop("stage_async", None)
             if stage_async is not None:

@@ -437,8 +437,8 @@ when an assertion fails.
 `support/compose.py` probes `docker compose version --short` and requires Compose
 2.24+ for optional `env_file` syntax. Skip missing, old or unreadable clients with
 an actionable reason; cover version detection offline in `test_support_compose.py`.
-Real rendering and production entry-point tests use only read-only Compose calls.
-Never start or stop a stack from these tests.
+Keep launcher tests read-only. The shared dev renderer forwards dotenv probes
+and substitutes `config` for the final `up`, preserving option values and stdout.
 
 ## Jina client options
 

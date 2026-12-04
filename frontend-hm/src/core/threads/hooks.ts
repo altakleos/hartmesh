@@ -111,6 +111,7 @@ import { THREAD_PINNED_METADATA_KEY } from "./utils";
 
 export type ThreadStreamOptions = {
   threadId?: string | null | undefined;
+  hiddenFromThreadLists?: boolean;
   displayThreadId?: string | null | undefined;
   agentInstanceId?: string | null;
   context: LocalSettings["context"];
@@ -1616,6 +1617,18 @@ export function useCoalescedStreamMessages(
   return isStreaming && snapshot !== null ? snapshot : messages;
 }
 
+function mergeRunCreatedThread(
+  snapshot: AgentThread,
+  cached: AgentThread,
+): AgentThread {
+  return {
+    ...snapshot,
+    ...cached,
+    metadata: { ...snapshot.metadata, ...cached.metadata },
+    values: { ...snapshot.values, ...cached.values },
+  };
+}
+
 export function upsertThreadInSearchCache(
   queryClient: QueryClient,
   thread: AgentThread,
@@ -1641,18 +1654,7 @@ export function upsertThreadInSearchCache(
         if (index !== existingIndex) {
           return t;
         }
-        return {
-          ...thread,
-          ...t,
-          metadata: {
-            ...(thread.metadata ?? {}),
-            ...(t.metadata ?? {}),
-          },
-          values: {
-            ...thread.values,
-            ...t.values,
-          },
-        };
+        return mergeRunCreatedThread(thread, t);
       });
     },
   );
@@ -1675,18 +1677,7 @@ export function upsertThreadInInfiniteCache(
       const merged = oldData.pages.map((page) =>
         page.map((t) =>
           t.thread_id === thread.thread_id
-            ? {
-                ...thread,
-                ...t,
-                metadata: {
-                  ...(thread.metadata ?? {}),
-                  ...(t.metadata ?? {}),
-                },
-                values: {
-                  ...thread.values,
-                  ...t.values,
-                },
-              }
+            ? mergeRunCreatedThread(thread, t)
             : t,
         ),
       );
@@ -1879,6 +1870,7 @@ export function useThreadStream({
   threadId,
   agentInstanceId,
   displayThreadId,
+  hiddenFromThreadLists = false,
   context,
   isMock,
   onSend,
@@ -2204,6 +2196,11 @@ export function useThreadStream({
   // Runs this view has streamed, finished or stopped. A queued input's run is
   // joined only when it is none of these, so a run's own finish frame is
   // never replayed while the input list still reports it active.
+  const [recoveryRun, setRecoveryRun] = useState<{
+    threadId: string;
+    runId: string;
+    owner: typeof viewOwner.current;
+  } | null>(null);
   const streamedRunIdsRef = useRef(new Set<string>());
   const thread = useStream<AgentThreadState>({
     client: getAPIClient(isMock),
@@ -2229,33 +2226,32 @@ export function useThreadStream({
       )
         return;
       handleStreamStart(meta.thread_id, meta.run_id);
-      const now = new Date().toISOString();
-      upsertThreadInSearchCache(queryClient, {
-        thread_id: meta.thread_id,
-        created_at: now,
-        updated_at: now,
-        metadata: context.agent_name ? { agent_name: context.agent_name } : {},
-        status: "busy",
-        values: {
-          title: t.pages.newChat,
-          messages: [],
-          artifacts: [],
-        },
-        interrupts: {},
-      });
-      upsertThreadInInfiniteCache(queryClient, {
-        thread_id: meta.thread_id,
-        created_at: now,
-        updated_at: now,
-        metadata: context.agent_name ? { agent_name: context.agent_name } : {},
-        status: "busy",
-        values: {
-          title: t.pages.newChat,
-          messages: [],
-          artifacts: [],
-        },
-        interrupts: {},
-      });
+      if (!isMock)
+        setRecoveryRun({
+          threadId: meta.thread_id,
+          runId: meta.run_id,
+          owner: viewOwner.current,
+        });
+      if (!hiddenFromThreadLists) {
+        const now = new Date().toISOString();
+        const snapshot: AgentThread = {
+          thread_id: meta.thread_id,
+          created_at: now,
+          updated_at: now,
+          metadata: context.agent_name
+            ? { agent_name: context.agent_name }
+            : {},
+          status: "busy",
+          values: {
+            title: t.pages.newChat,
+            messages: [],
+            artifacts: [],
+          },
+          interrupts: {},
+        };
+        upsertThreadInSearchCache(queryClient, snapshot);
+        upsertThreadInInfiniteCache(queryClient, snapshot);
+      }
       if (context.agent_name && !isMock) {
         void getAPIClient()
           .threads.update(meta.thread_id, {
@@ -2454,6 +2450,8 @@ export function useThreadStream({
       }
     },
     onFinish(state, meta) {
+      if (meta)
+        setRecoveryRun((run) => (run?.runId === meta.run_id ? null : run));
       if (meta) streamedRunIdsRef.current.add(meta.run_id);
       const origin = meta
         ? admittedSubmissions.current.get(meta.run_id)
@@ -2466,7 +2464,11 @@ export function useThreadStream({
       )
         return;
       if (threadIdRef.current) clearTurnProgress(threadIdRef.current);
-      listeners.current.onFinish?.(state.values);
+      try {
+        listeners.current.onFinish?.(state.values);
+      } catch (error) {
+        console.error("Thread onFinish listener failed:", error);
+      }
       pendingPreparedReplayRef.current = null;
       pendingUsageBaselineMessageIdsRef.current = new Set(
         messagesRef.current
@@ -2536,8 +2538,14 @@ export function useThreadStream({
   // A newly admitted batch followup can exist before its input queue opens.
   // Its receipt invalidates this ordinary Run observer; cached old visits
   // must not be mistaken for a current admission.
+  const recovering =
+    !!recoveryRun &&
+    recoveryRun.owner === viewOwner.current &&
+    recoveryRun.threadId === onStreamThreadId &&
+    !isThreadLoading;
   const runsQuery = useThreadRuns(onStreamThreadId ?? undefined, {
     enabled: !isMock && !!onStreamThreadId,
+    refetchInterval: recovering ? 2000 : false,
   });
   const runView = `${onStreamThreadId ?? ""}\u0000${runInputAccount ?? ""}`;
   const runViewRef = useRef({
@@ -2555,6 +2563,22 @@ export function useThreadStream({
           ["pending", "running"].includes(run.status),
         )
       : undefined;
+  useEffect(() => {
+    if (
+      !recovering ||
+      !recoveryRun ||
+      !recoveryRun.owner.active ||
+      recoveryRun.owner !== viewOwner.current
+    )
+      return;
+    const latest = runsQuery.data?.find(
+      (run) => run.run_id === recoveryRun.runId,
+    );
+    if (!latest || latest.status === "pending" || latest.status === "running")
+      return;
+    setRecoveryRun(null);
+    invalidateStoppedThreadCaches(queryClient, recoveryRun.threadId);
+  }, [recovering, recoveryRun, runsQuery.data, queryClient]);
   const inputFollowRunId = selectRunToFollow({
     state: freshInputState,
     unsettledSeen: runInputViewRef.current.unsettledSeen,
@@ -2725,7 +2749,13 @@ export function useThreadStream({
       return;
     streamedRunIdsRef.current.add(followRunId);
     rememberReconnectRun(onStreamThreadId, followRunId);
-    void joinStream(followRunId);
+    setRecoveryRun({
+      threadId: onStreamThreadId,
+      runId: followRunId,
+      owner: viewOwner.current,
+    });
+    // An exhausted SDK rejoin leaves the observer responsible for settlement.
+    void joinStream(followRunId).catch(() => undefined);
   }, [
     followRunId,
     isThreadLoading,
@@ -4060,7 +4090,10 @@ export function useInfiniteThreads(
 
 export function useThreadRuns(
   threadId?: string,
-  { enabled = true }: { enabled?: boolean } = {},
+  {
+    enabled = true,
+    refetchInterval = false,
+  }: { enabled?: boolean; refetchInterval?: number | false } = {},
 ) {
   const apiClient = getAPIClient();
   return useQuery<Run[]>({
@@ -4074,6 +4107,7 @@ export function useThreadRuns(
     },
     enabled: enabled && Boolean(threadId),
     refetchOnWindowFocus: false,
+    refetchInterval,
   });
 }
 

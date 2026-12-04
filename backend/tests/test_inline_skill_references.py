@@ -10,7 +10,7 @@ import pytest
 from langchain.agents.middleware.types import ModelRequest
 from langchain_core.messages import AIMessage, HumanMessage
 
-from deerflow.agents.middlewares.skill_activation_middleware import SkillActivationMiddleware
+from deerflow.agents.middlewares.skill_activation_middleware import SkillActivationMiddleware, is_slash_skill_activation_reminder
 from deerflow.runtime.secret_context import (
     _SLASH_SECRET_SOURCE_KEY,
     _SLASH_SKILL_ACTIVATION_RUN_KEY,
@@ -86,10 +86,14 @@ def test_inline_batch_activates_once_with_owner_scoped_secrets_and_usage(catalog
     assert [entry["name"] for entry in usages] == names
     assert journal.record_skill_usage.call_count == count
     assert context[_SLASH_SKILL_ACTIVATION_RUN_KEY]
-    # The tool loop's next call sees the answered slash message in state.
+    # The tool loop's next call sees the answered slash message in state and
+    # still carries every selected skill, replayed without a second usage record.
     follow_up = original.override(messages=[*original.messages, response])
-    invoke(follow_up)
-    assert seen[1].messages == follow_up.messages
+    follow_up_response = invoke(follow_up)
+    assert seen[1].messages[1:] == follow_up.messages
+    assert is_slash_skill_activation_reminder(seen[1].messages[0])
+    assert seen[1].messages[0].content == reminder.content
+    assert key not in follow_up_response.additional_kwargs
     assert journal.record_skill_usage.call_count == count
     assert context[ACTIVE_SECRETS_CONTEXT_KEY] == {f"KEY_{i}": f"value-{i}" for i in range(count)}
 
@@ -234,3 +238,50 @@ def test_each_inline_activation_excludes_its_stale_entry_secret_snapshot(catalog
     provider.authorize.assert_not_called()
     assert context[ACTIVE_SECRETS_CONTEXT_KEY] == {"KEY_0": "zero", "KEY_1": "one"}
     assert factory.called
+
+
+@pytest.mark.parametrize("revocation", ["grant", "enabled", "allowlist"])
+@pytest.mark.parametrize("asynchronous", [True, False])
+def test_followup_rechecks_each_slash_grant_before_replaying_the_batch(catalog, revocation, asynchronous):
+    from deerflow.authz.provider import AuthzDecision
+    from deerflow.authz.skill_filter import ResolvedSkillAuthorization
+
+    middleware, skills, _ = catalog
+    denied = set()
+    provider = SimpleNamespace(authorize=lambda value: AuthzDecision(allow=value.target not in denied))
+
+    async def authorize(value):
+        return AuthzDecision(allow=value.target not in denied)
+
+    provider.aauthorize = authorize
+    middleware._skill_authorization = ResolvedSkillAuthorization(provider=provider, principal=None, fail_closed=True)
+    context = {"secrets": {"KEY_0": "first", "KEY_1": "second"}}
+    initial = request("compare", {"skill_references": ["skill-0", "skill-1"]}, context)
+    seen = []
+
+    def handle(value):
+        seen.append(value)
+        return AIMessage(content="done")
+
+    async def ahandle(value):
+        return handle(value)
+
+    def invoke(value):
+        if asynchronous:
+            return asyncio.run(middleware.awrap_model_call(value, ahandle))
+        return middleware.wrap_model_call(value, handle)
+
+    result = invoke(initial)
+    assert context[ACTIVE_SECRETS_CONTEXT_KEY] == {"KEY_0": "first", "KEY_1": "second"}
+    if revocation == "grant":
+        denied.add("skill-1")
+    elif revocation == "enabled":
+        skills[1] = replace(skills[1], enabled=False)
+    else:
+        middleware._available_skills = {"skill-0"}
+    followup = invoke(initial.override(messages=[*initial.messages, result]))
+    assert len(seen) == 1
+    assert "not available" in followup.content
+    assert ACTIVE_SECRETS_CONTEXT_KEY not in context
+    assert _SLASH_SECRET_SOURCE_KEY not in context
+    assert _SLASH_SKILL_ACTIVATION_RUN_KEY not in context

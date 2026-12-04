@@ -232,3 +232,9 @@ Durable batches refresh the current principal before queue entry and again after
 capacity admission; stored roles do not preserve authority.
 
 Clamp queue, execution, polling, and cleanup waits to their scheduling budgets. The successful terminal transition owns timeout reporting when completion races a poll timeout.
+
+An ordinary helper with an explicit skill list uses its own authorized catalog
+and, when that differs from its parent's physical view, an isolated skill mount.
+An empty list disables skills. A managed conversation helper intersects its list
+with the admitted parent and instance grants, then uses the existing workspace.
+Preserve the parent's disabled interaction tools when constructing any child.

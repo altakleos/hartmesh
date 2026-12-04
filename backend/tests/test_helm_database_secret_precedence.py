@@ -52,6 +52,7 @@ def _postgres_secrets(documents: list[dict]) -> list[str]:
     [
         ((), None),
         (("postgresql.existingSecret=custom-pg",), "custom-pg"),
+        (("postgresql.existingSecret=custom-pg", "postgresql.auth.password=false"), "custom-pg"),
         (("postgresql.external.existingSecret=ext-pg",), "ext-pg"),
         (("postgresql.existingSecret=custom-pg", "postgresql.external.existingSecret=ext-pg"), "ext-pg"),
         # Falsy non-string values are how people spell "not set" in values.yaml.
@@ -65,6 +66,7 @@ def _postgres_secrets(documents: list[dict]) -> list[str]:
     ids=[
         "chart-managed",
         "existing-secret",
+        "existing-secret-ignores-bundled-password",
         "external-secret",
         "external-wins",
         "existing-secret-false",

@@ -727,7 +727,7 @@ async def stage_document_copy_for_attach(
     while the repository holds the document row lock, then the lock is
     released BEFORE the caller performs sandbox allocation/network sync.
     The copy lands in the project shelf's ``.staging/`` (a crash leftover is
-    collected by the retention sweep's 24-hour orphan guard, §8.3) and is
+    retained for owner reconciliation, since another database can reference it) and is
     the caller's responsibility to unlink. ``None`` means the document is
     missing, foreign, trashed, or not on this project's shelf (the route
     maps it to 404); :class:`ShelfContentMissingError` maps to 409.

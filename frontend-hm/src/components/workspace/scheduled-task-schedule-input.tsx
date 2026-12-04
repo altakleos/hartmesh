@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -17,6 +17,7 @@ import {
   pad2,
   parseCron,
   serializeCron,
+  normalizeScheduleOffset,
   utcToZonedLocalInput,
   WEEKDAYS,
   zonedLocalToUtcIso,
@@ -94,32 +95,47 @@ export function ScheduledTaskScheduleInput({
   const [scheduleType, setScheduleType] = useState<"once" | "cron">(
     initial.schedule_type,
   );
+  const initialCron =
+    initial.schedule_spec.cron ??
+    (initial.schedule_type === "cron" ? "" : "0 9 * * *");
   const [preset, setPreset] = useState<CronPreset>(
-    () => parseCron(initial.schedule_spec.cron ?? "0 9 * * *").preset,
+    () => parseCron(initialCron).preset,
   );
   const [parts, setParts] = useState<CronParts>(
-    () => parseCron(initial.schedule_spec.cron ?? "0 9 * * *").parts,
+    () => parseCron(initialCron).parts,
   );
+  const [timezone, setTimezone] = useState<string>(
+    () => initial.timezone || detectBrowserTimezone(),
+  );
+  const validTimezone = useMemo(() => {
+    try {
+      new Intl.DateTimeFormat("en-US", { timeZone: timezone });
+      return true;
+    } catch {
+      return false;
+    }
+  }, [timezone]);
   const storedRunAt = initial.schedule_spec.run_at;
   // A later daylight-saving fold and sub-millisecond digits cannot be
   // reconstructed from the native input's wall time alone.
   const originalInstant = useRef(
-    initial.schedule_type === "once" &&
+    validTimezone &&
+      initial.schedule_type === "once" &&
       storedRunAt &&
-      /[T ].*(?:Z|[+-]\d{2}:?\d{2})$/i.test(storedRunAt)
-      ? storedRunAt
+      /[T ].*(?:Z|[+-]\d{2}(?::?\d{2})?)$/i.test(storedRunAt) &&
+      Number.isFinite(Date.parse(normalizeScheduleOffset(storedRunAt)))
+      ? normalizeScheduleOffset(storedRunAt)
       : undefined,
   );
   const [runAtLocal, setRunAtLocal] = useState<string>(
-    initial.schedule_type === "once" && initial.schedule_spec.run_at
+    validTimezone &&
+      initial.schedule_type === "once" &&
+      initial.schedule_spec.run_at
       ? utcToZonedLocalInput(
           initial.schedule_spec.run_at,
           initial.timezone || "UTC",
         )
       : "",
-  );
-  const [timezone, setTimezone] = useState<string>(
-    initial.timezone || detectBrowserTimezone(),
   );
 
   // Hold the latest onChange in a ref so the effect below does not depend on
@@ -133,6 +149,14 @@ export function ScheduledTaskScheduleInput({
   // the browser-detected timezone and the canonicalized cron, so the submitted
   // value always matches what the user sees in the preview.
   useEffect(() => {
+    if (!validTimezone) {
+      onChangeRef.current({
+        schedule_type: scheduleType,
+        schedule_spec: {},
+        timezone,
+      });
+      return;
+    }
     if (scheduleType === "once") {
       const runAt =
         originalInstant.current ??
@@ -151,7 +175,7 @@ export function ScheduledTaskScheduleInput({
       schedule_spec: cron ? { cron } : {},
       timezone,
     });
-  }, [scheduleType, preset, parts, runAtLocal, timezone]);
+  }, [scheduleType, preset, parts, runAtLocal, timezone, validTimezone]);
 
   function updateParts(patch: Partial<CronParts>) {
     setParts((prev) => ({ ...prev, ...patch }));
