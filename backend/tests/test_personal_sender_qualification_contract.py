@@ -4,7 +4,9 @@ import base64
 import hashlib
 import importlib.util
 import runpy
+from contextlib import ExitStack
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.parse import parse_qs, urlencode, urlsplit
 from uuid import uuid4
 
@@ -47,6 +49,35 @@ def test_signed_dispatch_requires_both_named_images_and_checks_the_receipt():
     assert "inputs.backend_image != ''" in gate and "inputs.frontend_image != ''" in gate
     assert "personal-senders.json" in gate and "test_compose_personal_senders.py" in gate
     assert "GITHUB_SHA" in gate and "BACKEND_REF" in gate and "HARTMESH_BROWSER_FRONTEND" in gate
+
+
+def test_mounted_sender_accounts_use_the_real_registration_schema(monkeypatch):
+    from app.gateway.routers.auth import RegisterRequest
+
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setenv("HARTMESH_VERIFY_PERSONAL_SENDERS", "signed")
+    monkeypatch.setenv("HARTMESH_REQUIRE_BUNDLE_INSTANCES", "1")
+    monkeypatch.syspath_prepend(str(ROOT / "backend/tests"))
+    member = runpy.run_path(str(ROOT / "backend/tests/test_compose_personal_senders.py"))["member"]
+    emails = []
+
+    class PersonFixture:
+        def __init__(self, bundle):
+            self.client = SimpleNamespace(close=lambda: None)
+
+        def request(self, method, path, **kwargs):
+            if path == "/api/v1/auth/register":
+                assert method == "POST" and kwargs["expected"] == 201
+                emails.append(str(RegisterRequest.model_validate(kwargs["json"]).email))
+                return None
+            assert (method, path) == ("GET", "/api/v1/auth/me")
+            return SimpleNamespace(json=lambda: {"system_role": "user"})
+
+    monkeypatch.setitem(member.__globals__, "Person", PersonFixture)
+    with ExitStack() as stack:
+        for label in ("alpha", "beta"):
+            assert member(None, stack, label).user["system_role"] == "user"
+    assert len(emails) == 2 and len(set(emails)) == 2
 
 
 @pytest.mark.asyncio

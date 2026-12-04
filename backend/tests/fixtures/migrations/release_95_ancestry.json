@@ -1,6 +1,6 @@
 {
   "release": "v2.2.0+hartmesh.95",
-  "migration_source_commit": "bbd0829cec5ca0a33bad6172562a69135b2f3d91",
+  "migration_source_commit": "f87252e425cafbd438d94cd596995eb2f155d858",
   "head": "0061_synth_connection_grants",
   "revisions": {
     "0001_baseline": {
