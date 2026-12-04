@@ -83,7 +83,7 @@ def provider(bundle, **args):
 def member(bundle, stack, label):
     person = Person(bundle)
     stack.callback(person.client.close)
-    person.request("POST", "/api/v1/auth/register", json={"email": f"sender-{label}@example.test", "password": secrets.token_urlsafe(32)}, expected=201)
+    person.request("POST", "/api/v1/auth/register", json={"email": f"sender-{label}@example.com", "password": secrets.token_urlsafe(32)}, expected=201)
     person.user = person.request("GET", "/api/v1/auth/me").json()
     assert person.user["system_role"] == "user"
     return person
