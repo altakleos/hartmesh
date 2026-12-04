@@ -7,7 +7,7 @@ The preceding merge and reference frontend were pinned at
 `ea1833bd7a04eba2a5d6989eaf03790e6a2496b0`. This run fixes the upstream
 target at `0f270dfc5b21a66f8489ceffd23da658195da226`.
 The table accounts for all 325 incoming commits in reverse topological order.
-Its dispositions cover 108 direct adoptions, 173 adaptations, six improvements
+Its dispositions cover 107 direct adoptions, 174 adaptations, six improvements
 already provided by HartMesh and 38 deferrals. Each row explains its scope,
 including any held parts of an adaptation. The progress entries identify
 the implementation and test evidence.
