@@ -84,6 +84,7 @@ def test_actual_no_observer_assembly_qualifies_exact_sdk_objects(monkeypatch, mo
     assert profile.accepts(object()) is False
     assert profile.has_runtime_delivery is True
     assert "messages" in profile.state_keys and "artifacts" in profile.state_keys
+    assert "loop_cap" in profile.state_keys
     assert profile.presentation_state_keys == frozenset({"todos", "goal", "background_tasks", "structured_response"})
     assert profile._state_schema is built["state_schema"]
     assert all(actual is bound for actual, bound in zip(built["middleware"], profile._middlewares, strict=True))
