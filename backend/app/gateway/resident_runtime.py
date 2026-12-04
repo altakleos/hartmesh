@@ -43,6 +43,12 @@ class _ResidentAccountingChanged(Exception):
         self.bridge = bridge
 
 
+class _IncompleteOriginalResidents(StorageRuntimeUnavailable):
+    def __init__(self, records):
+        super().__init__("Native census found incomplete original residents")
+        self.records = frozenset(records)
+
+
 def _innermost_cause(exc):
     """The deepest named cause, as ``Type: message``: wrappers say only that reuse failed."""
     for _ in range(8):
@@ -124,14 +130,22 @@ class ResidentRuntime:
 
     async def account_native(self, permit):
         """Retain a complete strict census, independently of workspace readiness."""
+        deadline = min(self.coordinator.recovery_deadline, time.monotonic() + 60)
+        await self.inventory_runs()
+        if await self.recover_originals(deadline=deadline):
+            raise StorageRuntimeUnavailable("Original workspace recovery remains pending before the complete census")
+        try:
+            return await self._prove_native_accounting(permit)
+        except _IncompleteOriginalResidents as incomplete:
+            if await self.recover_originals(deadline=deadline, incomplete=incomplete.records):
+                raise StorageRuntimeUnavailable("Incomplete original workspace recovery remains pending") from incomplete
+        return await self._prove_native_accounting(permit)
+
+    async def _prove_native_accounting(self, permit):
         from deerflow.community.aio_sandbox.sandbox_info import SandboxInfo
 
         provider, bridge, catalog = self.provider, self.provider._native_creation, self.files.catalog
         catalog_facts = self._catalog_facts(catalog)
-        await self.inventory_runs()
-        pending_recovery = await self.recover_originals(deadline=min(self.coordinator.recovery_deadline, time.monotonic() + 60))
-        if pending_recovery:
-            raise StorageRuntimeUnavailable("Original workspace recovery remains pending before the complete census")
         adapter = self.attachments.provider
         claims = dict(self.registry.retained)
         if any(claim.container_id is None for claim in claims.values()):
@@ -164,10 +178,16 @@ class ResidentRuntime:
             provider.external_changed(provider._require_bootstrap_producers_drained_locked)
             paired = NativeResourceSet(provider._backend, guard=bridge.assert_current).inventory_paired()
             qualified_resident_records = frozenset(bridge.residents.records())
+            incomplete = []
             for record in qualified_resident_records:
                 if record.daemon_id != bridge.evidence.daemon_id:
                     raise StorageRuntimeUnavailable("Resident census retains a foreign original graph")
-                NativeResourceSet(provider._backend, guard=bridge.assert_current).qualify_resident_record(record)
+                members = NativeResourceSet(provider._backend, guard=bridge.assert_current).qualify_resident_record(record)
+                claim = claims.get(record.attachment_id)
+                if claim is not None and claim.phase in ("active", "fence_pending") and members[("container", record.container_id)] is not None and any(member is None for member in members.values()):
+                    incomplete.append(record)
+            if incomplete:
+                raise _IncompleteOriginalResidents(incomplete)
             residents = adapter.bootstrap_residents(known_slots=tuple(catalog.volumes), paired=paired)
             for actual in residents:
                 claim = claims.get(actual.attachment_id)
@@ -257,7 +277,7 @@ class ResidentRuntime:
 
         return await await_drained(run_sync_lifecycle_operation(account))
 
-    async def recover_originals(self, *, deadline):
+    async def recover_originals(self, *, deadline, incomplete=frozenset()):
         """Bounded recovery of the original startup set, before the complete census."""
         from deerflow.community.aio_sandbox.native_resource_set import NativeResourceSet
         from deerflow.spaces.resident_containment import _fenced_facts
@@ -275,16 +295,17 @@ class ResidentRuntime:
         if self._startup_record_ids is None:
             self._startup_record_ids = frozenset(record.id for record in records)
             self._startup_originals = {record.id: record for record in records if record.id in self._startup_record_ids}
-        records = sorted((record for record in records if record.id in self._startup_record_ids), key=lambda record: record.id)
+        records = sorted((record for record in records if record.id in self._startup_record_ids and (not incomplete or record in incomplete)), key=lambda record: record.id)
         if not records:
             return ()
-        # Ordinary current-device active attachments belong to reconciliation,
-        # not this four-original recovery budget. Classify before rotating so
-        # healthy records cannot starve the final census.
+        # Ordinarily current-device active attachments belong to reconciliation.
+        # With a verified missing member, they can block the census that precedes it.
         async with asyncio.timeout_at(deadline), self.files.registry._sf() as session:
             phases = dict((await session.execute(select(SpaceAttachmentRow.id, SpaceAttachmentRow.phase).where(SpaceAttachmentRow.id.in_([record.attachment_id for record in records])))).all())
 
         def candidates():
+            if incomplete:
+                return records
             selected = []
             for index, original in enumerate(records):
                 if time.monotonic() >= deadline:
@@ -338,6 +359,24 @@ class ResidentRuntime:
             foreign = record.daemon_id != bridge.evidence.daemon_id
             if time.monotonic() >= deadline or identity is None or (foreign and replacement is None):
                 pending.append(record.attachment_id)
+                continue
+
+            if record in incomplete:
+                entry = self.registry.entry(identity)
+                if entry.lock.locked():
+                    pending.append(record.attachment_id)
+                    continue
+                try:
+                    async with asyncio.timeout_at(deadline), entry.lock:
+                        entry.reconciling = True
+                        try:
+                            claim = self.registry.retained.get(record.attachment_id)
+                            if claim is None or not await self._close_incomplete_resident(identity, entry, claim, deadline, bridge=bridge, original=record):
+                                pending.append(record.attachment_id)
+                        finally:
+                            entry.reconciling = False
+                except (AttachmentPending, TimeoutError):
+                    pending.append(record.attachment_id)
                 continue
 
             def observe_absence():
@@ -713,6 +752,70 @@ class ResidentRuntime:
             self.app.state.agent_execution.attachments_fenced += 1
         return confirmed
 
+    async def _close_incomplete_resident(self, identity, entry, claim, deadline, *, bridge, original):
+        """Close an incomplete original only while its captured Home is still idle."""
+
+        factory = getattr(self.attachments.provider, "_containment_scope", None)
+
+        def require_idle():
+            if (
+                factory is None
+                or self.attachments.provider._containment_scope is not factory
+                or factory.provider is not self.provider
+                or self.provider._native_creation is not bridge
+                or bridge.residents.for_attachment(claim.id) != original
+                or identity.status != "active"
+                or claim.actor != identity.principal
+                or (claim.id, claim.host_id, claim.incarnation, claim.container_id) != (original.attachment_id, original.daemon_id, original.incarnation, original.container_id)
+                or claim.phase not in ("active", "fence_pending")
+                or self.app.state.resident_runtime is not self
+                or self._closing
+                or self.accounting_retry
+                or time.monotonic() >= deadline
+                or not entry.lock.locked()
+                or not entry.reconciling
+                or self.registry.retained.get(claim.id) != claim
+                or entry.attachment_id not in (None, claim.id)
+                or self.registry.in_flight(identity.id)
+                or self.registry._has_reservation(entry.home_id)
+                or entry.preparation is not None
+            ):
+                raise AttachmentPending("Incomplete resident no longer has an idle Home")
+
+        async def admit(session, attachments):
+            require_idle()
+            row = await session.get(SpaceAttachmentRow, claim.id)
+            if attachments != ((claim.id, claim.container_id),) or row is None or self.attachments.provider.host_id != claim.host_id:
+                raise AttachmentPending("Incomplete resident claim changed")
+            mounts = (await self.attachments._mount_scope(session, (claim.id,)))[claim.id]
+            if self.attachments._retained_claim(row, mounts) != claim:
+                raise AttachmentPending("Incomplete resident claim changed")
+            if row.phase == "fence_pending" and (row.fenced_by_kind, row.fenced_by_id, row.fence_reason) != ("host", claim.host_id, "container-absent"):
+                raise AttachmentPending("Incomplete resident has a different closure intent")
+            home = await session.get(SpaceRow, entry.home_id)
+            if home is None or home.status != "active" or claim.resources != (ResourceMount(home.id, home.generation, "home", True),):
+                raise AttachmentPending("Incomplete resident Home changed")
+            other = await session.scalar(select(SpaceAttachmentRow.id).join(SpaceMountRow).where(SpaceMountRow.space_id == entry.home_id, SpaceAttachmentRow.id != claim.id, SpaceAttachmentRow.phase != "fenced").limit(1))
+            owners = (await session.scalars(select(AgentInstanceRow.id).where(AgentInstanceRow.home_id == entry.home_id))).all()
+            owner = await session.scalar(select(AgentInstanceRow).where(AgentInstanceRow.id == identity.id).with_for_update(skip_locked=True))
+            if other is not None or owners != [identity.id] or owner is None or InstanceIdentity.from_row(owner) != identity or owner.owner_id != identity.owner_id:
+                raise AttachmentPending("Incomplete resident Home changed owner or attachment")
+            attempt = await session.scalar(
+                select(AgentWorkAttemptRow.id).join(AgentWorkRow, AgentWorkRow.id == AgentWorkAttemptRow.work_id).where(AgentWorkRow.instance_id == identity.id, AgentWorkAttemptRow.status.in_(UNRESOLVED)).limit(1)
+            )
+            runs = await self.app.state.run_store._borrowed_inflight(session)
+            self._validate_run_snapshot(runs)
+            if attempt is not None or any(run.get("metadata", {}).get("agent_instance_id") == identity.id or run.get("metadata", {}).get("agent_attachment_id") == claim.id for run in runs):
+                raise AttachmentPending("Incomplete resident has work in flight")
+            require_idle()
+
+        require_idle()
+        if not await self.attachments.contain_host(claim.id, "container-absent", admission=admit, deadline=deadline):
+            return False
+        self.app.state.agent_execution.attachments_fenced += 1
+        logger.warning("agents: closed idle workspace %s after an original resource disappeared", claim.id)
+        return True
+
     async def _reconcile_rows(self, *, attachment_ids=None, deadline):
         """Associate only unique qualified Homes; preserve foreign live owners."""
         runs = await self.inventory_runs()
@@ -841,12 +944,14 @@ class ResidentRuntime:
                             resumed, home_pending = await self.attachments.confirm_resident(actor=identity.principal, home=expected[0], incarnation=claim.incarnation)
                         except Exception as exc:
                             from deerflow.community.aio_sandbox.native_creation import _NativeAccountingStale
-                            from deerflow.spaces.docker import ResidentSettingsChanged
+                            from deerflow.spaces.docker import ResidentGraphIncomplete, ResidentSettingsChanged
 
                             cause, changed = exc, None
                             for _ in range(8):
                                 if isinstance(cause, _NativeAccountingStale):
                                     raise _ResidentAccountingChanged(claim.id, cause.bridge) from exc
+                                if isinstance(cause, ResidentGraphIncomplete):
+                                    return await self._close_incomplete_resident(identity, entry, claim, deadline, bridge=cause.bridge, original=cause.record)
                                 if isinstance(cause, ResidentSettingsChanged):
                                     changed = cause
                                     break

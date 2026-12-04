@@ -1,6 +1,8 @@
 """Startup recovery uses real agent/Home SQL and original disk journal; Docker stays offline."""
 
 import asyncio
+import json
+import re
 import time
 from contextlib import asynccontextmanager
 from dataclasses import replace
@@ -13,10 +15,12 @@ from uuid import uuid4
 import pytest
 from test_agent_instances import create
 from test_agent_instances import instances as instances
+from test_agent_work_records import work as work
 from test_aio_sandbox_provider import _make_provider
 from test_native_create_bridge import fixture as fixture
 from test_native_resident_containment_scope import prepare
 from test_native_resident_recovery_scope import eligibility
+from test_native_resource_set import CID, DIGEST, PROXY, topology
 from test_storage_spaces_attachments import ContainedProvider
 
 from deerflow.agent_instances.residents import ResidentRegistry
@@ -38,7 +42,8 @@ async def build(instances, fixture, tmp_path, *, missing, retain_previous=False,
     storage = files, sf, catalog, attachments, adapter
     factory, record, _captured, objects, calls = await prepare(storage, fixture, space_id=identity.home_id, actor=identity.principal, readonly=readonly)
     previous = await attachments.retained_claims() if retain_previous else None
-    await eligibility(storage, record, missing=missing)
+    if missing is not None:
+        await eligibility(storage, record, missing=missing)
     provider = _make_provider(tmp_path)
     provider._backend, provider._native_creation = factory.provider._backend, factory.provider._native_creation
     factory.provider = provider
@@ -239,6 +244,153 @@ async def test_successful_original_recovery_precedes_fresh_real_native_accountin
             assert any(command[1] == "ps" for command in calls)
         finally:
             provider._end_bootstrap_accounting(permit)
+    finally:
+        close(host)
+        await run_file_io(owner.close)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["missing", "pending", "healthy", "busy", "mismatch", "ambiguous", "pending-create"])
+async def test_startup_reconciles_verified_missing_proxy_before_strict_census(instances, work, fixture, tmp_path, monkeypatch, case):
+    from app.gateway import storage_spaces
+    from deerflow.community.aio_sandbox.native_resource_set import NativeResourceSet
+    from deerflow.persistence.run.model import RunChangeClockRow, RunRow
+    from deerflow.persistence.run.sql import RunRepository
+    from deerflow.persistence.spaces.lifecycle import SpaceAttachmentRow
+    from deerflow.spaces.native_teardown_evidence import NativeTeardownResource
+    from deerflow.spaces.runtime_owner import PoolRuntimeOwner
+
+    host, original, _identity, _objects, _calls = await build(instances, fixture, tmp_path, missing=None)
+    provider, adapter = host.provider, host.attachments.provider
+    journal, _handoffs, bridge, _owner = fixture
+    reader, primary, _actual, objects, calls = topology(running=True)
+    del objects[("container", CID)]
+    objects[("container", original.container_id)] = primary
+    primary["Id"] = original.container_id
+    primary["Name"] = "/" + original.name
+    primary["Mounts"] = [{"Type": "bind", "Source": source, "Destination": destination, "RW": writable, "Propagation": "rprivate"} for source, destination, writable in original.mounts]
+    primary["HostConfig"]["PortBindings"] = {}
+    primary["NetworkSettings"]["Ports"] = {}
+    primary["Config"]["Labels"] = {
+        "deerflow.role": "resident",
+        "deerflow.sandbox_id": original.attachment_id,
+        "deerflow.network_mode": "allowlist",
+        "deerflow.network_policy_digest": DIGEST,
+        "hartmesh.storage.attachment": original.attachment_id,
+        "hartmesh.storage.host": original.daemon_id,
+        **{"hartmesh.storage.space." + slot: "1" for slot in original.slots},
+    }
+    resources = []
+    for (kind, identifier), entry in objects.items():
+        if entry is primary:
+            continue
+        labels = entry["Labels"] if kind == "network" else entry["Config"]["Labels"]
+        labels["deerflow.sandbox_id"] = original.attachment_id
+        endpoints = entry.get("Containers", {})
+        if CID in endpoints:
+            endpoints[original.container_id] = {**endpoints.pop(CID), "Name": original.name}
+        if case not in ("healthy", "ambiguous"):
+            endpoints.pop(PROXY, None)
+        resources.append(NativeTeardownResource(kind, labels["deerflow.role"], identifier, entry["Name"].removeprefix("/"), entry["Created"]))
+    if case != "healthy":
+        del objects[("container", PROXY)]
+
+    retiring = await run_file_io(journal.retire_resident, original)
+    await run_file_io(bridge.qualify)
+    await run_file_io(journal.finish_resident, retiring)
+    bridge.residents.remove(retiring)
+    saved = replace(original, id=uuid4().hex, network_mode="allowlist", network_target="retained-internal", policy_digest=DIGEST, resources=tuple(resources))
+    pending_create = None
+    if case == "pending-create":
+        pending_create = await run_file_io(journal.begin, owner_id="another-thread-owner", thread_id="another-thread", name="another-workspace", slots=saved.slots)
+    await run_file_io(journal.begin_resident, saved)
+    if case == "pending":
+        saved = await run_file_io(journal.retire_resident, saved)
+    await run_file_io(bridge.qualify)
+
+    sessions = instances[2]
+    async with sessions.kw["bind"].begin() as connection:
+        await connection.run_sync(RunRow.__table__.create)
+        await connection.run_sync(RunChangeClockRow.__table__.create)
+    host.app.state.run_store = RunRepository(sessions)
+    async with sessions.begin() as session:
+        row = await session.get(SpaceAttachmentRow, saved.attachment_id)
+        if case == "pending":
+            row.phase, row.fenced_by_kind, row.fenced_by_id, row.fence_reason = "fence_pending", "host", saved.daemon_id, "container-absent"
+        elif case == "mismatch":
+            row.container_id = uuid4().hex * 2
+
+    def engine(command, **kwargs):
+        if "inspect" in command:
+            return reader.backend._run(command, **kwargs)
+        calls.append(command)
+        if command[1] == "ps" or command[1:3] == ["network", "ls"]:
+            kind = "network" if command[1] == "network" else "container"
+            key, _, pattern = command[command.index("--filter") + 1].partition("=")
+            identifiers = []
+            for (category, identifier), entry in objects.items():
+                if category != kind:
+                    continue
+                labels = entry["Labels"] if kind == "network" else entry["Config"]["Labels"]
+                label, exact, value = pattern.partition("=")
+                if key == "label" and label in labels and (not exact or labels[label] == value) or key == "name" and re.search(pattern, entry["Name"]):
+                    identifiers.append(identifier)
+            return SimpleNamespace(returncode=0, stdout="\n".join(identifiers), stderr="")
+        if command[1] == "stop":
+            primary["State"] = {"Running": False, "Status": "exited"}
+        else:
+            assert "rm" in command
+            kind, identifier = ("network" if command[1] == "network" else "container"), command[-1]
+            del objects[kind, identifier]
+            for entry in objects.values():
+                entry.get("Containers", {}).pop(identifier, None)
+        return SimpleNamespace(returncode=0, stdout=json.dumps([]), stderr="")
+
+    provider._backend._run = engine
+    for slot, spec in host.files.catalog.volumes.items():
+        spec.mount_path = host.files.catalog.verified[slot].data_path.parent
+    await run_file_io((journal.pool / ".gateway-owner.lock").touch, mode=0o600)
+    owner = PoolRuntimeOwner(journal.pool)
+    try:
+        await run_file_io(owner.resolve_provider, lambda: provider)
+        evidence = await run_file_io(owner.qualify_native_evidence, provider, daemon_id=saved.daemon_id)
+        provider._native_creation = None
+        adapter._same_host = lambda: owner.assert_provider(provider)
+        adapter.container_state = lambda container, _attachment: "running" if ("container", container) in objects else "gone"
+        adapter.readonly_roots = AsyncMock(return_value=())
+        adapter._configured_mounts = ()
+        await run_file_io(provider._install_native_creation, evidence, adapter)
+
+        def verify_active(container, plan):
+            assert (container, plan.id, plan.incarnation, plan.host_id) == (saved.container_id, saved.attachment_id, saved.incarnation, saved.daemon_id)
+            assert tuple(view.native_root for view in plan.views) == saved.roots
+            reader = NativeResourceSet(provider._backend, guard=provider._native_creation.assert_current)
+            assert all(member is not None for member in reader.qualify_resident_record(saved).values())
+
+        adapter.verify_active = verify_active
+        provider._backend._bootstrap_primary_inventory = lambda **_kwargs: ()
+        monkeypatch.setattr(storage_spaces, "storage_state", AsyncMock(return_value=SimpleNamespace(state="ready")))
+        monkeypatch.setattr(storage_spaces, "hold_present", lambda: False)
+        monkeypatch.setattr(storage_spaces, "get_agents_api_config", lambda: SimpleNamespace(enabled=True))
+        if case == "busy":
+            await host.app.state.run_store.put("active-run", thread_id="thread", user_id="requester", status="running", metadata={"agent_attachment_id": saved.attachment_id})
+        result = await host.coordinator.poll(timeout=30)
+        async with sessions() as session:
+            row = await session.get(SpaceAttachmentRow, saved.attachment_id)
+        if case in ("missing", "pending"):
+            assert result is not None, repr(host.coordinator.last_error)
+            assert result.workspace_qualified and (row.phase, row.fence_reason) == ("fenced", "container-absent")
+            assert not objects and not provider._native_creation.residents.records()
+        else:
+            if case == "healthy":
+                assert result is not None and result.workspace_qualified, repr(host.coordinator.last_error)
+            else:
+                assert result is None
+            assert row.phase == "active"
+            assert provider._native_creation.residents.for_attachment(saved.attachment_id) == saved
+            assert not any(command[1] in ("stop", "rm") or command[1:3] == ["network", "rm"] for command in calls)
+            if pending_create is not None:
+                assert pending_create in await run_file_io(provider._native_creation.assert_current)
     finally:
         close(host)
         await run_file_io(owner.close)

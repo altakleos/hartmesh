@@ -19,12 +19,14 @@ export function AgentFileRefusal({
   error,
   file,
   action = false,
+  unavailableMessage,
   place = "files",
 }: {
   reader: RefusalReader;
   error: unknown;
   file?: string;
   action?: boolean;
+  unavailableMessage?: string;
   place?: "files" | "conversation";
 }) {
   const { t } = useI18n();
@@ -41,6 +43,7 @@ export function AgentFileRefusal({
     return (
       <ExecutionNotice
         area="agent"
+        message={unavailableMessage}
         name={name}
         reason={
           EXECUTION_REASONS.find(

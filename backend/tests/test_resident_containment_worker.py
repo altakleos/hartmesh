@@ -79,6 +79,45 @@ def worker(fixture, *, lost_reply=False):
     return capability, gate, token, saved, objects, calls
 
 
+@pytest.mark.parametrize("stale_endpoint", [False, True])
+def test_running_resident_with_missing_proxy_still_requires_exact_endpoints(fixture, stale_endpoint):
+    from deerflow.spaces.docker import DockerStorageAdapter, ResidentGraphIncomplete
+
+    capability, gate, token, saved, objects, calls = worker(fixture)
+    try:
+        proxy = next(member for member in saved.resources if member.role == "network-proxy")
+        objects.pop(("container", proxy.identity))
+        if not stale_endpoint:
+            for entry in objects.values():
+                entry.get("Containers", {}).pop(proxy.identity, None)
+        backend = capability.backend
+        backend._managed_native_required = True
+        backend._native_creation = capability.bridge
+        backend.network_mode = saved.network_mode
+        backend._resource_names = lambda _id: (proxy.name, saved.network_target)
+        backend._network_policy_digest = lambda: saved.policy_digest
+        adapter = DockerStorageAdapter.__new__(DockerStorageAdapter)
+        adapter._backend = backend
+        adapter._configured_mounts = tuple((source, destination, True) for source, destination, _rw in saved.configured_mounts)
+        plan = SimpleNamespace(id=saved.attachment_id, host_id=saved.daemon_id, incarnation=saved.incarnation, views=[SimpleNamespace(native_root=root) for root in saved.roots], readonly_roots=())
+        with pytest.raises(StorageHostUnqualified) as refusal:
+            adapter._require_resident_record(saved.container_id, plan)
+        if stale_endpoint:
+            assert not isinstance(refusal.value, ResidentGraphIncomplete)
+            with pytest.raises(StorageHostUnqualified):
+                capability.contain(saved.attachment_id)
+            assert all("inspect" in command for command in calls)
+        else:
+            assert isinstance(refusal.value, ResidentGraphIncomplete)
+            capability.contain(saved.attachment_id)
+            capability.finalize(saved.attachment_id)
+            assert not objects and not capability.bridge.residents.records()
+            assert not any(command[-1] == proxy.identity and "inspect" not in command for command in calls)
+    finally:
+        capability.close()
+        gate.end_resident_batch(token)
+
+
 def test_original_graph_stays_durable_until_caller_finalizes_after_fenced_commit(fixture):
     capability, gate, token, saved, objects, calls = worker(fixture)
     try:

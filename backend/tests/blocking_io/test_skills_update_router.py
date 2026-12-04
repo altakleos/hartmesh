@@ -1,7 +1,7 @@
-"""Operator global skill writes retain off-loop atomicity and shared MCP locks.
+"""Global skill writes retain off-loop atomicity and shared MCP locks.
 
-Customer public toggles are denied. These anchors exercise the retained operator
-writer directly, including real file replacement, singleton isolation, concurrent
+These anchors exercise the shared writer directly, including real file
+replacement, singleton isolation, concurrent
 RMW and cancellation-drained workers. Owner-private HTTP lifecycle is covered in
 custom-router and owner-storage anchors.
 """

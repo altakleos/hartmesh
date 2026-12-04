@@ -839,6 +839,7 @@ export function createZhCN(product: string): Translations {
         conversationEmpty: (name) =>
           `还没有文件。你可以附加文件，或请 ${name} 生成文件。`,
         saveToLibrary: "保存到资料库",
+        libraryUnavailable: (file) => `暂时无法将 ${file} 保存到资料库。`,
         saveTitle: (file, name) => `将 ${file} 保存到 ${name} 的资料库？`,
         saveBody: (name) =>
           `共享给 ${name} 的每个人都将能打开它。资料库会保留一份独立的副本，即使删除原文件也不受影响。`,
@@ -2640,6 +2641,8 @@ export function createZhCN(product: string): Translations {
       },
       skills: {
         provided: "已提供",
+        bundledPublic: "内置公共技能",
+        publicToggleScope: "启用或停用内置公共技能会影响此部署中的所有用户。",
         privateSkills: "个人",
         cloneProvided: "复制已提供技能",
         cloneTitle: "创建个人技能副本",
