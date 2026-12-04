@@ -13,6 +13,8 @@ from langgraph.store.memory import InMemoryStore
 from app.gateway.deps import get_config
 from deerflow.persistence.thread_meta.memory import MemoryThreadMetaStore
 from deerflow.runtime.events.store.memory import MemoryRunEventStore
+from deerflow.runtime.runs.manager import RunManager
+from deerflow.runtime.runs.store.memory import MemoryRunStore
 
 
 @pytest_asyncio.fixture
@@ -41,6 +43,8 @@ def site(monkeypatch):
     app.state.checkpointer = InMemorySaver()
     app.state.thread_store = MemoryThreadMetaStore(InMemoryStore())
     app.state.run_event_store = MemoryRunEventStore()
+    app.state.run_store = MemoryRunStore()
+    app.state.run_manager = RunManager(store=app.state.run_store, event_store=app.state.run_event_store)
     app.dependency_overrides[get_config] = lambda: SimpleNamespace()
     from app.gateway.conversation_snapshots import AssistantAnswerer
 
@@ -59,8 +63,10 @@ def test_continue_uses_published_words_and_same_request_repairs_failed_feed(site
     store = site.app.state.run_event_store
     original = store.put_batch
     with monkeypatch.context() as patch:
-        patch.setattr(store, "put_batch", AsyncMock(side_effect=OSError("test store unavailable")))
+        unavailable_feed = AsyncMock(side_effect=OSError("test store unavailable"))
+        patch.setattr(store, "put_batch", unavailable_feed)
         assert site.client.post(url, json=body).status_code == 503
+        unavailable_feed.assert_awaited_once()
     response = site.client.post(url, json=body)
     assert response.status_code == 200, response.text
     conversation = response.json()["thread_id"]
