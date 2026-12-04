@@ -696,10 +696,9 @@ WORKING_DIRECTORY_TEMPLATE = """<working_directory existed="true">
 - Treat `/mnt/user-data/workspace` as your default current working directory for coding and file-editing tasks
 {workspace_scripts_guidance}
 - Final deliverables must be copied to `/mnt/user-data/outputs` and presented (Skill drafts remain ordinary artifacts until explicitly installed through authorized skill management)
-- When a `bash` command writes the deliverable, present it in that same call: name the files under `present`. This is the normal way to hand over a file you just made
-- Use `present_files` for a file that already exists: one from an earlier turn, or one no single command wrote
+{bash_presentation_guidance}- Use `present_files` for a file that already exists: one from an earlier turn, or one no single command wrote
 - Files a tool result reports under "Presented to the user" have registered output references; do not register them again
-- Same-call bash presentation validates observed file metadata. Registration is not immutable content or confirmed human retrieval; current access still applies
+- Registration is not immutable content or confirmed human retrieval; current access still applies
 {acp_section}
 </working_directory>"""
 
@@ -1130,19 +1129,24 @@ def _build_acp_section(*, app_config: AppConfig | None = None, bash_available: b
     if not agents:
         return ""
 
+    file_guidance = (
+        "use `ls`, `read_file`, or `bash cp` to retrieve output files\n"
+        "- To deliver ACP output to the user: copy from `/mnt/acp-workspace/<file>` to `/mnt/user-data/outputs/<file>` in one `bash` call that names the destination under `present`"
+        if bash_available
+        else "use `ls` and `read_file` to retrieve output files"
+    )
     return (
         "\n**ACP Agent Tasks (invoke_acp_agent):**\n"
         "- ACP agents (e.g. codex, claude_code) run in their own independent workspace — NOT in `/mnt/user-data/`\n"
         "- When writing prompts for ACP agents, describe the task only — do NOT reference `/mnt/user-data` paths\n"
-        f"- ACP agent results are accessible at `/mnt/acp-workspace/` (read-only) — use {'`ls`, `read_file`, or `bash cp`' if bash_available else '`ls` and `read_file`'} to retrieve output files\n"
-        "- To deliver ACP output to the user: copy from `/mnt/acp-workspace/<file>` to `/mnt/user-data/outputs/<file>` in one `bash` call that names the destination under `present`"
+        f"- ACP agent results are accessible at `/mnt/acp-workspace/` (read-only) — {file_guidance}"
     )
 
 
 USER_FILES_PROMPT_LINE = (
     "- User files: `/mnt/user-data/files` - The user's own files, kept across conversations (`ls` it to see what they have). "
     "Copy a file here only when they ask you to keep it; deliverables still go to `/mnt/user-data/outputs`. "
-    "To hand over a file that is already here, copy it to `/mnt/user-data/outputs` and name the copy under `present` in that same call\n"
+    "To hand over a file that is already here, save a copy in `/mnt/user-data/outputs` and present the output copy\n"
 )
 
 
@@ -1438,6 +1442,7 @@ def apply_prompt_template(
             user_files_section=user_files_section,
             preinstalled_libraries=preinstalled_libraries_section(app_config.sandbox, bash_available=bash_available),
             workspace_scripts_guidance=workspace_scripts_guidance,
+            bash_presentation_guidance=("- When a `bash` command writes the deliverable, present it in that same call: name the files under `present` to validate their observed metadata and register them\n" if bash_available else ""),
             acp_section=acp_and_mounts_section,
         )
     else:
