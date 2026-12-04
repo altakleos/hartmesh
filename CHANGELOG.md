@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.2.0+hartmesh.95] - 2026-12-04
+
+### Use your own accounts in a synth
+
+People with access to a synth can enable their own connections individually in its Settings. Every switch starts off. When the synth answers someone, it can use only the personal connections that sender enabled. Background work and helpers use no personal accounts. Web conversations show whose connection supplied a result. Other participants can see the information returned in a shared conversation.
+
+Removing a participant, disabling an account, disconnecting the service or deleting the synth removes the corresponding grants. Changing the synth's owner preserves existing access decisions. Operators can set `HARTMESH_AGENT_CONNECTIONS=off` to suspend both personal and company connection calls in synths. The shipped default is `on`.
+
+Switching workspace accounts, roles or permissions now retires the previous session’s file actions as the new workspace appears. Opening another page in the same workspace preserves pending file actions. This release also includes the personal connection suggestions introduced in the .94 prerelease.
+
+The default installation offers none of the nine catalogue services. The following entries have no recorded verification date in this release — `gmail`, `google-calendar`, `hubspot`, `notion`, `atlassian`, `linear`, `canva`, `stripe`, and `highlevel`.
+
+### Schema changes
+
+`0061_synth_connection_grants` follows `0060_connection_sign_in`. The new `synth_connection_grants` table starts empty. Its primary key allows one grant per synth and connection. Deleting either removes the grant through a foreign key. Each row records the person and the time they gave access. Take a snapshot before upgrading and restore that snapshot to return to .94. For a direct upgrade from stable .93, restore the snapshot taken on .93 to return to that version.
+
 ## [2.2.0+hartmesh.94] - 2026-12-04
 
 ### Connect a service from chat
