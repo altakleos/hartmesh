@@ -20,6 +20,8 @@ from deerflow.subagents.acceptance_checks import (
 )
 from deerflow.subagents.report_contract import MAX_ACCEPTANCE_CRITERIA
 
+REMOTE_RUNTIME = SimpleNamespace(state={"sandbox": {"sandbox_id": "remote"}})
+
 THREAD_DATA = {
     "workspace_path": "/ws/thread/user-data/workspace",
     "uploads_path": "/ws/thread/user-data/uploads",
@@ -879,8 +881,6 @@ class TestProbeFileSize:
     the supported host-bash-disabled configuration stays fully functional),
     a guarded ``wc -c`` through the shell on remote providers."""
 
-    _REMOTE_RUNTIME = SimpleNamespace(state=None)  # no sandbox state → not local
-
     @staticmethod
     def _install_sandbox(monkeypatch, output=None, raises=None):
         captured: list[tuple[str, dict]] = []
@@ -899,7 +899,7 @@ class TestProbeFileSize:
         from deerflow.subagents.acceptance_checks import _probe_file_size
 
         captured = self._install_sandbox(monkeypatch, output="  12345\n")
-        assert _probe_file_size(self._REMOTE_RUNTIME, "/mnt/user-data/outputs/big.csv", None) == 12345
+        assert _probe_file_size(REMOTE_RUNTIME, "/mnt/user-data/outputs/big.csv", None) == 12345
         command, _kwargs = captured[0]
         assert command.startswith("/usr/bin/env -i /bin/sh -c ")
         assert "/mnt/user-data/outputs/big.csv" in command
@@ -915,7 +915,7 @@ class TestProbeFileSize:
         from deerflow.subagents.acceptance_checks import _probe_file_size
 
         captured = self._install_sandbox(monkeypatch, output="50001")
-        _probe_file_size(self._REMOTE_RUNTIME, "/mnt/user-data/outputs/big.csv", None)
+        _probe_file_size(REMOTE_RUNTIME, "/mnt/user-data/outputs/big.csv", None)
         command, kwargs = captured[0]
         assert command.startswith("/usr/bin/env -i /bin/sh -c ")
         assert " wc " not in command and "wc -c" not in command  # metadata only: a FIFO cannot block the probe
@@ -929,7 +929,7 @@ class TestProbeFileSize:
         from deerflow.subagents.acceptance_checks import _probe_file_size
 
         self._install_sandbox(monkeypatch, output=output)
-        assert _probe_file_size(self._REMOTE_RUNTIME, "/mnt/user-data/outputs/big.csv", None) is None
+        assert _probe_file_size(REMOTE_RUNTIME, "/mnt/user-data/outputs/big.csv", None) is None
 
     def test_nofile_marker_raises_file_not_found(self, monkeypatch):
         """A missing remote file must keep its deterministic not-holds — the
@@ -938,25 +938,25 @@ class TestProbeFileSize:
 
         self._install_sandbox(monkeypatch, output="NOFILE")
         with pytest.raises(FileNotFoundError):
-            _probe_file_size(self._REMOTE_RUNTIME, "/mnt/user-data/outputs/missing.md", None)
+            _probe_file_size(REMOTE_RUNTIME, "/mnt/user-data/outputs/missing.md", None)
 
     def test_unreadable_marker_is_not_a_size(self, monkeypatch):
         from deerflow.subagents.acceptance_checks import _probe_file_size
 
         self._install_sandbox(monkeypatch, output="UNREADABLE")
-        assert _probe_file_size(self._REMOTE_RUNTIME, "/mnt/user-data/outputs/big.csv", None) is None
+        assert _probe_file_size(REMOTE_RUNTIME, "/mnt/user-data/outputs/big.csv", None) is None
 
     def test_provider_error_string_is_not_a_size(self, monkeypatch):
         from deerflow.subagents.acceptance_checks import _probe_file_size
 
         self._install_sandbox(monkeypatch, output="Error: No such file or directory")
-        assert _probe_file_size(self._REMOTE_RUNTIME, "/mnt/user-data/outputs/big.csv", None) is None
+        assert _probe_file_size(REMOTE_RUNTIME, "/mnt/user-data/outputs/big.csv", None) is None
 
     def test_execute_failure_degrades_to_none(self, monkeypatch):
         from deerflow.subagents.acceptance_checks import _probe_file_size
 
         self._install_sandbox(monkeypatch, raises=OSError("sandbox gone"))
-        assert _probe_file_size(self._REMOTE_RUNTIME, "/mnt/user-data/outputs/big.csv", None) is None
+        assert _probe_file_size(REMOTE_RUNTIME, "/mnt/user-data/outputs/big.csv", None) is None
 
     @staticmethod
     def _local_runtime():
@@ -1122,7 +1122,7 @@ class TestProbeInnerScriptRealLayouts:
         monkeypatch.setattr("deerflow.sandbox.tools.ensure_sandbox_initialized", lambda runtime=None: _RealShellSandbox())
         verdict = check_acceptance_criteria(
             [criterion],
-            runtime=SimpleNamespace(state=None),
+            runtime=REMOTE_RUNTIME,
             thread_data=THREAD_DATA,
             content_reader=_reader({"/mnt/user-data/outputs/empty.md": ""}),
         )
@@ -1198,10 +1198,9 @@ class TestProbeInnerScriptRealLayouts:
                 return subprocess.run(command, shell=True, capture_output=True, text=True, check=True).stdout
 
         monkeypatch.setattr("deerflow.sandbox.tools.ensure_sandbox_initialized", lambda runtime=None: _RealShellSandbox())
-        runtime = SimpleNamespace(state=None)  # not local → remote probe path
-        assert _probe_file_size(runtime, "/mnt/user-data/outputs/report.md", None) == 5
+        assert _probe_file_size(REMOTE_RUNTIME, "/mnt/user-data/outputs/report.md", None) == 5
         with pytest.raises(FileNotFoundError):
-            _probe_file_size(runtime, "/mnt/user-data/outputs/gone.md", None)
+            _probe_file_size(REMOTE_RUNTIME, "/mnt/user-data/outputs/gone.md", None)
 
 
 class TestTestsPassedLeaf:

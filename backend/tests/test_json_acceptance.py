@@ -12,6 +12,8 @@ import pytest
 
 from deerflow.subagents.acceptance_checks import check_acceptance_criteria, parse_file_criterion
 
+REMOTE_RUNTIME = SimpleNamespace(state={"sandbox": {"sandbox_id": "remote"}})
+
 
 @pytest.mark.parametrize("sandbox_id", ["local", "local:thread-1"])
 @pytest.mark.parametrize("content", [b"{}", b"{invalid", None])
@@ -88,6 +90,9 @@ def remote_sandbox(tmp_path, monkeypatch):
         transform = staticmethod(lambda output: output)
         before_read = staticmethod(lambda: None)
 
+        def __init__(self):
+            self.responses = []
+
         def execute_command(self, command, **kwargs):
             assert kwargs["env"]
             args = shlex.split(command)
@@ -96,7 +101,9 @@ def remote_sandbox(tmp_path, monkeypatch):
             prefix = "/mnt/user-data/workspace"
             args = [str(tmp_path) + arg[len(prefix) :] if arg == prefix or arg.startswith(prefix + "/") else arg for arg in args]
             output = subprocess.run(args, capture_output=True, text=True, check=True, timeout=15).stdout
-            return self.transform(output)
+            response = self.transform(output)
+            self.responses.append(response)
+            return response
 
         def read_file(self, *args, **kwargs):
             pytest.fail("JSON acceptance must not fall back to unbounded full-content reads")
@@ -108,16 +115,15 @@ def remote_sandbox(tmp_path, monkeypatch):
 
 def test_remote_complete_json_is_checked(tmp_path, remote_sandbox):
     (tmp_path / "report.json").write_bytes(b'{"ok": true}')
-    verdict = check_acceptance_criteria(["file:report.json json-valid"], runtime=SimpleNamespace(state=None), thread_data={"workspace_path": str(tmp_path)})
+    verdict = check_acceptance_criteria(["file:report.json json-valid"], runtime=REMOTE_RUNTIME, thread_data={"workspace_path": str(tmp_path)})
     assert verdict["all_hold"] is True
 
 
 @pytest.fixture(params=["local", "remote"])
 def check_file(request, tmp_path):
-    remote = request.param == "remote"
-    if remote:
+    if request.param == "remote":
         request.getfixturevalue("remote_sandbox")
-    runtime = SimpleNamespace(state=None if remote else {"sandbox": {"sandbox_id": "local"}})
+    runtime = SimpleNamespace(state={"sandbox": {"sandbox_id": request.param}})
 
     def check(content, *, criterion="file:report.json json-valid", **kwargs):
         if content is not None:
@@ -207,15 +213,18 @@ def test_fifo_is_uncertain_without_opening(check_file, tmp_path):
 def test_remote_incomplete_transport_is_uncertain(tmp_path, remote_sandbox):
     (tmp_path / "report.json").write_bytes(b"{}")
     remote_sandbox.transform = lambda text: text[:-4] if text.startswith("JSON\n") else text
-    verdict = check_acceptance_criteria(["file:report.json json-valid"], runtime=SimpleNamespace(state=None), thread_data={"workspace_path": str(tmp_path)})
-    assert verdict["leaves"][0]["checked"] is False
+    verdict = check_acceptance_criteria(["file:report.json json-valid"], runtime=REMOTE_RUNTIME, thread_data={"workspace_path": str(tmp_path)})
+    size, partial = remote_sandbox.responses
+    assert size.strip() == "2"
+    assert partial.startswith("JSON\n") and "END" not in partial
+    assert (verdict["leaves"][0]["checked"], verdict["leaves"][0]["holds"]) == (False, False)
 
 
 @pytest.mark.parametrize("output", ["Error: permission denied", "JSON\n!invalid!\nEND\n", "JSON\ne30=\nEND\n", "JSON\n" + base64.b64encode(b"{}\n001").decode() + "\nEND\n"])
 def test_remote_failed_read_is_not_invalid_json(tmp_path, remote_sandbox, output):
     (tmp_path / "report.json").write_bytes(b"{}")
     remote_sandbox.transform = lambda text: output if text.startswith("JSON\n") else text
-    verdict = check_acceptance_criteria(["file:report.json json-valid"], runtime=SimpleNamespace(state=None), thread_data={"workspace_path": str(tmp_path)})
+    verdict = check_acceptance_criteria(["file:report.json json-valid"], runtime=REMOTE_RUNTIME, thread_data={"workspace_path": str(tmp_path)})
     assert verdict["leaves"][0]["checked"] is False
 
 
@@ -246,7 +255,7 @@ def test_normalized_spellings_use_same_json_family(check_file, criterion):
 def test_remote_oversize_does_not_read_content(tmp_path, remote_sandbox):
     (tmp_path / "report.json").write_bytes(b" " * 50_001)
     remote_sandbox.before_read = lambda: pytest.fail("Oversize files must not have their content read")
-    verdict = check_acceptance_criteria(["file:report.json json-valid"], runtime=SimpleNamespace(state=None), thread_data={"workspace_path": str(tmp_path)})
+    verdict = check_acceptance_criteria(["file:report.json json-valid"], runtime=REMOTE_RUNTIME, thread_data={"workspace_path": str(tmp_path)})
     assert verdict["leaves"][0]["checked"] is False
 
 
@@ -254,7 +263,7 @@ def test_remote_file_grows_after_size_probe(tmp_path, remote_sandbox):
     path = tmp_path / "report.json"
     path.write_bytes(b"{}")
     remote_sandbox.before_read = lambda: path.write_bytes(b"{}" + b" " * 100_000)
-    verdict = check_acceptance_criteria(["file:report.json json-valid"], runtime=SimpleNamespace(state=None), thread_data={"workspace_path": str(tmp_path)})
+    verdict = check_acceptance_criteria(["file:report.json json-valid"], runtime=REMOTE_RUNTIME, thread_data={"workspace_path": str(tmp_path)})
     assert verdict["leaves"][0]["checked"] is False
 
 
@@ -264,7 +273,7 @@ def test_remote_permission_denied_is_uncertain(tmp_path, remote_sandbox):
     path.write_bytes(b"{}")
     path.chmod(0)
     try:
-        verdict = check_acceptance_criteria(["file:report.json json-valid"], runtime=SimpleNamespace(state=None), thread_data={"workspace_path": str(tmp_path)})
+        verdict = check_acceptance_criteria(["file:report.json json-valid"], runtime=REMOTE_RUNTIME, thread_data={"workspace_path": str(tmp_path)})
         assert verdict["leaves"][0]["checked"] is False
     finally:
         path.chmod(0o600)
@@ -285,7 +294,7 @@ def test_remote_inaccessible_parent_is_uncertain(tmp_path, remote_sandbox, befor
     try:
         verdict = check_acceptance_criteria(
             ["file:locked/nested/report.json json-valid"],
-            runtime=SimpleNamespace(state=None),
+            runtime=REMOTE_RUNTIME,
             thread_data={"workspace_path": str(tmp_path)},
         )
         assert (verdict["leaves"][0]["checked"], verdict["leaves"][0]["holds"]) == (False, False)
@@ -295,20 +304,22 @@ def test_remote_inaccessible_parent_is_uncertain(tmp_path, remote_sandbox, befor
 
 @pytest.mark.parametrize("path", ["missing/report.json", "missing/nested/report.json"])
 def test_remote_missing_parent_is_negative(tmp_path, remote_sandbox, path):
-    verdict = check_acceptance_criteria([f"file:{path} json-valid"], runtime=SimpleNamespace(state=None), thread_data={"workspace_path": str(tmp_path)})
+    verdict = check_acceptance_criteria([f"file:{path} json-valid"], runtime=REMOTE_RUNTIME, thread_data={"workspace_path": str(tmp_path)})
+    assert remote_sandbox.responses == ["NOFILE\n"]
     assert (verdict["leaves"][0]["checked"], verdict["leaves"][0]["holds"]) == (True, False)
 
 
-@pytest.mark.parametrize("target", ["missing", "outside"])
-def test_remote_missing_file_through_symlink_is_uncertain(tmp_path, remote_sandbox, target):
+@pytest.mark.parametrize(("target", "marker"), [("missing", "UNREADABLE"), ("outside", "ESCAPED")])
+def test_remote_missing_file_through_symlink_is_uncertain(tmp_path, remote_sandbox, target, marker):
     destination = tmp_path / target if target == "missing" else tmp_path.parent
     (tmp_path / "link").symlink_to(destination, target_is_directory=True)
-    verdict = check_acceptance_criteria(["file:link/report.json json-valid"], runtime=SimpleNamespace(state=None), thread_data={"workspace_path": str(tmp_path)})
-    assert verdict["leaves"][0]["checked"] is False
+    verdict = check_acceptance_criteria(["file:link/report.json json-valid"], runtime=REMOTE_RUNTIME, thread_data={"workspace_path": str(tmp_path)})
+    assert remote_sandbox.responses == [f"{marker}\n"]
+    assert (verdict["leaves"][0]["checked"], verdict["leaves"][0]["holds"]) == (False, False)
 
 
 def test_remote_special_filename_is_literal(tmp_path, remote_sandbox):
     filename = "report '; echo bad; #.json"
     (tmp_path / filename).write_bytes(b"{}")
-    verdict = check_acceptance_criteria([f"file:{filename} json-valid"], runtime=SimpleNamespace(state=None), thread_data={"workspace_path": str(tmp_path)})
+    verdict = check_acceptance_criteria([f"file:{filename} json-valid"], runtime=REMOTE_RUNTIME, thread_data={"workspace_path": str(tmp_path)})
     assert verdict["all_hold"] is True

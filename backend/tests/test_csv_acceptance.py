@@ -181,7 +181,7 @@ def test_remote_transport_checks_deadline_and_completion(monkeypatch, tmp_path):
     def check():
         return checks.check_acceptance_criteria(
             ['file:report.csv csv-columns:["id","name"]'],
-            runtime=SimpleNamespace(state=None),
+            runtime=SimpleNamespace(state={"sandbox": {"sandbox_id": "remote"}}),
             thread_data={"workspace_path": str(tmp_path)},
             size_prober=lambda *args: 8,
         )
@@ -244,10 +244,13 @@ def test_remote_csv_uses_real_bounded_transport(tmp_path, monkeypatch, content, 
         pytest.skip("Requires Linux sandbox command tools")
     (tmp_path / "report.csv").write_bytes(content)
 
+    probes = []
+
     class ShellSandbox:
         def execute_command(self, command, **kwargs):
             assert kwargs["env"]
             args = shlex.split(command)
+            probes.append(args[args.index("-c") + 2])
             prefix = "/mnt/user-data/workspace"
             args = [str(tmp_path) + arg[len(prefix) :] if arg == prefix or arg.startswith(prefix + "/") else arg for arg in args]
             return subprocess.run(args, capture_output=True, text=True, check=True, timeout=15).stdout
@@ -258,10 +261,11 @@ def test_remote_csv_uses_real_bounded_transport(tmp_path, monkeypatch, content, 
     monkeypatch.setattr("deerflow.sandbox.tools.ensure_sandbox_initialized", lambda runtime: ShellSandbox())
     verdict = checks.check_acceptance_criteria(
         [f"file:report.csv csv-columns:{json.dumps(columns)}"],
-        runtime=SimpleNamespace(state=None),
+        runtime=SimpleNamespace(state={"sandbox": {"sandbox_id": "remote"}}),
         thread_data={"workspace_path": str(tmp_path)},
     )
     leaf = verdict["leaves"][0]
+    assert probes == ["probe", "json-read"]
     assert (leaf["checked"], leaf["holds"]) == (checked, holds)
 
 
@@ -300,7 +304,7 @@ def test_remote_read_latency_does_not_consume_parser_deadline(monkeypatch, tmp_p
     monkeypatch.setattr(checks.csv, "reader", delayed_parse)
     verdict = checks.check_acceptance_criteria(
         ['file:report.csv csv-columns:["id","name"]'],
-        runtime=SimpleNamespace(state=None),
+        runtime=SimpleNamespace(state={"sandbox": {"sandbox_id": "remote"}}),
         thread_data={"workspace_path": str(tmp_path)},
         size_prober=lambda *args: 8,
     )
