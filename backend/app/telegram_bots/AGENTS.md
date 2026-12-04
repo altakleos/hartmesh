@@ -294,6 +294,7 @@ looks for the old link, so a replay never swaps twice; only after commit does
 `adopt_token` restart the client. `telegram_feature` fails closed to the model's
 defaults. Later-stage routes are not declared, so they answer 404 or 405.
 
+Callback expiry and cleanup share the supervisor's wall clock.
 `retention.py` runs daily, first an hour after start, whatever stops Telegram: the
 sweeps stay out of `_background`, which a late refusal cancels. Outbox candidates are
 locked, skipping any row in use, before the dependencies are read: a live callback's

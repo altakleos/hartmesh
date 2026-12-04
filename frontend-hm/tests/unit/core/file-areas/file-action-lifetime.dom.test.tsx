@@ -21,6 +21,9 @@ test("StrictMode setup uses a live signal and retiring the account aborts only t
   const firstSignal = first.result.current.signal;
   expect(first.result.current.active).toBe(true);
   expect(firstSignal.aborted).toBe(false);
+  first.rerender();
+  expect(first.result.current.signal).toBe(firstSignal);
+  expect(firstSignal.aborted).toBe(false);
   first.unmount();
   expect(firstSignal.aborted).toBe(true);
   const second = renderHook(() => useFileActionLifetime(), {

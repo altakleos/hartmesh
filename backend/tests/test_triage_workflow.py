@@ -14,20 +14,30 @@ WORKFLOW = yaml.safe_load((Path(__file__).resolve().parents[2] / ".github/workfl
 JOBS = WORKFLOW["jobs"]
 
 
-def test_trigger_and_permissions_confine_fork_metadata_to_label_writes():
+def test_trigger_confines_fork_metadata_to_trusted_actions():
     events = WORKFLOW[True]
     assert set(events) == {"workflow_run", "schedule", "pull_request_review", "issues"}
     assert events["workflow_run"] == {"workflows": ["Pull request checks"], "types": ["requested"]}
     assert events["issues"]["types"] == ["opened"] and events["pull_request_review"]["types"] == ["submitted"]
     assert WORKFLOW["permissions"] == {}
-    assert JOBS["select-prs"]["permissions"] == {"pull-requests": "read"}
-    assert JOBS["pr-labels"]["permissions"] == {"pull-requests": "read", "issues": "write"}
-    assert all(JOBS[job]["permissions"] == {"issues": "write"} for job in ("issue-triage", "reviewing"))
     assert "matrix.number" in JOBS["pr-labels"]["concurrency"]["group"]
     for job in JOBS.values():
         for step in job["steps"]:
             assert re.fullmatch(r"actions/github-script@[0-9a-f]{40}", step["uses"])
             assert "${{" not in step["with"]["script"]
+
+
+@pytest.mark.parametrize(
+    ("job", "permissions"),
+    [
+        ("select-prs", {"pull-requests": "read"}),
+        ("pr-labels", {"pull-requests": "write"}),
+        ("reviewing", {"pull-requests": "write"}),
+        ("issue-triage", {"issues": "write"}),
+    ],
+)
+def test_job_token_matches_the_github_resource_being_labeled(job, permissions):
+    assert JOBS[job]["permissions"] == permissions
 
 
 def replay(job, data):

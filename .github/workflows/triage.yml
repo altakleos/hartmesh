@@ -71,8 +71,8 @@ jobs:
     if: needs.select-prs.outputs.numbers != '[]' && needs.select-prs.outputs.numbers != ''
     runs-on: ubuntu-latest
     permissions:
-      pull-requests: read
-      issues: write
+      # The Issues labels API also serves pull requests. Scope writes to the target resource.
+      pull-requests: write
     strategy:
       fail-fast: false
       max-parallel: 3
@@ -200,7 +200,7 @@ jobs:
     if: github.event_name == 'pull_request_review'
     runs-on: ubuntu-latest
     permissions:
-      issues: write
+      pull-requests: write
     concurrency:
       group: triage-review-${{ github.event.pull_request.number }}
       cancel-in-progress: false

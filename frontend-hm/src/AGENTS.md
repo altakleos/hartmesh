@@ -45,10 +45,11 @@ no customer-facing storage notice exposes byte capacities or pool terminology.
    changes retire that identity. Retirement/unmount cancels queued checks and
    fences late responses, including transports that ignore abort.
    Workspace-level FileActionLifetimeProvider retires Files/Shared batches,
-   deletion, key-update follow-ups and filename toasts with the account;
-   navigation keeps batches and Undo alive. Deletion and key mutations use its
-   abort signal, including SDK retries. Retired actions cannot issue requests
-   under another session; aborted responses cannot redirect to login.
+   deletion, key-update follow-ups and filename toasts in the commit that
+   replaces or unmounts the account subtree. Navigation keeps batches and
+   Undo alive. Deletion and key mutations use its abort signal, including SDK
+   retries. Retired actions cannot issue requests under another session;
+   aborted responses cannot redirect to login.
    Feature discovery uses one `["features"]` query per QueryClient. Branding,
    browser, MCP tasks, subagent batches, workspace presentation and Agents API
    hooks select from its raw response and share two retries; mount/focus still

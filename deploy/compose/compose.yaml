@@ -75,7 +75,7 @@ services:
 
   # Storage preparation is a privileged one-shot, outside the running-service budget.
   storage-init:
-    image: ghcr.io/altakleos/hartmesh-backend@sha256:5c3fd238dc312f7bf9733a895d186c2d3bc997161744864b22bd0a34bc45027b
+    image: ghcr.io/altakleos/hartmesh-backend@sha256:382a2a5a121a55e405429880617d65c31d2bf2da2c7ac43341100aaa8c168afb
     working_dir: /app/backend
     entrypoint: ["uv", "run", "--no-sync", "python", "-m", "app.storage_init"]
     command: ["prepare", "--at-start"]
@@ -106,7 +106,7 @@ services:
 
   # ── Gateway (FastAPI + embedded agent runtime) ───────────────────────────
   gateway:
-    image: ghcr.io/altakleos/hartmesh-backend@sha256:5c3fd238dc312f7bf9733a895d186c2d3bc997161744864b22bd0a34bc45027b
+    image: ghcr.io/altakleos/hartmesh-backend@sha256:382a2a5a121a55e405429880617d65c31d2bf2da2c7ac43341100aaa8c168afb
     # No `user:` on purpose. The container starts as root only long enough for
     # gateway/entrypoint.sh to read the Docker socket's group, then drops to
     # uid/gid 1000 plus that one supplementary group before any application
@@ -144,7 +144,7 @@ services:
       # product").
       HARTMESH_PROFILE_DIR: /opt/hartmesh
       # The same backend image supplies the Gateway's bounded mount-only helper.
-      HARTMESH_STORAGE_INIT_IMAGE: ghcr.io/altakleos/hartmesh-backend@sha256:5c3fd238dc312f7bf9733a895d186c2d3bc997161744864b22bd0a34bc45027b
+      HARTMESH_STORAGE_INIT_IMAGE: ghcr.io/altakleos/hartmesh-backend@sha256:382a2a5a121a55e405429880617d65c31d2bf2da2c7ac43341100aaa8c168afb
       # The key a provider key set in the product is stored encrypted under.
       # Interpolated rather than left to env_file so it can come from the
       # environment of the `docker compose` command itself and stay off the
@@ -197,10 +197,10 @@ services:
       HARTMESH_SANDBOX_RESOLV_CONF: ${HARTMESH_SANDBOX_RESOLV_CONF:-/run/systemd/resolve/resolv.conf}
       # Per-sandbox limits from the memory budget (README: "Memory budget").
       # The sandbox runs the image's slim services profile (config.yaml
-      # `sandbox.environment`). 1 GiB, not the 512 MiB of 2026-09-15: a slim
-      # sandbox already holds 436 to 484 MiB right after boot (the API server,
-      # the Jupyter kernel it starts regardless of DISABLE_JUPYTER, gVisor's
-      # own memory and the image's page cache), so at 512 MiB a 5,000-row
+      # `sandbox.environment`). At the time of the memory measurements, the
+      # slim sandbox held 436 to 484 MiB right after boot (the API server,
+      # its then-prewarmed Jupyter kernel, gVisor's memory and the image's
+      # page cache), so at 512 MiB a 5,000-row
       # report thrashed its page cache for 289 s on the tenant class; at
       # 1 GiB it peaked at 713 MiB with no reclaim (README: "Two 1 GiB
       # slots"). Two slots with their relays sit on the same 5.0 GiB line
@@ -308,7 +308,7 @@ services:
 
   # ── Frontend (Next.js) ───────────────────────────────────────────────────
   frontend:
-    image: ghcr.io/altakleos/hartmesh-frontend@sha256:4158df134171442df8ce46914433a4b370bbe6ae716aadb33920cb0750b6557a
+    image: ghcr.io/altakleos/hartmesh-frontend@sha256:fd50467707934c9c66e06cc1342f5d0f5cd84ae5f7e474d2ce8e953d3c90f3ca
     user: "1000:1000"
     # Explicit entries only: no env_file, so provider keys never reach it. The
     # frontend's one runtime need is the internal Gateway URL; its browser

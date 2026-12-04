@@ -14,6 +14,7 @@ from contextlib import AsyncExitStack, ExitStack
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import partial
 from typing import Literal
 
 from sqlalchemy import select
@@ -418,11 +419,16 @@ class SpaceAttachments:
             raise AttachmentPending("Cross-host containment requires a recorded host replacement")
         return True
 
-    async def contain_host(self, attachment_id: str, reason: str, *, admission=None) -> bool:
-        """Host containment with optional domain admission before any closure intent."""
+    async def contain_host(self, attachment_id: str, reason: str, *, admission=None, deadline=None) -> bool:
+        """Host containment with optional domain admission and a native recovery deadline."""
         if admission is not None and not callable(admission):
             raise ValueError("Host containment admission must be callable")
-        return await self._contain_host(attachment_id, reason, getattr(self.provider, "_containment_scope", None), admission=admission)
+        factory = getattr(self.provider, "_containment_scope", None)
+        if deadline is not None:
+            if factory is None:
+                raise AttachmentPending("Bounded resident containment requires its native scope")
+            factory = partial(factory, deadline=deadline)
+        return await self._contain_host(attachment_id, reason, factory, admission=admission)
 
     async def _contain_restored_host(self, attachment_id, reason, *, scope_factory):
         """An owning Gateway supplies one exact absence-only recovery scope."""

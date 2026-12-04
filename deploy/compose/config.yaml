@@ -78,7 +78,7 @@ auth:
 # ── Sandbox: the Gateway's local Docker backend (no provisioner_url) ────────
 sandbox:
   use: deerflow.community.aio_sandbox:AioSandboxProvider
-  image: ghcr.io/altakleos/hartmesh-sandbox@sha256:12f38845885d7eaa267b74653c5429942f031ba85257c93564d9e10437dcd011
+  image: ghcr.io/altakleos/hartmesh-sandbox@sha256:f82a0c52597e3a813736b0dd81ae06f716f42087de7d45e854072cecae764313
   # The HartMesh image build asserts the imports promised to the lead agent.
   python_libraries_profile: hartmesh
   port: 8080
@@ -118,15 +118,16 @@ sandbox:
   # stops its on-demand start). Left running in the container: the sandbox
   # API server and its nginx (the relay is a separate sidecar, unchanged).
   # The switches stop services; the node, npx and python3 runtimes that bash
-  # and the public skills invoke are unaffected (checked). Measured on a
-  # development host under gVisor
-  # at one CPU: ready in 10.2 s and 238 MiB idle against 20.2 s and 1,209 MiB
-  # for the full profile (README: "Slim services profile"). Each value must
-  # stay the quoted string "true": the image's entrypoint compares strings,
-  # and the harness types this mapping as text.
+  # and the public skills invoke are unaffected (checked). With the former
+  # prewarmed kernel, measurements on a development host under gVisor at one
+  # CPU were 10.2 s to ready and 238 MiB idle against 20.2 s and 1,209 MiB
+  # for the full profile (README: "Slim services profile"). The harness
+  # expects strings. DISABLE_JUPYTER controls JupyterLab, and JUPYTER_POOL_SIZE
+  # controls how many kernels the Python API server starts at boot.
   environment:
     DISABLE_BROWSER: "true"
     DISABLE_JUPYTER: "true"
+    JUPYTER_POOL_SIZE: "0"
     DISABLE_CODE_SERVER: "true"
     DISABLE_VNC: "true"
     DISABLE_MCP_BROWSER: "true"
@@ -165,7 +166,7 @@ sandbox:
       - files.pythonhosted.org
       - registry.npmjs.org
       - github.com
-    proxy_image: ghcr.io/altakleos/hartmesh-sandbox-network-proxy@sha256:012c9681d1626b0742eb6a0464acddb0b228fbe4f1a99cad9461262b4add4907
+    proxy_image: ghcr.io/altakleos/hartmesh-sandbox-network-proxy@sha256:2ff1838a720647d920148f7a36fbefe619e695ccc553a3c24f9af9317dbe3102
 
 skills:
   # Skill library on the tenant data disk: public/ is mirrored from the

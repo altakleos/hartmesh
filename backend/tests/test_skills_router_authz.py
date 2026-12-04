@@ -1,16 +1,17 @@
-"""Default-denied mutations, owned reads, and provider-only public state."""
+"""Private management, owned reads, and admin-only public switches."""
 
 from __future__ import annotations
 
-import json
 from types import SimpleNamespace
 from uuid import uuid4
 
+import pytest
 from _router_auth_helpers import make_authed_test_app
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.gateway.auth.models import User
+from app.gateway.auth_disabled import get_auth_disabled_user
 from app.gateway.deps import get_config
 from app.gateway.routers import skills as skills_router
 from deerflow.config.authorization_config import AuthorizationConfig
@@ -123,56 +124,25 @@ def test_basic_skill_listing_stays_open_to_normal_users(monkeypatch, tmp_path):
         assert client.get("/api/skills/demo").status_code == 200
 
 
-def test_customer_admin_cannot_toggle_a_public_baseline(monkeypatch, tmp_path):
-    """Private delegation does not grant deployment-wide baseline writes."""
-    from pathlib import Path
-
-    from deerflow.skills.types import Skill
-
+@pytest.mark.parametrize("source,role", [("session", "user"), ("pat", "admin"), ("internal", "internal"), ("auth_disabled", "admin"), (None, "admin")])
+def test_public_toggle_requires_a_signed_in_admin(source, role, monkeypatch, tmp_path):
     config_path = tmp_path / "extensions_config.json"
-    config_path.write_text(
-        json.dumps(
-            {
-                "mcpServers": {},
-                "skills": {},
-                "middlewares": ["pkg:Middleware"],
-                "mcpInterceptors": ["pkg.interceptor:build"],
-            }
-        ),
-        encoding="utf-8",
-    )
+    config_path.write_text('{"skills": {"demo": {"enabled": true}}}', encoding="utf-8")
+    monkeypatch.setenv("DEER_FLOW_EXTENSIONS_CONFIG_PATH", str(config_path))
+    original = config_path.read_bytes()
+    app = FastAPI()
+    app.dependency_overrides[get_config] = lambda: SimpleNamespace(authorization=AuthorizationConfig(enabled=False))
+    app.include_router(skills_router.router)
 
-    def _load_skills(*, enabled_only: bool):
-        return [
-            Skill(
-                name="demo",
-                description="d",
-                license="MIT",
-                skill_dir=Path("/tmp/demo"),
-                skill_file=Path("/tmp/demo/SKILL.md"),
-                relative_path=Path("demo"),
-                category="public",
-                enabled=True,
-            )
-        ]
+    @app.middleware("http")
+    async def identify(request, call_next):
+        if source is not None:
+            request.state.auth_source = source
+            request.state.user = get_auth_disabled_user() if source == "auth_disabled" else _make_user(role)
+        return await call_next(request)
 
-    app = _make_app(system_role="admin", delegated=True)
-    # Not a real LocalSkillStorage instance, so _write_extensions_skill_state's
-    # projection-mutation branch is skipped (nullcontext) and it reads the
-    # config_path fresh via ExtensionsConfig.from_file.
-    monkeypatch.setattr(skills_router, "_get_user_skill_storage", lambda cfg: SimpleNamespace(load_skills=_load_skills))
-    monkeypatch.setattr(skills_router, "reload_extensions_config", lambda: None)
-    monkeypatch.setattr(skills_router.ExtensionsConfig, "resolve_config_path", staticmethod(lambda _config_path=None: config_path))
-
-    async def _refresh(_user_id: str):
-        return None
-
-    monkeypatch.setattr(skills_router, "refresh_user_skills_system_prompt_cache_async", _refresh)
-    before = config_path.read_bytes()
     with TestClient(app) as client:
-        resp = client.put("/api/skills/demo", json={"enabled": False})
-        assert resp.status_code == 403, f"public baseline toggle must be denied, got {resp.status_code}"
-    assert config_path.read_bytes() == before
-    written = json.loads(config_path.read_text(encoding="utf-8"))
-    assert written["middlewares"] == ["pkg:Middleware"]
-    assert written["mcpInterceptors"] == ["pkg.interceptor:build"]
+        for suffix in ("", "?scope=public"):
+            response = client.put(f"/api/skills/demo{suffix}", json={"enabled": False})
+            assert response.status_code == 403, response.text
+    assert config_path.read_bytes() == original

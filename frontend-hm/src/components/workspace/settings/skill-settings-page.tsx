@@ -23,7 +23,9 @@ import {
 } from "@/components/ui/item";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { AUTH_DISABLED_USER } from "@/core/auth/auth-disabled-user";
 import { useAuth } from "@/core/auth/AuthProvider";
+import { STATIC_WEBSITE_USER } from "@/core/auth/static-user";
 import { useCustomerAdministration } from "@/core/features/hooks";
 import { useI18n } from "@/core/i18n/hooks";
 import {
@@ -46,7 +48,7 @@ import { SkillCloneDialog } from "./skill-clone-dialog";
 export function SkillSettingsPage({ onClose }: { onClose?: () => void } = {}) {
   const { t } = useI18n();
   const { user } = useAuth();
-  const { skills, isLoading, error } = useSkills();
+  const { skills, isLoading, error } = useSkills(true);
   const adminRequired =
     error instanceof SkillRequestError && error.isAdminRequired;
   return (
@@ -66,6 +68,11 @@ export function SkillSettingsPage({ onClose }: { onClose?: () => void } = {}) {
         <SkillSettingsList
           key={`${user?.id ?? ""}:${user?.system_role ?? ""}`}
           skills={skills}
+          canTogglePublic={
+            user?.system_role === "admin" &&
+            user.id !== AUTH_DISABLED_USER.id &&
+            user.id !== STATIC_WEBSITE_USER.id
+          }
           onClose={onClose}
         />
       )}
@@ -75,9 +82,11 @@ export function SkillSettingsPage({ onClose }: { onClose?: () => void } = {}) {
 
 function SkillSettingsList({
   skills,
+  canTogglePublic,
   onClose,
 }: {
   skills: Skill[];
+  canTogglePublic: boolean;
   onClose?: () => void;
 }) {
   const { t } = useI18n();
@@ -86,7 +95,7 @@ function SkillSettingsList({
   const [filter, setFilter] = useState<string>("public");
   const [cloneOpen, setCloneOpen] = useState(false);
   const [archiveOverride, setArchiveOverride] = useState(false);
-  const { mutate: enableSkill } = useEnableSkill();
+  const { mutate: enableSkill, error: toggleError } = useEnableSkill();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const { mutateAsync: uploadSkillArchive, isPending: isUploading } =
     useUploadSkillArchive();
@@ -172,7 +181,7 @@ function SkillSettingsList({
   };
   return (
     <div className="flex w-full flex-col gap-4">
-      {!canManageSkills && <ProviderEnablementNotice />}
+      {filter === "custom" && !canManageSkills && <ProviderEnablementNotice />}
       {canManageSkills && !staticReadOnly && (
         <SkillCloneDialog open={cloneOpen} onOpenChange={setCloneOpen} />
       )}
@@ -235,6 +244,16 @@ function SkillSettingsList({
           </Button>
         </div>
       </header>
+      {toggleError && (
+        <p role="alert" className="text-destructive text-sm">
+          {toggleError.message}
+        </p>
+      )}
+      {filteredSkills.some((skill) => skill.category === "public") && (
+        <p className="text-muted-foreground text-sm">
+          {t.settings.skills.publicToggleScope}
+        </p>
+      )}
       {canManageSkills && !staticReadOnly && (
         <label className="flex items-start gap-2 text-sm">
           <input
@@ -256,10 +275,21 @@ function SkillSettingsList({
       )}
       {filteredSkills.length > 0 &&
         filteredSkills.map((skill) => (
-          <Item className="w-full" variant="outline" key={skill.name}>
+          <Item
+            className="w-full"
+            variant="outline"
+            key={`${skill.category}:${skill.name}`}
+          >
             <ItemContent>
               <ItemTitle>
-                <div className="flex items-center gap-2">{skill.name}</div>
+                <div className="flex items-center gap-2">
+                  {skill.name}
+                  {skill.category === "public" && (
+                    <span className="text-muted-foreground text-xs">
+                      {t.settings.skills.bundledPublic}
+                    </span>
+                  )}
+                </div>
               </ItemTitle>
               {skill.origin && (
                 <p className="text-muted-foreground text-xs">
@@ -284,14 +314,24 @@ function SkillSettingsList({
             </ItemContent>
             <ItemActions>
               <Switch
+                aria-label={
+                  skill.category === "public"
+                    ? `${skill.name} (${t.settings.skills.bundledPublic})`
+                    : skill.name
+                }
                 checked={skill.enabled}
                 disabled={
                   staticReadOnly ||
-                  !canManageSkills ||
-                  skill.category === "public"
+                  (skill.category === "public"
+                    ? !canTogglePublic
+                    : !canManageSkills)
                 }
                 onCheckedChange={(checked) =>
-                  enableSkill({ skillName: skill.name, enabled: checked })
+                  enableSkill({
+                    skillName: skill.name,
+                    enabled: checked,
+                    scope: skill.category === "public" ? "public" : "owner",
+                  })
                 }
               />
             </ItemActions>

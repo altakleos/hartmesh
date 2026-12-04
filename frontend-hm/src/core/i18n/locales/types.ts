@@ -727,6 +727,7 @@ export interface Translations {
       conversationNote: (name: string) => string;
       conversationEmpty: (name: string) => string;
       saveToLibrary: string;
+      libraryUnavailable: (file: string) => string;
       saveTitle: (file: string, name: string) => string;
       saveBody: (name: string) => string;
       saved: (file: string) => string;
@@ -2213,6 +2214,8 @@ export interface Translations {
     };
     skills: {
       provided: string;
+      bundledPublic: string;
+      publicToggleScope: string;
       privateSkills: string;
       cloneProvided: string;
       cloneTitle: string;

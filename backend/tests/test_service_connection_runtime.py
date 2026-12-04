@@ -422,25 +422,30 @@ async def test_without_refresh_expiry_is_ignored_until_access_itself_is_refused(
 
 @pytest.mark.asyncio
 async def test_discovery_budget_also_covers_the_authenticated_retry(installation, monkeypatch):
-    from deerflow.mcp import service_credentials as credentials
-
     env = installation("gmail")
     env.stub.expire_access("access-seed")
     original = runtime._list_tools
     attempts = 0
+    budget = asyncio.timeout(runtime.DISCOVERY_SECONDS)
+
+    def discovery_timeout(seconds):
+        assert seconds == runtime.DISCOVERY_SECONDS
+        return budget
 
     async def list_tools(definition, headers):
         nonlocal attempts
         attempts += 1
         if attempts == 2:
-            await asyncio.sleep(5)
+            # Expire the real outer timeout only once renewal has reached the retry.
+            budget.reschedule(asyncio.get_running_loop().time())
+            await asyncio.sleep(0)
+            pytest.fail("Discovery continued after its deadline")
         return await original(definition, headers)
 
     monkeypatch.setattr(runtime, "_list_tools", list_tools)
-    monkeypatch.setattr(runtime, "DISCOVERY_SECONDS", 0.75)
-    monkeypatch.setattr(credentials, "REFRESH_SECONDS", 0.3)
+    monkeypatch.setattr(runtime, "asyncio", SimpleNamespace(timeout=discovery_timeout, to_thread=asyncio.to_thread))
     result = await runtime.discover_service_connection("gmail", expected_definition=runtime.stored_definitions()["gmail"])
-    assert attempts == 2 and result.reason == "busy"
+    assert attempts == 2 and budget.expired() and result.reason == "busy"
     with env.store.transaction() as db:
         row = db.get(ServiceConnectionRow, env.id)
         assert row.state == "connected" and not row.refresh_lease_owner

@@ -1397,6 +1397,7 @@ sandbox:
   environment:
     DISABLE_BROWSER: "true"
     DISABLE_JUPYTER: "true"
+    JUPYTER_POOL_SIZE: "0"
     DISABLE_CODE_SERVER: "true"
     DISABLE_VNC: "true"
     DISABLE_MCP_BROWSER: "true"
@@ -1411,9 +1412,9 @@ edit the bundle, which the next upgrade replaces; the remedies are the 8 GiB
 VM class or the full-profile set below, both operator decisions recorded
 here.
 
-Each value is the quoted string `"true"` on purpose: the image's entrypoint
-compares strings, and the harness types the mapping as text, so a bare YAML
-boolean refuses to load. The mapping is injected verbatim into a container
+The harness reads these values as strings. `DISABLE_JUPYTER` turns off
+JupyterLab. The Python API server reads `JUPYTER_POOL_SIZE`, so `"0"` skips
+kernel prewarming at boot. The mapping is injected verbatim into a container
 that runs model-authored code, and a value of the form `$NAME` is resolved
 from the Gateway's own environment, which carries the tenant `.env`; never
 put a credential reference here. Off: Chromium and its MCP server, VNC (with the
@@ -1425,8 +1426,8 @@ switches stop services, not runtimes: `node`, `npx` and `python3` with the docum
 libraries, which `bash` and the public skills invoke, were checked in a slim
 container (`node --version && npx --version && python3 -c "import weasyprint,
 matplotlib, pandas, docx, duckdb"` exits 0), and the shipped tool list is
-`bash` and the file tools. A tenant that needs the browser removes the six
-lines and raises `DEER_FLOW_SANDBOX_PIDS_LIMIT` to the full profile's `"384"`;
+`bash` and the file tools. A tenant returning to the full profile removes
+these environment settings and raises `DEER_FLOW_SANDBOX_PIDS_LIMIT` to `"384"`;
 the slot count, memory and Gateway limit are the full profile's already
 (§ "Memory budget" keeps that history).
 
@@ -1439,7 +1440,7 @@ full profile's released figures; the memory a gVisor sandbox shows depends on
 the limit it is given, § "Memory budget"). `scripts/measure-sandbox-boot.sh`,
 below, is the script: the second slim one-CPU figure in each cell is its
 first run, the rest are the same measurement by its predecessor on the same
-day, 2026-09-15:
+day, 2026-09-15, when the slim profile still prewarmed one kernel:
 
 | profile | cpus | `--memory` | ready | processes in the sandbox | idle memory |
 | --- | --- | --- | --- | --- | --- |
@@ -1577,8 +1578,8 @@ this host that cost 1.33× against the same container at 1 GiB (13.7 s against
 (288.8 s against 86.3 s), far more reclaim than anything reproduced here; why
 it degrades that much further is not measured, and a slower disk and a guest
 already near its own memory line are the untested hypotheses. The budget
-follows the measured peak: 1 GiB holds 713 MiB with room; 768 MiB might once
-the idle kernel is gone, and is unqualified. Two slots at 1 GiB with their
+follows the measured peak: 1 GiB holds 713 MiB with room. A 768 MiB limit
+with a zero kernel pool still needs tenant-class measurement. Two slots at 1 GiB with their
 relays put the profile back on the 5.0 GiB line exactly (§ "Memory budget"),
 so **concurrency halves**: two warm sandboxes, a third acquisition evicting
 the idler of the two, and with both active a third created beyond the cap
@@ -1601,13 +1602,11 @@ opened, both slots are in use, and a third thread pays the same eviction it
 paid before; what changes is who pays the cold start -- nobody, when the
 prewarm lands -- not how many containers fit.
 
-Two follow-ups this licenses, neither done here: stopping the API server's
-idle Jupyter kernel in the slim profile (an image change; 85 to 95 MiB of
-RSS nothing uses), and, if density matters, re-measuring the line with that
-footprint. A third 1 GiB slot does not fit this class, and three 768 MiB
+The measurements above included the API server's prewarmed kernel (85 to 95
+MiB of RSS). A density change requires fresh tenant-class measurements with
+the zero kernel pool. A third 1 GiB slot does not fit this class, and three 768 MiB
 slots do not fit the 5.0 GiB line either (2880 + 3 × 864 = 5472 MiB) without
-352 MiB paid elsewhere in `compose.yaml`. Both belong to the tenant-class
-gate, not to a compose edit.
+352 MiB paid elsewhere in `compose.yaml`.
 
 ### Sandbox readiness budget
 

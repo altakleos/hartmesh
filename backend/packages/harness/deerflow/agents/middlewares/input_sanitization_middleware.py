@@ -44,11 +44,9 @@ logger = logging.getLogger(__name__)
 
 # Finite set of blocked tag names: system-reserved + common injection patterns.
 #
-# Maintenance: when adding a new framework block tag that the system emits into
-# model input, you MUST also update the expected count in
-# test_input_sanitization_middleware.py::test_denylist_covers_framework_authority_blocks.
-# The test pins the exact number of blocked tags so a new framework tag cannot
-# be added without the corresponding regression guard.
+# Add framework-owned tags here and to the literal cases in
+# test_input_sanitization_middleware.py. Its inventory test scans the harness
+# for paired tags and checks each name against this set and reviewed exemptions.
 _BLOCKED_TAG_NAMES: frozenset[str] = frozenset(
     {
         # Framework-injected structured/authority blocks. The lead-agent system
@@ -89,6 +87,7 @@ _BLOCKED_TAG_NAMES: frozenset[str] = frozenset(
         "skill_index",
         "available_skills",
         "disabled_skills",
+        "connections_available",
         "memory_tool_system",
         # The todo-list prompt section. It was once tagged
         # <todo_list_system>, which a model in one recorded trace
@@ -102,6 +101,7 @@ _BLOCKED_TAG_NAMES: frozenset[str] = frozenset(
         "slash_skill_activation",
         "mcp_routing_hints",
         "available-deferred-tools",
+        "connections_needing_reconnect",
         "goal_continuation",
         "active_goal",
         "background_task_event",

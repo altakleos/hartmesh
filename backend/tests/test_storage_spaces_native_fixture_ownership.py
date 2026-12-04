@@ -3,6 +3,7 @@
 import ast
 import errno
 import sqlite3
+import stat
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
@@ -250,3 +251,113 @@ def test_loop_retirement_propagates_unrelated_attribute_errors(tmp_path, monkeyp
     with pytest.raises(OSError) as caught:
         remove_owned_loop(41, 73, tmp_path, expected=(meta.st_dev, meta.st_ino), retiring_binding={}, ioctl=pytest.fail, sleep=pytest.fail)
     assert caught.value.errno == errno.EIO
+
+
+@pytest.mark.parametrize("outcome", ["retired", "busy", "wrong-image", "wrong-range", "rebound", "replaced", "unmount-error", "fresh-sysfs", "fresh-node", "fresh-bound", "fresh-type", "fresh-rdev", "after-mount-sysfs", "after-mount-node"])
+def test_control_remount_waits_for_its_previous_loop_binding(tmp_path, monkeypatch, outcome):
+    from _storage_spaces_native_test_support import FreshFixtureLoop, remount_fixture_loop
+
+    mount = tmp_path / "volume"
+    image = tmp_path / "fixture.img"
+    node = tmp_path / "fresh-node"
+    node.touch()
+    fresh = tmp_path / "fresh-device"
+    fresh.mkdir()
+    spec = SimpleNamespace(mount_path=mount, image_path=image, host_image_path="/host/fixture.img")
+    sysfs = tmp_path / "previous-device"
+    binding = sysfs / "loop"
+    binding.mkdir(parents=True)
+    facts = {"backing_file": "host/fixture.img", "offset": "0", "sizelimit": "0", "autoclear": "1"}
+    if outcome == "wrong-image":
+        facts["backing_file"] = str(tmp_path / "unrelated.img")
+    if outcome == "wrong-range":
+        facts["sizelimit"] = "4096"
+    for name, value in facts.items():
+        (binding / name).write_text(value, encoding="utf-8")
+    calls = []
+    now = [0.0]
+    node_type, rdev = stat.S_IFBLK, 19
+    lstat = Path.lstat
+
+    def node_info(path):
+        meta = lstat(path)
+        if path == node:
+            # A disposable ordinary file supplies the inode. The device
+            # metadata is synthetic; this test never opens a block device.
+            return SimpleNamespace(st_dev=meta.st_dev, st_ino=meta.st_ino, st_mode=node_type, st_rdev=rdev)
+        return meta
+
+    monkeypatch.setattr(Path, "lstat", node_info)
+    original = fresh.stat()
+    destination = FreshFixtureLoop(fresh, (original.st_dev, original.st_ino), node, node.lstat())
+
+    def replace_destination():
+        nonlocal node_type, rdev
+        if outcome in {"fresh-sysfs", "after-mount-sysfs"}:
+            fresh.rename(tmp_path / "original-fresh-device")
+            fresh.mkdir()
+        elif outcome in {"fresh-node", "after-mount-node"}:
+            node.rename(tmp_path / "original-fresh-node")
+            node.touch()
+        elif outcome == "fresh-bound":
+            (fresh / "loop").mkdir()
+        elif outcome == "fresh-type":
+            node_type = stat.S_IFREG
+        elif outcome == "fresh-rdev":
+            rdev += 1
+
+    def run(command, *, check, timeout):
+        assert check and timeout == 30
+        if not calls:
+            assert command == ["umount", str(mount)]
+            calls.append("unmount")
+            if outcome == "unmount-error":
+                raise OSError("fixture unmount failed")
+        else:
+            assert not binding.exists()
+            assert command == ["mount", "-o", f"loop={node},nodev,nosuid,nodiscard", str(image), str(mount)]
+            calls.append("mount")
+            if outcome.startswith("after-mount"):
+                replace_destination()
+
+    def sleep(seconds):
+        assert seconds == 0.05 and calls == ["unmount"]
+        now[0] += 1
+        if outcome == "retired" or outcome.startswith(("fresh-", "after-mount")):
+            if outcome.startswith("fresh-"):
+                replace_destination()
+            for attribute in binding.iterdir():
+                attribute.unlink()
+            binding.rmdir()
+        elif outcome == "rebound":
+            (binding / "backing_file").write_text("/unrelated.img", encoding="utf-8")
+        elif outcome == "replaced":
+            sysfs.rename(tmp_path / "first-device")
+            sysfs.mkdir()
+
+    def handoff():
+        remount_fixture_loop(spec, sysfs, destination, runner=run, clock=lambda: now[0], sleep=sleep)
+
+    if outcome == "retired":
+        handoff()
+        assert calls == ["unmount", "mount"] and now == [1]
+    elif outcome.startswith(("fresh-", "after-mount")):
+        with pytest.raises(RuntimeError, match="changed|bound"):
+            handoff()
+        assert calls == (["unmount", "mount"] if outcome.startswith("after-mount") else ["unmount"])
+    elif outcome == "busy":
+        with pytest.raises(TimeoutError, match="retire"):
+            handoff()
+        assert calls == ["unmount"] and now == [5] and binding.is_dir()
+    elif outcome in {"wrong-image", "wrong-range"}:
+        with pytest.raises(RuntimeError, match="binding"):
+            handoff()
+        assert not calls and now == [0]
+    elif outcome == "unmount-error":
+        with pytest.raises(OSError, match="unmount failed"):
+            handoff()
+        assert calls == ["unmount"] and now == [0]
+    else:
+        with pytest.raises(RuntimeError, match="changed"):
+            handoff()
+        assert calls == ["unmount"] and now == [1]
