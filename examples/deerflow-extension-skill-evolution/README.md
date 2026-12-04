@@ -135,9 +135,8 @@ The package ships the demonstration as tests; no Gateway, model, or network:
 
 ```sh
 cd examples/deerflow-extension-skill-evolution
-uv run --no-project --python 3.12 --with pytest --with pytest-asyncio \
-    --with ../../backend/packages/extension-api \
-    --with-editable . python -m pytest tests/ -q
+uv run --no-project --python 3.12 --with ../../backend/packages/extension-api \
+    --with-editable '.[dev]' python -m pytest tests/ -q
 ```
 
 `tests/test_lifecycle.py` drives the full loop against a fake host that
