@@ -256,21 +256,24 @@ def test_legacy_provider_errors_remain_strings_and_keep_their_source_exception(m
     from deerflow.sandbox.read_file_contract import SandboxReadFailure
 
     cls = getattr(importlib.import_module("deerflow.community." + module), name)
-    sandbox = cls.__new__(cls)
-    sandbox._resolve_path = lambda path: path
     failure = PermissionError("synthetic provider read refusal")
     read = Mock(side_effect=failure)
-    if api == "aio":
-        sandbox._client = SimpleNamespace(file=SimpleNamespace(download_file=read))
-    elif api == "e2b":
-        sandbox._client = SimpleNamespace(files=SimpleNamespace(read=read))
-    elif api == "open":
-        sandbox._file_op = lambda call: call(SimpleNamespace(read_file=read))
-    elif api == "box":
-        sandbox._exec = read
+    if api == "open":
+        sdk = SimpleNamespace(files=SimpleNamespace(read_file=read))
+        sandbox = cls("sandbox-id", sdk, run_command_opts_cls=SimpleNamespace)
     else:
-        sandbox._fs_op = lambda call: call(SimpleNamespace(read_text=read))
+        sandbox = cls.__new__(cls)
+        sandbox._resolve_path = lambda path: path
+        if api == "aio":
+            sandbox._client = SimpleNamespace(file=SimpleNamespace(download_file=read))
+        elif api == "e2b":
+            sandbox._client = SimpleNamespace(files=SimpleNamespace(read=read))
+        elif api == "box":
+            sandbox._exec = read
+        else:
+            sandbox._fs_op = lambda call: call(SimpleNamespace(read_text=read))
     result = sandbox.read_file("/mnt/user-data/outputs/data.txt", **({"start_line": 1, "end_line": 2} if ranged else {}))
+    read.assert_called_once()
     assert isinstance(result, str)
     if api == "aio":
         assert result == "Error: file not found or unreadable: /mnt/user-data/outputs/data.txt"

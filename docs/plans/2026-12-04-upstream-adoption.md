@@ -208,6 +208,10 @@ the implementation and test evidence.
    The extracted WebSocket checks passed the existing account, sign-on-only,
    setup and managed-conversation tests, including signed session tokens.
    That selection passed 87 cases with 16 optional database skips.
+   Full and ranged reads exercise OpenSandbox's file client and AIO's byte
+   stream. Tests cover interrupted downloads, invalid UTF-8, literal error
+   text, safe diagnostics and the full-file hash after a ranged read. The
+   combined provider, read-before-write and file-read suites passed 703 cases.
 
 ## Earlier decisions revisited
 
@@ -552,3 +556,8 @@ the compatibility requirement or dependent capability.
 | 323 | `7ef565ba7` | Adapt | Replay an active slash skill across model calls within its turn while checking the current skill projection and revocation after cache invalidation or compaction. |
 | 324 | `830027f1d` | Adapt | Preserve accepted batches after a source fails, while gating automatic continuation on committed success. Keep Work terminal/cancellation semantics and retry idempotence with ce6eabd42. |
 | 325 | `0f270dfc5` | Adopt | Add MiniMax M4 to optional managed presets after the earlier MiniMax M3.1 Flash change. |
+
+## Hosted merge evidence
+
+- [PR #684](https://github.com/altakleos/hartmesh/pull/684) merged as `9aff29f4ac04f2123958f06b821eb7854a391bee` with tested tree `cca01e480ea2b9dc9b0cc2b3d59447e931d5f6e5`. Its [hosted check run](https://github.com/altakleos/hartmesh/actions/runs/47331016568) passed 53 jobs. The path and workflow rules accounted for all 4 skips.
+- Two backend shards on the first tools candidate exposed the same stale OpenSandbox test fixture for full and ranged reads. The corrected test injects a refusal at the SDK file boundary and checks that the caller receives the original exception. The local read and provider suites passed 348 cases with one optional skip. With the optional OpenSandbox SDK installed, all 349 passed.
