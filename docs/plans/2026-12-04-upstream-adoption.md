@@ -67,6 +67,12 @@ the implementation and test evidence.
    field as auxiliary. Presentation still uses its existing four carriers, and
    unknown fields and middleware continue to disqualify capture. The ordinary
    and named-agent assemblies now qualify in full and delta mode.
+   Hosted backend tests also caught the interaction between row 26 and the IM
+   attachment display name. The channel adapter now translates colons before
+   validating the final filename, preserving its extension. Raw uploads still
+   reject colons. Both existing Telegram filename regressions failed before
+   the fix. After independent review, channel and upload suites passed 441
+   cases with 68 conditional skips.
 3. **Runtime, sandbox tools, channels and voice (rows 33–108).** The upstream
    parent is `1dafd8a3b45fbb9b98ca13ab3291c8f432bc81ed` and the reference
    frontend tree is `943dbb8268d4bd1e686a769fa5bbe44faaf8141b`. The
@@ -122,6 +128,10 @@ the implementation and test evidence.
    200 cases with the local file-sync shim. On the unmodified disk one manual
    scheduler tick admitted five of eight expected jobs during the combined
    run. The isolated case passed on both the preceding and candidate trees.
+   A second normal-disk selection passed 389 of 390 cases. Two ticks did
+   not yet admit the healthy job after restart, while all eight frozen slots
+   survived. This isolated case also passed on both trees. With the local
+   sync shim, all 390 passed. Hosted CI runs on an ordinary filesystem.
    Gateway startup verifies the operator's provisioner environment before
    creating a sandbox. Invalid create requests originally echoed all supplied
    environment values in a 422, including when a different field was missing.
@@ -242,7 +252,7 @@ the compatibility requirement or dependent capability.
 | 23 | `fdb9deab6` | Adapt | Publish a scheduled-goal cleanup failure once the terminal state has been persisted. Retain local ownership-loss and stale-lease guards to avoid contradicting the durable outcome. |
 | 24 | `5426576fa` | Adopt | When one tool crosses a repetition limit, execute calls from the batch that remain eligible. Preserve each call ID and deterministic error responses for excluded calls. |
 | 25 | `ec3f3d4d2` | Adopt | Sanitize message identifiers before interpolating them in regeneration warnings so untrusted line breaks cannot create additional entries. |
-| 26 | `a50663c2f` | Adopt | Reject colon characters during upload filename normalization. Keep owner-scoped path and collision checks. |
+| 26 | `a50663c2f` | Adapt | Reject colon characters during upload filename normalization. IM adapters first translate display-name colons to underscores and validate that result. Keep owner-scoped path and collision checks. |
 | 27 | `8d60bef1b` | Already provided | HartMesh's test policy and adaptive/partitioned CI already serve this purpose. The upstream fixed six-shard configuration conflicts with the fork's measured gate and its local qualification rules. |
 | 28 | `340822f2c` | Adopt | Compare complete channel-to-version mappings so permutations across channel identities cannot mistakenly compare equal. |
 | 29 | `df544f126` | Defer | The blanket 32-suite deletion and nine rewrites use upstream-only uniqueness analysis. HartMesh test IDs/direct CI selections and additional behavior must be compared individually before removing coverage. |
