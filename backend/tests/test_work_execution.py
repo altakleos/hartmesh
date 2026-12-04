@@ -262,8 +262,11 @@ async def test_a_work_attempt_run_carries_the_autonomous_interaction_mode(execut
 
             # A real Work admission retains its attempt metadata even when
             # launched with a session; it cannot become an ordinary followup.
-            with pytest.raises(AgentRunError, match="ordinary chat"):
-                await _require_ordinary_source(request.app, record)
+            assert record.metadata["agent_work_id"] == scope.work_id
+            assert record.metadata["agent_work_attempt_id"] == scope.attempt_id
+            with pytest.raises(AgentRunError, match="ordinary chat") as refused:
+                await _require_ordinary_source(request.app, record.thread_id, record.metadata, record.kwargs)
+            assert refused.value.status_code == 422
     finally:
         await request.app.state.run_manager.shutdown()
         reset_current_user(token)
