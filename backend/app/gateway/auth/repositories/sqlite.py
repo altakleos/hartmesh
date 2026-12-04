@@ -504,7 +504,16 @@ class SQLiteUserRepository(UserRepository):
             # while holding a real address, and ``release-email`` would then
             # refuse to give that address up.
             row.email_released_from = user.email_released_from
-            await session.commit()
+            try:
+                await session.commit()
+            except IntegrityError as exc:
+                # The caller's email pre-check cannot see an insert or update
+                # of the same address that commits before this one. Report the
+                # lost race the way create_user does; any other violation
+                # propagates unchanged.
+                if _is_email_violation(exc):
+                    raise ValueError(f"Email already registered: {user.email}") from exc
+                raise
         return user
 
     async def rehash_password(self, user_id: str, *, expected_password_hash: str, expected_token_version: int, password_hash: str) -> User | None:

@@ -262,7 +262,10 @@ Subtask history fills missing step indices; complete live steps win over delayed
 bounded previews. Active-run timers use the server start with a local loading-edge
 fallback. Batch followup receipts invalidate existing thread/history/input queries;
 rendering or refresh never launches work. Confirmed background cancellation first
-cancels older list/detail reads so they cannot restore a stale running card.
+aborts exact list and task-detail reads without interrupting siblings.
+Artifact quotations carry selected file and line provenance. Rewrites require an
+exact canonical range and a writable personal output. Review updates only the
+matching local draft; Save compares the captured SHA with the server version.
 
 Assignment proposal artifacts render as `assistant:assignment-card` groups only in
 conversations with a synth. Validate version, tool identity and bounded draft

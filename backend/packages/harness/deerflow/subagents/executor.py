@@ -1904,6 +1904,7 @@ class SubagentExecutor:
             lead_task_id,
             notify_task_start,
             notify_task_stop,
+            stopped_task_info,
             subagent_task_outcome,
         )
 
@@ -2322,6 +2323,17 @@ class SubagentExecutor:
                 tool_receipts=terminal_receipts(),
             )
 
+        except BaseException:
+            # Host shutdown escapes to the caller, but the execution has stopped.
+            # Preserve any hard timeout or other terminal outcome that won first.
+            result.try_set_terminal(
+                SubagentStatus.FAILED,
+                error="Subagent execution interrupted by host",
+                token_usage_records=collector.snapshot_records() if collector is not None else None,
+                tool_receipts=terminal_receipts(),
+            )
+            raise
+
         finally:
             # A completed model response can be in the collector before its
             # graph node publishes a values chunk. Publish final usage after
@@ -2351,7 +2363,11 @@ class SubagentExecutor:
                         await notify_task_stop(
                             loaded_extensions,
                             task_store,
-                            task_info,
+                            stopped_task_info(
+                                task_info,
+                                status=result.status.value,
+                                has_error=bool(result.error),
+                            ),
                             subagent_task_outcome(
                                 cancelled=result.status is SubagentStatus.CANCELLED,
                                 succeeded=result.status is SubagentStatus.COMPLETED,

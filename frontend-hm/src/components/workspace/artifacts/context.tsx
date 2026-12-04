@@ -13,8 +13,14 @@ import {
 
 import { useSidebar } from "@/components/ui/sidebar";
 import type { ArtifactDraftState } from "@/core/artifacts/editing";
+import {
+  applyArtifactSelectionDraft,
+  type ArtifactSelectionEdit,
+} from "@/core/artifacts/selection";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { env } from "@/env";
+
+type ArtifactDrafts = Record<string, ArtifactDraftState>;
 
 export interface ArtifactsContextType {
   artifacts: string[];
@@ -29,8 +35,12 @@ export interface ArtifactsContextType {
   autoOpen: boolean;
   setOpen: (open: boolean) => void;
 
-  drafts: Record<string, ArtifactDraftState>;
-  setDrafts: Dispatch<SetStateAction<Record<string, ArtifactDraftState>>>;
+  drafts: ArtifactDrafts;
+  setDrafts: Dispatch<SetStateAction<ArtifactDrafts>>;
+  applySelectionDraft: (
+    edit: ArtifactSelectionEdit,
+    replacement: string,
+  ) => boolean;
   editingPath: string | null;
   setEditingPath: Dispatch<SetStateAction<string | null>>;
 }
@@ -93,7 +103,29 @@ export function ArtifactsProvider({ children }: ArtifactsProviderProps) {
     env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY === "true",
   );
   const [autoOpen, setAutoOpen] = useState(true);
-  const [drafts, setDrafts] = useState<Record<string, ArtifactDraftState>>({});
+  // Draft actions can arrive together before the next render. Apply and report
+  // their outcomes against the latest accepted draft, in arrival order.
+  const currentDrafts = useRef<ArtifactDrafts>({});
+  const [drafts, renderDrafts] = useState(currentDrafts.current);
+  const setDrafts = useCallback((change: SetStateAction<ArtifactDrafts>) => {
+    const next =
+      typeof change === "function" ? change(currentDrafts.current) : change;
+    currentDrafts.current = next;
+    renderDrafts(next);
+  }, []);
+  const applySelectionDraft = useCallback(
+    (edit: ArtifactSelectionEdit, replacement: string) => {
+      const next = applyArtifactSelectionDraft(
+        currentDrafts.current[edit.filepath],
+        edit,
+        replacement,
+      );
+      if (!next) return false;
+      setDrafts({ ...currentDrafts.current, [edit.filepath]: next });
+      return true;
+    },
+    [setDrafts],
+  );
   const [editingPath, setEditingPath] = useState<string | null>(null);
   const { setOpen: setSidebarOpen } = useSidebar();
   const pathname = usePathname();
@@ -110,7 +142,7 @@ export function ArtifactsProvider({ children }: ArtifactsProviderProps) {
     setDrafts({});
     setEditingPath(null);
     hydratedKeyRef.current = key;
-  }, [key]);
+  }, [key, setDrafts]);
 
   useEffect(() => {
     const hasUnsavedDrafts = Object.values(drafts).some(
@@ -180,6 +212,7 @@ export function ArtifactsProvider({ children }: ArtifactsProviderProps) {
 
     drafts,
     setDrafts,
+    applySelectionDraft,
     editingPath,
     setEditingPath,
   };

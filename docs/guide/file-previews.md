@@ -37,6 +37,31 @@ without requiring sign-in.
 Deployments can add binary readers through the optional `artifactPreviews` browser
 contribution; see the [plugin contract](../full-stack-plugins.md#artifact-previews).
 
+## Quote and rewrite a passage
+
+In a personal conversation, select up to 12,000 characters in a Markdown
+artifact or its source editor. **Add to conversation** attaches the passage to
+the main composer. **Ask in side chat** opens a follow-up. Both include the
+file path and source lines when available. You can attach several quotations
+before sending your question.
+
+For an output you can edit, select **Rewrite selection**, describe the change,
+and choose **Rewrite selection** in the side-chat composer. Choose **Send** to
+ask a regular question. When the answer arrives, choose **Review replacement**
+to inspect or adjust it. **Apply to draft** replaces the selected span in the
+local editor. **Save** checks the file revision and writes the draft.
+
+You can quote a bounded preview. Choose **Load full file** before rewriting.
+Rendered Markdown supports rewrites where the selected text maps to exact
+source offsets. **View source** lets you select an exact range in other text
+files or when Markdown hides formatting. Installed readers, binary previews,
+and synth conversations keep their own file controls.
+
+The pending edit belongs to the current account, conversation, draft and
+revision. Clearing the selected references, discarding the side chat or
+switching conversations cancels it. If another change makes the proposal
+stale, reselect the passage against the current source.
+
 ## Upstream Office browser extension
 
 In upstream DeerFlow, the optional [Office preview package](../../examples/deerflow-extension-office-preview/README.md)

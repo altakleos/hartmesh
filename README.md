@@ -301,6 +301,11 @@ describe the same bytes. Larger artifacts stream from one opened file without a
 full-content hash. Workspace change scans also retain directory and file descriptors;
 unreadable or changing files make verification incomplete rather than complete.
 
+Select text in a supported preview to quote it in a side chat. For an editable
+file, load the full source to request a rewrite of the selected passage.
+Review the replacement, apply it to the draft, then save against the original
+revision. See [Quote and rewrite a passage](docs/guide/file-previews.md#quote-and-rewrite-a-passage).
+
 Skills can publish `*.view.json` results with preformatted facts, plain text,
 lists, tables, PNG/JPEG images and attributed notices. Valid views render in the
 artifact panel with theme-aware layout and selected-file Download, Save to My
@@ -692,6 +697,10 @@ fences, including unclosed fences, in complete and streamed replies.
    This launches an interactive wizard that guides you through choosing an LLM provider, optional web search, and execution/safety preferences such as sandbox mode, bash access, and file-write tools. It generates a minimal `config.yaml` and writes your keys to `.env`. Takes about 2 minutes.
 
    The wizard also lets you configure an optional web search provider, or skip it for now.
+
+   Operators can also configure DeepSeek server-side web search in
+   `config.yaml`, including thinking mode and citation excerpts. See
+   [DeepSeek web search](backend/docs/CONFIGURATION.md#deepseek-web-search).
 
    Brave web search preserves valid entries in mixed result lists. Malformed response containers or lists containing no usable entries return a structured format error; missing, null, or empty results keep the existing "No results found" response. Format errors also log the malformed container's path and type, or the absence of usable result objects, without including search queries, credentials, or payload values.
 

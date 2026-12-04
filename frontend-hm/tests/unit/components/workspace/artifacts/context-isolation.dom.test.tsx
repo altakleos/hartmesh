@@ -15,6 +15,7 @@ import {
   ArtifactsProvider,
   useArtifacts,
 } from "@/components/workspace/artifacts/context";
+import { type ArtifactSelectionEdit } from "@/core/artifacts/selection";
 import { AuthProvider, useAuth, type User } from "@/core/auth/AuthProvider";
 
 const alice: User = {
@@ -77,4 +78,46 @@ describe("artifact bootstrap persistence", () => {
     render(<App user={bob} />);
     expect(screen.getByTestId("artifacts").textContent).toBe("");
   });
+});
+
+it("compares a rewrite with the latest draft even before React renders a concurrent edit", () => {
+  render(<App user={alice} />);
+  const edit: ArtifactSelectionEdit = {
+    id: "proposal",
+    filepath: "/report.md",
+    ownerId: alice.id,
+    threadId: "old-thread",
+    revision: "a".repeat(64),
+    source: "First draft",
+    from: 0,
+    to: 5,
+    context: {
+      type: "referenced_message",
+      role: "assistant",
+      content: "First",
+      label: "/report.md:L1-L1",
+    },
+  };
+  const initial = {
+    filepath: edit.filepath,
+    baselineSha256: edit.revision,
+    baselineContent: edit.source,
+    draftContent: edit.source,
+    conflict: false,
+  };
+  act(() => {
+    artifacts.setDrafts({ [edit.filepath]: initial });
+  });
+  act(() => {
+    artifacts.setDrafts({
+      [edit.filepath]: { ...initial, draftContent: "Other changes" },
+    });
+    expect(artifacts.applySelectionDraft(edit, "Second")).toBe(false);
+  });
+  expect(artifacts.drafts[edit.filepath]?.draftContent).toBe("Other changes");
+  act(() => {
+    artifacts.setDrafts({ [edit.filepath]: initial });
+    expect(artifacts.applySelectionDraft(edit, "Second")).toBe(true);
+  });
+  expect(artifacts.drafts[edit.filepath]?.draftContent).toBe("Second draft");
 });

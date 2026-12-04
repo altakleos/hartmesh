@@ -1426,6 +1426,23 @@ def test_prepare_regenerate_uses_materialized_history_when_raw_messages_are_omit
     assert checkpointer.alist_limits == [400]
 
 
+def test_prepare_regenerate_maps_mode_mismatch_in_parent_lineage(monkeypatch):
+    from app.gateway.routers import thread_runs
+    from deerflow.runtime.checkpoint_mode import CheckpointModeMismatchError
+
+    head = _snapshot("head", [HumanMessage(id="human-1", content="question")])
+    head.parent_config = _snapshot("parent", []).config
+    accessor = SimpleNamespace(aget=AsyncMock(side_effect=CheckpointModeMismatchError("Parent requires delta mode")), ahistory=AsyncMock())
+    monkeypatch.setattr(thread_runs, "build_thread_checkpoint_state_accessor", AsyncMock(return_value=(accessor, head.config)))
+
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(thread_runs._find_base_checkpoint_before_human("thread-1", "human-1", _request(FakeCheckpointer([]), FakeEventStore([])), head_checkpoint=head))
+
+    assert error.value.status_code == 409
+    assert error.value.detail == "Thread thread-1: Parent requires delta mode"
+    accessor.ahistory.assert_not_awaited()
+
+
 def test_prepare_regenerate_rejects_cyclic_lineage_without_chronological_fallback():
     from app.gateway.routers import thread_runs
 
@@ -1716,6 +1733,62 @@ def test_prepare_regenerate_payload_reports_recent_checkpoint_scan_limit():
     assert exc.value.status_code == 409
     assert exc.value.detail == "Could not locate target user message in recent checkpoint history (limit=200)"
     assert checkpointer.alist_limits == [400]
+
+
+# Message ids come from checkpoint state, and run input keeps a client's id
+# verbatim, so a thread owner controls them. A newline in one must not start a
+# second line in the Gateway log.
+_FORGED_LOG_LINE = "\n2026-01-01 00:00:00 INFO app.gateway.auth: forged line\r"
+
+
+def test_prepare_regenerate_run_event_scan_warning_strips_newlines_from_message_id(caplog):
+    from app.gateway.routers.thread_runs import REGENERATE_HISTORY_SCAN_LIMIT, _prepare_regenerate_payload
+
+    ai_id = f"ai-1{_FORGED_LOG_LINE}"
+    human = HumanMessage(id="human-1", content="question")
+    ai = AIMessage(id=ai_id, content="answer")
+    checkpointer = FakeCheckpointer([_checkpoint("ckpt-ai", [human, ai])])
+    unrelated_events = [{"run_id": "run-other", "event_type": "llm.ai.response", "category": "message", "content": {"id": "ai-other", "type": "ai", "content": "other"}}] * REGENERATE_HISTORY_SCAN_LIMIT
+
+    with caplog.at_level("WARNING", logger="app.gateway.routers.thread_runs"), pytest.raises(HTTPException) as exc:
+        asyncio.run(_prepare_regenerate_payload("thread-1", ai_id, _request(checkpointer, FakeEventStore(unrelated_events))))
+
+    assert exc.value.status_code == 409
+    [record] = [r for r in caplog.records if r.getMessage().startswith("Could not find source run for regenerate message")]
+    logged = record.getMessage()
+    assert "\n" not in logged and "\r" not in logged
+    assert "ai-12026-01-01 00:00:00 INFO app.gateway.auth: forged line in recent run events" in logged
+
+
+def test_prepare_regenerate_checkpoint_scan_warning_strips_newlines_from_human_message_id(caplog):
+    from app.gateway.routers.thread_runs import _prepare_regenerate_payload
+
+    human_id = f"human-1{_FORGED_LOG_LINE}"
+    human = HumanMessage(id=human_id, content="question")
+    ai = AIMessage(id="ai-1", content="answer")
+    latest = _checkpoint("ckpt-latest", [human, ai])
+    history_without_human = [_checkpoint(f"ckpt-{index}", []) for index in range(201)]
+    checkpointer = FakeCheckpointer(history_without_human, latest=latest)
+    event_store = FakeEventStore(
+        [
+            {
+                "run_id": "run-old",
+                "event_type": "llm.ai.response",
+                "category": "message",
+                "content": {"id": "ai-1", "type": "ai", "content": "answer"},
+                "metadata": {"caller": "lead_agent"},
+            }
+        ]
+    )
+
+    with caplog.at_level("WARNING", logger="app.gateway.routers.thread_runs"), pytest.raises(HTTPException) as exc:
+        asyncio.run(_prepare_regenerate_payload("thread-1", "ai-1", _request(checkpointer, event_store)))
+
+    assert exc.value.status_code == 409
+    [record] = [r for r in caplog.records if r.getMessage().startswith("Could not locate target user message")]
+    logged = record.getMessage()
+    assert "\n" not in logged and "\r" not in logged
+    assert "human-12026-01-01 00:00:00 INFO app.gateway.auth: forged line in recent checkpoint history" in logged
 
 
 def test_find_base_checkpoint_ignores_duration_only_checkpoints() -> None:

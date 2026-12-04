@@ -38,7 +38,7 @@ from deerflow.agents.interaction_policy import resolve_run_interaction_policy
 from deerflow.agents.lead_agent.prompt import apply_prompt_template, has_bash_tool
 from deerflow.agents.middlewares.clarification_middleware import ClarificationMiddleware
 from deerflow.agents.middlewares.configured_extensions import load_configured_extension_middlewares
-from deerflow.agents.middlewares.loop_detection_middleware import LoopDetectionMiddleware
+from deerflow.agents.middlewares.loop_detection_middleware import LOOP_CAP_STATE_KEY, LoopDetectionMiddleware
 from deerflow.agents.middlewares.memory_middleware import MemoryMiddleware
 from deerflow.agents.middlewares.model_content_compatibility_middleware import ModelContentCompatibilityMiddleware
 from deerflow.agents.middlewares.model_length_finish_reason_middleware import ModelLengthFinishReasonMiddleware
@@ -979,6 +979,8 @@ _INVENTORY_STATE_KEYS = _PRESENTATION_STATE_KEYS | frozenset(
         # Queue/Steer receipts (#7729), written only by run-input control, which
         # an output-captured run never opens: auxiliary, never a presentation fragment.
         "applied_run_inputs",
+        # The loop middleware persists per-run frequency limits across a resume.
+        LOOP_CAP_STATE_KEY,
     }
 )
 

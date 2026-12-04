@@ -10,7 +10,7 @@ The table accounts for all 325 incoming commits in reverse topological order.
 Each disposition describes the intended treatment. The progress entries
 identify which rows have implementation and test evidence.
 
-1. **Gateway, runtime and provider reliability (rows 1–7).** The first merge
+1. **Gateway, runtime and provider reliability (rows 1–7).** [PR #683](https://github.com/altakleos/hartmesh/pull/683)
    incorporates upstream through `1e554721471e1df5cbbdf3224ba15d001a597efd`.
    Preserve the authenticated request in project and memory operations, the
    managed artifact projection, thread-state protections and deployment labels.
@@ -26,15 +26,56 @@ identify which rows have implementation and test evidence.
    groups passed 68 cases and verified shutdown during an in-flight END.
    Backend formatting and lint, product frontend lint and type checks, and
    the guidance budget check passed.
-2. **Provider, tool and channel changes.** Group offline provider compatibility,
+2. **Admission, providers and artifact editing (rows 8–32).** The next upstream
+   parent is `5d69e6e21c31f76bc42be041d1d40f776c1d9ecb`; the reference
+   frontend tree is `c9003345633b880dcd3878bcf45f227365b14d47`.
+   The product quotes text from the authorized artifact view. Applying a
+   reviewed rewrite changes the draft, with the existing revision check at Save.
+   Revoked edit authority, cancelled passage selections and concurrently edited
+   drafts are covered separately. Background task cancellation keeps reads scoped
+   to their task. Backend ports include owner-fenced scheduled launch recovery,
+   account and checkpoint errors, archive validation, loop limits and search.
+   The extension API advances from HartMesh 0.2.15 to 0.2.16; stop notifications
+   expose approved decision fields and scheduling identifiers. Observers receive
+   fixed error categories; detailed provider errors, unpresented filenames,
+   evidence, run receipts and arbitrary caller metadata stay out of the projection.
+   Three red-to-green regressions and a 44-case lifecycle suite cover this boundary.
+   Session-bound workflow recovery and the existing compatibility suites remain
+   in place (rows 20, 27 and 29). The lock updates Soup Sieve and dnspython
+   while preserving the newer existing BoxLite. Configuration version 68
+   distinguishes the new resource fields from the already shipped version 67.
+   Positive string quantities use the validation intended by row 269.
+   Eleven focused backend modules/selections passed 1,260 cases with 37 skips.
+   Image preservation passed 16 offline cases. Gateway and storage validation
+   passed 467 distinct cases and the extension API wheel passed 44 ABI tests.
+   Product lint and TypeScript passed alongside 231 unit tests and 14 Chromium
+   cases, including cancellation during side-chat creation and a conflicting
+   draft update. The previous revision and this revision both exceeded the
+   workflow example's five-second deadline on local disk. Its 71 tests passed
+   with the local test process's sync-disabling preload. CI runs without that
+   preload and supplies the ordinary filesystem qualification.
+   Hosted blocking-I/O tests subsequently exposed three file-inventory and
+   Telegram delivery failures. The first-party graph included the new private
+   `loop_cap` checkpoint channel, so HartMesh's closed list of known state
+   fields refused to issue a capture profile. Recognize this exact middleware
+   field as auxiliary. Presentation still uses its existing four carriers, and
+   unknown fields and middleware continue to disqualify capture. The ordinary
+   and named-agent assemblies now qualify in full and delta mode.
+   Hosted backend tests also caught the interaction between row 26 and the IM
+   attachment display name. The channel adapter now translates colons before
+   validating the final filename, preserving its extension. Raw uploads still
+   reject colons. Both existing Telegram filename regressions failed before
+   the fix. After independent review, channel and upload suites passed 441
+   cases with 68 conditional skips.
+3. **Provider, tool and channel changes.** Group offline provider compatibility,
    message normalization, per-channel delivery and scheduler correctness by
    their independent test fixtures. Qualify configurable transports using
    synthetic recipients and credentials.
-3. **Runtime and persistence changes.** Resolve skill and sandbox ownership,
+4. **Runtime and persistence changes.** Resolve skill and sandbox ownership,
    fenced thread updates, recovery, run authority, optional extension stores
    and admitted tool calls with their existing HartMesh tests. Preserve published
    migrations and require additive revisions for new schema dependencies.
-4. **Deployment and product changes.** Review ingress and broker credential
+5. **Deployment and product changes.** Review ingress and broker credential
    scope, the product login and model permissions, upstream reference provenance
    and applicable ports to the product frontend. Review the final integration
    against the complete source interval and qualify its tree in CI.
@@ -82,7 +123,7 @@ the compatibility requirement or dependent capability.
 | 23 | `fdb9deab6` | Adapt | Publish a scheduled-goal cleanup failure once the terminal state has been persisted. Retain local ownership-loss and stale-lease guards to avoid contradicting the durable outcome. |
 | 24 | `5426576fa` | Adopt | When one tool crosses a repetition limit, execute calls from the batch that remain eligible. Preserve each call ID and deterministic error responses for excluded calls. |
 | 25 | `ec3f3d4d2` | Adopt | Sanitize message identifiers before interpolating them in regeneration warnings so untrusted line breaks cannot create additional entries. |
-| 26 | `a50663c2f` | Adopt | Reject colon characters during upload filename normalization. Keep owner-scoped path and collision checks. |
+| 26 | `a50663c2f` | Adapt | Reject colon characters during upload filename normalization. IM adapters first translate display-name colons to underscores and validate that result. Keep owner-scoped path and collision checks. |
 | 27 | `8d60bef1b` | Already provided | HartMesh's test policy and adaptive/partitioned CI already serve this purpose. The upstream fixed six-shard configuration conflicts with the fork's measured gate and its local qualification rules. |
 | 28 | `340822f2c` | Adopt | Compare complete channel-to-version mappings so permutations across channel identities cannot mistakenly compare equal. |
 | 29 | `df544f126` | Defer | The blanket 32-suite deletion and nine rewrites use upstream-only uniqueness analysis. HartMesh test IDs/direct CI selections and additional behavior must be compared individually before removing coverage. |

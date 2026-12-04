@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import concurrent.futures
+import copy
 import dataclasses
 import logging
 import threading
@@ -15,11 +16,13 @@ from deerflow_extension_api import (
     EXTENSION_TASK_STORE_KEY,
     CompactionEvent,
     ExtensionData,
+    ReadOnlyDict,
     SystemModelRequest,
     SystemModelResult,
     SystemOperationKind,
     TaskInfo,
     TaskOutcome,
+    TaskStopDetail,
 )
 
 from deerflow.extensions.registry import LoadedExtensions
@@ -49,6 +52,54 @@ def subagent_task_outcome(*, cancelled: bool, succeeded: bool) -> TaskOutcome:
     if succeeded:
         return TaskOutcome.COMPLETED
     return TaskOutcome.FAILED
+
+
+def read_only_copy(value: Mapping[str, Any] | None) -> Mapping[str, Any]:
+    """Detach host-owned run data before handing it to extensions.
+
+    Every nested level is frozen, so observers that share one snapshot cannot
+    change what the next observer reads.
+    """
+    return ReadOnlyDict(copy.deepcopy(dict(value or {})))
+
+
+def lifecycle_run_metadata(metadata: Mapping[str, Any] | None) -> Mapping[str, Any]:
+    """Publish scheduling identifiers without disclosing caller data or host receipts."""
+    metadata = metadata or {}
+    return ReadOnlyDict({key: metadata[key] for key in ("scheduled_task_id", "scheduled_task_run_id", "scheduled_trigger") if isinstance(metadata.get(key), str)})
+
+
+def lifecycle_goal_verdict(verdict: Mapping[str, Any] | None) -> Mapping[str, Any] | None:
+    """A lifecycle observer sees the decision, while evidence remains with its reader."""
+    if verdict is None:
+        return None
+    return {key: verdict[key] for key in ("satisfied", "blocker", "stand_down_reason", "relied_on_assumption", "continuations") if key in verdict}
+
+
+def stopped_task_info(
+    info: TaskInfo,
+    *,
+    status: str,
+    has_error: bool = False,
+    step_limit_reached: bool = False,
+    goal_verdict: Mapping[str, Any] | None = None,
+    persisted: bool = True,
+) -> TaskInfo:
+    """Project final state for observers without copying private exception or file details."""
+    error = None
+    if has_error and info.kind == "lead":
+        error = "Run reached its step limit" if step_limit_reached else {"interrupted": "Run interrupted", "timeout": "Run timed out"}.get(status, "Run failed")
+    elif has_error:
+        error = {"cancelled": "Subagent cancelled", "timed_out": "Subagent timed out"}.get(status, "Subagent failed")
+    return dataclasses.replace(
+        info,
+        stop=TaskStopDetail(
+            status=status,
+            error=error,
+            goal_verdict=read_only_copy(goal_verdict) if goal_verdict is not None else None,
+            persisted=persisted,
+        ),
+    )
 
 
 def _host_is_cancelling() -> bool:
