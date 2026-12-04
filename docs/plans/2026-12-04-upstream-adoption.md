@@ -466,3 +466,4 @@ the compatibility requirement or dependent capability.
 ## Hosted merge evidence
 
 - [PR #684](https://github.com/altakleos/hartmesh/pull/684) merged as `9aff29f4ac04f2123958f06b821eb7854a391bee` with tested tree `cca01e480ea2b9dc9b0cc2b3d59447e931d5f6e5`. Its [hosted check run](https://github.com/altakleos/hartmesh/actions/runs/47331016568) passed 53 jobs. The path and workflow rules accounted for all 4 skips.
+- Two backend shards on the first tools candidate exposed the same stale OpenSandbox test fixture for full and ranged reads. The corrected test injects a refusal at the SDK file boundary and checks that the caller receives the original exception. The local read and provider suites passed 348 cases with one optional skip. With the optional OpenSandbox SDK installed, all 349 passed.
