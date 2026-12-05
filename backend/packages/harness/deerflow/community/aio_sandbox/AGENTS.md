@@ -289,8 +289,10 @@ the real-image smoke check covers a pending command with a hard timeout.
 
 Shell capacity reserves `2 * subagent_runtime.max_running + 3`: persistent
 lead/subagent shells, their temporary snapshot controls, and an abort control.
-Accepted asynchronous commands never replay on a polling error; missing-session
-recovery applies only before dispatch was accepted.
+Only a missing-session rejection before acceptance permits resubmission.
+After acceptance, a closed-session poll can confirm Stop when the same call's
+parent and descendant sweeps, session kill and cleanup all have receipts.
+Otherwise the command outcome stays unknown.
 
 Cancelled callers wait for the abort control's bounded completion before normal
 session cleanup. Cleanup itself kills foreground processes and must not overtake

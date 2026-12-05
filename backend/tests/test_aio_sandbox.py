@@ -183,10 +183,12 @@ def test_async_cancel_does_not_clean_the_shell_before_its_parent_abort(sandbox):
     def wait(**_kwargs):
         polling.set()
         assert release_poll.wait(timeout=3)
+        return SimpleNamespace(success=True, data=SimpleNamespace(status="running"))
 
-    def sweep(*_args):
+    def sweep(_client, commands, _options):
         abort_started.set()
         assert finish_abort.wait(timeout=3)
+        return {command.session_id for command in commands}
 
     def execute():
         result.append(sandbox.execute_command("sleep 90; touch unsafe-tail"))
@@ -195,6 +197,7 @@ def test_async_cancel_does_not_clean_the_shell_before_its_parent_abort(sandbox):
     sandbox._client.shell.exec_command.return_value = SimpleNamespace(data=SimpleNamespace(status="running"))
     sandbox._client.shell.wait_for_process.side_effect = wait
     sandbox._sweep_processes_carrying_the_abort_tokens = sweep
+    sandbox._client.shell.cleanup_session.return_value = SimpleNamespace(success=True)
     worker = threading.Thread(target=execute)
     aborter = threading.Thread(target=sandbox.abort_running_commands)
     worker.start()
@@ -202,6 +205,7 @@ def test_async_cancel_does_not_clean_the_shell_before_its_parent_abort(sandbox):
         assert polling.wait(timeout=3)
         aborter.start()
         assert abort_started.wait(timeout=3)
+        assert sandbox.abort_running_commands() == 0, "a second abort claimed the same command"
         release_poll.set()
         assert not command_done.wait(timeout=0.2), "shell cleanup overtook its parent abort"
         sandbox._client.shell.kill_process.assert_not_called()

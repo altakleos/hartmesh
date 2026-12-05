@@ -169,22 +169,24 @@ async def test_conversation_cleanup_confirms_absence_and_preserves_held_borrower
     provider._backend.destroy.return_value = DestroyOutcome.ABSENT
     provider._backend.list_running.side_effect = [[info], []]
     manager = get_sandbox_lease_manager(provider)
+    if held:
+        borrowed = await manager.reuse_or_acquire_async("borrower", "sandbox-id", thread_id="chat-a", user_id="alice", release_on_last=False)
+        assert manager.get_bound_client("borrower", borrowed) is client
     if tracked == "warm":
         provider.release("sandbox-id")
     elif tracked == "discovered":
         provider._remove_tracked_sandbox("sandbox-id")
-    if held:
-        with manager._metadata_lock:
-            manager._bind_locked("borrower", "sandbox-id", ("alice", "chat-a"), release_on_last=False)
     paths = ChatStoragePaths(Paths(tmp_path / "operational"), user_id="alice")
     try:
         if held:
             with pytest.raises(BackingUnavailable):
                 async with provider.conversation_cleanup_scope(paths, "chat-a", user_id="alice"):
                     pytest.fail("Cleanup exposed files while a borrower retained the client")
-            assert ("sandbox-id" in provider._sandboxes) == (tracked == "active")
+            # A retained borrower prevents parking. Losing the provider's
+            # local map also cannot open the cleanup gate for stored files.
+            assert ("sandbox-id" in provider._sandboxes) == (tracked != "discovered")
             provider._backend.destroy.assert_not_called()
-            assert client.close.call_count == int(tracked == "warm")
+            client.close.assert_not_called()
         else:
             async with provider.conversation_cleanup_scope(paths, "chat-a", user_id="alice"):
                 assert not provider._sandboxes
