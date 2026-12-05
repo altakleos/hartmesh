@@ -474,7 +474,7 @@ def test_aio_cleanup_stops_the_rest_of_a_one_off_bash_command(tmp_path):
             shell.wait()
 
 
-@pytest.mark.parametrize("case", ["missing-command", "missing-stdout-cursor", "missing-stderr-cursor", "completed-without-cursors", "empty-poll"])
+@pytest.mark.parametrize("case", ["missing-command", "missing-stdout-cursor", "missing-stderr-cursor", "completed-without-cursors", "empty-poll", "one-stream-at-a-time"])
 def test_aio_owned_bash_handles_optional_output_fields_without_unsafe_reuse(monkeypatch, case):
     from types import SimpleNamespace as N
     from unittest.mock import MagicMock
@@ -482,15 +482,19 @@ def test_aio_owned_bash_handles_optional_output_fields_without_unsafe_reuse(monk
     from agent_sandbox.types.bash_command_info import BashCommandInfo
     from agent_sandbox.types.bash_output_result import BashOutputResult
 
-    sandbox, _ = _aio(monkeypatch)
+    sandbox, shell = _aio(monkeypatch)
     bash = MagicMock()
+    open_sessions = {"earlier-session"}
+    bash.create_session.side_effect = lambda *, session_id, **_: open_sessions.add(session_id)
+    bash.close_session.side_effect = lambda session_id, **_: open_sessions.remove(session_id)
     bash.exec.return_value = N(data=N(command_id="owned-command"))
     completed = {"stdout": "done", "stderr": "diagnostic", "status": "completed"}
     frames = {
-        "missing-command": [{"stdout": "partial", "command_missing": True}],
+        "missing-command": [{"stdout": "partial", "offset": 7, "stderr_offset": 0, "command_missing": True}],
         "missing-stdout-cursor": [{"stdout": "partial", "stderr_offset": 0}],
         "missing-stderr-cursor": [{"stderr": "partial", "offset": 0}],
         "completed-without-cursors": [completed],
+        "one-stream-at-a-time": [{"stdout": "one", "offset": 3}, {"stderr": "two", "stderr_offset": 3}, completed],
         "empty-poll": [{"stdout": "one", "stderr": "two", "offset": 3, "stderr_offset": 3}, {}, completed],
     }[case]
     # A second response makes an erroneous continuation deterministic instead
@@ -511,18 +515,27 @@ def test_aio_owned_bash_handles_optional_output_fields_without_unsafe_reuse(monk
     with command_owner(sandbox, "run"):
         result = sandbox.execute_command("echo result", env={"FAKE_KEY": "test-only"})
 
+    bash.create_session.assert_called_once()
+    session_id = bash.create_session.call_args.kwargs["session_id"]
     bash.exec.assert_called_once()
-    bash.close_session.assert_called_once()
+    assert bash.exec.call_args.kwargs["command"].splitlines()[-1] == "echo result"
+    assert bash.exec.call_args.kwargs["session_id"] == session_id
+    assert all(row["session_id"] == session_id and row["command_id"] == "owned-command" for row in observed)
+    bash.close_session.assert_called_once_with(session_id, request_options={"timeout_in_seconds": sandbox._CLEANUP_REQUEST_TIMEOUT_SECONDS, "max_retries": 0})
+    bash.kill.assert_not_called()
+    assert open_sessions == {"earlier-session"}
+    assert shell.calls == 0 and shell.killed == []
     if case.startswith("missing-"):
-        assert result.startswith("Error: AIO bash")
-        assert sandbox.requires_container_recycle
+        assert "command outcome is unknown" in result and "not retried" in result
+        assert "Check the command's files" in result
+        assert sandbox.command_outcome_uncertain and sandbox.requires_container_recycle
         assert len(observed) == 1
     else:
         assert "done" in result and "diagnostic" in result and "Exit Code: 7" in result
-        assert not sandbox.requires_container_recycle
-        if case == "empty-poll":
-            assert len(observed) == 3
-            assert [(row["offset"], row["stderr_offset"]) for row in observed] == [(0, 0), (3, 3), (3, 3)]
+        assert not sandbox.command_outcome_uncertain and not sandbox.requires_container_recycle
+        if case in {"empty-poll", "one-stream-at-a-time"}:
+            expected_offsets = [(0, 0), (3, 3), (3, 3)] if case == "empty-poll" else [(0, 0), (3, 0), (3, 3)]
+            assert [(row["offset"], row["stderr_offset"]) for row in observed] == expected_offsets
             assert result.startswith("onedone\n") and "twodiagnostic" in result
         else:
             assert len(observed) == 1
