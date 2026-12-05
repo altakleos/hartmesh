@@ -9,6 +9,7 @@ import pytest_asyncio
 import sqlalchemy as sa
 from alembic import command
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from test_run_producer_fencing import producer_db as producer_db
 
 from deerflow.persistence.base import Base
 from deerflow.persistence.run.model import CompletedRunSnapshotRow, RunChangeClockRow, RunRow
@@ -80,6 +81,32 @@ async def input_store(request, tmp_path):
     yield store
     if engine is not None:
         await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_queue_only_synth_rejects_steer_and_package_inputs(input_store):
+    inputs = RunInputs(input_store, "run", USER_ID, "worker")
+    await inputs.reopen(queue_only=True)
+    for mode, source in [("steer", "user"), ("queue", "extension")]:
+        with pytest.raises(InputConflict):
+            await inputs.submit("q", "follow up", mode, source=source)
+    accepted = await inputs.submit("q", "follow up", "queue")
+    assert accepted["status"] == "pending"
+
+
+@pytest.mark.asyncio
+async def test_queued_attachment_identity_survives_new_staging_and_restart(input_store):
+    inputs = RunInputs(input_store, "run", USER_ID, "worker")
+    stage = {"id": "first", "files": [{"filename": "report.csv", "size": 4, "sha256": "a" * 64}]}
+    with pytest.raises(InputConflict):
+        await inputs.submit("q", "", "queue", attachment_stage=stage)
+    await inputs.reopen()
+    first = await inputs.submit("q", "", "queue", attachment_stage=stage)
+    reconnected = RunInputs(input_store, "run", USER_ID)
+    assert await reconnected.submit("q", "", "queue", attachment_stage={**stage, "id": "another"}) == first
+    with pytest.raises(InputConflict):
+        await reconnected.submit("q", "", "queue", attachment_stage={"id": "different", "files": [{**stage["files"][0], "sha256": "b" * 64}]})
+    assert len((await reconnected.read())["items"]) == 1
 
 
 @pytest.mark.asyncio
@@ -213,6 +240,156 @@ async def test_dispatch_and_remove_serialize_and_recovery_retains_the_same_key(i
 
 
 @pytest.mark.asyncio
+async def test_old_unresolved_file_receipt_remains_visible_among_completed_messages(producer_db, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from app.gateway import run_inputs
+
+    store = producer_db.runs
+    await store.put("old", thread_id="thread", user_id=USER_ID, status="running", owner_worker_id="worker")
+    old = RunInputs(store, "old", USER_ID, "worker")
+    await old.reopen()
+    await old.submit("keep-me", "Review revision", "queue", attachment_stage={"id": "stage", "files": [{"filename": "revision.txt", "size": 3, "sha256": "a" * 64}]})
+    await old.submit("hidden", "finished", "queue")
+    settled = await old.cancel("hidden")
+    await store.update_status("old", "error")
+
+    def completed_history(state, row):
+        state["closed"] = True
+        state["items"] = [{**settled, "id": str(index)} for index in range(4)]
+
+    for n in range(12):
+        run_id = f"later-{n}"
+        await store.put(run_id, thread_id="thread", user_id=USER_ID, status="success")
+        await store.mutate_run_inputs(run_id, completed_history, user_id=USER_ID)
+    monkeypatch.setattr(run_inputs, "get_current_user", AsyncMock(return_value=USER_ID))
+    monkeypatch.setattr(run_inputs, "_store", lambda _: store)
+    result = (await run_inputs.list_thread_inputs("thread", SimpleNamespace()))["items"]
+    assert len(result) == 32
+    assert [(r["id"], r["status"]) for r in result if r["target_run_id"] == "old"] == [("keep-me", "not_applied")]
+    await old.cancel("keep-me")
+    assert all(r["target_run_id"] != "old" for r in (await run_inputs.list_thread_inputs("thread", SimpleNamespace()))["items"])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("recorded", [True, False])
+async def test_restarted_gateway_reconciles_child_and_preserves_delivered_message(producer_db, recorded):  # noqa: F811
+    from app.gateway.run_inputs import _recover_unpublished_input
+    from deerflow.runtime.runs.inputs import QueuedDelivery
+
+    input_store = producer_db.runs
+    await input_store.put("run", thread_id="thread", user_id=USER_ID, status="running", owner_worker_id="worker")
+    parent = RunInputs(input_store, "run", USER_ID, "worker")
+    await parent.reopen()
+    stage = {"id": "private-stage", "files": [{"filename": "revision.txt", "size": 3, "sha256": "a" * 64}]}
+    await parent.submit("q", "", "queue", attachment_stage=stage)
+    await input_store.update_status("run", "success")
+    await parent.claim("q")
+    await input_store.put("child", thread_id="thread", user_id=USER_ID, status="running", owner_worker_id="child-worker", kwargs={"queued_input_stage": "private-stage", "input": {}})
+    await parent.begin_attachment_publication("q", "child", attempt=0)
+    resolved = {"messages": [{"role": "user", "content": "", "additional_kwargs": {"files": [{"filename": "revision.txt", "path": "/mnt/user-data/uploads/revision.txt"}]}}]}
+    # A reclaimed worker cannot commit a receipt or change the child's input.
+    with pytest.raises(InputConflict):
+        await parent.publication_succeeded("q", "child", attempt=0, delivery=QueuedDelivery("child", "lost-worker", resolved))
+    assert (await input_store.get("child", user_id=USER_ID))["kwargs"]["input"] == {}
+    assert not (await parent.read())["items"][0]["attachment_stage"].get("published")
+    if recorded:
+        await parent.publication_succeeded("q", "child", attempt=0, delivery=QueuedDelivery("child", "child-worker", resolved))
+
+    # The replacement process has only the RunStore. The old child ended
+    # before persisting its ordinary terminal response.
+    await input_store.update_status("child", "error", stop_reason="orphan_recovered")
+    recovered = RunInputs(input_store, "run", USER_ID)
+    (entry,) = (await recovered.read())["items"]
+    after = await _recover_unpublished_input(recovered, "thread", entry)
+    if recorded:
+        assert after["status"] == "applied" and after["run_id"] == "child"
+        assert (await input_store.get("child", user_id=USER_ID))["kwargs"]["input"] == resolved
+        assert (await recovered.claim("q", retry=True))["run_id"] == "child"
+        with pytest.raises(InputConflict):
+            await recovered.cancel("q")
+    else:
+        assert after["status"] == "not_applied" and after["attachment_attempt"] == 1
+        assert "run_id" not in after
+        assert (await recovered.claim("q", retry=True))["attachment_stage"]["id"] == "private-stage"
+
+
+@pytest.mark.asyncio
+async def test_attachment_publication_failure_ignores_a_late_dispatch_receipt(input_store):
+    inputs = RunInputs(input_store, "run", USER_ID, "worker")
+    await inputs.reopen()
+    await inputs.submit("q", "Read this attachment", "queue", attachment_stage={"id": "a" * 32, "files": []})
+    await input_store.update_status("run", "success")
+    await inputs.claim("q")
+
+    await inputs.publication_failed("q", "failed-run", attempt=0)
+    await inputs.dispatched("q", "failed-run")
+    item = (await inputs.read())["items"][0]
+    assert item["status"] == "not_applied"
+    assert "run_id" not in item
+    with pytest.raises(InputConflict):
+        await inputs.begin_attachment_publication("q", "failed-run", attempt=0)
+
+    retry = await inputs.claim("q", retry=True)
+    assert retry["attachment_attempt"] == 1
+    await inputs.dispatched("q", "next-run", attempt=1)
+    with pytest.raises(InputConflict):
+        await inputs.publication_succeeded("q", "failed-run", attempt=0)
+    await inputs.publication_failed("q", "failed-run", attempt=0)
+    retry = await inputs.claim("q", retry=True)
+    assert retry["run_id"] == "next-run"
+    assert "published" not in retry["attachment_stage"]
+
+    await inputs.begin_attachment_publication("q", "next-run", attempt=1)
+    await inputs.publication_succeeded("q", "next-run", attempt=1)
+    await inputs.publication_failed("q", "next-run", attempt=1)
+    retry = await inputs.claim("q", retry=True)
+    assert retry["run_id"] == "next-run"
+    assert retry["attachment_stage"]["published"] is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("outcome", ["refused", "unknown", "already_admitted"])
+async def test_attachment_claim_reconciles_child_before_releasing_refusal(input_store, monkeypatch, outcome):
+    from unittest.mock import AsyncMock
+
+    from fastapi import HTTPException
+
+    from app.gateway import run_inputs, services
+    from app.gateway.routers import thread_runs
+
+    inputs = RunInputs(input_store, "run", USER_ID, "worker")
+    await inputs.reopen()
+    await inputs.submit("q", "file", "queue", attachment_stage={"id": "capture", "files": []})
+    await input_store.update_status("run", "success")
+    request = SimpleNamespace(state=SimpleNamespace(user=SimpleNamespace(id=USER_ID), run_origin=None))
+    monkeypatch.setattr(run_inputs, "_store", lambda _: input_store)
+    monkeypatch.setattr(run_inputs, "get_current_user", AsyncMock(return_value=USER_ID))
+    monkeypatch.setattr(services, "resolve_thread_assistant_id", AsyncMock(return_value=None))
+
+    async def admission(thread_id, body, request, *, idempotency_key):
+        if outcome == "unknown":
+            raise OSError("lost response")
+        if outcome == "already_admitted":
+            await input_store.put("child", thread_id=thread_id, user_id=USER_ID, status="running", kwargs={"queued_input_stage": "capture"}, idempotency_key=thread_runs._scope_http_run_idempotency_key(request, thread_id, idempotency_key))
+        raise HTTPException(403, "Sender access changed")
+
+    monkeypatch.setattr(thread_runs, "create_run", admission)
+    with pytest.raises((OSError, HTTPException)):
+        await run_inputs.dispatch_one_input("thread", "run", "q", request, host_delivery=True)
+    (item,) = (await inputs.read())["items"]
+    if outcome == "refused":
+        assert item["status"] == "not_applied" and item.get("attachment_attempt", 0) == 0
+        assert (await inputs.cancel("q"))["status"] == "cancelled"
+    else:
+        assert item["status"] == "dispatching"
+        if outcome == "already_admitted":
+            assert item["run_id"] == "child"
+        with pytest.raises(InputConflict):
+            await inputs.cancel("q")
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("cancel_at", ["before_snapshot", "while_waiting", "before_claim"])
 async def test_queue_dispatch_skips_cancelled_input_and_runs_its_successor(input_store, cancel_at, caplog):
     from app.gateway.run_inputs import dispatch_queued_inputs
@@ -320,6 +497,53 @@ async def test_dispatch_one_input_preserves_claim_error_without_admitting_run(in
     assert type(caught.value) is error
     create_run.assert_not_awaited()
     assert (await inputs.read())["items"][0]["status"] == "cancelled"
+
+
+@pytest.mark.asyncio
+async def test_multipart_native_quota_refusal_reconciles_only_an_identical_peer_receipt(input_store, monkeypatch):
+    import hashlib
+    import json
+    from uuid import UUID
+
+    from _router_auth_helpers import make_authed_test_app
+    from httpx import ASGITransport, AsyncClient
+
+    from app.gateway import run_input_files
+    from app.gateway.auth.models import User
+    from app.gateway.refusals import refusal_handler
+    from app.gateway.routers.thread_runs import router
+    from deerflow.agent_instances.contract import Refusal
+    from deerflow.runtime.runs.manager import RunManager
+    from deerflow.spaces.chat_paths import ChatFilesFull
+
+    user = User(id=UUID(USER_ID), email="files@example.com", password_hash="unused")
+    app = make_authed_test_app(user_factory=lambda: user, signed_in=True)
+    app.add_exception_handler(Refusal, refusal_handler)
+    app.include_router(router)
+    app.state.run_manager = RunManager(store=input_store)
+    monkeypatch.setattr("app.gateway.run_inputs.get_config", lambda: SimpleNamespace(uploads={}))
+    monkeypatch.setattr("app.gateway.run_inputs.get_agent_runs", lambda _: object())
+    parent = RunInputs(input_store, "run", USER_ID, "worker")
+    await parent.reopen()
+    accepted_bytes = b"revision A"
+    metadata = [{"filename": "revision.txt", "size": len(accepted_bytes), "sha256": hashlib.sha256(accepted_bytes).hexdigest()}]
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        for key, data, expected in [("same", accepted_bytes, 200), ("different", b"revision B", 409), ("full", b"revision C", 507)]:
+
+            async def peer_fills_volume(*args, **kwargs):
+                if key != "full":
+                    await parent.submit(key, "review", "queue", attachment_stage={"id": key, "files": metadata})
+                raise ChatFilesFull()
+
+            monkeypatch.setattr(run_input_files, "stage_input_files", peer_fills_volume)
+            result = await client.post("/api/threads/thread/runs/run/inputs", data={"input": json.dumps({"request_id": key, "mode": "queue", "text": "review"})}, files={"files": ("revision.txt", data)})
+            assert result.status_code == expected, result.text
+            if expected == 200:
+                assert result.json()["id"] == key and result.json()["files"] == [{"filename": "revision.txt", "size": len(data)}]
+            if expected == 507:
+                assert result.json()["reason"] == "files-full"
+    assert [item["id"] for item in (await parent.read())["items"]] == ["same", "different"]
 
 
 @pytest.mark.asyncio

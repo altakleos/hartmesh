@@ -8,6 +8,7 @@ import pytest
 import pytest_asyncio
 from deerflow_extension_api.agent_runs import AgentRunError, require_agent_runs, resolve_agent_runs
 from fastapi import FastAPI, Request
+from test_agent_instances import instances as instances
 
 from app.gateway.auth.models import User
 from app.gateway.authz import AuthContext
@@ -146,7 +147,7 @@ async def runtime(host, monkeypatch, tmp_path):
         prompt = state["messages"][-1].content
         if prompt == "wait":
             entered.set()
-            await asyncio.Event().wait()
+            await getattr(request.app.state, "release_reply", asyncio.Event()).wait()
         if prompt == "approve":
             prompt = interrupt({"question": "Continue?"})
         return {"messages": [AIMessage(content=f"answer:{prompt}")]}
@@ -184,6 +185,138 @@ async def runtime(host, monkeypatch, tmp_path):
         control.close()
         await state.run_manager.shutdown()
         reset_app_config()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("synth", "revoke_before_delivery"), [(False, False), (False, True), (True, False)])
+async def test_web_queue_files_reach_only_their_followup(runtime, instances, monkeypatch, synth, revoke_before_delivery):
+    import asyncio
+    import json
+
+    from httpx import ASGITransport, AsyncClient
+
+    from app.gateway.routers.thread_runs import router
+    from deerflow.config.paths import get_paths
+
+    runs, state, original, entered, _ = runtime
+    app = original.app
+    owner = str(original.state.user.id)
+    if synth:
+        from _storage_spaces_test_support import operation
+        from test_agent_conversations import conversations
+        from test_agent_files import backing_root
+        from test_agent_instances import create
+
+        from app.gateway.deps import get_config
+        from deerflow.spaces.contract import PrincipalRef, ResolvedPrincipal
+
+        monkeypatch.setattr("app.gateway.routers.agent_instances.get_agents_api_config", lambda: SimpleNamespace(enabled=True))
+        actor = PrincipalRef("human", owner)
+        agents, authority, threads, _ = await conversations(instances)
+        lookup = agents.directory.human
+
+        async def lookup_user(reference):
+            return ResolvedPrincipal(actor) if reference == actor else await lookup(reference)
+
+        monkeypatch.setattr(agents.directory, "human", lookup_user)
+        monkeypatch.setattr(agents.files.registry._resolver, "_human", lookup_user)
+        agent = await create(agents, shared_with=actor)
+        agents.execution_probe = AsyncMock(return_value=SimpleNamespace(execution="ready", reason=None))
+        monkeypatch.setattr(agents.files, "quota", AsyncMock(return_value={"available_bytes": 128 << 20, "available_inodes": 100}))
+        thread = (await authority.create(actor=actor, instance_id=agent.id, creation_id=operation()))["thread_id"]
+        state.thread_store = threads
+        state.agent_instances = agents
+        state.agent_conversations = authority
+        state.storage_spaces = agents.files
+        state.storage_spaces_enabled = True
+        original.state.auth.permissions.extend(["agents:read", "agents:write"])
+        monkeypatch.setattr("app.gateway.extension_agent_runs.resolve_route_permissions", AsyncMock(return_value=original.state.auth.permissions))
+        monkeypatch.setattr("deerflow.agent_instances.runtime.prepare_environment", AsyncMock(return_value=SimpleNamespace(app_config=get_config(), skill_revision="e" * 64, close=lambda: None)))
+        public = await backing_root(instances, agent) / f"conversations/{thread}/uploads"
+    else:
+        thread = await runs.create_thread(thread_id="queued-files")
+        public = get_paths().sandbox_uploads_dir(thread, user_id=owner)
+    state.release_reply = asyncio.Event()
+    app.include_router(router)
+
+    @app.middleware("http")
+    async def session(request, call_next):
+        request.state.user = original.state.user
+        request.state.auth = original.state.auth
+        request.state.auth_source = "session"
+        from deerflow.runtime.user_context import reset_current_user, set_current_user
+
+        token = set_current_user(request.state.user)
+        try:
+            return await call_next(request)
+        finally:
+            reset_current_user(token)
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        base = f"/api/threads/{thread}"
+        response = await client.post(base + "/runs", json={"assistant_id": "lead_agent", "input": {"messages": [{"role": "user", "content": "wait"}]}})
+        assert response.status_code == 200, response.text
+        parent = response.json()["run_id"]
+        path = f"{base}/runs/{parent}/inputs"
+
+        async def queue(key, text, content, mode="queue"):
+            return await client.post(path, data={"input": json.dumps({"request_id": key, "text": text, "mode": mode})}, files={"files": ("update.txt", content, "text/plain")})
+
+        try:
+            await asyncio.wait_for(entered.wait(), 5)
+            if synth:
+                assert (await client.get(base + "/inputs")).raise_for_status().json()["active_run_modes"] == ["queue"]
+                assert (await client.post(path, json={"request_id": "steer", "text": "change now", "mode": "steer"})).status_code == 409
+            assert (await queue("bad", "steering", b"refused", "steer")).status_code == 422
+            response = await queue("first", "", b"first version")
+            assert response.status_code == 200, response.text
+            first = response.json()
+            assert first["files"] == [{"filename": "update.txt", "size": 13}]
+            assert "attachment_stage" not in first
+            assert (await queue("first", "", b"first version")).json() == first
+            assert (await queue("first", "", b"other version")).status_code == 409
+            (await queue("second", "revised", b"second version")).raise_for_status()
+            (await queue("removed", "removed", b"cancelled version")).raise_for_status()
+            (await client.delete(path + "/removed")).raise_for_status()
+            if not synth and not revoke_before_delivery:
+                # The database commits delivery, then the worker loses the
+                # acknowledgement. Reconcile it before entering the graph.
+                from deerflow.runtime.runs.inputs import RunInputs
+
+                committed = RunInputs.publication_succeeded
+
+                async def lose_first_ack(self, input_id, run_id, **kwargs):
+                    await committed(self, input_id, run_id, **kwargs)
+                    if input_id == "first":
+                        raise OSError("lost delivery acknowledgement")
+
+                monkeypatch.setattr(RunInputs, "publication_succeeded", lose_first_ack)
+            if revoke_before_delivery:
+                monkeypatch.setattr("app.gateway.extension_agent_runs.resolve_route_permissions", AsyncMock(return_value=["threads:read", "runs:read", "runs:create"]))
+        finally:
+            state.release_reply.set()
+
+        source = await state.run_manager.get(parent, user_id=owner)
+        await asyncio.wait_for(asyncio.shield(source.task), 10)
+        entries = (await client.get(base + "/inputs")).raise_for_status().json()["items"]
+        if revoke_before_delivery:
+            assert entries[0]["status"] == "not_applied"
+            assert not public.exists() or not list(public.iterdir())
+            assert len((await runs.get_state(thread_id=thread))["values"]["messages"]) == 2
+            return
+
+        assert [e["status"] for e in entries] == ["applied", "applied", "cancelled"]
+        second_name = "update (2).txt" if synth else "update_1.txt"
+        assert {p.name: p.read_bytes() for p in public.iterdir()} == {"update.txt": b"first version", second_name: b"second version"}
+        for item, filename in zip(entries[:2], ["update.txt", second_name], strict=True):
+            receipt = (await client.post(f"{path}/{item['id']}/retry")).raise_for_status().json()
+            assert receipt == {"run_id": item["run_id"]}
+            child = await state.run_store.get(item["run_id"], user_id=owner)
+            (message,) = child["kwargs"]["input"]["messages"]
+            assert [f["filename"] for f in message["additional_kwargs"]["files"]] == [filename]
+        assert len(await state.run_manager.list_by_thread(thread, user_id=owner)) == 3
+        messages = (await runs.get_state(thread_id=thread))["values"]["messages"]
+        assert [[f["filename"] for f in m.get("additional_kwargs", {}).get("files", [])] for m in messages if m["type"] == "human"] == [[], ["update.txt"], [second_name]]
 
 
 @pytest.mark.asyncio

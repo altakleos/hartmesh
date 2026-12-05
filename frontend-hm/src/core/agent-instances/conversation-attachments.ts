@@ -27,18 +27,20 @@ function savedReference(
     : null;
 }
 
-/** Upload parts once on attachment; only saved references cross the send boundary. */
+/** Save ordinary attachments in the conversation. Queue owns its browser files. */
 export function useConversationAttachments({
   instanceId,
   homeScope,
   threadId,
   enabled,
+  deferUploads = false,
   changed,
 }: {
   instanceId: string | null;
   homeScope?: string;
   threadId: string;
   enabled: boolean;
+  deferUploads?: boolean;
   changed: () => void;
 }) {
   const { attachments } = usePromptInputController();
@@ -54,7 +56,7 @@ export function useConversationAttachments({
     enabled: enabled && !!instanceId,
     changed,
   });
-  const mapping = useRef<{ scope: string; parts: Map<string, string> }>({
+  const mapping = useRef<{ scope: string; parts: Map<string, string | null> }>({
     scope,
     parts: new Map(),
   });
@@ -87,17 +89,23 @@ export function useConversationAttachments({
     const present = new Set(attachments.files.map((part) => part.id));
     for (const [part, operation] of owned) {
       if (!present.has(part)) {
-        transfers.remove(operation);
+        if (operation) transfers.remove(operation);
         owned.delete(part);
       }
     }
     if (!enabled || !instanceId) return;
     for (const part of attachments.files) {
-      if (owned.has(part.id) || !(part.file instanceof File)) continue;
+      const operation = owned.get(part.id);
+      if (typeof operation === "string" || !(part.file instanceof File))
+        continue;
+      if (deferUploads) {
+        owned.set(part.id, null);
+        continue;
+      }
       const [id] = transfers.add([part.file]);
       if (id) owned.set(part.id, id);
     }
-  }, [scope, enabled, instanceId, attachments, transfers]);
+  }, [scope, enabled, deferUploads, instanceId, attachments, transfers]);
   const liveFiles = transfers.rows.flatMap((row) => {
     const reference =
       row.status === "saved"
@@ -149,15 +157,18 @@ export function useConversationAttachments({
       if (id === operation) attachments.remove(part);
     transfers.remove(operation);
   };
+  const pendingPartIds = attachments.files.flatMap((part) =>
+    mapping.current.parts.get(part.id) == null ? [part.id] : [],
+  );
   const uploading =
     transfers.rows.some((row) => row.status === "uploading") ||
     (!!instanceId &&
       enabled &&
+      !deferUploads &&
       attachments.files.some(
         (part) =>
           part.file instanceof File &&
-          (mapping.current.scope !== scope ||
-            !mapping.current.parts.has(part.id)),
+          (mapping.current.scope !== scope || pendingPartIds.includes(part.id)),
       ));
   function capture() {
     const paths = new Set(
@@ -188,6 +199,7 @@ export function useConversationAttachments({
           )
         : [],
     uploading,
+    pendingPartIds,
     capture,
     restoreFiles,
     remove,

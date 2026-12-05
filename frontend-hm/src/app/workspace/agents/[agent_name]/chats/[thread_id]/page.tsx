@@ -123,6 +123,7 @@ export default function AgentChatPage() {
     sendInput,
     runInputs,
     canSendInput,
+    canSteerInput,
     activeRunId,
     activeRunStartedAt,
   } = useThreadStream({
@@ -501,6 +502,7 @@ export default function AgentChatPage() {
                     onGoalChange={setLocalGoal}
                     onSubmit={handleSubmit}
                     onStop={handleStop}
+                    allowBusySteer={canSteerInput}
                     onBusySubmit={canSendInput ? sendInput : undefined}
                   />
                   {env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY === "true" && (

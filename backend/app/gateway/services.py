@@ -3005,6 +3005,7 @@ async def _start_run(
         # Gateway-issued IDs, and old id-less run records remain comparable.
         request_input = _canonical_run_record_input(body.input, graph_input) if idempotency_key else None
         knowledge_default_request_hash = hashlib.sha256(json.dumps(request_input, sort_keys=True, ensure_ascii=False).encode()).hexdigest() if idempotency_key else None
+        queued_attachments = getattr(request.state, "queued_input_attachments", None)
         given_message_ids = {message.id for message in graph_input.get("messages") or [] if isinstance(message, BaseMessage) and message.id} if isinstance(graph_input, dict) else set()
         if isinstance(graph_input, dict):
             graph_input = _assign_missing_run_input_message_ids(graph_input, thread_id=thread_id, idempotency_key=idempotency_key)
@@ -3229,7 +3230,7 @@ async def _start_run(
 
         if (
             admitted_web_chat_request(request)
-            and instance_execution is None
+            and work_attempt is None
             and origin is None
             and scheduled_task_runtime is None
             and publication is None
@@ -3237,7 +3238,7 @@ async def _start_run(
             and not getattr(request.state, "durable_batch_followup", False)
             and resolve_run_interaction_policy(config).mode is RunInteractionMode.INTERACTIVE
         ):
-            run_ctx = replace(run_ctx, web_chat_lead=True)
+            run_ctx = replace(run_ctx, web_chat_lead=instance_execution is None, synth_web_queue=instance_execution is not None)
         if scheduled_task_runtime is not None:
             run_ctx = replace(run_ctx, scheduled_task_runtime=dict(scheduled_task_runtime))
         conversation_references = list(getattr(body, "conversation_references", None) or [])
@@ -3526,6 +3527,12 @@ async def _start_run(
                         raise
 
                 execution_context = replace(execution_context, verify_artifacts=verify_artifacts)
+            if queued_attachments is not None:
+
+                async def publish_queued_attachments():
+                    await queued_attachments.publish(thread_id, record, run_mgr.worker_id, graph_input, body.input, execution_context.agent_runs, app_config)
+
+                execution_context = replace(execution_context, verify_artifacts=publish_queued_attachments)
             try:
                 await run_agent(
                     bridge,
@@ -3644,6 +3651,7 @@ async def _start_run(
                                 **({"agent_job_id": agent_job.resource_id} if agent_job is not None else {}),
                                 **({"package_input_hash": knowledge_default_request_hash} if package and idempotency_key else {}),
                                 **({"knowledge_default_request_hash": knowledge_default_request_hash} if accepts_knowledge_default else {}),
+                                **({"queued_input_request_hash": knowledge_default_request_hash, "queued_input_stage": queued_attachments.stage["id"]} if queued_attachments is not None else {}),
                                 "config": redact_config_secrets(request_config),
                                 **({OUTPUT_CAPTURE_KEY: capture_intent_to_dict(capture_intent)} if capture_intent is not None else {}),
                                 **({"channel_execution": execution_receipt.model_dump(mode="json")} if execution_receipt is not None else {}),
@@ -3677,6 +3685,8 @@ async def _start_run(
 
                 if record.idempotency_reused:
                     stored = record.kwargs or {}
+                    if stored.get("queued_input_stage") != (queued_attachments.stage["id"] if queued_attachments is not None else None):
+                        raise HTTPException(409, "Run is already bound to another request")
                     if stored.get("agent_job_id") != (agent_job.resource_id if agent_job is not None else None):
                         raise HTTPException(409, "Run is already bound to another request")
                     if agent_job is not None and (
@@ -3716,7 +3726,12 @@ async def _start_run(
                         # this compatibility path.
                         matches_legacy_default_request = accepts_knowledge_default and "knowledge_default_request_hash" not in stored and stored_input == request_input
                         matches_package_request = package and knowledge_default_request_hash and stored.get("package_input_hash") == knowledge_default_request_hash
-                        matches_input = matches_package_request or matches_default_request or matches_legacy_default_request or stored_input == body.input or stored_input == request_input or stored_input == run_record_input
+                        # The worker fills the actual file names after acquiring the
+                        # thread. Reconcile retries against the original request.
+                        matches_queued_input = queued_attachments is not None and knowledge_default_request_hash is not None and stored.get("queued_input_request_hash") == knowledge_default_request_hash
+                        matches_input = (
+                            matches_package_request or matches_queued_input or matches_default_request or matches_legacy_default_request or stored_input == body.input or stored_input == request_input or stored_input == run_record_input
+                        )
                     if not matches_idempotency_request or not matches_input or record.assistant_id != body.assistant_id or stored.get("conversation_references", []) != conversation_references:
                         raise HTTPException(
                             status_code=409,

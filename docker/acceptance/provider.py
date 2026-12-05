@@ -138,6 +138,22 @@ def message_text(message):
     return content if isinstance(content, str) else ""
 
 
+def queued_file_reply(messages, latest, user_text, offered, token):
+    call_id = "call_queued_" + token
+    if len(messages) == latest + 1:
+        sections = re.findall(r"<current_uploads>(.*?)</current_uploads>", user_text, re.S)
+        paths = re.findall(r"^  Path: (.+)$", sections[0], re.M) if len(sections) == 1 else []
+        if len(paths) != 1 or "read_file" not in offered:
+            raise ValueError("A queued turn must offer exactly one new file to read")
+        function = {"name": "read_file", "arguments": json.dumps({"path": paths[0]})}
+        return {"tool_calls": [{"id": call_id, "type": "function", "function": function}]}
+    result = messages[-1]
+    if len(messages) != latest + 3 or scripted_tool(messages[-2], result, call_id) != "read_file":
+        raise ValueError("The queued turn did not return its read_file result")
+    content = tool_result_content(result["content"])
+    return {"content": "Queued file SHA-256 " + hashlib.sha256(content.encode()).hexdigest()}
+
+
 def linked_report(messages, latest, offered):
     """Discover source selectors and copied bytes solely through the tools."""
     hint = re.search(r'Read-only conversation references for this run: (\["[a-f0-9-]{36}"\])', message_text(messages[latest]))
@@ -212,6 +228,11 @@ def reply(body: dict[str, Any]) -> dict[str, Any]:
             latest = previous
             wrap_up = True
     user_text = message_text(messages[latest])
+    queued = re.search(r"\bacceptance:queue-(source|read):([a-f0-9]{32})\b", user_text)
+    if queued:
+        if queued[1] == "source":
+            return final_observation(queued[2])
+        return queued_file_reply(messages, latest, user_text, offered, queued[2])
     if "Read-only conversation references for this run:" in user_text:
         imported = linked_report(messages, latest, offered)
         if imported is not None:

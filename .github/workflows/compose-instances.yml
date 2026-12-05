@@ -394,15 +394,18 @@ jobs:
         if: matrix.lane != 'recovery' && (github.event_name != 'workflow_dispatch' || (inputs.connections == 'skip' && !inputs.verify_file_browser && !inputs.verify_shared_snapshots && !inputs.verify_agent_jobs))
         working-directory: backend
         run: |
-          env PYTHONPATH="$PWD" PYTHON_DOTENV_DISABLED=1 \
-            HARTMESH_REQUIRE_BUNDLE_INSTANCES=1 \
-            HARTMESH_BUNDLE_URL=http://localhost:2026 \
-            HARTMESH_BUNDLE_PROJECT_DIR=/opt/hartmesh \
-            HARTMESH_BUNDLE_ENV_FILE=/srv/hartmesh/.env \
-            HARTMESH_BUNDLE_ADMIN_EMAIL=admin@example.com \
-            HARTMESH_BUNDLE_ADMIN_PASSWORD='Acceptance-Admin-2026!' \
-            HARTMESH_BUNDLE_RUNTIME=hartmesh-ci \
-            "$PWD/.venv/bin/python" -m pytest tests/test_compose_instance_acceptance.py \
+          qualify() {
+            env PYTHONPATH="$PWD" PYTHON_DOTENV_DISABLED=1 \
+              HARTMESH_REQUIRE_BUNDLE_INSTANCES=1 \
+              HARTMESH_BUNDLE_URL=http://localhost:2026 \
+              HARTMESH_BUNDLE_PROJECT_DIR=/opt/hartmesh \
+              HARTMESH_BUNDLE_ENV_FILE=/srv/hartmesh/.env \
+              HARTMESH_BUNDLE_ADMIN_EMAIL=admin@example.com \
+              HARTMESH_BUNDLE_ADMIN_PASSWORD='Acceptance-Admin-2026!' \
+              HARTMESH_BUNDLE_RUNTIME=hartmesh-ci \
+              "$PWD/.venv/bin/python" -m pytest "$@"
+          }
+          qualify tests/test_compose_instance_acceptance.py \
             --maxfail=1 -q --tb=short -p no:randomly --basetemp="$TMPDIR/fixtures" --junitxml="$EVIDENCE/acceptance.xml"
           python - "$EVIDENCE/acceptance.xml" <<'PY'
           import sys
@@ -444,6 +447,19 @@ jobs:
           assert not tree.findall(".//skipped"), "an acceptance case was skipped"
           assert not tree.findall(".//failure") and not tree.findall(".//error")
           PY
+          qualify tests/test_compose_queued_files.py \
+            --maxfail=1 -q --tb=short -p no:randomly --basetemp="$TMPDIR/queued-fixtures" --junitxml="$EVIDENCE/queued-files.xml"
+          python - "$EVIDENCE/queued-files.xml" <<'PYTHON'
+          import sys
+          import xml.etree.ElementTree as ET
+          tree = ET.parse(sys.argv[1])
+          cases = tree.findall(".//testcase")
+          assert [case.get("name") for case in cases] == [
+              "test_queued_followups_read_their_own_file[ordinary]",
+              "test_queued_followups_read_their_own_file[synth]",
+          ]
+          assert not any(tree.findall(".//" + outcome) for outcome in ("failure", "error", "skipped"))
+          PYTHON
 
       - name: Recover each interrupted snapshot publication
         if: github.event_name == 'workflow_dispatch' && inputs.verify_shared_snapshots
@@ -655,6 +671,11 @@ jobs:
           if grep -q '<skipped' "$EVIDENCE/attachment-browser.xml"; then exit 1; fi
           jq -e --arg image "$HARTMESH_BROWSER_FRONTEND" '.frontend == $image and .requests[0].method == "POST" and (.requests | length) >= 2' "$EVIDENCE/attachment-browser.json"
           jq -e '.proxy_status == 502 and .status.status == "complete" and (.files | length) == 1' "$EVIDENCE/interrupted-conversation-upload.json"
+          HARTMESH_VERIFY_QUEUED_COMPOSER=1 PYTHONPATH="$PWD" PYTHON_DOTENV_DISABLED=1 .venv/bin/python -m pytest tests/test_compose_queued_files.py \
+            -q --tb=short --maxfail=1 -p no:randomly --junitxml="$EVIDENCE/queued-composer.xml"
+          for kind in ordinary synth; do
+            jq -e '.submitted_by == "chromium" and (.children | length) == 2 and (.answers | unique | length) == 2' "$EVIDENCE/queued-files-$kind.json"
+          done
 
       - name: 14 Check that the stack stops cleanly
         env:

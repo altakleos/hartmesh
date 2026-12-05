@@ -8,6 +8,7 @@ from __future__ import annotations
 import copy
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
+from itertools import islice
 from typing import Any
 
 from deerflow.runtime.runs.store.base import (
@@ -23,8 +24,9 @@ from deerflow.runtime.runs.store.base import (
 
 class MemoryRunStore(RunStore):
     supports_run_inputs = True
+    supports_queued_files = True
 
-    async def mutate_run_inputs(self, run_id, change, *, user_id=None, owner_worker_id=None):
+    async def mutate_run_inputs(self, run_id, change, *, user_id=None, owner_worker_id=None, delivery=None):
         from deerflow.runtime.runs.inputs import InputConflict, empty_input_state
 
         row = self._runs.get(run_id)
@@ -36,12 +38,25 @@ class MemoryRunStore(RunStore):
                 raise InputConflict("Run ownership changed")
         state = copy.deepcopy(row.get("run_inputs") or empty_input_state())
         change(state, row)
+        if delivery is not None:
+            child = self._runs.get(delivery.run_id)
+            if child is None or child.get("user_id") != user_id or child["thread_id"] != row["thread_id"] or child["status"] != "running" or child.get("cancel_action") or child.get("owner_worker_id") != delivery.worker_id:
+                raise InputConflict("Attachment run is no longer active")
+            if child.get("lease_expires_at") and not self._live_owner(child, delivery.worker_id):
+                raise InputConflict("Attachment run ownership changed")
+            child["kwargs"] = {**child.get("kwargs", {}), "input": copy.deepcopy(delivery.message_input)}
         row["run_inputs"] = state
         return copy.deepcopy(state)
 
     async def list_input_runs(self, thread_id, *, user_id=None, limit=10):
+        from deerflow.runtime.runs.inputs import MAX_VISIBLE_INPUTS, unresolved_file_receipts
+
         rows = [x for x in await self.list_by_thread(thread_id, user_id=user_id, limit=len(self._runs_by_thread.get(thread_id, {}))) if (x.get("run_inputs") or {}).get("items")]
-        return copy.deepcopy(rows[:limit])
+        recent = rows[:limit]
+        if not recent or limit is None:
+            return copy.deepcopy(recent)
+        older = (unresolved_file_receipts(row) for row in rows[limit:])
+        return copy.deepcopy(recent + list(islice((row for row in older if row["run_inputs"]["items"]), MAX_VISIBLE_INPUTS)))
 
     async def active_input_run(self, thread_id, *, user_id=None):
         for run_id in reversed(self._runs_by_thread.get(thread_id, {})):

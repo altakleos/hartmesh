@@ -54,7 +54,6 @@ import {
   conversationBranches,
   conversationIdentity,
   conversationSendBlock,
-  isSomeoneElses,
 } from "@/core/agent-instances/conversation-presentation";
 import {
   hasFinalAgentAnswer,
@@ -202,8 +201,10 @@ export default function ChatPage() {
     agentRunRefusal,
     refusedNetworkRequests,
     sendInput,
+    isSendingRunInput,
     runInputs,
     canSendInput,
+    canSteerInput,
     activeRunId,
     activeRunStartedAt,
   } = useThreadStream({
@@ -327,6 +328,7 @@ export default function ChatPage() {
       : undefined,
     threadId,
     enabled: mayAttachToSynth && !agentDisabled,
+    deferUploads: (canSendInput && thread.isLoading) || isSendingRunInput,
     changed: () => {
       void resident.refresh();
     },
@@ -519,17 +521,6 @@ export default function ChatPage() {
     [branchThread, isMock, isNewThread, router, t, threadId, binding],
   );
   const synthConversation = !!binding && !isMock;
-  // While someone else's reply runs, nothing can be added to it from here.
-  const lastSent = synthConversation
-    ? [...thread.messages]
-        .reverse()
-        .find(
-          (message) =>
-            message.type === "human" && !isHiddenFromUIMessage(message),
-        )
-    : undefined;
-  const runOfSomeoneElse =
-    thread.isLoading && !!lastSent && isSomeoneElses(lastSent, user?.id);
   const notices = useMemo(
     () => additionsOf(people.people ?? []),
     [people.people],
@@ -905,16 +896,14 @@ export default function ChatPage() {
                         {fileNotice && (
                           <FilesStateNotice refusal={fileNotice} area="chat" />
                         )}
-                        {!runOfSomeoneElse && (
-                          <ThreadRunInputs
-                            account={user?.id}
-                            inputs={runInputs}
-                            threadId={
-                              isNewThread || isMock ? undefined : threadId
-                            }
-                            isRunning={thread.isLoading}
-                          />
-                        )}
+                        <ThreadRunInputs
+                          account={user?.id}
+                          inputs={runInputs}
+                          threadId={
+                            isNewThread || isMock ? undefined : threadId
+                          }
+                          isRunning={thread.isLoading}
+                        />
                         <InputBox
                           allowTranscription={legacyCapabilities}
                           allowStop={stop.allowed}
@@ -944,6 +933,7 @@ export default function ChatPage() {
                                   ]),
                                   uploading: attachedFiles.uploading,
                                   restoredCount: attachedFiles.restored.length,
+                                  pendingPartIds: attachedFiles.pendingPartIds,
                                   restoreFiles: attachedFiles.restoreFiles,
                                   content: (
                                     <ConversationAttachmentChips
@@ -996,11 +986,8 @@ export default function ChatPage() {
                           onGoalChange={setLocalGoal}
                           onSubmit={handleSubmit}
                           onStop={stop.stop}
-                          onBusySubmit={
-                            canSendInput && !runOfSomeoneElse
-                              ? sendInput
-                              : undefined
-                          }
+                          allowBusySteer={!binding && canSteerInput}
+                          onBusySubmit={canSendInput ? sendInput : undefined}
                         />
                         {binding && instance && (
                           <ConversationPrivacy

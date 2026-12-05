@@ -1561,11 +1561,20 @@ export function createEnUS(product: string): Translations {
       runInputMode: "Send while working",
       queueMode: "Queue",
       steerMode: "Steer",
-      queueModeHelp: "Run after the current task finishes",
-      steerModeHelp: "Adjust the current task at the next available point",
+      queueModeHelp: "Send a message or files after the current task finishes",
+      steerModeHelp: "Adjust the current task with text only",
       runInputSend: "Send update",
-      runInputTextOnly:
-        "Send plain text while a task is running. Attachments and slash commands can be sent when it finishes.",
+      runInputSteerTextOnly:
+        "Steer accepts text only. Use Queue to send files.",
+      runInputUnsupported:
+        "Send linked files, quotes, and slash commands after the current task finishes.",
+      runInputFilesNotReady:
+        "The selected files are unavailable. Your draft was kept.",
+      runInputFilesQueued: "Message with attachments queued.",
+      runInputFilesTooLarge:
+        "The queued files exceed the upload limit. Your draft was kept.",
+      runInputFilesFull:
+        "There is not enough space to queue these files. Your draft was kept.",
       runInputUnavailable:
         "The message was not confirmed. Check the task status and try again; your draft is kept.",
       send: "Send",
@@ -1573,6 +1582,7 @@ export function createEnUS(product: string): Translations {
       runInputQueued: "Queued",
       runInputSteering: "Waiting to apply",
       runInputUnapplied: "Not applied in this run",
+      runInputFilesUnapplied: "Delivery failed",
       runInputRetry: "Send again",
       runInputCancel: "Remove this message",
       runInputDispatching: "Pending confirmation",

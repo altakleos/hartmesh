@@ -16,6 +16,7 @@ from fastapi import HTTPException
 
 from app.gateway import chat_storage
 from app.gateway.routers._file_http import DescriptorFileResponse
+from deerflow.spaces.chat_gate import conversation_gate
 from deerflow.spaces.chat_paths import ChatFilesFull
 from deerflow.spaces.filesystem import ConfinedFilesystem, FilesystemUnavailable, UnsafeSpacePath, _path
 from deerflow.utils.file_io import await_drained, run_file_io
@@ -161,10 +162,10 @@ class ChatFileAccess:
         except UnsafeSpacePath:
             raise HTTPException(400, "Invalid uploaded filename") from None
         current = await self.refresh(request)
-        volume = current.prepared.mounts.user
-        relative = f"conversations/{current.prepared.mounts.thread_id}/user-data/uploads"
+        mounts = current.prepared.mounts
+        relative = f"conversations/{mounts.thread_id}/user-data/uploads"
 
-        def remove():
+        def remove(volume):
             with volume.filesystem() as filesystem:
                 parent = filesystem._open(relative, os.O_RDONLY | os.O_DIRECTORY, follow_symlinks=False)
                 try:
@@ -175,7 +176,9 @@ class ChatFileAccess:
                     os.close(parent)
 
         try:
-            await await_drained(run_file_io(remove))
+            async with conversation_gate(current.prepared.paths, mounts.thread_id, user_id=mounts.user_id):
+                current = await current.refresh(request)
+                await await_drained(run_file_io(remove, current.prepared.mounts.user))
         except FileNotFoundError:
             raise HTTPException(404, "Uploaded file not found") from None
         except FilesystemUnavailable:

@@ -34,8 +34,15 @@ def same_numbered_request(stored, request):
     return chosen in numbered_paths(request["requested_path"]) and stored == {**request, "path": chosen}
 
 
+class NumberedUpload:
+    """Record the chosen destination before exposing the file in a Home."""
+
+    def request_fields(self, path):
+        return {"requested_path": path}
+
+
 @dataclass(frozen=True)
-class FileImport:
+class FileImport(NumberedUpload):
     binding: str
     publication_id: str | None = None
 

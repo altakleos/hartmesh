@@ -102,6 +102,17 @@ def test_uploads_route_still_has_its_own_body_size_settings(path):
     assert "proxy_request_buffering off;" in block
 
 
+@pytest.mark.parametrize("path", (*NGINX_CONFIGS, "deploy/compose/nginx/nginx.conf"))
+def test_run_input_admission_streams_the_upload_budget(path):
+    content = _read(path)
+    selector = r"~ ^/api/threads/[^/]+/runs/[^/]+/inputs$"
+    block = _extract_location_block(content, selector)
+    assert content.index("location " + selector) < content.index("location ~ ^/api/threads {")
+    assert _parse_body_size_bytes(block) > _multipart_body_size_floor(DEFAULT_MAX_TOTAL_SIZE, DEFAULT_MAX_FILES)
+    assert "proxy_request_buffering off;" in block
+    assert _parse_read_timeout_seconds(block) >= _MIN_BLOCKING_READ_TIMEOUT_SECONDS
+
+
 @pytest.mark.parametrize("path", NGINX_CONFIGS)
 def test_threads_route_outlasts_blocking_gateway_calls(path):
     """The browser calls ``/api/threads/*`` directly, not through

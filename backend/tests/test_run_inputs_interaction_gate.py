@@ -1,12 +1,7 @@
 """Queue and Steer (#7729) open only for an interactive chat a person drives.
 
-Upstream opens a Run's input control whenever an agent-runs host and an input
-store exist and ``non_interactive`` is unset. In HartMesh an AI employee's Work
-attempt runs with ``interaction_mode="autonomous"`` but without that legacy
-flag, and an agent-instance run or an output-captured run holds one admitted
-input as its evidence. A run owner steering any of those mid-flight would break
-that evidence and the Work Attention model (plan §5.2(g)). Without a Run's input
-state, the Gateway refuses a Queue or Steer submission with 409.
+Autonomous work and captured output retain a single admitted input. Direct synth
+web turns can queue separate follow-up runs, with no mid-turn steering.
 """
 
 from __future__ import annotations
@@ -64,3 +59,11 @@ def test_upstreams_own_preconditions_still_apply(missing):
     manager = _manager(input_store=None) if missing == "input_store" else _manager()
 
     assert _run_accepts_inputs(ctx, manager, {"configurable": {}}, {}, capture_requested=False) is False
+
+
+def test_an_admitted_web_synth_conversation_opens_only_separate_queued_turns():
+    ctx = _ctx(agent_execution=SimpleNamespace(work=None))
+    ctx.synth_web_queue = True
+    assert _run_accepts_inputs(ctx, _manager(), {}, {}, capture_requested=False)
+    assert not _run_accepts_inputs(ctx, _manager(), {}, {"interaction_mode": "autonomous"}, capture_requested=False)
+    assert not _run_accepts_inputs(ctx, _manager(), {}, {}, capture_requested=True)

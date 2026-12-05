@@ -12,7 +12,7 @@ from deerflow.persistence.spaces.files import SpaceFileOperationRow
 from deerflow.persistence.spaces.model import SpaceGrantRow, SpaceRow
 from deerflow.spaces.backings import BackingUnavailable
 from deerflow.spaces.contract import Permission, SpaceConflict
-from deerflow.spaces.file_import import FileImport, same_numbered_request
+from deerflow.spaces.file_import import NumberedUpload, same_numbered_request
 from deerflow.spaces.filesystem import FileConflict, SpaceFull, UnsafeSpacePath, _path
 from deerflow.spaces.provision import HOST_WRITE_MARGIN_BYTES, HOST_WRITE_MIN_INODES
 from deerflow.spaces.service import MAX_TRANSFER_BYTES, SpaceOperationPending
@@ -205,7 +205,7 @@ class AgentFiles:
         size: int | None = None,
         expected_sha256: str | None = None,
         admission=None,
-        file_import: FileImport | None = None,
+        file_import: NumberedUpload | None = None,
         library: LibraryFile | None = None,
         source_path: str | None = None,
         tree: bool = False,

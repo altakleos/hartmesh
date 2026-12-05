@@ -236,6 +236,12 @@ def test_bundle_gate_requires_disk_backed_fixtures_and_exact_named_cases():
     assert "tmpfs|ramfs)" in preflight and "exit 1" in preflight
     acceptance = steps["13 Run the acceptance tests"]
     assert "len(cases) == 27" in acceptance
+    assert "tests/test_compose_queued_files.py" in acceptance
+    browser = steps["Observe a lost conversation attachment in the product UI"]
+    assert "HARTMESH_VERIFY_QUEUED_COMPOSER=1" in browser and "tests/test_compose_queued_files.py" in browser
+    assert "queued-files.xml" in acceptance
+    for kind in ("ordinary", "synth"):
+        assert f"test_queued_followups_read_their_own_file[{kind}]" in acceptance
     assert "HARTMESH_REQUIRE_BUNDLE_INSTANCES=1" in acceptance
     assert '--basetemp="$TMPDIR/fixtures"' in acceptance
     assert "-p no:randomly" in acceptance

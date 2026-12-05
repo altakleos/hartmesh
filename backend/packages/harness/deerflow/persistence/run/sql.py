@@ -16,7 +16,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import uuid4
 
-from sqlalchemy import and_, case, delete, func, literal, or_, select, text, update
+from sqlalchemy import JSON, and_, case, column, delete, func, literal, or_, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.sql.elements import ColumnElement
@@ -68,8 +68,9 @@ class RunRepository(RunStore):
     supports_output_inventory = True
     supports_event_producer_fencing = True
     supports_run_inputs = True
+    supports_queued_files = True
 
-    async def mutate_run_inputs(self, run_id, change, *, user_id=None, owner_worker_id=None):
+    async def mutate_run_inputs(self, run_id, change, *, user_id=None, owner_worker_id=None, delivery=None):
         from deerflow.runtime.runs.inputs import InputConflict, empty_input_state
 
         async with self._sf() as session:
@@ -91,17 +92,52 @@ class RunRepository(RunStore):
                     raise InputConflict("Run ownership changed")
             state = copy.deepcopy(row.run_inputs_json or empty_input_state())
             change(state, self._row_to_dict(row))
+            if delivery is not None:
+                # A completed receipt and the exact child message are one commit.
+                # A terminal, cancelled or reclaimed worker cannot publish either.
+                child = (await session.execute(select(RunRow).where(RunRow.run_id == delivery.run_id).with_for_update())).scalar_one_or_none()
+                if child is None or child.user_id != user_id or child.thread_id != row.thread_id:
+                    raise InputConflict("Attachment run not found")
+                changed = await session.execute(
+                    update(RunRow)
+                    .where(
+                        RunRow.run_id == delivery.run_id,
+                        RunRow.status == "running",
+                        RunRow.cancel_action.is_(None),
+                        RunRow.owner_worker_id == delivery.worker_id,
+                        RunRow.lease_expires_at.is_(None) | self._live_lease_predicate(session),
+                    )
+                    .values(kwargs_json={**(child.kwargs_json or {}), "input": delivery.message_input})
+                    .execution_options(synchronize_session=False)
+                )
+                if changed.rowcount != 1:
+                    raise InputConflict("Attachment run ownership changed")
             row.run_inputs_json = state
             await session.commit()
             return copy.deepcopy(state)
 
     async def list_input_runs(self, thread_id, *, user_id=None, limit=10):
+        from deerflow.runtime.runs.inputs import MAX_VISIBLE_INPUTS, unresolved_file_receipts
+
         async with self._sf() as session:
             query = select(RunRow).where(RunRow.thread_id == thread_id, RunRow.run_inputs_json["items"][0]["id"].as_string().is_not(None))
             if user_id is not None:
                 query = query.where(RunRow.user_id == user_id)
-            rows = await session.execute(query.order_by(RunRow.created_at.desc(), RunRow.run_id.desc()).limit(limit))
-            return [self._row_to_dict(row) for row in rows.scalars()]
+            query = query.order_by(RunRow.created_at.desc(), RunRow.run_id.desc())
+            recent = (await session.scalars(query.limit(limit))).all()
+            result = [self._row_to_dict(row) for row in recent]
+            if not recent or limit is None or len(recent) < limit:
+                return result
+            # Restrict the second query to this owner's older thread rows.
+            # SQL filters out settled stages before the bounded result is read.
+            last = recent[-1]
+            items = RunRow.run_inputs_json["items"]
+            expand = func.json_array_elements if session.bind.dialect.name == "postgresql" else func.json_each
+            entries = expand(items).table_valued(column("value", JSON))
+            file = entries.c.value
+            unresolved = select(1).select_from(entries).where(file["attachment_stage"]["id"].as_string().is_not(None), file["status"].as_string().not_in(("applied", "cancelled"))).exists()
+            older = query.where(or_(RunRow.created_at < last.created_at, and_(RunRow.created_at == last.created_at, RunRow.run_id < last.run_id)), unresolved).limit(MAX_VISIBLE_INPUTS)
+            return result + [unresolved_file_receipts(self._row_to_dict(row)) for row in await session.scalars(older)]
 
     async def active_input_run(self, thread_id, *, user_id=None):
         async with self._sf() as session:

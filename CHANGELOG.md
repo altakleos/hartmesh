@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.2.0+hartmesh.99] - 2026-12-05
+
+### Files in queued web messages
+
+- Queue a follow-up with its own attachments during an ordinary chat or during
+  a synth chat turn you started. Two follow-ups can use the same filename and
+  each receives its own bytes. Steer continues to accept text in ordinary chats.
+- Pending updates show their filenames. Retrying a submission after a lost
+  response preserves its identity. Delivery checks the sender’s current access
+  and storage quota before adding files to the conversation.
+- The packaged Linux Gateway supports queued files. A bare Gateway host whose
+  filesystem lacks safe descriptor-relative access can still queue text.
+
+### Upgrade and rollback
+
+Upgrade all Gateway writers before enabling queued attachments. Before rolling
+back to .98, stop accepting new submissions, finish or cancel outstanding file
+messages, and allow .99 to reconcile in-flight deliveries and clean up staged
+files. The .98 Gateway understands the text portion of a queued message only.
+
+### Schema changes
+
+No database schema changes since v2.2.0+hartmesh.98.
+
 ## [2.2.0+hartmesh.98] - 2026-12-05
 
 ### Compose sandbox recovery

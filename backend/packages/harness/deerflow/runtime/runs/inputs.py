@@ -20,6 +20,13 @@ MAX_TOTAL_BYTES = 64 * 1024
 INPUT_CONTEXT_KEY = "__run_input_control"
 
 
+@dataclass(frozen=True)
+class QueuedDelivery:
+    run_id: str
+    worker_id: str
+    message_input: dict
+
+
 class InputConflict(ValueError):
     """The target Run cannot accept or apply this input."""
 
@@ -38,6 +45,16 @@ def empty_input_state() -> dict[str, Any]:
     return {"closed": False, "items": []}
 
 
+def unresolved_file_receipts(row: dict) -> dict:
+    """Project an older run to only the file receipts still needing delivery or removal."""
+    state = row.get("run_inputs") or {}
+    items = [item for item in state.get("items", []) if item.get("attachment_stage") and item["status"] not in ("applied", "cancelled")]
+    return {**row, "run_inputs": {**state, "items": items}}
+
+
+MAX_VISIBLE_INPUTS = 32
+
+
 @dataclass
 class RunInputs:
     store: Any
@@ -51,13 +68,26 @@ class RunInputs:
             raise InputConflict("Run not found")
         return copy.deepcopy(row.get("run_inputs") or empty_input_state())
 
-    async def _change(self, change, *, owned=False):
+    async def _change(self, change, *, owned=False, delivery=None):
         if owned and self.worker_id is None:
             raise InputConflict("Run input application requires its owning worker")
-        return await self.store.mutate_run_inputs(self.run_id, change, user_id=self.user_id, owner_worker_id=self.worker_id if owned else None)
+        return await self.store.mutate_run_inputs(self.run_id, change, user_id=self.user_id, owner_worker_id=self.worker_id if owned else None, **({"delivery": delivery} if delivery else {}))
 
-    async def submit(self, request_id: str, text: str, mode: Literal["queue", "steer"], *, context: dict | None = None, source: Literal["user", "extension"] = "user", source_package: str | None = None, sender: dict | None = None) -> dict:
-        if not isinstance(text, str) or not text.strip() or len(text.encode("utf-8")) > MAX_INPUT_BYTES:
+    async def submit(
+        self,
+        request_id: str,
+        text: str,
+        mode: Literal["queue", "steer"],
+        *,
+        context: dict | None = None,
+        source: Literal["user", "extension"] = "user",
+        source_package: str | None = None,
+        sender: dict | None = None,
+        attachment_stage: dict | None = None,
+    ) -> dict:
+        if attachment_stage and mode != "queue":
+            raise InputConflict("Attachments require queue mode")
+        if not isinstance(text, str) or (not text.strip() and not attachment_stage) or len(text.encode("utf-8")) > MAX_INPUT_BYTES:
             raise InputConflict("Input must contain text of at most 16 KiB")
         if mode not in ("queue", "steer") or not isinstance(request_id, str) or not 1 <= len(request_id) <= 96:
             raise InputConflict("Invalid input mode or request ID")
@@ -73,9 +103,15 @@ class RunInputs:
             if old is not None:
                 if (old["text"], old["mode"], old.get("context", {}), old.get("source", "user"), old.get("source_package")) != (text, mode, context, source, source_package):
                     raise InputConflict("Request ID already belongs to different input")
+                if (old.get("attachment_stage") or {}).get("files") != (attachment_stage or {}).get("files"):
+                    raise InputConflict("Request ID already belongs to different attachments")
                 return
             if state["closed"] or row.get("status") not in ("pending", "running") or row.get("operation_kind", "run") != "run" or row.get("cancel_action"):
                 raise InputConflict("Run is finishing or stopped; this input was not accepted")
+            if state.get("queue_only") and (mode != "queue" or source != "user"):
+                raise InputConflict("This conversation accepts queued messages from its requester")
+            if attachment_stage and state.get("queue_attachments") is not True:
+                raise InputConflict("This Run cannot dispatch queued attachments")
             if len(state["items"]) >= MAX_INPUTS or sum(len(x["text"].encode("utf-8")) for x in state["items"]) + len(text.encode("utf-8")) > MAX_TOTAL_BYTES:
                 raise InputConflict("Too many inputs for this Run; wait for it to finish")
             entry = {
@@ -94,6 +130,8 @@ class RunInputs:
                 # Who it is from, as the host knew them when it accepted it. A
                 # retry is the same input under any later name.
                 entry.update({key: sender[key] for key in (SENDER_ID_KEY, SENDER_NAME_KEY)})
+            if attachment_stage:
+                entry["attachment_stage"] = attachment_stage
             state["items"].append(entry)
 
         state = await self._change(change)
@@ -125,10 +163,15 @@ class RunInputs:
 
         return (await self._change(change, owned=True))["closed"]
 
-    async def reopen(self) -> None:
+    async def reopen(self, *, queue_only: bool = False) -> None:
         def change(state, row):
             if row.get("status") in ("pending", "running") and not row.get("cancel_action"):
                 state["closed"] = False
+                # Only the owning worker enables this. An older Gateway in a
+                # rolling upgrade would otherwise dispatch the text alone.
+                state["queue_attachments"] = getattr(self.store, "supports_queued_files", False)
+                if queue_only:
+                    state["queue_only"] = True
 
         await self._change(change, owned=True)
 
@@ -141,14 +184,72 @@ class RunInputs:
 
         await self._change(change)
 
-    async def dispatched(self, input_id: str, run_id: str) -> None:
+    async def dispatched(self, input_id: str, run_id: str, *, attempt: int = 0) -> None:
         def change(state, row):
             item = next(x for x in state["items"] if x["id"] == input_id)
+            # The worker can fail publication before admission returns its
+            # receipt. A late receipt must not hide the retryable item.
+            if item.get("attachment_attempt", 0) != attempt or item["status"] == "cancelled":
+                return
             if item.get("run_id") not in (None, run_id):
                 raise InputConflict("Queued input already belongs to another Run")
-            item.update(status="applied", run_id=run_id)
+            item["run_id"] = run_id
+            stage = item.get("attachment_stage")
+            # Keep polling admitted attachments until the worker publishes them.
+            if not stage or stage.get("published") is True:
+                item["status"] = "applied"
+            else:
+                item["status"] = "dispatching"
 
         await self._change(change)
+
+    async def admission_refused(self, input_id: str, *, attempt: int):
+        """Release a definitely refused creation without changing its stable key."""
+
+        def change(state, row):
+            item = next(item for item in state["items"] if item["id"] == input_id)
+            if item.get("attachment_stage") and item["status"] == "dispatching" and item.get("run_id") is None and item.get("attachment_attempt", 0) == attempt:
+                item["status"] = "not_applied"
+
+        await self._change(change)
+
+    async def begin_attachment_publication(self, input_id: str, run_id: str, *, attempt: int) -> None:
+        def change(state, row):
+            item = next(x for x in state["items"] if x["id"] == input_id)
+            stage = item.get("attachment_stage")
+            if not stage or stage.get("published") is True or item["status"] not in ("dispatching", "not_applied", "applied"):
+                raise InputConflict("Queued attachment is no longer dispatching")
+            if item.get("attachment_attempt", 0) != attempt or item.get("run_id") not in (None, run_id) or stage.get("publishing_attempt") == attempt:
+                raise InputConflict("Queued attachment dispatch changed")
+            item.update(run_id=run_id, status="dispatching")
+            stage["publishing_attempt"] = attempt
+
+        await self._change(change)
+
+    async def publication_failed(self, input_id: str, run_id: str, *, attempt: int) -> dict:
+        def change(state, row):
+            item = next(x for x in state["items"] if x["id"] == input_id)
+            stage = item.get("attachment_stage")
+            if not stage or stage.get("published") is True or item["status"] not in ("dispatching", "applied"):
+                return
+            if item.get("attachment_attempt", 0) != attempt or item.get("run_id") not in (None, run_id):
+                return
+            item.pop("run_id", None)
+            item.update(status="not_applied", attachment_attempt=attempt + 1)
+
+        state = await self._change(change)
+        return next(x for x in state["items"] if x["id"] == input_id)
+
+    async def publication_succeeded(self, input_id: str, run_id: str, *, attempt: int, delivery=None) -> None:
+        def change(state, row):
+            item = next(x for x in state["items"] if x["id"] == input_id)
+            stage = item.get("attachment_stage")
+            if not stage or item["status"] not in ("dispatching", "applied") or item.get("attachment_attempt", 0) != attempt or item.get("run_id") != run_id or stage.get("publishing_attempt") != attempt:
+                raise InputConflict("Queued attachment dispatch changed")
+            stage["published"] = True
+            item["status"] = "applied"
+
+        await self._change(change, delivery=delivery)
 
     async def claim(self, input_id: str, *, retry=False) -> dict:
         def change(state, row):
@@ -170,11 +271,12 @@ class RunInputs:
         state = await self._change(change)
         return next(x for x in state["items"] if x["id"] == input_id)
 
-    async def cancel(self, input_id: str) -> None:
+    async def cancel(self, input_id: str) -> dict:
         def change(state, row):
             item = next((x for x in state["items"] if x["id"] == input_id), None)
             if item is None or item["status"] not in ("pending", "not_applied", "cancelled"):
                 raise InputConflict("This input is already being applied")
             item["status"] = "cancelled"
 
-        await self._change(change)
+        state = await self._change(change)
+        return next(x for x in state["items"] if x["id"] == input_id)

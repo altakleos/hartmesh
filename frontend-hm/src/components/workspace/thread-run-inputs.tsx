@@ -1,7 +1,7 @@
 "use client";
 
 import { useQueryClient } from "@tanstack/react-query";
-import { Clock3Icon, RotateCcwIcon, XIcon } from "lucide-react";
+import { Clock3Icon, PaperclipIcon, RotateCcwIcon, XIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
@@ -81,16 +81,36 @@ export function ThreadRunInputs({
           />
           <span className="text-muted-foreground shrink-0 text-xs">
             {input.status === "not_applied"
-              ? t.inputBox.runInputUnapplied
+              ? input.files?.length
+                ? t.inputBox.runInputFilesUnapplied
+                : t.inputBox.runInputUnapplied
               : input.status === "dispatching"
                 ? t.inputBox.runInputDispatching
                 : input.mode === "queue"
                   ? t.inputBox.runInputQueued
                   : t.inputBox.runInputSteering}
           </span>
-          <span className="min-w-0 flex-1 truncate" title={input.text}>
-            {input.text}
-          </span>
+          <div className="min-w-0 flex-1">
+            {input.text && (
+              <p className="truncate" title={input.text}>
+                {input.text}
+              </p>
+            )}
+            {!!input.files?.length && (
+              <ul className="flex flex-wrap gap-1">
+                {input.files.map(({ filename }, index) => (
+                  <li
+                    key={`${index}:${filename}`}
+                    className="flex max-w-full min-w-0 items-center gap-1 rounded border px-1 text-xs"
+                    title={filename}
+                  >
+                    <PaperclipIcon className="size-3 shrink-0" aria-hidden />
+                    <span className="truncate">{filename}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
           {!isRunning && (
             <Button
               size="icon-sm"

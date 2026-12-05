@@ -234,3 +234,56 @@ async def test_delete_uploaded_file_does_not_block_event_loop(tmp_path: Path, mo
 
     assert result == {"success": True, "message": "Deleted notes.txt"}
     assert not await asyncio.to_thread(target.exists)
+
+
+@pytest.mark.parametrize("malformed", [True, False])
+async def test_queue_parser_enforces_limits_and_closes_partial_spools_off_loop(monkeypatch, malformed):
+    import tempfile
+    import threading
+
+    from fastapi import Request
+    from starlette import formparsers
+
+    from app.gateway.run_inputs import _queue_form
+
+    closed = []
+
+    class Spool(tempfile.SpooledTemporaryFile):
+        def close(self):
+            closed.append(threading.get_ident())
+            return super().close()
+
+    monkeypatch.setattr(formparsers, "SpooledTemporaryFile", Spool)
+    loop_thread = threading.get_ident()
+    boundary = b'--queue\r\nContent-Disposition: form-data; name="files"; filename="a.txt"\r\n\r\n'
+    packet = boundary + (b"ok\r\n" + boundary if malformed else b"oversized")
+    sent = False
+
+    async def receive():
+        nonlocal sent
+        assert not sent, "Refuse the oversized part before reading the rest of the request"
+        sent = True
+        return {"type": "http.request", "body": packet, "more_body": True}
+
+    req = Request({"type": "http", "headers": [(b"content-type", b"multipart/form-data; boundary=queue")]}, receive=receive)
+    with pytest.raises(HTTPException) as error:
+        async with _queue_form(req, SimpleNamespace(max_files=1, max_total_size=100, max_file_size=4)):
+            pytest.fail("Invalid queue data reached file ingestion")
+    assert error.value.status_code == 413
+    assert closed and loop_thread not in closed
+
+
+async def test_incomplete_queue_form_cannot_submit_only_its_first_file():
+    from fastapi import Request
+
+    from app.gateway.run_inputs import _queue_form
+
+    async def receive():
+        packet = b'--queue\r\nContent-Disposition: form-data; name="files"; filename="first"\r\n\r\na\r\n--queue\r\nContent-Disposition: form-data; name="files"; filename="last"\r\n\r\nb'
+        return {"type": "http.request", "body": packet, "more_body": False}
+
+    request = Request({"type": "http", "headers": [(b"content-type", b"multipart/form-data; boundary=queue")]}, receive=receive)
+    with pytest.raises(HTTPException) as error:
+        async with _queue_form(request, SimpleNamespace(max_files=2, max_total_size=10, max_file_size=5)):
+            pytest.fail("Incomplete multipart input must never reach staging")
+    assert error.value.status_code == 422
