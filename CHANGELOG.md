@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.2.0+hartmesh.101] - 2026-12-05
+
+### Changelog links
+
+- Seven repaired references in the English and Chinese changelogs now open
+  their corresponding DeerFlow commits.
+
+### Schema changes
+
+No database schema changes since v2.2.0+hartmesh.100.
+
 ## [2.2.0+hartmesh.100] - 2026-12-05
 
 ### Edited messages and sandbox network approval
