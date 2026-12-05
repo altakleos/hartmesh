@@ -245,6 +245,9 @@ the implementation and test evidence.
   ends the edited run at the sandbox consent card. The card and replacement
   survive refresh. The answer starts a separate turn under the sender’s current
   authority and can continue the conversation once.
+- **Historical changelog links (row 116, HartMesh .101).** Both changelogs point
+  the seven affected historical references to the same full DeerFlow commit
+  SHAs. The historical entries retain their wording and reference labels.
 
 ## Earlier decisions revisited
 
