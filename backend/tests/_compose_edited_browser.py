@@ -172,12 +172,21 @@ def edit_and_answer(page, session, origin, thread_id, decision, read_policy, evi
         if read_effect:
             answer_row = transcript.locator("[data-assistant-turn]").filter(has=page.get_by_text(DECISION_REPLY, exact=True))
             expect(answer_row).to_have_count(1)
-            chip = answer_row.get_by_text(DECISION_ARTIFACT, exact=True)
+            # The workspace change badge also names the edited file. The
+            # presented artifact has its own titled card and download action.
+            title = page.locator('[data-slot="card-title"]').get_by_text(DECISION_ARTIFACT, exact=True)
+            file_card = answer_row.locator('[data-slot="card"]').filter(has=title)
             if decision == "allow_temporary":
-                expect(chip).to_be_visible(timeout=30_000)
-                expect(chip).to_have_count(1)
+                expect(file_card).to_have_count(1, timeout=30_000)
+                expect(file_card).to_be_visible()
+                download = file_card.get_by_role("link", name="Download", exact=True)
+                expect(download).to_be_visible()
+                href = urlsplit(download.get_attribute("href") or "")
+                assert href.path == f"{endpoint}/artifacts/mnt/user-data/outputs/{DECISION_ARTIFACT}"
+                assert href.query == "download=true"
                 shows_presentation = True
             else:
+                expect(file_card).to_have_count(0)
                 expect(transcript.get_by_text(DECISION_ARTIFACT, exact=True)).to_have_count(0)
                 shows_presentation = False
     except AssertionError:
