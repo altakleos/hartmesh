@@ -2530,6 +2530,9 @@ export function useThreadStream({
   const inputActiveRunId = runInputsActive
     ? (inputQuery.data?.active_run_id ?? null)
     : null;
+  const activeRunInputModes = runInputsActive
+    ? inputQuery.data?.active_run_modes
+    : undefined;
   // The tab's own stream (submitted or rejoined after reload) is the run its
   // reconnect pointer names; it never counts as a run to follow.
   const reconnectRunId = readReconnectRun(onStreamThreadId);
@@ -2613,17 +2616,22 @@ export function useThreadStream({
   useEffect(() => {
     lastRunInputBusyAtRef.current = Date.now();
   }, [runInputView]);
-  // An attempt keeps its request ID until the Gateway confirms or refuses it,
-  // so resending the same text after an unknown reply is idempotent.
+  // An uncertain submission keeps its original request ID, files and settings.
+  // Files with the same name can have different contents.
   const runInputAttemptRef = useRef<{
     threadId: string;
     runId: string;
     text: string;
     mode: RunInputMode;
+    files: readonly File[];
     id: string;
     context?: Record<string, unknown>;
   } | null>(null);
   const runInputAbortRef = useRef<AbortController | null>(null);
+  const [sendingRunInput, setSendingRunInput] = useState<{
+    view: string;
+    signal: AbortSignal;
+  } | null>(null);
   useEffect(
     () => () => {
       runInputAbortRef.current?.abort();
@@ -2636,22 +2644,30 @@ export function useThreadStream({
       text: string,
       mode: RunInputMode,
       modelContext?: SendMessageOptions["modelContext"],
+      files: readonly File[] = [],
     ) => {
       const targetThread = onStreamThreadId;
       const runId = inputActiveRunId;
-      if (!targetThread || !runId)
+      if (
+        !targetThread ||
+        !runId ||
+        activeRunInputModes?.includes(mode) === false
+      )
         throw new Error(t.inputBox.runInputUnavailable);
       const previous = runInputAttemptRef.current;
       const attempt =
         previous?.threadId === targetThread &&
         previous.text === text &&
-        previous.mode === mode
+        previous.mode === mode &&
+        previous.files.length === files.length &&
+        previous.files.every((file, index) => file === files[index])
           ? previous
           : {
               threadId: targetThread,
               runId,
               text,
               mode,
+              files: [...files],
               id: crypto.randomUUID(),
               // A queued input starts its own run, so it carries the
               // composer's resolved settings, as an ordinary send does; a
@@ -2673,23 +2689,34 @@ export function useThreadStream({
       const controller = new AbortController();
       runInputAbortRef.current?.abort();
       runInputAbortRef.current = controller;
+      setSendingRunInput({ view: runInputView, signal: controller.signal });
+      const confirm = (item: RunInput) => {
+        runInputAttemptRef.current = null;
+        void queryClient.invalidateQueries({
+          queryKey: runInputsKey(targetThread),
+        });
+        if (
+          attempt.files.length &&
+          item.status !== "cancelled" &&
+          item.status !== "not_applied"
+        )
+          toast.success(t.inputBox.runInputFilesQueued);
+        return item;
+      };
       try {
         const item = await submitRunInput({
           threadId: targetThread,
           runId: attempt.runId,
           requestId: attempt.id,
-          text,
-          mode,
+          text: attempt.text,
+          mode: attempt.mode,
           context: attempt.context,
+          files: attempt.files,
           signal: controller.signal,
         });
         if (controller.signal.aborted)
           throw new DOMException("The input was retired", "AbortError");
-        runInputAttemptRef.current = null;
-        void queryClient.invalidateQueries({
-          queryKey: runInputsKey(targetThread),
-        });
-        return item;
+        return confirm(item);
       } catch (error) {
         if (!controller.signal.aborted) {
           // The reply may have been lost after the Gateway stored the input.
@@ -2705,13 +2732,9 @@ export function useThreadStream({
               ),
             )
             .catch(() => undefined);
-          if (accepted && !controller.signal.aborted) {
-            runInputAttemptRef.current = null;
-            void queryClient.invalidateQueries({
-              queryKey: runInputsKey(targetThread),
-            });
-            return accepted;
-          }
+          if (controller.signal.aborted)
+            throw new DOMException("The input was retired", "AbortError");
+          if (accepted) return confirm(accepted);
           // Only a conflict rejects the attempt: let the next one target the
           // current run. Any other failure keeps its run, ID and context,
           // because the recent-input list can omit an accepted input.
@@ -2722,16 +2745,31 @@ export function useThreadStream({
             error.status === 409
           )
             runInputAttemptRef.current = null;
-          toast.error(t.inputBox.runInputUnavailable);
+          toast.error(
+            attempt.files.length && error instanceof RunInputRequestError
+              ? error.status === 413
+                ? t.inputBox.runInputFilesTooLarge
+                : error.status === 507
+                  ? t.inputBox.runInputFilesFull
+                  : t.inputBox.runInputUnavailable
+              : t.inputBox.runInputUnavailable,
+          );
         }
         throw error;
+      } finally {
+        if (runInputAbortRef.current === controller) {
+          runInputAbortRef.current = null;
+          if (!controller.signal.aborted) setSendingRunInput(null);
+        }
       }
     },
     [
+      activeRunInputModes,
       context,
       inputActiveRunId,
       onStreamThreadId,
       queryClient,
+      runInputView,
       // Read the message only when sending: stream tests mock a partial `t`.
       t,
     ],
@@ -3711,6 +3749,8 @@ export function useThreadStream({
         ? agentRunRefusal
         : null,
     sendInput,
+    isSendingRunInput:
+      sendingRunInput?.view === runInputView && !sendingRunInput.signal.aborted,
     runInputs: runInputsActive
       ? reconcileRunInputs(
           inputQuery.data?.items ?? EMPTY_RUN_INPUTS,
@@ -3719,6 +3759,9 @@ export function useThreadStream({
         )
       : EMPTY_RUN_INPUTS,
     canSendInput: inputActiveRunId !== null,
+    canSteerInput:
+      inputActiveRunId !== null &&
+      (activeRunInputModes?.includes("steer") ?? true),
     activeRunId: inputActiveRunId ?? undefined,
     activeRunStartedAt,
     refusedNetworkRequests:

@@ -925,6 +925,7 @@ class RunContext:
     verify_artifacts: Any | None = field(default=None)
     # Set only by the Gateway for an admitted ordinary web conversation.
     web_chat_lead: bool = False
+    synth_web_queue: bool = False
 
 
 def _install_runtime_context(config: dict, runtime_context: dict[str, Any]) -> None:
@@ -1391,17 +1392,10 @@ async def _run_agent_measured(bridge: StreamBridge, run_manager: RunManager, rec
 
 
 def _run_accepts_inputs(ctx: RunContext, run_manager: RunManager, config: dict, runtime_ctx: Mapping[str, Any], *, capture_requested: bool) -> bool:
-    """Whether this run opens Queue and Steer (#7729) for its person.
-
-    Only an interactive chat a person drives. An autonomous or scheduled run
-    (a synth's assignment attempt among them), an agent-instance run and an
-    output-captured run each hold one admitted input as their evidence, so a
-    second input steered in mid-flight would break it. Without this run's
-    input state the Gateway refuses a Queue or Steer submission with 409.
-    """
+    """Open interactive inputs in ordinary chats and host-admitted queue-only synth turns."""
     if ctx.agent_runs is None or run_manager.input_store is None or runtime_ctx.get("non_interactive"):
         return False
-    if ctx.agent_execution is not None or capture_requested:
+    if capture_requested or (ctx.agent_execution is not None and not getattr(ctx, "synth_web_queue", False)):
         return False
     policy = resolve_run_interaction_policy({"configurable": config.get("configurable") or {}, "context": runtime_ctx})
     return policy.allows_clarification
@@ -2135,7 +2129,8 @@ async def _run_agent(
                 on_result=record_deferred_result,
                 on_replan=record_steered_response,
             )
-            runtime_ctx[INPUT_CONTEXT_KEY] = input_control
+            if not ctx.synth_web_queue:
+                runtime_ctx[INPUT_CONTEXT_KEY] = input_control
         _install_runtime_context(config, runtime_ctx)
         runtime = Runtime(context=cast(Any, runtime_ctx), store=store)
         config.setdefault("configurable", {})["__pregel_runtime"] = runtime
@@ -2388,7 +2383,7 @@ async def _run_agent(
         async def _stream_once(input_payload: Any, stream_config: RunnableConfig) -> None:
             nonlocal llm_error_fallback_message
             if input_control is not None:
-                await input_control.inputs.reopen()
+                await input_control.inputs.reopen(queue_only=ctx.synth_web_queue)
             # Marked per attempt rather than once: a retried or resumed stream
             # is a second graph start, and a turn that paid for two says so.
             mark_phase(TurnPhase.GRAPH_START)

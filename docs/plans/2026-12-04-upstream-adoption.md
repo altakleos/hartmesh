@@ -234,6 +234,12 @@ the implementation and test evidence.
   container to HartMesh's ordinary conversation leases and synth resident
   attachments. Later work requires current storage and ownership checks.
   Commands with uncertain outcomes are never resubmitted by recovery.
+- **Queued chat attachments (row 200, HartMesh .99).** Ported file selection
+  into the product composer. Each queued follow-up carries its own files
+  through ordinary conversation storage or the synth conversation's Home.
+  The Gateway rechecks authority and records delivery against the child run.
+  Interactive synth turns expose Queue to their requester. Steer stays textual
+  and retains its ordinary-chat scope.
 
 ## Earlier decisions revisited
 

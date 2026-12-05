@@ -279,6 +279,30 @@ the response is HTTP 504 with detail
 
 ### Runs
 
+#### Submit an input while a Web run is active
+
+`POST /api/threads/{thread_id}/runs/{run_id}/inputs` accepts JSON with
+`request_id`, `text`, `mode` (`queue` or `steer`), and optional `context`.
+To queue attachments, send multipart form data with the JSON in `input`
+and one `files` part per file. Set `mode` to `queue`. The text may be empty
+when the message includes files. Upload limits and thread write permission
+apply.
+
+The input receipt and `GET /api/threads/{thread_id}/inputs` return
+`files` with each original `filename` and byte `size`. Reusing a request
+ID requires matching text, mode, context and file contents in the same order.
+The Gateway stages files privately until it admits a follow-up run and rechecks
+the sender's current access. The follow-up message carries the resolved file
+paths. A synth conversation receives files in its own working folder.
+A direct interactive synth run accepts Queue from its requester and advertises
+`active_run_modes: ["queue"]`. Ordinary interactive runs also accept text Steer.
+
+Removing a waiting input releases its staged bytes. If delivery fails before
+the follow-up receives its files, the sender can retry or remove the input.
+A retry after recorded delivery returns the existing child run. The Gateway
+checks for abandoned private stages at startup and hourly while running.
+Files needed for retry remain available.
+
 #### Create Run
 
 Execute the agent with input.

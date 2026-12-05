@@ -2094,25 +2094,27 @@ notification permission must also be granted on each device.
 In a new chat, the submitted question stays above its streamed reasoning and
 tool steps while the server creates the conversation and confirms the message.
 
-While a Web task is running, choose **Queue** to send text for the next turn or
-**Steer** to update the current work. Native subagents pause at a safe boundary
-while the main Agent handles the update; active tool calls finish first. Stop
-keeps the Goal, while explicitly replacing the work can clear it. Unapplied
-messages survive database-backed Gateway restarts and require **Send again**;
-interrupted child side effects are not replayed automatically. Existing execution
-limits still apply. Busy input currently accepts text only.
-If a run rejects an update because it has finished, retrying the retained draft
-during the next run targets that run. Uncertain network failures retain the
-original submission identity so retries can reconcile the same accepted input.
-In the HartMesh web app, pick **Queue** or **Steer** from **Send while working**
-next to the composer while a chat runs, then **Send update**; **Stop current
-task** still stops the run. Pending updates are listed above the composer, where
-each can be removed while it waits or sent again after the run ends. The controls
-appear only when the Gateway stores run inputs and the running turn is an ordinary
-chat: a chat with a synth, a scheduled run and other autonomous
-runs keep the usual wait. A run that a queued or re-sent update starts is followed
-in the open chat, as is one started from another tab, and **Stop current task**
-cancels it. Opening a chat later never replays a run that has already ended.
+While a chat runs, choose **Queue** in **Send while working** to send a follow-up
+with text, files, or both. Each follow-up receives the files selected for that
+message, even when two messages use the same filename. Pending messages and
+their filenames appear above the composer. You can remove a message while it
+waits. In a synth conversation, the person who started the current chat turn
+can queue a follow-up. Its files go to that conversation’s working folder.
+Scheduled runs, Work assignments and other autonomous runs keep their usual wait.
+
+In an ordinary chat, choose **Steer** to send a text update to the current
+task. Active tool calls finish first, and native subagents pause at a safe
+boundary while the main agent handles the update. **Stop current task** keeps
+the Goal. Explicitly replacing the work can clear it.
+
+These controls require a Gateway that stores run inputs. If the connection
+drops during submission, retry the retained draft to reconcile the original
+request. If the Gateway confirms that the run finished before it accepted
+the draft, you can submit it during the next run. With database persistence,
+unapplied messages survive a Gateway restart. Use **Send again** to request
+delivery after the run ends. The Gateway rechecks access and storage limits.
+The open chat follows the resulting run even if you sent the message from
+another tab. Opening a chat later never replays a completed run.
 
 Markdown and JSON conversation exports from the chat header or sidebar read all
 persisted history pages, including earlier turns outside the loaded view or

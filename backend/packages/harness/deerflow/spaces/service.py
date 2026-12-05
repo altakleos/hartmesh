@@ -29,7 +29,7 @@ from deerflow.spaces import directory_creation, trees, upgrade_record
 from deerflow.spaces.backings import BackingUnavailable, PreparedVolumeCatalog, slot_serves
 from deerflow.spaces.contract import Custody, FeatureBinding, InvalidPrincipal, MutationMode, Permission, PrincipalRef, Space, SpaceConflict, SpaceDenied, SpaceNotFound
 from deerflow.spaces.file_import import MAX_NAME_SUFFIX as MAX_NAME_SUFFIX
-from deerflow.spaces.file_import import FileImport, numbered_paths, same_numbered_request
+from deerflow.spaces.file_import import FileImport, NumberedUpload, numbered_paths, same_numbered_request
 from deerflow.spaces.filesystem import FileConflict, FileStepRefused, FileTooLarge, UnsafeSpacePath, _path
 from deerflow.spaces.incarnations import prepare_marker, verify_bound
 from deerflow.spaces.provision import LAYOUT
@@ -936,7 +936,7 @@ class SpaceFiles:
             controller_admission=controller_admission,
         )
 
-    async def put_unique(self, *, actor, space_id, expected_generation, operation_id, path, content: bytes, on_behalf_of: str, controller_admission=None, file_import: FileImport | None = None, folders=()):
+    async def put_unique(self, *, actor, space_id, expected_generation, operation_id, path, content: bytes, on_behalf_of: str, controller_admission=None, file_import: NumberedUpload | None = None, folders=()):
         _path(path)
         if not isinstance(content, bytes) or len(content) > MAX_TRANSFER_BYTES:
             raise ValueError("File import must contain at most64MiB")

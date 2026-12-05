@@ -154,12 +154,15 @@ class RunStore(abc.ABC):
         raise NotImplementedError("RunStore does not support fenced terminal recovery")
 
     supports_run_inputs = False
+    supports_queued_files = False
 
-    async def mutate_run_inputs(self, run_id, change, *, user_id=None, owner_worker_id=None):
+    async def mutate_run_inputs(self, run_id, change, *, user_id=None, owner_worker_id=None, delivery=None):
         """Atomically mutate a bounded input state with the current run row.
 
         ``change`` is a synchronous host callback, never client-supplied code.
         Serialize against status/cancellation; reject a foreign or expired owner.
+        Stores supporting queued files commit delivery.message_input on the
+        live child in the same transaction as the parent receipt.
         """
         raise NotImplementedError("Run inputs are unavailable in this store")
 

@@ -344,6 +344,10 @@ confirmed across a Gateway restart and the refused second person. Check
 `attachment-browser.json` and `interrupted-conversation-upload.json` for a file
 attached in a synth conversation from Chromium while the Gateway is killed: the
 proxy's 502, the unavailable result, and one confirmed file after the restart.
+The same signed-image run exercises queued files through both product composers.
+Check `queued-composer.xml`, `queued-files-ordinary.json` and
+`queued-files-synth.json`. Each pair of same-named attachments must produce
+two separate child runs whose file-tool results match their expected hashes.
 
 ### Upgrade rehearsal
 

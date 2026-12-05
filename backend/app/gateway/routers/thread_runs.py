@@ -69,7 +69,7 @@ from app.gateway.hidden_context import hide_context
 from app.gateway.internal_auth import INTERNAL_SYSTEM_ROLE, get_trusted_internal_owner_user_id
 from app.gateway.message_senders import require_own_turn
 from app.gateway.pagination import trim_run_message_page
-from app.gateway.run_inputs import RunInputRequest, change_run_input, list_thread_inputs, submit_run_input
+from app.gateway.run_inputs import RunInputRequest, change_run_input, list_thread_inputs, submit_http_run_input
 from app.gateway.run_models import RunCreateRequest
 from app.gateway.services import (
     abuild_checkpoint_state_accessor,
@@ -102,10 +102,30 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/threads", tags=["runs"])
 
 
-@router.post("/{thread_id}/runs/{run_id}/inputs")
+@router.post(
+    "/{thread_id}/runs/{run_id}/inputs",
+    openapi_extra={
+        "requestBody": {
+            "required": True,
+            "content": {
+                "application/json": {"schema": RunInputRequest.model_json_schema()},
+                "multipart/form-data": {
+                    "schema": {
+                        "type": "object",
+                        "required": ["input", "files"],
+                        "properties": {
+                            "input": {"type": "string", "description": "JSON input with mode set to queue"},
+                            "files": {"type": "array", "items": {"type": "string", "format": "binary"}},
+                        },
+                    },
+                },
+            },
+        },
+    },
+)
 @require_permission("runs", "create", owner_check=True, require_existing=True)
-async def create_run_input(thread_id: ThreadId, run_id: str, body: RunInputRequest, request: Request):
-    return await submit_run_input(thread_id, run_id, body, request)
+async def create_run_input(thread_id: ThreadId, run_id: str, request: Request):
+    return await submit_http_run_input(thread_id, run_id, request)
 
 
 @router.get("/{thread_id}/inputs")
@@ -468,6 +488,8 @@ async def _raise_lease_valid_elsewhere(
 
 def _record_to_response(record: RunRecord) -> RunResponse:
     kwargs = dict(record.kwargs or {})
+    kwargs.pop("queued_input_stage", None)
+    kwargs.pop("queued_input_request_hash", None)
     legacy_idempotency_request = kwargs.pop(_LEGACY_IDEMPOTENCY_REQUEST_KEY, None)
     if isinstance(legacy_idempotency_request, dict) and legacy_idempotency_request.get("kind") == "resume":
         # Readers may outlive rows written by the pre-0034 rolling-upgrade

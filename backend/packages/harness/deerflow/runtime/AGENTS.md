@@ -18,7 +18,7 @@ namespace/thread bounds, cursor iteration and outage/TTL fallback.
 Goal operation observation preserves producer artifacts when normalizing checkpoint results; page titles never establish failure.
 
 Interactive Queue/Steer inputs belong to the existing RunStore row. Accept only
-owner-bound text; acknowledge it after a durable graph receipt. Queue dispatch
+owner-bound input; acknowledge Steer after a durable graph receipt. Queue dispatch
 uses ordinary AgentRuns admission after the old worker finalizes. Steer releases
 a native `task()` wait without marking the child completed; the same executor
 owns cooperative pause, timeout and cancellation. A steer withdrawn before
@@ -29,10 +29,12 @@ A task finishing after Steer charges usage to its dispatch `AIMessage` when its
 receipt is delivered (newest `AIMessage` if compacted); budgets read only those.
 On restart retain unapplied text for explicit retry; never replay side effects
 automatically. Regressions: `test_run_inputs.py`, `test_run_input_graph.py`.
-HartMesh opens inputs (`worker._run_accepts_inputs`) only for an interactive
-chat: never an autonomous/scheduled/webhook run, an agent-instance run or an
-output-captured run, whose one admitted input is its evidence; the Gateway then
-refuses Queue/Steer with 409 (`test_run_inputs_interaction_gate.py`).
+Direct interactive synth web turns accept only their requester's Queue. Open
+the capability from trusted Gateway admission. Keep Steer and its middleware
+outside these turns. Autonomous, scheduled, webhook and output-captured work
+remain ineligible. File delivery commits the resolved child input with its
+parent receipt under the live child's ownership before graph entry. A terminal
+unpublished child permits an explicit retry with the same private bytes.
 
 Queue dispatch skips only `InputCancelled` raised by the store's atomic claim
 before Run admission. Do not infer cancellation from a stale read or exception

@@ -335,6 +335,7 @@ export function InputBox({
   onFollowupsVisibilityChange,
   onGoalChange,
   onSubmit,
+  allowBusySteer = true,
   onBusySubmit,
   onStop,
   ...props
@@ -357,6 +358,7 @@ export function InputBox({
     content: React.ReactNode;
     uploading: boolean;
     restoredCount: number;
+    pendingPartIds: readonly string[];
     restoreFiles: (files: FileInMessage[]) => void;
   };
   allowStop?: boolean;
@@ -415,20 +417,25 @@ export function InputBox({
   ) => void | Promise<void>;
   onStop?: () => void;
   /**
-   * Queue/Steer: send plain text to the active run instead of waiting for it.
+   * Queue/Steer: submit while a reply runs. Queue also accepts browser files.
    * Present only when the Gateway reports a run that accepts inputs.
    */
   onBusySubmit?: (
     text: string,
     mode: RunInputMode,
     modelContext?: InputBoxSubmitOptions["modelContext"],
+    files?: readonly File[],
   ) => Promise<unknown>;
+  allowBusySteer?: boolean;
 }) {
   const { locale, t } = useI18n();
-  const [runInputMode, setRunInputMode] = useState<RunInputMode>("queue");
+  const [selectedBusyMode, setRunInputMode] = useState<RunInputMode>("queue");
+  const runInputMode = allowBusySteer ? selectedBusyMode : "queue";
   const [runInputSending, setRunInputSending] = useState(false);
   const runInputInFlight = useRef(false);
-  const canSendBusyInput = !!onBusySubmit;
+  const busyComposer = status === "streaming" && !!onBusySubmit;
+  const steering = busyComposer && runInputMode === "steer";
+  const queueing = busyComposer && runInputMode === "queue";
   useEffect(() => setRunInputMode("queue"), [threadId]);
   const queryClient = useQueryClient();
   const [modelDialogOpen, setModelDialogOpen] = useState(false);
@@ -1540,26 +1547,50 @@ export function InputBox({
   const handleSubmit = useCallback(
     async (message: PromptInputMessage) => {
       if (recording) throw new Error("Recording in progress");
+      if (runInputInFlight.current) throw new Error("input-in-flight");
       references.cancelLookups();
       if (agentFiles?.uploading)
         return Promise.reject(new Error("Files are still being saved."));
       if (status === "streaming") {
         if (onBusySubmit) {
-          if (runInputInFlight.current)
-            return Promise.reject(new Error("input-in-flight"));
-          // A run takes text only; files, quotes and slash commands wait for
-          // an ordinary send, so the draft keeps them.
           if (
-            !message.text.trim() ||
-            message.files.length ||
             restoredFileCount ||
             references.references.length ||
             selectedSlashSkill ||
             (sidecar?.conversationQuotes.length ?? 0) ||
             message.text.trimStart().startsWith("/")
           ) {
-            toast.info(t.inputBox.runInputTextOnly);
+            toast.info(t.inputBox.runInputUnsupported);
+            return Promise.reject(new Error("busy-input-unsupported"));
+          }
+          if (
+            runInputMode === "steer" &&
+            (!message.text.trim() || message.files.length)
+          ) {
+            toast.info(t.inputBox.runInputSteerTextOnly);
             return Promise.reject(new Error("text-input-required"));
+          }
+          const files = message.files.flatMap(({ file }) =>
+            file instanceof File ? [file] : [],
+          );
+          if (
+            files.length !== message.files.length ||
+            (files.length && (!allowAttachments || attachmentsUnavailable))
+          ) {
+            toast.error(t.inputBox.runInputFilesNotReady);
+            return Promise.reject(new Error("Attachments not ready."));
+          }
+          if (!files.length && !message.text.trim()) {
+            return Promise.reject(new Error("empty-input"));
+          }
+          const { violations } = validateUploadLimits(
+            [],
+            files,
+            configuredUploadLimits,
+          );
+          if (violations.length) {
+            reportUploadLimitViolations(violations);
+            return Promise.reject(new Error("Attachment limits exceeded."));
           }
           abortVoiceInput();
           runInputInFlight.current = true;
@@ -1577,6 +1608,7 @@ export function InputBox({
                     reasoning_effort: context.reasoning_effort,
                   }
                 : undefined,
+              files,
             );
             return;
           } finally {
@@ -1656,8 +1688,10 @@ export function InputBox({
     },
     [
       abortVoiceInput,
-      recording,
       agentFiles?.uploading,
+      allowAttachments,
+      attachmentsUnavailable,
+      configuredUploadLimits,
       context.mode,
       context.reasoning_effort,
       references,
@@ -1667,6 +1701,8 @@ export function InputBox({
       handleStopStreaming,
       modelSubmitError,
       onBusySubmit,
+      recording,
+      reportUploadLimitViolations,
       runInputMode,
       selectedModel,
       selectedSlashSkill,
@@ -1675,7 +1711,9 @@ export function InputBox({
       submitThreadMessage,
       t.inputBox.goalTooLong,
       t.inputBox.pleaseWaitStreaming,
-      t.inputBox.runInputTextOnly,
+      t.inputBox.runInputSteerTextOnly,
+      t.inputBox.runInputUnsupported,
+      t.inputBox.runInputFilesNotReady,
     ],
   );
 
@@ -1769,6 +1807,8 @@ export function InputBox({
   const isMockThread = isMock === true;
   const composerLocked =
     isComposerDisabled || polishingInput || runInputSending;
+  const canAddAttachments =
+    allowAttachments && !attachmentsUnavailable && !steering && !composerLocked;
   const toggleRecording = () => {
     if (recording) {
       stopRecording();
@@ -2640,9 +2680,9 @@ export function InputBox({
           className,
         )}
         disabled={composerLocked}
-        globalDrop={allowAttachments && !attachmentsUnavailable}
+        globalDrop={canAddAttachments}
         onDropCapture={
-          allowAttachments && !attachmentsUnavailable
+          canAddAttachments
             ? undefined
             : (event) => {
                 if (Array.from(event.dataTransfer.types).includes("Files")) {
@@ -2658,7 +2698,7 @@ export function InputBox({
               (item) => item.kind === "file",
             )
           ) {
-            if (!allowAttachments || attachmentsUnavailable) {
+            if (!canAddAttachments) {
               event.preventDefault();
               event.stopPropagation();
             }
@@ -2816,11 +2856,11 @@ export function InputBox({
               </Button>
             </div>
           ))}
-          {agentFiles ? (
-            agentFiles.content
-          ) : (
-            <PromptInputAttachments className="contents p-0">
-              {(attachment) => (
+          {agentFiles?.content}
+          <PromptInputAttachments className="contents p-0">
+            {(attachment) =>
+              (!agentFiles ||
+                agentFiles.pendingPartIds.includes(attachment.id)) && (
                 <div className="max-w-60">
                   <PromptInputAttachment data={attachment} />
                   {refused.failures[attachment.id] && (
@@ -2833,9 +2873,15 @@ export function InputBox({
                     </div>
                   )}
                 </div>
-              )}
-            </PromptInputAttachments>
-          )}
+              )
+            }
+          </PromptInputAttachments>
+          {steering &&
+            (attachmentParts.length > 0 || restoredFileCount > 0) && (
+              <p className="text-muted-foreground w-full text-xs" role="status">
+                {t.inputBox.runInputSteerTextOnly}
+              </p>
+            )}
           {polishingInput && (
             <div
               aria-live="polite"
@@ -2929,13 +2975,19 @@ export function InputBox({
             {allowAttachments && (
               <AddAttachmentsButton
                 className="px-2!"
-                disabled={composerLocked || attachmentsUnavailable}
+                disabled={!canAddAttachments}
                 unavailable={attachmentsUnavailable}
-                uploadLimits={uploadLimits}
+                disabledReason={
+                  steering ? t.inputBox.runInputSteerTextOnly : undefined
+                }
+                uploadLimits={queueing ? configuredUploadLimits : uploadLimits}
                 agentName={agentFiles?.name}
                 agentPrivate={agentFiles?.private}
                 openPicker={
-                  conversationFilePicker && user?.id && !isMockThread
+                  !busyComposer &&
+                  conversationFilePicker &&
+                  user?.id &&
+                  !isMockThread
                     ? () =>
                         setOpenPicker((previous) => ({
                           owner: imports.owner,
@@ -2950,7 +3002,8 @@ export function InputBox({
                 }
               />
             )}
-            {conversationFilePicker &&
+            {!busyComposer &&
+              conversationFilePicker &&
               user?.id &&
               !isMockThread &&
               openPicker?.owner === imports.owner &&
@@ -3384,43 +3437,52 @@ export function InputBox({
                 </ModelSelectorList>
               </ModelSelectorContent>
             </ModelSelector>
-            {status === "streaming" && canSendBusyInput && (
+            {busyComposer && (
               <>
-                <PromptInputActionMenu>
-                  <PromptInputActionMenuTrigger
-                    aria-label={t.inputBox.runInputMode}
-                    disabled={composerLocked}
-                  >
-                    {runInputMode === "queue"
-                      ? t.inputBox.queueMode
-                      : t.inputBox.steerMode}
-                    <ChevronDownIcon className="ml-1 size-3" aria-hidden />
-                  </PromptInputActionMenuTrigger>
-                  <PromptInputActionMenuContent>
-                    {(["queue", "steer"] as const).map((mode) => (
-                      <PromptInputActionMenuItem
-                        key={mode}
-                        onSelect={() => setRunInputMode(mode)}
-                      >
-                        <div>
+                {allowBusySteer ? (
+                  <PromptInputActionMenu>
+                    <PromptInputActionMenuTrigger
+                      aria-label={t.inputBox.runInputMode}
+                      disabled={composerLocked}
+                    >
+                      {runInputMode === "queue"
+                        ? t.inputBox.queueMode
+                        : t.inputBox.steerMode}
+                      <ChevronDownIcon className="ml-1 size-3" aria-hidden />
+                    </PromptInputActionMenuTrigger>
+                    <PromptInputActionMenuContent>
+                      {(["queue", "steer"] as const).map((mode) => (
+                        <PromptInputActionMenuItem
+                          key={mode}
+                          onSelect={() => setRunInputMode(mode)}
+                        >
                           <div>
-                            {mode === "queue"
-                              ? t.inputBox.queueMode
-                              : t.inputBox.steerMode}
+                            <div>
+                              {mode === "queue"
+                                ? t.inputBox.queueMode
+                                : t.inputBox.steerMode}
+                            </div>
+                            <div className="text-muted-foreground text-xs">
+                              {mode === "queue"
+                                ? t.inputBox.queueModeHelp
+                                : t.inputBox.steerModeHelp}
+                            </div>
                           </div>
-                          <div className="text-muted-foreground text-xs">
-                            {mode === "queue"
-                              ? t.inputBox.queueModeHelp
-                              : t.inputBox.steerModeHelp}
-                          </div>
-                        </div>
-                        {runInputMode === mode && (
-                          <CheckIcon className="ml-auto size-4" />
-                        )}
-                      </PromptInputActionMenuItem>
-                    ))}
-                  </PromptInputActionMenuContent>
-                </PromptInputActionMenu>
+                          {runInputMode === mode && (
+                            <CheckIcon className="ml-auto size-4" />
+                          )}
+                        </PromptInputActionMenuItem>
+                      ))}
+                    </PromptInputActionMenuContent>
+                  </PromptInputActionMenu>
+                ) : (
+                  <span
+                    className="px-2 text-xs"
+                    title={t.inputBox.queueModeHelp}
+                  >
+                    {t.inputBox.queueMode}
+                  </span>
+                )}
                 <PromptInputSubmit
                   aria-label={t.inputBox.runInputSend}
                   title={
@@ -3432,7 +3494,13 @@ export function InputBox({
                   variant="outline"
                   status={runInputSending ? "submitted" : "ready"}
                   disabled={
-                    recording || composerLocked || !textInput.value.trim()
+                    recording ||
+                    composerLocked ||
+                    agentFiles?.uploading === true ||
+                    (steering &&
+                      (attachmentParts.length > 0 || restoredFileCount > 0)) ||
+                    (!textInput.value.trim() &&
+                      (!queueing || !attachmentParts.length))
                   }
                 />
               </>
@@ -3571,6 +3639,7 @@ function VoiceInputButton({
 function AddAttachmentsButton({
   className,
   disabled,
+  disabledReason,
   uploadLimits,
   unavailable,
   agentName,
@@ -3580,6 +3649,7 @@ function AddAttachmentsButton({
 }: {
   className?: string;
   disabled?: boolean;
+  disabledReason?: string;
   uploadLimits?: UploadLimits;
   unavailable?: boolean;
   agentName?: string;
@@ -3589,19 +3659,21 @@ function AddAttachmentsButton({
 }) {
   const { t } = useI18n();
   const attachments = usePromptInputAttachments();
-  const tooltipContent = unavailable
-    ? t.chat.filesUnavailable
-    : agentName
-      ? agentPrivate
-        ? t.inputBox.agentFile.attach(agentName)
-        : t.inputBox.agentFile.hint(agentName)
-      : uploadLimits
-        ? t.uploads.limitsHint(
-            uploadLimits.max_files,
-            formatUploadSize(uploadLimits.max_file_size),
-            formatUploadSize(uploadLimits.max_total_size),
-          )
-        : t.inputBox.addAttachments;
+  const tooltipContent =
+    disabledReason ??
+    (unavailable
+      ? t.chat.filesUnavailable
+      : agentName
+        ? agentPrivate
+          ? t.inputBox.agentFile.attach(agentName)
+          : t.inputBox.agentFile.hint(agentName)
+        : uploadLimits
+          ? t.uploads.limitsHint(
+              uploadLimits.max_files,
+              formatUploadSize(uploadLimits.max_file_size),
+              formatUploadSize(uploadLimits.max_total_size),
+            )
+          : t.inputBox.addAttachments);
   const button = (
     <PromptInputButton
       type="button"

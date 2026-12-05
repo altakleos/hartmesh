@@ -982,6 +982,7 @@ async def _gateway_lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     from app.gateway.mcp_oauth_tokens import mcp_oauth_token_persistence
     from app.gateway.personal_mcp_access import personal_mcp_authority
     from app.gateway.pool_runtime import managed_pool_runtime
+    from app.gateway.run_input_cleanup import queued_upload_cleanup_lifetime
     from app.gateway.storage_spaces import storage_spaces_lifecycle
 
     async with (
@@ -1221,7 +1222,8 @@ async def _gateway_lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
                 remove_left_exports(get_paths())
 
             try:
-                yield
+                async with queued_upload_cleanup_lifetime(app):
+                    yield
             finally:
                 if app.state.account_export is not None:
                     await app.state.account_export.close()

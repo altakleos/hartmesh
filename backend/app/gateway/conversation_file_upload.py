@@ -24,11 +24,8 @@ from deerflow.utils.file_io import await_drained, run_file_io
 
 
 @asynccontextmanager
-async def _import_gate(session):
-    if session._chat_upload is not None:
-        # Native ingestion already holds the stable per-owner conversation gate.
-        yield
-        return
+async def locked_upload_directory(directory):
+    """Serialize a legacy import or queued delivery receipt with other importers."""
     try:
         import fcntl
     except ImportError:
@@ -37,7 +34,7 @@ async def _import_gate(session):
 
     def open_dir():
         nonlocal fd
-        fd = open_directory_source(session._uploads_dir)
+        fd = open_directory_source(directory)
 
     try:
         await await_drained(run_file_io(open_dir))
@@ -47,15 +44,25 @@ async def _import_gate(session):
                 break
             except BlockingIOError:
                 await asyncio.sleep(0.02)
+        yield fd
+    finally:
+        if fd is not None:
+            await await_drained(run_file_io(os.close, fd))
+
+
+@asynccontextmanager
+async def _import_gate(session):
+    if session._chat_upload is not None:
+        # Native ingestion already holds the stable per-owner conversation gate.
+        yield
+        return
+    async with locked_upload_directory(session._uploads_dir) as fd:
         session.import_rollback = ImportRollback(fd)
         try:
             yield
         finally:
             await await_drained(run_file_io(session.import_rollback.close))
             session.import_rollback = None
-    finally:
-        if fd is not None:
-            await await_drained(run_file_io(os.close, fd))
 
 
 def _variant_order(original, name):

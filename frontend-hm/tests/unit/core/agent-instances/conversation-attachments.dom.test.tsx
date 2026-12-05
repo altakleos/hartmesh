@@ -36,21 +36,22 @@ function part(name = "input.txt") {
   const file = new File(["hello"], name);
   return { id: name, file, filename: name };
 }
-function show(homeScope?: string) {
-  return renderHook(
-    (props) => useConversationAttachments({ ...props, changed }),
-    {
-      initialProps: {
-        instanceId: id,
-        threadId: "thread",
-        enabled: true,
-        ...(homeScope ? { homeScope } : {}),
-      },
-      wrapper: ({ children }) => (
-        <FileActionLifetimeProvider>{children}</FileActionLifetimeProvider>
-      ),
+function show(homeScope?: string, deferUploads = false) {
+  return renderHook<
+    ReturnType<typeof useConversationAttachments>,
+    Omit<Parameters<typeof useConversationAttachments>[0], "changed">
+  >((props) => useConversationAttachments({ ...props, changed }), {
+    initialProps: {
+      instanceId: id,
+      threadId: "thread",
+      enabled: true,
+      deferUploads,
+      ...(homeScope ? { homeScope } : {}),
     },
-  );
+    wrapper: ({ children }) => (
+      <FileActionLifetimeProvider>{children}</FileActionLifetimeProvider>
+    ),
+  });
 }
 beforeEach(() => {
   state.parts = [part()];
@@ -82,6 +83,40 @@ test("uploads on attachment once, then sends only the returned saved name and sa
   view.rerender({ instanceId: id, threadId: "thread", enabled: true });
   expect(api.uploadConversationFile).toHaveBeenCalledTimes(1);
   expect(api.putAgentFile).not.toHaveBeenCalled();
+});
+
+test("defers browser files while the Queue owns them, and saves an unsent draft when normal sending resumes", async () => {
+  const view = show(undefined, true);
+  expect(view.result.current.uploading).toBe(false);
+  expect(view.result.current.pendingPartIds).toEqual(["input.txt"]);
+  expect(api.uploadConversationFile).not.toHaveBeenCalled();
+
+  // An admitted queue request clears its captured browser attachment.
+  state.parts = [part("still-in-draft.txt")];
+  view.rerender({
+    instanceId: id,
+    threadId: "thread",
+    enabled: true,
+    deferUploads: false,
+  });
+  await waitFor(() => expect(view.result.current.pendingPartIds).toEqual([]));
+  expect(api.uploadConversationFile).toHaveBeenCalledTimes(1);
+  expect(rs.mocked(api.uploadConversationFile).mock.calls[0]?.[2]).toBe(
+    state.parts[0]!.file,
+  );
+});
+
+test("retires a deferred file when the synth Home changes", async () => {
+  const view = show("home:3", true);
+  view.rerender({
+    instanceId: id,
+    threadId: "thread",
+    enabled: true,
+    homeScope: "home:4",
+    deferUploads: false,
+  });
+  expect(state.remove).toHaveBeenCalledWith("input.txt");
+  expect(api.uploadConversationFile).not.toHaveBeenCalled();
 });
 test("a refused chip does not block text and a manual retry keeps its exact operation and file", async () => {
   rs.mocked(api.uploadConversationFile).mockRejectedValueOnce(

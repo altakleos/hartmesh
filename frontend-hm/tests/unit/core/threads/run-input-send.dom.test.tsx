@@ -11,6 +11,7 @@ import {
   runInputsKey,
   type RunInput,
   type RunInputMode,
+  type RunInputState,
 } from "@/core/threads/run-inputs";
 
 const stream = rs.hoisted(() => ({
@@ -50,6 +51,7 @@ rs.mock("@langchain/langgraph-sdk/react", () => ({
 
 type SubmittedInput = {
   runId: string;
+  files?: File[];
   body: {
     request_id: string;
     text: string;
@@ -60,6 +62,7 @@ type SubmittedInput = {
 
 const queryClients: QueryClient[] = [];
 let activeRunId: string | null;
+let activeRunModes: RunInputMode[] | undefined;
 let receipts: RunInput[];
 let inputReads: number;
 let submittedInputs: SubmittedInput[];
@@ -78,12 +81,13 @@ function jsonResponse(body: unknown, status = 200) {
   });
 }
 
-function receiptFor({ runId, body }: SubmittedInput): RunInput {
+function receiptFor({ runId, body, files }: SubmittedInput): RunInput {
   return {
     id: body.request_id,
     target_run_id: runId,
     message_id: `message-${body.request_id}`,
     text: body.text,
+    files: files?.map((file) => ({ filename: file.name, size: file.size })),
     mode: body.mode,
     status: "pending",
     created_at: "2026-11-04T00:00:00Z",
@@ -122,7 +126,7 @@ async function renderThread({
 }: {
   account?: string | null;
   /** An answer cached by an earlier visit to the same chat. */
-  cached?: { items: RunInput[]; active_run_id: string | null };
+  cached?: RunInputState;
 } = {}) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -174,6 +178,7 @@ beforeEach(() => {
   stream.isLoading = true;
   stream.joinStream.mockClear();
   activeRunId = "run-1";
+  activeRunModes = undefined;
   receipts = [];
   inputReads = 0;
   submittedInputs = [];
@@ -191,17 +196,24 @@ beforeEach(() => {
       );
       if (url.pathname === "/api/threads/thread-1/inputs") {
         inputReads += 1;
-        return jsonResponse({ items: receipts, active_run_id: activeRunId });
+        return jsonResponse({
+          items: receipts,
+          active_run_id: activeRunId,
+          active_run_modes: activeRunModes,
+        });
       }
       const match = /^\/api\/threads\/thread-1\/runs\/([^/]+)\/inputs$/.exec(
         url.pathname,
       );
       if (match && init?.method === "POST") {
-        if (typeof init.body !== "string")
-          throw new Error("Expected a JSON run-input request body");
+        const form = init.body instanceof FormData ? init.body : undefined;
+        const input = form?.get("input") ?? init.body;
+        if (typeof input !== "string")
+          throw new Error("Expected a JSON run-input payload");
         const submission: SubmittedInput = {
           runId: match[1]!,
-          body: JSON.parse(init.body) as SubmittedInput["body"],
+          body: JSON.parse(input) as SubmittedInput["body"],
+          files: form?.getAll("files") as File[] | undefined,
         };
         submittedInputs.push(submission);
         const receipt = receiptFor(submission);
@@ -347,6 +359,68 @@ test("a steer input carries no settings of its own", async () => {
     await result.current.sendInput("Use the shorter outline", "steer");
   });
   expect(submittedInputs[0]?.body.context).toEqual({});
+});
+
+test("a queue-only run does not accept a Steer request", async () => {
+  activeRunModes = ["queue"];
+  const { result } = await renderThread();
+  expect(result.current.canSendInput).toBe(true);
+  expect(result.current.canSteerInput).toBe(false);
+  await expect(result.current.sendInput("Continue", "steer")).rejects.toThrow();
+  expect(submittedInputs).toHaveLength(0);
+});
+
+test("an uncertain file submission reuses its request ID only for the exact files", async () => {
+  firstPostFailure = "network";
+  const { result, queryClient } = await renderThread();
+  const first = new File(["revision one"], "report.txt");
+  const other = new File(["revision two"], "report.txt");
+  // Editing the caller's array after initiating a send cannot change its payload.
+  const selected = [first];
+  await act(async () => {
+    const sending = result.current.sendInput(
+      "Use this",
+      "queue",
+      undefined,
+      selected,
+    );
+    selected[0] = other;
+    await expect(sending).rejects.toThrow();
+  });
+  expect(await submittedInputs[0]!.files![0]!.text()).toBe("revision one");
+  await advanceToRun(queryClient, "run-2");
+  await act(async () => {
+    await result.current.sendInput("Use this", "queue", undefined, [first]);
+    await result.current.sendInput("Use this", "queue", undefined, selected);
+  });
+  expect(submittedInputs[1]?.runId).toBe("run-1");
+  expect(submittedInputs[1]?.body.request_id).toBe(
+    submittedInputs[0]?.body.request_id,
+  );
+  expect(await submittedInputs[1]!.files![0]!.text()).toBe("revision one");
+  expect(submittedInputs[2]?.runId).toBe("run-2");
+  expect(submittedInputs[2]?.body.request_id).not.toBe(
+    submittedInputs[0]?.body.request_id,
+  );
+  expect(await submittedInputs[2]!.files![0]!.text()).toBe("revision two");
+});
+
+test("a replacement File with the same name and size starts a distinct attempt after an uncertain reply", async () => {
+  firstPostFailure = "network";
+  const { result } = await renderThread();
+  await act(async () => {
+    await expect(
+      result.current.sendInput("Use this", "queue", undefined, [
+        new File(["one"], "report.txt"),
+      ]),
+    ).rejects.toThrow();
+    await result.current.sendInput("Use this", "queue", undefined, [
+      new File(["two"], "report.txt"),
+    ]);
+  });
+  expect(submittedInputs[1]?.body.request_id).not.toBe(
+    submittedInputs[0]?.body.request_id,
+  );
 });
 
 async function refetchInputs(queryClient: QueryClient) {

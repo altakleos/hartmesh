@@ -103,6 +103,24 @@ async def _require_batch_principal(user, principal):
         raise AgentRunError(403, "Batch follow-up principal changed or access was revoked")
 
 
+@asynccontextmanager
+async def queued_file_request(handle, thread_id, *, synth=False):
+    """Reauthorize the queued sender at the instant their admitted worker publishes files."""
+    from app.gateway.auth.mode import account_refusal
+    from deerflow.utils.assembly_io import run_assembly
+
+    if not isinstance(handle, _BoundAgentRuns):
+        raise AgentRunError(403, "Queued attachments require an authenticated session")
+    async with handle._request("threads:write", thread_id) as current:
+        auth = current.state.auth
+        if not auth.has_permission("runs", "create") or (synth and not {"agents:read", "agents:write"}.issubset(auth.permissions)) or await run_assembly(account_refusal, current.state.user):
+            raise AgentRunError(403, "Queued message authorization revoked")
+        # This request is private to a human sender's queued file operation.
+        current.state.run_origin = None
+        current.state.admitted_queued_human = True
+        yield current
+
+
 class _BoundAgentRuns:
     def __init__(self, host, user_id: str, token_version: int, source: str, permissions: frozenset[str], plugin_namespace: str | None = None, origin: dict | None = None, principal: dict | None = None, durable_followup: bool = False):
         self._host = host
@@ -379,13 +397,12 @@ class _BoundAgentRuns:
             return (await get_thread_state(thread_id, request)).model_dump(mode="json")
 
     async def send_input(self, *, thread_id, run_id, text, mode, request_id, context=None):
-        from app.gateway.routers.thread_runs import create_run_input
-        from app.gateway.run_inputs import RunInputRequest
+        from app.gateway.run_inputs import RunInputRequest, submit_run_input
 
         async with self._request("runs:create", thread_id) as request:
             body = RunInputRequest(request_id=request_id, text=text, mode=mode, context=_json_object(context) or {})
             body = body.model_copy(update={"request_id": hashlib.sha256(f"{self._plugin_namespace or 'host'}:{body.request_id}".encode()).hexdigest()})
-            return await create_run_input(thread_id, run_id, body, request)
+            return await submit_run_input(thread_id, run_id, body, request)
 
     async def dispatch_input(self, *, thread_id, run_id, input_id):
         from app.gateway.run_inputs import dispatch_one_input

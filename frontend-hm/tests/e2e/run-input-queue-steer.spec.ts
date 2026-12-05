@@ -1,5 +1,7 @@
 import { expect, test, type Route } from "@playwright/test";
 
+import { synthDetail, SYNTH_ID } from "../fixtures/synth";
+
 import { mockLangGraphAPI, MOCK_THREAD_ID } from "./utils/mock-api";
 
 const RUN_A = "00000000-0000-0000-0000-000000000091";
@@ -159,6 +161,238 @@ for (const mode of ["queue", "steer"] as const) {
       ).toBeVisible();
     } finally {
       await Promise.all([...streams.keys()].map(finishStream));
+    }
+  });
+}
+
+for (const kind of ["ordinary", "synth"] as const) {
+  test(`${kind} composer queues two same-named files with their own messages`, async ({
+    page,
+  }) => {
+    const synth = kind === "synth";
+    const resident = synthDetail({ owner_id: "default", name: "Analyst" });
+    let stream: Route | undefined;
+    let ordinaryUploads = 0;
+    const receipts = [] as Array<Record<string, unknown>>;
+    const submissions = [] as Array<{
+      input: SubmittedInput;
+      files: { name: string; content: string }[];
+    }>;
+    mockLangGraphAPI(page, {
+      features: { runInputs: true, agentInstancesEnabled: synth },
+      threads: [
+        {
+          thread_id: MOCK_THREAD_ID,
+          title: "Attachment queue",
+          agent_instance: synth
+            ? {
+                id: SYNTH_ID,
+                name: resident.name,
+                status: "active",
+                requester_id: "default",
+              }
+            : null,
+          messages: [
+            { type: "human", id: "human-original", content: "Start working" },
+          ],
+        },
+      ],
+    });
+    if (synth) {
+      await page.route(`**/api/agent-instances/${SYNTH_ID}`, (route) =>
+        route.fulfill({ json: resident }),
+      );
+      await page.route(
+        `**/api/agent-instances/${SYNTH_ID}/conversations/${MOCK_THREAD_ID}/participants`,
+        (route) =>
+          route.fulfill({
+            json: { kind: "chat", participants: [], requester_id: "default" },
+          }),
+      );
+    }
+    await page.route(`**/api/threads/${MOCK_THREAD_ID}/inputs`, (route) =>
+      route.fulfill({
+        json: {
+          items: receipts,
+          active_run_id: RUN_A,
+          ...(synth ? { active_run_modes: ["queue"] } : {}),
+        },
+      }),
+    );
+    await page.route(
+      new RegExp(
+        `/api/langgraph/threads/${MOCK_THREAD_ID}/runs/${RUN_A}(?:\\?|$)`,
+      ),
+      (route) =>
+        route.fulfill({
+          json: {
+            run_id: RUN_A,
+            thread_id: MOCK_THREAD_ID,
+            assistant_id: "lead_agent",
+            status: "running",
+            metadata: {},
+            kwargs: {},
+            created_at: "2026-01-01T00:00:00Z",
+            updated_at: "2026-01-01T00:00:00Z",
+          },
+        }),
+    );
+    await page.route(
+      `**/api/langgraph/threads/${MOCK_THREAD_ID}/runs/${RUN_A}/stream*`,
+      (route) => {
+        stream = route;
+      },
+    );
+    await page.route(
+      `**/api/threads/${MOCK_THREAD_ID}/runs/${RUN_A}/inputs`,
+      async (route) => {
+        const request = route.request();
+        const form = await new Request(request.url(), {
+          method: "POST",
+          headers: { "Content-Type": request.headers()["content-type"]! },
+          body: new Uint8Array(request.postDataBuffer()!),
+        }).formData();
+        const inputPart = form.get("input");
+        if (typeof inputPart !== "string")
+          throw new Error("Expected the JSON input part");
+        const input = JSON.parse(inputPart) as SubmittedInput;
+        const parts = form
+          .getAll("files")
+          .filter((part): part is File => typeof part !== "string");
+        const files = await Promise.all(
+          parts.map(async (file) => ({
+            name: file.name,
+            content: await file.text(),
+          })),
+        );
+        submissions.push({ input, files });
+        if (submissions.length === 1) {
+          return route.fulfill({
+            status: 507,
+            json: { detail: { code: "storage-quota-exceeded" } },
+          });
+        }
+        const receipt = {
+          id: input.request_id,
+          target_run_id: RUN_A,
+          message_id: input.request_id,
+          mode: input.mode,
+          text: input.text,
+          files: parts.map((file) => ({
+            filename: file.name,
+            size: file.size,
+          })),
+          status: "pending",
+          created_at: "2026-01-01T00:00:00Z",
+        };
+        receipts.push(receipt);
+        return route.fulfill({ json: receipt });
+      },
+    );
+    // Browser files belong to Queue as soon as they are attached in this mode.
+    page.on("request", (request) => {
+      if (request.method() !== "POST") return;
+      const path = new URL(request.url()).pathname;
+      if (
+        path.endsWith(`/threads/${MOCK_THREAD_ID}/uploads`) ||
+        path.endsWith(`/conversations/${MOCK_THREAD_ID}/files/operations`)
+      )
+        ordinaryUploads++;
+    });
+    const name = "revision.csv";
+    try {
+      await page.goto(`/workspace/chats/${MOCK_THREAD_ID}`);
+      await expect.poll(() => stream !== undefined).toBe(true);
+      const textarea = page.getByPlaceholder(/how can i assist you/i);
+      const send = page.getByRole("button", { name: "Send update" });
+      const mode = page.getByRole("button", { name: "Send while working" });
+      const attach = page.getByTestId("add-attachments-button");
+      const draft = page.locator("form").getByText(name, { exact: true });
+      const pick = async (content: string) => {
+        await expect(attach).toBeEnabled();
+        const chooser = page.waitForEvent("filechooser");
+        await attach.click();
+        await (
+          await chooser
+        ).setFiles({
+          name,
+          mimeType: "text/csv",
+          buffer: Buffer.from(content),
+        });
+        await expect(draft).toHaveCount(1);
+      };
+
+      await textarea.fill("Use the first revision");
+      await pick("source,first\n");
+      if (synth) {
+        await expect(mode).toHaveCount(0);
+        await expect(
+          page.locator("form").getByText("Queue", { exact: true }),
+        ).toBeVisible();
+      } else {
+        await mode.click();
+        await page.getByRole("menuitem", { name: /^Steer/ }).click();
+        await expect(attach).toBeDisabled();
+        await expect(send).toBeDisabled();
+        await expect(
+          page
+            .locator("form")
+            .getByText("Steer accepts text only. Use Queue to send files."),
+        ).toBeVisible();
+        await expect(draft).toHaveCount(1);
+        await mode.click();
+        await page.getByRole("menuitem", { name: /^Queue/ }).click();
+      }
+
+      await send.click();
+      await expect(
+        page.getByText(
+          "There is not enough space to queue these files. Your draft was kept.",
+        ),
+      ).toBeVisible();
+      await expect(textarea).toHaveValue("Use the first revision");
+      await expect(draft).toHaveCount(1);
+      await send.click();
+      await expect(
+        page.getByText("Message with attachments queued."),
+      ).toBeVisible();
+      await expect(textarea).toHaveValue("");
+      await expect(draft).toHaveCount(0);
+
+      await textarea.fill("Use the second revision");
+      await pick("source,other\n");
+      await send.click();
+      await expect(textarea).toHaveValue("");
+      await expect(draft).toHaveCount(0);
+      const rows = page.getByTestId("run-input-item");
+      await expect(rows).toHaveCount(2);
+      await expect(
+        rows.filter({ hasText: "Use the first revision" }),
+      ).toContainText(name);
+      await expect(
+        rows.filter({ hasText: "Use the second revision" }),
+      ).toContainText(name);
+      expect(submissions).toHaveLength(3);
+      expect(submissions[1]).toEqual(submissions[0]);
+      expect(submissions[1]).toMatchObject({
+        input: { mode: "queue", text: "Use the first revision" },
+        files: [{ name, content: "source,first\n" }],
+      });
+      expect(submissions[2]).toMatchObject({
+        input: { mode: "queue", text: "Use the second revision" },
+        files: [{ name, content: "source,other\n" }],
+      });
+      expect(submissions[2]?.input.request_id).not.toBe(
+        submissions[1]?.input.request_id,
+      );
+      expect(ordinaryUploads).toBe(0);
+    } finally {
+      await stream
+        ?.fulfill({
+          contentType: "text/event-stream",
+          body: "event: end\ndata: {}\n\n",
+        })
+        .catch(() => undefined);
     }
   });
 }

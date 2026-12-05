@@ -118,10 +118,14 @@ FileSource = Annotated[ConversationSource | SharedPublicationSource | SynthLibra
 
 
 @dataclass(frozen=True)
-class CapturedFile:
+class CapturedUpload:
     name: str
     content: bytes
     sha256: str
+
+
+@dataclass(frozen=True)
+class CapturedFile(CapturedUpload):
     recheck: Callable[[], Awaitable[None]]
     admit_home_publication: Callable[[AsyncSession], Awaitable[None]]
 

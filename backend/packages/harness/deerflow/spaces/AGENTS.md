@@ -1,5 +1,15 @@
 # Storage Spaces
 
+Queued web attachment bytes live in the admitted Space's private control directory.
+The Gateway indexes each capture by its source run and backing incarnation.
+Startup and periodic cleanup check that run. A cancelled or published receipt
+releases the private bytes immediately, while an unowned capture has a grace period. A synth upload reserves its chosen
+name in the Home operation row before publication so settlement checks the exact
+file even after a same-name collision. A multi-file retry reuses each completed
+file write. Recheck the full list of digests, names and inode revisions under the
+destination's writer fence before committing the delivery receipt. Cleanup
+removes private captures and preserves the files already saved.
+
 `ChatStorageHost` accepts an optional private `ProviderAdmission` capability.
 It contains only lifecycle state and exact provider identity, with no resident,
 storage or business policy. Constructor capture is separate from exact singleton

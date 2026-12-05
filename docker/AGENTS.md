@@ -35,6 +35,10 @@ cd backend && python -m pytest tests -q -k "nginx or compose or sigterm"
 - **Place the browser-stream WebSocket location before the generic threads
   location** in the Docker, local and Helm nginx configs. nginx takes the first
   matching regex.
+- The run-input submission location also precedes the generic threads regex.
+  Stream multipart Queue requests under the upload ingress limit. The hosted
+  Compose qualification sends same-named files into ordinary and synth follow-ups
+  and verifies the hashes returned by the file tool.
 - Sandbox management stays on the internal provisioner service. Public API
   requests go to the Gateway in every maintained nginx configuration.
 - **Publish a port with an explicit bind address.** A bare `"${PORT}:2026"`
