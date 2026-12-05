@@ -53,7 +53,7 @@ def test_native_file_routes_use_admitted_descriptors(tmp_path, monkeypatch, oper
         pytest.fail("Native file routes must not use path-based legacy effects")
 
     monkeypatch.setattr(uploads, "_list_uploaded_files_for_thread", reject_legacy)
-    monkeypatch.setattr(uploads, "_delete_uploaded_file_for_thread", reject_legacy)
+    monkeypatch.setattr(uploads, "delete_file_safe", reject_legacy)
     monkeypatch.setattr(artifacts, "resolve_outputs_confined_path", reject_legacy)
 
     @asynccontextmanager
@@ -79,7 +79,14 @@ def test_native_file_routes_use_admitted_descriptors(tmp_path, monkeypatch, oper
         assert response.status_code == 200
         assert (parent / "report.txt").read_bytes() == b"updated"
     assert list(volume.control_path.iterdir()) == []
-    assert not (tmp_path / "legacy").exists()
+    host_root = tmp_path / "legacy"
+    if operation == "delete":
+        lock = paths.operational_thread_dir("chat-a", user_id="alice") / "conversation.lock"
+        assert lock.is_file()
+        allowed_entries = {lock, *lock.parents}
+        assert all(entry in allowed_entries for entry in host_root.rglob("*"))
+    else:
+        assert not host_root.exists()
 
 
 @pytest.mark.asyncio
