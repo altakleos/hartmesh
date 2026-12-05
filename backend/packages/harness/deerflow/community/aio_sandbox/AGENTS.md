@@ -389,6 +389,14 @@ event loop. Uncertain mount evidence refuses reuse before policy-driven replacem
 Confirmed absence or a different Pod UID drops only the matching local cache
 entry. Close its client without sending session cleanup through the Service,
 and let the next acquisition qualify the current Pod.
+Ordinary local Docker clients retain a memory-only recovery marker after a
+lost command receipt. New work goes through fresh thread and mount admission.
+An actionable unknown command result keeps the original submission count at
+one. Scope cleanup and the deferred release record follow the exact client.
+The command-specific receipt flag is separate from file and session cleanup.
+Managed restricted recovery preserves paired resources when the primary is
+absent and no complete durable teardown record exists. The operator checks
+the retained Docker resources using the Gateway startup storage census.
 This covers runtimes without a recoverable generation, including Apple Container.
 `inspect_runtime` returns metadata independently of health, running state or
 Service availability; only confirmed resource absence returns None. Probe failures

@@ -86,6 +86,24 @@ test("reads raw frame data before the SDK can discard its reason", () => {
   });
 });
 
+test("reads an interrupted command's structured stream frame", () => {
+  const refusal = readRefusal({
+    name: "ExecutionUnavailable",
+    message: "private diagnostic",
+    reason: "execution-unavailable",
+    status: 409,
+    execution_reason: "workspace-outcome-unverified",
+  });
+  expect(refusal).toMatchObject({
+    name: "ExecutionUnavailable",
+    executionReason: "workspace-outcome-unverified",
+    status: 409,
+  });
+  expect(refusalSentence(refusal!, "conversation")).toBe(
+    "agentInstances.commandOutcomeUnknown",
+  );
+});
+
 test("keeps the latest refusal separately for each thread and consumes it once", () => {
   const first = { reason: "busy", extra: {} };
   const latest = { reason: "files-full", extra: {} };

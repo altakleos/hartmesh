@@ -2218,6 +2218,12 @@ def is_local_sandbox(runtime: Runtime | None) -> bool:
     return sandbox_id == "local" or sandbox_id.startswith("local:")
 
 
+def _sandbox_for_owner(provider: SandboxProvider, sandbox_id: str, owner_id: str | None) -> Sandbox | None:
+    if owner_id is None:
+        return provider.get(sandbox_id)
+    return get_sandbox_lease_manager(provider).get_bound_client(owner_id, sandbox_id)
+
+
 def sandbox_from_runtime(runtime: Runtime | None = None) -> Sandbox:
     """Extract sandbox instance from tool runtime.
 
@@ -2243,7 +2249,7 @@ def sandbox_from_runtime(runtime: Runtime | None = None) -> Sandbox:
     if sandbox_id is None:
         raise SandboxRuntimeError("Sandbox ID not found in state")
     provider = get_sandbox_provider()
-    sandbox = provider.get(sandbox_id)
+    sandbox = _sandbox_for_owner(provider, sandbox_id, sandbox_lease_owner(runtime.context))
     if sandbox is None:
         raise SandboxNotFoundError(f"Sandbox with ID '{sandbox_id}' not found", sandbox_id=sandbox_id)
     _validate_chat_tool_client(provider, sandbox_id, sandbox, thread_id=_resolve_runtime_thread_id(runtime), user_id=_resolved_user_id(runtime), allow_unscoped_borrow=fork_restored)
@@ -2448,7 +2454,7 @@ def ensure_sandbox_initialized(runtime: Runtime | None = None) -> Sandbox:
                     )
                 if not fork_restored:
                     runtime.state["sandbox"] = {"sandbox_id": sandbox_id}
-                sandbox = provider.get(sandbox_id)
+                sandbox = _sandbox_for_owner(provider, sandbox_id, owner_id)
                 if sandbox is not None:
                     try:
                         _validate_chat_tool_client(provider, sandbox_id, sandbox, thread_id=thread_id, user_id=user_id, allow_unscoped_borrow=fork_restored)
@@ -2482,7 +2488,7 @@ def ensure_sandbox_initialized(runtime: Runtime | None = None) -> Sandbox:
     runtime.state["sandbox"] = {"sandbox_id": sandbox_id}
 
     # Retrieve and return the sandbox
-    sandbox = provider.get(sandbox_id)
+    sandbox = _sandbox_for_owner(provider, sandbox_id, owner_id)
     if sandbox is None:
         _rollback_failed_sandbox_lookup(provider, sandbox_id, owner_id)
         raise SandboxNotFoundError("Sandbox not found after acquisition", sandbox_id=sandbox_id)
@@ -2565,7 +2571,7 @@ async def ensure_sandbox_initialized_async(runtime: Runtime | None = None) -> Sa
                     )
                 if not fork_restored:
                     runtime.state["sandbox"] = {"sandbox_id": sandbox_id}
-                sandbox = provider.get(sandbox_id)
+                sandbox = _sandbox_for_owner(provider, sandbox_id, owner_id)
                 if sandbox is not None:
                     try:
                         await _validate_chat_tool_client_async(provider, sandbox_id, sandbox, thread_id=thread_id, user_id=user_id, allow_unscoped_borrow=fork_restored)
@@ -2597,7 +2603,7 @@ async def ensure_sandbox_initialized_async(runtime: Runtime | None = None) -> Sa
 
     runtime.state["sandbox"] = {"sandbox_id": sandbox_id}
 
-    sandbox = provider.get(sandbox_id)
+    sandbox = _sandbox_for_owner(provider, sandbox_id, owner_id)
     if sandbox is None:
         await _rollback_failed_sandbox_lookup_async(provider, sandbox_id, owner_id)
         raise SandboxNotFoundError("Sandbox not found after acquisition", sandbox_id=sandbox_id)

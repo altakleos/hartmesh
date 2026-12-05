@@ -59,22 +59,31 @@ export function readRefusal(source: unknown): Refusal | null {
   }
   const value = record(source);
   if (!value) return null;
-  if (typeof value.status === "number" && typeof value.message === "string") {
-    const prefix = `HTTP ${value.status}: `;
-    if (!value.message.startsWith(prefix)) return null;
-    try {
-      const body = record(JSON.parse(value.message.slice(prefix.length)));
-      return body ? bodyRefusal(body, value.status) : null;
-    } catch {
-      return null;
-    }
-  }
-  // Only an explicitly supplied frame name counts; Error.prototype.name does not.
+  // The SDK wraps HTTP errors in text. Stream frames keep the original name
+  // and structured reason, even when the Gateway also supplies an HTTP status.
   const name = Object.hasOwn(value, "name") ? text(value.name) : undefined;
+  const status = typeof value.status === "number" ? value.status : undefined;
+  if (status !== undefined && typeof value.message === "string") {
+    const prefix = `HTTP ${status}: `;
+    if (value.message.startsWith(prefix)) {
+      try {
+        const body = record(JSON.parse(value.message.slice(prefix.length)));
+        return body ? bodyRefusal(body, status) : null;
+      } catch {
+        return null;
+      }
+    }
+    if (!name || !text(value.reason) || value.message.startsWith("HTTP "))
+      return null;
+  }
   if (name && typeof value.message === "string") {
     return {
       name,
+      ...(status !== undefined ? { status } : {}),
       ...(text(value.reason) ? { reason: text(value.reason) } : {}),
+      ...(text(value.execution_reason)
+        ? { executionReason: text(value.execution_reason) }
+        : {}),
       detail: value.message,
       extra: {},
     };
@@ -174,6 +183,8 @@ export function refusalSentence(
       : null;
   }
   if (reason === "execution-unavailable") {
+    if (refusal.executionReason === "workspace-outcome-unverified")
+      return "agentInstances.commandOutcomeUnknown";
     const keys: Record<string, string> = {
       "operator-hold": "agentsPaused",
       "host-replaced": "serverMoved",

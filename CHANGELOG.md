@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.2.0+hartmesh.98] - 2026-12-05
+
+### Compose sandbox recovery
+
+- A lost response from a shell or Bash command leaves its outcome unknown.
+  Check the saved output or the service the command changed before repeating it.
+- Later sandbox operations recheck the container and its storage. When a synth's
+  resident workspace cannot be verified, the active run reports the interruption.
+  Resuming work requires current access to the synth and its Home.
+- On the default allowlist network, an unverified relay or network keeps the
+  sandbox closed for operator reconciliation. Saved workspace files stay on
+  their existing backing.
+
+### Schema changes
+
+No database schema changes since v2.2.0+hartmesh.97.
+
 ## [2.2.0+hartmesh.97] - 2026-12-05
 
 ### Conversation files

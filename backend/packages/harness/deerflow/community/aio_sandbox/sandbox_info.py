@@ -70,6 +70,9 @@ class SandboxInfo:
     thread_data_directory: str | None = field(default=None, repr=False, compare=False)
     thread_data_user_id: str | None = field(default=None, repr=False, compare=False)
     thread_storage_root_qualified: bool = field(default=False, repr=False, compare=False)
+    # Strict control-plane observation only, never persisted or inferred from an endpoint.
+    runtime_running: bool | None = field(default=None, repr=False, compare=False)
+    runtime_recovery_required: bool = field(default=False, repr=False, compare=False)
 
     def to_dict(self) -> dict:
         return {

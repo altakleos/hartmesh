@@ -37,7 +37,6 @@ import asyncio
 import functools
 import inspect
 import logging
-import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from types import SimpleNamespace
@@ -907,14 +906,14 @@ async def try_acquire_sandbox_for_request(
             provider=None,
         )
 
-    from deerflow.sandbox.lease import SandboxClientUnavailableError, get_sandbox_lease_manager
+    from deerflow.sandbox.lease import SandboxClientUnavailableError, acquire_sandbox_client_lease
 
-    owner_id = f"{owner_prefix}:{uuid.uuid4()}"
     try:
-        sandbox_id = await get_sandbox_lease_manager(sandbox_provider).acquire_async(
-            owner_id,
+        lease = await acquire_sandbox_client_lease(
+            sandbox_provider,
             thread_id,
             user_id=user_id,
+            owner_prefix=owner_prefix,
             release_on_last=release_on_last,
         )
     except SandboxClientUnavailableError as error:
@@ -929,10 +928,10 @@ async def try_acquire_sandbox_for_request(
             provider=sandbox_provider,
         )
     return SandboxRequestLease(
-        sandbox=sandbox_provider.get(sandbox_id),
-        sandbox_id=sandbox_id,
+        sandbox=lease.sandbox,
+        sandbox_id=lease.sandbox_id,
         denied=False,
-        owner_id=owner_id,
+        owner_id=lease.owner_id,
         provider=sandbox_provider,
     )
 

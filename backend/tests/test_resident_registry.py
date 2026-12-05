@@ -216,6 +216,39 @@ async def test_recycle_rechecks_live_run_after_waiting_for_home_lock(registry):
 
 
 @pytest.mark.anyio
+async def test_cancelled_stale_holder_cannot_deliver_a_recycle_for_its_replacement(registry):
+    residents, _provider, records, _clock = registry()
+    agent = instance()
+    previous, replacement = "a" * 32, "b" * 32
+    residents.claimed(agent, previous)
+    running(records, "previous-run", agent)
+    await residents.contained(previous, [agent.home_id], "container-absent")
+    residents.claimed(agent, replacement)
+    assert not await residents.request_recycle(agent.id, agent.home_id, replacement, "outcome-uncertain", defer=True)
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def settle(**kwargs):
+        assert kwargs["attachment_id"] == previous
+        entered.set()
+        await release.wait()
+
+    residents.settle.side_effect = settle
+    completion = asyncio.create_task(residents.run_ended(agent.id, agent.home_id, "previous-run", previous, True))
+    try:
+        await asyncio.wait_for(entered.wait(), 1)
+        completion.cancel()
+    finally:
+        release.set()
+        await asyncio.wait_for(completion, 1)
+    entry = residents.entry(agent)
+    assert entry.attachment_id == replacement and entry.recycle_reason == "outcome-uncertain"
+    residents.attachments.contain_host.assert_not_awaited()
+    # The registry still owns the replacement's independent cleanup.
+    await residents.reap()
+    residents.attachments.contain_host.assert_awaited_once_with(replacement, "outcome-uncertain")
+
+
+@pytest.mark.anyio
 async def test_worker_finished_is_not_live_while_task_finishes(registry):
     residents, _provider, records, _clock = registry()
     agent = instance()

@@ -71,9 +71,12 @@ class DeferredSkillView:
         if sandbox is None:
             return None
         provider = get_initialized_execution_provider()
-        if provider is None or get_sandbox_lease_manager(provider).binding_for(self.owner_id) != sandbox.id:
+        if provider is None:
             return None
-        return sandbox if provider.get(sandbox.id) is sandbox else None
+        manager = get_sandbox_lease_manager(provider)
+        if manager.binding_for(self.owner_id) != sandbox.id:
+            return None
+        return sandbox if manager.get_bound_client(self.owner_id, sandbox.id) is sandbox else None
 
     @staticmethod
     def _publish(runtime: Any, sandbox: Sandbox) -> Sandbox:
@@ -107,9 +110,10 @@ class DeferredSkillView:
             self.sandbox = None
             self._clear(runtime)
             provider = self._prepare_provider()
-            sandbox_id = get_sandbox_lease_manager(provider).acquire(self.owner_id, self.scope, user_id=self.user_id)
+            manager = get_sandbox_lease_manager(provider)
+            sandbox_id = manager.acquire(self.owner_id, self.scope, user_id=self.user_id)
             try:
-                sandbox = provider.get(sandbox_id)
+                sandbox = manager.get_bound_client(self.owner_id, sandbox_id)
                 if sandbox is None:
                     raise SandboxNotFoundError("Sandbox not found after acquisition", sandbox_id=sandbox_id)
                 self.sync(provider, sandbox)
@@ -128,9 +132,10 @@ class DeferredSkillView:
             self.sandbox = None
             self._clear(runtime)
             provider = await run_sync_lifecycle_operation(self._prepare_provider)
-            sandbox_id = await get_sandbox_lease_manager(provider).acquire_async(self.owner_id, self.scope, user_id=self.user_id)
+            manager = get_sandbox_lease_manager(provider)
+            sandbox_id = await manager.acquire_async(self.owner_id, self.scope, user_id=self.user_id)
             try:
-                sandbox = provider.get(sandbox_id)
+                sandbox = manager.get_bound_client(self.owner_id, sandbox_id)
                 if sandbox is None:
                     raise SandboxNotFoundError("Sandbox not found after acquisition", sandbox_id=sandbox_id)
                 await run_sync_lifecycle_operation(self.sync, provider, sandbox)

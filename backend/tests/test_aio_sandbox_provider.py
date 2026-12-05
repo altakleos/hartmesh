@@ -1951,6 +1951,113 @@ def _make_provider_with_active_sandbox(tmp_path, sandbox_id: str):
     return provider, sandbox, aio_mod
 
 
+@pytest.mark.parametrize("observation", ["absent", "replaced", "unknown"])
+def test_local_docker_recovery_never_destroys_an_unverified_incarnation(tmp_path, monkeypatch, observation):
+    sandbox_id = "sandbox-recovery"
+    provider, client, aio_mod = _make_provider_with_active_sandbox(tmp_path, sandbox_id)
+    key = ("alice", "thread-recovery")
+    provider._active_sandbox_identity[sandbox_id] = key
+    provider._thread_sandboxes[key] = sandbox_id
+    info = provider._sandbox_infos[sandbox_id]
+    info.container_id = "old-cid"
+    client.runtime_recovery_required = True
+    backend = aio_mod.LocalContainerBackend.__new__(aio_mod.LocalContainerBackend)
+    backend._runtime, backend._network_mode = "docker", "open"
+    provider._backend = backend
+    inspect = MagicMock(return_value=None)
+    if observation == "replaced":
+        inspect.return_value = aio_mod.SandboxInfo(sandbox_id, "http://replacement", container_id="new-cid")
+    elif observation == "unknown":
+        inspect.side_effect = RuntimeError("Docker did not answer")
+    monkeypatch.setattr(backend, "inspect_runtime", inspect)
+    destroy = MagicMock(return_value=aio_mod.DestroyOutcome.ABSENT)
+    monkeypatch.setattr(backend, "destroy", destroy)
+    monkeypatch.setattr(provider, "_sandbox_id_for_thread", lambda *_args: sandbox_id)
+    try:
+        assert provider.get(sandbox_id) is None
+        assert provider.get_scoped(sandbox_id, user_id=key[0], thread_id=key[1]) is None
+        assert provider._get_for_cleanup(sandbox_id) is client
+        if observation == "absent":
+            assert provider._reuse_in_process_sandbox(key[1], user_id=key[0]) is None
+            destroy.assert_called_once_with(info)
+            client.close.assert_called_once_with(cleanup_sessions=False)
+        else:
+            with pytest.raises(aio_mod.SandboxRecoveryDeferredError, match="Retry"):
+                provider._reuse_in_process_sandbox(key[1], user_id=key[0])
+            assert provider._get_for_cleanup(sandbox_id) is client
+            destroy.assert_not_called()
+            client.close.assert_not_called()
+    finally:
+        provider.reset()
+        provider._ownership.close()
+
+
+def test_stale_local_docker_lease_cleanup_never_touches_same_id_replacement(tmp_path, monkeypatch):
+    sandbox_id = "sandbox-replaced"
+    provider, old_client, aio_mod = _make_provider_with_active_sandbox(tmp_path, sandbox_id)
+    backend = aio_mod.LocalContainerBackend.__new__(aio_mod.LocalContainerBackend)
+    backend._runtime = "docker"
+    provider._backend = backend
+    key = ("alice", "thread-replaced")
+    provider._active_sandbox_identity[sandbox_id] = key
+    provider._thread_sandboxes[key] = sandbox_id
+    manager = aio_mod.get_sandbox_lease_manager(provider)
+    manager.retain("old-execution", sandbox_id, thread_id=key[1], user_id=key[0])
+    manager.retain("old-borrower", sandbox_id, thread_id=key[1], user_id=key[0], release_on_last=False)
+    assert manager.get_bound_client("old-execution", sandbox_id) is old_client
+    manager.release("old-execution")
+    replacement = MagicMock()
+    with provider._lock:
+        provider._sandboxes[sandbox_id] = replacement
+        provider._sandbox_infos[sandbox_id] = aio_mod.SandboxInfo(sandbox_id, "http://replacement", container_id="new-cid")
+    release = MagicMock()
+    monkeypatch.setattr(provider, "_release_for_lease", release)
+    try:
+        manager.retain("new-borrower", sandbox_id, thread_id=key[1], user_id=key[0], release_on_last=False)
+        assert manager.get_bound_client("old-borrower", sandbox_id) is None
+        assert manager.get_bound_client("new-borrower", sandbox_id) is replacement
+        manager.cancel("old-borrower", reset=True)
+        manager.release("old-borrower")
+        old_client.cancel_command_scope.assert_not_called()
+        replacement.cancel_command_scope.assert_not_called()
+        replacement.release_command_scope.assert_not_called()
+        manager.release("new-borrower")
+        replacement.release_command_scope.assert_called_once_with("new-borrower")
+        release.assert_not_called()
+        assert provider.get(sandbox_id) is replacement
+    finally:
+        provider.reset()
+        provider._ownership.close()
+
+
+@pytest.mark.parametrize("bind", ["retain", "acquire"])
+def test_missing_local_docker_lease_client_never_creates_an_id_only_binding(tmp_path, monkeypatch, bind):
+    sandbox_id = "sandbox-disappeared"
+    provider, replacement, aio_mod = _make_provider_with_active_sandbox(tmp_path, sandbox_id)
+    provider._sandboxes.clear()
+    backend = aio_mod.LocalContainerBackend.__new__(aio_mod.LocalContainerBackend)
+    backend._runtime = "docker"
+    provider._backend = backend
+    manager = aio_mod.get_sandbox_lease_manager(provider)
+    monkeypatch.setattr(provider, "acquire", lambda *_args, **_kwargs: sandbox_id)
+    try:
+        with pytest.raises(aio_mod.SandboxClientUnavailableError):
+            if bind == "retain":
+                manager.retain("previous-execution", sandbox_id, thread_id="thread", user_id="alice")
+            else:
+                manager.acquire("previous-execution", "thread", user_id="alice")
+        assert manager.binding_for("previous-execution") is None
+        provider._sandboxes[sandbox_id] = replacement
+        manager.cancel("previous-execution", reset=True)
+        manager.release("previous-execution")
+        replacement.cancel_command_scope.assert_not_called()
+        replacement.release_command_scope.assert_not_called()
+        assert provider.get(sandbox_id) is replacement
+    finally:
+        provider.reset()
+        provider._ownership.close()
+
+
 @pytest.mark.parametrize("parked", [False, True])
 @pytest.mark.parametrize("presence", ["absent", "replaced", "unknown"])
 def test_remote_reuse_only_discards_a_confirmed_stale_pod(tmp_path, monkeypatch, parked, presence):

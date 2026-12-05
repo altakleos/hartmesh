@@ -2000,12 +2000,16 @@ class LocalContainerBackend(SandboxBackend):
             return outcome
         if getattr(self, "_managed_native_required", False) and getattr(getattr(info, "mountless_provider", None), "_backend", None) is not self:
             return DestroyOutcome.UNKNOWN
+        if info.runtime_recovery_required:
+            current = self.inspect_runtime(info.sandbox_id)
+            if not info.container_id or (current is not None and current.container_id != info.container_id) or self._network_mode != "open":
+                return DestroyOutcome.UNKNOWN
         port_claim = self._claim_cleanup_port(info)
         # Prefer container_id, fall back to container_name (both accepted by docker stop).
         # This ensures containers discovered via list_running() (which only has the name)
         # can also be stopped.
         stop_target = info.container_id or info.container_name
-        restricted = self._runtime == "docker" and (self._network_mode != "open" or info.requires_replacement)
+        restricted = self._runtime == "docker" and (self._network_mode != "open" or (info.requires_replacement and not info.runtime_recovery_required))
         timed_out = False
         if stop_target:
             try:
@@ -2305,12 +2309,20 @@ class LocalContainerBackend(SandboxBackend):
                 pending = self._pending_cleanup_ports.get(container_id)
                 if pending is not None:
                     host_port = pending[1]
+        state = entry.get("State")
+        running = None
+        if isinstance(state, dict):
+            if state.get("Running") is True and state.get("Status") == "running":
+                running = True
+            elif state.get("Running") is False and state.get("Status") in ("created", "exited", "dead"):
+                running = False
         return SandboxInfo(
             sandbox_id=sandbox_id,
             sandbox_url=f"http://{sandbox_host}:{host_port}" if host_port else "",
             container_name=name,
             container_id=container_id,
             created_at=_parse_docker_timestamp(entry.get("Created", "")),
+            runtime_running=running,
         )
 
     def is_absent(self, sandbox_id: str) -> bool:

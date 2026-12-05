@@ -647,3 +647,36 @@ async def test_cancelled_async_tool_drains_worker_before_execution_lease_cleanup
         allow_worker.set()
         await asyncio.to_thread(worker_finished.wait, 2)
         reset_sandbox_provider()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("asynchronous", [False, True])
+async def test_tool_rejects_client_replaced_after_owner_acquired_it(monkeypatch, asynchronous):
+    provider = _FallthroughProvider()
+    monkeypatch.setattr(provider, "requires_instance_bound_leases", True, raising=False)
+    set_sandbox_provider(provider)
+    try:
+        runtime = _make_runtime({})
+        runtime.context["thread_id"] = "thread-1"
+        runtime.context["user_id"] = "user-1"
+        runtime.context[SANDBOX_LEASE_OWNER_CONTEXT_KEY] = "command-owner"
+        manager = get_sandbox_lease_manager(provider)
+        replacement = _StubSandbox("fresh-sandbox")
+        bind = manager._bind_locked
+
+        def replace_after_bind(*args, **kwargs):
+            result = bind(*args, **kwargs)
+            provider.sandbox = replacement
+            return result
+
+        monkeypatch.setattr(manager, "_bind_locked", replace_after_bind)
+        with pytest.raises(SandboxNotFoundError):
+            if asynchronous:
+                await ensure_sandbox_initialized_async(runtime)
+            else:
+                ensure_sandbox_initialized(runtime)
+        assert manager.binding_for("command-owner") is None
+        assert replacement.released_scopes == []
+        assert provider.released == []
+    finally:
+        reset_sandbox_provider()

@@ -195,7 +195,7 @@ async def acquire_sandbox_client_lease(
         release_on_last=release_on_last,
     )
     try:
-        sandbox = provider.get(sandbox_id)
+        sandbox = manager.get_bound_client(owner_id, sandbox_id)
     except BaseException:
         await manager.release_async(owner_id)
         raise
@@ -212,6 +212,7 @@ class _LeaseBinding:
     sandbox_id: str
     thread_key: tuple[str, str]
     release_on_last: bool = True
+    client: object | None = None
 
 
 @dataclass(slots=True)
@@ -255,7 +256,7 @@ class SandboxLeaseManager:
         )
         self._bindings_by_owner: dict[str, _LeaseBinding] = {}
         self._owners_by_sandbox: dict[str, set[str]] = {}
-        self._release_pending_by_sandbox: set[str] = set()
+        self._release_pending_by_sandbox: set[tuple[str, object | None]] = set()
         self._cleanup_reservations: set[str] = set()
         self._teardowns_by_sandbox: dict[str, tuple[int, int]] = {}
         self._client_lifecycle_observations: dict[str, _ClientLifecycleObservation] = {}
@@ -273,21 +274,26 @@ class SandboxLeaseManager:
         binding = self._bindings_by_owner.pop(owner_id, None)
         if binding is None:
             return None, False
+        release_key = (binding.sandbox_id, binding.client)
         if request_release and binding.release_on_last:
             # Closing responsibility belongs to the sandbox lifecycle, not to
             # whichever holder happens to finish last. A normal owner may
             # leave while a fork/upload borrower is still using the client;
             # remember its close request until every holder is gone.
-            self._release_pending_by_sandbox.add(binding.sandbox_id)
+            self._release_pending_by_sandbox.add(release_key)
         owners = self._owners_by_sandbox.get(binding.sandbox_id)
         if owners is None:
-            release_provider = binding.sandbox_id in self._release_pending_by_sandbox
+            release_provider = release_key in self._release_pending_by_sandbox
             return binding, release_provider
         owners.discard(owner_id)
         if owners:
+            if binding.client is not None and not request_release and not any(self._bindings_by_owner[owner].client is binding.client for owner in owners):
+                self._release_pending_by_sandbox.discard(release_key)
             return binding, False
         self._owners_by_sandbox.pop(binding.sandbox_id, None)
-        release_provider = binding.sandbox_id in self._release_pending_by_sandbox
+        retired = {key for key in self._release_pending_by_sandbox if key[0] == binding.sandbox_id and key[1] is not binding.client}
+        self._release_pending_by_sandbox.difference_update(retired)
+        release_provider = release_key in self._release_pending_by_sandbox
         return binding, release_provider
 
     def _bind_locked(
@@ -298,8 +304,11 @@ class SandboxLeaseManager:
         *,
         release_on_last: bool,
         storage_candidate: object = None,
+        client: object | None = None,
     ) -> tuple[_LeaseBinding | None, bool]:
         self._require_provider_admission()
+        if self._uses_exact_clients() and (client is None or self._cleanup_client(sandbox_id) is not client):
+            raise SandboxClientUnavailableError(sandbox_id)
         if sandbox_id in self._cleanup_reservations:
             raise RuntimeError("Sandbox cleanup is in progress; acquire a fresh client")
         if sandbox_id in self._teardowns_by_sandbox:
@@ -313,11 +322,12 @@ class SandboxLeaseManager:
             # later encounter a fork-restored view, but must not lose its
             # responsibility to park the provider. A borrowed owner can be
             # upgraded when it later performs a normal acquisition.
-            if release_on_last and not existing.release_on_last:
+            if client is not existing.client or (release_on_last and not existing.release_on_last):
                 self._bindings_by_owner[owner_id] = _LeaseBinding(
                     sandbox_id=sandbox_id,
                     thread_key=key,
-                    release_on_last=True,
+                    release_on_last=existing.release_on_last or release_on_last,
+                    client=client,
                 )
             return None, False
 
@@ -330,6 +340,7 @@ class SandboxLeaseManager:
             sandbox_id=sandbox_id,
             thread_key=key,
             release_on_last=release_on_last,
+            client=client,
         )
         self._owners_by_sandbox.setdefault(sandbox_id, set()).add(owner_id)
 
@@ -341,6 +352,15 @@ class SandboxLeaseManager:
         check = getattr(type(self._provider), "_require_runtime_admission", None)
         if callable(check):
             check(self._provider)
+
+    def _uses_exact_clients(self) -> bool:
+        return getattr(self._provider, "requires_instance_bound_leases", False) is True
+
+    def _cleanup_client(self, sandbox_id):
+        # Resolve the private hook on the type so duck-typed providers retain
+        # their original get behavior.
+        lookup = getattr(type(self._provider), "_get_for_cleanup", None)
+        return lookup(self._provider, sandbox_id) if callable(lookup) else self._provider.get(sandbox_id)
 
     def _validate_storage_candidate(self, sandbox_id, key, *, allow_unscoped_borrow=False):
         if getattr(self._provider, "requires_chat_storage_validation", False) is not True:
@@ -360,7 +380,7 @@ class SandboxLeaseManager:
 
             raise BackingUnavailable("Chat client changed before holder binding")
 
-    def _release_unbound_acquire(self, sandbox_id: str) -> None:
+    def _release_unbound_acquire(self, sandbox_id: str, expected_client=None) -> None:
         """Undo a cancelled acquire when no admitted execution uses its result.
 
         The caller must still hold the serializer for the originating thread
@@ -368,12 +388,14 @@ class SandboxLeaseManager:
         another execution for the same thread cannot bind the sandbox between
         them.
         """
+        if self._uses_exact_clients() and (expected_client is None or self._cleanup_client(sandbox_id) is not expected_client):
+            return
         with self._metadata_lock:
             # An unbound/cancelled acquire still owns cleanup responsibility.
             # A fork may already have borrowed its client with release_on_last
             # disabled; preserve the request until that borrower also drains.
-            self._release_pending_by_sandbox.add(sandbox_id)
-        self._release_if_idle(sandbox_id)
+            self._release_pending_by_sandbox.add((sandbox_id, expected_client))
+        self._release_if_idle(sandbox_id, expected_client)
 
     @contextmanager
     def reserve_idle_teardown(self, sandbox_id: str) -> Iterator[bool]:
@@ -430,10 +452,11 @@ class SandboxLeaseManager:
         allow_unscoped_borrow: bool,
         storage_candidate: object = None,
         validate_storage: bool = False,
+        expected_client: object = None,
     ) -> tuple[_LeaseBinding | None, bool] | None:
         with self._observe_client_lifecycle(sandbox_id) as (observation, revision):
             sandbox = self._provider.get(sandbox_id) if allow_unscoped_borrow else self._provider.get_scoped(sandbox_id, thread_id=key[1], user_id=key[0])
-            if sandbox is None:
+            if sandbox is None or (expected_client is not None and sandbox is not expected_client):
                 return None
             if validate_storage:
                 # Storage Spaces validate the live client's incarnation before
@@ -447,15 +470,20 @@ class SandboxLeaseManager:
                 # lookup from a parent finishing teardown before this bind.
                 if observation.revision != revision:
                     return None
-                return self._bind_locked(owner_id, sandbox_id, key, release_on_last=release_on_last, storage_candidate=storage_candidate)
+                return self._bind_locked(owner_id, sandbox_id, key, release_on_last=release_on_last, storage_candidate=storage_candidate, client=sandbox if self._uses_exact_clients() else None)
 
-    def _release_if_idle(self, sandbox_id: str) -> None:
+    def _release_if_idle(self, sandbox_id: str, expected_client=None) -> None:
         with self.reserve_idle_teardown(sandbox_id) as reserved:
             if not reserved:
                 return
             with self._metadata_lock:
-                self._release_pending_by_sandbox.discard(sandbox_id)
-            self._provider.release(sandbox_id)
+                self._release_pending_by_sandbox.discard((sandbox_id, expected_client))
+            if expected_client is not None and self._cleanup_client(sandbox_id) is not expected_client:
+                return
+            if expected_client is not None:
+                self._provider._release_for_lease(sandbox_id, expected_client)
+            else:
+                self._provider.release(sandbox_id)
 
     def _active_owner_binding(
         self,
@@ -478,7 +506,8 @@ class SandboxLeaseManager:
             return None
         if existing.thread_key != key:
             raise RuntimeError(f"Sandbox lease owner {owner_id!r} cannot move between thread identities")
-        if self._provider.get(existing.sandbox_id) is not None:
+        available = self._provider.get(existing.sandbox_id)
+        if available is not None and (existing.client is None or available is existing.client):
             try:
                 if validate_storage:
                     token = self._validate_storage_candidate(existing.sandbox_id, key, allow_unscoped_borrow=allow_unscoped_borrow)
@@ -489,20 +518,23 @@ class SandboxLeaseManager:
                     self._require_provider_admission()
                     if validate_storage:
                         self._check_storage_candidate(token)
-                    if self._bindings_by_owner.get(owner_id) != existing:
+                    if self._bindings_by_owner.get(owner_id) is not existing:
                         raise RuntimeError("Sandbox holder changed during storage admission")
+                    if existing.client is not None and self._cleanup_client(existing.sandbox_id) is not existing.client:
+                        raise SandboxClientUnavailableError(existing.sandbox_id)
                     if release_on_last and not existing.release_on_last:
                         self._bindings_by_owner[owner_id] = _LeaseBinding(
                             sandbox_id=existing.sandbox_id,
                             thread_key=existing.thread_key,
                             release_on_last=True,
+                            client=existing.client,
                         )
                 return existing.sandbox_id
 
         if validate_storage:
             removed, release_provider = self._discard_missing_owner_binding(owner_id, key)
             if removed is not None and release_provider:
-                self._provider.release(removed.sandbox_id)
+                self._release_if_idle(removed.sandbox_id, removed.client)
         return None
 
     def _discard_missing_owner_binding(self, owner_id, key):
@@ -512,10 +544,11 @@ class SandboxLeaseManager:
             return None, False
         if existing.thread_key != key:
             raise RuntimeError("Sandbox lease owner cannot move between thread identities")
-        if self._provider.get(existing.sandbox_id) is not None:
+        available = self._provider.get(existing.sandbox_id)
+        if available is not None and (existing.client is None or available is existing.client):
             return None, False
         with self._metadata_lock:
-            if self._bindings_by_owner.get(owner_id) == existing:
+            if self._bindings_by_owner.get(owner_id) is existing:
                 return self._remove_binding_locked(owner_id, request_release=False)
         return None, False
 
@@ -533,10 +566,12 @@ class SandboxLeaseManager:
                     binding = self._bindings_by_owner.get(owner_id)
                     if binding is None or binding.sandbox_id != sandbox_id or binding.thread_key != key:
                         raise RuntimeError("Sandbox holder changed during storage admission")
+                    if binding.client is not None and self._cleanup_client(sandbox_id) is not binding.client:
+                        raise SandboxClientUnavailableError(sandbox_id)
                 return sandbox_id
         removed, release_provider = self._discard_missing_owner_binding(owner_id, key)
         if removed is not None and release_provider:
-            await run_sync_lifecycle_operation(self._provider.release, removed.sandbox_id)
+            await run_sync_lifecycle_operation(self._release_if_idle, removed.sandbox_id, removed.client)
         return None
 
     def _acquire_and_bind(
@@ -549,19 +584,22 @@ class SandboxLeaseManager:
         release_on_last: bool,
     ) -> str:
         sandbox_id = self._provider.acquire(thread_id, user_id=user_id)
+        client = self._cleanup_client(sandbox_id) if self._uses_exact_clients() else None
         try:
+            if self._uses_exact_clients() and client is None:
+                raise SandboxClientUnavailableError(sandbox_id)
             # Observe after acquire: its own inline replacement may legitimately
             # have torn down the old generation with this same logical id.
             token = self._validate_storage_candidate(sandbox_id, key)
-            binding = self._bind_live_client(owner_id, sandbox_id, key, release_on_last=release_on_last, allow_unscoped_borrow=True, storage_candidate=token)
+            binding = self._bind_live_client(owner_id, sandbox_id, key, release_on_last=release_on_last, allow_unscoped_borrow=True, storage_candidate=token, expected_client=client)
             if binding is None:
                 raise SandboxClientUnavailableError(sandbox_id)
             previous, release_previous = binding
         except BaseException:
-            self._release_unbound_acquire(sandbox_id)
+            self._release_unbound_acquire(sandbox_id, client)
             raise
         if release_previous and previous is not None:
-            self._release_if_idle(previous.sandbox_id)
+            self._release_if_idle(previous.sandbox_id, previous.client)
         return sandbox_id
 
     async def _acquire_and_bind_async(
@@ -573,15 +611,19 @@ class SandboxLeaseManager:
         *,
         release_on_last: bool,
     ) -> str:
-        acquire_task = asyncio.create_task(self._provider.acquire_async(thread_id, user_id=user_id))
+        async def acquire_candidate():
+            sandbox_id = await self._provider.acquire_async(thread_id, user_id=user_id)
+            return sandbox_id, self._cleanup_client(sandbox_id) if self._uses_exact_clients() else None
+
+        acquire_task = asyncio.create_task(acquire_candidate())
         try:
-            sandbox_id = await asyncio.shield(acquire_task)
+            sandbox_id, client = await asyncio.shield(acquire_task)
         except asyncio.CancelledError as cancellation:
             # Provider implementations commonly offload container startup to a
             # worker thread, which cannot be stopped by cancelling the awaiter.
             # Reconcile the result before relinquishing the serializer.
             try:
-                sandbox_id = await _drain_task_after_cancellation(acquire_task)
+                sandbox_id, client = await _drain_task_after_cancellation(acquire_task)
             except Exception:
                 logger.warning(
                     "Cancelled sandbox acquire failed during reconciliation",
@@ -592,6 +634,7 @@ class SandboxLeaseManager:
                 asyncio.to_thread(
                     self._release_unbound_acquire,
                     sandbox_id,
+                    client,
                 )
             )
             try:
@@ -603,18 +646,21 @@ class SandboxLeaseManager:
                 )
             raise cancellation
         try:
+            if self._uses_exact_clients() and client is None:
+                raise SandboxClientUnavailableError(sandbox_id)
             token = await self._validate_storage_candidate_async(sandbox_id, key)
-            binding = self._bind_live_client(owner_id, sandbox_id, key, release_on_last=release_on_last, allow_unscoped_borrow=True, storage_candidate=token)
+            binding = self._bind_live_client(owner_id, sandbox_id, key, release_on_last=release_on_last, allow_unscoped_borrow=True, storage_candidate=token, expected_client=client)
             if binding is None:
                 raise SandboxClientUnavailableError(sandbox_id)
             previous, release_previous = binding
         except BaseException:
-            await run_sync_lifecycle_operation(self._release_unbound_acquire, sandbox_id)
+            await run_sync_lifecycle_operation(self._release_unbound_acquire, sandbox_id, client)
             raise
         if release_previous and previous is not None:
             await run_sync_lifecycle_operation(
                 self._release_if_idle,
                 previous.sandbox_id,
+                previous.client,
             )
         return sandbox_id
 
@@ -636,6 +682,7 @@ class SandboxLeaseManager:
         key = self._thread_key(thread_id, user_id)
         with self._serializer.hold(key):
             token = self._validate_storage_candidate(sandbox_id, key)
+            client = self._provider.get_scoped(sandbox_id, thread_id=thread_id, user_id=user_id) if self._uses_exact_clients() else None
             with self._metadata_lock:
                 previous, release_previous = self._bind_locked(
                     owner_id,
@@ -643,9 +690,10 @@ class SandboxLeaseManager:
                     key,
                     release_on_last=release_on_last,
                     storage_candidate=token,
+                    client=client,
                 )
             if release_previous and previous is not None:
-                self._release_if_idle(previous.sandbox_id)
+                self._release_if_idle(previous.sandbox_id, previous.client)
 
     async def retain_async(
         self,
@@ -660,6 +708,7 @@ class SandboxLeaseManager:
         key = self._thread_key(thread_id, user_id)
         async with self._serializer.hold_async(key):
             token = await self._validate_storage_candidate_async(sandbox_id, key)
+            client = self._provider.get_scoped(sandbox_id, thread_id=thread_id, user_id=user_id) if self._uses_exact_clients() else None
             with self._metadata_lock:
                 previous, release_previous = self._bind_locked(
                     owner_id,
@@ -667,11 +716,13 @@ class SandboxLeaseManager:
                     key,
                     release_on_last=release_on_last,
                     storage_candidate=token,
+                    client=client,
                 )
             if release_previous and previous is not None:
                 await run_sync_lifecycle_operation(
                     self._release_if_idle,
                     previous.sandbox_id,
+                    previous.client,
                 )
 
     def acquire(
@@ -734,7 +785,7 @@ class SandboxLeaseManager:
             if binding is not None:
                 previous, release_previous = binding
                 if release_previous and previous is not None:
-                    self._release_if_idle(previous.sandbox_id)
+                    self._release_if_idle(previous.sandbox_id, previous.client)
                 return sandbox_id
 
             return self._acquire_and_bind(
@@ -812,13 +863,22 @@ class SandboxLeaseManager:
                 except SandboxClientUnavailableError:
                     pass
                 else:
-                    binding = self._bind_live_client(owner_id, sandbox_id, key, release_on_last=release_on_last, allow_unscoped_borrow=allow_unscoped_borrow, storage_candidate=token)
+                    binding = self._bind_live_client(
+                        owner_id,
+                        sandbox_id,
+                        key,
+                        release_on_last=release_on_last,
+                        allow_unscoped_borrow=allow_unscoped_borrow,
+                        storage_candidate=token,
+                        expected_client=sandbox if self._uses_exact_clients() else None,
+                    )
             if binding is not None:
                 previous, release_previous = binding
                 if release_previous and previous is not None:
                     await run_sync_lifecycle_operation(
                         self._release_if_idle,
                         previous.sandbox_id,
+                        previous.client,
                     )
                 return sandbox_id
 
@@ -840,7 +900,9 @@ class SandboxLeaseManager:
             with self._metadata_lock:
                 if self._bindings_by_owner.get(owner_id) is not binding:
                     return
-            sandbox = self._provider.get(binding.sandbox_id)
+            sandbox = self._cleanup_client(binding.sandbox_id) if binding.client is not None else self._provider.get(binding.sandbox_id)
+            if binding.client is not None and sandbox is not binding.client:
+                return
             if sandbox is None:
                 raise SandboxNotFoundError("Sandbox unavailable during cancellation", sandbox_id=binding.sandbox_id)
             cancel = getattr(sandbox, "cancel_command_scope", None)
@@ -862,24 +924,22 @@ class SandboxLeaseManager:
         with self._serializer.hold(binding.thread_key):
             with self._metadata_lock:
                 current = self._bindings_by_owner.get(owner_id)
-                if current is None:
+                if current is None or (binding.client is not None and current.client is not binding.client):
                     return
                 binding = current
+            sandbox = self._cleanup_client(binding.sandbox_id)
+            current_client = binding.client is None or sandbox is binding.client
             try:
-                # Only lease cleanup may use this hook. Resolve it on the type
-                # so duck-typed providers retain their original get behavior.
-                lookup = getattr(type(self._provider), "_get_for_cleanup", None)
-                sandbox = lookup(self._provider, binding.sandbox_id) if callable(lookup) else self._provider.get(binding.sandbox_id)
-                if sandbox is not None:
+                if sandbox is not None and current_client:
                     sandbox.release_command_scope(owner_id)
             finally:
                 # Scope cleanup still uses the client: keep the holder until
                 # it drains, then atomically decide whether parking is pending.
                 with self._metadata_lock:
-                    binding, release_provider = self._remove_binding_locked(owner_id)
+                    binding, release_provider = self._remove_binding_locked(owner_id, request_release=current_client)
                 if release_provider:
                     assert binding is not None
-                    self._release_if_idle(binding.sandbox_id)
+                    self._release_if_idle(binding.sandbox_id, binding.client)
 
     async def release_async(self, owner_id: str) -> None:
         """Release a lease without blocking the caller's event loop."""
@@ -898,6 +958,19 @@ class SandboxLeaseManager:
                 )
                 raise cancellation
             raise cancellation
+
+    def get_bound_client(self, owner_id: str, sandbox_id: str):
+        """Look up only the published client held by this execution."""
+        if not self._uses_exact_clients():
+            return self._provider.get(sandbox_id)
+        with self._metadata_lock:
+            binding = self._bindings_by_owner.get(owner_id)
+        if binding is None or binding.sandbox_id != sandbox_id or binding.client is None:
+            return None
+        if self._provider.get(sandbox_id) is not binding.client:
+            return None
+        with self._metadata_lock:
+            return binding.client if self._bindings_by_owner.get(owner_id) is binding else None
 
     def binding_for(self, owner_id: str) -> str | None:
         """Return the sandbox bound to an owner; intended for diagnostics/tests."""
@@ -936,7 +1009,7 @@ def current_cleanup_reservation(provider, sandbox_id):
     return token
 
 
-def cleanup_unheld_sandbox(provider: SandboxProvider, sandbox_id: str, cleanup: Callable[[], None], *, defer_release: bool = True) -> bool:
+def cleanup_unheld_sandbox(provider: SandboxProvider, sandbox_id: str, cleanup: Callable[[], None], *, defer_release: bool = True, expected_client: object | None = None) -> bool:
     """Fence failed admission cleanup against process-local holder binding.
 
     Callers also retain their provider acquisition serializer and check the
@@ -945,12 +1018,15 @@ def cleanup_unheld_sandbox(provider: SandboxProvider, sandbox_id: str, cleanup: 
     concurrent holder; metadata is never held across ownership or Docker I/O.
     """
     manager = get_sandbox_lease_manager(provider)
+    exact = manager._uses_exact_clients()
+    if defer_release and exact and expected_client is None:
+        expected_client = manager._cleanup_client(sandbox_id)
     with manager._metadata_lock:
         if manager._owners_by_sandbox.get(sandbox_id):
             # A failed acquire never established a normal releasing owner.
             # Even a purely borrowed holder must finish the deferred cleanup.
-            if defer_release:
-                manager._release_pending_by_sandbox.add(sandbox_id)
+            if defer_release and (not exact or expected_client is not None and manager._cleanup_client(sandbox_id) is expected_client):
+                manager._release_pending_by_sandbox.add((sandbox_id, expected_client if exact else None))
             return False
         if sandbox_id in manager._cleanup_reservations:
             return False

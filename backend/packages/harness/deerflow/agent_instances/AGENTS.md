@@ -237,8 +237,14 @@ accepts historical containment. Caller-owned live-run snapshots require coordina
 existing AIO SDK. Address immutable Docker IDs, not container IPs. Drain preparation
 and closure across cancellation; unknown outcomes retain native intents. SDK closure,
 leases and ordinary completion never fence or replace physical writers. Each run
-gets its own `InstanceSandboxProvider`, and the sandbox middleware binds a lease on
-every agent turn, so `close()` discards that provider's lease manager. Children
+keeps its captured attachment through cancellation and completion. After an
+uncertain SDK outcome, model and tool admission require verified liveness of
+that exact attachment. If work stops after a submitted command lost its receipt,
+the run reports `workspace-outcome-unverified` even after a confirmed closure.
+Other fenced runs report the recorded closure reason. Only the registry
+reaper or a holder of the current attachment may deliver its queued recycle.
+Each run gets its own `InstanceSandboxProvider`, and the sandbox middleware binds
+a lease on every agent turn, so `close()` discards that provider's lease manager. Children
 inherit the full Home mount; tool filtering is not a narrower filesystem boundary.
 An external operator closure needs exact historical fenced SQL plus canonical host
 containment before replacement. Recheck its actor, incarnation, host, CID and full

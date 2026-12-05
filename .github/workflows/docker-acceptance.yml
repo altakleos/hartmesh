@@ -60,10 +60,12 @@ jobs:
           docker pull python:3.12-slim
           writer_ref=$(docker image inspect --format '{{index .RepoDigests 0}}' python:3.12-slim)
           echo "HARTMESH_STORAGE_WRITER_IMAGE=$writer_ref" >> "$GITHUB_ENV"
-      - name: Prepare pinned instance AIO image
+      - name: Prepare pinned Compose AIO and relay images
         run: |
           instance_image=$(backend/.venv/bin/python -c 'import yaml; print(yaml.safe_load(open("deploy/compose/config.yaml", encoding="utf-8"))["sandbox"]["image"])')
+          relay_image=$(backend/.venv/bin/python -c 'import yaml; print(yaml.safe_load(open("deploy/compose/config.yaml", encoding="utf-8"))["sandbox"]["network"]["proxy_image"])')
           docker pull "$instance_image"
+          docker pull "$relay_image"
           echo "HARTMESH_INSTANCE_AIO_IMAGE=$instance_image" >> "$GITHUB_ENV"
       - name: Qualify actual disk, inode, staging and native view limits
         working-directory: backend
@@ -74,7 +76,7 @@ jobs:
             HARTMESH_REQUIRE_MANAGED_STORAGE=1 HARTMESH_STORAGE_WRITER_IMAGE="$HARTMESH_STORAGE_WRITER_IMAGE" \
             HARTMESH_INSTANCE_AIO_IMAGE="$HARTMESH_INSTANCE_AIO_IMAGE" \
             TMPDIR="$task_tmp" "$PWD/.venv/bin/python" -m pytest \
-            tests/test_storage_spaces_volume_native.py tests/test_native_create_withdrawal_docker.py \
+            tests/test_storage_spaces_volume_native.py tests/test_native_create_withdrawal_docker.py tests/test_compose_sandbox_recovery_docker.py \
             --maxfail=1 -q --tb=short --basetemp="$task_tmp/fixtures" --junitxml="$task_tmp/native.xml"
           python - "$task_tmp/native.xml" <<'PY'
           import sys
@@ -82,7 +84,17 @@ jobs:
           tree = ET.parse(sys.argv[1])
           cases = tree.findall(".//testcase")
           names = [case.get("name") for case in cases]
-          required = {'test_agent_two_chats_use_one_qualified_home_with_real_aio_protocol', 'test_host_containment_removes_the_real_container_and_the_next_run_attaches_afresh', 'test_scheduled_trim_preserves_reserved_images_and_unprotected_control_loses_allocation', 'test_prepare_restores_a_trimmed_image_and_keeps_its_files', 'test_a_real_partial_set_goes_and_the_owner_can_start_again', 'test_a_real_leftover_is_removed_by_the_census[networks]', 'test_a_real_leftover_is_removed_by_the_census[relay-and-networks]'}
+          required = {
+              'test_agent_two_chats_use_one_qualified_home_with_real_aio_protocol',
+              'test_host_containment_removes_the_real_container_and_the_next_run_attaches_afresh',
+              'test_compose_aio_recovers_stored_chat_without_replaying_interrupted_command[open]',
+              'test_compose_aio_recovers_stored_chat_without_replaying_interrupted_command[managed-allowlist]',
+              'test_scheduled_trim_preserves_reserved_images_and_unprotected_control_loses_allocation',
+              'test_prepare_restores_a_trimmed_image_and_keeps_its_files',
+              'test_a_real_partial_set_goes_and_the_owner_can_start_again',
+              'test_a_real_leftover_is_removed_by_the_census[networks]',
+              'test_a_real_leftover_is_removed_by_the_census[relay-and-networks]',
+          }
           assert len(names) == len(set(names)) and required <= set(names), "Required native storage cases were not collected exactly once"
           assert len(cases) >= 30, "Required managed-storage, trim and instance AIO cases were not collected"
           assert not tree.findall(".//skipped"), "Managed-storage merge qualification cannot skip"

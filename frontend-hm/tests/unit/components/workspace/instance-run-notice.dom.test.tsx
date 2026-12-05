@@ -77,6 +77,29 @@ test.each([
   expect(screen.getByRole("alert").textContent).toBe(sentence);
   expect(screen.queryByText(/PRIVATE/)).toBeNull();
 });
+test.each([
+  [
+    "en-US",
+    "Check its saved files or the service it used before running it again.",
+  ],
+  ["zh-CN", "请先检查已保存的文件或命令使用的服务，再决定是否重新运行。"],
+] as const)(
+  "explains how to verify an uncertain command in %s",
+  (locale, guidance) => {
+    show(
+      {
+        name: "ExecutionUnavailable",
+        reason: "execution-unavailable",
+        executionReason: "workspace-outcome-unverified",
+      },
+      {},
+      locale,
+    );
+    expect(screen.getByRole("alert").textContent).toContain(guidance);
+    expect(screen.queryByRole("link")).toBeNull();
+  },
+);
+
 test("full files name only what each reader can do, and never a support link", () => {
   const copy = enUS.synths.refusals["files-full"];
   for (const [detail, sentence] of [

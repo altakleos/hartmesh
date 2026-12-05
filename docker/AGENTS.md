@@ -15,6 +15,19 @@ Its rules and host commands sit in `backend/tests/_compose_upgrade_rehearsal.py`
 `backend/tests/test_upgrade_rehearsal_contract.py` checks them and the workflow without
 Docker. See [upgrade rehearsal](../RELEASING.md#upgrade-rehearsal).
 
+The Docker acceptance job runs ordinary recovery against the pinned Compose AIO
+image in open mode and with the default allowlist relay. The command fsyncs one
+effect before Docker removes its original full ID. Keep the receipt unknown and
+require fresh admission before using the stored files. The hosted allowlist
+case binds a verified ext4 backing and holds the real pool owner and native
+journal. When the missing primary leaves its relay and networks, keep their
+custody and report the incomplete cleanup. The fixture removes only previously
+captured original IDs and checks their absence before qualifying a fresh owner
+on the same journal and reading the saved files. The native withdrawal cases
+also exercise the startup census's removal of unclaimed relay and network
+leftovers. The resident cases qualify synth Home containment and replacement.
+[Operator qualification](../deploy/compose/README.md#storage-and-agents).
+
 ```bash
 cd backend && python -m pytest tests -q -k "nginx or compose or sigterm"
 ```

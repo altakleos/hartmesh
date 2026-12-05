@@ -8,6 +8,7 @@ import pytest
 from agent_sandbox.core.api_error import ApiError
 
 from deerflow.community.aio_sandbox.aio_sandbox import AioSandbox, _ScopedShellSession
+from deerflow.sandbox.command_scope import command_owner
 
 
 @pytest.fixture
@@ -20,6 +21,126 @@ def sandbox():
 
 def completed(output="/test\n/test/file\n\n__DF_FIND_STATUS__:0\n"):
     return SimpleNamespace(data=SimpleNamespace(output=output, exit_code=0, status="completed"))
+
+
+@pytest.mark.parametrize("plane", ["default-shell", "scoped-shell", "bash"])
+@pytest.mark.parametrize("receipt", ["unreadable", "empty", "connection-lost", 500, 502, 503, 504])
+def test_lost_command_receipt_reports_unknown_without_replaying_effect(sandbox, plane, receipt):
+    effects = []
+
+    def dispatch(**kwargs):
+        effects.append(kwargs["command"])
+        if receipt == "unreadable":
+            raise ApiError(status_code=200, body="incomplete response")
+        if receipt == "connection-lost":
+            raise httpx.ReadError("connection lost")
+        if isinstance(receipt, int):
+            raise ApiError(status_code=receipt, body="result could not be returned")
+        return SimpleNamespace(data=None)
+
+    if plane == "bash":
+        sandbox._client.bash.exec.side_effect = dispatch
+        result = sandbox.execute_command("produce result", env={"REQUEST_VALUE": "example"})
+    else:
+        sandbox._client.shell.exec_command.side_effect = dispatch
+        if plane == "scoped-shell":
+            result = sandbox.execute_command_in_scope("produce result", scope_id="task")
+        else:
+            result = sandbox.execute_command("produce result")
+
+    assert len(effects) == 1
+    assert "unknown" in result and "not retried" in result and "Check" in result
+    assert sandbox.execution_outcome_uncertain
+    assert sandbox.command_outcome_uncertain
+    assert sandbox.runtime_recovery_required
+
+
+def test_authorization_error_does_not_make_command_outcome_unknown(sandbox):
+    sandbox._client.shell.exec_command.side_effect = ApiError(status_code=403, body="Forbidden")
+    result = sandbox.execute_command("produce result")
+    assert "unknown" not in result
+    assert not sandbox.execution_outcome_uncertain
+    assert not sandbox.command_outcome_uncertain
+    assert not sandbox.runtime_recovery_required
+
+
+@pytest.mark.parametrize(
+    ("plane", "poll"),
+    [
+        ("default-shell", "wait_for_process"),
+        ("default-shell", "view"),
+        ("scoped-shell", "wait_for_process"),
+        ("scoped-shell", "view"),
+        ("owned-shell", "wait_for_process"),
+        ("owned-shell", "view"),
+        ("owned-bash", "output"),
+    ],
+)
+@pytest.mark.parametrize("error", [httpx.ConnectError("poll endpoint unavailable"), ApiError(status_code=200, body="unreadable poll")])
+def test_poll_failure_after_acceptance_is_unknown(sandbox, plane, poll, error):
+    effects = []
+
+    def dispatch(**kwargs):
+        effects.append(kwargs["command"])
+        return SimpleNamespace(data=SimpleNamespace(status="running", command_id="accepted"))
+
+    if plane == "owned-bash":
+        sandbox.supports_command_cancellation = True
+        sandbox._client.bash.exec.side_effect = dispatch
+        getattr(sandbox._client.bash, poll).side_effect = error
+        with command_owner(sandbox, "task"):
+            result = sandbox.execute_command("produce result", env={"REQUEST_VALUE": "example"})
+    else:
+        sandbox._client.shell.exec_command.side_effect = dispatch
+        sandbox._client.shell.wait_for_process.return_value = SimpleNamespace(data=SimpleNamespace(status="completed"))
+        getattr(sandbox._client.shell, poll).side_effect = error
+        if plane == "scoped-shell":
+            result = sandbox.execute_command_in_scope("produce result", scope_id="task")
+        elif plane == "owned-shell":
+            sandbox.supports_command_cancellation = True
+            with command_owner(sandbox, "task"):
+                result = sandbox.execute_command("produce result")
+        else:
+            result = sandbox.execute_command("produce result")
+
+    assert len(effects) == 1
+    assert "unknown" in result and "Check" in result
+    assert sandbox.command_outcome_uncertain
+
+
+@pytest.mark.parametrize("plane", ["default-shell", "scoped-shell", "bash"])
+@pytest.mark.parametrize("replacing", [False, True])
+def test_connection_failure_during_session_setup_does_not_claim_lost_command(sandbox, plane, replacing):
+    shell = sandbox._client.shell if plane != "bash" else sandbox._client.bash
+    failure = httpx.ConnectError("connection refused")
+    shell.create_session.side_effect = [None, failure] if replacing else failure
+    dispatch = shell.exec if plane == "bash" else shell.exec_command
+    dispatch.side_effect = ApiError(status_code=404, body={"message": "Session not found"})
+    if plane == "bash":
+        result = sandbox.execute_command("produce result", env={"REQUEST_VALUE": "example"})
+    elif plane == "scoped-shell":
+        result = sandbox.execute_command_in_scope("produce result", scope_id="task")
+    else:
+        result = sandbox.execute_command("produce result")
+
+    assert dispatch.call_count == int(replacing)
+    assert "unknown" not in result
+    assert not sandbox.command_outcome_uncertain
+
+
+def test_cleanup_uncertainty_is_distinct_from_command_uncertainty(sandbox):
+    sandbox._client.shell.cleanup_session.side_effect = httpx.ReadError("cleanup receipt lost")
+    assert sandbox._cleanup_session_best_effort(sandbox._client, "session", context="test") is False
+    assert sandbox.execution_outcome_uncertain
+    assert not sandbox.command_outcome_uncertain
+
+
+def test_mutable_runtime_client_requires_verification_before_another_dispatch(sandbox):
+    sandbox._guard_mutable_runtime_endpoint = True
+    sandbox.require_runtime_recovery()
+    assert "needs verification" in sandbox.execute_command("produce result")
+    sandbox._client.shell.create_session.assert_not_called()
+    sandbox._client.shell.exec_command.assert_not_called()
 
 
 @pytest.mark.parametrize("session_id", [None, "old-session"])
@@ -111,14 +232,13 @@ def test_command_transport_failure_fences_without_replay(sandbox, scoped, error_
 
 
 @pytest.mark.parametrize("scoped", [False, True])
-@pytest.mark.parametrize("missing", [False, True])
-def test_replacement_transport_failure_is_cleaned_up_without_third_attempt(sandbox, scoped, missing):
+def test_replacement_transport_failure_is_cleaned_up_without_third_attempt(sandbox, scoped):
     client = sandbox._client
     sandbox._default_shell_corrupted = True
     sandbox._recovery_session_id = "default-session"
     sandbox._scoped_shell_sessions["task"] = _ScopedShellSession(session_id="scoped-session")
-    first = ApiError(status_code=404, body={"message": "Session not found"}) if missing else completed("'ErrorObservation' object has no attribute 'exit_code'")
-    client.shell.exec_command.side_effect = [first, httpx.RemoteProtocolError("connection dropped during recovery")]
+    missing_session = ApiError(status_code=404, body={"message": "Session not found"})
+    client.shell.exec_command.side_effect = [missing_session, httpx.RemoteProtocolError("connection dropped during recovery")]
     result = sandbox.execute_command_in_scope("echo test", scope_id="task") if scoped else sandbox.execute_command("echo test")
     assert "unknown" in result
     assert "not retried" in result
