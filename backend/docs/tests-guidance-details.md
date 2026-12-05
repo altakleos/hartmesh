@@ -48,6 +48,11 @@ wiring through AST only; case 27 must still kill its in-flight attempt.
 
 ## Compose instance acceptance
 
+The signed browser lane runs both choices in `test_compose_edited_approval.py`.
+Correlate the network card and the browser's answer in thread history with the
+relay's decision and the sandbox artifact. Reopening the conversation and
+sending a follow-up must preserve the replacement and the original effect count.
+
 The signed `bundle-default` dispatch runs `test_compose_personal_senders.py` through ingress.
 It records per-member provider counts, run receipts and running image revisions. The ordinary
 27-case suite uses `HARTMESH_REQUIRE_BUNDLE_INSTANCES=1`.

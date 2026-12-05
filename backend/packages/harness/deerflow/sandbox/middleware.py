@@ -6,7 +6,7 @@ from functools import partial
 from typing import TYPE_CHECKING, Any, override
 
 from langchain.agents import AgentState
-from langchain.agents.middleware import AgentMiddleware
+from langchain.agents.middleware import AgentMiddleware, hook_config
 from langchain.agents.middleware.types import ModelCallResult, ModelRequest, ModelResponse
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.graph import END
@@ -51,6 +51,7 @@ logger = logging.getLogger(__name__)
 NETWORK_POLICY_HUMAN_INPUT_SOURCE = "sandbox_network"
 _NETWORK_POLICY_DECISIONS = frozenset({"deny", "allow_temporary", "allow_sandbox"})
 _NETWORK_NOTICE_ID_PREFIX = "sandbox-network:"
+_RUN_NETWORK_NOTICE = "_sandbox_network_notice"
 
 
 def _result_messages(result: ToolMessage | Command) -> list:
@@ -90,6 +91,20 @@ def _is_network_notice(message: object) -> bool:
         return False
     human_input = message.artifact.get("human_input")
     return isinstance(human_input, Mapping) and human_input.get("source") == NETWORK_POLICY_HUMAN_INPUT_SOURCE and message.id == f"{_NETWORK_NOTICE_ID_PREFIX}{human_input.get('request_id')}"
+
+
+def _has_pending_network_notice(state: dict, runtime: Runtime) -> bool:
+    # Only the in-process provider path can put the ToolMessage in run context.
+    notice = (runtime.context or {}).get(_RUN_NETWORK_NOTICE)
+    if not isinstance(notice, ToolMessage):
+        return False
+    # Parallel calls may append ordinary tool results after the card.
+    for message in reversed(state.get("messages", [])):
+        if not isinstance(message, ToolMessage):
+            break
+        if message.id == notice.id and _is_network_notice(message):
+            return True
+    return False
 
 
 def _fold_network_notices(request: ModelRequest) -> ModelRequest:
@@ -623,14 +638,20 @@ class SandboxMiddleware(AgentMiddleware[SandboxMiddlewareState]):
         return await super().abefore_agent(state, runtime)
 
     @override
+    @hook_config(can_jump_to=["end"])
     def before_model(self, state: SandboxMiddlewareState, runtime: Runtime) -> dict | None:
+        if _has_pending_network_notice(state, runtime):
+            return {"jump_to": "end"}
         # LangChain registers both halves of this hook as one graph node. An
         # async-only override would make compiled invoke()/stream() fail even
         # with prewarm disabled. Sync runs retain ordinary lazy acquisition.
         return super().before_model(state, runtime)
 
     @override
+    @hook_config(can_jump_to=["end"])
     async def abefore_model(self, state: SandboxMiddlewareState, runtime: Runtime) -> dict | None:
+        if _has_pending_network_notice(state, runtime):
+            return {"jump_to": "end"}
         # This deliberately starts but does not await acquisition. The model's
         # first response then overlaps Docker startup; the first sandbox tool
         # claims the same task through ensure_sandbox_initialized_async().
@@ -893,6 +914,10 @@ class SandboxMiddleware(AgentMiddleware[SandboxMiddlewareState]):
                 }
             },
         )
+        # Command.goto adds a destination. The compiled tools-to-model edge
+        # also runs, so stop that edge in before_model using this run's notice.
+        if request.runtime.context is not None:
+            request.runtime.context[_RUN_NETWORK_NOTICE] = message
         # The call's own result stays first; the notice with its card is last.
         update: dict = {"messages": [*result_messages, message], "sandbox": {"sandbox_id": sandbox_id}}
         if isinstance(result, Command) and isinstance(result.update, dict):

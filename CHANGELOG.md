@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.2.0+hartmesh.100] - 2026-12-05
+
+### Edited messages and sandbox network approval
+
+- When an edited chat message needs network access, the sandbox approval card
+  stays available after refresh. The agent ends its turn at the card.
+- Answering the current card continues the edited conversation once. A second
+  tab holding an old card cannot use it to repeat that continuation.
+- Rolling back the conversation after the sandbox records a decision preserves
+  that decision even when the earlier card returns to the conversation.
+
+### Schema changes
+
+None. Existing conversations and network decisions use the same stored
+format. Rolling back to .99 restores its earlier handling of pending cards.
+
 ## [2.2.0+hartmesh.99] - 2026-12-05
 
 ### Files in queued web messages

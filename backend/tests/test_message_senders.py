@@ -241,6 +241,32 @@ async def test_without_a_stamp_the_requester_of_its_run_sent_it_and_a_copied_mes
 
 
 @pytest.mark.asyncio
+async def test_a_shared_network_card_stays_open_for_its_owner_after_a_participant_is_refused(case):
+    from _edited_approval_gateway import answer_body
+    from test_agent_network_policy import agent_context, blocked_tool
+
+    chat = await case.conversation(ALICE)
+    assert (await case.add(ALICE, chat, BOB)).is_success
+    assert (await case.add(ALICE, chat, CAROL)).is_success
+    _, _, result = blocked_tool(agent_context())
+    notice = result.update["messages"][-1]
+    card = notice.artifact["human_input"]
+    # The actual instance middleware issued the owner's two-option card.
+    await _write_checkpoint(case.app.state.checkpointer, chat, str(uuid6()), [HumanMessage(content="Check the itinerary", additional_kwargs=stamp(ALICE)), notice], step=1)
+    assert (await case.leave(CAROL, chat)).is_success
+    grant = answer_body(card, "allow_temporary")
+    assert (await send(case, CAROL, chat, grant)).status_code == 404
+    refused = await send(case, BOB, chat, grant)
+    assert (refused.status_code, refused.json().get("reason")) == (403, "not-owner")
+    assert case.inputs == []
+    # These are two independent admission checks: the recording worker leaves
+    # its checkpoint intact. The served suite covers the actual first-writer effect.
+    assert (await send(case, BOB, chat, answer_body(card, "deny"))).status_code == 200
+    assert (await send(case, ALICE, chat, grant)).status_code == 200
+    assert [item["messages"][0].additional_kwargs["sender_id"] for item in case.inputs] == ["bob", "alice"]
+
+
+@pytest.mark.asyncio
 async def test_only_the_person_who_sent_a_message_prepares_its_edit_or_another_answer_to_it(case):
     chat, _base, _root = await two_people(case)
     prepared = {}

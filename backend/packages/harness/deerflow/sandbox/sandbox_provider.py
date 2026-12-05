@@ -216,6 +216,10 @@ class SandboxProvider(ABC):
             sandbox_id,
         )
 
+    def network_policy_request_pending(self, sandbox_id: str, request_id: str) -> bool | None:
+        """Whether the surfaced request can receive its first decision, or None without a policy receipt reader."""
+        return None
+
     def decide_network_policy_request(self, sandbox_id: str, request_id: str, decision: str) -> bool:
         """Apply a user decision to one trusted-proxy event."""
         del sandbox_id, request_id, decision

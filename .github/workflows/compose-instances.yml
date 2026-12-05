@@ -677,6 +677,29 @@ jobs:
             jq -e '.submitted_by == "chromium" and (.children | length) == 2 and (.answers | unique | length) == 2' "$EVIDENCE/queued-files-$kind.json"
           done
 
+      - name: Answer an edited turn in the signed product browser
+        if: github.event_name == 'workflow_dispatch' && inputs.verify_file_browser
+        env:
+          HARTMESH_REQUIRE_BUNDLE_INSTANCES: '1'
+          HARTMESH_BUNDLE_URL: http://localhost:2026
+          HARTMESH_BUNDLE_PROJECT_DIR: /opt/hartmesh
+          HARTMESH_BUNDLE_ENV_FILE: /srv/hartmesh/.env
+          HARTMESH_BUNDLE_ADMIN_EMAIL: admin@example.com
+          HARTMESH_BUNDLE_ADMIN_PASSWORD: 'Acceptance-Admin-2026!'
+          HARTMESH_BUNDLE_RUNTIME: hartmesh-ci
+        working-directory: backend
+        run: |
+          PYTHONPATH="$PWD" PYTHON_DOTENV_DISABLED=1 .venv/bin/python -m pytest -m live tests/test_compose_edited_approval.py \
+            -q --tb=short --maxfail=1 -p no:randomly --junitxml="$EVIDENCE/edited-approval.xml"
+          test "$(grep -o '<testcase ' "$EVIDENCE/edited-approval.xml" | wc -l)" = 2
+          if grep -q '<skipped' "$EVIDENCE/edited-approval.xml"; then exit 1; fi
+          for decision in allow_temporary deny; do
+            jq -e --arg rev "$FILES_BROWSER_REVISION" --arg decision "$decision" \
+              '.complete and .revision == $rev and .visible_replacement and .visible_followup
+               and .decision == $decision and .policy.event.decision == $decision and .stale_status == 409
+               and .artifact.writes == (if $decision == "deny" then 0 else 1 end)' "$EVIDENCE/edited-approval-$decision.json"
+          done
+
       - name: 14 Check that the stack stops cleanly
         env:
           SHARED_MEASURED: ${{ steps.shared.outcome == 'success' }}

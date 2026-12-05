@@ -311,6 +311,9 @@ class InstanceSandboxProvider(SandboxProvider):
             return False
         return self.baseline.deny_pending_network_policy_events(sandbox_id)
 
+    def network_policy_request_pending(self, sandbox_id, request_id):
+        return self.baseline is not None and sandbox_id == self.sandbox.id and self.baseline.network_policy_request_pending(sandbox_id, request_id)
+
     def decide_network_policy_request(self, sandbox_id, request_id, decision):
         if self.baseline is None or sandbox_id != self.sandbox.id:
             return False

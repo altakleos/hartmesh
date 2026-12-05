@@ -3941,6 +3941,8 @@ Literal `<think>` tags in fenced, indented, or inline code remain part of the an
 
 In the Web UI, the latest completed user turn can also be edited and rerun from the message toolbar. DeerFlow restores the conversation checkpoint before that user message, submits the edited text as a new user message, and hides the superseded turn once the replay is in progress or succeeds. This is a conversation-state replay only: files, memory updates, and external tool side effects are not undone.
 
+If the edited turn asks for sandbox network access, you can refresh the chat and answer the card on the replacement message. Approving or denying the request records your choice. A later message dismisses an unanswered card.
+
 Web UI chat links percent-encode custom thread identifiers before placing them in route segments, so reserved URL characters such as `#` and `?` do not change which conversation is opened.
 
 ### Chat Archive

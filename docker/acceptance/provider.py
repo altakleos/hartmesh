@@ -138,6 +138,53 @@ def message_text(message):
     return content if isinstance(content, str) else ""
 
 
+def edited_itinerary_reply(messages, latest, user_text, offered):
+    original = "Summarize the old itinerary."
+    edited = "Check the revised itinerary online."
+    followup = "Which itinerary are we discussing?"
+    question = 'For your clarification "Allow this sandbox to connect to itinerary.example:443?", my answer is: '
+    continuation = "The network decision was received."
+
+    def human_words(content):
+        match = re.search(r"--- BEGIN USER INPUT ---\n(.*?)\n--- END USER INPUT ---", content, re.S)
+        return match[1] if match else content
+
+    words = human_words(user_text)
+    if words == original:
+        return {"content": "The old itinerary is ready."}
+    if words not in (edited, followup) and not words.startswith(question):
+        return None
+    history = [human_words(message_text(m)) for m in messages[:latest] if m.get("role") == "user"]
+    if original in history or (words != edited and edited not in history):
+        raise ValueError("The model history did not preserve the edited itinerary")
+    if words == followup:
+        if not any(m.get("role") == "assistant" and continuation in message_text(m) for m in messages[:latest]):
+            raise ValueError("The follow-up history lacks the completed decision")
+        return {"content": "We are discussing the revised itinerary."}
+    if words == edited:
+        if len(messages) > latest + 1:
+            raise ValueError("The graph called the model while the network approval was pending")
+        call_id = "call_itinerary_network"
+        command = "python3 -c \"import urllib.request; urllib.request.urlopen('https://itinerary.example/', timeout=15)\""
+    elif words == question + "Deny network access":
+        return {"content": continuation}
+    elif words.startswith(question + "Allow network access for "):
+        call_id = "call_itinerary_record"
+        if len(messages) > latest + 1:
+            result = messages[-1]
+            if (len(messages) != latest + 3 or scripted_tool(messages[-2], result, call_id) != "bash"
+                    or "recorded itinerary decision" not in tool_result_content(result.get("content"))):
+                raise ValueError("The approved itinerary continuation did not record the local effect")
+            return {"content": continuation}
+        command = "mkdir -p /mnt/user-data/outputs && printf '%s\\n' 'approved once' >> /mnt/user-data/outputs/itinerary-decision.txt && echo 'recorded itinerary decision'"
+    else:
+        raise ValueError("Unexpected itinerary approval choice")
+    if "bash" not in offered:
+        raise ValueError("The itinerary tool is unavailable")
+    function = {"name": "bash", "arguments": json.dumps({"command": command})}
+    return {"tool_calls": [{"id": call_id, "type": "function", "function": function}]}
+
+
 def queued_file_reply(messages, latest, user_text, offered, token):
     call_id = "call_queued_" + token
     if len(messages) == latest + 1:
@@ -228,6 +275,9 @@ def reply(body: dict[str, Any]) -> dict[str, Any]:
             latest = previous
             wrap_up = True
     user_text = message_text(messages[latest])
+    itinerary = edited_itinerary_reply(messages, latest, user_text, offered)
+    if itinerary is not None:
+        return itinerary
     queued = re.search(r"\bacceptance:queue-(source|read):([a-f0-9]{32})\b", user_text)
     if queued:
         if queued[1] == "source":

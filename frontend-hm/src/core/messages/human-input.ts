@@ -439,6 +439,16 @@ export function deriveHumanInputThreadState(
   const answeredResponses = new Map<string, HumanInputResponse>();
   const seenRequests = new Map<string, HumanInputRequest>();
   const requestOrder: string[] = [];
+  let currentNetworkRequestId: string | undefined;
+  const latestUnanswered = () =>
+    [...requestOrder]
+      .reverse()
+      .find(
+        (id) =>
+          !answeredResponses.has(id) &&
+          (id === currentNetworkRequestId ||
+            seenRequests.get(id)?.source !== "sandbox_network"),
+      );
 
   for (const message of messages) {
     if (isVisibleMessage(message)) {
@@ -446,6 +456,8 @@ export function deriveHumanInputThreadState(
       if (request) {
         seenRequests.set(request.request_id, request);
         requestOrder.push(request.request_id);
+        currentNetworkRequestId =
+          request.source === "sandbox_network" ? request.request_id : undefined;
       }
     }
 
@@ -456,21 +468,12 @@ export function deriveHumanInputThreadState(
       !answeredResponses.has(response.request_id)
     ) {
       answeredResponses.set(response.request_id, response);
-      continue;
     }
 
-    // Legacy-frontend fallback: a v1-only frontend renders a v2 request as
-    // plain text and the user answers through the normal composer, so the
-    // reply carries no human_input_response metadata. The reply closes only
-    // the LATEST unanswered request — the one the user was presumably
-    // answering. Nothing guarantees at most one outstanding request across
-    // runs, and closing them all would silently swallow older decisions with
-    // the same text; an older request left open simply becomes the active
-    // card again.
+    // Older clients answer a clarification through the composer. Apply the
+    // text only to the latest open request and preserve earlier clarifications.
     if (message.type === "human" && isVisibleMessage(message) && !response) {
-      const latestUnansweredId = [...requestOrder]
-        .reverse()
-        .find((requestId) => !answeredResponses.has(requestId));
+      const latestUnansweredId = latestUnanswered();
       const request =
         latestUnansweredId === undefined
           ? undefined
@@ -486,12 +489,14 @@ export function deriveHumanInputThreadState(
         });
       }
     }
+    // The Gateway accepts only the latest network card in the current turn.
+    // A later request or human turn supersedes that card permanently.
+    if (message.type === "human" && (isVisibleMessage(message) || response)) {
+      currentNetworkRequestId = undefined;
+    }
   }
 
-  const latestOpenRequestId =
-    [...requestOrder]
-      .reverse()
-      .find((requestId) => !answeredResponses.has(requestId)) ?? null;
+  const latestOpenRequestId = latestUnanswered() ?? null;
 
   return { answeredResponses, latestOpenRequestId };
 }

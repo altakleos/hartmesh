@@ -602,3 +602,47 @@ test("derives answered state for a form request answered by text", () => {
   );
   expect(state.latestOpenRequestId).toBeNull();
 });
+
+test("superseded sandbox network cards stay closed after the next decision", () => {
+  const card = (id: string) =>
+    toolMessage({
+      ...requestPayload,
+      source: "sandbox_network",
+      input_mode: "single_choice",
+      request_id: id,
+    });
+  const requests = [card("old-destination"), card("current-destination")];
+  expect(deriveHumanInputThreadState(requests).latestOpenRequestId).toBe(
+    "current-destination",
+  );
+  const internal = {
+    type: "human",
+    name: "summary",
+    content: "Internal conversation summary",
+    additional_kwargs: { hide_from_ui: true },
+  } as Message;
+  expect(
+    deriveHumanInputThreadState([...requests, internal]).latestOpenRequestId,
+  ).toBe("current-destination");
+  const denied = {
+    version: 1,
+    kind: "human_input_response",
+    source: "sandbox_network",
+    request_id: "current-destination",
+    response_kind: "option",
+    option_id: "deny",
+    value: "Deny network access",
+  };
+  for (const answer of [
+    { type: "human", content: "Let's continue." },
+    {
+      type: "human",
+      content: denied.value,
+      additional_kwargs: { hide_from_ui: true, human_input_response: denied },
+    },
+  ]) {
+    const state = deriveHumanInputThreadState([...requests, answer as Message]);
+    expect(state.latestOpenRequestId).toBeNull();
+    expect(state.answeredResponses.has("old-destination")).toBe(false);
+  }
+});
