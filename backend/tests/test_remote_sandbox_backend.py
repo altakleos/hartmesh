@@ -628,6 +628,8 @@ def test_provisioner_create_returns_sandbox_info(monkeypatch, qualified_create_t
 @pytest.mark.parametrize(("thread_id", "directory"), [("Case", "~43617365"), ("case", "case")])
 def test_thread_create_requires_a_compatible_provisioner(monkeypatch, capability, thread_id, directory):
     backend = RemoteSandboxBackend("http://provisioner:8002", api_key="test-key")
+    legacy_skills = Mock(return_value=False)
+    monkeypatch.setattr(remote_backend_mod, "user_should_see_legacy_skills", legacy_skills)
     get = Mock(return_value=_StubResponse(payload={"case_safe_thread_directories": capability, "thread_storage_root_qualified": True}))
     post = Mock(return_value=_StubResponse(payload={"sandbox_url": "http://sandbox", "container_id": "pod-id", "thread_data_directory": directory, "thread_storage_root_qualified": True}))
     monkeypatch.setattr(requests, "get", get)
@@ -638,15 +640,18 @@ def test_thread_create_requires_a_compatible_provisioner(monkeypatch, capability
         assert post.call_args.args[0] == "http://provisioner:8002/api/qualified-sandboxes"
         assert post.call_args.kwargs["json"]["thread_id"] == thread_id
         assert post.call_args.kwargs["json"]["thread_data_directory"] == directory
+        legacy_skills.assert_called_once()
     else:
         with pytest.raises(RuntimeError, match="must support case-safe thread storage"):
             backend.create(thread_id, "sandbox-id")
         post.assert_not_called()
+        legacy_skills.assert_not_called()
     get.assert_called_once_with("http://provisioner:8002/api/capabilities", headers={"X-API-Key": "test-key"}, timeout=10)
 
 
 def test_qualified_create_does_not_fall_back_if_post_reaches_an_old_provisioner(monkeypatch):
     backend = RemoteSandboxBackend("http://provisioner:8002")
+    monkeypatch.setattr(remote_backend_mod, "user_should_see_legacy_skills", lambda _user_id: False)
     monkeypatch.setattr(requests, "get", Mock(return_value=_StubResponse(payload={"case_safe_thread_directories": True, "thread_storage_root_qualified": True})))
     post = Mock(return_value=_StubResponse(status_code=404))
     monkeypatch.setattr(requests, "post", post)
