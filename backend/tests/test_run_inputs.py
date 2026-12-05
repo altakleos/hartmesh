@@ -521,6 +521,7 @@ async def test_multipart_native_quota_refusal_reconciles_only_an_identical_peer_
     app.add_exception_handler(Refusal, refusal_handler)
     app.include_router(router)
     app.state.run_manager = RunManager(store=input_store)
+    monkeypatch.setattr("app.gateway.run_inputs.get_config", lambda: SimpleNamespace(uploads={}))
     monkeypatch.setattr("app.gateway.run_inputs.get_agent_runs", lambda _: object())
     parent = RunInputs(input_store, "run", USER_ID, "worker")
     await parent.reopen()
