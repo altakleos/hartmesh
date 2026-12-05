@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   tab holding an old card cannot use it to repeat that continuation.
 - Rolling back the conversation after the sandbox records a decision preserves
   that decision even when the earlier card returns to the conversation.
+- When the runtime attaches an output file to a final reply, refreshing the
+  chat shows the reply once with its file and message actions.
 
 ### Schema changes
 

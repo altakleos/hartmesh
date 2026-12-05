@@ -1217,6 +1217,30 @@ export function MessageList({
     return <MessageListSkeleton />;
   }
 
+  const renderPresentedFiles = (
+    group: ThreadMessageGroup,
+    groupIndex: number,
+  ) => {
+    const files = new Set<string>();
+    for (const message of group.messages) {
+      if (!hasPresentFiles(message)) continue;
+      for (const file of extractPresentFilesFromMessage(
+        message,
+        group.messages,
+      )) {
+        files.add(file);
+      }
+    }
+    return (
+      <ArtifactFileList
+        archiveDownloadsEnabled={archiveDownloadsEnabled && !thread.isLoading}
+        files={[...files]}
+        runId={artifactArchiveCandidatesByGroupIndex[groupIndex]?.runId}
+        threadId={threadId}
+      />
+    );
+  };
+
   const withRunDuration = (
     group: (typeof groupedMessages)[number],
     groupIndex: number,
@@ -1399,6 +1423,9 @@ export function MessageList({
                         </div>
                       );
                     })}
+                    {group.type === "assistant" &&
+                      group.messages.some(hasPresentFiles) &&
+                      renderPresentedFiles(group, groupIndex)}
                     {renderTokenUsage({
                       messages: group.messages,
                       turnUsageMessages,
@@ -1521,19 +1548,6 @@ export function MessageList({
                     )
                   : null;
               } else if (group.type === "assistant:present-files") {
-                const files = new Set<string>();
-                for (const message of group.messages) {
-                  if (hasPresentFiles(message)) {
-                    const presentFiles = extractPresentFilesFromMessage(
-                      message,
-                      group.messages,
-                    );
-                    for (const file of presentFiles) files.add(file);
-                  }
-                }
-                const presentedFiles = [...files];
-                const archiveCandidate =
-                  artifactArchiveCandidatesByGroupIndex[groupIndex];
                 return withRunDuration(
                   group,
                   groupIndex,
@@ -1549,14 +1563,7 @@ export function MessageList({
                           className="mb-4"
                         />
                       )}
-                    <ArtifactFileList
-                      archiveDownloadsEnabled={
-                        archiveDownloadsEnabled && !thread.isLoading
-                      }
-                      files={presentedFiles}
-                      runId={archiveCandidate?.runId}
-                      threadId={threadId}
-                    />
+                    {renderPresentedFiles(group, groupIndex)}
                     {renderTokenUsage({
                       messages: group.messages,
                       turnUsageMessages,

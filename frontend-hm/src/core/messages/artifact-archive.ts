@@ -14,7 +14,8 @@ export function getArtifactArchiveCandidatesByGroupIndex(
   const lastGroupIndexByRunId = new Map<string, number>();
 
   groups.forEach((group, groupIndex) => {
-    if (group.type !== "assistant:present-files") return;
+    if (group.type !== "assistant:present-files" && group.type !== "assistant")
+      return;
 
     for (const message of group.messages) {
       if (!hasPresentFiles(message)) continue;

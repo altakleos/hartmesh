@@ -696,6 +696,8 @@ jobs:
           for decision in allow_temporary deny; do
             jq -e --arg rev "$FILES_BROWSER_REVISION" --arg decision "$decision" \
               '.complete and .revision == $rev and .visible_replacement and .visible_followup
+               and .visible_decision_reply == "The network decision was received."
+               and .presentation_in_reply == ($decision == "allow_temporary")
                and .decision == $decision and .policy.event.decision == $decision and .stale_status == 409
                and .artifact.writes == (if $decision == "deny" then 0 else 1 end)' "$EVIDENCE/edited-approval-$decision.json"
           done

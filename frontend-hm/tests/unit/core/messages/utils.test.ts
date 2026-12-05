@@ -1659,20 +1659,21 @@ describe("an answer the runtime tagged because the turn presented nothing", () =
     ]);
   });
 
-  test("draws one group carrying both the answer and the file", () => {
+  test("keeps the presented file on the single branchable answer", () => {
     const groups = getMessageGroups(messages);
-    const presentGroups = groups.filter(
-      (group) => group.type === "assistant:present-files",
+    expect(groups).toEqual([
+      { id: "human-1", type: "human", messages: [messages[0]] },
+      { id: "ai-1", type: "assistant", messages: [messages[1]] },
+    ]);
+    expect(getBranchableAssistantGroupIds(groups, false)).toEqual(
+      new Set(["ai-1"]),
     );
-    expect(presentGroups).toHaveLength(1);
-    const group = presentGroups[0]!;
-    // The renderer draws the group's first message as prose above the chips,
-    // so the answer is not lost by being the message that carries the tag.
-    expect(group.messages[0]!.id).toBe("ai-1");
-    expect(hasContent(group.messages[0]!)).toBe(true);
-    expect(extractContentFromMessage(group.messages[0]!)).toContain(
-      "Here is the report",
-    );
+  });
+
+  test("keeps the same row identity while the tagged answer is settling", () => {
+    const groups = getMessageGroups(messages, { isCurrentTurnLoading: true });
+    expect(groups.map((group) => group.id)).toEqual(["human-1", "ai-1"]);
+    expect(getBranchableAssistantGroupIds(groups, true)).toEqual(new Set());
   });
 
   test("an untagged answer is still an ordinary answer", () => {

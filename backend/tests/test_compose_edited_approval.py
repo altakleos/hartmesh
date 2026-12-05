@@ -10,7 +10,7 @@ if os.environ.get("HARTMESH_REQUIRE_BUNDLE_INSTANCES") != "1" or not os.environ.
     pytest.skip("requires the hosted browser bundle", allow_module_level=True)
 
 from _compose_browser_session import signed_in_browser
-from _compose_edited_browser import edit_and_answer
+from _compose_edited_browser import DECISION_ARTIFACT, edit_and_answer
 from test_compose_instance_acceptance import await_execution_ready, required
 from test_compose_instance_acceptance import compose as compose
 from test_compose_instance_acceptance import session as session
@@ -41,7 +41,7 @@ def test_edited_turn_keeps_its_thread_and_records_the_browser_decision(compose, 
     evidence = Path(required("EVIDENCE"))
     thread_id = session.thread()
     endpoint = f"/api/threads/{thread_id}"
-    artifact_path = endpoint + "/artifacts/mnt/user-data/outputs/itinerary-decision.txt"
+    artifact_path = endpoint + "/artifacts/mnt/user-data/outputs/" + DECISION_ARTIFACT
 
     def read_policy(request_id):
         sandbox = compose.sandbox(thread_id)

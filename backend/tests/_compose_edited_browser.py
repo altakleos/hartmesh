@@ -1,7 +1,9 @@
 """Exercise edit, decision and continued chat through a signed Chromium page."""
 
+import json
 import re
 import time
+from contextlib import suppress
 from urllib.parse import urlsplit
 
 ORIGINAL = "Summarize the old itinerary."
@@ -9,6 +11,7 @@ ORIGINAL_REPLY = "The old itinerary is ready."
 EDITED = "Check the revised itinerary online."
 HOST = "itinerary.example"
 DECISION_REPLY = "The network decision was received."
+DECISION_ARTIFACT = "itinerary-decision.txt"
 FOLLOWUP = "Which itinerary are we discussing?"
 FOLLOWUP_REPLY = "We are discussing the revised itinerary."
 
@@ -20,12 +23,37 @@ def message_text(message):
     return "".join(block["text"] for block in content if isinstance(block, dict) and block.get("type") == "text")
 
 
+def record_reply_failure(page, reply, session, endpoint, decision, evidence):
+    def describe(message):
+        extra = message.get("additional_kwargs") or {}
+        return {"id": message.get("id"), "role": message.get("type"), "runtime_presentation": extra.get("presented_by") == "runtime"}
+
+    facts = {}
+    with suppress(Exception):
+        facts["rendered"] = reply.evaluate_all("""matches => matches.map(node => ({
+            tag: node.tagName,
+            group: node.closest('[data-message-group-index]')?.getAttribute('data-message-group-index'),
+            assistant: Boolean(node.closest('[data-assistant-turn]')),
+            visible: Boolean(node.getClientRects().length),
+        }))""")
+    with suppress(Exception):
+        rows = session.request("GET", endpoint + "/messages/page", timeout=8).json()["data"]
+        facts["history"] = [dict(describe(row["content"]), run_id=row["run_id"], seq=row["seq"]) for row in rows if message_text(row["content"]) == DECISION_REPLY]
+    with suppress(Exception):
+        state = session.request("GET", endpoint + "/state", timeout=8).json()["values"]["messages"]
+        facts["checkpoint"] = [describe(message) for message in state if message_text(message) == DECISION_REPLY]
+    with suppress(Exception):
+        (evidence / f"edited-{decision}-reply-failure.json").write_text(json.dumps(facts, indent=2), encoding="utf-8")
+        page.screenshot(path=evidence / f"edited-{decision}-reply-failure.png", timeout=8_000)
+
+
 def edit_and_answer(page, session, origin, thread_id, decision, read_policy, evidence=None, *, read_effect=None):
     from playwright.sync_api import expect
 
     endpoint = f"/api/threads/{thread_id}"
     stream = f"/api/langgraph/threads/{thread_id}/runs/stream"
     transcript = page.get_by_test_id("main-message-list")
+    decision_reply = transcript.get_by_text(DECISION_REPLY, exact=True)
 
     def post_response(path):
         return page.expect_response(lambda response: response.request.method == "POST" and urlsplit(response.url).path == path, timeout=90_000)
@@ -116,7 +144,7 @@ def edit_and_answer(page, session, origin, thread_id, decision, read_policy, evi
     assert control["hide_from_ui"] is True
     decision_response = control["human_input_response"]
     assert (decision_response["source"], decision_response["request_id"], decision_response["option_id"]) == ("sandbox_network", request["request_id"], decision)
-    expect(transcript.get_by_text(DECISION_REPLY, exact=True)).to_be_visible(timeout=60_000)
+    expect(decision_reply).to_be_visible(timeout=60_000)
     wait_success(continuation)
     committed = read_policy(request["request_id"])
     assert committed["event"]["decision"] == decision and committed["event"]["decided_at"]
@@ -137,7 +165,26 @@ def edit_and_answer(page, session, origin, thread_id, decision, read_policy, evi
     expect(approve).to_be_disabled()
     expect(decline).to_be_disabled()
     expect(transcript.get_by_text(message_text(control_message), exact=True)).to_have_count(0)
-    expect(transcript.get_by_text(DECISION_REPLY, exact=True)).to_be_visible()
+    shows_presentation = None
+    try:
+        expect(decision_reply).to_have_count(1, timeout=30_000)
+        expect(decision_reply).to_be_visible()
+        if read_effect:
+            answer_row = transcript.locator("[data-assistant-turn]").filter(has=page.get_by_text(DECISION_REPLY, exact=True))
+            expect(answer_row).to_have_count(1)
+            chip = answer_row.get_by_text(DECISION_ARTIFACT, exact=True)
+            if decision == "allow_temporary":
+                expect(chip).to_be_visible(timeout=30_000)
+                expect(chip).to_have_count(1)
+                shows_presentation = True
+            else:
+                expect(transcript.get_by_text(DECISION_ARTIFACT, exact=True)).to_have_count(0)
+                shows_presentation = False
+    except AssertionError:
+        if evidence:
+            record_reply_failure(page, decision_reply, session, endpoint, decision, evidence)
+        raise
+    visible_decision = decision_reply.inner_text()
     followup_run = send(FOLLOWUP)
     followup_reply = transcript.get_by_text(FOLLOWUP_REPLY, exact=True)
     expect(followup_reply).to_be_visible(timeout=60_000)
@@ -171,6 +218,8 @@ def edit_and_answer(page, session, origin, thread_id, decision, read_policy, evi
         "stale_status": stale.status,
         "visible_replacement_before_refresh": before_refresh,
         "visible_replacement": after_refresh,
+        "visible_decision_reply": visible_decision,
         "visible_followup": followup_reply.inner_text(),
+        "presentation_in_reply": shows_presentation,
         "artifact": effect,
     }
