@@ -222,6 +222,14 @@ the implementation and test evidence.
    that losing access to the conversation removes both from the actor's
    totals. The related selections passed 123 cases with 46 conditional skips.
 
+## Subsequent adoptions
+
+- **Conversation file storage (row 295, HartMesh .97).** Ordinary directory
+  names distinguish IDs across case-insensitive filesystems. Logical IDs remain
+  in URLs and checkpoints. The offline upgrade checks ownership before moving
+  files and run history. Managed Spaces retain the case-sensitive ext4 layout.
+  See the [upgrade procedure](../../backend/docs/THREAD_STORAGE_UPGRADE.md).
+
 ## Earlier decisions revisited
 
 The November 16 record was subsequently updated for the scoped Shared

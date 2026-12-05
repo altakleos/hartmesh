@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.2.0+hartmesh.97] - 2026-12-05
+
+### Conversation files
+
+- Ordinary conversations whose IDs differ only by case have separate storage
+  directories. Existing chat links and file URLs keep their original spelling.
+  The file-backed run journal and sandbox mounts use the same directory mapping.
+- Account exports keep the files and transcripts for both IDs in portable
+  folders. The manifest maps each folder to its original conversation.
+- Managed Spaces keep their existing directory layout on case-sensitive ext4.
+  Operators preparing a backing image must disable the ext4 casefold feature.
+
+### Upgrade and rollback
+
+- Back up the database and data volumes together before upgrading. Stop writers
+  and retire sandboxes that use the affected storage. For legacy mixed-case
+  directories, run `backend/scripts/migrate_thread_storage.py` to review the
+  planned moves, then apply the offline migration. Uncertain ownership requires
+  operator reconciliation. An independently supplied provisioner volume needs
+  its own qualification. To return to .96 after a cutover, restore the
+  pre-upgrade snapshot with the .96 application.
+
+### Schema changes
+
+No database schema changes since v2.2.0+hartmesh.96.
+
 ## [2.2.0+hartmesh.96] - 2026-12-04
 
 ### Conversations, runs and files

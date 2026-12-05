@@ -14,7 +14,7 @@ from pathlib import Path, PureWindowsPath
 
 from deerflow.config.runtime_paths import runtime_home
 from deerflow.utils.host_paths import extended_length_path
-from deerflow.utils.thread_id import validate_thread_id
+from deerflow.utils.thread_id import thread_storage_name, validate_thread_id
 
 # Virtual path prefix seen by agents inside the sandbox
 VIRTUAL_PATH_PREFIX = "/mnt/user-data"
@@ -78,6 +78,23 @@ def _default_local_base_dir() -> Path:
 def _validate_thread_id(thread_id: str) -> str:
     """Validate a thread ID before using it in filesystem paths."""
     return validate_thread_id(thread_id)
+
+
+def current_thread_file_path(stored_path: str, relative_path: str) -> str:
+    """Translate a checkpoint's old ordinary host path without performing filesystem lookups."""
+    path = Path(stored_path)
+    suffix = ("user-data", *Path(relative_path).parts)
+    prefix = path.parts[: -len(suffix)]
+    if not path.is_absolute() or len(prefix) < 3 or prefix[-2] != "threads" or path.parts[-len(suffix) :] != suffix:
+        return stored_path
+    name = prefix[-1]
+    if name == name.lower():
+        return stored_path
+    try:
+        directory = thread_storage_name(name)
+    except ValueError:
+        return stored_path
+    return str(Path(*prefix[:-1], directory, *suffix))
 
 
 def _clear_read_only_tree(root: Path) -> None:
@@ -486,18 +503,17 @@ class Paths:
         root = self._projected_thread_root(thread_id, user_id)
         if root is not None:
             return root / "conversations" / thread_id, root
-        if user_id is not None:
-            return self.user_dir(user_id) / "threads" / thread_id, None
-        return self.base_dir / "threads" / thread_id, None
+        base = self.user_dir(user_id) if user_id is not None else self.base_dir
+        return base / "threads" / thread_storage_name(thread_id), None
 
     def thread_dir(self, thread_id: str, *, user_id: str | None = None) -> Path:
         """
         Host path for a thread's data.
 
         When *user_id* is provided:
-            `{base_dir}/users/{user_id}/threads/{thread_id}/`
+            `{base_dir}/users/{user_id}/threads/{thread_storage_name}/`
         Otherwise (legacy layout):
-            `{base_dir}/threads/{thread_id}/`
+            `{base_dir}/threads/{thread_storage_name}/`
 
         A trusted `thread_root_resolver` may return an absolute root for the
         user, yielding `<root>/conversations/<thread_id>/`. An absent resolver
@@ -598,9 +614,10 @@ class Paths:
         root = self._projected_thread_root(thread_id, user_id)
         if root is not None:
             return str(root / "conversations" / thread_id)
+        directory = thread_storage_name(thread_id)
         if user_id is not None:
-            return _join_host_path(self._host_base_dir_str(), "users", _validate_user_id(user_id), "threads", _validate_thread_id(thread_id))
-        return _join_host_path(self._host_base_dir_str(), "threads", _validate_thread_id(thread_id))
+            return _join_host_path(self._host_base_dir_str(), "users", _validate_user_id(user_id), "threads", directory)
+        return _join_host_path(self._host_base_dir_str(), "threads", directory)
 
     def host_sandbox_user_data_dir(self, thread_id: str, *, user_id: str | None = None) -> str:
         """Host path for a thread's user-data root."""

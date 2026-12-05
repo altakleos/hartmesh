@@ -54,7 +54,10 @@ class SandboxProvider(ABC):
         from deerflow.spaces.chat_paths import ChatStoragePaths
 
         provider_name = type(self).__name__
-        if current_environment() is not None or isinstance(get_paths(), ChatStoragePaths) or getattr(self, "requires_chat_storage_validation", False) is True:
+        managed = getattr(self, "requires_managed_chat_storage_validation", None)
+        if managed is None:
+            managed = getattr(self, "requires_chat_storage_validation", False)
+        if current_environment() is not None or isinstance(get_paths(), ChatStoragePaths) or managed is True:
             raise SandboxRuntimeError("Attached workspaces require the current conversation's admitted skill projection")
         if not self.supports_agent_skill_isolation:
             raise SandboxRuntimeError(f"Sandbox provider {provider_name} cannot enforce subagent skill filesystem isolation")

@@ -5,11 +5,48 @@ from pathlib import Path
 
 import pytest
 
+from deerflow.persistence.thread_meta.directory_upgrade import DirectoryUpgradeRequired, StorageLayout, migrate_thread_storage
 from deerflow.runtime.events.store.jsonl import JsonlRunEventStore
 
 
 def event(run_id):
     return {"thread_id": "t1", "run_id": run_id, "event_type": "human_message", "category": "message", "content": run_id}
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("first_operation", ["thread_read", "run_read", "append"])
+async def test_explicit_jsonl_root_qualifies_history_before_first_io(tmp_path, first_operation):
+    root = tmp_path / "journal"
+    store = JsonlRunEventStore(root)
+    assert not root.exists()
+    original = root / "threads/Daily/runs/earlier.jsonl"
+    original.parent.mkdir(parents=True)
+    original.write_text('{"thread_id":"Daily","run_id":"earlier","category":"message","seq":7}\n', encoding="utf-8")
+    with pytest.raises(DirectoryUpgradeRequired):
+        if first_operation == "run_read":
+            await store.list_events("Daily", "earlier")
+        elif first_operation == "thread_read":
+            await store.list_messages("Daily")
+        else:
+            await store.put(**{**event("later"), "thread_id": "Daily"})
+    assert list((root / "threads").iterdir()) == [original.parents[1]]
+
+    migrate_thread_storage(StorageLayout(None, jsonl_bucket=root / "threads"), {"Daily": "alice"}, apply=True)
+    assert (await store.list_events("Daily", "earlier"))[0]["seq"] == 7
+    assert (await store.put(**{**event("later"), "thread_id": "Daily"}))["seq"] == 8
+
+
+@pytest.mark.anyio
+async def test_jsonl_reopens_the_encoded_conversation_directory(tmp_path):
+    store = JsonlRunEventStore(tmp_path)
+    await store.put(**{**event("r1"), "thread_id": "Report"})
+    journal = tmp_path / "threads" / "~5265706f7274" / "runs" / "r1.jsonl"
+    assert journal.is_file()
+    reopened = JsonlRunEventStore(tmp_path)
+    events = await reopened.list_events("Report", "r1")
+    assert [row["thread_id"] for row in events] == ["Report"]
+    assert await reopened.delete_by_thread("Report") == 1
+    assert not journal.exists()
 
 
 async def write(store, run_id, method):

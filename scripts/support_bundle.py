@@ -601,13 +601,15 @@ def _thread_data_roots(project_root: Path) -> list[tuple[Path, str]]:
 
 def _candidate_thread_data_dirs(project_root: Path, thread_id: str) -> list[Path]:
     _validate_thread_id(thread_id)
+    # Match thread_storage_name without requiring an installed harness.
+    directory = thread_id if thread_id == thread_id.lower() else "~" + thread_id.encode("ascii").hex()
     roots = _thread_data_roots(project_root)
     candidates = []
     for root, _ in roots:
-        candidates.append(root / "threads" / thread_id / "user-data")
+        candidates.append(root / "threads" / directory / "user-data")
         base = root / "users"
         if base.exists():
-            candidates.extend(user_dir / "threads" / thread_id / "user-data" for user_dir in base.iterdir() if user_dir.is_dir())
+            candidates.extend(user_dir / "threads" / directory / "user-data" for user_dir in base.iterdir() if user_dir.is_dir())
     return candidates
 
 

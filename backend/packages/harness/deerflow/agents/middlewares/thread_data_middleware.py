@@ -1,6 +1,6 @@
 import logging
 from datetime import UTC, datetime
-from typing import NotRequired, override
+from typing import override
 
 from langchain.agents import AgentState
 from langchain.agents.middleware import AgentMiddleware
@@ -8,8 +8,9 @@ from langchain_core.messages import HumanMessage
 from langgraph.config import get_config
 from langgraph.runtime import Runtime
 
-from deerflow.agents.thread_state import ThreadDataState
+from deerflow.agents.thread_state import ThreadDataStateField
 from deerflow.config.paths import Paths, get_paths
+from deerflow.persistence.thread_meta.directory_upgrade import StorageLayout, ThreadStorageAdmission
 from deerflow.runtime.user_context import resolve_runtime_user_id
 
 logger = logging.getLogger(__name__)
@@ -18,16 +19,13 @@ logger = logging.getLogger(__name__)
 class ThreadDataMiddlewareState(AgentState):
     """Compatible with the `ThreadState` schema."""
 
-    thread_data: NotRequired[ThreadDataState | None]
+    thread_data: ThreadDataStateField
 
 
 class ThreadDataMiddleware(AgentMiddleware[ThreadDataMiddlewareState]):
     """Create thread data directories for each thread execution.
 
-    Creates the following directory structure:
-    - {base_dir}/threads/{thread_id}/user-data/workspace
-    - {base_dir}/threads/{thread_id}/user-data/uploads
-    - {base_dir}/threads/{thread_id}/user-data/outputs
+    Creates workspace, uploads and outputs under the selected thread directory.
 
     Lifecycle Management:
     - With lazy_init=True (default): Only compute paths, directories created on-demand
@@ -46,15 +44,15 @@ class ThreadDataMiddleware(AgentMiddleware[ThreadDataMiddlewareState]):
                       Default is True for optimal performance.
         """
         super().__init__()
-        self._explicit_paths = bool(base_dir)
         self._paths = Paths(base_dir) if base_dir else get_paths()
+        self._storage_admission = ThreadStorageAdmission(StorageLayout(self._paths.base_dir)) if base_dir else None
         self._lazy_init = lazy_init
 
     def _invocation_paths(self):
         from deerflow.spaces.chat_paths import ChatStoragePaths
 
         current = get_paths()
-        if not self._explicit_paths and isinstance(current, ChatStoragePaths):
+        if self._storage_admission is None and isinstance(current, ChatStoragePaths):
             return current
         return self._paths
 
@@ -134,13 +132,14 @@ class ThreadDataMiddleware(AgentMiddleware[ThreadDataMiddlewareState]):
 
         if isinstance(execution, AgentExecution):
             paths = execution.thread_paths
-        elif self._lazy_init:
-            # Lazy initialization: only compute paths, don't create directories
-            paths = self._get_thread_paths(thread_id, user_id=user_id)
         else:
-            # Eager initialization: create directories immediately
-            paths = self._create_thread_directories(thread_id, user_id=user_id)
-            logger.debug("Created thread data directories for thread %s", thread_id)
+            if self._storage_admission is not None:
+                self._storage_admission.ensure()
+            if self._lazy_init:
+                paths = self._get_thread_paths(thread_id, user_id=user_id)
+            else:
+                paths = self._create_thread_directories(thread_id, user_id=user_id)
+                logger.debug("Created thread data directories for thread %s", thread_id)
 
         messages = list(state.get("messages", []))
         last_message = messages[-1] if messages else None

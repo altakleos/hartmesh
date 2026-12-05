@@ -14,15 +14,36 @@ from unittest.mock import MagicMock
 
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage
+from langgraph.runtime import Runtime
 from test_agent_instances import instances as instances
 
 from deerflow.agents.middlewares.uploads_middleware import UploadsMiddleware
 from deerflow.config.paths import Paths
+from deerflow.persistence.thread_meta.directory_upgrade import DirectoryUpgradeRequired, StorageLayout, migrate_thread_storage
 from deerflow.uploads.companions import register_companion
 from deerflow.utils.messages import ORIGINAL_USER_CONTENT_KEY, message_content_to_text
 
 THREAD_ID = "thread-abc123"
 CONTEXT_SECTION_LIMIT = 10
+
+
+@pytest.mark.asyncio
+async def test_custom_uploads_root_qualifies_when_an_attachment_is_read(tmp_path):
+    home = tmp_path / "custom"
+    middleware = UploadsMiddleware(base_dir=str(home))
+    original = home / "users/alice/threads/Daily/user-data/uploads/report.txt"
+    original.parent.mkdir(parents=True)
+    original.write_text("historical upload", encoding="utf-8")
+    runtime = Runtime(context={"thread_id": "Daily", "user_id": "alice"})
+
+    assert await middleware.abefore_agent({"messages": [HumanMessage(content="hi")]}, runtime) == {"uploaded_files": []}
+    state = {"messages": [HumanMessage(content="Read this", additional_kwargs={"files": [{"filename": "report.txt"}]})]}
+    with pytest.raises(DirectoryUpgradeRequired):
+        await middleware.abefore_agent(state, runtime)
+
+    migrate_thread_storage(StorageLayout(home), {"Daily": "alice"}, apply=True)
+    result = await middleware.abefore_agent(state, runtime)
+    assert [item["path"] for item in result["uploaded_files"]] == ["/mnt/user-data/uploads/report.txt"]
 
 
 async def _agent_upload(instances, tmp_path, monkeypatch, *, present=True, forbid_outline=False):

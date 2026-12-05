@@ -268,6 +268,7 @@ journal and emit no such event. Recorder failures are fail-open.
 run reads, and sequence recovery split on physical newlines. Do not use
 `str.splitlines()`: U+0085/U+2028/U+2029 inside valid JSON strings must remain
 part of the record. Preserve existing UTF-8 files and the writer format.
+`JsonlRunEventStore` uses the ordinary thread storage name for its directory. Records and cursor keys keep the logical conversation ID.
 `tests/test_jsonl_event_store_unicode.py` covers Unicode values, reopening,
 idempotent writes, LF/CRLF, blank lines, and malformed records.
 Reads and deletes treat a run ID writes reject as an unknown run (routes pass

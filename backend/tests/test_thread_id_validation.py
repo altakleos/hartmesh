@@ -17,6 +17,22 @@ def test_validate_thread_id_accepts_canonical_ids(thread_id: str) -> None:
     assert validate_thread_id(thread_id) == thread_id
 
 
+@pytest.mark.parametrize(("thread_id", "name"), [("daily-1", "daily-1"), ("Daily-1", "~4461696c792d31"), ("A" * 64, "~" + "41" * 64)])
+def test_thread_storage_name_round_trips(thread_id, name):
+    from deerflow.utils.thread_id import thread_id_from_storage_name, thread_storage_name
+
+    assert thread_storage_name(thread_id) == name
+    assert thread_id_from_storage_name(name) == thread_id
+
+
+@pytest.mark.parametrize("name", ["Daily-1", "~", "~ff", "~44 61", "~4461696C792d31", "~6461696c792d31", "~2f"])
+def test_thread_storage_name_requires_canonical_spelling(name):
+    from deerflow.utils.thread_id import thread_id_from_storage_name
+
+    with pytest.raises(ValueError):
+        thread_id_from_storage_name(name)
+
+
 @pytest.mark.parametrize(
     "thread_id",
     [

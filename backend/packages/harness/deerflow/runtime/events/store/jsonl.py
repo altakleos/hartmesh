@@ -1,7 +1,7 @@
 """JSONL file-backed RunEventStore implementation.
 
 Each run's events are stored in a single file:
-``.deer-flow/threads/{thread_id}/runs/{run_id}.jsonl``
+``.deer-flow/threads/{thread_storage_name}/runs/{run_id}.jsonl``
 
 All categories (message, trace, lifecycle) are in the same file.
 This backend is suitable for lightweight single-node deployments.
@@ -40,10 +40,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from deerflow.persistence.thread_meta.directory_upgrade import StorageLayout, ThreadStorageAdmission
 from deerflow.runtime.events.message_identity import message_identity
 from deerflow.runtime.events.store.base import RunEventLifecycleRejected, RunEventStore, RunEventStoreNotCommittedError, match_ai_message_run_id, normalize_message_ids
 from deerflow.runtime.user_context import AUTO, _AutoSentinel
-from deerflow.utils.thread_id import validate_thread_id
+from deerflow.utils.thread_id import thread_storage_name, validate_thread_id
 
 logger = logging.getLogger(__name__)
 
@@ -52,7 +53,8 @@ _SAFE_ID_PATTERN = re.compile(r"^[A-Za-z0-9_\-]+$")
 
 class JsonlRunEventStore(RunEventStore):
     def __init__(self, base_dir: str | Path | None = None):
-        self._base_dir = Path(base_dir) if base_dir else Path(".deer-flow")
+        self._base_dir = Path(base_dir).absolute() if base_dir else Path(".deer-flow")
+        self._storage_admission = ThreadStorageAdmission(StorageLayout(None, jsonl_bucket=self._base_dir / "threads")) if base_dir else None
         self._seq_counters: dict[str, int] = {}  # thread_id -> current max seq
         # Weak ownership avoids leaking one lock per historical thread without
         # splitting a live lock generation while a holder/waiter still owns it.
@@ -110,8 +112,7 @@ class JsonlRunEventStore(RunEventStore):
         return value
 
     def _thread_dir(self, thread_id: str) -> Path:
-        validate_thread_id(thread_id)
-        return self._base_dir / "threads" / thread_id / "runs"
+        return self._base_dir / "threads" / thread_storage_name(thread_id) / "runs"
 
     def _run_file(self, thread_id: str, run_id: str) -> Path:
         self._validate_id(run_id, "run_id")
@@ -127,6 +128,8 @@ class JsonlRunEventStore(RunEventStore):
         if not self._is_safe_id(run_id):
             return None
         path = self._run_file(thread_id, run_id)
+        if self._storage_admission is not None:
+            self._storage_admission.ensure(if_present=self._base_dir / "threads")
         return path if path.exists() else None
 
     def _next_seq(self, thread_id: str) -> int:
@@ -135,8 +138,10 @@ class JsonlRunEventStore(RunEventStore):
 
     def _compute_max_seq(self, thread_id: str) -> int:
         """Scan all run files for a thread and return the current max seq (blocking I/O)."""
-        max_seq = self._read_seq_watermark(thread_id)
         thread_dir = self._thread_dir(thread_id)
+        if self._storage_admission is not None:
+            self._storage_admission.ensure()
+        max_seq = self._read_seq_watermark(thread_id)
         if thread_dir.exists():
             for f in thread_dir.glob("*.jsonl"):
                 for record in self._iter_records(f):
@@ -200,6 +205,8 @@ class JsonlRunEventStore(RunEventStore):
         """Read all events for a thread, sorted by seq (blocking I/O)."""
         events = []
         thread_dir = self._thread_dir(thread_id)
+        if self._storage_admission is not None:
+            self._storage_admission.ensure(if_present=self._base_dir / "threads")
         if not thread_dir.exists():
             return events
         for f in sorted(thread_dir.glob("*.jsonl")):

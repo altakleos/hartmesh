@@ -35,11 +35,17 @@ from deerflow.integrations.lark_cli import (
 )
 from deerflow.runtime.user_context import get_effective_user_id
 from deerflow.skills.storage import user_should_see_legacy_skills
+from deerflow.utils.thread_id import thread_storage_name
 
 from .backend import SandboxBackend, SandboxCreationError
 from .sandbox_info import SandboxInfo
 
 logger = logging.getLogger(__name__)
+
+
+class RemoteSandboxIncarnationGone(RuntimeError):
+    """The provisioner confirms that the observed Pod is no longer current."""
+
 
 _LARK_CLI_RUNTIME_CONTAINER_PATH = "/mnt/integrations/lark-cli/runtime"
 _PROVISIONER_EXTRA_MOUNT_PATHS = {
@@ -274,13 +280,54 @@ class RemoteSandboxBackend(SandboxBackend):
         bash_replacement = check_bash_capacity and self._requires_bash_capacity_replacement(payload)
         broker = payload.get("lark_cli_broker")
         generation = payload.get("container_id")
+        directory = payload.get("thread_data_directory")
+        directory_owner = payload.get("thread_data_user_id")
         return SandboxInfo(
             sandbox_id=sandbox_id,
             sandbox_url=payload["sandbox_url"],
             container_id=generation if isinstance(generation, str) and generation else None,
             lark_cli_broker=broker if isinstance(broker, bool) else None,
+            thread_data_directory=directory if isinstance(directory, str) else None,
+            thread_data_user_id=directory_owner if isinstance(directory_owner, str) else None,
+            thread_storage_root_qualified=payload.get("thread_storage_root_qualified") is True,
             requires_replacement=self._requires_shell_capacity_replacement(payload) or bash_replacement,
         )
+
+    def require_thread_data_directory(self, thread_id: str, info: SandboxInfo, *, user_id: str, refresh: bool = False) -> str:
+        expected = thread_storage_name(sandbox_data_thread_id(thread_id))
+        observed = self.discover(info.sandbox_id) if refresh else info
+        if refresh and info.container_id:
+            if observed is None:
+                # Discovery also returns None for transport or Service failures.
+                # Use the separate, strict Pod presence API before forgetting it.
+                current = self.inspect_runtime(info.sandbox_id)
+                gone = current is None or (current.container_id and current.container_id != info.container_id)
+            else:
+                gone = observed.container_id and observed.container_id != info.container_id
+            if gone:
+                raise RemoteSandboxIncarnationGone("Provisioner could not attest the original sandbox Pod because its incarnation changed or disappeared")
+        if (
+            observed is None
+            or not info.container_id
+            or observed.container_id != info.container_id
+            or not observed.thread_storage_root_qualified
+            or observed.thread_data_directory != expected
+            or observed.thread_data_user_id not in (None, user_id)
+        ):
+            raise RuntimeError("Provisioner could not attest the expected sandbox thread storage layout; check its version and storage configuration")
+        return info.container_id
+
+    def _require_case_safe_provisioner(self) -> None:
+        try:
+            response = requests.get(f"{self._provisioner_url}/api/capabilities", headers=self._auth_headers(), timeout=10)
+            response.raise_for_status()
+            payload = response.json()
+        except (requests.RequestException, ValueError):
+            payload = None
+        if not isinstance(payload, dict) or payload.get("case_safe_thread_directories") is not True:
+            raise RuntimeError("Provisioner must support case-safe thread storage before starting this sandbox")
+        if payload.get("thread_storage_root_qualified") is not True:
+            raise RuntimeError("Provisioner sandbox storage is unqualified; check its shared root or qualify its external storage offline")
 
     # ── SandboxBackend interface ──────────────────────────────────────────
 
@@ -297,7 +344,7 @@ class RemoteSandboxBackend(SandboxBackend):
     ) -> SandboxInfo:
         """Create a sandbox Pod + Service via the provisioner.
 
-        Calls ``POST /api/sandboxes`` which creates a dedicated Pod +
+        Calls ``POST /api/qualified-sandboxes`` which creates a dedicated Pod +
         NodePort Service in k3s.
         """
         return self._provisioner_create(
@@ -412,13 +459,17 @@ class RemoteSandboxBackend(SandboxBackend):
         provision_lark_cli_runtime: bool = False,
         provision_lark_cli_broker: bool = False,
     ) -> SandboxInfo:
-        """POST /api/sandboxes → create Pod + Service."""
+        """POST /api/qualified-sandboxes → create Pod + Service."""
         effective_user_id = user_id or get_effective_user_id()
+        data_thread = sandbox_data_thread_id(thread_id) if thread_id is not None else None
+        directory = thread_storage_name(data_thread or sandbox_id)
+        self._require_case_safe_provisioner()
         include_legacy_skills = user_should_see_legacy_skills(effective_user_id)
         normalized_skills_container_path = _normalize_skills_container_path(skills_container_path)
         payload = {
             "sandbox_id": sandbox_id,
-            "thread_id": sandbox_data_thread_id(thread_id) if thread_id is not None else None,
+            "thread_id": data_thread,
+            "thread_data_directory": directory,
             "user_id": effective_user_id,
             "include_legacy_skills": include_legacy_skills,
             "skills_container_path": normalized_skills_container_path,
@@ -441,7 +492,7 @@ class RemoteSandboxBackend(SandboxBackend):
             payload["extra_mounts"] = provisioner_extra_mounts
         try:
             resp = requests.post(
-                f"{self._provisioner_url}/api/sandboxes",
+                f"{self._provisioner_url}/api/qualified-sandboxes",
                 json=payload,
                 headers=self._auth_headers(),
                 timeout=30,
@@ -449,6 +500,7 @@ class RemoteSandboxBackend(SandboxBackend):
             resp.raise_for_status()
             data = resp.json()
             info = self._sandbox_info(data, sandbox_id, check_bash_capacity=False)
+            self.require_thread_data_directory(thread_id or sandbox_id, info, user_id=effective_user_id)
             try:
                 insufficient_bash = self._requires_bash_capacity_replacement(data)
             except RuntimeError as exc:

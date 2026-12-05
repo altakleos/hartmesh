@@ -37,6 +37,24 @@ jobs:
       - name: Prepare standard backend test environment
         working-directory: backend
         run: uv sync --group dev
+      - name: Qualify ordinary conversation files on a case-insensitive filesystem
+        working-directory: backend
+        run: |
+          test_root=$(mktemp -d "${RUNNER_TEMP}/thread-layout.XXXXXXXX")
+          mount_point="$test_root/volume"
+          mkdir "$mount_point"
+          truncate -s 64M "$test_root/volume.img"
+          mkfs.ext4 -q -F -O casefold "$test_root/volume.img"
+          sudo mount -o loop,nodev,nosuid "$test_root/volume.img" "$mount_point"
+          trap 'sudo umount "$mount_point"' EXIT
+          sudo mkdir "$mount_point/cases"
+          sudo chattr +F "$mount_point/cases"
+          sudo chown "$(id -u):$(id -g)" "$mount_point/cases"
+          PYTHONPATH="$PWD" HARTMESH_REQUIRE_CASEFOLD=1 .venv/bin/python -m pytest \
+            tests/test_conversation_file_layout.py \
+            tests/test_thread_directory_upgrade.py::test_folding_volume_upgrade_and_retry \
+            tests/test_thread_directory_upgrade.py::test_folding_volume_ambiguous_ownership_stops_all_moves \
+            --basetemp="$mount_point/cases/pytest" -q
       - name: Prepare isolated native writer image
         run: |
           docker pull python:3.12-slim

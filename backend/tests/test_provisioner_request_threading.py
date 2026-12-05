@@ -88,6 +88,88 @@ def test_provisioner_request_defaults_skills_container_path(provisioner_module) 
     assert request.max_shell_sessions is None
 
 
+def test_mixed_case_request_without_a_matching_gateway_uses_no_pod(monkeypatch, provisioner_module):
+    core = MagicMock()
+    monkeypatch.setattr(provisioner_module, "core_v1", core)
+    request = provisioner_module.CreateSandboxRequest(sandbox_id="sandbox-id", thread_id="Case")
+    with pytest.raises(provisioner_module.HTTPException, match="Gateway must agree"):
+        provisioner_module.create_sandbox(request)
+    assert not core.mock_calls
+
+
+@pytest.mark.parametrize("claim", ["", "external-pvc"])
+def test_external_storage_refuses_until_operator_qualifies_the_exact_root(monkeypatch, provisioner_module, claim):
+    monkeypatch.setattr(provisioner_module, "THREADS_HOST_PATH", "/external/threads")
+    monkeypatch.setattr(provisioner_module, "USERDATA_PVC_NAME", claim)
+    monkeypatch.setattr(provisioner_module, "QUALIFIED_THREAD_STORAGE_ROOT", "pvc:other-pvc")
+    core = MagicMock()
+    monkeypatch.setattr(provisioner_module, "core_v1", core)
+    request = provisioner_module.CreateSandboxRequest(sandbox_id="sandbox-id", thread_id="ordinary")
+    with pytest.raises(provisioner_module.HTTPException, match="QUALIFIED_THREAD_STORAGE_ROOT") as exc:
+        provisioner_module.create_sandbox(request)
+    assert exc.value.status_code == 503
+    assert not core.mock_calls
+
+    qualification = f"pvc:{claim}" if claim else "hostPath:/external/threads"
+    monkeypatch.setattr(provisioner_module, "QUALIFIED_THREAD_STORAGE_ROOT", qualification)
+    assert provisioner_module._thread_storage_root_problem() is None
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_existing_pod_attests_its_thread_storage_mount(monkeypatch, provisioner_module, legacy):
+    pod = provisioner_module._build_pod("sandbox-id", "Case")
+    pod.metadata.uid = "pod-id"
+    pod.status = SimpleNamespace(phase="Running")
+    user_data = next(volume for volume in pod.spec.volumes if volume.name == provisioner_module.USERDATA_VOLUME_NAME)
+    if legacy:
+        user_data.host_path.path = "/state/threads/Case/user-data"
+    core = MagicMock()
+    core.read_namespaced_pod.return_value = pod
+    monkeypatch.setattr(provisioner_module, "core_v1", core)
+    if legacy:
+        with pytest.raises(provisioner_module.HTTPException, match="retire the old Pod"):
+            provisioner_module._sandbox_response("sandbox-id", "http://sandbox", required_thread_data_directory="~43617365")
+    else:
+        result = provisioner_module._sandbox_response("sandbox-id", "http://sandbox", required_thread_data_directory="~43617365")
+        assert result.thread_data_directory == "~43617365"
+        assert result.container_id == "pod-id"
+
+
+@pytest.mark.parametrize("mode", ["hostPath", "pvc"])
+@pytest.mark.parametrize("matches", [False, True])
+def test_qualified_create_reuses_legacy_lowercase_pod_only_at_expected_root(monkeypatch, provisioner_module, mode, matches):
+    if mode == "pvc":
+        monkeypatch.setattr(provisioner_module, "USERDATA_PVC_NAME", "expected-pvc")
+        monkeypatch.setattr(provisioner_module, "THREAD_STORAGE_GATEWAY_SHARED_ROOT", "pvc")
+    pod = provisioner_module._build_pod("sandbox-id", "case", user_id="alice")
+    pod.metadata.uid = "pod-id"
+    pod.metadata.annotations = {}
+    pod.status = SimpleNamespace(phase="Running")
+    if not matches:
+        volume = next(item for item in pod.spec.volumes if item.name == provisioner_module.USERDATA_VOLUME_NAME)
+        if mode == "pvc":
+            volume.persistent_volume_claim.claim_name = "previous-pvc"
+        else:
+            volume.host_path.path = "/previous/threads/case/user-data"
+    core = MagicMock()
+    core.read_namespaced_pod.return_value = pod
+    monkeypatch.setattr(provisioner_module, "core_v1", core)
+    monkeypatch.setattr(provisioner_module, "_sandbox_access_url", lambda *_args, **_kwargs: "http://sandbox")
+    adopt = MagicMock()
+    monkeypatch.setattr(provisioner_module, "_adopt_attested_pod", adopt)
+    request = provisioner_module.CreateSandboxRequest(sandbox_id="sandbox-id", thread_id="case", thread_data_directory="case", user_id="alice")
+    if matches:
+        result = provisioner_module.create_qualified_sandbox(request)
+        assert result.thread_storage_root_qualified is True
+        assert result.thread_data_directory == "case"
+        adopt.assert_called_once()
+    else:
+        with pytest.raises(provisioner_module.HTTPException, match="retire the old Pod"):
+            provisioner_module.create_qualified_sandbox(request)
+        adopt.assert_not_called()
+    core.create_namespaced_pod.assert_not_called()
+
+
 def test_provisioner_threads_shell_capacity_into_sandbox_pod(
     monkeypatch: pytest.MonkeyPatch,
     provisioner_module,
@@ -173,12 +255,13 @@ def test_provisioner_rejects_unusable_environment_entries(provisioner_module) ->
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("route", ["/api/sandboxes", "/api/qualified-sandboxes"])
 @pytest.mark.parametrize("fields", [{"sandbox_id": "sandbox-env", "environment": {"INVALID KEY": "ordinary", "SERVICE_TOKEN": "private-test-value"}}, {"environment": {"SERVICE_TOKEN": "private-test-value"}}])
-async def test_provisioner_validation_keeps_operator_environment_private(monkeypatch, provisioner_module, fields):
+async def test_provisioner_validation_keeps_operator_environment_private(monkeypatch, provisioner_module, fields, route):
     monkeypatch.setattr(provisioner_module, "PROVISIONER_API_KEY", "fixture-key")
     transport = httpx.ASGITransport(app=provisioner_module.app)
     async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
-        response = await client.post("/api/sandboxes", headers={"X-API-Key": "fixture-key"}, json=fields)
+        response = await client.post(route, headers={"X-API-Key": "fixture-key"}, json=fields)
     assert response.status_code == 422
     assert "private-test-value" not in response.text
     assert "SERVICE_TOKEN" not in response.text
@@ -1161,6 +1244,7 @@ async def test_capacity_upgrade_preserves_peer_pod_after_discovery_error(monkeyp
     new._backend = remote_mod.RemoteSandboxBackend("http://provisioner:8002", max_shell_sessions=13)
     core = _RecordingCoreV1(event_loop_thread_id=threading.get_ident())
     monkeypatch.setattr(provisioner_module, "core_v1", core)
+    core.created_pod_specs[sid] = provisioner_module._build_pod(sid, "thread-a", user_id="user-a", max_shell_sessions=10)
     deleted_under_lease = []
     discovery_failed = False
 
@@ -1170,16 +1254,19 @@ async def test_capacity_upgrade_preserves_peer_pod_after_discovery_error(monkeyp
         result._content = json.dumps(payload).encode()
         return result
 
-    def get(_url, **_kwargs):
+    def get(url, **_kwargs):
         nonlocal discovery_failed
+        if url.endswith("/api/capabilities"):
+            return response(200, asyncio.run(provisioner_module.capabilities()))
         if not discovery_failed:
             discovery_failed = True
             return response(503, {"detail": "temporarily unavailable"})
         return response(200, provisioner_module.get_sandbox(sid).model_dump())
 
-    def post(_url, *, json, **_kwargs):
+    def post(url, *, json, **_kwargs):
+        assert url.endswith("/api/qualified-sandboxes")
         try:
-            result = provisioner_module.create_sandbox(provisioner_module.CreateSandboxRequest(**json))
+            result = provisioner_module.create_qualified_sandbox(provisioner_module.CreateSandboxRequest(**json))
         except provisioner_module.HTTPException as exc:
             return response(exc.status_code, {"detail": exc.detail})
         return response(200, result.model_dump())
@@ -1257,6 +1344,7 @@ async def test_quarantined_pod_cleanup_recovers_after_partial_delete(monkeypatch
     provider._active_sandbox_identity[sid] = ("user-a", "thread-a")
     provider._publish_ownership(sid)
     monkeypatch.setattr(provisioner_module, "core_v1", core)
+    core.created_pod_specs[sid] = provisioner_module._build_pod(sid, "thread-a", user_id="user-a")
     monkeypatch.setattr(provider_mod, "get_paths", lambda: Paths(base_dir=tmp_path / "state"))
     monkeypatch.setattr(provider, "_ensure_skills_projection", lambda *_args: None)
     monkeypatch.setattr(provider, "_thread_skill_projection_active", lambda *_args: False)
@@ -1292,7 +1380,9 @@ async def test_quarantined_pod_cleanup_recovers_after_partial_delete(monkeypatch
 
     def get(url, **_kwargs):
         try:
-            if url.endswith("/presence"):
+            if url.endswith("/api/capabilities"):
+                payload = asyncio.run(provisioner_module.capabilities())
+            elif url.endswith("/presence"):
                 payload = provisioner_module.sandbox_presence(sid).model_dump()
             elif url.endswith("/api/sandboxes"):
                 payload = provisioner_module.list_sandboxes()
@@ -1302,9 +1392,10 @@ async def test_quarantined_pod_cleanup_recovers_after_partial_delete(monkeypatch
         except provisioner_module.HTTPException as exc:
             return response(exc.status_code, {"detail": exc.detail})
 
-    def post(_url, *, json, **_kwargs):
+    def post(url, *, json, **_kwargs):
+        assert url.endswith("/api/qualified-sandboxes")
         try:
-            result = provisioner_module.create_sandbox(provisioner_module.CreateSandboxRequest(**json))
+            result = provisioner_module.create_qualified_sandbox(provisioner_module.CreateSandboxRequest(**json))
             return response(200, result.model_dump())
         except provisioner_module.HTTPException as exc:
             return response(exc.status_code, {"detail": exc.detail})

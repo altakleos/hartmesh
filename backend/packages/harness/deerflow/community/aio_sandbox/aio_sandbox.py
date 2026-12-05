@@ -364,7 +364,7 @@ class AioSandbox(Sandbox):
                 with self._abort_state_lock():
                     self._remember_session_token(session_id, token)
 
-    def close(self) -> None:
+    def close(self, *, cleanup_sessions: bool = True) -> None:
         """Best-effort close of the host-side HTTP client owned by this sandbox.
 
         The agent_sandbox SDK is Fern-generated and exposes no ``close()`` /
@@ -382,7 +382,8 @@ class AioSandbox(Sandbox):
         SDK adds a top-level ``Sandbox.close()`` it is picked up automatically
         without changing this code. Idempotent, thread-safe, and non-fatal:
         failures during teardown are logged and swallowed so provider/backend
-        cleanup is never blocked.
+        cleanup is never blocked. Skip session cleanup if the endpoint can now
+        lead to a different runtime.
         """
         # Close admission for scoped commands before draining their sessions.
         # Keep entries registered while draining so concurrent release still
@@ -395,21 +396,21 @@ class AioSandbox(Sandbox):
             scoped_sessions = list(self._scoped_shell_sessions.items())
         for scope_id, scoped in scoped_sessions:
             with scoped.lock:
-                if scoped.session_id is not None and self._client is not None:
+                if cleanup_sessions and scoped.session_id is not None and self._client is not None:
                     self._cleanup_session_best_effort(
                         self._client,
                         scoped.session_id,
                         context=f"execution scope {scope_id}",
                         request_options=self._bounded_cleanup_request_options(),
                     )
-                    scoped.session_id = None
+                scoped.session_id = None
                 with self._scope_registry_lock:
                     if self._scoped_shell_sessions.get(scope_id) is scoped:
                         self._command_scopes.release(scope_id)
                         self._scoped_shell_sessions.pop(scope_id)
 
         with self._lock:
-            if self._recovery_session_id is not None and self._client is not None:
+            if cleanup_sessions and self._recovery_session_id is not None and self._client is not None:
                 self._cleanup_session_best_effort(
                     self._client,
                     self._recovery_session_id,
@@ -418,7 +419,7 @@ class AioSandbox(Sandbox):
                 )
                 self._recovery_session_id = None
             client = self._client
-            if client is not None:
+            if cleanup_sessions and client is not None:
                 shell_tombstones, bash_tombstones = self._ambiguous_session_creation_snapshot()
                 for session_id in shell_tombstones:
                     self._cleanup_session_best_effort(

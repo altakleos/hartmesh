@@ -20,7 +20,7 @@ The **Sandbox Provisioner** is a FastAPI service that dynamically manages sandbo
 
 ### How It Works
 
-1. **Backend Request**: When the backend needs to execute code, it sends a `POST /api/sandboxes` request with a `sandbox_id`, `thread_id`, optional `user_id`, and the configured `skills_container_path` (default: `/mnt/skills`).
+1. **Backend request.** The Gateway checks `/api/capabilities` and sends `POST /api/qualified-sandboxes` with the `sandbox_id`, logical `thread_id`, expected `thread_data_directory`, `user_id` and configured `skills_container_path`.
 
 2. **Pod Creation**: The provisioner creates a dedicated Pod in the `deer-flow` namespace with:
    - The sandbox container image (all-in-one-sandbox)
@@ -78,6 +78,10 @@ Health check endpoint.
 
 ### `POST /api/sandboxes`
 Create a new sandbox Pod + Service.
+
+The Gateway calls `POST /api/qualified-sandboxes` with the same fields plus
+`thread_data_directory`. The provisioner compares the expected directory with
+the mounted directory before returning the Pod UID and storage evidence.
 
 **Request**:
 ```json
@@ -172,10 +176,13 @@ The provisioner is configured via environment variables (set in [docker-compose-
 | `LARK_CLI_INIT_IMAGE` | empty (feature off) | Optional lark-cli init image (Pattern A). When set, sandbox Pods requesting the lark-cli runtime get an init container + shared `emptyDir` that provisions `lark-cli`, instead of a hostPath/PVC runtime mount. See [`docker/lark-cli-init`](../lark-cli-init/README.md) |
 | `LARK_CLI_BROKER_IMAGE` | empty (feature off) | Optional lark-cli broker image (Pattern B, issue #4338). When set, sandbox Pods requesting the broker get a shim init container + a `lark-cli-broker` sidecar that holds the credentials; the plaintext `config`/`data` are mounted into the **sidecar only**, never the sandbox. Supersedes `LARK_CLI_INIT_IMAGE` when both are set. See [`docker/lark-cli-broker`](../lark-cli-broker/README.md) |
 | `THREADS_HOST_PATH` | - | **Host machine** path to threads data directory (must be absolute) |
+| `THREAD_STORAGE_GATEWAY_SHARED_ROOT` | empty | Persisted-home Helm supplies `pvc` for its shared claim. Set `hostPath` in Compose's environment file only after verifying that the Gateway and every eligible node use the same physical thread storage |
+| `QUALIFIED_THREAD_STORAGE_ROOT` | empty | Operator confirmation for separate thread storage. Set `hostPath:<absolute threads path>` or `pvc:<claim name>` after qualifying that storage offline |
+| `QUALIFIED_SKILLS_STORAGE_ROOT` | empty | Operator confirmation for a skills claim with a `{thread_id}` template. Set `pvc:<claim name>` after qualifying its thread directories offline |
 | `DEER_FLOW_HOST_BASE_DIR` | `/.deer-flow` | **Host machine** DeerFlow data root containing global and per-user `skills_view` projections |
 | `SKILLS_PVC_NAME` | empty (use hostPath) | PVC name for skills volume; when set, sandbox Pods use PVC instead of hostPath |
-| `SKILLS_PVC_SUBPATH_TEMPLATE` | empty | Optional `subPath` template for `SKILLS_PVC_NAME`. Supports `{user_id}` and `{thread_id}`. When empty, the skills PVC root is mounted unchanged |
-| `USERDATA_PVC_NAME` | empty (use hostPath) | PVC name for user-data volume; when set, uses PVC with `subPath: deer-flow/users/{user_id}/threads/{thread_id}/user-data` |
+| `SKILLS_PVC_SUBPATH_TEMPLATE` | empty | Optional `subPath` template for `SKILLS_PVC_NAME`. Supports `{user_id}` and `{thread_id}`. The latter expands to the physical thread directory. When empty, the skills PVC root is mounted unchanged |
+| `USERDATA_PVC_NAME` | empty (use hostPath) | PVC name for user-data volume; when set, uses PVC with `subPath: deer-flow/users/{user_id}/threads/{thread_directory}/user-data` |
 | `KUBECONFIG_PATH` | `/root/.kube/config` | Path to kubeconfig **inside** the provisioner container |
 | `SANDBOX_SERVICE_TYPE` | `NodePort` | Service type for sandbox access. Use `ClusterIP` when backend and provisioner run inside the same Kubernetes cluster |
 | `NODE_HOST` | `host.docker.internal` | Hostname that backend containers use to reach host NodePorts; ignored when `SANDBOX_SERVICE_TYPE=ClusterIP` |
@@ -276,6 +283,14 @@ SELECT thread_id, user_id FROM threads_meta WHERE user_id IS NOT NULL AND user_i
 ```
 
 Move each listed `users/default/threads/{thread_id}` that exists back to `threads/{thread_id}`, then run the script again (dry run first). Threads whose owner is `default` or not recorded stay where they are. If an owner has used the thread since, `users/<owner>/threads/{thread_id}` already exists; the script never overwrites it and sets the old copy aside in `migration-conflicts/{thread_id}` for you to merge by hand.
+
+### Case-sensitive thread IDs
+
+Thread IDs in API requests and Kubernetes resource names keep their existing identity. A lowercase ID keeps its directory name. An ID containing uppercase letters uses `~` followed by the lowercase hexadecimal encoding of its ASCII bytes. This mapping applies to the hostPath user-data root, PVC subpaths and thread-scoped skills and ACP mounts.
+
+Stop the Gateway and provisioner and retire affected sandbox Pods before moving storage. Qualify Gateway state using the [ordinary thread storage upgrade procedure](../../backend/docs/THREAD_STORAGE_UPGRADE.md). For separate node paths or PVCs, mount the actual storage offline and check each thread bucket before configuring the exact external root. An empty or lowercase-only bucket needs no directory renames. For a separate skills PVC, check the directories emitted by the operator's template. Even when paths have the same name, installations that point at separate Kubernetes nodes must qualify storage on every eligible node. The provisioner uses the configured confirmation because it cannot see the node's mounted directories.
+
+Upgrade every provisioner replica before starting the Gateway again. A new Gateway requires the updated provisioner for all thread IDs and refuses to create or use a sandbox without current storage evidence. A lowercase Pod can continue after the upgrade when it still uses the qualified mount. A Pod with the legacy uppercase layout must be retired before the new Pod can start. Rolling back requires pausing all writers and restoring the coordinated pre-upgrade storage and software snapshot.
 
 In hostPath mode, the gateway materializes enabled-only views under `skills_view/public` and `users/{user_id}/skills_view/{custom,legacy}` beneath `DEER_FLOW_HOST_BASE_DIR`; the provisioner mounts those stable directories. A lead Agent with an explicit skills policy supplies all four category mounts from `users/{user_id}/threads/{thread_id}/skills_view`; those overrides replace the default hostPath or root skills-PVC mount. When `USERDATA_PVC_NAME` is configured, the provisioner mounts these thread categories from that PVC using `deer-flow/users/{user_id}/threads/{thread_id}/skills_view/{category}` subpaths. For unrestricted threads, operators can still set `SKILLS_PVC_NAME` and optionally configure `SKILLS_PVC_SUBPATH_TEMPLATE`; leaving the template empty mounts the skills PVC root unchanged. The gateway does not populate the unrestricted `SKILLS_PVC_SUBPATH_TEMPLATE` layout dynamically.
 

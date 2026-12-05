@@ -94,6 +94,20 @@ def test_thread_summary_uses_configured_runtime_home(tmp_path, monkeypatch, layo
     assert summary["layout"].startswith("{DEER_FLOW_HOME}/")
 
 
+@pytest.mark.parametrize("bucket", ["threads", "users/alice/threads"])
+def test_thread_summary_finds_encoded_thread_storage(tmp_path, monkeypatch, bucket):
+    monkeypatch.setenv("DEER_FLOW_HOME", str(tmp_path / "data"))
+    outputs = tmp_path / "data" / bucket / "~4461696c792d31" / "user-data" / "outputs"
+    outputs.mkdir(parents=True)
+    (outputs / "report.txt").write_text("contents", encoding="utf-8")
+
+    summary = support_bundle.collect_thread_summary(tmp_path, "Daily-1")
+
+    assert summary["thread_id"] == "Daily-1"
+    assert summary["found"] is True
+    assert summary["outputs"][0]["path"] == "report.txt"
+
+
 def test_configured_home_does_not_fall_back_to_stale_checkout_thread(tmp_path, monkeypatch):
     project = tmp_path / "checkout"
     (project / ".deer-flow" / "threads" / "thread-home" / "user-data").mkdir(parents=True)

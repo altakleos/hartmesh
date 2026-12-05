@@ -60,6 +60,7 @@ from deerflow.mcp.lifecycle import LIFECYCLE_KEY, plan_mcp_lifecycle
 from deerflow.mcp_scope import THREAD_INCARNATION_CONTEXT_KEY
 from deerflow.models import create_chat_model
 from deerflow.models.reasoning import reasoning_capabilities_payload, resolve_reasoning_contract
+from deerflow.persistence.thread_meta.directory_upgrade import StorageLayout, admit_thread_storage
 from deerflow.runtime import CheckpointStateAccessor
 from deerflow.runtime.checkpoint_mode import (
     ensure_checkpoint_mode_compatible,
@@ -289,6 +290,7 @@ class DeerFlowClient:
         if config_path is not None:
             reload_app_config(config_path)
         self._app_config = get_app_config()
+        admit_thread_storage(StorageLayout(get_paths().base_dir))
         from deerflow.runtime.customer_administration import bound_customer_administration_policy, capture_customer_administration_policy
 
         inherited_policy = bound_customer_administration_policy()

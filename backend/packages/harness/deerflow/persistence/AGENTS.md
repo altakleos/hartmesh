@@ -1,5 +1,12 @@
 # Persistence lifecycle
 
+Ordinary thread storage cutover is offline. Startup checks raw mixed-case
+leaves and qualifies fresh volumes. Keep mounted buckets independent of their
+parent's qualification. Preflight all selected renames, database ownership and
+live run leases before moving any files. The operator confirms that sandbox
+leases are drained and all writers have stopped. Managed conversation roots
+follow their own storage contract. See the [upgrade guide](../../../../docs/THREAD_STORAGE_UPGRADE.md).
+
 `readers.reader_session` owns a read session: the body stays cancellable and
 `finally` drains close across repeated cancellation before returning its owner.
 Use it for owned eligibility/account/connection/instance reads. Borrowed

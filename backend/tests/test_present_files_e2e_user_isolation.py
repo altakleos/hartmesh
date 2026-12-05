@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from _agent_e2e_helpers import FakeToolCallingModel
@@ -14,7 +15,7 @@ from deerflow.agents.factory import create_deerflow_agent
 from deerflow.agents.middlewares.thread_data_middleware import ThreadDataMiddleware
 from deerflow.agents.thread_state import ThreadState
 from deerflow.config.paths import Paths
-from deerflow.tools.builtins.present_file_tool import present_file_tool
+from deerflow.tools.builtins.present_file_tool import present_file_tool, resolve_presented_filepath
 
 present_file_tool_module = importlib.import_module("deerflow.tools.builtins.present_file_tool")
 
@@ -43,6 +44,16 @@ def _build_present_files_graph(tmp_path: Path):
         state_schema=ThreadState,
         system_prompt="Present the report file.",
     )
+
+
+def test_restored_file_presentation_accepts_its_previous_host_path(tmp_path, monkeypatch):
+    paths = Paths(tmp_path)
+    monkeypatch.setattr(present_file_tool_module, "get_paths", lambda: paths)
+    outputs = paths.sandbox_outputs_dir("Daily-1", user_id="alice")
+    old_outputs = paths.user_dir("alice") / "threads" / "Daily-1" / "user-data" / "outputs"
+    runtime = SimpleNamespace(context={"thread_id": "Daily-1", "user_id": "alice"}, state={"thread_data": {"outputs_path": str(outputs)}})
+
+    assert resolve_presented_filepath(runtime, str(old_outputs / "report.md")) == ("/mnt/user-data/outputs/report.md", outputs / "report.md")
 
 
 @pytest.mark.no_auto_user

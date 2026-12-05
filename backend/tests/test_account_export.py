@@ -287,6 +287,27 @@ async def test_the_export_holds_every_conversation_and_every_file_byte_for_byte(
 
 
 @pytest.mark.anyio
+async def test_case_distinct_conversations_export_both_files_and_transcripts(tmp_path, monkeypatch):
+    deployment = _Deployment(tmp_path, monkeypatch)
+    folders = {"Daily-1": "~4461696c792d31", "daily-1": "daily-1"}
+    for logical in folders:
+        await deployment.conversation(PERSON_A, logical, logical, [("human", logical)])
+        deployment.file(PERSON_A, logical, "outputs", "report.txt", logical.encode())
+
+    job = await deployment.export(PERSON_A)
+    archive = _archive(job)
+    manifest = _manifest(job)
+    assert manifest["folders_without_conversation"] == manifest["skipped"] == []
+    for row in manifest["conversations"]:
+        logical = row["id"]
+        folder = f"conversations/{folders[logical]}"
+        assert f"`{folder}/`" in archive["README.md"].decode()
+        assert archive[f"{folder}/files/outputs/report.txt"] == logical.encode()
+        assert f"{folder}/transcript.json" in row["transcripts"]
+        assert json.loads(archive[f"{folder}/transcript.json"])["thread_id"] == logical
+
+
+@pytest.mark.anyio
 async def test_every_conversation_is_exported_however_many_there_are(tmp_path, monkeypatch) -> None:
     deployment = _Deployment(tmp_path, monkeypatch)
     for index in range(150):

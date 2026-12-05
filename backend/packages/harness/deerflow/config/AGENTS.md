@@ -22,6 +22,13 @@ see the returned root at that same host path. Managed Compose chats install
 `ChatStoragePaths` from verified User/company roles; missing User storage supplies
 no file root, never a legacy fallback. Worker/native admission owns that scope.
 
+Ordinary thread buckets use `thread_storage_name()` for local, Docker host and
+checkpoint paths. Lowercase IDs retain their existing physical name. IDs with
+uppercase letters use `~` followed by lowercase ASCII hex while API and database
+IDs retain their spelling. Decode ordinary directory listings using
+`thread_id_from_storage_name()`. Keep projected `conversations` directories
+on the separately qualified managed backing.
+
 `Paths.user_projects_dir()` uses `extended_length_path()` on native Windows.
 All document paths, including staging and retention walks, inherit the same
 extended drive/UNC namespace even when the root itself is short. Persisted

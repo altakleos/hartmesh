@@ -438,7 +438,10 @@ class SandboxLeaseManager:
             if validate_storage:
                 # Storage Spaces validate the live client's incarnation before
                 # the bind, and only once the one lookup found a client.
-                storage_candidate = self._validate_storage_candidate(sandbox_id, key, allow_unscoped_borrow=allow_unscoped_borrow)
+                try:
+                    storage_candidate = self._validate_storage_candidate(sandbox_id, key, allow_unscoped_borrow=allow_unscoped_borrow)
+                except SandboxClientUnavailableError:
+                    return None
             with self._metadata_lock:
                 # A fork's different serializer cannot protect its earlier
                 # lookup from a parent finishing teardown before this bind.
@@ -476,21 +479,25 @@ class SandboxLeaseManager:
         if existing.thread_key != key:
             raise RuntimeError(f"Sandbox lease owner {owner_id!r} cannot move between thread identities")
         if self._provider.get(existing.sandbox_id) is not None:
-            if validate_storage:
-                token = self._validate_storage_candidate(existing.sandbox_id, key, allow_unscoped_borrow=allow_unscoped_borrow)
-            with self._metadata_lock:
-                self._require_provider_admission()
+            try:
                 if validate_storage:
-                    self._check_storage_candidate(token)
-                if self._bindings_by_owner.get(owner_id) != existing:
-                    raise RuntimeError("Sandbox holder changed during storage admission")
-                if release_on_last and not existing.release_on_last:
-                    self._bindings_by_owner[owner_id] = _LeaseBinding(
-                        sandbox_id=existing.sandbox_id,
-                        thread_key=existing.thread_key,
-                        release_on_last=True,
-                    )
-            return existing.sandbox_id
+                    token = self._validate_storage_candidate(existing.sandbox_id, key, allow_unscoped_borrow=allow_unscoped_borrow)
+            except SandboxClientUnavailableError:
+                pass
+            else:
+                with self._metadata_lock:
+                    self._require_provider_admission()
+                    if validate_storage:
+                        self._check_storage_candidate(token)
+                    if self._bindings_by_owner.get(owner_id) != existing:
+                        raise RuntimeError("Sandbox holder changed during storage admission")
+                    if release_on_last and not existing.release_on_last:
+                        self._bindings_by_owner[owner_id] = _LeaseBinding(
+                            sandbox_id=existing.sandbox_id,
+                            thread_key=existing.thread_key,
+                            release_on_last=True,
+                        )
+                return existing.sandbox_id
 
         if validate_storage:
             removed, release_provider = self._discard_missing_owner_binding(owner_id, key)
@@ -515,18 +522,22 @@ class SandboxLeaseManager:
     async def _active_owner_binding_async(self, owner_id, key, *, release_on_last, allow_unscoped_borrow=False):
         sandbox_id = self._active_owner_binding(owner_id, key, release_on_last=release_on_last, validate_storage=False)
         if sandbox_id is not None:
-            token = await self._validate_storage_candidate_async(sandbox_id, key, allow_unscoped_borrow=allow_unscoped_borrow)
-            with self._metadata_lock:
-                self._require_provider_admission()
-                self._check_storage_candidate(token)
-                binding = self._bindings_by_owner.get(owner_id)
-                if binding is None or binding.sandbox_id != sandbox_id or binding.thread_key != key:
-                    raise RuntimeError("Sandbox holder changed during storage admission")
-        else:
-            removed, release_provider = self._discard_missing_owner_binding(owner_id, key)
-            if removed is not None and release_provider:
-                await run_sync_lifecycle_operation(self._provider.release, removed.sandbox_id)
-        return sandbox_id
+            try:
+                token = await self._validate_storage_candidate_async(sandbox_id, key, allow_unscoped_borrow=allow_unscoped_borrow)
+            except SandboxClientUnavailableError:
+                pass
+            else:
+                with self._metadata_lock:
+                    self._require_provider_admission()
+                    self._check_storage_candidate(token)
+                    binding = self._bindings_by_owner.get(owner_id)
+                    if binding is None or binding.sandbox_id != sandbox_id or binding.thread_key != key:
+                        raise RuntimeError("Sandbox holder changed during storage admission")
+                return sandbox_id
+        removed, release_provider = self._discard_missing_owner_binding(owner_id, key)
+        if removed is not None and release_provider:
+            await run_sync_lifecycle_operation(self._provider.release, removed.sandbox_id)
+        return None
 
     def _acquire_and_bind(
         self,
@@ -796,8 +807,12 @@ class SandboxLeaseManager:
             )
             binding = None
             if sandbox is not None:
-                token = await self._validate_storage_candidate_async(sandbox_id, key, allow_unscoped_borrow=allow_unscoped_borrow)
-                binding = self._bind_live_client(owner_id, sandbox_id, key, release_on_last=release_on_last, allow_unscoped_borrow=allow_unscoped_borrow, storage_candidate=token)
+                try:
+                    token = await self._validate_storage_candidate_async(sandbox_id, key, allow_unscoped_borrow=allow_unscoped_borrow)
+                except SandboxClientUnavailableError:
+                    pass
+                else:
+                    binding = self._bind_live_client(owner_id, sandbox_id, key, release_on_last=release_on_last, allow_unscoped_borrow=allow_unscoped_borrow, storage_candidate=token)
             if binding is not None:
                 previous, release_previous = binding
                 if release_previous and previous is not None:

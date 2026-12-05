@@ -15,6 +15,7 @@ from sqlalchemy import create_engine
 from deerflow.config.database_config import DatabaseConfig
 from deerflow.config.paths import Paths
 from deerflow.persistence.base import Base
+from deerflow.persistence.thread_meta.directory_upgrade import DirectoryUpgradeRequired
 from deerflow.persistence.thread_meta.model import ThreadMetaRow
 
 
@@ -29,6 +30,29 @@ def paths(base_dir: Path) -> Paths:
 
 
 class TestMigrateThreadDirs:
+    def test_moves_encoded_thread_using_logical_owner_map(self, base_dir, paths):
+        from scripts.migrate_user_isolation import migrate_thread_dirs
+
+        storage_name = "~4461696c792d31"
+        source = base_dir / "threads" / storage_name
+        source.mkdir(parents=True)
+
+        report = migrate_thread_dirs(paths, {"Daily-1": "alice"})
+
+        assert (base_dir / "users" / "alice" / "threads" / storage_name).is_dir()
+        assert report[0]["thread_id"] == "Daily-1"
+        assert not source.exists()
+
+    def test_preserves_unqualified_mixed_case_thread(self, base_dir, paths):
+        from scripts.migrate_user_isolation import migrate_thread_dirs
+
+        source = base_dir / "threads" / "Daily-1"
+        source.mkdir(parents=True)
+
+        with pytest.raises(DirectoryUpgradeRequired, match="migrate_thread_storage.py"):
+            migrate_thread_dirs(paths, {"Daily-1": "alice"})
+        assert source.is_dir()
+
     def test_moves_thread_to_user_dir(self, base_dir: Path, paths: Paths):
         legacy = base_dir / "threads" / "t1" / "user-data" / "workspace"
         legacy.mkdir(parents=True)
@@ -519,3 +543,49 @@ class TestThreadOwnersFromDatabase:
                 assert (base_dir / "users" / "default" / "threads" / "t-anon").is_dir()
             finally:
                 admin.execute(f'DROP SCHEMA "{schema}" CASCADE')
+
+
+def test_file_cutover_then_user_import_preserves_jsonl_journal(paths, base_dir):
+    from deerflow.persistence.thread_meta.directory_upgrade import StorageLayout, migrate_thread_storage
+    from deerflow.utils.thread_id import thread_storage_name
+    from scripts.migrate_user_isolation import migrate_thread_dirs
+
+    runs = base_dir / "threads/Daily/runs"
+    runs.mkdir(parents=True)
+    (runs / "r.jsonl").write_text("history")
+    upload = base_dir / "threads/Other/user-data/uploads"
+    upload.mkdir(parents=True)
+    (upload / "report").write_text("report")
+    rows = {"Daily": "alice", "Other": "alice"}
+    migrate_thread_storage(StorageLayout(base_dir), rows, apply=True)
+    report = migrate_thread_dirs(paths, rows)
+    assert [e["thread_id"] for e in report] == ["Other"]
+    assert (base_dir / "threads" / thread_storage_name("Daily") / "runs/r.jsonl").read_text() == "history"
+    assert (paths.thread_dir("Other", user_id="alice") / "user-data/uploads/report").read_text() == "report"
+
+
+def test_user_import_preflights_combined_history_and_files(paths, base_dir):
+    from scripts.migrate_user_isolation import migrate_thread_dirs
+
+    first = base_dir / "threads/a/user-data"
+    first.mkdir(parents=True)
+    journal = base_dir / "threads/z/runs"
+    journal.mkdir(parents=True)
+    later = journal.parent / "user-data"
+    later.mkdir()
+    with pytest.raises(DirectoryUpgradeRequired, match="JSONL"):
+        migrate_thread_dirs(paths, {"a": "alice", "z": "alice"})
+    assert first.exists() and journal.exists() and later.exists()
+
+
+def test_configured_provisioner_preserves_unmarked_fallback(base_dir, monkeypatch):
+    import scripts.migrate_user_isolation as migration
+
+    data = base_dir / "threads/ordinary/user-data"
+    data.mkdir(parents=True)
+    monkeypatch.setenv("USERDATA_PVC_NAME", "")
+    monkeypatch.setattr(migration, "get_paths", lambda: Paths(base_dir))
+    monkeypatch.setattr(migration, "get_app_config", lambda: SimpleNamespace(sandbox=SimpleNamespace(provisioner_url="http://provisioner")))
+    monkeypatch.setattr(sys, "argv", ["migrate_user_isolation"])
+    assert migration.main() == 0
+    assert data.exists() and not (base_dir / "users").exists()

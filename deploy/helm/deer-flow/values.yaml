@@ -241,6 +241,9 @@ provisioner:
   nodeHost: ""
   # -- Sandbox container port (must match the sandboxImage's listening port).
   sandboxPort: 8080
+  # -- With persistence.home disabled, qualify the node-local thread root on
+  #    every eligible node and set this to hostPath:/.deer-flow/threads.
+  qualifiedThreadStorageRoot: ""
   # -- Optional lark-cli init image (Pattern A). Empty (default) leaves the
   #    sandbox without a lark-cli runtime, so an in-sandbox `lark-cli` call
   #    fails with "command not found". When set (e.g.

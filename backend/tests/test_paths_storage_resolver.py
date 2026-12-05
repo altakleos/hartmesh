@@ -12,6 +12,28 @@ import deerflow.config.paths as paths_module
 from deerflow.config.paths import Paths
 
 
+@pytest.mark.parametrize("user_id", [None, "alice"])
+def test_mixed_case_thread_uses_same_storage_name_for_local_and_docker_paths(tmp_path, monkeypatch, user_id):
+    paths = Paths(tmp_path)
+    monkeypatch.setenv("DEER_FLOW_HOST_BASE_DIR", r"C:\state")
+    expected = (tmp_path / "users" / user_id if user_id else tmp_path) / "threads" / "~4461696c792d31"
+
+    assert paths.thread_dir("Daily-1", user_id=user_id) == expected
+    assert paths.host_thread_dir("Daily-1", user_id=user_id) == (r"C:\state\users\alice" if user_id else r"C:\state") + r"\threads\~4461696c792d31"
+    paths.ensure_thread_dirs("Daily-1", user_id=user_id)
+    assert paths.sandbox_outputs_dir("Daily-1", user_id=user_id).is_dir()
+    paths.delete_thread_dir("Daily-1", user_id=user_id)
+    assert not expected.exists()
+
+
+def test_projected_root_preserves_mixed_case_thread_directory(tmp_path):
+    paths = Paths(tmp_path / "legacy")
+    root = tmp_path / "volume"
+    paths.thread_root_resolver = lambda _: root
+    assert paths.thread_dir("Daily-1", user_id="alice") == root / "conversations" / "Daily-1"
+    assert paths.host_thread_dir("Daily-1", user_id="alice") == str(root / "conversations" / "Daily-1")
+
+
 def test_resolver_preserves_thread_leaf_layout_and_other_user_fallback(tmp_path):
     paths = Paths(tmp_path / "legacy")
     root = tmp_path / "volume" / "data"

@@ -47,7 +47,7 @@ Screenshot and session rules: [browser guidance](community/browser_automation/AG
 
 ### Embedded Client (`packages/harness/deerflow/client.py`)
 
-`DeerFlowClient` embeds the harness without HTTP/FastAPI, sharing Gateway modules, config, data directories, and response schemas.
+`DeerFlowClient` embeds the harness without HTTP/FastAPI, sharing Gateway modules, config, data directories, and response schemas. Its constructor checks the ordinary thread layout before opening stored files.
 
 **Agent Conversation**:
 - `chat(message, thread_id)` — synchronous; returns final AI text.

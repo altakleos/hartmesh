@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import json
 import subprocess
+from pathlib import Path
 
 import pytest
+import yaml
 from support.compose import DOCKER, docker_start_env, render_services_through_docker_start, requires_docker_compose
 
 PROVISIONER_MODE_CONFIG = "sandbox:\n  use: deerflow.community.aio_sandbox:AioSandboxProvider\n  provisioner_url: http://provisioner:8002\n  provisioner_api_key: $PROVISIONER_API_KEY\n"
@@ -20,6 +22,17 @@ SHELL_PROVISIONER_KEY = "provisioner-key-from-shell"
 def _resolved(rendered: str) -> str:
     """The value a container receives: ``config`` output writes each literal ``$`` as ``$$``."""
     return rendered.replace("$$", "$")
+
+
+@pytest.mark.parametrize(("compose_name", "root"), [("docker-compose-dev.yaml", "${DEER_FLOW_ROOT}/backend/.deer-flow"), ("docker-compose.yaml", "${DEER_FLOW_HOME}")])
+def test_compose_does_not_qualify_hostpath_based_only_on_path_spelling(compose_name, root):
+    repo = Path(__file__).resolve().parents[2]
+    services = yaml.safe_load((repo / "docker" / compose_name).read_text(encoding="utf-8"))["services"]
+    environment = services["provisioner"]["environment"]
+    assert not any(entry.startswith("THREAD_STORAGE_GATEWAY_SHARED_ROOT=") for entry in environment)
+    assert f"THREADS_HOST_PATH={root}/threads" in environment
+    assert f"DEER_FLOW_HOST_BASE_DIR={root}" in environment
+    assert f"DEER_FLOW_HOST_BASE_DIR={root}" in services["gateway"]["environment"]
 
 
 @requires_docker_compose

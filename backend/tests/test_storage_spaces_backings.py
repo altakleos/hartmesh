@@ -72,6 +72,29 @@ def test_real_ext4_header_identity_is_read_without_mount_or_install(tmp_path):
         read_ext4_identity(image)
 
 
+@pytest.mark.parametrize("casefold", [False, True])
+def test_managed_backing_requires_an_image_without_the_ext4_casefold_feature(tmp_path, casefold):
+    from deerflow.spaces.backings import _ext4_identity
+
+    image = tmp_path / "image"
+    identity = uuid.uuid4()
+    header = bytearray(1024)
+    header[56:58] = b"\x53\xef"
+    header[104:120] = identity.bytes
+    struct.pack_into("<I", header, 96, 0x20000 if casefold else 0)
+    image.write_bytes(bytes(1024) + header)
+    assert read_ext4_identity(image) == str(identity)
+    fd = os.open(image, os.O_RDONLY)
+    try:
+        if casefold:
+            with pytest.raises(BackingUnavailable, match="casefold"):
+                _ext4_identity(fd, require_case_sensitive=True)
+        else:
+            assert _ext4_identity(fd, require_case_sensitive=True) == str(identity)
+    finally:
+        os.close(fd)
+
+
 def test_inventory_refuses_unknown_fields_and_relative_paths(tmp_path):
     manifest = tmp_path / "inventory.json"
     manifest.write_text(json.dumps({"schema_version": 1, "data_disk": str(tmp_path), "reserve_bytes": 1024, "reserve_inodes": 10, "volumes": [], "browser_actor": "invented"}), encoding="utf-8")

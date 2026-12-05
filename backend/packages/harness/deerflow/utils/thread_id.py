@@ -41,6 +41,20 @@ def resolve_thread_id(thread_id: str | None) -> str:
     return validate_thread_id(thread_id)
 
 
+def thread_storage_name(thread_id: str) -> str:
+    """Encode ordinary storage names without folding their case-sensitive identity."""
+    validate_thread_id(thread_id)
+    return thread_id if thread_id == thread_id.lower() else "~" + thread_id.encode("ascii").hex()
+
+
+def thread_id_from_storage_name(name: str) -> str:
+    """Return the logical ID of a canonical ordinary storage directory."""
+    thread_id = bytes.fromhex(name[1:]).decode("ascii") if name.startswith("~") else name
+    if thread_storage_name(thread_id) != name:
+        raise ValueError("Noncanonical thread storage name")
+    return thread_id
+
+
 ThreadId = Annotated[
     str,
     StringConstraints(min_length=1, max_length=64, pattern=THREAD_ID_PATTERN),

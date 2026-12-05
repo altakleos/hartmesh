@@ -11,11 +11,11 @@ The archive::
 
     README.md                             what is in it, in words: each conversation's title and folder, what was left out and why
     manifest.json                         who, when, which release, and every file with its size and SHA-256
-    conversations/<id>/transcript.md      the conversation as the page shows it (app.gateway.transcript)
-    conversations/<id>/transcript.json
-    conversations/<id>/files/uploads/...  everything in the conversation's user-data directories,
-    conversations/<id>/files/outputs/...  presented or not, except the reserved directories
-    conversations/<id>/files/workspace/...
+    conversations/<folder>/transcript.md      the conversation as the page shows it (app.gateway.transcript)
+    conversations/<folder>/transcript.json
+    conversations/<folder>/files/uploads/...  everything in the conversation's user-data directories,
+    conversations/<folder>/files/outputs/...  presented or not, except the reserved directories
+    conversations/<folder>/files/workspace/...
     my-files/...                          the person's own files, kept across conversations
     my-skills/...                         the skills the person made
     memory.json                           what GET /api/memory/export returns
@@ -93,6 +93,7 @@ from deerflow.files.store import DescriptorSource
 from deerflow.persistence.agents import get_agent_store
 from deerflow.persistence.agents.file import FileAgentStore
 from deerflow.utils.file_io import await_drained
+from deerflow.utils.thread_id import thread_id_from_storage_name, thread_storage_name
 
 logger = logging.getLogger(__name__)
 
@@ -430,6 +431,15 @@ def _unsafe_segment(name: str) -> bool:
     return "/" in name or "\\" in name or unsafe_entry_parts([name], frozenset())
 
 
+def _conversation_folder(thread_id: str) -> str:
+    """Choose a portable archive component, including for historical database records."""
+    try:
+        return thread_storage_name(thread_id)
+    except ValueError:
+        # An older record can have a safe archive name outside the current ID grammar.
+        return "~legacy-" + hashlib.sha256(thread_id.encode("utf-8")).hexdigest()
+
+
 def _walk(root: Path, prefix: str, ancestors: tuple[tuple[Path, int, int], ...], plan: _Plan, seen: set[str], reserved: frozenset[str], cancel: threading.Event) -> None:
     """Every regular file under ``root`` into ``plan``, never following a link; what cannot go is named under ``skipped``.
 
@@ -644,6 +654,7 @@ def _readme(manifest: dict[str, Any], *, own_files: int, own_bytes: int, has: di
         "## What is where",
         "",
         "- `conversations/<folder>/transcript.md` and `transcript.json`: each conversation as you saw it.",
+        "- Look up the original conversation ID in manifest.json. When the archive folder has a different name, its conversation entry also gives the folder.",
         "- `conversations/<folder>/files/`: the files of that conversation, what you uploaded (`uploads`), what the assistant made (`outputs`) and its working folder (`workspace`).",
         "- `my-files/`: the files you kept across conversations.",
         "- `my-skills/`: the skills you made.",
@@ -665,7 +676,8 @@ def _readme(manifest: dict[str, Any], *, own_files: int, own_bytes: int, has: di
     for conversation in manifest["conversations"]:
         count = conversation["message_count"]
         messages = "transcript could not be read" if count is None else f"{count} messages"
-        lines.append(f"- {_markdown_text(conversation['title'])}: {_date(conversation['created_at'])}, {messages}, in `conversations/{conversation['id']}/`")
+        folder = conversation.get("folder", conversation["id"])
+        lines.append(f"- {_markdown_text(conversation['title'])}: {_date(conversation['created_at'])}, {messages}, in `conversations/{folder}/`")
     if manifest["folders_without_conversation"]:
         lines += ["", "These folders hold files of conversations that are no longer listed:", ""]
         lines += [f"- `conversations/{folder}/`" for folder in manifest["folders_without_conversation"]]
@@ -1014,22 +1026,25 @@ class AccountExportService:
             except OSError:
                 listed = []
                 plan.skipped.append({"path": "conversations", "reason": "unreadable"})
-            for thread_id, linked in listed:
-                if _unsafe_segment(thread_id):
-                    plan.skipped.append({"path": f"conversations/{thread_id}", "reason": "unsafe_name"})
+            for storage_name, linked in listed:
+                try:
+                    thread_id = thread_id_from_storage_name(storage_name)
+                except ValueError:
+                    plan.skipped.append({"path": f"conversations/{storage_name}", "reason": "unsafe_name"})
                     continue
                 if linked:
-                    plan.skipped.append({"path": f"conversations/{thread_id}", "reason": "link"})
+                    plan.skipped.append({"path": f"conversations/{storage_name}", "reason": "link"})
                     continue
-                user_data = threads / thread_id / "user-data"
-                chain = self._directory_chain([user_dir, threads, threads / thread_id, user_data])
+                thread_dir = threads / storage_name
+                user_data = thread_dir / "user-data"
+                chain = self._directory_chain([user_dir, threads, thread_dir, user_data])
                 if chain is None:
                     if user_data.is_symlink() or user_data.is_junction():
-                        plan.skipped.append({"path": f"conversations/{thread_id}/files", "reason": "link"})
+                        plan.skipped.append({"path": f"conversations/{storage_name}/files", "reason": "link"})
                     continue
                 plan.thread_folders.append(thread_id)
                 for area in USER_DATA_AREAS:
-                    _walk(threads / thread_id / "user-data" / area, f"conversations/{thread_id}/files/{area}", chain, plan, seen, reserved, cancel)
+                    _walk(user_data / area, f"conversations/{storage_name}/files/{area}", chain, plan, seen, reserved, cancel)
         _walk(self._paths.user_files_dir(user_id), "my-files", home, plan, seen, reserved, cancel)
         skills = self._paths.user_custom_skills_dir(user_id)
         skills_chain = self._directory_chain([user_dir, *reversed([parent for parent in skills.parents if parent.is_relative_to(user_dir) and parent != user_dir])])
@@ -1179,18 +1194,21 @@ class AccountExportService:
             "message_count": None,
             "transcripts": [],
         }
+        folder = _conversation_folder(thread_id)
+        if folder != thread_id:
+            entry["folder"] = folder
         try:
             conversation = await transcript.read_conversation(_read_scope(self._app), thread_id, record, user_id=job.user_id)
         except Exception:  # noqa: BLE001 - one conversation that cannot be read must not keep the rest from the person
             logger.warning("account export: conversation %s could not be read; its transcript is skipped", thread_id, exc_info=True)
-            skipped.append({"path": f"conversations/{thread_id}/transcript", "reason": "unreadable"})
+            skipped.append({"path": f"conversations/{folder}/transcript", "reason": "unreadable"})
             return entry
         if conversation is not None:
             entry["title"], entry["created_at"] = conversation.title, conversation.created_at
         messages = conversation.messages if conversation is not None else []
         markdown = transcript.transcript_markdown(title=entry["title"], created_at=entry["created_at"], messages=messages, exported_at=exported_at)
         document = transcript.transcript_json(title=entry["title"], thread_id=thread_id, created_at=entry["created_at"], messages=messages, exported_at=exported_at)
-        entry["transcripts"] = [f"conversations/{thread_id}/transcript.md", f"conversations/{thread_id}/transcript.json"]
+        entry["transcripts"] = [f"conversations/{folder}/transcript.md", f"conversations/{folder}/transcript.json"]
         written.append(await self._off_loop(job, parts.add_bytes, entry["transcripts"][0], markdown.encode("utf-8")))
         written.append(await self._off_loop(job, parts.add_bytes, entry["transcripts"][1], document.encode("utf-8")))
         entry["message_count"] = len(json.loads(document)["messages"])
@@ -1324,7 +1342,7 @@ class AccountExportService:
                 "release": release(),
                 "person": {"id": user_id, "email": str(getattr(user, "email", "") or "")},
                 "conversations": conversations,
-                "folders_without_conversation": [folder for folder in plan.thread_folders if folder not in listed],
+                "folders_without_conversation": [_conversation_folder(tid) for tid in plan.thread_folders if tid not in listed],
                 "files": written,
                 "skipped": skipped,
                 "parts": None,

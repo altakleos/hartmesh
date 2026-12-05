@@ -155,6 +155,7 @@ def test_new_image_formatting_uses_direct_io_and_retains_eager_initialization(op
     assert formats
     for args in formats:
         assert "-D" in args
+        assert args[args.index("-O") + 1] == "^casefold"
         assert args[args.index("-E") + 1] == "nodiscard,lazy_itable_init=0,lazy_journal_init=0"
         spec = next(spec for spec in tool.load().volumes.values() if str(spec.image_path) == args[-1])
         assert args[args.index("-U") + 1] == spec.filesystem_uuid

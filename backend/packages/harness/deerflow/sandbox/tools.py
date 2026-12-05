@@ -518,7 +518,7 @@ def _extract_thread_id_from_thread_data(thread_data: "ThreadDataState | None") -
     """Extract thread_id from thread_data by inspecting workspace_path.
 
     The workspace path ends with
-    ``threads/{thread_id}/user-data/workspace``.
+    ``threads/{storage_name}/user-data/workspace`` for ordinary conversations.
     """
     if thread_data is None:
         return None
@@ -527,7 +527,18 @@ def _extract_thread_id_from_thread_data(thread_data: "ThreadDataState | None") -
         return None
     normalized = workspace_path.replace("\\", "/").rstrip("/")
     parts = normalized.rsplit("/", 3)
-    return parts[-3] if len(parts) == 4 and parts[-3] else None
+    if len(parts) != 4 or not parts[-3]:
+        return None
+    name = parts[-3]
+    if not name.startswith("~"):
+        return name
+
+    from deerflow.utils.thread_id import thread_id_from_storage_name
+
+    try:
+        return thread_id_from_storage_name(name)
+    except ValueError:
+        return None
 
 
 def _get_acp_workspace_host_path(thread_id: str | None = None) -> str | None:

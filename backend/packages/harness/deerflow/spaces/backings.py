@@ -119,7 +119,7 @@ def read_ext4_identity(image_path: Path) -> str:
         os.close(fd)
 
 
-def _ext4_identity(fd: int) -> str:
+def _ext4_identity(fd: int, *, require_case_sensitive: bool = False) -> str:
     if not stat.S_ISREG(os.fstat(fd).st_mode):
         raise BackingUnavailable("Backing image is not a regular provider file")
     # ext4 superblock at byte1024: magic at56, UUID at104. Use the already
@@ -127,6 +127,11 @@ def _ext4_identity(fd: int) -> str:
     header = os.pread(fd, 1024, 1024)
     if len(header) != 1024 or header[56:58] != b"\x53\xef":
         raise BackingUnavailable("Backing image does not have an ext4 identity")
+    # Managed conversation directory names retain their case. An ext4 image
+    # with INCOMPAT_CASEFOLD can contain case-insensitive directories later.
+    incompatible_features = struct.unpack_from("<I", header, 96)[0]
+    if require_case_sensitive and incompatible_features & 0x20000:
+        raise BackingUnavailable("Managed backing must be formatted without the ext4 casefold feature")
     return str(uuid.UUID(bytes=header[104:120]))
 
 
@@ -297,7 +302,7 @@ class PreparedVolumeCatalog:
             if not stat.S_ISREG(image.st_mode) or image.st_dev != disk.st_dev or image.st_nlink != 1 or image.st_size != spec.max_bytes or image.st_blocks * 512 < image.st_size or image.st_mode & 0o022:
                 raise BackingUnavailable("Backing image is not exclusive, fixed and fully physically allocated")
             verify_image_extents(image_fd, image.st_size)
-            if _ext4_identity(image_fd) != spec.filesystem_uuid:
+            if _ext4_identity(image_fd, require_case_sensitive=True) != spec.filesystem_uuid:
                 raise BackingUnavailable("Backing filesystem identity changed")
             if mounted_ext4_identity(root_fd) != spec.filesystem_uuid:
                 raise BackingUnavailable("Mounted filesystem UUID does not match the provider image")

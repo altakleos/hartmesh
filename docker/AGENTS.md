@@ -38,6 +38,12 @@ cd backend && python -m pytest tests -q -k "nginx or compose or sigterm"
 - **In PVC mode the provisioner declares the user-data volume once.** Extra
   mounts and Lark broker credential mounts reuse it with their own sub-paths.
   Credential mounts stay broker-only, and hostPath mode keeps distinct volumes.
+- **Provisioner thread directories use the ordinary Gateway storage mapping.**
+  Pod and Service IDs remain stable. Helm's shared claim tracks the Gateway's
+  startup storage check. Compose hostPaths require explicit qualification or
+  verified physical sharing with the Gateway, even when path spelling matches.
+  Keep the qualified create endpoint distinct so older provisioners refuse it.
+  Redact validation errors for both create endpoints.
 - **Keep local temp paths relative to the checkout** and aligned with
   `scripts/serve.sh` and `scripts/nginx.sh`. Docker log and restart commands
   resolve `DEER_FLOW_ROOT` from the checkout before they call Compose, the same

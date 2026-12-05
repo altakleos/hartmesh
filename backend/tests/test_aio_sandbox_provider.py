@@ -542,6 +542,21 @@ def test_thread_skill_projection_uses_distinct_sandbox_identity(
     )
 
 
+def test_migrated_ordinary_thread_cold_starts_with_its_new_mounts(tmp_path, monkeypatch):
+    aio_mod = importlib.import_module("deerflow.community.aio_sandbox.aio_sandbox_provider")
+    paths = Paths(base_dir=tmp_path / "home")
+    monkeypatch.setattr(aio_mod, "get_paths", lambda: paths)
+    monkeypatch.setattr(aio_mod, "get_app_config", lambda: SimpleNamespace(skills=SimpleNamespace(container_path="/mnt/skills")))
+    provider = _make_provider(tmp_path)
+    for thread in ("Example", SkillSandboxScope("Example", {"specialist"})):
+        paths.thread_skills_view_dir(thread, user_id="alice").mkdir(parents=True)
+        previous_id = provider._sandbox_id_for_thread_base(thread, "alice")
+        current_id = provider._sandbox_id_for_thread(thread, "alice")
+        assert current_id != previous_id
+        assert provider._sandbox_id_for_thread(thread, "alice") == current_id
+    assert provider._sandbox_id_for_thread("example", "alice") == provider._sandbox_id_for_thread_base("example", "alice")
+
+
 def test_subagent_skill_scope_keeps_aio_data_mounts_on_the_parent_thread(tmp_path, monkeypatch):
     aio_mod = importlib.import_module("deerflow.community.aio_sandbox.aio_sandbox_provider")
     paths = Paths(base_dir=tmp_path / "home")
@@ -1711,13 +1726,14 @@ def test_remote_backend_create_forwards_effective_user_id(monkeypatch):
             return None
 
         def json(self):
-            return {"sandbox_url": "http://sandbox.local"}
+            return {"sandbox_url": "http://sandbox.local", "container_id": "pod-id", "thread_data_directory": "thread-42", "thread_storage_root_qualified": True}
 
     def _post(url, json, timeout, headers=None):  # noqa: A002 - mirrors requests.post kwarg
         posted.update({"url": url, "json": json, "timeout": timeout})
         return _Response()
 
     monkeypatch.setattr(remote_mod.requests, "post", _post)
+    monkeypatch.setattr(backend, "_require_case_safe_provisioner", lambda: None)
     monkeypatch.setattr(remote_mod, "user_should_see_legacy_skills", lambda _user_id: True)
 
     try:
@@ -1725,10 +1741,11 @@ def test_remote_backend_create_forwards_effective_user_id(monkeypatch):
     finally:
         reset_current_user(token)
 
-    assert posted["url"] == "http://provisioner:8002/api/sandboxes"
+    assert posted["url"] == "http://provisioner:8002/api/qualified-sandboxes"
     assert posted["json"] == {
         "sandbox_id": "sandbox-42",
         "thread_id": "thread-42",
+        "thread_data_directory": "thread-42",
         "user_id": "user-7",
         "include_legacy_skills": True,
         "skills_container_path": "/mnt/skills",
@@ -1748,13 +1765,14 @@ def test_remote_backend_create_prefers_explicit_user_id(monkeypatch):
             return None
 
         def json(self):
-            return {"sandbox_url": "http://sandbox.local"}
+            return {"sandbox_url": "http://sandbox.local", "container_id": "pod-id", "thread_data_directory": "thread-42", "thread_storage_root_qualified": True}
 
     def _post(url, json, timeout, headers=None):  # noqa: A002 - mirrors requests.post kwarg
         posted.update({"url": url, "json": json, "timeout": timeout})
         return _Response()
 
     monkeypatch.setattr(remote_mod.requests, "post", _post)
+    monkeypatch.setattr(backend, "_require_case_safe_provisioner", lambda: None)
     monkeypatch.setattr(remote_mod, "get_effective_user_id", lambda: "default")
     monkeypatch.setattr(remote_mod, "user_should_see_legacy_skills", lambda _user_id: False)
 
@@ -1777,13 +1795,14 @@ def test_remote_backend_forwards_shell_capacity_to_provisioner(monkeypatch):
             return None
 
         def json(self):
-            return {"sandbox_url": "http://sandbox.local", "max_shell_sessions": 13}
+            return {"sandbox_url": "http://sandbox.local", "max_shell_sessions": 13, "container_id": "pod-id", "thread_data_directory": "thread-42", "thread_storage_root_qualified": True}
 
     def _post(url, json, timeout, headers=None):  # noqa: A002 - mirrors requests.post kwarg
         posted.update({"url": url, "json": json, "timeout": timeout})
         return _Response()
 
     monkeypatch.setattr(remote_mod.requests, "post", _post)
+    monkeypatch.setattr(backend, "_require_case_safe_provisioner", lambda: None)
     monkeypatch.setattr(remote_mod, "user_should_see_legacy_skills", lambda _user_id: False)
 
     backend.create("thread-42", "sandbox-42", user_id="user-7")
@@ -1932,6 +1951,110 @@ def _make_provider_with_active_sandbox(tmp_path, sandbox_id: str):
     return provider, sandbox, aio_mod
 
 
+@pytest.mark.parametrize("parked", [False, True])
+@pytest.mark.parametrize("presence", ["absent", "replaced", "unknown"])
+def test_remote_reuse_only_discards_a_confirmed_stale_pod(tmp_path, monkeypatch, parked, presence):
+    sandbox_id = "sandbox-evicted"
+    provider, client, aio_mod = _make_provider_with_active_sandbox(tmp_path, sandbox_id)
+    info = provider._sandbox_infos[sandbox_id]
+    info.container_id = "old-pod"
+    identity = ("alice", "thread-evicted")
+    provider._active_sandbox_identity[sandbox_id] = identity
+    provider._thread_sandboxes[identity] = sandbox_id
+    provider._backend = aio_mod.RemoteSandboxBackend("http://provisioner:8002")
+    monkeypatch.setattr(provider._backend, "discover", MagicMock(return_value=None))
+    inspection = MagicMock()
+    if presence == "unknown":
+        inspection.side_effect = RuntimeError("Presence inspection failed")
+    elif presence == "replaced":
+        inspection.return_value = aio_mod.SandboxInfo(sandbox_id, "", container_id="replacement-pod")
+    else:
+        inspection.return_value = None
+    monkeypatch.setattr(provider._backend, "inspect_runtime", inspection)
+    destroy = MagicMock()
+    monkeypatch.setattr(provider._backend, "destroy", destroy)
+    if parked:
+        provider.release(sandbox_id)
+        client.close.reset_mock()
+
+    def reuse():
+        if parked:
+            return provider._reclaim_warm_pool_sandbox(identity[1], sandbox_id, user_id=identity[0])
+        return provider._reuse_in_process_sandbox(identity[1], user_id=identity[0])
+
+    try:
+        if presence == "unknown":
+            with pytest.raises(RuntimeError, match="Presence inspection failed"):
+                reuse()
+            assert sandbox_id in (provider._warm_pool if parked else provider._sandboxes)
+        else:
+            assert reuse() is None
+            assert sandbox_id not in provider._sandboxes
+            assert sandbox_id not in provider._warm_pool
+            assert identity not in provider._thread_sandboxes
+            if not parked:
+                client.close.assert_called_once_with(cleanup_sessions=False)
+        inspection.assert_called_once_with(sandbox_id)
+        destroy.assert_not_called()
+    finally:
+        provider.reset()
+        provider._ownership.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("owned", [False, True])
+@pytest.mark.parametrize("asynchronous", [False, True])
+async def test_remote_lease_reacquires_an_evicted_checkpoint_candidate(tmp_path, monkeypatch, owned, asynchronous):
+    sandbox_id = "sandbox-evicted"
+    provider, old_client, aio_mod = _make_provider_with_active_sandbox(tmp_path, sandbox_id)
+    identity = ("alice", "thread-evicted")
+    user_id, thread_id = identity
+    old = provider._sandbox_infos[sandbox_id]
+    old.container_id = "old-pod"
+    old.thread_data_directory = thread_id
+    old.thread_storage_root_qualified = True
+    provider._active_sandbox_identity[sandbox_id] = identity
+    provider._thread_sandboxes[identity] = sandbox_id
+    provider._backend = aio_mod.RemoteSandboxBackend("http://provisioner:8002")
+    manager = aio_mod.get_sandbox_lease_manager(provider)
+    owner_id = "retained-holder"
+    replacement = aio_mod.SandboxInfo(sandbox_id, old.sandbox_url, container_id="new-pod", thread_data_directory=thread_id, thread_storage_root_qualified=True)
+    next_client = MagicMock()
+    observed = old
+    monkeypatch.setattr(provider._backend, "discover", lambda _sandbox_id: observed)
+    monkeypatch.setattr(provider._backend, "inspect_runtime", lambda _sandbox_id: None)
+
+    def replace(thread_id, *, user_id):
+        nonlocal observed
+        assert provider.get(sandbox_id) is None
+        observed = replacement
+        provider._sandboxes[sandbox_id] = next_client
+        provider._sandbox_infos[sandbox_id] = replacement
+        provider._active_sandbox_identity[sandbox_id] = (user_id, thread_id)
+        provider._thread_sandboxes[(user_id, thread_id)] = sandbox_id
+        return sandbox_id
+
+    monkeypatch.setattr(provider, "acquire", replace)
+
+    async def replace_async(thread_id, *, user_id):
+        return replace(thread_id, user_id=user_id)
+
+    monkeypatch.setattr(provider, "acquire_async", replace_async)
+    try:
+        if owned:
+            await manager.retain_async(owner_id, sandbox_id, thread_id=thread_id, user_id=user_id)
+        observed = None
+        if asynchronous:
+            assert await manager.reuse_or_acquire_async(owner_id, sandbox_id, thread_id=thread_id, user_id=user_id) == sandbox_id
+        else:
+            assert await asyncio.to_thread(manager.reuse_or_acquire, owner_id, sandbox_id, thread_id=thread_id, user_id=user_id) == sandbox_id
+        assert provider.get(sandbox_id) is next_client
+        old_client.close.assert_called_once_with(cleanup_sessions=False)
+    finally:
+        provider.reset()
+        provider._ownership.close()
+
+
 @pytest.fixture()
 def failure_recovery_lifecycle(tmp_path, monkeypatch):
     """Keep server-side shell state while release/reclaim replaces SDK clients."""
@@ -1942,6 +2065,8 @@ def failure_recovery_lifecycle(tmp_path, monkeypatch):
     info = provider._sandbox_infos["sandbox-failure-recovery"]
     info.sandbox_url = "https://sandbox.example.test"
     info.container_id = "container-generation-1"
+    info.thread_data_directory = "thread-failure-recovery"
+    info.thread_storage_root_qualified = True
     shell = MagicMock(spec=["exec_command", "create_session", "cleanup_session"])
     shell.exec_command.return_value = SimpleNamespace(data=SimpleNamespace(output="next-turn", exit_code=0, status="completed"))
     shell.create_session.side_effect = lambda id, **_kwargs: SimpleNamespace(data=SimpleNamespace(session_id=id))
@@ -2218,6 +2343,7 @@ async def test_remote_creation_metadata_rejection_uses_fenced_cleanup(failure_re
     provider, _, _, old = failure_recovery_lifecycle
     sid = "new-sandbox"
     provider._backend = remote_mod.RemoteSandboxBackend("http://provisioner:8002", max_shell_sessions=None if rejection == "broker-mode" else 13)
+    monkeypatch.setattr(provider._backend, "_require_case_safe_provisioner", lambda: None)
     monkeypatch.setattr(provider, "_sandbox_id_for_thread", lambda *_args: sid)
     monkeypatch.setattr(provider, "_get_extra_mounts", lambda *_args, **_kwargs: [])
     monkeypatch.setattr(provider, "_lark_integration_active", lambda *_args: rejection == "broker-mode")
@@ -2233,7 +2359,7 @@ async def test_remote_creation_metadata_rejection_uses_fenced_cleanup(failure_re
         return result
 
     monkeypatch.setattr(requests, "get", lambda *_args, **_kwargs: response(404, {}))
-    payload = {"sandbox_url": "http://sandbox", "container_id": "created-pod", "lark_cli_broker": False}
+    payload = {"sandbox_url": "http://sandbox", "container_id": "created-pod", "lark_cli_broker": False, "thread_data_directory": "new-thread", "thread_storage_root_qualified": True}
     if rejection == "insufficient-capacity":
         payload["max_shell_sessions"] = 10
 
@@ -2275,6 +2401,7 @@ async def test_cancelled_remote_creation_drains_metadata_rejection_cleanup(failu
     provider = failure_recovery_lifecycle[0]
     sid = "new-sandbox"
     provider._backend = remote_mod.RemoteSandboxBackend("http://provisioner:8002")
+    monkeypatch.setattr(provider._backend, "_require_case_safe_provisioner", lambda: None)
     monkeypatch.setattr(provider, "_sandbox_id_for_thread", lambda *_args: sid)
     monkeypatch.setattr(provider, "_get_extra_mounts", lambda *_args, **_kwargs: [])
     monkeypatch.setattr(provider, "_lark_integration_active", lambda *_args: True)
@@ -2295,7 +2422,7 @@ async def test_cancelled_remote_creation_drains_metadata_rejection_cleanup(failu
     def post(*_args, **_kwargs):
         post_started.set()
         assert finish_post.wait(5)
-        return response(200, {"sandbox_url": "http://sandbox", "container_id": "created-pod", "lark_cli_broker": False})
+        return response(200, {"sandbox_url": "http://sandbox", "container_id": "created-pod", "lark_cli_broker": False, "thread_data_directory": "new-thread", "thread_storage_root_qualified": True})
 
     def delete(*_args, **_kwargs):
         assert provider._ownership.owner(sid) == provider._owner_id
@@ -2479,8 +2606,10 @@ def test_probe_recovery_cannot_readmit_non_broker_generation(failure_recovery_li
     def response(payload, status=200):
         return SimpleNamespace(status_code=status, ok=status == 200, json=lambda: payload, raise_for_status=lambda: None)
 
-    def get(*_args, **_kwargs):
-        return response({**info.to_dict(), "status": "Running"}, 200 if old_exists[0] else 404)
+    def get(url, **_kwargs):
+        if url.endswith("/api/capabilities"):
+            return response({"case_safe_thread_directories": True, "thread_storage_root_qualified": True})
+        return response({**info.to_dict(), "status": "Running", "thread_data_directory": info.thread_data_directory, "thread_storage_root_qualified": True}, 200 if old_exists[0] else 404)
 
     def delete(*_args, **_kwargs):
         assert provider._ownership.owner(info.sandbox_id) == provider._owner_id
@@ -2489,7 +2618,7 @@ def test_probe_recovery_cannot_readmit_non_broker_generation(failure_recovery_li
 
     def post(*_args, **kwargs):
         assert kwargs["json"]["provision_lark_cli_broker"] is True
-        return response({"sandbox_url": info.sandbox_url, "lark_cli_broker": True, "container_id": "broker-generation"})
+        return response({"sandbox_url": info.sandbox_url, "lark_cli_broker": True, "container_id": "broker-generation", "thread_data_directory": info.thread_data_directory, "thread_storage_root_qualified": True})
 
     monkeypatch.setattr(remote_mod.requests, "get", get)
     monkeypatch.setattr(remote_mod.requests, "delete", delete)

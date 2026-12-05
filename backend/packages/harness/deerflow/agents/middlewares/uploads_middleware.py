@@ -18,6 +18,7 @@ from langgraph.runtime import Runtime
 
 from deerflow.agents.middlewares.input_sanitization_middleware import neutralize_untrusted_tags
 from deerflow.config.paths import Paths, get_paths, peek_scoped_paths
+from deerflow.persistence.thread_meta.directory_upgrade import StorageLayout, ThreadStorageAdmission
 from deerflow.runtime.user_context import resolve_runtime_user_id
 from deerflow.sandbox.search import is_binary_file
 from deerflow.uploads.manager import is_upload_staging_file
@@ -76,8 +77,8 @@ class UploadsMiddleware(AgentMiddleware[UploadsMiddlewareState]):
         super().__init__()
         if max_files_per_context_section < 1:
             raise ValueError("max_files_per_context_section must be at least 1")
-        self._explicit_paths = bool(base_dir)
         self._paths = Paths(base_dir) if base_dir else get_paths()
+        self._storage_admission = ThreadStorageAdmission(StorageLayout(self._paths.base_dir)) if base_dir else None
         self._max_files_per_context_section = max_files_per_context_section
 
     @staticmethod
@@ -302,7 +303,7 @@ class UploadsMiddleware(AgentMiddleware[UploadsMiddlewareState]):
             from deerflow.spaces.chat_paths import ChatStoragePaths
 
             current = peek_scoped_paths()
-            locations = current if not self._explicit_paths and isinstance(current, ChatStoragePaths) else self._paths
+            locations = current if self._storage_admission is None and isinstance(current, ChatStoragePaths) else self._paths
             if isinstance(locations, ChatStoragePaths) and not locations.has_personal_files:
                 return {"uploaded_files": []}
 
@@ -316,6 +317,9 @@ class UploadsMiddleware(AgentMiddleware[UploadsMiddlewareState]):
                 except RuntimeError:
                     pass
             uploads_dir = locations.sandbox_uploads_dir(thread_id, user_id=resolve_runtime_user_id(runtime)) if thread_id else None
+            attachments = (last_message.additional_kwargs or {}).get("files")
+            if self._storage_admission is not None and uploads_dir is not None and isinstance(attachments, list) and attachments:
+                self._storage_admission.ensure(if_present=locations.base_dir)
             new_files = self._files_from_kwargs(last_message, uploads_dir) or []
         if not new_files:
             if execution is None and (last_message.additional_kwargs or {}).get("files"):
