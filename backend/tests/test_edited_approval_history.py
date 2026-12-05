@@ -2,7 +2,7 @@
 
 import os
 import sqlite3
-from contextlib import closing
+from contextlib import closing, contextmanager
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -21,6 +21,12 @@ def edited_gateway(request, tmp_path_factory):
         with serve_edited_gateway(home) as gateway:
             yield gateway
         return
+    with _postgres_database() as (database, _), serve_edited_gateway(home, database=database) as gateway:
+        yield gateway
+
+
+@contextmanager
+def _postgres_database():
     uri = os.environ.get("TEST_POSTGRES_URI")
     if not uri:
         pytest.skip("requires TEST_POSTGRES_URI")
@@ -31,10 +37,36 @@ def edited_gateway(request, tmp_path_factory):
     with psycopg.connect(uri, autocommit=True) as db:
         db.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(schema)))
         try:
-            with serve_edited_gateway(home, database={"backend": "postgres", "postgres_schema": schema, "postgres_url": uri}) as gateway:
-                yield gateway
+            yield {"backend": "postgres", "postgres_schema": schema, "postgres_url": uri}, db
         finally:
             db.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(schema)))
+
+
+def test_served_gateway_closes_its_sync_session_and_preserves_the_parent_pool(tmp_path):
+    from sqlalchemy import text
+
+    from deerflow.config.database_config import DatabaseConfig
+    from deerflow.persistence.agents import sql
+
+    # Use the same URL to distinguish session ownership even when an enclosing
+    # fixture has already connected to this exact database and schema.
+    with _postgres_database() as (database, observer):
+        url = DatabaseConfig(**database).app_sync_sqlalchemy_url
+        parent = sql.get_sync_sessionmaker(url)
+        parent_engine = sql._engines[url]
+        try:
+            with parent() as session:
+                parent_pid = session.scalar(text("SELECT pg_backend_pid()"))
+            with serve_edited_gateway(tmp_path, database=database):
+                with sql.get_sync_sessionmaker(url)() as session:
+                    gateway_pid = session.scalar(text("SELECT pg_backend_pid()"))
+                assert gateway_pid != parent_pid
+            assert sql._engines[url] is parent_engine
+            assert observer.execute("SELECT pid FROM pg_stat_activity WHERE pid = ANY(%s)", ([parent_pid, gateway_pid],)).fetchall() == [(parent_pid,)]
+        finally:
+            with sql._engines_lock:
+                sql._engines.pop(url, None)
+            parent_engine.dispose()
 
 
 def _get(client, path):
