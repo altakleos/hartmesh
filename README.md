@@ -36,6 +36,11 @@ Invalid cron fields remain custom expressions instead
 of appearing as a valid preset. Optional extension packages can publish bounded
 usage documentation through the authenticated plugin API.
 
+Conversation IDs are case-sensitive. An ordinary chat keeps its original ID in
+file links even when the host filesystem folds case. Before upgrading a deployment
+with mixed-case IDs, stop its writers, back up its storage and check the existing
+directories using the [thread storage upgrade guide](backend/docs/THREAD_STORAGE_UPGRADE.md).
+
 File clients can check `file_browser` in `GET /api/features` for supported operations.
 Each source lists its operations. The versioned API returns a selection’s current
 metadata and revision. For inspectable agent homes it also lists bounded folders

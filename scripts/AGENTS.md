@@ -25,7 +25,9 @@ file without sourcing it or executing command substitutions.
 When home is unset and `DEER_FLOW_PROJECT_ROOT` is configured, search the launcher's
 `backend/.deer-flow` first, then the standalone harness project root. Scan both
 legacy threads and user-scoped threads in that root. With no override, retain
-the two checkout layouts. Display an external home as `{DEER_FLOW_HOME}` rather
+the two checkout layouts. Map mixed-case IDs to the ordinary runtime's `~`
+and lowercase hexadecimal directory names before looking them up.
+Display an external home as `{DEER_FLOW_HOME}` rather
 than its absolute host path, and never include file contents in the manifest.
 Coverage lives in `backend/tests/test_support_bundle.py`.
 This lookup follows the local launcher's root `.env`; it does not discover

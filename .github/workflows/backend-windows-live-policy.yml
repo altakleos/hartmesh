@@ -62,4 +62,6 @@ jobs:
           tests/test_client_live_policy.py::test_ci_blocks_live_collection_even_with_opt_in
           tests/test_client_live_policy.py::test_opt_in_without_config_reports_missing_config
           tests/test_scanner_text_cache_atomic.py
+          tests/test_paths_storage_resolver.py::test_mixed_case_thread_uses_same_storage_name_for_local_and_docker_paths
+          tests/test_jsonl_event_store_seq_watermark.py::test_jsonl_reopens_the_encoded_conversation_directory
           -q

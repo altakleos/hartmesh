@@ -6,7 +6,7 @@ from langchain_core.messages import ToolMessage
 from langgraph.config import get_config
 from langgraph.types import Command
 
-from deerflow.config.paths import VIRTUAL_PATH_PREFIX, get_paths
+from deerflow.config.paths import VIRTUAL_PATH_PREFIX, current_thread_file_path, get_paths
 from deerflow.runtime.presented_files import PRESENTED_FILES_KEY
 from deerflow.runtime.user_context import resolve_runtime_user_id
 from deerflow.tools.types import Runtime
@@ -92,7 +92,8 @@ def resolve_presented_filepath(
     if not outputs_path:
         raise ValueError("Thread outputs path is not available in runtime state")
 
-    outputs_dir = Path(outputs_path).resolve()
+    current_root = Path(current_thread_file_path(outputs_path, "outputs"))
+    outputs_dir = current_root.resolve()
     stripped = filepath.lstrip("/")
     virtual_prefix = VIRTUAL_PATH_PREFIX.lstrip("/")
 
@@ -102,7 +103,12 @@ def resolve_presented_filepath(
         except TypeError:
             actual_path = get_paths().resolve_virtual_path(thread_id, filepath)
     else:
-        actual_path = Path(filepath).expanduser().resolve()
+        candidate = Path(filepath).expanduser()
+        root_length = len(current_root.parts)
+        stored_root = Path(*candidate.parts[:root_length])
+        if stored_root.parent.parent.name == thread_id and current_thread_file_path(str(stored_root), "outputs") == str(current_root):
+            candidate = current_root.joinpath(*candidate.parts[root_length:])
+        actual_path = candidate.resolve()
 
     try:
         relative_path = actual_path.relative_to(outputs_dir)

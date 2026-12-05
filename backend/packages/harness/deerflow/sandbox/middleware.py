@@ -3,7 +3,7 @@ import logging
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import replace as dc_replace
 from functools import partial
-from typing import TYPE_CHECKING, Any, NotRequired, override
+from typing import TYPE_CHECKING, Any, override
 
 from langchain.agents import AgentState
 from langchain.agents.middleware import AgentMiddleware
@@ -18,7 +18,7 @@ from deerflow.agent_instances.runtime import check_network_decision, current_env
 from deerflow.agents.human_input import read_human_input_response
 from deerflow.agents.interaction_policy import resolve_run_interaction_policy
 from deerflow.agents.middlewares.tool_result_meta import TOOL_META_KEY, append_notice_for_model
-from deerflow.agents.thread_state import SandboxStateField, ThreadDataState
+from deerflow.agents.thread_state import SandboxStateField, ThreadDataStateField
 from deerflow.authz.sandbox_authz import (
     authorize_sandbox_execution,
     authorize_sandbox_execution_async,
@@ -140,7 +140,7 @@ class SandboxMiddlewareState(AgentState):
     """Compatible with the `ThreadState` schema."""
 
     sandbox: SandboxStateField
-    thread_data: NotRequired[ThreadDataState | None]
+    thread_data: ThreadDataStateField
 
 
 class SandboxMiddleware(AgentMiddleware[SandboxMiddlewareState]):

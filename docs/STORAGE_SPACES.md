@@ -249,7 +249,9 @@ concurrent changes; revision hashes require an admitted edit window and do not
 serialize arbitrary native writers.
 
 The initial backing adapter verifies separate, fixed ext4 filesystems prepared
-by the provider on a private ext4 tenant data disk. Image extent inspection
+by the provider on a private ext4 tenant data disk. Managed Space images must
+be formatted without ext4's `casefold` feature because conversation directory
+names preserve their case. Image extent inspection
 requires complete, exclusive allocation, including reserved unwritten extents;
 aggregate block counts alone do not qualify. Each mounted filesystem UUID must
 match its opened image, and the loop device must cover that complete image.

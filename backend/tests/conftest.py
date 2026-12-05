@@ -74,6 +74,7 @@ def provisioner_module():
     sys.modules[spec.name] = module
     try:
         spec.loader.exec_module(module)
+        module.THREAD_STORAGE_GATEWAY_SHARED_ROOT = "hostPath"
         yield module
     finally:
         if previous_module is None:

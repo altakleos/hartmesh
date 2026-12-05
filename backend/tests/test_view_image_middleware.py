@@ -1079,7 +1079,7 @@ def test_host_image_copy_is_scoped_to_current_user_and_thread(tmp_path, monkeypa
     assert model_payloads("user-a", "thread-a", alias_path) == []
 
 
-def _custom_base_view_request(tmp_path, monkeypatch):
+def _custom_base_view_request(tmp_path, monkeypatch, *, thread_id="thread-test"):
     """Use the real tool to record a host copy under a non-global Paths base."""
     from deerflow.authz import sandbox_authz
     from deerflow.tools.builtins.view_image_tool import _view_image_authorized
@@ -1090,17 +1090,17 @@ def _custom_base_view_request(tmp_path, monkeypatch):
     paths = Paths(tmp_path / "custom-base")
     virtual_path = "/mnt/user-data/outputs/canary.png"
     image_bytes = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
-    actual_path = paths.sandbox_outputs_dir("thread-test", user_id="user-test") / "canary.png"
+    actual_path = paths.sandbox_outputs_dir(thread_id, user_id="user-test") / "canary.png"
     actual_path.parent.mkdir(parents=True)
     actual_path.write_bytes(image_bytes)
     thread_data = {
-        "workspace_path": str(paths.sandbox_work_dir("thread-test", user_id="user-test")),
-        "uploads_path": str(paths.sandbox_uploads_dir("thread-test", user_id="user-test")),
+        "workspace_path": str(paths.sandbox_work_dir(thread_id, user_id="user-test")),
+        "uploads_path": str(paths.sandbox_uploads_dir(thread_id, user_id="user-test")),
         "outputs_path": str(actual_path.parent),
     }
     tool_runtime = SimpleNamespace(
         state={"thread_data": thread_data},
-        context={"user_id": "user-test", "thread_id": "thread-test"},
+        context={"user_id": "user-test", "thread_id": thread_id},
     )
     result = _view_image_authorized(tool_runtime, virtual_path, "call-image")
     metadata = result.update["viewed_images"][virtual_path]
@@ -1128,6 +1128,14 @@ def test_custom_base_host_copy_reaches_sync_model(tmp_path, monkeypatch):
     ViewImageMiddleware().wrap_model_call(request, lambda value: prepared.append(value) or AIMessage(content="ok"))
 
     assert _image_urls(prepared[0]) == [expected]
+
+
+def test_viewed_image_restores_from_the_current_thread_storage_path(tmp_path, monkeypatch):
+    request, expected = _custom_base_view_request(tmp_path, monkeypatch, thread_id="Daily-1")
+    image = request.state["viewed_images"]["/mnt/user-data/outputs/canary.png"]
+    image["actual_path"] = str(tmp_path / "custom-base" / "users" / "user-test" / "threads" / "Daily-1" / "user-data" / "outputs" / "canary.png")
+
+    assert _image_urls(ViewImageMiddleware()._inject(request)) == [expected]
 
 
 @pytest.mark.anyio

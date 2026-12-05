@@ -86,6 +86,22 @@ async def test_native_account_export_reads_chat_and_my_files_without_a_legacy_us
 
 
 @pytest.mark.asyncio
+async def test_native_export_keeps_raw_space_paths_and_portable_archive_names(native_export):
+    fixture = native_export
+    names = {"Daily-1": "~4461696c792d31", "daily-1": "daily-1"}
+    for logical in names:
+        await fixture.app.state.thread_store.create(logical, user_id=str(fixture.alice.id), display_name=logical)
+        output = fixture.sources.user.data_path / "conversations" / logical / "user-data/outputs/report.txt"
+        output.parent.mkdir(parents=True)
+        output.write_bytes(logical.encode())
+
+    entries, _job = await export_bytes(fixture)
+    for logical, folder in names.items():
+        assert entries[f"conversations/{folder}/files/outputs/report.txt"] == logical.encode()
+        assert json.loads(entries[f"conversations/{folder}/transcript.json"])["thread_id"] == logical
+
+
+@pytest.mark.asyncio
 async def test_native_account_export_includes_only_live_row_referenced_project_files(native_export):
     fixture = native_export
     project = await fixture.app.state.project_repo.create(name="Shelf", user_id=str(fixture.alice.id))

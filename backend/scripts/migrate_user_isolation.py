@@ -12,10 +12,13 @@ table cannot be read, the script stops before moving anything; pass
 ``--allow-missing-thread-owners`` only for installs that never recorded owners.
 
 The script is idempotent — re-running it after a successful migration is a no-op.
+Run migrate_thread_storage.py first when the ordinary runtime home still has
+thread directories stored with uppercase letters.
 """
 
 import argparse
 import logging
+import os
 import shutil
 import sys
 from pathlib import Path
@@ -23,6 +26,8 @@ from pathlib import Path
 from deerflow.config.app_config import get_app_config
 from deerflow.config.database_config import DatabaseConfig
 from deerflow.config.paths import Paths, get_paths
+from deerflow.persistence.thread_meta.directory_upgrade import DirectoryUpgradeRequired, is_provisioner_thread_bucket, require_current_fallback_bucket
+from deerflow.utils.thread_id import thread_id_from_storage_name
 
 logger = logging.getLogger(__name__)
 
@@ -45,21 +50,39 @@ def migrate_thread_dirs(
     """
     report: list[dict] = []
     legacy_threads = paths.base_dir / "threads"
+    if is_provisioner_thread_bucket(legacy_threads):
+        logger.info("Skipping provisioner-managed thread directories.")
+        return report
     if not legacy_threads.exists():
         logger.info("No legacy threads directory found — nothing to migrate.")
         return report
+    require_current_fallback_bucket(paths.base_dir)
 
+    candidates = []
     for thread_dir in sorted(legacy_threads.iterdir()):
-        if not thread_dir.is_dir():
+        if not thread_dir.is_dir() or thread_dir.is_symlink() or thread_dir.is_junction():
             continue
-        thread_id = thread_dir.name
+        try:
+            thread_id = thread_id_from_storage_name(thread_dir.name)
+        except ValueError:
+            logger.warning("Preserving noncanonical thread directory %s. Run migrate_thread_storage.py first.", thread_dir.name)
+            continue
+        if os.path.lexists(thread_dir / "runs"):
+            if _only_run_history(thread_dir):
+                continue
+            raise DirectoryUpgradeRequired(f"JSONL history shares {thread_dir} with thread files. Keep runs/ in place and reconcile its sibling files offline as described in backend/docs/THREAD_STORAGE_UPGRADE.md.")
+        candidates.append((thread_dir, thread_id))
+
+    for thread_dir, thread_id in candidates:
         user_id = thread_owner_map.get(thread_id, "default")
-        dest = paths.base_dir / "users" / user_id / "threads" / thread_id
+        dest = paths.thread_dir(thread_id, user_id=user_id)
 
         entry = {"thread_id": thread_id, "user_id": user_id, "action": ""}
 
         if dest.exists():
-            conflicts_dir = paths.base_dir / "migration-conflicts" / thread_id
+            conflicts_dir = paths.base_dir / "migration-conflicts" / thread_dir.name
+            if not dry_run and (conflicts_dir.exists() or conflicts_dir.is_symlink()):
+                raise FileExistsError(f"Cannot migrate {thread_dir}: {conflicts_dir} already exists")
             entry["action"] = f"conflict -> {conflicts_dir}"
             if not dry_run:
                 conflicts_dir.parent.mkdir(parents=True, exist_ok=True)
@@ -298,9 +321,13 @@ class OwnerMapUnavailable(RuntimeError):
     """The configured database cannot say who owns the legacy threads."""
 
 
+def _only_run_history(thread_dir: Path) -> bool:
+    return (thread_dir / "runs").is_dir() and all(entry.name == "runs" for entry in thread_dir.iterdir())
+
+
 def _has_legacy_thread_dirs(paths: Paths) -> bool:
     legacy_threads = paths.base_dir / "threads"
-    return legacy_threads.is_dir() and any(entry.is_dir() for entry in legacy_threads.iterdir())
+    return legacy_threads.is_dir() and not is_provisioner_thread_bucket(legacy_threads) and any(entry.is_dir() and not _only_run_history(entry) for entry in legacy_threads.iterdir())
 
 
 def _build_owner_map_from_db(database: DatabaseConfig) -> dict[str, str]:
@@ -366,21 +393,31 @@ def main() -> int:
     logger.info("Dry run: %s", args.dry_run)
     logger.info("Claiming un-owned legacy data for user_id=%s", args.user_id)
 
-    owner_map: dict[str, str] = {}
-    if _has_legacy_thread_dirs(paths):
-        try:
-            owner_map = _build_owner_map_from_db(get_app_config().database)
-        except OwnerMapUnavailable as e:
-            if not args.allow_missing_thread_owners:
-                logger.error(
-                    "Cannot read thread owners: %s. Run from the Gateway's working directory with its runtime selectors and config, or pass --allow-missing-thread-owners if this install never recorded thread owners. Nothing was migrated.",
-                    e,
-                )
-                return 1
-            logger.warning("Cannot read thread owners: %s. Assigning every legacy thread to 'default' (--allow-missing-thread-owners).", e)
-        logger.info("Found %d thread ownership records in DB", len(owner_map))
+    try:
+        owner_map: dict[str, str] = {}
+        report = []
+        config = get_app_config() if _has_legacy_thread_dirs(paths) else None
+        provisioner_url = getattr(getattr(config, "sandbox", None), "provisioner_url", None)
+        if provisioner_url and not os.environ.get("USERDATA_PVC_NAME"):
+            logger.warning("Preserving fallback threads for the configured provisioner. Qualify its actual hostPath with migrate_thread_storage.py --threads-bucket.")
+        elif config is not None:
+            try:
+                owner_map = _build_owner_map_from_db(config.database)
+            except OwnerMapUnavailable as e:
+                if not args.allow_missing_thread_owners:
+                    logger.error(
+                        "Cannot read thread owners: %s. Run from the Gateway's working directory with its runtime selectors and config, "
+                        "or pass --allow-missing-thread-owners if this install never recorded thread owners. Nothing was migrated.",
+                        e,
+                    )
+                    return 1
+                logger.warning("Cannot read thread owners: %s. Assigning every legacy thread to 'default' (--allow-missing-thread-owners).", e)
+            logger.info("Found %d thread ownership records in DB", len(owner_map))
 
-    report = migrate_thread_dirs(paths, owner_map, dry_run=args.dry_run)
+            report = migrate_thread_dirs(paths, owner_map, dry_run=args.dry_run)
+    except DirectoryUpgradeRequired as exc:
+        logger.error("%s Nothing was migrated.", exc)
+        return 1
     migrate_memory(paths, user_id=args.user_id, dry_run=args.dry_run)
     migrate_user_profile(paths, user_id=args.user_id, dry_run=args.dry_run)
     agent_report = migrate_agents(paths, user_id=args.user_id, dry_run=args.dry_run)

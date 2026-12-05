@@ -1,15 +1,63 @@
+from pathlib import Path
+
 import pytest
 from langchain_core.messages import HumanMessage
+from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.graph import START, StateGraph
 from langgraph.runtime import Runtime
 
 from deerflow.agents.middlewares.thread_data_middleware import ThreadDataMiddleware
+from deerflow.agents.thread_state import ThreadState
+from deerflow.config.paths import Paths
+from deerflow.persistence.thread_meta.directory_upgrade import DirectoryUpgradeRequired, StorageLayout, migrate_thread_storage
 
 
 def _as_posix(path: str) -> str:
     return path.replace("\\", "/")
 
 
+@pytest.mark.parametrize("user_id", [None, "alice"])
+def test_restored_thread_data_rebinds_ordinary_paths_without_rewriting_checkpoint(tmp_path, user_id):
+    graph = StateGraph(ThreadState)
+    graph.add_node("noop", lambda _state: {})
+    graph.add_edge(START, "noop")
+    saver = InMemorySaver()
+    compiled = graph.compile(checkpointer=saver)
+    config = {"configurable": {"thread_id": "Daily-1"}}
+    old_root = (tmp_path / "users" / user_id if user_id else tmp_path) / "threads" / "Daily-1" / "user-data"
+    old_data = {f"{area}_path": str(old_root / area) for area in ("workspace", "uploads", "outputs")}
+    old_data["shared_path"] = str(tmp_path / "shared")
+
+    compiled.invoke({"thread_data": old_data}, config)
+
+    current_root = Paths(tmp_path).sandbox_user_data_dir("Daily-1", user_id=user_id)
+    restored = compiled.get_state(config).values["thread_data"]
+    assert restored == {**old_data, **{f"{area}_path": str(current_root / area) for area in ("workspace", "uploads", "outputs")}}
+    assert saver.get_tuple(config).checkpoint["channel_values"]["thread_data"] == old_data
+
+
 class TestThreadDataMiddleware:
+    @pytest.mark.anyio
+    @pytest.mark.parametrize("lazy_init", [True, False])
+    async def test_explicit_home_requires_qualification_before_selecting_files(self, tmp_path, lazy_init):
+        home = tmp_path / "custom"
+        middleware = ThreadDataMiddleware(base_dir=str(home), lazy_init=lazy_init)
+        expected_paths = middleware._get_thread_paths("Daily", user_id="alice")
+        assert not home.exists()
+        original = home / "users/alice/threads/Daily/user-data/uploads/report.txt"
+        original.parent.mkdir(parents=True)
+        original.write_text("historical report")
+        runtime = Runtime(context={"thread_id": "Daily", "user_id": "alice"})
+
+        with pytest.raises(DirectoryUpgradeRequired):
+            await middleware.abefore_agent({}, runtime)
+        assert list((home / "users/alice/threads").iterdir()) == [original.parents[2]]
+
+        migrate_thread_storage(StorageLayout(home), {"Daily": "alice"}, apply=True)
+        state = await middleware.abefore_agent({}, runtime)
+        assert state["thread_data"] == expected_paths
+        assert (Path(state["thread_data"]["uploads_path"]) / "report.txt").read_text() == "historical report"
+
     def test_before_agent_returns_paths_when_thread_id_present_in_context(self, tmp_path):
         middleware = ThreadDataMiddleware(base_dir=str(tmp_path), lazy_init=True)
 

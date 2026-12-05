@@ -80,7 +80,7 @@ from deerflow.sandbox.acquire_serialization import AcquireSerializer
 from deerflow.sandbox.admission import ProviderAdmission
 from deerflow.sandbox.exceptions import SandboxCapacityExceededError, SandboxRuntimeAdmissionError, SandboxRuntimeError
 from deerflow.sandbox.identity import derive_sandbox_scope_token
-from deerflow.sandbox.lease import cleanup_unheld_sandbox, discard_sandbox_lease_manager, get_sandbox_lease_manager, run_sync_lifecycle_operation
+from deerflow.sandbox.lease import SandboxClientUnavailableError, cleanup_unheld_sandbox, discard_sandbox_lease_manager, get_sandbox_lease_manager, run_sync_lifecycle_operation
 from deerflow.sandbox.sandbox import Sandbox
 from deerflow.sandbox.sandbox_provider import SandboxProvider, host_owns_sandbox_shutdown
 from deerflow.skills.types import SkillCategory
@@ -106,7 +106,7 @@ from .ownership import (
     resolve_ownership_config,
 )
 from .quarantine import SandboxQuarantine
-from .remote_backend import RemoteSandboxBackend, _normalize_skills_container_path
+from .remote_backend import RemoteSandboxBackend, RemoteSandboxIncarnationGone, _normalize_skills_container_path
 from .sandbox_info import PROVENANCE_CREATED, PROVENANCE_REDISCOVERED, SandboxInfo
 
 logger = logging.getLogger(__name__)
@@ -2301,8 +2301,8 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
                 self._forget_lost_sandbox(sandbox_id, expected_epoch=epoch)
                 continue
 
-    def _forget_lost_sandbox(self, sandbox_id: str, *, expected_epoch: int | None = None) -> None:
-        """Drop a sandbox whose lease we no longer hold, without touching the container.
+    def _forget_lost_sandbox(self, sandbox_id: str, *, expected_epoch: int | None = None, gone_info: SandboxInfo | None = None) -> None:
+        """Drop a sandbox after losing its lease or observing its Pod disappear.
 
         The container now belongs to whichever instance holds the lease, so
         stopping it here would be the very cross-instance kill this store exists
@@ -2317,6 +2317,9 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
         reuse path, handed out the *same* tracked client, so no object-identity
         check would notice. Dropping it then closes a client mid-turn and leaves
         the agent holding an id whose tool calls fail until the next turn.
+
+        ``gone_info`` ties a Pod observation to the exact cached incarnation.
+        Do not send shell cleanup to a Service that can now select another Pod.
         """
         with self._lock:
             # A warm teardown deliberately keeps its entry visible until the
@@ -2342,6 +2345,8 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
             if expected_epoch is not None and self._acquire_epoch.get(sandbox_id, 0) != expected_epoch:
                 logger.info("Not dropping sandbox %s: this instance re-acquired it after the lease check", sandbox_id)
                 return
+            if gone_info is not None and self._sandbox_infos.get(sandbox_id) is not gone_info and self._warm_pool.get(sandbox_id, (None,))[0] is not gone_info:
+                return
 
             sandbox = self._sandboxes.pop(sandbox_id, None)
             self._sandbox_infos.pop(sandbox_id, None)
@@ -2362,7 +2367,10 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
         # itself stays up for its new owner.
         if sandbox is not None:
             try:
-                sandbox.close()
+                if gone_info is None:
+                    sandbox.close()
+                else:
+                    sandbox.close(cleanup_sessions=False)
             except Exception as e:
                 logger.warning(f"Error closing sandbox {sandbox_id} after losing its lease: {e}")
 
@@ -2543,6 +2551,13 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
             # An unqualified peer's mountless chat must never collide with a
             # native container, including between discovery and Docker create.
             return hashlib.sha256(f"mountless:{self._owner_id}:{sandbox_id}".encode()).hexdigest()[:16]
+        if thread_id and not isinstance(self._backend, RemoteSandboxBackend):
+            logical_id = sandbox_data_thread_id(thread_id)
+            if logical_id != logical_id.lower():
+                directory = paths.thread_dir(logical_id, user_id=self._effective_acquire_user_id(user_id))
+                if directory.name.startswith("~"):
+                    # Containers retain their original bind mounts across a Gateway restart.
+                    return hashlib.sha256(f"encoded-thread-dir:{sandbox_id}".encode()).hexdigest()[:16]
         return sandbox_id
 
     def _sandbox_id_for_thread_base(self, thread_id: str | None, user_id: str | None) -> str:
@@ -2622,13 +2637,13 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
                 effective_user_id,
                 thread_id,
             )
-            if self.requires_chat_storage_validation:
+            if self.requires_managed_chat_storage_validation:
                 self._retire_chat_candidate(stale_id, client, info)
             elif not self._destroy_tracked(stale_id, still_reapable=lambda: self._thread_sandboxes.get(key) == stale_id):
                 raise SandboxPolicyReplacementDeferredError(stale_id, reason="has an outdated skills identity but is still in use or cannot be destroyed; retry shortly")
             return None
 
-        if self.requires_chat_storage_validation:
+        if self.requires_managed_chat_storage_validation:
             try:
                 self.validate_storage_candidate(existing_id, thread_id=thread_id, user_id=effective_user_id)
             except ChatMountMismatch:
@@ -2639,6 +2654,11 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
                 return None
 
         self._assert_managed_container(info)
+        if isinstance(self._backend, RemoteSandboxBackend):
+            if info is None:
+                raise RuntimeError("Remote sandbox cache cannot establish its runtime identity")
+            if self._recheck_remote_thread_data(thread_id, info, user_id=effective_user_id) is None:
+                return None
         if info is not None:
             self._check_sandbox_reuse_policy(info, effective_user_id)
             if info.requires_replacement:
@@ -2660,6 +2680,8 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
 
         alive = self._check_tracked_sandbox_alive(existing_id, info) if info is not None else True
         if alive is False:
+            if isinstance(self._backend, RemoteSandboxBackend) and self._recheck_remote_thread_data(thread_id, info, user_id=effective_user_id) is None:
+                return None
             self._drop_unhealthy_sandbox(
                 existing_id,
                 "in-process cache failed health check",
@@ -2805,6 +2827,9 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
                 return None
 
         self._assert_managed_container(info)
+        if isinstance(self._backend, RemoteSandboxBackend):
+            if self._recheck_remote_thread_data(thread_id, info, user_id=effective_user_id) is None:
+                return None
         self._check_sandbox_reuse_policy(info, effective_user_id)
         if info.requires_replacement:
             if not self._destroy_warm_entry(
@@ -2818,6 +2843,8 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
 
         alive = self._check_tracked_sandbox_alive(sandbox_id, info)
         if alive is False:
+            if isinstance(self._backend, RemoteSandboxBackend) and self._recheck_remote_thread_data(thread_id, info, user_id=effective_user_id) is None:
+                return None
             self._drop_unhealthy_sandbox(
                 sandbox_id,
                 "warm-pool cache failed health check",
@@ -3898,6 +3925,10 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
 
     @property
     def requires_chat_storage_validation(self):
+        return isinstance(getattr(self, "_backend", None), RemoteSandboxBackend) or self.requires_managed_chat_storage_validation
+
+    @property
+    def requires_managed_chat_storage_validation(self):
         from deerflow.config.app_config import peek_loaded_app_config
         from deerflow.spaces.chat_paths import ChatStoragePaths
 
@@ -3927,7 +3958,7 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
 
         from deerflow.config.paths import paths_scope
 
-        if not self.requires_chat_storage_validation:
+        if not self.requires_managed_chat_storage_validation:
             yield None
             return
         host = self._storage_host()
@@ -3952,7 +3983,7 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
         from deerflow.config.paths import paths_scope
         from deerflow.utils.file_io import await_drained, run_file_io
 
-        if not self.requires_chat_storage_validation:
+        if not self.requires_managed_chat_storage_validation:
             yield None
             return
         host = self._storage_host()
@@ -3992,6 +4023,27 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
                 raise BackingUnavailable("Chat container incarnation changed during inspection")
         return _ChatCandidate(self, sandbox_id, client, info, container_id, identity)
 
+    def _recheck_remote_thread_data(self, thread_id: str, info: SandboxInfo, *, user_id: str) -> str | None:
+        epoch = self._acquire_epoch_of(info.sandbox_id)
+        try:
+            return self._backend.require_thread_data_directory(thread_id, info, user_id=user_id, refresh=True)
+        except RemoteSandboxIncarnationGone:
+            self._forget_lost_sandbox(info.sandbox_id, expected_epoch=epoch, gone_info=info)
+            return None
+
+    def _validate_remote_chat_candidate(self, sandbox_id, snapshot):
+        from deerflow.spaces.backings import BackingUnavailable
+
+        client, info, identity = snapshot
+        user_id, thread_id = identity
+        container_id = self._recheck_remote_thread_data(thread_id, info, user_id=user_id)
+        if container_id is None:
+            raise SandboxClientUnavailableError(sandbox_id)
+        token = _ChatCandidate(self, sandbox_id, client, info, container_id, identity)
+        if not self.storage_candidate_is_current(token):
+            raise BackingUnavailable("Remote sandbox client changed after storage admission")
+        return token
+
     def storage_candidate_is_current(self, candidate):
         if candidate is None:
             return not self.requires_chat_storage_validation
@@ -4014,6 +4066,8 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
         if not self.requires_chat_storage_validation:
             return None
         snapshot = self._candidate_identity(sandbox_id, thread_id, user_id, allow_unscoped_borrow)
+        if isinstance(self._backend, RemoteSandboxBackend) and not self.requires_managed_chat_storage_validation:
+            return self._validate_remote_chat_candidate(sandbox_id, snapshot)
         identity = snapshot[2]
         with self._chat_scope(identity[1], identity[0]) as prepared:
             token = self._validate_chat_candidate(sandbox_id, prepared, snapshot)
@@ -4030,6 +4084,8 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
         if not self.requires_chat_storage_validation:
             return None
         snapshot = self._candidate_identity(sandbox_id, thread_id, user_id, allow_unscoped_borrow)
+        if isinstance(self._backend, RemoteSandboxBackend) and not self.requires_managed_chat_storage_validation:
+            return await run_sync_lifecycle_operation(self._validate_remote_chat_candidate, sandbox_id, snapshot)
         identity = snapshot[2]
         async with self._chat_scope_async(identity[1], identity[0]) as prepared:
             token = await await_drained(run_file_io(self._validate_chat_candidate, sandbox_id, prepared, snapshot))
@@ -4079,7 +4135,7 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
                         with self._lock:
                             previous = dict(self._sandboxes)
                         result = self._acquire_internal(thread_id, user_id=effective_user_id)
-                        if self.requires_chat_storage_validation:
+                        if self.requires_managed_chat_storage_validation:
                             try:
                                 self.validate_storage_candidate(result, thread_id=thread_id, user_id=effective_user_id)
                             except BaseException as exc:
@@ -4382,7 +4438,7 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
                         with self._lock:
                             previous = dict(self._sandboxes)
                         created = self._create_sandbox(thread_id, sandbox_id, user_id=effective_user_id, allow_eviction=False)
-                        if self.requires_chat_storage_validation:
+                        if self.requires_managed_chat_storage_validation:
                             try:
                                 self.validate_storage_candidate(created, thread_id=thread_id, user_id=effective_user_id)
                             except BaseException:
@@ -4517,7 +4573,7 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
                         with self._lock:
                             previous = dict(self._sandboxes)
                         result = await self._acquire_internal_async(thread_id, user_id=effective_user_id)
-                        if self.requires_chat_storage_validation:
+                        if self.requires_managed_chat_storage_validation:
                             try:
                                 await self.validate_storage_candidate_async(result, thread_id=thread_id, user_id=effective_user_id)
                             except BaseException as exc:
@@ -4613,6 +4669,12 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
 
         return await self._create_sandbox_async(thread_id, sandbox_id, user_id=user_id)
 
+    def _discover_thread_sandbox(self, thread_id: str, sandbox_id: str, *, user_id: str) -> SandboxInfo | None:
+        info = self._backend.discover(sandbox_id)
+        if info is not None and isinstance(self._backend, RemoteSandboxBackend):
+            self._backend.require_thread_data_directory(thread_id, info, user_id=user_id)
+        return info
+
     def _discover_or_create_with_lock(self, thread_id: str, sandbox_id: str, *, user_id: str | None = None) -> str:
         """Discover an existing sandbox or create a new one under a cross-process file lock.
 
@@ -4635,7 +4697,7 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
                     return cached_id
 
                 # Backend discovery: another process may have created the container.
-                discovered = self._backend.discover(sandbox_id)
+                discovered = self._discover_thread_sandbox(thread_id, sandbox_id, user_id=effective_user_id)
                 if discovered is not None:
                     self._check_sandbox_reuse_policy(discovered, effective_user_id)
                     if discovered.requires_replacement:
@@ -4678,7 +4740,7 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
 
             # Backend discovery is sync because local discovery may inspect
             # Docker and perform a health check; keep it off the event loop.
-            discovered = await run_sync_lifecycle_operation(self._backend.discover, sandbox_id)
+            discovered = await run_sync_lifecycle_operation(self._discover_thread_sandbox, thread_id, sandbox_id, user_id=effective_user_id)
             if discovered is not None:
                 await run_sync_lifecycle_operation(self._check_sandbox_reuse_policy, discovered, effective_user_id)
                 if discovered.requires_replacement:

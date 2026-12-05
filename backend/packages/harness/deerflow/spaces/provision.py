@@ -161,6 +161,8 @@ def prepare_volumes(
                         str(inodes),
                         "-m",
                         "0",
+                        "-O",
+                        "^casefold",
                         "-E",
                         "nodiscard,lazy_itable_init=0,lazy_journal_init=0",
                         str(image),

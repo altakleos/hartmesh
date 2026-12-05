@@ -106,7 +106,7 @@ class NativeAccountFiles:
                 os.close(descriptor)
 
     def plan(self, records, cancel):
-        from app.gateway.account_export import USER_DATA_AREAS, _Plan, _unsafe_segment
+        from app.gateway.account_export import USER_DATA_AREAS, _conversation_folder, _Plan, _unsafe_segment
 
         plan, seen = _Plan(), set()
         with self.sources.user.filesystem() as filesystem:
@@ -115,8 +115,9 @@ class NativeAccountFiles:
                 if _unsafe_segment(thread_id):
                     plan.skipped.append({"path": f"conversations/{thread_id}", "reason": "unsafe_name"})
                     continue
+                folder = _conversation_folder(thread_id)
                 for area in USER_DATA_AREAS:
-                    self._walk(filesystem, f"conversations/{thread_id}/user-data/{area}", f"conversations/{thread_id}/files/{area}", plan, seen, cancel)
+                    self._walk(filesystem, f"conversations/{thread_id}/user-data/{area}", f"conversations/{folder}/files/{area}", plan, seen, cancel)
             self._walk(filesystem, "files", "my-files", plan, seen, cancel)
         return plan
 

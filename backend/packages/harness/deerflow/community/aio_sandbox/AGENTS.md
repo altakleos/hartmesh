@@ -381,6 +381,14 @@ Missing-network errors may end with Docker CLI v29's exact `exit status 1` line;
 other trailing diagnostics still fail closed.
 Remote proofs use `/api/sandboxes/{id}/presence`, which inspects the Pod directly;
 the ordinary status GET can return 404 merely because its Service is missing.
+Remote create requires capability and storage qualification for every thread.
+Create and discovery must attest the expected physical directory and Pod UID
+before admission. Active and warm cache reuse and retained lease/tool use repeat
+that attestation against the same immutable UID. Async checks run outside the
+event loop. Uncertain mount evidence refuses reuse before policy-driven replacement.
+Confirmed absence or a different Pod UID drops only the matching local cache
+entry. Close its client without sending session cleanup through the Service,
+and let the next acquisition qualify the current Pod.
 This covers runtimes without a recoverable generation, including Apple Container.
 `inspect_runtime` returns metadata independently of health, running state or
 Service availability; only confirmed resource absence returns None. Probe failures

@@ -66,6 +66,10 @@ class SandboxInfo:
     native_completion: object | None = field(default=None, repr=False, compare=False)
     # None means an older remote provisioner did not attest its actual mode.
     lark_cli_broker: bool | None = False
+    # Read from the actual Pod, never inherited through persisted metadata.
+    thread_data_directory: str | None = field(default=None, repr=False, compare=False)
+    thread_data_user_id: str | None = field(default=None, repr=False, compare=False)
+    thread_storage_root_qualified: bool = field(default=False, repr=False, compare=False)
 
     def to_dict(self) -> dict:
         return {

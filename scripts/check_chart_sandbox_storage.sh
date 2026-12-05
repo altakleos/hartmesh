@@ -45,6 +45,10 @@ if ! render_component templates/provisioner-deployment.yaml "$TMP/provisioner-ep
   echo "::error::ephemeral provisioner chart render failed" >&2
   exit 1
 fi
+if ! render_component templates/provisioner-deployment.yaml "$TMP/provisioner-qualified.yaml" --set persistence.home.enabled=false --set-string provisioner.qualifiedThreadStorageRoot=hostPath:/.deer-flow/threads; then
+  echo "::error::qualified hostPath provisioner chart render failed" >&2
+  exit 1
+fi
 
 env_value() {
   grep -A1 -E "^[[:space:]]*- name: $1$" "$2" |
@@ -79,6 +83,7 @@ echo "## Shared home PVC render"
 [ "$gateway_root" = "$provisioner_root" ]; check $? "Gateway and provisioner state roots match"
 [ "$gateway_root" = "/app/backend/.deer-flow" ]; check $? "Shared logical state root is /app/backend/.deer-flow"
 has_env USERDATA_PVC_NAME "$TMP/provisioner.yaml"; check $? "Provisioner USERDATA_PVC_NAME is present"
+[ "$(env_value THREAD_STORAGE_GATEWAY_SHARED_ROOT "$TMP/provisioner.yaml")" = "pvc" ]; check $? "Provisioner declares the shared Gateway PVC"
 has_gateway_home_mount_contract "$TMP/gateway.yaml"; check $? "Gateway home mount keeps subPath deer-flow at the shared logical root"
 
 echo "## persistence.home.enabled=false render"
@@ -87,6 +92,12 @@ if has_env DEER_FLOW_HOST_BASE_DIR "$TMP/provisioner-ephemeral.yaml"; then
 else
   check 0 "Provisioner state root stays unset without the shared home PVC"
 fi
+if has_env THREAD_STORAGE_GATEWAY_SHARED_ROOT "$TMP/provisioner-ephemeral.yaml"; then
+  check 1 "Ephemeral provisioner does not attest a shared Gateway root"
+else
+  check 0 "Ephemeral provisioner does not attest a shared Gateway root"
+fi
+[ "$(env_value QUALIFIED_THREAD_STORAGE_ROOT "$TMP/provisioner-qualified.yaml")" = "hostPath:/.deer-flow/threads" ]; check $? "Ephemeral chart can report operator-qualified node storage"
 
 echo
 if [ "$errors" -eq 0 ]; then

@@ -5,7 +5,7 @@ import time
 import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from threading import Thread
+from threading import RLock, Thread, get_ident
 from unittest.mock import Mock
 
 import pytest
@@ -48,6 +48,26 @@ class _StubResponse:
         if self._json_exc is not None:
             raise self._json_exc
         return self._payload
+
+
+@pytest.fixture
+def qualified_create_transport(monkeypatch):
+    """Supply ordinary provisioner storage evidence for tests of other response fields."""
+    monkeypatch.setattr(RemoteSandboxBackend, "_require_case_safe_provisioner", lambda _backend: None)
+
+    def install(post):
+        def send(url, *, json, **kwargs):
+            response = post(url, json=json, **kwargs)
+            if response.ok:
+                payload = response.json()
+                payload.setdefault("container_id", "pod-id")
+                payload["thread_storage_root_qualified"] = True
+                payload["thread_data_directory"] = json["thread_data_directory"]
+            return response
+
+        monkeypatch.setattr(requests, "post", send)
+
+    return install
 
 
 @pytest.mark.parametrize("status", ["Running", "Pending", "Terminating", "Failed"])
@@ -306,7 +326,7 @@ def test_provisioner_list_redacts_key_from_transport_refusal(monkeypatch, caplog
     assert "[REDACTED]" in caplog.text
 
 
-def test_create_failure_redacts_key_from_error_and_log(monkeypatch, caplog):
+def test_create_failure_redacts_key_from_error_and_log(monkeypatch, qualified_create_transport, caplog):
     backend = RemoteSandboxBackend("http://provisioner:8002", api_key="secret")
     monkeypatch.setattr(remote_backend_mod, "user_should_see_legacy_skills", lambda _user_id: False)
     refusal = requests.exceptions.InvalidHeader("Invalid leading whitespace, reserved character(s), or return character(s) in header value: 'secret\\r\\n'")
@@ -314,7 +334,7 @@ def test_create_failure_redacts_key_from_error_and_log(monkeypatch, caplog):
     def mock_post(url: str, json=None, timeout: int = 0, headers=None):
         raise refusal
 
-    monkeypatch.setattr(requests, "post", mock_post)
+    qualified_create_transport(mock_post)
 
     with caplog.at_level(logging.ERROR):
         with pytest.raises(RuntimeError, match="Provisioner create failed") as excinfo:
@@ -578,15 +598,16 @@ def test_create_delegates_to_provisioner_create(monkeypatch, expected_user_id):
     assert result == expected
 
 
-def test_provisioner_create_returns_sandbox_info(monkeypatch):
+def test_provisioner_create_returns_sandbox_info(monkeypatch, qualified_create_transport):
     backend = RemoteSandboxBackend("http://provisioner:8002")
     monkeypatch.setattr(remote_backend_mod, "user_should_see_legacy_skills", lambda user_id: True)
 
     def mock_post(url: str, json: dict, timeout: int, headers=None):
-        assert url == "http://provisioner:8002/api/sandboxes"
+        assert url == "http://provisioner:8002/api/qualified-sandboxes"
         assert json == {
             "sandbox_id": "abc123",
             "thread_id": "thread-1",
+            "thread_data_directory": "thread-1",
             "user_id": "test-user-autouse",
             "include_legacy_skills": True,
             "skills_container_path": "/mnt/skills",
@@ -596,19 +617,117 @@ def test_provisioner_create_returns_sandbox_info(monkeypatch):
         assert timeout == 30
         return _StubResponse(payload={"sandbox_id": "abc123", "sandbox_url": "http://k3s:31001"})
 
-    monkeypatch.setattr(requests, "post", mock_post)
+    qualified_create_transport(mock_post)
 
     info = backend._provisioner_create("thread-1", "abc123")
     assert info.sandbox_id == "abc123"
     assert info.sandbox_url == "http://k3s:31001"
 
 
+@pytest.mark.parametrize("capability", [None, False, True])
+@pytest.mark.parametrize(("thread_id", "directory"), [("Case", "~43617365"), ("case", "case")])
+def test_thread_create_requires_a_compatible_provisioner(monkeypatch, capability, thread_id, directory):
+    backend = RemoteSandboxBackend("http://provisioner:8002", api_key="test-key")
+    legacy_skills = Mock(return_value=False)
+    monkeypatch.setattr(remote_backend_mod, "user_should_see_legacy_skills", legacy_skills)
+    get = Mock(return_value=_StubResponse(payload={"case_safe_thread_directories": capability, "thread_storage_root_qualified": True}))
+    post = Mock(return_value=_StubResponse(payload={"sandbox_url": "http://sandbox", "container_id": "pod-id", "thread_data_directory": directory, "thread_storage_root_qualified": True}))
+    monkeypatch.setattr(requests, "get", get)
+    monkeypatch.setattr(requests, "post", post)
+
+    if capability is True:
+        assert backend.create(thread_id, "sandbox-id").thread_data_directory == directory
+        assert post.call_args.args[0] == "http://provisioner:8002/api/qualified-sandboxes"
+        assert post.call_args.kwargs["json"]["thread_id"] == thread_id
+        assert post.call_args.kwargs["json"]["thread_data_directory"] == directory
+        legacy_skills.assert_called_once()
+    else:
+        with pytest.raises(RuntimeError, match="must support case-safe thread storage"):
+            backend.create(thread_id, "sandbox-id")
+        post.assert_not_called()
+        legacy_skills.assert_not_called()
+    get.assert_called_once_with("http://provisioner:8002/api/capabilities", headers={"X-API-Key": "test-key"}, timeout=10)
+
+
+def test_qualified_create_does_not_fall_back_if_post_reaches_an_old_provisioner(monkeypatch):
+    backend = RemoteSandboxBackend("http://provisioner:8002")
+    monkeypatch.setattr(remote_backend_mod, "user_should_see_legacy_skills", lambda _user_id: False)
+    monkeypatch.setattr(requests, "get", Mock(return_value=_StubResponse(payload={"case_safe_thread_directories": True, "thread_storage_root_qualified": True})))
+    post = Mock(return_value=_StubResponse(status_code=404))
+    monkeypatch.setattr(requests, "post", post)
+
+    with pytest.raises(RuntimeError, match="Provisioner create failed"):
+        backend.create("case", "sandbox-id")
+
+    assert post.call_count == 1
+    assert post.call_args.args[0] == "http://provisioner:8002/api/qualified-sandboxes"
+
+
+@pytest.mark.parametrize(
+    ("directory", "generation", "qualified", "accepted"),
+    [(None, "pod-id", True, False), ("Case", "pod-id", True, False), ("case", "different-pod", True, False), ("case", "pod-id", False, False), ("case", "pod-id", True, True)],
+)
+def test_cache_rechecks_the_current_pod_layout(monkeypatch, directory, generation, qualified, accepted):
+    backend = RemoteSandboxBackend("http://provisioner:8002")
+    cached = SandboxInfo("sandbox-id", "http://sandbox", container_id="pod-id", thread_data_directory="case", thread_storage_root_qualified=True)
+    get = Mock(return_value=_StubResponse(payload={"sandbox_url": "http://sandbox", "container_id": generation, "thread_data_directory": directory, "thread_storage_root_qualified": qualified}))
+    monkeypatch.setattr(requests, "get", get)
+    if accepted:
+        backend.require_thread_data_directory("case", cached, user_id="alice", refresh=True)
+    else:
+        with pytest.raises(RuntimeError, match="could not attest"):
+            backend.require_thread_data_directory("case", cached, user_id="alice", refresh=True)
+    get.assert_called_once_with("http://provisioner:8002/api/sandboxes/sandbox-id", headers={}, timeout=10)
+
+
+@pytest.mark.parametrize("thread_id", ["Case", "case"])
+def test_discovery_rejects_unqualified_pod_before_policy_replacement(monkeypatch, thread_id):
+    from deerflow.community.aio_sandbox.aio_sandbox_provider import AioSandboxProvider
+
+    provider = AioSandboxProvider.__new__(AioSandboxProvider)
+    provider._backend = RemoteSandboxBackend("http://provisioner:8002", max_shell_sessions=12)
+    get = Mock(return_value=_StubResponse(payload={"sandbox_url": "http://sandbox", "container_id": "legacy-pod", "max_shell_sessions": 10}))
+    monkeypatch.setattr(requests, "get", get)
+    with pytest.raises(RuntimeError, match="could not attest"):
+        provider._discover_thread_sandbox(thread_id, "sandbox-id", user_id="alice")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("qualified", [False, True])
+async def test_retained_lowercase_tool_client_obtains_fresh_pod_evidence_off_loop(monkeypatch, qualified):
+    from deerflow.community.aio_sandbox.aio_sandbox_provider import AioSandboxProvider
+    from deerflow.sandbox.tools import _validate_chat_tool_client_async
+
+    provider = AioSandboxProvider.__new__(AioSandboxProvider)
+    provider._backend = RemoteSandboxBackend("http://provisioner:8002")
+    provider._lock = RLock()
+    provider._acquire_epoch = {}
+    provider._assert_managed_publication = Mock()
+    client = object()
+    sandbox_id = "sandbox-id"
+    provider._sandboxes = {sandbox_id: client}
+    provider._sandbox_infos = {sandbox_id: SandboxInfo(sandbox_id, "http://sandbox", container_id="pod-id", thread_data_directory="case", thread_storage_root_qualified=True)}
+    provider._active_sandbox_identity = {sandbox_id: ("alice", "case")}
+    loop_thread = get_ident()
+
+    def get(*_args, **_kwargs):
+        assert get_ident() != loop_thread
+        return _StubResponse(payload={"sandbox_url": "http://sandbox", "container_id": "pod-id", "thread_data_directory": "case", "thread_storage_root_qualified": qualified})
+
+    monkeypatch.setattr(requests, "get", get)
+    if qualified:
+        await _validate_chat_tool_client_async(provider, sandbox_id, client, thread_id="case", user_id="alice")
+    else:
+        with pytest.raises(RuntimeError, match="could not attest"):
+            await _validate_chat_tool_client_async(provider, sandbox_id, client, thread_id="case", user_id="alice")
+
+
 @pytest.mark.parametrize("reported", [None, False, True])
-def test_broker_create_requires_attested_mode(monkeypatch, reported):
+def test_broker_create_requires_attested_mode(monkeypatch, qualified_create_transport, reported):
     backend = RemoteSandboxBackend("http://provisioner:8002")
     monkeypatch.setattr(remote_backend_mod, "user_should_see_legacy_skills", lambda _user_id: False)
     payload = {"sandbox_url": "http://sandbox", "container_id": "pod-generation", "lark_cli_broker": reported}
-    monkeypatch.setattr(requests, "post", lambda *_args, **_kwargs: _StubResponse(payload=payload))
+    qualified_create_transport(lambda *_args, **_kwargs: _StubResponse(payload=payload))
     if reported is not True:
         with pytest.raises(RuntimeError, match="broker"):
             backend.create("thread", "sandbox", provision_lark_cli_broker=True)
@@ -619,7 +738,7 @@ def test_broker_create_requires_attested_mode(monkeypatch, reported):
 
 
 @pytest.mark.parametrize("status", [409, 503])
-def test_create_config_conflict_marker_drops_cached_lark_broker_mode(monkeypatch, status):
+def test_create_config_conflict_marker_drops_cached_lark_broker_mode(monkeypatch, qualified_create_transport, status):
     """A marked 409/503 means the provisioner's lark config changed: re-probe next acquire."""
     from deerflow.integrations import lark_cli
 
@@ -629,7 +748,7 @@ def test_create_config_conflict_marker_drops_cached_lark_broker_mode(monkeypatch
     stale = lark_cli._LarkBrokerModeCacheEntry(False, time.monotonic())
     monkeypatch.setattr(lark_cli.sandbox_lark_broker_active, "_cache", {cache_key: stale}, raising=False)
     headers = {lark_cli.PROVISIONER_CAPABILITY_REFRESH_HEADER: lark_cli.PROVISIONER_CAPABILITY_REFRESH_LARK_BROKER}
-    monkeypatch.setattr(requests, "post", lambda *_args, **_kwargs: _StubResponse(status_code=status, headers=headers))
+    qualified_create_transport(lambda *_args, **_kwargs: _StubResponse(status_code=status, headers=headers))
 
     with pytest.raises(RuntimeError, match="Provisioner create failed"):
         backend._provisioner_create("thread-1", "abc123", provision_lark_cli_runtime=True)
@@ -637,7 +756,7 @@ def test_create_config_conflict_marker_drops_cached_lark_broker_mode(monkeypatch
     assert cache_key not in lark_cli.sandbox_lark_broker_active._cache
 
 
-def test_create_coordination_conflict_keeps_cached_lark_broker_mode(monkeypatch):
+def test_create_coordination_conflict_keeps_cached_lark_broker_mode(monkeypatch, qualified_create_transport):
     """A marker-less 409 (capacity / incompatible Pod / terminating) is not a config change."""
     from deerflow.integrations import lark_cli
 
@@ -646,7 +765,7 @@ def test_create_coordination_conflict_keeps_cached_lark_broker_mode(monkeypatch)
     cache_key = ("http://provisioner:8002", "test-key")
     cached = lark_cli._LarkBrokerModeCacheEntry(False, time.monotonic())
     monkeypatch.setattr(lark_cli.sandbox_lark_broker_active, "_cache", {cache_key: cached}, raising=False)
-    monkeypatch.setattr(requests, "post", lambda *_args, **_kwargs: _StubResponse(status_code=409))
+    qualified_create_transport(lambda *_args, **_kwargs: _StubResponse(status_code=409))
 
     with pytest.raises(RuntimeError, match="Provisioner create failed"):
         backend._provisioner_create("thread-1", "abc123", provision_lark_cli_runtime=True)
@@ -654,7 +773,7 @@ def test_create_coordination_conflict_keeps_cached_lark_broker_mode(monkeypatch)
     assert lark_cli.sandbox_lark_broker_active._cache.get(cache_key) is cached
 
 
-def test_create_request_error_without_response_keeps_cached_lark_broker_mode(monkeypatch):
+def test_create_request_error_without_response_keeps_cached_lark_broker_mode(monkeypatch, qualified_create_transport):
     from deerflow.integrations import lark_cli
 
     backend = RemoteSandboxBackend("http://provisioner:8002", api_key="test-key")
@@ -662,7 +781,7 @@ def test_create_request_error_without_response_keeps_cached_lark_broker_mode(mon
     cache_key = ("http://provisioner:8002", "test-key")
     cached = lark_cli._LarkBrokerModeCacheEntry(False, time.monotonic())
     monkeypatch.setattr(lark_cli.sandbox_lark_broker_active, "_cache", {cache_key: cached}, raising=False)
-    monkeypatch.setattr(requests, "post", Mock(side_effect=requests.ConnectionError("unreachable")))
+    qualified_create_transport(Mock(side_effect=requests.ConnectionError("unreachable")))
 
     with pytest.raises(RuntimeError, match="Provisioner create failed"):
         backend._provisioner_create("thread-1", "abc123", provision_lark_cli_runtime=True)
@@ -678,12 +797,12 @@ def test_discovery_reports_actual_broker_mode_and_generation(monkeypatch):
     assert info.container_id == "pod-generation"
 
 
-def test_provisioner_create_forwards_supported_extra_mounts(monkeypatch):
+def test_provisioner_create_forwards_supported_extra_mounts(monkeypatch, qualified_create_transport):
     backend = RemoteSandboxBackend("http://provisioner:8002")
     monkeypatch.setattr(remote_backend_mod, "user_should_see_legacy_skills", lambda user_id: False)
 
     def mock_post(url: str, json: dict, timeout: int, headers=None):
-        assert url == "http://provisioner:8002/api/sandboxes"
+        assert url == "http://provisioner:8002/api/qualified-sandboxes"
         assert json["include_legacy_skills"] is False
         assert json["extra_mounts"] == [
             {
@@ -700,7 +819,7 @@ def test_provisioner_create_forwards_supported_extra_mounts(monkeypatch):
         assert timeout == 30
         return _StubResponse(payload={"sandbox_id": "abc123", "sandbox_url": "http://k3s:31001"})
 
-    monkeypatch.setattr(requests, "post", mock_post)
+    qualified_create_transport(mock_post)
 
     backend._provisioner_create(
         "thread-1",
@@ -716,7 +835,7 @@ def test_provisioner_create_forwards_supported_extra_mounts(monkeypatch):
 
 
 @pytest.mark.parametrize("subagent_scope", [False, True])
-def test_provisioner_create_forwards_custom_skills_root_and_all_policy_mounts(monkeypatch, subagent_scope):
+def test_provisioner_create_forwards_custom_skills_root_and_all_policy_mounts(monkeypatch, qualified_create_transport, subagent_scope):
     backend = RemoteSandboxBackend("http://provisioner:8002")
     monkeypatch.setattr(
         remote_backend_mod,
@@ -734,7 +853,7 @@ def test_provisioner_create_forwards_custom_skills_root_and_all_policy_mounts(mo
             }
         )
 
-    monkeypatch.setattr(requests, "post", mock_post)
+    qualified_create_transport(mock_post)
     categories = ("public", "custom", "legacy", "integrations")
     thread_id = "thread-1"
     scope = SkillSandboxScope(thread_id, {"specialist"}) if subagent_scope else thread_id
@@ -760,7 +879,7 @@ def test_provisioner_create_forwards_custom_skills_root_and_all_policy_mounts(mo
     assert {mount["container_path"]: mount["host_path"] for mount in captured["extra_mounts"]} == {f"/custom-skills/{category}": f"/state/users/alice/threads/thread-1/{projection_root}/{category}" for category in categories}
 
 
-def test_provisioner_create_strips_runtime_mount_when_init_container_enabled(monkeypatch):
+def test_provisioner_create_strips_runtime_mount_when_init_container_enabled(monkeypatch, qualified_create_transport):
     backend = RemoteSandboxBackend("http://provisioner:8002")
     monkeypatch.setattr(remote_backend_mod, "user_should_see_legacy_skills", lambda user_id: False)
 
@@ -770,7 +889,7 @@ def test_provisioner_create_strips_runtime_mount_when_init_container_enabled(mon
         captured.update(json)
         return _StubResponse(payload={"sandbox_id": "abc123", "sandbox_url": "http://k3s:31001", "lark_cli_broker": False})
 
-    monkeypatch.setattr(requests, "post", mock_post)
+    qualified_create_transport(mock_post)
 
     backend._provisioner_create(
         "thread-1",
@@ -793,7 +912,7 @@ def test_provisioner_create_strips_runtime_mount_when_init_container_enabled(mon
     assert "/mnt/integrations/lark-cli/data" in container_paths
 
 
-def test_provisioner_create_keeps_runtime_mount_when_init_container_disabled(monkeypatch):
+def test_provisioner_create_keeps_runtime_mount_when_init_container_disabled(monkeypatch, qualified_create_transport):
     backend = RemoteSandboxBackend("http://provisioner:8002")
     monkeypatch.setattr(remote_backend_mod, "user_should_see_legacy_skills", lambda user_id: False)
 
@@ -803,7 +922,7 @@ def test_provisioner_create_keeps_runtime_mount_when_init_container_disabled(mon
         captured.update(json)
         return _StubResponse(payload={"sandbox_id": "abc123", "sandbox_url": "http://k3s:31001"})
 
-    monkeypatch.setattr(requests, "post", mock_post)
+    qualified_create_transport(mock_post)
 
     backend._provisioner_create(
         "thread-1",
@@ -820,15 +939,16 @@ def test_provisioner_create_keeps_runtime_mount_when_init_container_disabled(mon
     assert "/mnt/integrations/lark-cli/runtime" in container_paths
 
 
-def test_provisioner_create_accepts_anonymous_thread_id(monkeypatch):
+def test_provisioner_create_accepts_anonymous_thread_id(monkeypatch, qualified_create_transport):
     backend = RemoteSandboxBackend("http://provisioner:8002")
     monkeypatch.setattr(remote_backend_mod, "user_should_see_legacy_skills", lambda user_id: False)
 
     def mock_post(url: str, json: dict, timeout: int, headers=None):
-        assert url == "http://provisioner:8002/api/sandboxes"
+        assert url == "http://provisioner:8002/api/qualified-sandboxes"
         assert json == {
             "sandbox_id": "anon123",
             "thread_id": None,
+            "thread_data_directory": "anon123",
             "user_id": "test-user-autouse",
             "include_legacy_skills": False,
             "skills_container_path": "/mnt/skills",
@@ -838,21 +958,21 @@ def test_provisioner_create_accepts_anonymous_thread_id(monkeypatch):
         assert timeout == 30
         return _StubResponse(payload={"sandbox_id": "anon123", "sandbox_url": "http://k3s:31002"})
 
-    monkeypatch.setattr(requests, "post", mock_post)
+    qualified_create_transport(mock_post)
 
     info = backend.create(None, "anon123")
     assert info.sandbox_id == "anon123"
     assert info.sandbox_url == "http://k3s:31002"
 
 
-def test_provisioner_create_raises_runtime_error_on_request_exception(monkeypatch):
+def test_provisioner_create_raises_runtime_error_on_request_exception(monkeypatch, qualified_create_transport):
     backend = RemoteSandboxBackend("http://provisioner:8002")
     monkeypatch.setattr(remote_backend_mod, "user_should_see_legacy_skills", lambda user_id: False)
 
     def mock_post(url: str, json: dict, timeout: int, headers=None):
         raise requests.RequestException("boom")
 
-    monkeypatch.setattr(requests, "post", mock_post)
+    qualified_create_transport(mock_post)
 
     with pytest.raises(RuntimeError, match="Provisioner create failed"):
         backend._provisioner_create("thread-1", "abc123")
@@ -1026,21 +1146,21 @@ def test_provisioner_discover_marks_insufficient_shell_capacity_for_replacement(
     assert info.requires_replacement is True
 
 
-def test_provisioner_create_reports_version_skew_when_capacity_is_missing(monkeypatch):
+def test_provisioner_create_reports_version_skew_when_capacity_is_missing(monkeypatch, qualified_create_transport):
     backend = RemoteSandboxBackend("http://provisioner:8002", max_shell_sessions=13)
     monkeypatch.setattr(remote_backend_mod, "user_should_see_legacy_skills", lambda _user_id: False)
 
     def mock_post(url: str, *, json: dict, headers=None, timeout: int):
         return _StubResponse(payload={"sandbox_id": "abc123", "sandbox_url": "http://k3s:31001"})
 
-    monkeypatch.setattr(requests, "post", mock_post)
+    qualified_create_transport(mock_post)
 
     with pytest.raises(RuntimeError, match="version skew"):
         backend._provisioner_create(None, "abc123")
 
 
 @pytest.mark.parametrize("reported_capacity", [4, 9, 13, None])
-def test_create_checks_runtime_minimum_without_sending_image_override(monkeypatch, reported_capacity):
+def test_create_checks_runtime_minimum_without_sending_image_override(monkeypatch, qualified_create_transport, reported_capacity):
     backend = RemoteSandboxBackend("http://provisioner:8002", required_shell_sessions=9)
     monkeypatch.setattr(remote_backend_mod, "user_should_see_legacy_skills", lambda _user_id: False)
 
@@ -1051,7 +1171,7 @@ def test_create_checks_runtime_minimum_without_sending_image_override(monkeypatc
             payload["max_shell_sessions"] = reported_capacity
         return _StubResponse(payload=payload)
 
-    monkeypatch.setattr(requests, "post", post)
+    qualified_create_transport(post)
     if reported_capacity == 4:
         with pytest.raises(RuntimeError, match="insufficient shell-session capacity"):
             backend.create("thread-a", "example")
@@ -1071,7 +1191,7 @@ def test_provisioner_discover_returns_none_on_request_exception(monkeypatch):
     assert backend._provisioner_discover("abc123") is None
 
 
-def test_provisioner_create_forwards_sandbox_environment(monkeypatch):
+def test_provisioner_create_forwards_sandbox_environment(monkeypatch, qualified_create_transport):
     backend = RemoteSandboxBackend(
         "http://provisioner:8002",
         environment={"DISABLE_JUPYTER": "true", "DISABLE_CODE_SERVER": "true"},
@@ -1083,13 +1203,13 @@ def test_provisioner_create_forwards_sandbox_environment(monkeypatch):
         seen.update(json)
         return _StubResponse(payload={"sandbox_id": "abc123", "sandbox_url": "http://k3s:31001"})
 
-    monkeypatch.setattr(requests, "post", mock_post)
+    qualified_create_transport(mock_post)
 
     backend._provisioner_create("thread-1", "abc123")
     assert seen["environment"] == {"DISABLE_JUPYTER": "true", "DISABLE_CODE_SERVER": "true"}
 
 
-def test_provisioner_create_leaves_owned_settings_to_dedicated_fields(monkeypatch):
+def test_provisioner_create_leaves_owned_settings_to_dedicated_fields(monkeypatch, qualified_create_transport):
     """Dropped capacity keys must not eat the operator's entry budget."""
     operator = {f"OPERATOR_{index}": "true" for index in range(32)}
     backend = RemoteSandboxBackend(
@@ -1110,7 +1230,7 @@ def test_provisioner_create_leaves_owned_settings_to_dedicated_fields(monkeypatc
         seen.update(json)
         return _StubResponse(payload={"sandbox_id": "abc123", "sandbox_url": "http://k3s:31001", "max_shell_sessions": 13, "max_bash_sessions": 50})
 
-    monkeypatch.setattr(requests, "post", mock_post)
+    qualified_create_transport(mock_post)
 
     backend._provisioner_create("thread-1", "abc123")
     assert seen["environment"] == operator
@@ -1132,7 +1252,7 @@ def test_provisioner_backend_rejects_a_map_the_provisioner_would_refuse(environm
         RemoteSandboxBackend("http://provisioner:8002", environment=environment)
 
 
-def test_provisioner_backend_counts_entries_the_provisioner_owns_out(monkeypatch):
+def test_provisioner_backend_counts_entries_the_provisioner_owns_out(monkeypatch, qualified_create_transport):
     """Owned keys never reach the provisioner, so they cannot push a valid map over its limit."""
     operator = {f"OPERATOR_{index}": "true" for index in range(32)}
     backend = RemoteSandboxBackend(
@@ -1146,13 +1266,13 @@ def test_provisioner_backend_counts_entries_the_provisioner_owns_out(monkeypatch
         seen.update(json)
         return _StubResponse(payload={"sandbox_id": "abc123", "sandbox_url": "http://k3s:31001", "max_shell_sessions": 13, "max_bash_sessions": 50})
 
-    monkeypatch.setattr(requests, "post", mock_post)
+    qualified_create_transport(mock_post)
 
     backend._provisioner_create("thread-1", "abc123")
     assert seen["environment"] == operator
 
 
-def test_provisioner_create_omits_environment_when_unconfigured(monkeypatch):
+def test_provisioner_create_omits_environment_when_unconfigured(monkeypatch, qualified_create_transport):
     backend = RemoteSandboxBackend("http://provisioner:8002")
     monkeypatch.setattr(remote_backend_mod, "user_should_see_legacy_skills", lambda _user_id: False)
     seen = {}
@@ -1161,7 +1281,7 @@ def test_provisioner_create_omits_environment_when_unconfigured(monkeypatch):
         seen.update(json)
         return _StubResponse(payload={"sandbox_id": "abc123", "sandbox_url": "http://k3s:31001"})
 
-    monkeypatch.setattr(requests, "post", mock_post)
+    qualified_create_transport(mock_post)
 
     backend._provisioner_create("thread-1", "abc123")
     assert "environment" not in seen

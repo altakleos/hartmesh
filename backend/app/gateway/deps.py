@@ -930,6 +930,10 @@ async def langgraph_runtime(app: FastAPI, startup_config: AppConfig) -> AsyncGen
     # node-divergent file storage under multi-worker Postgres.
     _validate_agent_storage(startup_config)
     _validate_provisioner_environment(startup_config)
+    from deerflow.persistence.thread_meta.directory_upgrade import admit_thread_storage, gateway_storage_layout
+
+    event_backend = getattr(getattr(startup_config, "run_events", None), "backend", None)
+    await asyncio.to_thread(lambda: admit_thread_storage(gateway_storage_layout(event_backend)))
     if getattr(getattr(startup_config, "agent_storage", None), "backend", None) == "file":
         await asyncio.to_thread(_probe_managed_subagent_file_storage)
     _enforce_auth_settings(startup_config)

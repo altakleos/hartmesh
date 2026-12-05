@@ -127,6 +127,18 @@ def private_skill_management(client, management_actor, monkeypatch, tmp_path):
 
 
 class TestClientInit:
+    def test_requires_ordinary_thread_upgrade_before_embedded_use(self, tmp_path, monkeypatch, mock_app_config):
+        from deerflow.persistence.thread_meta.directory_upgrade import DirectoryUpgradeRequired
+
+        storage = Paths(tmp_path)
+        monkeypatch.setattr("deerflow.config.paths._paths", storage)
+        monkeypatch.setattr("deerflow.client.get_app_config", lambda: mock_app_config)
+        previous = tmp_path / "users" / "default" / "threads" / "Historical"
+        previous.mkdir(parents=True)
+        with pytest.raises(DirectoryUpgradeRequired):
+            DeerFlowClient()
+        assert previous.is_dir()
+
     def test_default_params(self, client):
         assert client._model_name is None
         assert client._thinking_enabled is True

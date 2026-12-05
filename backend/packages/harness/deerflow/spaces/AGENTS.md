@@ -335,7 +335,8 @@ descriptors; ordinary dotfiles/internal relative links remain data. Private
 same-filesystem staging is outside the view. Browser hashes require an admitted
 edit window; this primitive grants no writer exclusion. `backings.py` verifies
 operator-prepared fixed ext4 images/mounts and platform reserve, rejects directory
-fallback, and compares opened root incarnations. Native disk-limit qualification
+fallback and the ext4 casefold feature, and compares opened root incarnations.
+Managed conversations retain the logical thread ID as the directory name. Native disk-limit qualification
 is a separate no-skip CI tier; unsupported hosts never self-attest readiness.
 
 Gateway actors come from authenticated request identity or an actually

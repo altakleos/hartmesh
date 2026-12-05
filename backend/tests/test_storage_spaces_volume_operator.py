@@ -81,5 +81,7 @@ def test_successful_publication_then_exception_preserves_published_backings(tmp_
     assert (tmp_path / "inventory.v1.json").is_file()
     assert len(list(tmp_path.glob("*.img"))) == 1
     assert len(list(tmp_path.glob("*.volume/data"))) == 1
+    format_image = next(command for command in commands if command[0].endswith("/mkfs.ext4"))
+    assert format_image[format_image.index("-O") + 1] == "^casefold"
     mount = next(command for command in commands if command[0].endswith("/mount"))
     assert "nodiscard" in mount[mount.index("-o") + 1].split(",")

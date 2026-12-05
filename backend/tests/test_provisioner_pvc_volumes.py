@@ -17,6 +17,44 @@ def _thread_skill_mounts(
     ]
 
 
+@pytest.mark.parametrize("claim", ["", "userdata-pvc"])
+@pytest.mark.parametrize(("thread_id", "directory"), [("case-thread", "case-thread"), ("Case-thread", "~436173652d746872656164")])
+def test_pod_storage_paths_keep_case_distinct(provisioner_module, claim, thread_id, directory):
+    provisioner_module.USERDATA_PVC_NAME = claim
+    provisioner_module.DEER_FLOW_HOST_BASE_DIR = "/state"
+    provisioner_module.THREADS_HOST_PATH = "/state/threads"
+    provisioner_module.SKILLS_PVC_NAME = "skills-pvc"
+    provisioner_module.SKILLS_PVC_SUBPATH_TEMPLATE = "skills/{user_id}/{thread_id}"
+    extras = [
+        provisioner_module.ExtraMount(
+            host_path=f"/state/users/alice/threads/{thread_id}/acp-workspace",
+            container_path="/mnt/acp-workspace",
+            read_only=True,
+        ),
+        provisioner_module.ExtraMount(
+            host_path=f"/state/users/alice/threads/{thread_id}/skills_view/public",
+            container_path="/mnt/skills/public",
+            read_only=True,
+        ),
+    ]
+    pod = provisioner_module._build_pod("sandbox-1", thread_id, user_id="alice", extra_mounts=extras)
+    assert pod.metadata.name == "sandbox-sandbox-1"
+    volumes = {volume.name: volume for volume in pod.spec.volumes}
+    mounts = {mount.mount_path: mount for mount in pod.spec.containers[0].volume_mounts}
+    assert mounts["/mnt/skills"].sub_path == f"skills/alice/{directory}"
+    assert mounts["/mnt/acp-workspace"].read_only is True
+    assert mounts["/mnt/skills/public"].read_only is True
+    if claim:
+        prefix = f"deer-flow/users/alice/threads/{directory}"
+        assert mounts["/mnt/user-data"].sub_path == f"{prefix}/user-data"
+        assert mounts["/mnt/acp-workspace"].sub_path == f"{prefix}/acp-workspace"
+        assert mounts["/mnt/skills/public"].sub_path == f"{prefix}/skills_view/public"
+    else:
+        assert volumes[mounts["/mnt/user-data"].name].host_path.path == f"/state/threads/{directory}/user-data"
+        assert volumes[mounts["/mnt/acp-workspace"].name].host_path.path == f"/state/users/alice/threads/{directory}/acp-workspace"
+        assert volumes[mounts["/mnt/skills/public"].name].host_path.path == f"/state/users/alice/threads/{directory}/skills_view/public"
+
+
 @pytest.mark.parametrize("volume_name", ["user-data", "shared-userdata"])
 @pytest.mark.parametrize("broker", [False, True])
 def test_pod_reuses_one_userdata_claim_for_all_subpaths(provisioner_module, broker, volume_name):

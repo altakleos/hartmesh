@@ -9,6 +9,7 @@ mounted kubeconfig (``~/.kube/config``) or in-cluster config.  Sandbox Pods
 run in K8s and are accessed by the backend via the configured Service mode.
 
 Endpoints:
+    POST   /api/qualified-sandboxes    — Create or attest a sandbox with qualified storage
     POST   /api/sandboxes              — Create a sandbox Pod + Service
     DELETE /api/sandboxes/{sandbox_id} — Destroy a sandbox Pod + Service
     GET    /api/sandboxes/{sandbox_id} — Get sandbox status & URL
@@ -124,6 +125,9 @@ SKILLS_PVC_NAME = os.environ.get("SKILLS_PVC_NAME", "")
 USERDATA_PVC_NAME = os.environ.get("USERDATA_PVC_NAME", "")
 USERDATA_VOLUME_NAME = "user-data"
 SKILLS_PVC_SUBPATH_TEMPLATE = os.environ.get("SKILLS_PVC_SUBPATH_TEMPLATE", "")
+THREAD_STORAGE_GATEWAY_SHARED_ROOT = os.environ.get("THREAD_STORAGE_GATEWAY_SHARED_ROOT", "")
+QUALIFIED_THREAD_STORAGE_ROOT = os.environ.get("QUALIFIED_THREAD_STORAGE_ROOT", "")
+QUALIFIED_SKILLS_STORAGE_ROOT = os.environ.get("QUALIFIED_SKILLS_STORAGE_ROOT", "")
 SANDBOX_CONTAINER_PORT_RAW = os.environ.get("SANDBOX_CONTAINER_PORT", "8080")
 SANDBOX_SERVICE_TYPE = os.environ.get("SANDBOX_SERVICE_TYPE", "NodePort")
 try:
@@ -135,6 +139,7 @@ if not (1 <= SANDBOX_CONTAINER_PORT <= 65535):
 if SANDBOX_SERVICE_TYPE not in {"NodePort", "ClusterIP"}:
     raise RuntimeError(f"Invalid SANDBOX_SERVICE_TYPE={SANDBOX_SERVICE_TYPE!r}; expected 'NodePort' or 'ClusterIP'")
 SAFE_THREAD_ID_PATTERN = r"^[A-Za-z0-9_-]{1,64}$"
+THREAD_STORAGE_LAYOUT_ANNOTATION = "deer-flow.com/thread-storage-layout"
 SAFE_USER_ID_PATTERN = r"^[A-Za-z0-9_\-]+$"
 DEFAULT_USER_ID = "default"
 DEFAULT_SKILLS_CONTAINER_PATH = "/mnt/skills"
@@ -266,6 +271,29 @@ def _is_abs_host_path(path: str) -> bool:
     return posixpath.isabs(path)
 
 
+def _thread_directory_name(thread_id: str) -> str:
+    """Mirror deerflow.utils.thread_id.thread_storage_name in this standalone image."""
+    if re.fullmatch(SAFE_THREAD_ID_PATTERN, thread_id) is None:
+        raise HTTPException(status_code=400, detail="Invalid thread ID for sandbox storage")
+    return thread_id if thread_id == thread_id.lower() else "~" + thread_id.encode("ascii").hex()
+
+
+def _thread_storage_root_problem() -> str | None:
+    if USERDATA_PVC_NAME:
+        qualified = THREAD_STORAGE_GATEWAY_SHARED_ROOT == "pvc" or QUALIFIED_THREAD_STORAGE_ROOT == f"pvc:{USERDATA_PVC_NAME}"
+    else:
+        host_path = _norm_host_path(THREADS_HOST_PATH)
+        shared_host_path = _norm_host_path(join_host_path(DEER_FLOW_HOST_BASE_DIR, "threads"))
+        qualified = _is_abs_host_path(host_path) and (
+            (THREAD_STORAGE_GATEWAY_SHARED_ROOT == "hostPath" and host_path == shared_host_path) or QUALIFIED_THREAD_STORAGE_ROOT == f"hostPath:{host_path}"
+        )
+    if not qualified:
+        return "Sandbox thread storage is unqualified. Check the configured shared root or qualify the external root offline and set QUALIFIED_THREAD_STORAGE_ROOT."
+    if SKILLS_PVC_NAME and "{thread_id" in SKILLS_PVC_SUBPATH_TEMPLATE and QUALIFIED_SKILLS_STORAGE_ROOT != f"pvc:{SKILLS_PVC_NAME}":
+        return "The thread-scoped skills PVC is unqualified. Qualify its template directories offline and set QUALIFIED_SKILLS_STORAGE_ROOT."
+    return None
+
+
 def _host_base_dir_for_extra_mounts() -> str:
     """Return the host-visible DeerFlow state root used for controlled mounts."""
     if DEER_FLOW_HOST_BASE_DIR:
@@ -372,6 +400,25 @@ def _validated_extra_mounts(
             )
         )
     return validated
+
+
+def _case_safe_extra_mounts(extra_mounts: list["ExtraMount"] | None) -> list["ExtraMount"]:
+    """Translate older thread-scoped sources while preserving unrelated mount paths."""
+    host_base = _host_base_dir_for_extra_mounts()
+    mounts = []
+    for mount in extra_mounts or ():
+        host_path = _norm_host_path(mount.host_path)
+        if _is_path_under_base(host_path, host_base):
+            path_type = PureWindowsPath if _is_windows_host_path(host_path) else PurePosixPath
+            relative = path_type(host_path).relative_to(path_type(host_base))
+            parts = relative.parts
+            if len(parts) >= 5 and parts[0] == "users" and parts[2] == "threads":
+                segment = parts[3]
+                if re.fullmatch(SAFE_THREAD_ID_PATTERN, segment) is not None:
+                    host_path = join_host_path(host_base, *parts[:3], _thread_directory_name(segment), *parts[4:])
+                    mount = mount.model_copy(update={"host_path": host_path})
+        mounts.append(mount)
+    return mounts
 
 
 def _extra_mount_volume_name(index: int) -> str:
@@ -794,6 +841,8 @@ async def lifespan(_app: FastAPI):
     _wait_for_kubeconfig()
     core_v1 = _init_k8s_client()
     _ensure_namespace()
+    if problem := _thread_storage_root_problem():
+        logger.warning("%s", problem)
     # Reap leftovers from earlier failed creates even if no create ever runs
     # again. The sweep is best effort and must not stop the provisioner.
     try:
@@ -809,7 +858,7 @@ app = FastAPI(title="DeerFlow Sandbox Provisioner", lifespan=lifespan)
 
 @app.exception_handler(RequestValidationError)
 async def validation_error_response(request: Request, exc: RequestValidationError) -> Response:
-    if request.method != "POST" or request.url.path != "/api/sandboxes":
+    if request.method != "POST" or request.url.path not in {"/api/sandboxes", "/api/qualified-sandboxes"}:
         return await request_validation_exception_handler(request, exc)
     # A missing field's raw input can contain the entire operator environment.
     errors = []
@@ -849,6 +898,8 @@ class ExtraMount(BaseModel):
 class CreateSandboxRequest(BaseModel):
     sandbox_id: str
     thread_id: str | None = Field(default=None, pattern=SAFE_THREAD_ID_PATTERN)
+    # Uppercase IDs require a Gateway that uses the same directory mapping.
+    thread_data_directory: str | None = Field(default=None, max_length=129)
     user_id: str = Field(default=DEFAULT_USER_ID, pattern=SAFE_USER_ID_PATTERN)
     extra_mounts: list[ExtraMount] = Field(default_factory=list)
     # Accepted and logged for older Gateway requests; no longer gates mounts.
@@ -898,6 +949,9 @@ class SandboxResponse(BaseModel):
     max_bash_sessions: int | None = None
     container_id: str | None = None
     lark_cli_broker: bool | None = None
+    thread_data_directory: str | None = None
+    thread_data_user_id: str | None = None
+    thread_storage_root_qualified: bool = False
 
 
 class SandboxPresenceResponse(BaseModel):
@@ -1088,7 +1142,7 @@ def _build_volumes(
         userdata_vol = k8s_client.V1Volume(
             name=USERDATA_VOLUME_NAME,
             host_path=k8s_client.V1HostPathVolumeSource(
-                path=join_host_path(THREADS_HOST_PATH, thread_id, "user-data"),
+                path=join_host_path(THREADS_HOST_PATH, _thread_directory_name(thread_id), "user-data"),
                 type="DirectoryOrCreate",
             ),
         )
@@ -1183,7 +1237,7 @@ def _build_volume_mounts(
         if SKILLS_PVC_SUBPATH_TEMPLATE:
             skills_mount.sub_path = SKILLS_PVC_SUBPATH_TEMPLATE.format(
                 user_id=user_id,
-                thread_id=thread_id,
+                thread_id=_thread_directory_name(thread_id),
             )
         mounts.append(skills_mount)
     elif not SKILLS_PVC_NAME:
@@ -1212,7 +1266,7 @@ def _build_volume_mounts(
         read_only=False,
     )
     if USERDATA_PVC_NAME:
-        userdata_mount.sub_path = f"deer-flow/users/{user_id}/threads/{thread_id}/user-data"
+        userdata_mount.sub_path = f"deer-flow/users/{user_id}/threads/{_thread_directory_name(thread_id)}/user-data"
     mounts.append(userdata_mount)
     mounts.extend(
         _build_extra_volume_mounts(
@@ -1375,6 +1429,7 @@ def _build_pod(
     environment: dict[str, str] | None = None,
 ) -> k8s_client.V1Pod:
     """Construct a Pod manifest for a single sandbox."""
+    extra_mounts = _case_safe_extra_mounts(extra_mounts)
     _validate_lark_provisioning_request(provision_lark_cli_runtime, provision_lark_cli_broker)
     init_containers = (
         _build_lark_cli_init_containers(provision_lark_cli_runtime, provision_lark_cli_broker) or None
@@ -1404,6 +1459,7 @@ def _build_pod(
         metadata=k8s_client.V1ObjectMeta(
             name=_pod_name(sandbox_id),
             namespace=K8S_NAMESPACE,
+            annotations={THREAD_STORAGE_LAYOUT_ANNOTATION: "case-safe-v1"},
             labels={
                 "app": "deer-flow-sandbox",
                 "sandbox-id": sandbox_id,
@@ -1776,6 +1832,34 @@ def _pod_bash_capacity(pod) -> int:
     return 50
 
 
+def _pod_thread_data_mount(pod) -> tuple[str, str | None] | None:
+    spec = getattr(pod, "spec", None)
+    sandbox = next((container for container in getattr(spec, "containers", None) or () if container.name == "sandbox"), None)
+    mount = next((item for item in getattr(sandbox, "volume_mounts", None) or () if item.mount_path == "/mnt/user-data"), None)
+    if mount is None or getattr(mount, "read_only", False) or getattr(mount, "sub_path_expr", None):
+        return None
+    volume = next((item for item in getattr(spec, "volumes", None) or () if item.name == mount.name), None)
+    if volume is None:
+        return None
+    claim = getattr(volume, "persistent_volume_claim", None)
+    sub_path = getattr(mount, "sub_path", None)
+    if USERDATA_PVC_NAME:
+        if claim is None or claim.claim_name != USERDATA_PVC_NAME or claim.read_only or not isinstance(sub_path, str):
+            return None
+        parts = sub_path.split("/")
+        if len(parts) == 6 and parts[:2] == ["deer-flow", "users"] and parts[3] == "threads" and parts[5] == "user-data" and re.fullmatch(SAFE_USER_ID_PATTERN, parts[2]):
+            return parts[4], parts[2]
+        return None
+    path = getattr(getattr(volume, "host_path", None), "path", None)
+    if claim is not None or sub_path or not isinstance(path, str):
+        return None
+    path_type = PureWindowsPath if _is_windows_host_path(path) else PurePosixPath
+    parts = path_type(path).parts
+    if len(parts) >= 2 and parts[-1] == "user-data" and path_type(path) == path_type(join_host_path(THREADS_HOST_PATH, parts[-2], "user-data")):
+        return parts[-2], None
+    return None
+
+
 def _sandbox_response(
     sandbox_id: str,
     sandbox_url: str,
@@ -1783,10 +1867,28 @@ def _sandbox_response(
     required_capacity: int | None = None,
     required_bash_capacity: int | None = None,
     required_broker: bool | None = None,
+    required_thread_data_directory: str | None = None,
+    required_thread_data_user_id: str | None = None,
 ) -> SandboxResponse:
+    if problem := _thread_storage_root_problem():
+        raise HTTPException(status_code=503, detail=problem)
     # Attest mode, generation and capacity from the same Pod observation,
     # including idempotent create and the AlreadyExists race.
     pod = core_v1.read_namespaced_pod(_pod_name(sandbox_id), K8S_NAMESPACE)
+    mount = _pod_thread_data_mount(pod)
+    thread_directory, thread_user_id = mount if mount else (None, None)
+    metadata = getattr(pod, "metadata", None)
+    annotations = getattr(metadata, "annotations", None) or {}
+    raw_uppercase = thread_directory is not None and thread_directory != thread_directory.lower()
+    encoded_without_projection = (
+        thread_directory is not None
+        and thread_directory.startswith("~")
+        and annotations.get(THREAD_STORAGE_LAYOUT_ANNOTATION) != "case-safe-v1"
+    )
+    wrong_directory = required_thread_data_directory is not None and required_thread_data_directory != thread_directory
+    wrong_owner = required_thread_data_user_id is not None and USERDATA_PVC_NAME and required_thread_data_user_id != thread_user_id
+    if raw_uppercase or encoded_without_projection or wrong_directory or wrong_owner:
+        raise HTTPException(status_code=409, detail="Sandbox thread storage layout changed; retire the old Pod before starting a new one")
     capacity = _pod_shell_capacity(pod)
     bash_capacity = _pod_bash_capacity(pod)
     if required_bash_capacity is not None and bash_capacity < required_bash_capacity:
@@ -1814,7 +1916,6 @@ def _sandbox_response(
             detail="Existing sandbox has an incompatible Lark broker mode; replacement must be coordinated by the Gateway",
             headers={CAPABILITY_REFRESH_HEADER: CAPABILITY_REFRESH_LARK_BROKER},
         )
-    metadata = getattr(pod, "metadata", None)
     status = "Terminating" if getattr(metadata, "deletion_timestamp", None) else pod.status.phase or "Unknown"
     # Only coordination requests (create with requirements) reject a
     # Terminating Pod; status/get/list callers pass no requirements and read
@@ -1824,6 +1925,9 @@ def _sandbox_response(
         raise HTTPException(status_code=409, detail="Existing sandbox is still terminating")
     return SandboxResponse(
         sandbox_id=sandbox_id,
+        thread_data_directory=thread_directory,
+        thread_data_user_id=thread_user_id,
+        thread_storage_root_qualified=mount is not None,
         sandbox_url=sandbox_url,
         status=status,
         max_shell_sessions=capacity,
@@ -1854,7 +1958,17 @@ async def capabilities():
     return {
         "lark_cli_init_image": bool(LARK_CLI_INIT_IMAGE),
         "lark_cli_broker_image": bool(LARK_CLI_BROKER_IMAGE),
+        "case_safe_thread_directories": True,
+        "thread_storage_root_qualified": _thread_storage_root_problem() is None,
     }
+
+
+@app.post("/api/qualified-sandboxes", response_model=SandboxResponse)
+def create_qualified_sandbox(req: CreateSandboxRequest):
+    """Use a distinct route so an older replica cannot create an unqualified Pod."""
+    if req.thread_data_directory is None:
+        raise HTTPException(status_code=409, detail="Expected sandbox thread storage directory is required")
+    return create_sandbox(req)
 
 
 @app.post("/api/sandboxes", response_model=SandboxResponse)
@@ -1865,7 +1979,12 @@ def create_sandbox(req: CreateSandboxRequest):
     (idempotent).
     """
     sandbox_id = req.sandbox_id
+    if problem := _thread_storage_root_problem():
+        raise HTTPException(status_code=503, detail=problem)
     thread_id = req.thread_id or sandbox_id
+    directory = _thread_directory_name(thread_id)
+    if (directory != thread_id or req.thread_data_directory is not None) and req.thread_data_directory != directory:
+        raise HTTPException(status_code=409, detail="Gateway must agree on the sandbox thread storage layout")
     user_id = req.user_id
     include_legacy_skills = req.include_legacy_skills
     skills_container_path = _normalize_skills_container_path(req.skills_container_path)
@@ -1898,6 +2017,8 @@ def create_sandbox(req: CreateSandboxRequest):
                 required_capacity=max_shell_sessions,
                 required_bash_capacity=max_bash_sessions,
                 required_broker=required_broker,
+                required_thread_data_directory=req.thread_data_directory,
+                required_thread_data_user_id=user_id if req.thread_data_directory is not None else None,
             )
         except (ApiException, RuntimeError) as exc:
             # A Service can outlive its old Pod during asynchronous replacement.
@@ -1986,6 +2107,8 @@ def create_sandbox(req: CreateSandboxRequest):
             required_capacity=max_shell_sessions,
             required_bash_capacity=max_bash_sessions,
             required_broker=required_broker,
+            required_thread_data_directory=req.thread_data_directory,
+            required_thread_data_user_id=user_id if req.thread_data_directory is not None else None,
         )
     except (ApiException, RuntimeError) as exc:
         raise HTTPException(status_code=500, detail=f"Could not verify created sandbox shell capacity: {_k8s_error_summary(exc)}") from exc
@@ -2075,7 +2198,7 @@ def list_sandboxes():
             continue
         try:
             response = _sandbox_response(sid, sandbox_url)
-        except (ApiException, RuntimeError) as exc:
+        except (ApiException, HTTPException, RuntimeError) as exc:
             if isinstance(exc, ApiException) and exc.status == 404:
                 continue
             reason = _k8s_error_summary(exc)

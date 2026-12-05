@@ -14,7 +14,12 @@
   ],
   "backend-windows-live-policy.yml": [
     ".github/workflows/backend-windows-live-policy.yml",
+    "backend/packages/harness/deerflow/config/paths.py",
+    "backend/packages/harness/deerflow/utils/thread_id.py",
+    "backend/packages/harness/deerflow/runtime/events/store/jsonl.py",
     "backend/packages/harness/deerflow/workspace_changes/**",
+    "backend/tests/test_paths_storage_resolver.py",
+    "backend/tests/test_jsonl_event_store_seq_watermark.py",
     "backend/tests/test_client_live_policy.py",
     "backend/tests/test_client_live.py",
     "backend/tests/test_scanner_text_cache_atomic.py",

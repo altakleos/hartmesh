@@ -1,6 +1,6 @@
 {
   "name": "hartmesh-frontend",
-  "version": "2.2.0+hartmesh.96",
+  "version": "2.2.0+hartmesh.97",
   "private": true,
   "type": "module",
   "engines": {

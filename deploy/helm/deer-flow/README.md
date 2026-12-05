@@ -644,6 +644,11 @@ On multi-node clusters, also switch `persistence.home.accessMode` to
 `ReadWriteMany` (this is orthogonal to the Service type - it governs whether a
 sandbox Pod can be scheduled on a node other than the gateway's).
 
+With `persistence.home.enabled: false`, sandbox Pods use a separate node-local
+thread root. Qualify `/.deer-flow/threads` on every eligible node while sandbox
+Pods are stopped, then set `provisioner.qualifiedThreadStorageRoot` to
+`hostPath:/.deer-flow/threads`. See the [provisioner upgrade procedure](../../../docker/provisioner/README.md#case-sensitive-thread-ids).
+
 ## Sandbox lark-cli runtime (optional)
 
 The Lark/Feishu `lark-cli` integration needs a `lark-cli` binary inside the
