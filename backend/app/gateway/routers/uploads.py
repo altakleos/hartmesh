@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 
 from app.gateway.authz import require_permission, try_acquire_sandbox_for_request
 from app.gateway.deps import get_config
+from app.gateway.upload_directory_gate import locked_upload_directory
 from app.gateway.upload_ingestion import ThreadUploadIngestionService, UnsafeFilenameError, UnsafeUploadDestinationError
 from deerflow.agent_instances.contract import Refusal
 from deerflow.config.app_config import AppConfig
@@ -40,7 +41,7 @@ from deerflow.uploads.manager import (
     validate_path_traversal,
 )
 from deerflow.utils.file_conversion import CONVERTIBLE_EXTENSIONS, convert_file_to_markdown
-from deerflow.utils.file_io import run_file_io
+from deerflow.utils.file_io import await_drained, run_file_io
 from deerflow.utils.thread_id import ThreadId
 
 logger = logging.getLogger(__name__)
@@ -366,11 +367,6 @@ def _list_uploaded_files_for_thread(thread_id: str, user_id: str) -> dict:
     return result
 
 
-def _delete_uploaded_file_for_thread(thread_id: str, filename: str, user_id: str) -> dict:
-    uploads_dir = get_uploads_dir(thread_id, user_id=user_id)
-    return delete_file_safe(uploads_dir, filename)
-
-
 async def _stream_upload_file(file: UploadFile) -> AsyncIterator[bytes]:
     """Adapt an ``UploadFile`` to the ingestion service's chunk stream."""
     while chunk := await file.read(UPLOAD_CHUNK_SIZE):
@@ -538,7 +534,9 @@ async def delete_uploaded_file(thread_id: ThreadId, filename: str, request: Requ
     if access is not None:
         return await access.delete_upload(request, filename)
     try:
-        return await run_file_io(_delete_uploaded_file_for_thread, thread_id, filename, get_effective_user_id())
+        directory = await run_file_io(get_uploads_dir, thread_id, user_id=get_effective_user_id())
+        async with locked_upload_directory(directory, required=False):
+            return await await_drained(run_file_io(delete_file_safe, directory, filename))
     except FileNotFoundError:
         raise HTTPException(status_code=404, detail=f"File not found: {filename}")
     except PathTraversalError:

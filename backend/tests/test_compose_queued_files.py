@@ -5,7 +5,7 @@ import json
 import os
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import nullcontext
+from contextlib import ExitStack
 from pathlib import Path
 
 import pytest
@@ -16,8 +16,14 @@ from test_compose_instance_acceptance import session as session
 pytestmark = pytest.mark.live
 
 
+@pytest.fixture
+def browser_lifetime():
+    with ExitStack() as stack:
+        yield stack
+
+
 @pytest.mark.parametrize("kind", ["ordinary", "synth"])
-def test_queued_followups_read_their_own_file(compose, session, kind):
+def test_queued_followups_read_their_own_file(compose, session, kind, browser_lifetime):
     await_execution_ready(session)
     instance = None
     if kind == "synth":
@@ -52,27 +58,28 @@ def test_queued_followups_read_their_own_file(compose, session, kind):
             if from_browser:
                 from _compose_queued_file_composer import queued_file_composer
 
-                composer = queued_file_composer(compose, session, thread, instance)
+                send, page = browser_lifetime.enter_context(queued_file_composer(compose, session, thread, instance))
             else:
-                composer = nullcontext()
-            with composer as send:
-                for index in range(2):
-                    key = uuid.uuid4().hex
-                    text = "acceptance:queue-read:" + key
-                    content = uuid.uuid4().hex.encode()
-                    entry = send(text, "report.txt", content) if send else submit_api(key, text, content)
-                    assert entry["files"] == [{"filename": "report.txt", "size": len(content)}]
-                    if index == 0 and not from_browser:
-                        assert submit_api(key, text, content)["id"] == entry["id"]
-                    receipts.append(entry["id"])
-                    expected.append("Queued file SHA-256 " + hashlib.sha256(content).hexdigest())
+                send, page = None, None
+            for index in range(2):
+                key = uuid.uuid4().hex
+                text = "acceptance:queue-read:" + key
+                content = uuid.uuid4().hex.encode()
+                entry = send(text, "report.txt", content) if send else submit_api(key, text, content)
+                assert entry["files"] == [{"filename": "report.txt", "size": len(content)}]
+                if index == 0 and not from_browser:
+                    assert submit_api(key, text, content)["id"] == entry["id"]
+                receipts.append(entry["id"])
+                expected.append("Queued file SHA-256 " + hashlib.sha256(content).hexdigest())
 
-                # Also cross nginx's default 1 MiB body limit, then cancel
-                # while the source is held. No third child should ever run.
-                large_file = b"x" * (1024 * 1024 + 1)
-                cancelled = submit_api(uuid.uuid4().hex, "cancel this follow-up", large_file)
-                assert cancelled["files"] == [{"filename": "report.txt", "size": len(large_file)}]
-                session.request("DELETE", submit + "/" + cancelled["id"])
+            # Also cross nginx's default 1 MiB body limit, then cancel
+            # while the source is held. No third child should ever run.
+            large_file = b"x" * (1024 * 1024 + 1)
+            cancelled = submit_api(uuid.uuid4().hex, "cancel this follow-up", large_file)
+            assert cancelled["files"] == [{"filename": "report.txt", "size": len(large_file)}]
+            session.request("DELETE", submit + "/" + cancelled["id"])
+            if page:
+                page.get_by_test_id("run-inputs").screenshot(path=evidence / f"queued-files-{kind}-composer.png")
         finally:
             armed.unlink(missing_ok=True)
             waiting.unlink(missing_ok=True)
@@ -109,4 +116,7 @@ def test_queued_followups_read_their_own_file(compose, session, kind):
         if isinstance(content, str) and content.startswith("Queued file SHA-256 "):
             answers.append(content)
     assert answers == expected
+    if page:
+        for answer in expected:
+            page.get_by_text(answer, exact=True).first.wait_for(state="visible", timeout=30_000)
     (evidence / f"queued-files-{kind}.json").write_text(json.dumps({"thread": thread, "source": parent, "children": children, "answers": answers, "submitted_by": "chromium" if from_browser else "api"}), encoding="utf-8")

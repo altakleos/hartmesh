@@ -1,10 +1,8 @@
 """Submit queued files through Chromium and the installed Compose frontend."""
 
-import os
 import re
 import uuid
 from contextlib import contextmanager
-from pathlib import Path
 from urllib.parse import quote, urlencode, urlsplit
 
 from _compose_browser_session import signed_in_browser
@@ -75,8 +73,5 @@ def queued_file_composer(compose, session, thread, instance_id_or_none):
             assert not uploads, uploads
             return receipt
 
-        yield send
-        if evidence := os.environ.get("EVIDENCE"):
-            kind = "synth" if instance else "ordinary"
-            page.get_by_test_id("run-inputs").screenshot(path=Path(evidence) / f"queued-files-{kind}-composer.png")
+        yield send, page
         assert not uploads, uploads

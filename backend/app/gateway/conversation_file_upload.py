@@ -1,68 +1,23 @@
 """Reuse completed ordinary attachments by content without recording an import history."""
 
-import asyncio
 import hashlib
 import os
 import re
-from contextlib import asynccontextmanager
 
 from fastapi import HTTPException, Request
 
 from app.gateway.authz import require_permission
 from app.gateway.conversation_file_import import FileSource, capture_source, conversation_scope, require_scope
-from app.gateway.import_rollback import ImportRollback
 from app.gateway.routers import uploads
 from app.gateway.routers._file_http import acting_user_id
 from app.gateway.routers.threads import ThreadCreateRequest, _create_thread_locked
 from app.gateway.routers.uploads import _get_upload_limits
 from app.gateway.upload_ingestion import ThreadUploadIngestionService
-from deerflow.files.store import SafeFileAccessUnavailable, StoreError, open_directory_source, open_regular_source
+from deerflow.files.store import SafeFileAccessUnavailable, StoreError, open_regular_source
 from deerflow.runtime.goal import goal_thread_lock
 from deerflow.uploads.companions import resolve_companion
 from deerflow.uploads.manager import numbered_upload_name
 from deerflow.utils.file_io import await_drained, run_file_io
-
-
-@asynccontextmanager
-async def locked_upload_directory(directory):
-    """Serialize a legacy import or queued delivery receipt with other importers."""
-    try:
-        import fcntl
-    except ImportError:
-        raise HTTPException(501, "Safe concurrent attachment import is unavailable") from None
-    fd = None
-
-    def open_dir():
-        nonlocal fd
-        fd = open_directory_source(directory)
-
-    try:
-        await await_drained(run_file_io(open_dir))
-        while True:
-            try:
-                await await_drained(run_file_io(fcntl.flock, fd, fcntl.LOCK_EX | fcntl.LOCK_NB))
-                break
-            except BlockingIOError:
-                await asyncio.sleep(0.02)
-        yield fd
-    finally:
-        if fd is not None:
-            await await_drained(run_file_io(os.close, fd))
-
-
-@asynccontextmanager
-async def _import_gate(session):
-    if session._chat_upload is not None:
-        # Native ingestion already holds the stable per-owner conversation gate.
-        yield
-        return
-    async with locked_upload_directory(session._uploads_dir) as fd:
-        session.import_rollback = ImportRollback(fd)
-        try:
-            yield
-        finally:
-            await await_drained(run_file_io(session.import_rollback.close))
-            session.import_rollback = None
 
 
 def _variant_order(original, name):
@@ -158,31 +113,30 @@ async def _reuse(session, captured):
 
 
 async def attach_captured(request, thread_id, owner, config, captured, *, recheck):
-    async with ThreadUploadIngestionService(request=request, thread_id=thread_id, user_id=owner, app_config=config, before_publish=recheck) as session:
-        async with _import_gate(session):
+    async with ThreadUploadIngestionService(request=request, thread_id=thread_id, user_id=owner, app_config=config, before_publish=recheck, reuse_existing=True) as session:
+        await recheck()
+        committed = False
+
+        async def finalize():
+            nonlocal committed
+            await session.finalize()
+            committed = True
+
+        try:
+            info = await _reuse(session, captured)
+            if info is None:
+
+                async def chunks():
+                    for offset in range(0, len(captured.content), 1 << 20):
+                        yield captured.content[offset : offset + (1 << 20)]
+
+                info = await session.ingest_chunks(chunks(), display_name=captured.name, expected_size=len(captured.content))
             await recheck()
-            committed = False
-
-            async def finalize():
-                nonlocal committed
-                await session.finalize()
-                committed = True
-
-            try:
-                info = await _reuse(session, captured)
-                if info is None:
-
-                    async def chunks():
-                        for offset in range(0, len(captured.content), 1 << 20):
-                            yield captured.content[offset : offset + (1 << 20)]
-
-                    info = await session.ingest_chunks(chunks(), display_name=captured.name, expected_size=len(captured.content))
-                await recheck()
-                await await_drained(finalize())
-            except BaseException:
-                if not committed:
-                    await session.cleanup_written()
-                raise
+            await await_drained(finalize())
+        except BaseException:
+            if not committed:
+                await session.cleanup_written()
+            raise
     return {key: value for key, value in info.items() if key in {"filename", "size", "virtual_path", "artifact_url", "original_filename", "markdown_file", "markdown_virtual_path", "markdown_artifact_url"}}
 
 

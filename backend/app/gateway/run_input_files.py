@@ -290,7 +290,7 @@ async def _receipt_gate(target, thread_id, user_id):
         async with conversation_gate(target.paths, thread_id, user_id=user_id):
             yield f"conversations/{thread_id}/user-data/uploads"
     else:
-        from app.gateway.conversation_file_upload import locked_upload_directory
+        from app.gateway.upload_directory_gate import locked_upload_directory
 
         directory = await run_file_io(uploads.ensure_uploads_dir, thread_id, user_id=user_id)
         async with locked_upload_directory(directory):

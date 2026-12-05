@@ -226,6 +226,7 @@ async def _own_run(request, thread_id, run_id, user_id):
 
 async def _stage_or_reconcile(request, thread_id, run_id, user_id, body, files, upload_config, store, row):
     from app.gateway.run_input_files import describe_input_files, stage_input_files
+    from deerflow.spaces.chat_paths import ChatFilesFull
 
     if body.mode != "queue" or upload_config is None:
         raise HTTPException(422, "Attachments require queue mode")
@@ -240,10 +241,10 @@ async def _stage_or_reconcile(request, thread_id, run_id, user_id, body, files, 
         try:
             stage_id, metadata = await stage_input_files(thread_id, user_id, files, upload_config, request=request, run_id=run_id)
             return {"id": stage_id, "files": metadata}, True
-        except HTTPException as exc:
+        except (ChatFilesFull, HTTPException) as exc:
             # A peer may have accepted the same request while reserving
             # the last available quota. Reconcile its exact bytes.
-            if exc.status_code != 507:
+            if isinstance(exc, HTTPException) and exc.status_code != 507:
                 raise
             latest = await store.get(run_id, user_id=user_id)
             previous = stored_entry(latest) if latest and latest.get("run_inputs") else None

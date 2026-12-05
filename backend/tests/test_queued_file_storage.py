@@ -1,5 +1,6 @@
 """Private queued captures and ordinary/Home publication under real file authority."""
 
+import asyncio
 import hashlib
 import io
 import os
@@ -30,7 +31,7 @@ from deerflow.persistence.spaces.files import SpaceFileOperationRow
 CONFIG = SimpleNamespace(uploads={"auto_convert_documents": False})
 
 
-def routes(app, thread, owner, monkeypatch, base):
+def routes(app, thread, owner, monkeypatch, base, *, on_record=None):
     monkeypatch.setattr(queued, "get_paths", lambda: base)
     stages = []
 
@@ -46,6 +47,8 @@ def routes(app, thread, owner, monkeypatch, base):
     @app.post("/test/deliver/{slot}")
     async def deliver(slot: int, request: Request, lose_receipt: bool = False):
         async def record(_files):
+            if on_record is not None:
+                await on_record()
             if lose_receipt:
                 raise HTTPException(503, "Database unavailable")
 
@@ -218,3 +221,142 @@ def test_first_file_changing_while_the_next_is_saved_withholds_the_batch(site, m
     monkeypatch.setattr(conversation_file_upload, "attach_captured", edit_during_batch)
     assert site.client.post("/test/deliver/0").status_code == 409
     assert list((site.paths.base_dir / "queued-inputs").glob("*.json"))
+
+
+def observe_directory_contention(monkeypatch):
+    fcntl = pytest.importorskip("fcntl")
+
+    contended = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    flock = fcntl.flock
+
+    def observe(fd, flags):
+        try:
+            return flock(fd, flags)
+        except BlockingIOError:
+            loop.call_soon_threadsafe(contended.set)
+            raise
+
+    monkeypatch.setattr(fcntl, "flock", observe)
+    return contended
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("managed", [False, True], ids=["legacy", "managed"])
+async def test_sender_can_delete_an_upload_after_the_delivery_receipt_commits(feature_app, monkeypatch, managed):  # noqa: F811
+    from app.gateway.routers import uploads
+
+    client, app, _, catalog, base, alice, _, _ = feature_app
+    owner, thread = str(alice.id), "later"
+    if managed:
+        native_request(app)
+        root = next(volume for volume in catalog.verified.values() if volume.spec.kind == "user")
+        published = root.data_path / "conversations/later/user-data/uploads/revision.csv"
+    else:
+        app.state.storage_spaces_enabled = False
+        monkeypatch.setattr(uploads, "get_sandbox_provider", lambda: None)
+        monkeypatch.setattr(uploads, "_uses_thread_data_mounts", lambda provider: True)
+        published = base.sandbox_uploads_dir(thread, user_id=owner) / "revision.csv"
+    app.state.thread_store.get = AsyncMock(return_value={"thread_id": thread, "user_id": owner, "incarnation": "epoch"})
+    app.include_router(uploads.router)
+    in_receipt, release = asyncio.Event(), asyncio.Event()
+    contended = observe_directory_contention(monkeypatch)
+
+    async def pause_commit():
+        in_receipt.set()
+        await release.wait()
+        assert published.read_bytes() == b"revision"
+
+    routes(app, thread, owner, monkeypatch, base, on_record=pause_commit)
+    assert (await client.post("/test/stage", content=b"revision")).status_code == 200
+    delivery = asyncio.create_task(client.post("/test/deliver/0"))
+    delete = waiting = None
+    try:
+        await asyncio.wait_for(in_receipt.wait(), 15)
+        delete = asyncio.create_task(client.delete("/api/threads/later/uploads/revision.csv"))
+        waiting = asyncio.create_task(contended.wait())
+        done, _ = await asyncio.wait({delete, waiting}, timeout=15, return_when=asyncio.FIRST_COMPLETED)
+        assert waiting in done and delete not in done, delete.result().text if delete.done() else "Delete did not reach the receipt lock"
+        assert published.read_bytes() == b"revision"
+    finally:
+        release.set()
+        if waiting is not None:
+            waiting.cancel()
+        await asyncio.gather(*(task for task in (delivery, delete, waiting) if task is not None), return_exceptions=True)
+    assert delivery.result().status_code == 200
+    assert delete.result().status_code == 200 and delete.result().json() == {"success": True, "message": "Deleted revision.csv"}
+    assert not published.exists()
+
+
+@pytest.mark.asyncio
+async def test_legacy_queue_waits_for_matching_upload_to_finish_rollback(feature_app, monkeypatch):  # noqa: F811
+    from app.gateway.routers import uploads
+    from app.gateway.upload_ingestion import ThreadUploadIngestionService
+
+    client, app, _, _, base, alice, _, _ = feature_app
+    owner, thread = str(alice.id), "later"
+    app.state.storage_spaces_enabled = False
+    monkeypatch.setattr(uploads, "get_sandbox_provider", lambda: None)
+    monkeypatch.setattr(uploads, "_uses_thread_data_mounts", lambda provider: True)
+    app.state.thread_store.get = AsyncMock(return_value={"thread_id": thread, "user_id": owner, "incarnation": "epoch"})
+    app.include_router(uploads.router)
+    routes(app, thread, owner, monkeypatch, base)
+    assert (await client.post("/test/stage", content=b"revision")).status_code == 200
+    visible = base.sandbox_uploads_dir(thread, user_id=owner) / "revision.csv"
+    partial, release = asyncio.Event(), asyncio.Event()
+    contended = observe_directory_contention(monkeypatch)
+    ingest = ThreadUploadIngestionService.ingest_chunks
+
+    async def fail_later(self, *args, **kwargs):
+        if kwargs["display_name"] == "second.txt":
+            partial.set()
+            await release.wait()
+            raise HTTPException(413, "Too large")
+        return await ingest(self, *args, **kwargs)
+
+    monkeypatch.setattr(ThreadUploadIngestionService, "ingest_chunks", fail_later)
+    ordinary = asyncio.create_task(client.post("/api/threads/later/uploads", files=[("files", ("revision.csv", b"revision")), ("files", ("second.txt", b"two"))]))
+    delivery = waiting = None
+    try:
+        await asyncio.wait_for(partial.wait(), 15)
+        assert visible.read_bytes() == b"revision"
+        delivery = asyncio.create_task(client.post("/test/deliver/0"))
+        waiting = asyncio.create_task(contended.wait())
+        done, _ = await asyncio.wait({delivery, waiting}, timeout=15, return_when=asyncio.FIRST_COMPLETED)
+        assert waiting in done and delivery not in done, "Queue read an upload that could still roll back"
+    finally:
+        release.set()
+        if waiting is not None:
+            waiting.cancel()
+        await asyncio.gather(*(task for task in (ordinary, delivery, waiting) if task is not None), return_exceptions=True)
+    assert ordinary.result().status_code == 413
+    assert delivery.result().status_code == 200, delivery.result().text
+    assert visible.read_bytes() == b"revision"
+
+
+@pytest.mark.parametrize("support", ["no-flock", "no-descriptor-reads", "filesystem-unsupported"])
+def test_plain_legacy_upload_and_delete_still_work_without_queue_locks(site, monkeypatch, support):
+    import errno
+
+    from app.gateway import upload_directory_gate
+    from app.gateway.routers import uploads
+
+    if support == "no-flock":
+        monkeypatch.setattr(upload_directory_gate, "fcntl", None)
+    elif support == "no-descriptor-reads":
+        monkeypatch.setattr(upload_directory_gate, "supports_descriptor_reads", lambda: False)
+    else:
+
+        def unsupported(*args):
+            raise OSError(errno.EOPNOTSUPP, "Unavailable on this filesystem")
+
+        monkeypatch.setattr(upload_directory_gate, "fcntl", SimpleNamespace(flock=unsupported, LOCK_SH=1, LOCK_EX=2, LOCK_NB=4))
+    site.app.include_router(uploads.router)
+    monkeypatch.setattr(uploads, "get_uploads_dir", lambda *args, **kwargs: site.destination)
+    url = "/api/threads/later/uploads"
+    created = site.client.post(url, files={"files": ("revision.csv", b"revision")})
+    assert created.status_code == 200, created.text
+    assert (site.destination / "revision.csv").read_bytes() == b"revision"
+    deleted = site.client.delete(url + "/revision.csv")
+    assert deleted.status_code == 200, deleted.text
+    assert not (site.destination / "revision.csv").exists()

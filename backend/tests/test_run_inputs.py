@@ -500,6 +500,52 @@ async def test_dispatch_one_input_preserves_claim_error_without_admitting_run(in
 
 
 @pytest.mark.asyncio
+async def test_multipart_native_quota_refusal_reconciles_only_an_identical_peer_receipt(input_store, monkeypatch):
+    import hashlib
+    import json
+    from uuid import UUID
+
+    from _router_auth_helpers import make_authed_test_app
+    from httpx import ASGITransport, AsyncClient
+
+    from app.gateway import run_input_files
+    from app.gateway.auth.models import User
+    from app.gateway.refusals import refusal_handler
+    from app.gateway.routers.thread_runs import router
+    from deerflow.agent_instances.contract import Refusal
+    from deerflow.runtime.runs.manager import RunManager
+    from deerflow.spaces.chat_paths import ChatFilesFull
+
+    user = User(id=UUID(USER_ID), email="files@example.com", password_hash="unused")
+    app = make_authed_test_app(user_factory=lambda: user, signed_in=True)
+    app.add_exception_handler(Refusal, refusal_handler)
+    app.include_router(router)
+    app.state.run_manager = RunManager(store=input_store)
+    monkeypatch.setattr("app.gateway.run_inputs.get_agent_runs", lambda _: object())
+    parent = RunInputs(input_store, "run", USER_ID, "worker")
+    await parent.reopen()
+    accepted_bytes = b"revision A"
+    metadata = [{"filename": "revision.txt", "size": len(accepted_bytes), "sha256": hashlib.sha256(accepted_bytes).hexdigest()}]
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        for key, data, expected in [("same", accepted_bytes, 200), ("different", b"revision B", 409), ("full", b"revision C", 507)]:
+
+            async def peer_fills_volume(*args, **kwargs):
+                if key != "full":
+                    await parent.submit(key, "review", "queue", attachment_stage={"id": key, "files": metadata})
+                raise ChatFilesFull()
+
+            monkeypatch.setattr(run_input_files, "stage_input_files", peer_fills_volume)
+            result = await client.post("/api/threads/thread/runs/run/inputs", data={"input": json.dumps({"request_id": key, "mode": "queue", "text": "review"})}, files={"files": ("revision.txt", data)})
+            assert result.status_code == expected, result.text
+            if expected == 200:
+                assert result.json()["id"] == key and result.json()["files"] == [{"filename": "revision.txt", "size": len(data)}]
+            if expected == 507:
+                assert result.json()["reason"] == "files-full"
+    assert [item["id"] for item in (await parent.read())["items"]] == ["same", "different"]
+
+
+@pytest.mark.asyncio
 async def test_http_input_admission_and_status_are_owner_scoped(input_store, monkeypatch):
     from uuid import UUID, uuid4
 

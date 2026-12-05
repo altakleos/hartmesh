@@ -35,12 +35,13 @@ import shutil
 import tempfile
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import suppress
+from contextlib import AsyncExitStack, suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from fastapi import HTTPException
 
+from app.gateway.upload_directory_gate import locked_upload_directory
 from deerflow.config.app_config import AppConfig
 from deerflow.uploads.companions import register_companion, unregister_companion
 from deerflow.utils.atomic_write import cleanup_failed_atomic_write
@@ -145,13 +146,15 @@ class ThreadUploadIngestionService:
     it when a per-file failure aborts the request, and attach mirrors that.
     """
 
-    def __init__(self, *, request: Request | None, thread_id: str, user_id: str, app_config: AppConfig, before_publish: Callable[[], Awaitable[None]] | None = None) -> None:
+    def __init__(self, *, request: Request | None, thread_id: str, user_id: str, app_config: AppConfig, before_publish: Callable[[], Awaitable[None]] | None = None, reuse_existing: bool = False) -> None:
         self._request = request
         self._thread_id = thread_id
         self._user_id = user_id
         self._config = app_config
         self.before_publish = before_publish
         self.import_rollback = None
+        self._reuse_existing = reuse_existing
+        self._legacy_writes = AsyncExitStack()
         self._limits: UploadLimits | None = None
         self._uploads_dir: Path | None = None
         self._sync_to_sandbox = False
@@ -213,8 +216,9 @@ class ThreadUploadIngestionService:
             await self._chat_upload.open()
             return
         self._uploads_dir = await run_file_io(uploads.ensure_uploads_dir, self._thread_id, user_id=self._user_id)
-        listing = await run_file_io(uploads.list_files_in_dir, self._uploads_dir)
-        self._seen_filenames.update(entry["filename"] for entry in listing["files"])
+        if not self._reuse_existing:
+            listing = await run_file_io(uploads.list_files_in_dir, self._uploads_dir)
+            self._seen_filenames.update(entry["filename"] for entry in listing["files"])
         sandbox_provider = uploads.get_sandbox_provider()
         self._sync_to_sandbox = not uploads._uses_thread_data_mounts(sandbox_provider)
         if self._sync_to_sandbox:
@@ -236,6 +240,15 @@ class ThreadUploadIngestionService:
             # Retain the returned holder even if acquisition's awaiter is gone.
             await await_drained(acquire_lease())
         self._auto_convert = uploads._auto_convert_documents_enabled(self._config)
+        # New uploads may run together. A content comparison must never reuse
+        # a name that an unfinished upload or project attachment might roll back.
+        fd = await self._legacy_writes.enter_async_context(locked_upload_directory(self._uploads_dir, shared=not self._reuse_existing, required=self._reuse_existing))
+        if self._reuse_existing:
+            # The import enumerates its candidates under the exclusive lock.
+            from app.gateway.import_rollback import ImportRollback
+
+            self.import_rollback = ImportRollback(fd)
+            self._legacy_writes.push_async_callback(run_file_io, self.import_rollback.close)
 
     async def _link_commit_with_retry(self, uploads: Any, staged_path: Path, claimed_name: str, *, original_name: str) -> tuple[str, Path]:
         """Publish a staged file under *claimed_name*, atomically and with no overwrite.
@@ -525,14 +538,16 @@ class ThreadUploadIngestionService:
         """Release the sandbox request lease (failures are logged, never raised)."""
         if self._chat_upload is not None:
             await self._chat_upload.aclose()
-        if self._sandbox_lease is None:
-            return
         try:
-            await await_drained(self._sandbox_lease.release())
-        except Exception:
-            with suppress(Exception):
-                logger.warning(
-                    "Failed to release sandbox request lease after upload sync: %s",
-                    self._sandbox_lease.sandbox_id,
-                    exc_info=True,
-                )
+            await await_drained(self._legacy_writes.aclose())
+        finally:
+            try:
+                if self._sandbox_lease is not None:
+                    await await_drained(self._sandbox_lease.release())
+            except Exception:
+                with suppress(Exception):
+                    logger.warning(
+                        "Failed to release sandbox request lease after upload sync: %s",
+                        self._sandbox_lease.sandbox_id,
+                        exc_info=True,
+                    )
