@@ -330,6 +330,7 @@ class Serial:
 
 def provider_fixture(tmp_path):
     provider = AioSandboxProvider.__new__(AioSandboxProvider)
+    provider._backend = Mock(spec=LocalContainerBackend)
     provider._acquire_serializer = Serial()
     provider._lock = threading.RLock()
     provider._sandboxes = {}

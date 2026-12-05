@@ -65,11 +65,16 @@ async def test_jsonl_failed_rollback_remains_ambiguous(tmp_path, monkeypatch):
         append(path, records)
         raise OSError("append acknowledgement lost")
 
-    def fail_unlink(self, *args, **kwargs):
-        raise OSError("rollback failed")
+    run_file = store._run_file("t1", "r1")
+    unlink = Path.unlink
+
+    def fail_run_rollback(path, *args, **kwargs):
+        if path == run_file:
+            raise OSError("rollback failed")
+        return unlink(path, *args, **kwargs)
 
     monkeypatch.setattr(store, "_append_records", fail_after_append)
-    monkeypatch.setattr(Path, "unlink", fail_unlink)
+    monkeypatch.setattr(Path, "unlink", fail_run_rollback)
     with pytest.raises(OSError, match="acknowledgement lost"):
         await store.put_batch([event()])
     assert len(await store.list_events("t1", "r1")) == 1

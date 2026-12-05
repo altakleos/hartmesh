@@ -213,22 +213,45 @@ def test_remote_create_transmits_and_verifies_bash_budget(monkeypatch, reported)
     from deerflow.community.aio_sandbox import remote_backend as module
     from deerflow.community.aio_sandbox.backend import SandboxCreationError
 
-    backend = module.RemoteSandboxBackend("http://provisioner", max_bash_sessions=50)
+    backend = module.RemoteSandboxBackend("http://provisioner", max_shell_sessions=13, max_bash_sessions=50)
     monkeypatch.setattr(module, "user_should_see_legacy_skills", lambda _user: False)
-    requests = []
+    calls = []
+
+    def get(url, **kwargs):
+        assert url == "http://provisioner/api/capabilities"
+        return SimpleNamespace(
+            raise_for_status=lambda: None,
+            json=lambda: {"case_safe_thread_directories": True, "thread_storage_root_qualified": True},
+        )
 
     def post(url, **kwargs):
-        requests.append(kwargs["json"])
-        return SimpleNamespace(raise_for_status=lambda: None, json=lambda: {"sandbox_url": "http://sandbox", "max_bash_sessions": reported, "container_id": "pod-uid"})
+        assert url == "http://provisioner/api/qualified-sandboxes"
+        calls.append(kwargs["json"])
+        return SimpleNamespace(
+            raise_for_status=lambda: None,
+            json=lambda: {
+                "sandbox_url": "http://sandbox",
+                "max_shell_sessions": 13,
+                "max_bash_sessions": reported,
+                "container_id": "pod-uid",
+                "thread_data_directory": "thread",
+                "thread_storage_root_qualified": True,
+            },
+        )
 
+    monkeypatch.setattr(module.requests, "get", get)
     monkeypatch.setattr(module.requests, "post", post)
     if reported == 50:
         assert backend._provisioner_create("thread", "sandbox").container_id == "pod-uid"
     else:
-        with pytest.raises(SandboxCreationError) as error:
+        expected = "max_bash_sessions" if reported is None else "insufficient Bash-session capacity"
+        with pytest.raises(SandboxCreationError, match=expected) as error:
             backend._provisioner_create("thread", "sandbox")
         assert error.value.info.container_id == "pod-uid"
-    assert requests[0]["max_bash_sessions"] == 50
+    (payload,) = calls
+    assert payload["max_shell_sessions"] == 13
+    assert payload["max_bash_sessions"] == 50
+    assert payload["thread_data_directory"] == "thread"
 
 
 def test_cancel_after_session_creation_cannot_dispatch_after_abort_history_churn(paused_env_command, monkeypatch):
