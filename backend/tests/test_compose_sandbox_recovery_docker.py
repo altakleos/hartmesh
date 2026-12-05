@@ -191,6 +191,28 @@ async def test_compose_aio_recovers_stored_chat_without_replaying_interrupted_co
     provider = first = second = worker = None
     paired = ()
     primary_lost = False
+
+    async def cleanup():
+        try:
+            if worker is not None:
+                await await_drained(asyncio.gather(worker, return_exceptions=True))
+            for lease in (second, first):
+                if lease is not None:
+                    await lease.release()
+        finally:
+            try:
+                if provider is not None:
+                    with paths_scope(base):
+                        if primary_lost and paired:
+                            await await_drained(asyncio.to_thread(_confirm_paired_resources, provider._backend, paired, remove=True))
+                        await _shutdown_provider(provider, missing_primary=first if primary_lost and paired else None)
+            finally:
+                pop_current_app_config()
+                remove_chat_storage_host(host)
+                await host.close()
+                if pool_owner is not None:
+                    pool_owner.close()
+
     install_chat_storage_host(host)
     push_current_app_config(config)
     try:
@@ -272,23 +294,11 @@ async def test_compose_aio_recovers_stored_chat_without_replaying_interrupted_co
             outputs.chmod(0o777)
             assert await second.run_sync(second.sandbox.read_file, OUTPUTS + "/known.txt") == "stored result\n"
             assert await second.run_sync(second.sandbox.read_file, OUTPUTS + "/effects.txt") == "one effect\n"
-    finally:
+    except BaseException as body_error:
         try:
-            if worker is not None:
-                await await_drained(asyncio.gather(worker, return_exceptions=True))
-            for lease in (second, first):
-                if lease is not None:
-                    await lease.release()
-        finally:
-            try:
-                if provider is not None:
-                    with paths_scope(base):
-                        if primary_lost and paired:
-                            await await_drained(asyncio.to_thread(_confirm_paired_resources, provider._backend, paired, remove=True))
-                        await _shutdown_provider(provider, missing_primary=first if primary_lost and paired else None)
-            finally:
-                pop_current_app_config()
-                remove_chat_storage_host(host)
-                await host.close()
-                if pool_owner is not None:
-                    pool_owner.close()
+            await cleanup()
+        except BaseException as cleanup_error:
+            raise BaseExceptionGroup("Recovery assertions and fixture teardown failed", [body_error, cleanup_error]) from None
+        raise
+    else:
+        await cleanup()

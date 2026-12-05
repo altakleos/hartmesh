@@ -44,6 +44,7 @@ logger = logging.getLogger(__name__)
 
 _AIO_DEFAULT_MAX_SHELL_SESSIONS = 10
 _NATIVE_SLOT_INVENTORY_DEADLINE = ContextVar("native_slot_inventory_deadline", default=None)
+_OPEN_REMOVAL_SECONDS = 2.0
 _PARTIAL_SET_PASSES = 3
 _PARTIAL_SET_SECONDS = 60
 
@@ -2028,7 +2029,10 @@ class LocalContainerBackend(SandboxBackend):
             except subprocess.TimeoutExpired:
                 timed_out = True
 
-        outcome = self._destroy_outcome(info, restricted=restricted)
+        if self._runtime == "docker" and not restricted and info.container_name and re.fullmatch(r"[0-9a-f]{64}", info.container_id or ""):
+            outcome = self._confirm_open_docker_stop(info.container_id, info.container_name)
+        else:
+            outcome = self._destroy_outcome(info, restricted=restricted)
         if timed_out and outcome is not DestroyOutcome.ABSENT:
             outcome = DestroyOutcome.UNKNOWN
         if outcome is DestroyOutcome.ABSENT:
@@ -2199,6 +2203,34 @@ class LocalContainerBackend(SandboxBackend):
         if time.monotonic() >= _NATIVE_SLOT_INVENTORY_DEADLINE.get():
             raise StorageHostUnqualified("Native absence proof arrived after its deadline")
         return absent
+
+    def _confirm_open_docker_stop(self, container_id: str, name: str) -> DestroyOutcome:
+        """Docker stop can return while its --rm container is still being removed."""
+        from .native_resource_set import NativeResourceSet
+
+        reader = NativeResourceSet(self)
+        reader.deadline = time.monotonic() + _OPEN_REMOVAL_SECONDS
+        while True:
+            try:
+                entry = reader.inspect("container", name)
+                if entry is None:
+                    entry = reader.inspect("container", container_id)
+                    if entry is None:
+                        return DestroyOutcome.ABSENT
+            except StorageHostUnqualified:
+                return DestroyOutcome.UNKNOWN
+            if entry["Id"] != container_id or entry["Name"] != "/" + name:
+                return DestroyOutcome.UNKNOWN
+            state, config = entry.get("State"), entry.get("HostConfig")
+            if not isinstance(state, dict) or not isinstance(config, dict) or type(state.get("Running")) is not bool or type(config.get("AutoRemove")) is not bool:
+                return DestroyOutcome.UNKNOWN
+            if state["Running"] or not config["AutoRemove"] or state.get("Status") not in ("exited", "removing", "dead"):
+                return DestroyOutcome.FAILED
+            # Repeat inspections only. An uncertain stop never permits removal
+            # by name, and a replacement's presence cannot release this slot.
+            if reader.deadline - time.monotonic() <= 0.05:
+                return DestroyOutcome.FAILED
+            time.sleep(0.05)
 
     def _destroy_outcome(self, info: SandboxInfo, *, restricted: bool) -> DestroyOutcome:
         """Inspect every member of *info*'s resource set and classify what remains."""
