@@ -83,6 +83,28 @@ describe("artifact archive display placement", () => {
     ]);
   });
 
+  test("anchors the archive beneath the final answer when it presents files", () => {
+    const groups = getMessageGroups([
+      presentFiles("tool-call", "run-1", ["/mnt/user-data/outputs/a.txt"]),
+      {
+        id: "answer",
+        type: "ai",
+        content: "The report is ready.",
+        run_id: "run-1",
+        additional_kwargs: {
+          presented_by: "runtime",
+          presented_files: ["/mnt/user-data/outputs/b.txt"],
+        },
+      } as Message,
+    ]);
+
+    expect(getArtifactArchiveCandidatesByGroupIndex(groups)).toEqual([
+      undefined,
+      { runId: "run-1" },
+    ]);
+    expect(groups.at(-1)?.type).toBe("assistant");
+  });
+
   test("verifies even a single attempted path against the terminal receipt", () => {
     const groups = getMessageGroups([
       presentFiles("only", "run-1", ["/mnt/user-data/outputs/a.txt"]),

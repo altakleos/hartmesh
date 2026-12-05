@@ -205,6 +205,25 @@ def _frame_carries_text(data: Any) -> tuple[bool, bool]:
 
 
 @contextlib.contextmanager
+def _gateway_sync_pool(url: str, server_thread: threading.Thread) -> Iterator[None]:
+    from deerflow.persistence.agents import sql
+
+    # Several stores share this URL-keyed process cache. A served test owns
+    # its connections even when its caller already has a pool for the URL.
+    with sql._engines_lock:
+        parent = sql._engines.pop(url, None)
+    try:
+        yield
+    finally:
+        with sql._engines_lock:
+            owned = sql._engines.pop(url, None)
+            if parent is not None:
+                sql._engines[url] = parent
+        if owned is not None and not server_thread.is_alive():
+            owned.dispose()
+
+
+@contextlib.contextmanager
 def serve_gateway(home: Path, *, config_yaml: str = _MINIMAL_CONFIG_YAML) -> Iterator[_Gateway]:
     """Serve the real Gateway over ``home`` on a loopback socket.
 
@@ -295,7 +314,6 @@ def serve_gateway(home: Path, *, config_yaml: str = _MINIMAL_CONFIG_YAML) -> Ite
 
     server = uvicorn.Server(uvicorn.Config(create_app(), log_level="warning", lifespan="on"))
     thread = threading.Thread(target=lambda: asyncio.run(server.serve(sockets=[loopback])), name="turn-phase-e2e-gateway", daemon=True)
-    thread.start()
 
     def _tear_down() -> None:
         server.should_exit = True
@@ -321,25 +339,20 @@ def serve_gateway(home: Path, *, config_yaml: str = _MINIMAL_CONFIG_YAML) -> Ite
         monkeypatch.undo()
         assert gateway_stopped, "the test Gateway did not stop; its shutdown would run during a later test"
 
-    # A Gateway that refuses to start is a result some suites assert on; the
-    # environment and singletons this function set must not outlive it either,
-    # or every later test in the worker reads this Gateway's config.
-    try:
-        deadline = time.monotonic() + 60
-        while not server.started:
-            if not thread.is_alive():
-                raise RuntimeError("the test Gateway exited before it started")
-            if time.monotonic() > deadline:
-                raise TimeoutError("the test Gateway did not start in time")
-            time.sleep(0.05)
-    except BaseException:
-        _tear_down()
-        raise
-
-    try:
-        yield _Gateway(loopback_url=loopback_url, loopback_port=loopback_port, journals=sink, tmp_home=home)
-    finally:
-        _tear_down()
+    sync_pool = _gateway_sync_pool(cfg.database.app_sync_sqlalchemy_url, thread) if cfg.database.backend in {"sqlite", "postgres"} else contextlib.nullcontext()
+    with sync_pool:
+        thread.start()
+        try:
+            deadline = time.monotonic() + 60
+            while not server.started:
+                if not thread.is_alive():
+                    raise RuntimeError("the test Gateway exited before it started")
+                if time.monotonic() > deadline:
+                    raise TimeoutError("the test Gateway did not start in time")
+                time.sleep(0.05)
+            yield _Gateway(loopback_url=loopback_url, loopback_port=loopback_port, journals=sink, tmp_home=home)
+        finally:
+            _tear_down()
 
 
 @pytest.fixture(scope="module")

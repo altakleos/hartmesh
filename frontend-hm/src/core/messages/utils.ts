@@ -229,7 +229,9 @@ export function getMessageGroups(
         !hasToolCalls(message) &&
         !isUnresolvedAssistantText;
 
-      if (hasPresentFiles(message)) {
+      // A tagged final answer keeps its normal bubble, identity, and turn
+      // actions. Its file chips are rendered within that same row.
+      if (hasPresentFiles(message) && !becomesAssistantBubble) {
         groups.push({
           id: message.id,
           type: "assistant:present-files",

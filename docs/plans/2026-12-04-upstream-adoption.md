@@ -6,7 +6,8 @@ HartMesh started at `8d192bb5c33db80f1eae003235c15cba1385b436`.
 The preceding merge and reference frontend were pinned at
 `ea1833bd7a04eba2a5d6989eaf03790e6a2496b0`. This run fixes the upstream
 target at `0f270dfc5b21a66f8489ceffd23da658195da226`.
-The table accounts for all 325 incoming commits in reverse topological order.
+The table records the .96 disposition of all 325 incoming commits in reverse
+topological order. Later releases are tracked under Subsequent adoptions.
 Its dispositions cover 107 direct adoptions, 175 adaptations, six improvements
 already provided by HartMesh and 37 deferrals. Each row explains its scope,
 including any held parts of an adaptation. The progress entries identify
@@ -240,6 +241,10 @@ the implementation and test evidence.
   The Gateway rechecks authority and records delivery against the child run.
   Interactive synth turns expose Queue to their requester. Steer stays textual
   and retains its ordinary-chat scope.
+- **Edited turns with network approval (row 43, HartMesh .100).** HartMesh
+  ends the edited run at the sandbox consent card. The card and replacement
+  survive refresh. The answer starts a separate turn under the sender’s current
+  authority and can continue the conversation once.
 
 ## Earlier decisions revisited
 

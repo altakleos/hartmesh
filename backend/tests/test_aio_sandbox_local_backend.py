@@ -4,6 +4,7 @@ import logging
 import os
 import socket
 import subprocess
+import sys
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -2104,6 +2105,36 @@ def test_deny_pending_network_policy_events_uses_atomic_proxy_command(monkeypatc
     assert backend.deny_pending_network_policy_events("existing") is True
     proxy_name, _ = backend._resource_names("existing")
     assert commands == [["docker", "exec", proxy_name, "python", "/tmp/deerflow-network-proxy.py", "deny-pending"]]
+
+
+def test_network_card_reads_the_existing_proxy_receipt_after_a_gateway_restart(tmp_path, monkeypatch):
+    from deerflow.community.aio_sandbox import network_proxy
+
+    path = tmp_path / "policy.sqlite"
+    monkeypatch.setattr(network_proxy, "POLICY_DB", path)
+    monkeypatch.setenv("DEERFLOW_POLICY_DB", str(path))
+    request = network_proxy.record_denial("itinerary.example", 443, "CONNECT")
+
+    def pending():
+        backend = _restricted_backend()
+        proxy_name, _ = backend._resource_names("itinerary")
+
+        def exec_in_proxy(cmd, **options):
+            assert cmd[:4] == ["docker", "exec", proxy_name, "python"]
+            return subprocess.run([sys.executable, *cmd[4:]], **options)
+
+        monkeypatch.setattr(backend, "_run", exec_in_proxy)
+        return backend.network_policy_request_pending("itinerary", request)
+
+    assert not pending()
+    assert network_proxy.pending_events()[0]["request_id"] == request
+    assert pending()
+    assert network_proxy.decide(request, "allow_temporary", 300)
+    assert not pending()
+    path.unlink()
+    with pytest.raises(RuntimeError, match="Could not read"):
+        pending()
+    assert not path.exists()
 
 
 def test_is_container_running_false_on_apple_container_not_found(monkeypatch):

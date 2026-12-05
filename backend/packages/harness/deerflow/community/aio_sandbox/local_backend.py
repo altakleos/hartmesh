@@ -2778,6 +2778,24 @@ class LocalContainerBackend(SandboxBackend):
             return False
         return True
 
+    def network_policy_request_pending(self, sandbox_id: str, request_id: str) -> bool:
+        if self._network_mode != "allowlist":
+            return False
+        proxy_name, _ = self._resource_names(sandbox_id)
+        # Read the deployed proxy's existing receipt without changing its
+        # policy digest or requiring the running container to be replaced.
+        read = """import os, sqlite3, sys
+from pathlib import Path
+path = Path(os.environ.get("DEERFLOW_POLICY_DB", "/tmp/deerflow-network-policy.sqlite3"))
+with sqlite3.connect(path.as_uri() + "?mode=ro", uri=True) as db:
+    row = db.execute("SELECT 1 FROM events WHERE request_id = ? AND surfaced = 1 AND decision IS NULL", (sys.argv[1],)).fetchone()
+print("pending" if row else "closed")
+"""
+        result = self._run(["docker", "exec", proxy_name, "python", "-c", read, request_id], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10)
+        if result.returncode or result.stdout.strip() not in {"pending", "closed"}:
+            raise RuntimeError("Could not read the sandbox network request")
+        return result.stdout.strip() == "pending"
+
     def decide_network_policy_request(self, sandbox_id: str, request_id: str, decision: str) -> bool:
         if self._network_mode != "allowlist" or decision not in {"deny", "allow_temporary", "allow_sandbox"}:
             return False

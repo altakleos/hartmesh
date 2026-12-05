@@ -62,3 +62,38 @@ def test_import_uses_the_presented_run_and_reads_the_receipt_path(separate_hint)
     messages[-1]["content"] = "Other bytes"
     with pytest.raises(ValueError, match="imported bytes"):
         reply(body)
+
+
+@pytest.mark.parametrize("allow", [False, True], ids=["deny", "allow-temporary"])
+def test_edited_itinerary_uses_the_replacement_and_observes_one_local_effect(allow):
+    def human(words):
+        return {"role": "user", "content": [{"type": "text", "text": f"--- BEGIN USER INPUT ---\n{words}\n--- END USER INPUT ---"}]}
+
+    original = human("Summarize the old itinerary.")
+    replacement = human("Check the revised itinerary online.")
+    messages = [original]
+    request = {"messages": messages, "tools": [{"type": "function", "function": {"name": "bash"}}]}
+    assert reply(request) == {"content": "The old itinerary is ready."}
+    messages[:] = [replacement]
+    lookup = reply(request)
+    (call,) = lookup["tool_calls"]
+    assert call["function"]["name"] == "bash"
+    assert "https://itinerary.example/" in json.loads(call["function"]["arguments"])["command"]
+    messages.extend([{"role": "assistant", **lookup}, {"role": "tool", "tool_call_id": call["id"], "content": "Access refused"}])
+    with pytest.raises(ValueError, match="approval"):
+        reply(request)
+    choice = "Allow network access for 5 minutes" if allow else "Deny network access"
+    messages.append(human(f'For your clarification "Allow this sandbox to connect to itinerary.example:443?", my answer is: {choice}'))
+    if allow:
+        record = reply(request)
+        (call,) = record["tool_calls"]
+        assert call["function"]["name"] == "bash"
+        assert ">> /mnt/user-data/outputs/itinerary-decision.txt" in json.loads(call["function"]["arguments"])["command"]
+        messages.extend([{"role": "assistant", **record}, {"role": "tool", "tool_call_id": call["id"], "content": "recorded itinerary decision"}])
+    response = reply(request)
+    assert response == {"content": "The network decision was received."}
+    messages.extend([{"role": "assistant", **response}, human("Which itinerary are we discussing?")])
+    assert reply(request) == {"content": "We are discussing the revised itinerary."}
+    messages.insert(0, original)
+    with pytest.raises(ValueError, match="history"):
+        reply(request)

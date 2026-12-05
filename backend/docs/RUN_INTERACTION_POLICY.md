@@ -28,6 +28,17 @@ Sync and async sandbox network approval paths use the same resolved policy.
 Unattended runs deny pending network requests without opening a Human Input
 card. Subagents always deny pending requests, even in an interactive run.
 
+An interactive sandbox card ends the issuing turn. Its answer starts another
+turn and must match the currently offered option. A rollback can rewind the
+conversation checkpoint after the sandbox has recorded its decision. The
+managed Docker provider reads the relay’s receipt before continuing.
+
+Custom providers that issue network cards can implement
+`network_policy_request_pending(sandbox_id, request_id)`. Return true only
+for a surfaced request awaiting its first decision in that sandbox. Without a
+provider receipt, the Gateway checks the thread's stored runs and can refuse a
+retry when an earlier submission's outcome is uncertain.
+
 ## Gateway trust boundary
 
 `interaction_mode`, `non_interactive`, `disable_clarification`, and

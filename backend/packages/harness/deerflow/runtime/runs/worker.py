@@ -926,6 +926,9 @@ class RunContext:
     # Set only by the Gateway for an admitted ordinary web conversation.
     web_chat_lead: bool = False
     synth_web_queue: bool = False
+    # Recheck a web card after acquiring the durable thread slot, before the
+    # answer is journaled, a sandbox policy is changed or inference starts.
+    verify_network_reply: Callable[[str], Coroutine[Any, Any, None]] | None = None
 
 
 def _install_runtime_context(config: dict, runtime_context: dict[str, Any]) -> None:
@@ -1915,6 +1918,9 @@ async def _run_agent(
                         "native_package_copy": "mutable_home_data",
                     },
                 )
+
+        if ctx.verify_network_reply is not None:
+            await ctx.verify_network_reply(record.run_id)
 
         goal_wakeup = (record.metadata or {}).get("batch_goal_wakeup") if origin_kind_of(record.metadata) == "subagent_batch" else None
         if goal_wakeup is not None:

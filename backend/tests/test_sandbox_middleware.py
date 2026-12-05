@@ -956,6 +956,22 @@ def test_wrap_tool_call_turns_trusted_proxy_denial_into_human_input(context: dic
     assert payload["input_mode"] == "single_choice"
     assert [option["id"] for option in payload["options"]] == ["deny", "allow_temporary", "allow_sandbox"]
 
+    # All parallel tool results settle before the graph considers the model.
+    # The notice can precede a sibling result and still end this turn.
+    state["messages"] = [*result.update["messages"], ToolMessage(content="ok", tool_call_id="sibling")]
+
+    def before_model(context):
+        runtime = Runtime(context=context)
+        middleware = SandboxMiddleware()
+        return asyncio.run(middleware.abefore_model(state, runtime)) if async_path else middleware.before_model(state, runtime)
+
+    assert before_model(request.runtime.context) == {"jump_to": "end"}
+    # A wire copy of the same message and context cannot claim the hook.
+    serialized = {key: value.model_dump() if isinstance(value, ToolMessage) else value for key, value in request.runtime.context.items()}
+    assert before_model(serialized) is None
+    state["messages"].append(HumanMessage(content="Continue"))
+    assert before_model(request.runtime.context) is None
+
 
 def _refused_connection(result: ToolMessage | Command, *, async_path: bool = False) -> Command:
     """Run one call whose trusted proxy refused a connection."""

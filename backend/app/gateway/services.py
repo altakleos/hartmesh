@@ -20,6 +20,7 @@ from collections.abc import AsyncIterator, Mapping
 from contextlib import aclosing, asynccontextmanager, nullcontext
 from copy import deepcopy
 from dataclasses import dataclass, replace
+from functools import partial
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
@@ -2351,6 +2352,109 @@ def _clarification_reply(message: Any) -> HumanInputResponse | None:
     return reply if reply and reply["source"] == "ask_clarification" else None
 
 
+def _open_network_card(messages, reply):
+    for message in reversed(messages):
+        if _is_checkpoint_user_message(message):
+            break  # A new answer or ordinary composer message closed the card.
+        # Older releases also appended assistant text to the turn after its card.
+        card = extract_unanswered_human_input_request([message])
+        if card is not None:
+            if (card["source"], card["request_id"]) == (reply["source"], reply["request_id"]):
+                artifact = message.get("artifact") if isinstance(message, Mapping) else message.artifact
+                return artifact["human_input"]
+            break
+    raise HTTPException(409, "This network access request is no longer open.")
+
+
+async def _network_answer_was_admitted(request, thread_id, reply, messages, own_run_id):
+    from app.gateway.routers.thread_runs import _run_scope_user_id
+
+    # Older operator-provided sandboxes cannot read back policy decisions.
+    # Their retained input can prove an earlier admission, even after rollback.
+    human = next((message for message in reversed(messages) if _is_checkpoint_user_message(message)), None)
+    issuer = _message_additional_kwargs(human).get("run_id")
+    scope = await _run_scope_user_id(request, thread_id)
+    records = await get_run_manager(request).list_by_thread(thread_id, user_id=scope, limit=101, require_store=True, raise_on_store_error=True)
+    for record in records:
+        # The manager also merges live records from the thread's local cache.
+        if scope is not None and record.user_id != scope:
+            continue
+        if record.run_id == issuer:
+            return False
+        if record.run_id == own_run_id:
+            continue
+        stored_input = (record.kwargs or {}).get("input")
+        accepted = stored_input.get("messages", []) if isinstance(stored_input, Mapping) else []
+        for message in accepted if isinstance(accepted, list) else [accepted]:
+            answered = read_human_input_response(_message_additional_kwargs(message))
+            if answered and (answered["source"], answered["request_id"]) == (reply["source"], reply["request_id"]):
+                return True
+    if len(records) >= 101:
+        raise HTTPException(503, "The sandbox network request could not be verified.")
+    return False
+
+
+async def _require_current_network_card(request, thread_id, reply, checkpoint_id, metadata, execution, own_run_id):
+    from app.gateway.checkpoint_lineage import checkpoint_configurable, checkpoint_messages
+    from deerflow.agent_instances.conversations import AGENT_EXECUTION_CONTEXT_KEY
+    from deerflow.agent_instances.runtime import check_network_decision, current_environment
+    from deerflow.sandbox.overwrite import unwrap_sandbox
+    from deerflow.sandbox.sandbox_provider import get_baseline_sandbox_provider
+
+    conflict = HTTPException(409, "This network access request is no longer open.")
+    if reply["response_kind"] != "option":
+        raise HTTPException(422, "Choose an option on the network access request.")
+    if execution is not None:
+        # A refused grant must leave the owner's card open.
+        await await_drained(asyncio.to_thread(check_network_decision, {AGENT_EXECUTION_CONTEXT_KEY: execution}, reply["option_id"]))
+    if checkpoint_id and (message_id := metadata.get("regenerate_from_message_id")):
+        # An explicit regenerate repeats the latest confirmed answer on its real replay base.
+        from app.gateway.routers.thread_runs import _regenerate_target
+
+        try:
+            _, human, run_id, base = await _regenerate_target(thread_id, message_id, request)
+        except HTTPException as exc:
+            if exc.status_code == 404:
+                raise conflict from None
+            raise
+        if checkpoint_id != checkpoint_configurable(base).get("checkpoint_id") or run_id != metadata.get("regenerate_from_run_id") or reply != read_human_input_response(_message_additional_kwargs(human)):
+            raise conflict
+        return
+
+    accessor, head = await build_thread_checkpoint_state_accessor(request, thread_id=thread_id)
+    snapshot = await accessor.aget(head)
+    if checkpoint_id and checkpoint_id != checkpoint_configurable(snapshot).get("checkpoint_id"):
+        raise conflict
+    messages = checkpoint_messages(snapshot)
+    card = _open_network_card(messages, reply)
+    if not any(option.get("id") == reply["option_id"] and option.get("value") == reply["value"] for option in (card.get("options") or []) if isinstance(option, Mapping)):
+        raise HTTPException(422, "Choose an option on the network access request.")
+
+    # The proxy's receipt survives rollback and Gateway restart. A bound synth
+    # uses only the provider its worker prepared under the durable thread slot.
+    environment = current_environment()
+    if execution is not None and (environment is None or environment.provider is None):
+        return
+    sandbox, _ = unwrap_sandbox(snapshot.values.get("sandbox"))
+    if not isinstance(sandbox, Mapping) or not isinstance(sandbox.get("sandbox_id"), str):
+        raise conflict
+
+    def pending():
+        provider = environment.provider if execution is not None else get_baseline_sandbox_provider()
+        if provider.sandbox_network_mode() != "allowlist":
+            return False
+        return provider.network_policy_request_pending(sandbox["sandbox_id"], reply["request_id"])
+
+    try:
+        is_pending = await await_drained(asyncio.to_thread(pending))
+        if is_pending is None:
+            is_pending = not await _network_answer_was_admitted(request, thread_id, reply, messages, own_run_id)
+    except Exception:
+        raise HTTPException(503, "The sandbox network request could not be verified.") from None
+    if not is_pending:
+        raise conflict
+
+
 async def _checkpoint_rule_query(messages: list, reply: HumanInputResponse | None, sources: ProjectRuleSources, thread_id: str) -> list[str]:
     """Follow linked clarifications, consulting the visible transcript only if a checkpoint lost the prefix."""
     answers = []
@@ -3100,6 +3204,15 @@ async def _start_run(
         target_message_id = run_metadata.get("regenerate_from_message_id")
         scope_graph_input = graph_input if isinstance(graph_input, dict) else {"messages": []}
         current_human_message = _current_human_message(graph_input)
+        reply_kwargs = current_human_message.additional_kwargs if current_human_message is not None and not is_internal_caller else {}
+        raw_reply = reply_kwargs.get("human_input_response")
+        verify_network_reply = None
+        if isinstance(raw_reply, Mapping) and raw_reply.get("source") == "sandbox_network":
+            card_reply = read_human_input_response(reply_kwargs)
+            if not card_reply:
+                raise HTTPException(422, "Choose an option on the network access request.")
+            verify_network_reply = partial(_require_current_network_card, request, thread_id, card_reply, config["configurable"].get("checkpoint_id"), run_metadata, instance_execution)
+            run_ctx = replace(run_ctx, verify_network_reply=verify_network_reply)
         current_message_has_scope = current_human_message is not None and KNOWLEDGE_SCOPE_KEY in current_human_message.additional_kwargs
         replay_requires_scope_recovery = graph_input is None or isinstance(graph_input, Command) or (isinstance(target_message_id, str) and bool(target_message_id) and (replay_kind != "edit" or not current_message_has_scope))
         is_human_input_response = current_human_message is not None and "human_input_response" in current_human_message.additional_kwargs
@@ -3581,6 +3694,20 @@ async def _start_run(
                         # Somebody else's turn may have come since it was asked.
                         await own_changes()
                 record = admitted_record
+                if verify_network_reply is not None and record is None:
+                    if idempotency_key is not None:
+                        record = await run_mgr.find_idempotent_run(thread_id, idempotency_key, user_id=owner_user_id)
+                    if record is None:
+                        try:
+                            await verify_network_reply(None)
+                        except HTTPException as exc:
+                            if exc.status_code != 409 or idempotency_key is None:
+                                raise
+                            # A peer may have committed the keyed answer after
+                            # our lookup. Reuse it only after the normal input check.
+                            record = await run_mgr.find_idempotent_run(thread_id, idempotency_key, user_id=owner_user_id)
+                            if record is None:
+                                raise
                 if instance_execution is None and getattr(request.app.state, "storage_spaces_enabled", False) is True:
                     from app.gateway.chat_storage import check_chat_thread_capacity, prepare_chat_request
                     from deerflow.spaces.chat_paths import ChatFilesFull

@@ -27,15 +27,13 @@ mounts bypass name ignores; descendants retain shared ignore rules. Warn with
 an unavailable or non-directory mount's container path and re-raise; never
 fall back to the host parent. Regression: `tests/test_local_sandbox_skill_search.py`.
 
-**Network approval policy**: `SandboxMiddleware` uses
-`resolve_run_interaction_policy()`. Autonomous, webhook, scheduled, legacy
-unattended and GitHub-fallback runs auto-deny; explicit interactive overrides
-legacy hints. Subagents always auto-deny. Never show approval cards without a
-human responder. Async claim/deny/decision workers drain through repeated
-cancellation before propagating it.
-Post-tool network reads use `get_initialized_execution_provider`: a prepared
-instance provider takes precedence, and an unprepared instance never falls back
-to the process provider. The baseline lifecycle getter remains unchanged.
+**Network approval**: `resolve_run_interaction_policy()` denies autonomous,
+scheduled and webhook runs. Explicit mode overrides legacy unattended/GitHub
+hints. Subagents always deny. Cards require a human responder. Only this run’s
+provider-issued notice ends the model loop via `before_model`. Drain async
+claim, deny and decision workers before propagating repeated cancellation.
+Post-tool reads use `get_initialized_execution_provider`. Unprepared instances
+never fall back to the baseline provider.
 
 Agent network policy stays in `agent_instances.runtime`: middleware asks
 `network_card_allowed`, marks both denial paths through `network_denial_artifact`,
