@@ -41,7 +41,10 @@ export function InstanceRunNotice({
   };
   // Allowing a site is refused beside its card, in the card's own words.
   if (key === "sandboxNetwork.managersOnly") return null;
-  if (refusal.reason === "execution-unavailable")
+  if (
+    refusal.reason === "execution-unavailable" &&
+    key !== "agentInstances.commandOutcomeUnknown"
+  )
     return (
       <ExecutionNotice
         area="agent"
@@ -81,6 +84,9 @@ export function InstanceRunNotice({
       break;
     case "agentInstances.filesBusy":
       sentence = t.agentInstances.filesBusy(name);
+      break;
+    case "agentInstances.commandOutcomeUnknown":
+      sentence = t.agentInstances.commandOutcomeUnknown(name);
       break;
     case "agentInstances.interruptedByManager":
       sentence = t.agentInstances.interruptedByManager(name);

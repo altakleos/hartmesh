@@ -27,7 +27,8 @@ def sandbox():
 
         instance = AioSandbox(id="explicit-default-shell", base_url="http://localhost:8080")
         instance._snapshot_existing_abort_processes = MagicMock(return_value=frozenset())
-        instance._sweep_processes_carrying_the_abort_tokens = MagicMock()
+        instance._sweep_processes_carrying_the_abort_tokens = lambda _client, commands, _options: {command.session_id for command in commands}
+        instance._client.shell.cleanup_session.return_value = SimpleNamespace(success=True)
         return instance
 
 
@@ -45,6 +46,7 @@ def _stop_a_running_command(sandbox) -> str:
     def wait(**_kwargs):
         polling.set()
         assert release.wait(timeout=3)
+        return SimpleNamespace(success=True, data=SimpleNamespace(status="running"))
 
     sandbox._client.shell.exec_command.return_value = SimpleNamespace(data=SimpleNamespace(status="running"))
     sandbox._client.shell.wait_for_process.side_effect = wait

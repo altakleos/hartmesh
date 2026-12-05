@@ -1876,6 +1876,14 @@ DeerFlow supports multiple sandbox execution modes:
 - **Docker Execution** (runs sandbox code in isolated Docker containers)
 - **Docker Execution with Kubernetes** (runs sandbox code in Kubernetes pods via provisioner service)
 
+In the Compose sandbox, a lost command response leaves the outcome unknown.
+A command may already have written a file or changed an external service.
+Check that file or service before repeating the command. A later authorized
+operation can use files saved in the conversation workspace after its container
+is replaced. For a synth, an interrupted run reports when HartMesh cannot
+verify its resident workspace. Resume through a new authorized run after the
+Home becomes available.
+
 Python library availability depends on the sandbox environment. The optional
 `sandbox.python_libraries_profile: hartmesh` declares that an operator has
 verified the eight imports asserted by `docker/sandbox/Dockerfile` in an explicit,

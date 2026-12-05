@@ -84,15 +84,27 @@ afterEach(() => {
   rs.unstubAllGlobals();
 });
 
-test.each(["start", "join"])(
-  "captures a raw refusal frame before yielding it unchanged on %s",
-  async (mode) => {
-    const thread = `agent-frame-${mode}`;
-    const payload = {
-      name: "ResidentInterrupted",
-      message: "diagnostic only",
-      reason: "storage-recovery",
-    };
+const closedWorkspaceFrame = {
+  name: "ResidentInterrupted",
+  message: "diagnostic only",
+  reason: "storage-recovery",
+};
+const lostCommandFrame = {
+  name: "ExecutionUnavailable",
+  message: "diagnostic only",
+  status: 409,
+  reason: "execution-unavailable",
+  execution_reason: "workspace-outcome-unverified",
+};
+test.each([
+  ["start", closedWorkspaceFrame],
+  ["join", closedWorkspaceFrame],
+  ["start", lostCommandFrame],
+  ["join", lostCommandFrame],
+] as const)(
+  "captures a raw refusal frame before yielding it unchanged on %s (%j)",
+  async (mode, payload) => {
+    const thread = `agent-frame-${mode}-${payload.name}`;
     rs.stubGlobal("window", { location: { origin: "http://localhost:2026" } });
     rs.stubGlobal(
       "fetch",
@@ -120,6 +132,9 @@ test.each(["start", "join"])(
       name: payload.name,
       reason: payload.reason,
       detail: payload.message,
+      ...("execution_reason" in payload
+        ? { status: payload.status, executionReason: payload.execution_reason }
+        : {}),
       extra: {},
     });
     expect(takeRefusal(thread)).toBeNull();

@@ -5,25 +5,25 @@ import queue
 import threading
 from dataclasses import replace
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, call
 
 import pytest
 from test_agent_execution_runtime import execution as make_execution
 
 from deerflow.agent_instances import runtime
-from deerflow.agent_instances.contract import AgentDenied, ResidentBusy
+from deerflow.agent_instances.contract import AgentDenied, ExecutionUnavailable, ResidentBusy
 from deerflow.spaces.service import SpaceOperationPending
 
 
 def scope(*, installed=True, failed=False):
     execution = make_execution()
-    attachments = SimpleNamespace(fence_reason=AsyncMock(return_value=None), container_gone=AsyncMock(return_value=False), contain_host=AsyncMock(return_value=False))
+    attachments = SimpleNamespace(fence_reason=AsyncMock(return_value=None), container_state=AsyncMock(return_value="running"), contain_host=AsyncMock(return_value=False))
     entry = SimpleNamespace(lock=asyncio.Lock(), attachment_id="b" * 32)
     residents = SimpleNamespace(attachments=attachments, entry=Mock(return_value=entry))
     authority = SimpleNamespace(instances=SimpleNamespace(residents=residents if installed else None), validate=AsyncMock())
     execution = replace(execution, authority=authority)
     environment = runtime.ExecutionEnvironment(execution)
-    environment.provider = SimpleNamespace(sandbox=SimpleNamespace(id="a" * 32, execution_outcome_uncertain=failed, requires_container_recycle=False))
+    environment.provider = SimpleNamespace(sandbox=SimpleNamespace(id="a" * 32, execution_outcome_uncertain=failed, command_outcome_uncertain=failed, requires_container_recycle=False))
     return execution, environment, residents
 
 
@@ -55,9 +55,10 @@ async def test_workspace_validation_rejects_mismatched_execution_environment():
 
 
 @pytest.mark.anyio
-async def test_uncertain_client_contains_only_after_double_gone_proof_under_home_lock():
-    execution, environment, residents = scope(failed=True)
-    residents.attachments.container_gone.side_effect = [True, True]
+async def test_client_needing_recycle_contains_only_after_double_gone_proof_under_home_lock():
+    execution, environment, residents = scope()
+    environment.provider.sandbox.requires_container_recycle = True
+    residents.attachments.container_state.side_effect = ["gone", "gone"]
     residents.attachments.fence_reason.side_effect = [None, "container-absent"]
 
     async def contain(identifier, reason):
@@ -68,15 +69,61 @@ async def test_uncertain_client_contains_only_after_double_gone_proof_under_home
     residents.attachments.contain_host.side_effect = contain
     with pytest.raises(AgentDenied, match="closed"):
         await execution.validate(environment)
-    assert residents.attachments.container_gone.await_count == 2
+    assert residents.attachments.container_state.await_count == 2
     residents.attachments.contain_host.assert_awaited_once_with("a" * 32, "container-absent")
+
+
+@pytest.mark.parametrize("states", [("unknown",), ("gone", "unknown"), ("gone", "running"), ("gone", "gone")])
+@pytest.mark.anyio
+async def test_unverified_workspace_refuses_tool_after_uncertain_effect(monkeypatch, states):
+    from deerflow.agent_instances.conversations import AGENT_EXECUTION_CONTEXT_KEY
+    from deerflow.agent_instances.middleware import InstanceAuthorityMiddleware
+
+    execution, environment, residents = scope(failed=True)
+    attachment_id = environment.provider.sandbox.id
+    residents.attachments.container_state.side_effect = states
+    monkeypatch.setattr(runtime, "current_environment", lambda: environment)
+    handler = AsyncMock()
+    request = SimpleNamespace(runtime=SimpleNamespace(context={AGENT_EXECUTION_CONTEXT_KEY: execution}), tool_call={"name": "bash"})
+
+    with pytest.raises(ExecutionUnavailable) as error:
+        await InstanceAuthorityMiddleware(allowed_tool_names={"bash"}).awrap_tool_call(request, handler)
+
+    assert error.value.extra == {"execution_reason": "workspace-outcome-unverified"}
+    assert residents.attachments.container_state.await_args_list == [call(attachment_id)] * len(states)
+    if states == ("gone", "gone"):
+        residents.attachments.contain_host.assert_awaited_once_with(attachment_id, "container-absent")
+    else:
+        residents.attachments.contain_host.assert_not_awaited()
+    handler.assert_not_awaited()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("evidence", ["execution_outcome_uncertain", "requires_container_recycle"])
+async def test_uncertain_liveness_without_a_lost_command_receipt_reports_storage_unavailable(evidence):
+    execution, environment, residents = scope()
+    setattr(environment.provider.sandbox, evidence, True)
+    residents.attachments.container_state.return_value = "unknown"
+    with pytest.raises(ExecutionUnavailable) as error:
+        await execution.validate(environment)
+    assert error.value.extra == {"execution_reason": "space-unverified"}
+
+
+@pytest.mark.anyio
+async def test_running_captured_workspace_allows_next_turn_and_retains_uncertainty():
+    execution, environment, residents = scope(failed=True)
+    await execution.validate(environment)
+    sandbox = environment.provider.sandbox
+    residents.attachments.container_state.assert_awaited_once_with(sandbox.id)
+    residents.attachments.contain_host.assert_not_awaited()
+    assert sandbox.execution_outcome_uncertain
 
 
 @pytest.mark.anyio
 async def test_healthy_client_skips_physical_liveness_inspection():
     execution, environment, residents = scope()
     await execution.validate(environment)
-    residents.attachments.container_gone.assert_not_awaited()
+    residents.attachments.container_state.assert_not_awaited()
 
 
 @pytest.mark.anyio
@@ -174,7 +221,7 @@ async def test_workspace_validation_drains_held_containment_before_cancellation(
     environment.execution = execution
     entered, release = asyncio.Event(), asyncio.Event()
     handles = queue.Queue()
-    residents.attachments.container_gone.return_value = True
+    residents.attachments.container_state.return_value = "gone"
 
     async def contain(_identifier, _reason):
         entered.set()

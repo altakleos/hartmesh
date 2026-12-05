@@ -427,6 +427,8 @@ export function createEnUS(product: string): Translations {
         `${name} is starting for other work. Send your message again in a moment.`,
       interruptedByManager: (name) =>
         `${name}'s owner changed ${name}'s settings, which restarted ${name}'s workspace and stopped this reply. Nothing saved in ${name}'s files was lost. Send your message again to continue.`,
+      commandOutcomeUnknown: (name) =>
+        `Work in ${name}'s workspace was interrupted. A command may already have taken effect. Check its saved files or the service it used before running it again.`,
       interruptedByRecovery: (name) =>
         `${name}'s workspace closed during this reply. Check the files before continuing.`,
       interrupted: (name) =>

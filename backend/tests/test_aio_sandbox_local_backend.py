@@ -3339,6 +3339,55 @@ def test_open_mode_destroy_reports_absent_only_when_the_container_is_gone(monkey
     assert containers == {"sandbox-open"}
 
 
+@pytest.mark.parametrize(
+    ("observation", "expected"),
+    [
+        ("removing", DestroyOutcome.ABSENT),
+        ("replacement", DestroyOutcome.UNKNOWN),
+        ("renamed", DestroyOutcome.UNKNOWN),
+        ("probe-failed", DestroyOutcome.UNKNOWN),
+        ("malformed", DestroyOutcome.UNKNOWN),
+        ("running", DestroyOutcome.FAILED),
+        ("not-auto-remove", DestroyOutcome.FAILED),
+        ("still-removing", DestroyOutcome.FAILED),
+    ],
+)
+def test_open_docker_stop_waits_only_for_its_exact_auto_removal(monkeypatch, observation, expected):
+    backend = _backend_for_inspect_tests()
+    info = _info("open")
+    cid = info.container_id = "a" * 64
+    name = info.container_name
+    commands = []
+
+    def docker(cmd, **kwargs):
+        commands.append(cmd)
+        if cmd[1] == "stop":
+            return SimpleNamespace(returncode=0)
+        assert cmd[1] == "inspect"
+        ref = cmd[-1]
+        assert ref in (name, cid)
+        if observation == "probe-failed":
+            return SimpleNamespace(returncode=1, stdout="[]", stderr="Docker unavailable")
+        if (observation == "removing" and len(commands) > 2) or (observation == "renamed" and ref == name):
+            return SimpleNamespace(returncode=1, stdout="[]", stderr=f"error: no such object: {ref}")
+        entry = {
+            "Id": "b" * 64 if observation == "replacement" else cid,
+            "Name": "/renamed" if observation == "renamed" else "/" + name,
+            "State": {"Running": observation == "running", "Status": "running" if observation == "running" else "removing"},
+            "HostConfig": {"AutoRemove": observation != "not-auto-remove"},
+        }
+        if observation == "malformed":
+            entry["State"] = {}
+        return SimpleNamespace(returncode=0, stdout=json.dumps([entry]), stderr="")
+
+    monkeypatch.setattr(backend, "_run", docker)
+    monkeypatch.setattr(local_backend_module, "_OPEN_REMOVAL_SECONDS", 0.15)
+    assert backend.destroy(info) is expected
+    assert [cmd for cmd in commands if cmd[1] != "inspect"] == [["docker", "stop", "-t", str(backend._STOP_GRACE_SECONDS), cid]]
+    if expected is DestroyOutcome.ABSENT:
+        assert [cmd[-1] for cmd in commands[-2:]] == [name, cid]
+
+
 def test_stop_container_asks_for_a_short_grace_period(monkeypatch):
     """A person waits through this stop, and the grace period buys nothing.
 

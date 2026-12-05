@@ -44,6 +44,10 @@ class SandboxRuntimeAdmissionError(SandboxRuntimeError):
     """The owning host has not opened this exact provider's lifecycle."""
 
 
+class SandboxRecoveryDeferredError(SandboxRuntimeError):
+    """The next operation needs a verified sandbox runtime before it can proceed."""
+
+
 class SandboxCommandError(SandboxError):
     """Raised when a command execution fails in the sandbox."""
 

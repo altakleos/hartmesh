@@ -14,7 +14,7 @@ from uuid import uuid4
 import httpx
 
 from deerflow.agent_instances import agent_access
-from deerflow.agent_instances.contract import RESIDENT_INTERRUPTED, AgentDenied, NotOwner, Ownerless, Refusal
+from deerflow.agent_instances.contract import RESIDENT_INTERRUPTED, WORKSPACE_OUTCOME_UNVERIFIED, AgentDenied, ExecutionUnavailable, NotOwner, Ownerless, Refusal
 from deerflow.agent_instances.conversations import AGENT_EXECUTION_CONTEXT_KEY, AgentExecution
 from deerflow.runtime.turn_phases import TurnPhase, phase_span
 from deerflow.sandbox.exceptions import SandboxCapacityExceededError
@@ -47,7 +47,7 @@ def current_environment():
 
 async def admit_storage(agents, instance, call, *, wait=False):
     """Translate run-start storage facts without locks or physical effects."""
-    from deerflow.agent_instances.contract import ExecutionUnavailable, ResidentFilesBusy, ResidentStartFailed, ResidentStartingElsewhere
+    from deerflow.agent_instances.contract import ResidentFilesBusy, ResidentStartFailed, ResidentStartingElsewhere
     from deerflow.spaces.attachments import AttachmentPending
     from deerflow.spaces.backings import BackingUnavailable
     from deerflow.spaces.service import SpaceOperationPending
@@ -86,14 +86,22 @@ async def require_live_workspace(execution, environment) -> None:
     if attachment_id is None:
         return
     reason = await residents.attachments.fence_reason(attachment_id)
-    if reason is None and (getattr(sandbox, "execution_outcome_uncertain", False) or getattr(sandbox, "requires_container_recycle", False)):
-        if await residents.attachments.container_gone(attachment_id):
+    if reason is None:
+        if not (getattr(sandbox, "execution_outcome_uncertain", False) or getattr(sandbox, "requires_container_recycle", False)):
+            return
+        state = await residents.attachments.container_state(attachment_id)
+        if state == "running":
+            return
+        if state == "gone":
             async with residents.entry(execution.instance).lock:
-                if await residents.attachments.container_gone(attachment_id):
+                if await residents.attachments.container_state(attachment_id) == "gone":
                     await residents.attachments.contain_host(attachment_id, "container-absent")
-            reason = await residents.attachments.fence_reason(attachment_id)
+        reason = await residents.attachments.fence_reason(attachment_id)
+    if getattr(sandbox, "command_outcome_uncertain", False):
+        raise ExecutionUnavailable(WORKSPACE_OUTCOME_UNVERIFIED)
     if reason is not None:
         raise AgentDenied("The workspace of this run was closed (" + reason + ")")
+    raise ExecutionUnavailable("space-unverified")
 
 
 async def run_error(execution, record, exc: BaseException) -> dict:
@@ -109,9 +117,12 @@ async def run_error(execution, record, exc: BaseException) -> dict:
         residents = getattr(execution.authority.instances, "residents", None)
         if residents is None:
             return plain
-        _sandbox, attachment_id = _workspace_identity(execution, current_environment())
+        sandbox, attachment_id = _workspace_identity(execution, current_environment())
         reason = await residents.attachments.fence_reason(attachment_id) if attachment_id is not None else None
         if reason is not None:
+            if getattr(sandbox, "command_outcome_uncertain", False):
+                refusal = ExecutionUnavailable(WORKSPACE_OUTCOME_UNVERIFIED)
+                return {"name": type(refusal).__name__, "reason": refusal.reason, "stop_reason": refusal.reason, "refusal": refusal}
             return {"name": RESIDENT_INTERRUPTED, "reason": reason, "stop_reason": None}
     except Exception:
         logger.warning("Workspace error diagnostics unavailable for run %s", record.run_id, exc_info=True)

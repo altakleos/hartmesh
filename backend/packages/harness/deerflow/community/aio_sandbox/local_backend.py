@@ -44,6 +44,7 @@ logger = logging.getLogger(__name__)
 
 _AIO_DEFAULT_MAX_SHELL_SESSIONS = 10
 _NATIVE_SLOT_INVENTORY_DEADLINE = ContextVar("native_slot_inventory_deadline", default=None)
+_OPEN_REMOVAL_SECONDS = 2.0
 _PARTIAL_SET_PASSES = 3
 _PARTIAL_SET_SECONDS = 60
 
@@ -2000,12 +2001,16 @@ class LocalContainerBackend(SandboxBackend):
             return outcome
         if getattr(self, "_managed_native_required", False) and getattr(getattr(info, "mountless_provider", None), "_backend", None) is not self:
             return DestroyOutcome.UNKNOWN
+        if info.runtime_recovery_required:
+            current = self.inspect_runtime(info.sandbox_id)
+            if not info.container_id or (current is not None and current.container_id != info.container_id) or self._network_mode != "open":
+                return DestroyOutcome.UNKNOWN
         port_claim = self._claim_cleanup_port(info)
         # Prefer container_id, fall back to container_name (both accepted by docker stop).
         # This ensures containers discovered via list_running() (which only has the name)
         # can also be stopped.
         stop_target = info.container_id or info.container_name
-        restricted = self._runtime == "docker" and (self._network_mode != "open" or info.requires_replacement)
+        restricted = self._runtime == "docker" and (self._network_mode != "open" or (info.requires_replacement and not info.runtime_recovery_required))
         timed_out = False
         if stop_target:
             try:
@@ -2024,7 +2029,10 @@ class LocalContainerBackend(SandboxBackend):
             except subprocess.TimeoutExpired:
                 timed_out = True
 
-        outcome = self._destroy_outcome(info, restricted=restricted)
+        if self._runtime == "docker" and not restricted and info.container_name and re.fullmatch(r"[0-9a-f]{64}", info.container_id or ""):
+            outcome = self._confirm_open_docker_stop(info.container_id, info.container_name)
+        else:
+            outcome = self._destroy_outcome(info, restricted=restricted)
         if timed_out and outcome is not DestroyOutcome.ABSENT:
             outcome = DestroyOutcome.UNKNOWN
         if outcome is DestroyOutcome.ABSENT:
@@ -2196,6 +2204,34 @@ class LocalContainerBackend(SandboxBackend):
             raise StorageHostUnqualified("Native absence proof arrived after its deadline")
         return absent
 
+    def _confirm_open_docker_stop(self, container_id: str, name: str) -> DestroyOutcome:
+        """Docker stop can return while its --rm container is still being removed."""
+        from .native_resource_set import NativeResourceSet
+
+        reader = NativeResourceSet(self)
+        reader.deadline = time.monotonic() + _OPEN_REMOVAL_SECONDS
+        while True:
+            try:
+                entry = reader.inspect("container", name)
+                if entry is None:
+                    entry = reader.inspect("container", container_id)
+                    if entry is None:
+                        return DestroyOutcome.ABSENT
+            except StorageHostUnqualified:
+                return DestroyOutcome.UNKNOWN
+            if entry["Id"] != container_id or entry["Name"] != "/" + name:
+                return DestroyOutcome.UNKNOWN
+            state, config = entry.get("State"), entry.get("HostConfig")
+            if not isinstance(state, dict) or not isinstance(config, dict) or type(state.get("Running")) is not bool or type(config.get("AutoRemove")) is not bool:
+                return DestroyOutcome.UNKNOWN
+            if state["Running"] or not config["AutoRemove"] or state.get("Status") not in ("exited", "removing", "dead"):
+                return DestroyOutcome.FAILED
+            # Repeat inspections only. An uncertain stop never permits removal
+            # by name, and a replacement's presence cannot release this slot.
+            if reader.deadline - time.monotonic() <= 0.05:
+                return DestroyOutcome.FAILED
+            time.sleep(0.05)
+
     def _destroy_outcome(self, info: SandboxInfo, *, restricted: bool) -> DestroyOutcome:
         """Inspect every member of *info*'s resource set and classify what remains."""
         members: list[bool | None] = []
@@ -2305,12 +2341,20 @@ class LocalContainerBackend(SandboxBackend):
                 pending = self._pending_cleanup_ports.get(container_id)
                 if pending is not None:
                     host_port = pending[1]
+        state = entry.get("State")
+        running = None
+        if isinstance(state, dict):
+            if state.get("Running") is True and state.get("Status") == "running":
+                running = True
+            elif state.get("Running") is False and state.get("Status") in ("created", "exited", "dead"):
+                running = False
         return SandboxInfo(
             sandbox_id=sandbox_id,
             sandbox_url=f"http://{sandbox_host}:{host_port}" if host_port else "",
             container_name=name,
             container_id=container_id,
             created_at=_parse_docker_timestamp(entry.get("Created", "")),
+            runtime_running=running,
         )
 
     def is_absent(self, sandbox_id: str) -> bool:

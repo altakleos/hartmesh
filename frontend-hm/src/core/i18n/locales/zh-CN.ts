@@ -401,6 +401,8 @@ export function createZhCN(product: string): Translations {
         `${name} 正在为其他工作启动。请稍后再次发送消息。`,
       interruptedByManager: (name) =>
         `${name} 的所有者更改了 ${name} 的设置，重启了 ${name} 的工作环境并停止了此回复。${name} 文件中已保存的内容没有丢失。请再次发送消息以继续。`,
+      commandOutcomeUnknown: (name) =>
+        `${name} 的工作区任务已中断。命令可能已经生效。请先检查已保存的文件或命令使用的服务，再决定是否重新运行。`,
       interruptedByRecovery: (name) =>
         `这次回复期间，${name} 的工作区已关闭。请先检查文件，再继续。`,
       interrupted: (name) =>

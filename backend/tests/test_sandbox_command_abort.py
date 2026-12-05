@@ -326,7 +326,7 @@ class _ProcessShell:
         process = self.processes[id]
         delimiter = uuid.uuid4().hex
         try:
-            process.stdin.write(f"{command}\nprintf '\\n{delimiter}\\n'\n".encode())
+            process.stdin.write(f'{command}\nprintf "\\n{delimiter}:%d\\n" "$?"\n'.encode())
             process.stdin.flush()
             output = b""
             with selectors.DefaultSelector() as selector:
@@ -339,14 +339,16 @@ class _ProcessShell:
                     if not chunk:
                         break
                     output += chunk
-                    if delimiter.encode() in output:
+                    if f"{delimiter}:".encode() in output and output.endswith(b"\n"):
+                        content, code = output.decode().rsplit(f"{delimiter}:", 1)
                         return SimpleNamespace(
+                            success=True,
                             data=SimpleNamespace(
-                                output=output.decode().split(delimiter)[0],
-                                exit_code=0,
+                                output=content,
+                                exit_code=int(code),
                                 session_id=id,
                                 status="completed",
-                            )
+                            ),
                         )
         except BrokenPipeError:
             pass
@@ -360,12 +362,63 @@ class _ProcessShell:
         if self.processes[id].poll() is None and self.child_file.exists():
             with contextlib.suppress(ProcessLookupError):
                 os.kill(int(self.child_file.read_text()), 9)
+        return SimpleNamespace(success=True, data=SimpleNamespace(status="terminated"))
 
     def cleanup_session(self, session_id, **kwargs):
         process = self.processes[session_id]
         if process.poll() is None:
             process.kill()
         process.wait(timeout=5)
+        return SimpleNamespace(success=True, data={"session_id": session_id})
+
+
+@linux_proc_only
+@posix_only
+@pytest.mark.parametrize("control", ["parent", "descendants"])
+@pytest.mark.parametrize("signal_rc", [0, 1])
+def test_aio_abort_sweep_reports_its_still_live_target(control, signal_rc):
+    from deerflow.community.aio_sandbox.aio_sandbox import _abort_shell_command, _abort_sweep_command, _shell_identity_path
+
+    token = f"df-test-{uuid.uuid4().hex}"
+    marker = Path(_shell_identity_path(token))
+    sleeper = subprocess.Popen(["sleep", "30"], env={**os.environ, ABORT_TOKEN_ENV: token})
+    try:
+        ticks = Path(f"/proc/{sleeper.pid}/stat").read_text().rsplit(") ", 1)[1].split()[19]
+        marker.write_text(f"{sleeper.pid} {ticks}\n")
+        script = _abort_shell_command(token) if control == "parent" else _abort_sweep_command(token, protected_processes=frozenset())
+        # This control shell acknowledges or refuses a signal without delivering it.
+        result = subprocess.run(["sh", "-c", f"kill() {{ return {signal_rc}; }}; {script}"], capture_output=True, timeout=10)
+        assert result.returncode != 0
+        assert sleeper.poll() is None
+        sleeper.terminate()
+        sleeper.wait(timeout=5)
+        assert subprocess.run(["sh", "-c", script], capture_output=True, timeout=10).returncode == 0
+    finally:
+        sleeper.kill()
+        sleeper.wait(timeout=5)
+        marker.unlink(missing_ok=True)
+
+
+@linux_proc_only
+@posix_only
+def test_aio_parent_control_distinguishes_unreadable_and_reused_identities():
+    from deerflow.community.aio_sandbox.aio_sandbox import _abort_shell_command, _shell_identity_path
+
+    token = f"df-test-{uuid.uuid4().hex}"
+    marker = Path(_shell_identity_path(token))
+    script = _abort_shell_command(token)
+    sleeper = subprocess.Popen(["sleep", "30"])
+    try:
+        marker.write_text("")
+        assert subprocess.run(["sh", "-c", script], capture_output=True, timeout=5).returncode != 0
+        ticks = int(Path(f"/proc/{sleeper.pid}/stat").read_text().rsplit(") ", 1)[1].split()[19])
+        marker.write_text(f"{sleeper.pid} {ticks + 1}\n")
+        assert subprocess.run(["sh", "-c", script], capture_output=True, timeout=5).returncode == 0
+        assert sleeper.poll() is None
+    finally:
+        sleeper.kill()
+        sleeper.wait(timeout=5)
+        marker.unlink(missing_ok=True)
 
 
 @linux_proc_only

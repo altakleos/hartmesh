@@ -78,7 +78,7 @@ from deerflow.runtime.turn_phases import (
 from deerflow.runtime.user_context import get_effective_user_id
 from deerflow.sandbox.acquire_serialization import AcquireSerializer
 from deerflow.sandbox.admission import ProviderAdmission
-from deerflow.sandbox.exceptions import SandboxCapacityExceededError, SandboxRuntimeAdmissionError, SandboxRuntimeError
+from deerflow.sandbox.exceptions import SandboxCapacityExceededError, SandboxRecoveryDeferredError, SandboxRuntimeAdmissionError, SandboxRuntimeError
 from deerflow.sandbox.identity import derive_sandbox_scope_token
 from deerflow.sandbox.lease import SandboxClientUnavailableError, cleanup_unheld_sandbox, discard_sandbox_lease_manager, get_sandbox_lease_manager, run_sync_lifecycle_operation
 from deerflow.sandbox.sandbox import Sandbox
@@ -2349,6 +2349,8 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
                 return
 
             sandbox = self._sandboxes.pop(sandbox_id, None)
+            if sandbox is not None and self._local_docker_recovery():
+                sandbox.require_runtime_recovery()
             self._sandbox_infos.pop(sandbox_id, None)
             self._active_sandbox_identity.pop(sandbox_id, None)
             self._last_activity.pop(sandbox_id, None)
@@ -2625,9 +2627,13 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
                 return None
             elif existing_id in self._sandboxes:
                 info = self._sandbox_infos.get(existing_id)
+                client = self._sandboxes[existing_id]
             else:
                 del self._thread_sandboxes[key]
                 return None
+
+        if self._local_recovery_required(client) and not self._recover_local_client(client, info):
+            return None
 
         if stale_id is not None:
             logger.info(
@@ -2646,6 +2652,9 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
         if self.requires_managed_chat_storage_validation:
             try:
                 self.validate_storage_candidate(existing_id, thread_id=thread_id, user_id=effective_user_id)
+            except SandboxClientUnavailableError:
+                self._recover_local_client(client, info)
+                return None
             except ChatMountMismatch:
                 with self._lock:
                     client = self._sandboxes.get(existing_id)
@@ -2680,6 +2689,10 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
 
         alive = self._check_tracked_sandbox_alive(existing_id, info) if info is not None else True
         if alive is False:
+            if self._local_docker_recovery():
+                client.require_runtime_recovery()
+                self._recover_local_client(client, info)
+                return None
             if isinstance(self._backend, RemoteSandboxBackend) and self._recheck_remote_thread_data(thread_id, info, user_id=effective_user_id) is None:
                 return None
             self._drop_unhealthy_sandbox(
@@ -2826,7 +2839,12 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
                 # qualify the endpoint and policy before constructing a client.
                 return None
 
-        self._assert_managed_container(info)
+        try:
+            self._assert_managed_container(info)
+        except StorageHostUnqualified:
+            if self._local_docker_recovery() and self._retire_missing_local_warm_entry(info):
+                return None
+            raise
         if isinstance(self._backend, RemoteSandboxBackend):
             if self._recheck_remote_thread_data(thread_id, info, user_id=effective_user_id) is None:
                 return None
@@ -2843,6 +2861,10 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
 
         alive = self._check_tracked_sandbox_alive(sandbox_id, info)
         if alive is False:
+            if self._local_docker_recovery():
+                if self._retire_missing_local_warm_entry(info):
+                    return None
+                raise SandboxRecoveryDeferredError("The previous sandbox endpoint could not be verified. Retry after the sandbox is ready.")
             if isinstance(self._backend, RemoteSandboxBackend) and self._recheck_remote_thread_data(thread_id, info, user_id=effective_user_id) is None:
                 return None
             self._drop_unhealthy_sandbox(
@@ -2894,14 +2916,7 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
             # goes, so the claim timeout never applies to it again.
             prewarmed_at = parked_at if self._is_unclaimed_prewarm_locked(sandbox_id, info) else None
             self._forget_prewarm_unclaimed_locked(sandbox_id)
-            sandbox = AioSandbox(
-                id=sandbox_id,
-                base_url=info.sandbox_url,
-                request_headers=info.request_headers,
-                default_command_timeout=self._config.get("command_timeout", AioSandbox._DEFAULT_HARD_TIMEOUT),
-                max_bash_sessions=self._config.get("max_bash_sessions", 50),
-                lark_cli_broker=info.lark_cli_broker,
-            )
+            sandbox = self._new_client(sandbox_id, info)
             if info.default_shell_state is not None:
                 sandbox.restore_default_shell(info.default_shell_state)
                 info.default_shell_state = None
@@ -2960,14 +2975,7 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
             self._assert_active_identity_available_locked(info.sandbox_id, key)
             self._assert_warm_identity_available_locked(info.sandbox_id, key)
 
-        sandbox = AioSandbox(
-            id=info.sandbox_id,
-            base_url=info.sandbox_url,
-            request_headers=info.request_headers,
-            default_command_timeout=self._config.get("command_timeout", AioSandbox._DEFAULT_HARD_TIMEOUT),
-            max_bash_sessions=self._config.get("max_bash_sessions", 50),
-            lark_cli_broker=info.lark_cli_broker,
-        )
+        sandbox = self._new_client(info.sandbox_id, info)
         # Ownership first, so a failure cannot leave a tracked-but-unowned sandbox.
         # There is no container to roll back (we did not create it), but the
         # host-side HTTP client constructed above is ours and must not leak —
@@ -3020,6 +3028,19 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
         with self._owner_admission_scope(self._effective_acquire_user_id(user_id)):
             return self._register_created_sandbox_in_owner(thread_id, sandbox_id, info, user_id=user_id)
 
+    def _new_client(self, sandbox_id: str, info: SandboxInfo) -> AioSandbox:
+        sandbox = AioSandbox(
+            id=sandbox_id,
+            base_url=info.sandbox_url,
+            request_headers=info.request_headers,
+            default_command_timeout=self._config.get("command_timeout", AioSandbox._DEFAULT_HARD_TIMEOUT),
+            max_bash_sessions=self._config.get("max_bash_sessions", 50),
+            lark_cli_broker=info.lark_cli_broker,
+        )
+        if self._local_docker_recovery():
+            sandbox._guard_mutable_runtime_endpoint = True
+        return sandbox
+
     def _register_created_sandbox_in_owner(self, thread_id: str | None, sandbox_id: str, info: SandboxInfo, *, user_id: str | None = None) -> str:
         """Track a newly-created sandbox in the active maps."""
         sandbox: AioSandbox | None = None
@@ -3031,14 +3052,7 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
             self._check_sandbox_reuse_policy(info, self._effective_acquire_user_id(user_id))
             if info.requires_replacement:
                 raise SandboxPolicyReplacementDeferredError(sandbox_id)
-            sandbox = AioSandbox(
-                id=sandbox_id,
-                base_url=info.sandbox_url,
-                request_headers=info.request_headers,
-                default_command_timeout=self._config.get("command_timeout", AioSandbox._DEFAULT_HARD_TIMEOUT),
-                max_bash_sessions=self._config.get("max_bash_sessions", 50),
-                lark_cli_broker=info.lark_cli_broker,
-            )
+            sandbox = self._new_client(sandbox_id, info)
             key = self._thread_key(thread_id, self._effective_acquire_user_id(user_id)) if thread_id else None
             with self._lock:
                 if self._being_torn_down_locally(sandbox_id):
@@ -3366,6 +3380,8 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
             return False
 
         try:
+            if self._local_docker_recovery() and entry.runtime_recovery_required:
+                self._assert_local_recovery_teardown(entry)
             if not self._claim_ownership(sandbox_id, for_destroy=True):
                 record_teardown_refusal()
                 logger.info("Refusing to destroy warm-pool sandbox %s for %s: owned by another instance", sandbox_id, reason)
@@ -4012,8 +4028,18 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
         if not isinstance(self._backend, LocalContainerBackend):
             raise BackingUnavailable("Chat storage requires the qualified local Docker backend")
         prepared.mounts.validate_sources()
-        container_id = self._backend.validate_thread_mounts(info, mounts=prepared.mounts, protected_roots=getattr(prepared, "protected_roots", ()))
-        self._assert_managed_container(info)
+        try:
+            container_id = self._backend.validate_thread_mounts(info, mounts=prepared.mounts, protected_roots=getattr(prepared, "protected_roots", ()))
+            self._assert_managed_container(info)
+        except ChatMountMismatch:
+            raise
+        except (BackingUnavailable, StorageHostUnqualified):
+            if self._local_docker_recovery() and info.container_id:
+                observed = self._inspect_local_recovery(info)
+                if observed is None or observed.container_id != info.container_id or observed.runtime_running is False:
+                    client.require_runtime_recovery()
+                    raise SandboxClientUnavailableError(sandbox_id) from None
+            raise
         with self._lock:
             if self._sandboxes.get(sandbox_id) is not client or self._sandbox_infos.get(sandbox_id) is not info or self._active_sandbox_identity.get(sandbox_id) != identity:
                 raise BackingUnavailable("Chat client incarnation changed during inspection")
@@ -4030,6 +4056,92 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
         except RemoteSandboxIncarnationGone:
             self._forget_lost_sandbox(info.sandbox_id, expected_epoch=epoch, gone_info=info)
             return None
+
+    def _local_docker_recovery(self) -> bool:
+        backend = getattr(self, "_backend", None)
+        return isinstance(backend, LocalContainerBackend) and getattr(backend, "_runtime", None) == "docker"
+
+    @property
+    def requires_instance_bound_leases(self) -> bool:
+        return self._local_docker_recovery()
+
+    def _local_recovery_required(self, client) -> bool:
+        return self._local_docker_recovery() and getattr(client, "runtime_recovery_required", False) is True
+
+    def _inspect_local_recovery(self, info: SandboxInfo | None) -> SandboxInfo | None:
+        if info is None or not info.container_id:
+            raise SandboxRecoveryDeferredError("The previous sandbox identity is unavailable. Retry after the sandbox runtime can be verified.")
+        try:
+            observed = self._backend.inspect_runtime(info.sandbox_id)
+        except Exception as error:
+            raise SandboxRecoveryDeferredError("The sandbox runtime could not be verified. Retry after Docker is reachable.") from error
+        if observed is not None and (observed.sandbox_id != info.sandbox_id or not observed.container_id):
+            raise SandboxRecoveryDeferredError("Docker did not confirm the sandbox identity. Retry after the runtime can be verified.")
+        return observed
+
+    def _assert_local_recovery_teardown(self, info: SandboxInfo | None) -> None:
+        observed = self._inspect_local_recovery(info)
+        if observed is not None and observed.container_id != info.container_id:
+            raise SandboxRecoveryDeferredError("A different sandbox occupies the old runtime name. Retry after its ownership and storage have been verified.")
+        if self._backend._network_mode == "open":
+            return
+        if not self._managed_pool_required():
+            raise SandboxRecoveryDeferredError("The previous sandbox's network resources could not be verified. Ask a Docker operator to reconcile the exact container and paired resources before retrying.")
+        if observed is None:
+            bridge = getattr(self, "_native_creation", None)
+            records = bridge.teardowns.records() if isinstance(bridge, NativeCreateBridge) else ()
+            if not any((record.sandbox_id, record.container_id, record.name, (record.owner_id, record.thread_id)) == (info.sandbox_id, info.container_id, info.container_name, info.owner) for record in records):
+                raise SandboxRecoveryDeferredError(
+                    "The old sandbox container is absent and its paired Docker resources remain reserved without a complete teardown record. "
+                    "Ask a Docker operator to inspect the retained resources and reconcile them through the Gateway startup storage checks before retrying."
+                )
+
+    def _retire_missing_local_warm_entry(self, info: SandboxInfo) -> bool:
+        observed = self._inspect_local_recovery(info)
+        if observed is not None:
+            if observed.container_id != info.container_id:
+                raise SandboxRecoveryDeferredError("A different sandbox occupies the old runtime name. Retry after its ownership and storage have been verified.")
+            if observed.runtime_running is not False:
+                return False
+        info.runtime_recovery_required = True
+        sandbox_id = info.sandbox_id
+        with get_sandbox_lease_manager(self).reserve_idle_teardown(sandbox_id) as reserved:
+            if not reserved or not self._destroy_warm_entry(sandbox_id, info, reason="runtime recovery", still_reapable=lambda: True):
+                raise SandboxRecoveryDeferredError("The previous sandbox could not be retired safely. Retry after its cleanup is confirmed.")
+        return True
+
+    def _recover_local_client(self, client, info: SandboxInfo | None) -> bool:
+        """Return whether this exact client can be used again after fresh proof."""
+        observed = self._inspect_local_recovery(info)
+        sandbox_id = info.sandbox_id
+        with get_sandbox_lease_manager(self).reserve_idle_teardown(sandbox_id) as reserved:
+            if not reserved:
+                raise SandboxRecoveryDeferredError("The previous sandbox is still in use. Retry after its remaining operations finish.")
+            with self._lock:
+                if self._sandboxes.get(sandbox_id) is not client or self._sandbox_infos.get(sandbox_id) is not info:
+                    return False
+            if observed is not None and observed.container_id != info.container_id:
+                raise SandboxRecoveryDeferredError("A different sandbox occupies the old runtime name. Retry after its ownership and storage have been verified.")
+            if observed is None or observed.runtime_running is False or client.requires_container_recycle:
+                info.runtime_recovery_required = True
+                try:
+                    retired = self._destroy_tracked(sandbox_id, still_reapable=lambda: self._sandboxes.get(sandbox_id) is client and self._sandbox_infos.get(sandbox_id) is info)
+                except SandboxCleanupIncompleteError as error:
+                    raise SandboxRecoveryDeferredError("Docker could not confirm cleanup of the previous sandbox. Ask an operator to inspect the retained Docker resources before retrying.") from error
+                if not retired:
+                    raise SandboxRecoveryDeferredError("The previous sandbox could not be retired safely. Retry after its cleanup is confirmed.")
+                return False
+            ready = self._backend.discover(sandbox_id)
+            if ready is None or ready.requires_replacement or ready.container_id != info.container_id or ready.sandbox_url != info.sandbox_url or ready.request_headers != info.request_headers:
+                raise SandboxRecoveryDeferredError("The previous sandbox endpoint could not be verified. Retry after the sandbox is ready.")
+            final = self._inspect_local_recovery(info)
+            if final is None or final.container_id != info.container_id or final.runtime_running is not True:
+                raise SandboxRecoveryDeferredError("The sandbox changed during recovery. Retry to verify its current runtime.")
+            with self._lock:
+                if self._sandboxes.get(sandbox_id) is not client or self._sandbox_infos.get(sandbox_id) is not info:
+                    return False
+                client.confirm_runtime_recovery()
+            return True
 
     def _validate_remote_chat_candidate(self, sandbox_id, snapshot):
         from deerflow.spaces.backings import BackingUnavailable
@@ -4056,6 +4168,7 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
                 return False
             return (
                 candidate.sandbox_id not in getattr(self, "_cleanup_pending", {})
+                and not self._local_recovery_required(candidate.client)
                 and self._sandboxes.get(candidate.sandbox_id) is candidate.client
                 and self._sandbox_infos.get(candidate.sandbox_id) is candidate.info
                 and candidate.info.container_id == candidate.container_id
@@ -4266,6 +4379,7 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
                     sandbox_id,
                     still_reapable=lambda: self._sandboxes.get(sandbox_id) is client,
                 ),
+                expected_client=client,
             )
         except Exception:
             # The existing destroy path retains failed teardown in the warm
@@ -5263,6 +5377,8 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
             if sandbox_id in getattr(self, "_cleanup_retry_ids", set()):
                 return None
             sandbox = self._sandboxes.get(sandbox_id)
+            if self._local_recovery_required(sandbox):
+                return None
             if sandbox is not None:
                 self._last_activity[sandbox_id] = time.monotonic()
         return sandbox
@@ -5290,6 +5406,8 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
             if self._active_sandbox_identity.get(sandbox_id) != key:
                 return None
             sandbox = self._sandboxes.get(sandbox_id)
+            if self._local_recovery_required(sandbox):
+                return None
             if sandbox is not None:
                 self._last_activity[sandbox_id] = time.monotonic()
             return sandbox
@@ -5314,10 +5432,20 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
                 return
             self._release_idle_sandbox(sandbox_id)
 
-    def _release_idle_sandbox(self, sandbox_id: str) -> None:
+    def _release_for_lease(self, sandbox_id: str, expected_client: Sandbox) -> None:
+        # The lease manager holds the idle reservation across this handoff.
+        self._release_idle_sandbox(sandbox_id, expected_client=expected_client)
+
+    def _release_idle_sandbox(self, sandbox_id: str, *, expected_client: Sandbox | None = None) -> None:
         """Park or recycle while new execution bindings are excluded."""
         with self._lock:
             recycle_sandbox = self._sandboxes.get(sandbox_id)
+            if expected_client is not None and recycle_sandbox is not expected_client:
+                return
+            if self._local_recovery_required(recycle_sandbox):
+                # Keep its exact runtime and charge for the next admitted acquire.
+                # A holder's finally block supplies no fresh runtime authority.
+                return
 
         # At this boundary every admitted operation has drained. Any remaining
         # pending create is abandoned, so conservatively retire its runtime.
@@ -5346,6 +5474,8 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
         thread_keys_to_remove: list[tuple[str, str]] = []
 
         with self._lock:
+            if expected_client is not None and self._sandboxes.get(sandbox_id) is not expected_client:
+                return
             sandbox = self._sandboxes.pop(sandbox_id, None)
             info = self._sandbox_infos.pop(sandbox_id, None)
             thread_keys_to_remove = [key for key, sid in self._thread_sandboxes.items() if sid == sandbox_id]
@@ -5447,6 +5577,10 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
             info = self._sandbox_infos.get(sandbox_id)
             if info is None and (warm := self._warm_pool.get(sandbox_id)) is not None:
                 info = warm[0]
+        recovering = self._local_recovery_required(sandbox) or (self._local_docker_recovery() and info is not None and info.runtime_recovery_required)
+        if recovering:
+            self._assert_local_recovery_teardown(info)
+            info.runtime_recovery_required = True
         store = self._quarantine_store()
         with self._lock:
             retry_cleanup = sandbox_id in getattr(self, "_cleanup_retry_ids", set())
@@ -5476,7 +5610,10 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
                     self._remove_tracked_sandbox(sandbox_id, expected_info=info)
                 if sandbox is not None:
                     try:
-                        sandbox.close()
+                        if recovering:
+                            sandbox.close(cleanup_sessions=False)
+                        else:
+                            sandbox.close()
                     except Exception as e:
                         logger.warning(f"Error closing sandbox {sandbox_id} during destroy: {e}")
                 return self._complete_quarantined_teardown(sandbox_id, store, retire_replaced=False)
@@ -5490,7 +5627,10 @@ class AioSandboxProvider(WarmPoolLifecycleMixin[SandboxInfo], SandboxProvider):
             # guard only protects against a future close() that misbehaves, so
             # host-side client cleanup can never block container destruction.
             try:
-                sandbox.close()
+                if recovering:
+                    sandbox.close(cleanup_sessions=False)
+                else:
+                    sandbox.close()
             except Exception as e:
                 logger.warning(f"Error closing sandbox {sandbox_id} during destroy: {e}")
             # Closed here: the shared tail below must not close it a second time.

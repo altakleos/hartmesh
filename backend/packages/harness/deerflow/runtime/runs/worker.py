@@ -2758,6 +2758,11 @@ async def _run_agent(
         await _ensure_stream_producer_lease()
         try:
             facts = await run_error(ctx.agent_execution, record, exc)
+            # A lost command receipt can supersede the exception that unwound the
+            # graph. Persist and stream that refusal with its own retry semantics.
+            reported_error = facts.pop("refusal", exc)
+            if reported_error is not exc:
+                error_msg = str(reported_error)
             reason_kwargs = {"stop_reason": facts["stop_reason"]} if facts["stop_reason"] is not None else {}
             # An expected step-limit stop keeps its own stop reason.
             status_kwargs = {**reason_kwargs, **stop_status_kwargs}
@@ -2777,11 +2782,11 @@ async def _run_agent(
             elif not record.ownership_lost:
                 from deerflow.agent_instances.contract import Refusal
 
-                refusal = {"reason": exc.reason, "status": exc.status, **exc.extra} if isinstance(exc, Refusal) else {}
+                refusal = {"reason": reported_error.reason, "status": reported_error.status, **reported_error.extra} if isinstance(reported_error, Refusal) else {}
                 mapped = {key: value for key, value in facts.items() if key not in {"stop_reason", "reason"}}
                 if facts["reason"] is not None:
                     mapped["reason"] = facts["reason"]
-                error_frame = {**_run_error_frame(error_msg, exc), **refusal, **mapped}
+                error_frame = {**_run_error_frame(error_msg, reported_error), **refusal, **mapped}
                 if record.status not in (RunStatus.pending, RunStatus.running) and getattr(record, "terminal_status_persisted", True):
                     await bridge.publish(run_id, "error", error_frame)
                 else:

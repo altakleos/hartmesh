@@ -405,6 +405,7 @@ export interface Translations {
     restarting: (name: string) => string;
     startingElsewhere: (name: string) => string;
     interruptedByManager: (name: string) => string;
+    commandOutcomeUnknown: (name: string) => string;
     interruptedByRecovery: (name: string) => string;
     interrupted: (name: string) => string;
     interruptedByService: string;

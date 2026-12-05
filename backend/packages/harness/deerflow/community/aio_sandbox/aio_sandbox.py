@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 import httpx
 from agent_sandbox import Sandbox as AioSandboxClient
 from agent_sandbox.core.api_error import ApiError
+from pydantic import ValidationError
 
 from deerflow.config.paths import VIRTUAL_PATH_PREFIX
 from deerflow.sandbox.command_scope import COMMAND_OWNER_ENV, CommandScopeCancelled, command_lock, current_command_scope
@@ -47,6 +48,19 @@ from .command_cleanup import cleanup_command
 logger = logging.getLogger(__name__)
 
 _ERROR_OBSERVATION_SIGNATURE = "'ErrorObservation' object has no attribute 'exit_code'"
+_CHECK_COMMAND_EFFECTS = "Check the command's files and other effects before sending another command."
+
+
+class _UnreadableCommandReceipt(httpx.ReadError):
+    """A submitted command may already have taken effect."""
+
+
+class _ClosedShellPoll(_UnreadableCommandReceipt):
+    """An accepted shell poll found its captured session terminated or gone."""
+
+
+class _CommandNotSubmitted(httpx.ConnectError):
+    """The initial connection failed before dispatch."""
 
 
 class _StoppedByAbort(str):
@@ -76,11 +90,35 @@ _ABORT_SWEEP_AGE_ALLOWANCE_SECONDS = 3
 # child that detached itself (``setsid``, ``nohup``) has left the shell's
 # process group but not the environment it inherited. Written for POSIX ``sh``
 # with busybox-compatible ``grep`` flags so it does not depend on the image
-# carrying bash or GNU coreutils. It ends with ``true`` rather than ``exit``:
+# carrying bash or GNU coreutils. It returns a status without using ``exit``:
 # the sweep is one command in a persistent session, and closing that session's
 # shell would leave the request waiting for an answer that never comes.
-_ABORT_SWEEP_HEAD = "for d in /proc/[0-9]*; do p=${d#/proc/}; if tr '\\0' '\\n' 2>/dev/null < \"$d/environ\" | grep -qxF "
-_ABORT_SWEEP_KILL = 'kill -9 "$p" 2>/dev/null'
+_ABORT_SCAN_START = "for d in /proc/[0-9]*; do p=${d#/proc/}; "
+_ABORT_MATCH_TOKEN = "if tr '\\0' '\\n' 2>/dev/null < \"$d/environ\" | grep -qxF "
+_ABORT_SWEEP_HEAD = _ABORT_SCAN_START + 'df_generation=; if read -r df_stat 2>/dev/null < "$d/stat"; then df_stat=${df_stat##*) }; set -- $df_stat; df_generation=${20:-}; fi; ' + _ABORT_MATCH_TOKEN
+# Record the exact generations this sweep signals. A failed signal can race a
+# natural exit; a successful signal can also leave the same process running.
+# Recheck them together after one short drain, ignoring vanished, reused and
+# zombie processes. An unreadable live target keeps the control unconfirmed.
+_ABORT_SIGNAL_HELPERS = (
+    "df_pending=; df_failed=0; "
+    "df_signal() { df_pid=$1; df_expected=${2:-}; "
+    'if ! read -r df_stat 2>/dev/null < "/proc/$df_pid/stat"; then [ ! -d "/proc/$df_pid" ] || df_failed=1; return; fi; '
+    "df_stat=${df_stat##*) }; set -- $df_stat; df_ticks=${20:-}; "
+    'case "$df_ticks" in ""|*[!0-9]*) df_failed=1; return;; esac; '
+    'case "$df_expected" in ""|*[!0-9]*) df_failed=1; return;; esac; '
+    '[ "$df_expected" = "$df_ticks" ] || return; '
+    "case $1 in Z|X) return;; esac; "
+    'kill -9 "$df_pid" 2>/dev/null; df_pending="$df_pending $df_pid:$df_ticks"; }; '
+    'df_verify() { [ -z "$df_pending" ] || sleep 0.05; '
+    "for df_identity in $df_pending; do df_pid=${df_identity%:*}; "
+    'if read -r df_stat 2>/dev/null < "/proc/$df_pid/stat"; then '
+    "df_stat=${df_stat##*) }; set -- $df_stat; "
+    'case "${20:-}" in ""|*[!0-9]*) df_failed=1; continue;; esac; '
+    'if [ "${20:-}" = "${df_identity#*:}" ]; then case $1 in Z|X) ;; *) df_failed=1;; esac; fi; '
+    'elif [ -d "/proc/$df_pid" ]; then df_failed=1; fi; done; [ "$df_failed" = 0 ]; }; '
+)
+_ABORT_SWEEP_KILL = 'df_signal "$p" "$df_generation"'
 # A persistent shell's token marks everything that shell ever started, so the
 # sweep also asks how old each process is and spares the ones that were already
 # running before the command began (a server an earlier command left in the
@@ -115,10 +153,10 @@ def _abort_sweep_command(token: str, *, started_within_seconds: int | None = Non
                 "q=${2:-0}; depth=$((depth + 1)); done; return 1; }; "
             )
             test = 'if df_keep "$p"; then continue; fi; '
-        return f"{guard}{_ABORT_SWEEP_HEAD}{marker}; then {test}{_ABORT_SWEEP_KILL}; fi; done; true"
+        return f"{_ABORT_SIGNAL_HELPERS}{guard}{_ABORT_SWEEP_HEAD}{marker}; then {test}{_ABORT_SWEEP_KILL}; fi; done; df_verify"
     if started_within_seconds is None:
-        return f"{_ABORT_SWEEP_HEAD}{marker}; then {_ABORT_SWEEP_KILL}; fi; done; true"
-    return f"{_ABORT_SWEEP_NOW}{_ABORT_SWEEP_HEAD}{marker}; then {_ABORT_SWEEP_AGE_TEST % started_within_seconds}{_ABORT_SWEEP_KILL}; fi; fi; done; true"
+        return f"{_ABORT_SIGNAL_HELPERS}{_ABORT_SWEEP_HEAD}{marker}; then {_ABORT_SWEEP_KILL}; fi; done; df_verify"
+    return f"{_ABORT_SIGNAL_HELPERS}{_ABORT_SWEEP_NOW}{_ABORT_SWEEP_HEAD}{marker}; then {_ABORT_SWEEP_AGE_TEST % started_within_seconds}{_ABORT_SWEEP_KILL}; fi; fi; done; df_verify"
 
 
 def _shell_identity_path(token: str) -> str:
@@ -139,11 +177,9 @@ def _abort_shell_command(token: str) -> str:
     """Kill the shell before any child, so it cannot run trailing statements."""
     path = shlex.quote(_shell_identity_path(token))
     return (
-        f"if read -r p expected < {path} 2>/dev/null; then "
-        'case "$p:$expected" in *[!0-9:]*|:*|*:) ;; *) '
-        'if read -r s < "/proc/$p/stat" 2>/dev/null; then '
-        's=${s##*) }; set -- $s; if [ "${20:-}" = "$expected" ]; then kill -9 "$p" 2>/dev/null; fi; fi;; esac; fi; '
-        f"rm -f {path}; true"
+        _ABORT_SIGNAL_HELPERS + f"if read -r p expected 2>/dev/null < {path}; then "
+        'case "$p:$expected" in *[!0-9:]*|:*|*:) df_failed=1;; *) df_signal "$p" "$expected";; esac; '
+        f"elif [ -e {path} ]; then df_failed=1; fi; df_verify && rm -f {path}"
     )
 
 
@@ -189,6 +225,7 @@ class _InflightCommand:
     started: float | None
     protected_processes: frozenset[tuple[int, int]] | None = None
     aborted: bool = False
+    abort_confirmed: bool = False
     abort_complete: threading.Event = field(default_factory=threading.Event)
     abort_wait_timeout: float = 0
 
@@ -312,6 +349,9 @@ class AioSandbox(Sandbox):
         # so later env-bearing calls fail fast instead of re-hitting HTTP (#3921).
         self._bash_exec_unsupported = False
         self._execution_outcome_uncertain = threading.Event()
+        self._command_outcome_uncertain = threading.Event()
+        self._runtime_recovery = threading.Event()
+        self._guard_mutable_runtime_endpoint = False
         self._session_creation_state_lock = threading.Lock()
         self._shell_session_creation_state = _SessionCreationState()
         self._bash_session_creation_state = _SessionCreationState()
@@ -385,6 +425,7 @@ class AioSandbox(Sandbox):
         cleanup is never blocked. Skip session cleanup if the endpoint can now
         lead to a different runtime.
         """
+        cleanup_sessions = cleanup_sessions and not self._unverified_mutable_runtime()
         # Close admission for scoped commands before draining their sessions.
         # Keep entries registered while draining so concurrent release still
         # joins their locks and cancellation reaches the admitted command owner.
@@ -466,9 +507,10 @@ class AioSandbox(Sandbox):
         *,
         context: str,
         request_options: dict[str, int] | None = None,
+        confirm: bool = False,
     ) -> bool:
         try:
-            client.shell.cleanup_session(
+            receipt = client.shell.cleanup_session(
                 session_id,
                 **({"request_options": request_options} if request_options is not None else {}),
             )
@@ -481,6 +523,14 @@ class AioSandbox(Sandbox):
                 cleanup_error,
             )
             return False
+        if confirm:
+            data = getattr(receipt, "data", None)
+            same_session = data is None or (isinstance(data, dict) and data.get("session_id") == session_id)
+            success = getattr(receipt, "success", None)
+            absent = success is False and getattr(receipt, "message", None) == f"Session {session_id} not found"
+            if not (same_session and (success is True or absent)):
+                self._execution_outcome_uncertain.set()
+                return False
         return True
 
     @staticmethod
@@ -567,6 +617,60 @@ class AioSandbox(Sandbox):
         return self._execution_outcome_uncertain.is_set()
 
     @property
+    def command_outcome_uncertain(self) -> bool:
+        """A submitted shell or Bash command lacks a definitive outcome."""
+        return self._command_outcome_uncertain.is_set()
+
+    def _mark_command_outcome_uncertain(self) -> None:
+        self._command_outcome_uncertain.set()
+        self._execution_outcome_uncertain.set()
+        self.require_runtime_recovery()
+
+    @property
+    def runtime_recovery_required(self) -> bool:
+        return self._runtime_recovery.is_set()
+
+    def require_runtime_recovery(self) -> None:
+        self._runtime_recovery.set()
+
+    def confirm_runtime_recovery(self) -> None:
+        self._runtime_recovery.clear()
+
+    def _unverified_mutable_runtime(self) -> bool:
+        return self._guard_mutable_runtime_endpoint and self.runtime_recovery_required
+
+    def _command_receipt(self, endpoint, *, accepted: bool = False, require_data: bool = True, persistent_shell: bool = False, **kwargs):
+        if not accepted and self._unverified_mutable_runtime():
+            raise _CommandNotSubmitted("The sandbox endpoint needs verification before starting another command")
+        try:
+            result = endpoint(**kwargs)
+        except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout) as error:
+            if accepted:
+                raise
+            raise _CommandNotSubmitted("The sandbox did not accept the command connection") from error
+        except (ValidationError, json.JSONDecodeError) as error:
+            raise _UnreadableCommandReceipt("Invalid AIO command receipt") from error
+        except ApiError as error:
+            if persistent_shell and accepted and error.status_code == 404 and isinstance(error.body, dict):
+                body = error.body
+                missing = body.get("message") in ("Session not found", f"Session {kwargs['id']} not found")
+                if missing and body.get("success") is False and body.get("data") is None:
+                    raise _ClosedShellPoll("AIO shell poll found the session closed") from error
+            if accepted or error.status_code in range(200, 400) or error.status_code in (408, 499) or error.status_code in range(500, 600):
+                raise _UnreadableCommandReceipt("AIO command receipt is unavailable") from error
+            raise
+        if persistent_shell:
+            data = getattr(result, "data", None)
+            reported_session = getattr(data, "session_id", None)
+            if isinstance(reported_session, str) and reported_session != kwargs["id"]:
+                raise _UnreadableCommandReceipt("AIO shell receipt reported a different session")
+            if accepted and getattr(result, "success", None) is False and getattr(result, "message", None) == "Session unavailable" and getattr(data, "status", None) == "terminated":
+                raise _ClosedShellPoll("AIO shell poll found the session terminated")
+        if getattr(result, "success", None) is False or (require_data and getattr(result, "data", None) is None):
+            raise _UnreadableCommandReceipt("Missing AIO command receipt")
+        return result
+
+    @property
     def has_pending_session_creates(self) -> bool:
         """Whether a shell/bash create still needs its outcome reconciled."""
         with self._session_creation_state_lock:
@@ -587,6 +691,8 @@ class AioSandbox(Sandbox):
             return bool(self._default_shell_corrupted or getattr(self, "_command_cleanup_failed", False) or shell.ambiguous or bash.ambiguous)
 
     def _create_shell_session(self, client) -> str:
+        if self._unverified_mutable_runtime():
+            raise _CommandNotSubmitted("The sandbox endpoint needs verification before creating a session")
         session_id = str(uuid.uuid4())
         self._begin_session_creation("shell", session_id)
 
@@ -596,8 +702,12 @@ class AioSandbox(Sandbox):
                 request_options=self._session_create_request_options(),
             )
         except Exception as error:
+            if isinstance(error, httpx.TransportError):
+                self.require_runtime_recovery()
             if self._is_definite_session_creation_failure(error):
                 self._resolve_session_creation("shell", session_id)
+                if isinstance(error, httpx.ConnectError):
+                    raise _CommandNotSubmitted("The sandbox did not accept the session connection") from error
                 raise
 
             self._mark_session_creation_ambiguous("shell", session_id)
@@ -610,12 +720,14 @@ class AioSandbox(Sandbox):
                 context="ambiguous shell session creation",
                 request_options=self._bounded_cleanup_request_options(),
             )
-            raise RuntimeError("AIO shell session creation outcome is unknown; the sandbox is quarantined for recycle") from error
+            raise RuntimeError("AIO shell session creation outcome is unknown; the sandbox is quarantined for recycle. The command was not submitted.") from error
 
         self._resolve_session_creation("shell", session_id)
         return session_id
 
     def _create_bash_session(self, client) -> str:
+        if self._unverified_mutable_runtime():
+            raise _CommandNotSubmitted("The sandbox endpoint needs verification before creating a session")
         session_id = str(uuid.uuid4())
         self._begin_session_creation("bash", session_id)
 
@@ -625,8 +737,12 @@ class AioSandbox(Sandbox):
                 request_options=self._session_create_request_options(),
             )
         except Exception as error:
+            if isinstance(error, httpx.TransportError):
+                self.require_runtime_recovery()
             if self._is_definite_session_creation_failure(error):
                 self._resolve_session_creation("bash", session_id)
+                if isinstance(error, httpx.ConnectError):
+                    raise _CommandNotSubmitted("The sandbox did not accept the session connection") from error
                 raise
 
             self._mark_session_creation_ambiguous("bash", session_id)
@@ -637,7 +753,7 @@ class AioSandbox(Sandbox):
                 client,
                 session_id,
             )
-            raise RuntimeError("AIO bash session creation outcome is unknown; the sandbox is quarantined for recycle") from error
+            raise RuntimeError("AIO bash session creation outcome is unknown; the sandbox is quarantined for recycle. The command was not submitted.") from error
 
         self._resolve_session_creation("bash", session_id)
         return session_id
@@ -662,7 +778,8 @@ class AioSandbox(Sandbox):
         *,
         session_id: str,
         timeout: float,
-    ) -> tuple[str, int | None, str | None]:
+    ) -> tuple[str, int | None, str | None, bool]:
+        """Return the command receipt and whether abort retired its session."""
         with self._abort_state_lock():
             token = self._session_abort_tokens.get(session_id)
         marking = token is None
@@ -693,45 +810,65 @@ class AioSandbox(Sandbox):
             # Upstream's run-scoped ownership (#7772). Unreachable while
             # supports_command_cancellation is False: HartMesh stops commands
             # per tool call through abort_running_commands instead.
-            return self._exec_owned_shell(client, command, session_id=session_id, timeout=timeout, kwargs=kwargs, scope=scope)
+            return (*self._exec_owned_shell(client, command, session_id=session_id, timeout=timeout, kwargs=kwargs, scope=scope), False)
+        closed_poll = None
+        refused = False
         with self._command_in_flight(session_id, token, started=time.monotonic(), protected_processes=protected) as inflight:
             try:
                 deadline = time.monotonic() + timeout + 5
                 viewed = False
-                accepted = False
-                result = client.shell.exec_command(**kwargs)
+                result = self._command_receipt(client.shell.exec_command, persistent_shell=True, **kwargs)
                 while getattr(getattr(result, "data", None), "status", None) == "running":
-                    accepted = True
                     if inflight.aborted:
-                        return _STOPPED_BY_ABORT, None, "terminated"
+                        break
                     remaining = deadline - time.monotonic()
                     if remaining <= 0:
                         raise httpx.ReadTimeout("AIO shell command response deadline exceeded")
                     options = {"timeout_in_seconds": min(2, remaining), "max_retries": 0}
-                    client.shell.wait_for_process(id=session_id, max_wait_seconds=1, request_options=options)
-                    if inflight.aborted:
-                        return _STOPPED_BY_ABORT, None, "terminated"
-                    result = client.shell.view(id=session_id, request_options=options)
+                    wait = self._command_receipt(client.shell.wait_for_process, accepted=True, persistent_shell=True, require_data=False, id=session_id, max_wait_seconds=1, request_options=options)
+                    if inflight.aborted and getattr(getattr(wait, "data", None), "status", None) in (None, "running"):
+                        break
+                    result = self._command_receipt(client.shell.view, accepted=True, persistent_shell=True, id=session_id, request_options=options)
                     viewed = True
+            except _ClosedShellPoll as error:
+                if not inflight.aborted:
+                    raise
+                # The poll can wake during the kill. Wait for this invocation's
+                # abort control to drain before deciding what its receipt proves.
+                closed_poll = error
             except ApiError as error:
-                if inflight.aborted:
-                    return _STOPPED_BY_ABORT, None, "terminated"
-                if accepted:
-                    # An accepted command may have already changed files. Route
-                    # lost polling responses through the no-replay transport
-                    # fence rather than the missing-session dispatch recovery.
-                    raise httpx.ReadError("AIO accepted command outcome is unknown after polling failed") from error
-                raise
-            if inflight.aborted:
-                return _STOPPED_BY_ABORT, None, "terminated"
-        with self._abort_state_lock():
-            self._remember_session_token(session_id, token)
+                # A definitive refusal before acceptance cannot replay after Stop.
+                if not (inflight.aborted and self._is_missing_shell_session_error(error)):
+                    raise
+                refused = True
+        retired = inflight.aborted
+        if retired:
+            if not inflight.abort_confirmed:
+                self._execution_outcome_uncertain.set()
+                self._command_cleanup_failed = True
+            if refused:
+                return _STOPPED_BY_ABORT, None, "terminated", True
+            if closed_poll is not None or getattr(result.data, "status", None) == "running":
+                if inflight.abort_confirmed:
+                    return _STOPPED_BY_ABORT, None, "terminated", True
+                raise closed_poll or _UnreadableCommandReceipt("AIO did not confirm the accepted command stopped")
+            if inflight.abort_confirmed and getattr(result.data, "status", None) == "terminated":
+                return _STOPPED_BY_ABORT, None, "terminated", True
+        else:
+            with self._abort_state_lock():
+                self._remember_session_token(session_id, token)
+        output, exit_code, status = self._format_shell_result(result)
         if viewed:
             console = getattr(getattr(result, "data", None), "console", None)
             if console:
-                _, exit_code, status = self._format_shell_result(result)
-                return console[-1].output, exit_code, status
-        return self._format_shell_result(result)
+                output = console[-1].output
+        self._check_command_output(output, exit_code, status)
+        return output, exit_code, status, retired
+
+    @staticmethod
+    def _check_command_output(output, exit_code, status):
+        if status in (None, "completed") and exit_code is None and isinstance(output, str) and output.strip() == _ERROR_OBSERVATION_SIGNATURE:
+            raise _UnreadableCommandReceipt("AIO did not report the command's exit status")
 
     def _snapshot_existing_abort_processes(self, client, token: str) -> frozenset[tuple[int, int]]:
         """Identify older jobs exactly, including ones started moments earlier.
@@ -742,7 +879,7 @@ class AioSandbox(Sandbox):
         session_id = self._create_shell_session(client)
         options = self._bounded_cleanup_request_options()
         marker = shlex.quote(f"{ABORT_TOKEN_ENV}={token}")
-        command = f'printf \'DF_ABORT_SNAPSHOT \'; {_ABORT_SWEEP_HEAD}{marker}; then if read -r s < "$d/stat" 2>/dev/null; then s=${{s##*) }}; set -- $s; printf "%s:%s " "$p" "${{20}}"; fi; fi; done; printf "\\n"'
+        command = f'printf \'DF_ABORT_SNAPSHOT \'; {_ABORT_SCAN_START}{_ABORT_MATCH_TOKEN}{marker}; then if read -r s < "$d/stat" 2>/dev/null; then s=${{s##*) }}; set -- $s; printf "%s:%s " "$p" "${{20}}"; fi; fi; done; printf "\\n"'
         try:
             result = client.shell.exec_command(command=command, id=session_id, no_change_timeout=1, request_options=options)
             output, exit_code, status = self._format_shell_result(result)
@@ -804,18 +941,13 @@ class AioSandbox(Sandbox):
         try:
             yield inflight
         finally:
-            if inflight.aborted and not inflight.abort_complete.wait(timeout=inflight.abort_wait_timeout):
-                logger.warning("Abort control exceeded its cleanup budget for sandbox %s", self.id)
             with self._abort_state_lock():
                 self._inflight_commands.pop(sequence, None)
+            if inflight.aborted and not inflight.abort_complete.wait(timeout=inflight.abort_wait_timeout):
+                logger.warning("Abort control exceeded its cleanup budget for sandbox %s", self.id)
 
     def _call_aborted_locked(self, call_id: str | None) -> bool:
         return (call_id is not None and call_id in self._aborted_calls) or any(owner == call_id and cancelled.is_set() for owner, cancelled in self._pending_bash_admissions.values())
-
-    def _call_was_aborted(self) -> bool:
-        """Retain cancellation through queued admission, dispatch and retries."""
-        with self._abort_state_lock():
-            return self._call_aborted_locked(current_sandbox_command_call())
 
     @contextlib.contextmanager
     def _bash_command_locks(self, execution_lock):
@@ -854,39 +986,38 @@ class AioSandbox(Sandbox):
         # newline prefix. The last matching console entry belongs to this call.
         prepared = f"export {COMMAND_OWNER_ENV}={scope.token}; {command}"
         started = time.monotonic()
-        result = client.shell.exec_command(**{**kwargs, "command": prepared, "async_mode": True, "request_options": self._bounded_cleanup_request_options()})
+        result = self._command_receipt(client.shell.exec_command, **{**kwargs, "command": prepared, "async_mode": True, "request_options": self._bounded_cleanup_request_options()})
         data = result.data if result else None
         active_id = getattr(data, "session_id", None) or session_id
         if not active_id:
             self._command_cleanup_failed = True
-            raise RuntimeError("AIO did not return the command session identity")
+            raise _UnreadableCommandReceipt("AIO did not return the command session identity")
         while True:
             if scope.cancelled.is_set():
                 self._stop_owned_processes(scope)
                 raise CommandScopeCancelled("Sandbox execution was cancelled")
             remaining = timeout - (time.monotonic() - started)
             if remaining <= 0:
-                client.shell.kill_process(id=active_id, request_options=self._bounded_cleanup_request_options())
+                self._command_receipt(client.shell.kill_process, accepted=True, require_data=False, id=active_id, request_options=self._bounded_cleanup_request_options())
                 if session_id is None or self._recovery_session_id == active_id:
                     self._recovery_session_id = None
                     self._default_shell_stopped = True
                 return "", 124, "hard_timeout"
-            wait = client.shell.wait_for_process(id=active_id, seconds=1, max_wait_seconds=1, request_options=self._bounded_cleanup_request_options())
+            wait = self._command_receipt(client.shell.wait_for_process, accepted=True, require_data=False, id=active_id, seconds=1, max_wait_seconds=1, request_options=self._bounded_cleanup_request_options())
             status = getattr(getattr(wait, "data", None), "status", None)
             if scope.cancelled.is_set():
                 continue
             if status == "running":
                 continue
-            view = client.shell.view(id=active_id, request_options=self._bounded_cleanup_request_options())
-            data = view.data if view else None
-            if data is None:
-                self._command_cleanup_failed = True
-                raise RuntimeError("AIO command result is unavailable")
+            view = self._command_receipt(client.shell.view, accepted=True, id=active_id, request_options=self._bounded_cleanup_request_options())
+            data = view.data
             output = next((entry.output or "" for entry in reversed(data.console or []) if entry.command == prepared), None)
             if output is None:
                 self._command_cleanup_failed = True
-                raise RuntimeError("AIO did not return this command's console record")
-            return output, getattr(data, "exit_code", None), getattr(data, "status", status)
+                raise _UnreadableCommandReceipt("AIO did not return this command's console record")
+            exit_code, status = getattr(data, "exit_code", None), getattr(data, "status", status)
+            self._check_command_output(output, exit_code, status)
+            return output, exit_code, status
 
     def cancel_command_scope(self, scope_id: str) -> None:
         scope = self._command_scopes.find(scope_id)
@@ -903,6 +1034,9 @@ class AioSandbox(Sandbox):
 
     def _cleanup_owned_processes(self, scope) -> None:
         client = self._client
+        if self._unverified_mutable_runtime():
+            self._command_cleanup_failed = True
+            raise RuntimeError("Sandbox runtime needs verification before command cleanup")
         if client is None:
             raise RuntimeError("Sandbox client closed before command cleanup")
         session_id = None
@@ -934,21 +1068,13 @@ class AioSandbox(Sandbox):
         client,
         command: str,
         *,
-        corrupted_session_id: str | None,
         context: str,
         timeout: float,
     ) -> tuple[str, int | None, str | None, str | None]:
         cleanup_options = self._bounded_cleanup_request_options()
-        if corrupted_session_id is not None:
-            self._cleanup_session_best_effort(
-                client,
-                corrupted_session_id,
-                context=f"corrupted {context}",
-                request_options=cleanup_options,
-            )
         replacement_id = self._create_shell_session(client)
         try:
-            output, exit_code, status = self._exec_shell(
+            output, exit_code, status, retired = self._exec_shell(
                 client,
                 command,
                 session_id=replacement_id,
@@ -962,6 +1088,8 @@ class AioSandbox(Sandbox):
                 request_options=cleanup_options,
             )
             raise
+        if retired:
+            return output, exit_code, status, None
         if self._is_session_invalidating_shell_status(status):
             if status == "terminated":
                 cleanup_context = f"terminated replacement for {context}"
@@ -973,14 +1101,6 @@ class AioSandbox(Sandbox):
                 client,
                 replacement_id,
                 context=cleanup_context,
-                request_options=cleanup_options,
-            )
-            return output, exit_code, status, None
-        if status in (None, "completed") and output and _ERROR_OBSERVATION_SIGNATURE in output:
-            self._cleanup_session_best_effort(
-                client,
-                replacement_id,
-                context=f"failed replacement for {context}",
                 request_options=cleanup_options,
             )
             return output, exit_code, status, None
@@ -1014,7 +1134,10 @@ class AioSandbox(Sandbox):
             for owner, cancelled in self._pending_bash_admissions.values():
                 if call_id is None or owner == call_id:
                     cancelled.set()
-            selected = [command for command in self._inflight_commands.values() if call_id is None or command.call_id == call_id]
+            selected = [command for command in self._inflight_commands.values() if not command.aborted and (call_id is None or command.call_id == call_id)]
+            if selected and self._unverified_mutable_runtime():
+                self._command_cleanup_failed = True
+                return 0
             for command in selected:
                 # Returning early would let ordinary session cleanup kill the
                 # foreground child before the abort control kills its parent.
@@ -1040,19 +1163,23 @@ class AioSandbox(Sandbox):
                         self.id,
                         exc_info=True,
                     )
-            self._sweep_processes_carrying_the_abort_tokens(client, selected, options)
+            stopped = self._sweep_processes_carrying_the_abort_tokens(client, selected, options)
             for session_id in sorted({command.session_id for command in selected if command.session_id is not None}):
                 # Cleanup also removes a generation whose exec request had not
                 # arrived when the abort began. A later 404 must never replay it.
-                self._cleanup_session_best_effort(client, session_id, context="cancelled command", request_options=options)
+                cleaned = self._cleanup_session_best_effort(client, session_id, context="cancelled command", request_options=options, confirm=True)
+                if cleaned and stopped and session_id in stopped:
+                    for command in selected:
+                        if command.session_id == session_id:
+                            command.abort_confirmed = True
             logger.info("Sandbox %s aborted %d running command(s)", self.id, len(selected))
             return len(selected)
         finally:
             for command in selected:
                 command.abort_complete.set()
 
-    def _sweep_processes_carrying_the_abort_tokens(self, client, commands: list[_InflightCommand], options: dict[str, int]) -> None:
-        """Kill the processes in the container that these commands started.
+    def _sweep_processes_carrying_the_abort_tokens(self, client, commands: list[_InflightCommand], options: dict[str, int]) -> set[str]:
+        """Kill these commands and return the shell sessions with confirmed stops.
 
         Runs on its own fresh shell session so it does not queue behind the
         command it is ending, and cleans that session up afterwards. Every
@@ -1062,6 +1189,8 @@ class AioSandbox(Sandbox):
         hang in front of the drain. A failure here is logged and not raised --
         cleanup still discards the cancelled session if this sweep fails.
         """
+        stopped = set()
+        pending_sweeps = {command.token for command in commands}
         session_id: str | None = None
         try:
             session_id = str(uuid.uuid4())
@@ -1079,8 +1208,9 @@ class AioSandbox(Sandbox):
                     sweeps[command.token] = None
             for token in sorted(sweeps):
                 started = sweeps[token]
+                killed = set()
                 if started is not None:
-                    client.shell.exec_command(
+                    parent = client.shell.exec_command(
                         command=_abort_shell_command(token),
                         no_change_timeout=self._ABORT_NO_CHANGE_TIMEOUT,
                         id=session_id,
@@ -1091,18 +1221,28 @@ class AioSandbox(Sandbox):
                     # background job, and the pending exec keeps its idle wait.
                     for target in sorted({command.session_id for command in commands if command.token == token and command.session_id is not None}):
                         try:
-                            client.shell.kill_process(id=target, request_options=options)
+                            receipt = client.shell.kill_process(id=target, request_options=options)
+                            if (
+                                self._abort_control_completed(parent, session_id)
+                                and getattr(receipt, "success", None) is True
+                                and getattr(receipt.data, "status", None) == "terminated"
+                                and getattr(receipt.data, "session_id", target) == target
+                            ):
+                                killed.add(target)
                         except Exception:
                             logger.warning("Failed to wake the cancelled shell session %s of sandbox %s", target, self.id, exc_info=True)
                 # Measured immediately before the request, so the allowance
                 # only has to cover the request itself.
                 within = None if started is None else int(time.monotonic() - started) + _ABORT_SWEEP_AGE_ALLOWANCE_SECONDS
-                client.shell.exec_command(
+                descendants = client.shell.exec_command(
                     command=_abort_sweep_command(token, started_within_seconds=within, protected_processes=next(command.protected_processes for command in commands if command.token == token)),
                     no_change_timeout=self._ABORT_NO_CHANGE_TIMEOUT,
                     id=session_id,
                     request_options=options,
                 )
+                if self._abort_control_completed(descendants, session_id):
+                    pending_sweeps.discard(token)
+                    stopped.update(killed)
         except Exception:
             logger.warning(
                 "Abort sweep failed in sandbox %s; detached processes may survive",
@@ -1110,8 +1250,20 @@ class AioSandbox(Sandbox):
                 exc_info=True,
             )
         finally:
-            if session_id is not None:
-                self._cleanup_session_best_effort(client, session_id, context="abort sweep", request_options=options)
+            if session_id is not None and not self._cleanup_session_best_effort(client, session_id, context="abort sweep", request_options=options, confirm=True):
+                stopped.clear()
+                self._command_cleanup_failed = True
+        if pending_sweeps:
+            # An env-bearing Bash call can still return its own terminal receipt
+            # even when the separate sweep could not retire its known children.
+            self._execution_outcome_uncertain.set()
+            self._command_cleanup_failed = True
+        return stopped
+
+    @staticmethod
+    def _abort_control_completed(receipt, session_id: str) -> bool:
+        data = getattr(receipt, "data", None)
+        return getattr(receipt, "success", None) is True and getattr(data, "session_id", None) == session_id and getattr(data, "status", None) == "completed" and getattr(data, "exit_code", None) == 0
 
     def execute_command_in_scope(
         self,
@@ -1130,6 +1282,8 @@ class AioSandbox(Sandbox):
         if scope_id is None:
             return self.execute_command(command, env=env, timeout=timeout)
         _validate_extra_env(env)
+        if self._unverified_mutable_runtime():
+            return "Error: The sandbox endpoint needs verification before starting another command. Start a new sandbox operation to retry after recovery."
 
         try:
             with self._scope_registry_lock:
@@ -1162,12 +1316,14 @@ class AioSandbox(Sandbox):
                     scoped.session_id = self._create_shell_session(client)
                 try:
                     effective_timeout = self._effective_command_timeout(timeout)
-                    output, exit_code, status = self._exec_shell(
+                    output, exit_code, status, retired = self._exec_shell(
                         client,
                         command,
                         session_id=scoped.session_id,
                         timeout=effective_timeout,
                     )
+                    if retired:
+                        scoped.session_id = None
                 except httpx.TransportError as exc:
                     session_id = scoped.session_id
                     scoped.session_id = None
@@ -1188,7 +1344,6 @@ class AioSandbox(Sandbox):
                         output, exit_code, status, scoped.session_id = self._rotate_and_retry_shell(
                             client,
                             command,
-                            corrupted_session_id=None,
                             context="execution scope after missing session",
                             timeout=effective_timeout,
                         )
@@ -1210,22 +1365,6 @@ class AioSandbox(Sandbox):
                             context=cleanup_context,
                             request_options=self._bounded_cleanup_request_options(),
                         )
-                if scoped.session_id is not None and status in (None, "completed") and output and _ERROR_OBSERVATION_SIGNATURE in output and self._call_was_aborted():
-                    logger.info("Sandbox %s left an aborted call's scoped command stopped rather than retrying it", self.id)
-                elif scoped.session_id is not None and status in (None, "completed") and output and _ERROR_OBSERVATION_SIGNATURE in output:
-                    logger.warning("ErrorObservation detected in sandbox output for execution scope; rotating session")
-                    corrupted_session_id = scoped.session_id
-                    scoped.session_id = None
-                    try:
-                        output, exit_code, status, scoped.session_id = self._rotate_and_retry_shell(
-                            client,
-                            command,
-                            corrupted_session_id=corrupted_session_id,
-                            context="execution scope",
-                            timeout=effective_timeout,
-                        )
-                    except httpx.TransportError as exc:
-                        return self._transport_failure_error(exc, effective_timeout)
                 return self._render_shell_output(
                     output,
                     exit_code,
@@ -1256,6 +1395,9 @@ class AioSandbox(Sandbox):
         try:
             with scoped.lock:
                 if scoped.session_id is None or self._client is None:
+                    return
+                if self._unverified_mutable_runtime():
+                    self._command_cleanup_failed = True
                     return
                 self._cleanup_session_best_effort(
                     self._client,
@@ -1295,15 +1437,19 @@ class AioSandbox(Sandbox):
         }
 
     def _transport_timeout_error(self, timeout: float) -> str:
-        self._execution_outcome_uncertain.set()
+        self._mark_command_outcome_uncertain()
         request_timeout = self._command_request_options(timeout)["timeout_in_seconds"]
-        return f"Error: Sandbox command response timed out after {request_timeout} seconds; command outcome is unknown and the command was not retried."
+        return f"Error: Sandbox command response timed out after {request_timeout} seconds; command outcome is unknown and the command was not retried. {_CHECK_COMMAND_EFFECTS}"
 
     def _transport_failure_error(self, error: httpx.TransportError, timeout: float) -> str:
-        self._execution_outcome_uncertain.set()
+        self.require_runtime_recovery()
+        if isinstance(error, _CommandNotSubmitted):
+            return "Error: The sandbox could not be reached. The command was not submitted. Try again after the sandbox is available."
         if isinstance(error, httpx.TimeoutException):
             return self._transport_timeout_error(timeout)
-        return "Error: Sandbox command transport failed; command outcome is unknown and the command was not retried."
+        self._mark_command_outcome_uncertain()
+        cause = "Sandbox command receipt is unavailable" if isinstance(error, _UnreadableCommandReceipt) else "Sandbox command transport failed"
+        return f"Error: {cause}; command outcome is unknown and the command was not retried. {_CHECK_COMMAND_EFFECTS}"
 
     @staticmethod
     def _is_unexpected_shell_status(status: str | None) -> bool:
@@ -1315,7 +1461,7 @@ class AioSandbox(Sandbox):
 
     @classmethod
     def _unexpected_status_notice(cls, status: str) -> str:
-        return f"Error: Sandbox command returned an unexpected status '{status}'; command outcome is unknown and the command was not retried."
+        return f"Error: Sandbox command returned an unexpected status '{status}'; command outcome is unknown and the command was not retried. {_CHECK_COMMAND_EFFECTS}"
 
     def _render_shell_output(
         self,
@@ -1326,7 +1472,7 @@ class AioSandbox(Sandbox):
         timeout: float,
     ) -> str:
         if status == "no_change_timeout" or self._is_unexpected_shell_status(status):
-            self._execution_outcome_uncertain.set()
+            self._mark_command_outcome_uncertain()
         if status == "hard_timeout":
             notice = self._format_timeout_notice(timeout)
             output = f"{output}\n{notice}" if output else notice
@@ -1334,7 +1480,7 @@ class AioSandbox(Sandbox):
 
         if status == "no_change_timeout":
             effective_no_change_timeout = self._effective_no_change_timeout(timeout)
-            notice = f"Command produced no output change for {effective_no_change_timeout} seconds; it may still be running. Command outcome is unknown and was not retried."
+            notice = f"Command produced no output change for {effective_no_change_timeout} seconds; it may still be running. Command outcome is unknown and was not retried. {_CHECK_COMMAND_EFFECTS}"
             return f"{output}\n{notice}" if output else notice
 
         if status == "terminated":
@@ -1454,6 +1600,8 @@ class AioSandbox(Sandbox):
         # consistent with the local and e2b sandboxes and catches unsafe keys
         # early. ``_validate_extra_env`` is a no-op when ``env`` is None or empty.
         _validate_extra_env(env)
+        if self._unverified_mutable_runtime():
+            return "Error: The sandbox endpoint needs verification before starting another command. Start a new sandbox operation to retry after recovery."
         effective_timeout = self._effective_command_timeout(timeout)
         if env:
             return self._execute_with_env(command, env, effective_timeout)
@@ -1463,14 +1611,15 @@ class AioSandbox(Sandbox):
                 if getattr(self, "_closed", False) or client is None:
                     raise RuntimeError("sandbox client is closed")
                 session_id = self._ensure_default_shell_session_id(client)
-                recovered_missing_session = False
                 try:
-                    output, exit_code, status = self._exec_shell(
+                    output, exit_code, status, retired = self._exec_shell(
                         client,
                         command,
                         session_id=session_id,
                         timeout=effective_timeout,
                     )
+                    if retired:
+                        self._recovery_session_id = None
                 except httpx.TransportError as exc:
                     session_id = self._recovery_session_id
                     self._recovery_session_id = None
@@ -1489,34 +1638,11 @@ class AioSandbox(Sandbox):
                     logger.warning("Default sandbox shell session is missing; recreating it once")
                     self._default_shell_corrupted = True
                     self._recovery_session_id = None
-                    recovered_missing_session = True
                     try:
                         output, exit_code, status, self._recovery_session_id = self._rotate_and_retry_shell(
                             client,
                             command,
-                            corrupted_session_id=None,
                             context="default shell after missing session",
-                            timeout=effective_timeout,
-                        )
-                    except httpx.TransportError as exc:
-                        return self._transport_failure_error(exc, effective_timeout)
-
-                if not recovered_missing_session and status in (None, "completed") and output and _ERROR_OBSERVATION_SIGNATURE in output and self._call_was_aborted():
-                    # The abort killed this command on purpose. Rotating would
-                    # re-run it on a fresh session, so the work that was ended
-                    # would start again and run to its own budget.
-                    logger.info("Sandbox %s left an aborted call's command stopped rather than retrying it", self.id)
-                elif not recovered_missing_session and status in (None, "completed") and output and _ERROR_OBSERVATION_SIGNATURE in output:
-                    self._default_shell_corrupted = True
-                    logger.warning("ErrorObservation detected in sandbox output, retrying on a fresh session")
-                    corrupted_session_id = self._recovery_session_id
-                    self._recovery_session_id = None
-                    try:
-                        output, exit_code, status, self._recovery_session_id = self._rotate_and_retry_shell(
-                            client,
-                            command,
-                            corrupted_session_id=corrupted_session_id,
-                            context="default shell",
                             timeout=effective_timeout,
                         )
                     except httpx.TransportError as exc:
@@ -1588,11 +1714,6 @@ class AioSandbox(Sandbox):
         SDK does not contractually forbid. Skills that need setup must fold it into
         a single command (e.g. ``cd /mnt/user-data/workspace && source .venv/bin/activate && python run.py``).
 
-        The ``_ERROR_OBSERVATION_SIGNATURE`` recovery contract is shared with the
-        legacy persistent-shell path: if the (unlikely, since each call is a fresh
-        session) corruption marker shows up, the call is retried on another fresh
-        session rather than returned verbatim.
-
         Images older than all-in-one-sandbox 1.9.x have no ``/v1/bash/*`` routes;
         there is no fallback on the legacy shell path that would keep the secret
         values out of the command string, so the only safe behaviour is to fail
@@ -1604,22 +1725,14 @@ class AioSandbox(Sandbox):
                 return self._execute_with_env(command, env, timeout, scope_lock_held=True)
         if self._bash_exec_unsupported:
             return _BASH_EXEC_UNSUPPORTED_ERROR
-        output, status = self._run_bash_exec(command, env, timeout, scope_lock_held=scope_lock_held)
-        if status in (None, "completed") and output and _ERROR_OBSERVATION_SIGNATURE in output and self._call_was_aborted():
-            logger.info("Sandbox %s left an aborted call's command stopped rather than retrying it", self.id)
-        elif status in (None, "completed") and output and _ERROR_OBSERVATION_SIGNATURE in output:
-            logger.warning("ErrorObservation detected in bash.exec output, retrying on a fresh session")
-            retried, retry_status = self._run_bash_exec(command, env, timeout, scope_lock_held=scope_lock_held)
-            if retry_status not in (None, "completed"):
-                return retried
-            if retried and _ERROR_OBSERVATION_SIGNATURE not in retried:
-                return retried
+        output, _ = self._run_bash_exec(command, env, timeout, scope_lock_held=scope_lock_held)
         return output
 
     def _render_bash_output(self, stdout, stderr, exit_code, status, timeout) -> tuple[str, str | None]:
         output = stdout
         if stderr:
             output += f"\nStd Error:\n{stderr}" if output else stderr
+        self._check_command_output(output, exit_code, status)
 
         if status == "timed_out":
             notice = self._format_timeout_notice(timeout)
@@ -1632,13 +1745,13 @@ class AioSandbox(Sandbox):
             return output, status
 
         if status == "running":
-            self._execution_outcome_uncertain.set()
-            notice = "Error: Sandbox command returned a non-terminal running status; command outcome is unknown and was not retried."
+            self._mark_command_outcome_uncertain()
+            notice = f"Error: Sandbox command returned a non-terminal running status; command outcome is unknown and was not retried. {_CHECK_COMMAND_EFFECTS}"
             output = f"{output}\n{notice}" if output else notice
             return output, status
 
         if status not in (None, "completed"):
-            self._execution_outcome_uncertain.set()
+            self._mark_command_outcome_uncertain()
             notice = self._unexpected_status_notice(status)
             output = f"{output}\n{notice}" if output else notice
             return output, status
@@ -1655,12 +1768,12 @@ class AioSandbox(Sandbox):
         started = time.monotonic()
         try:
             prepared = f"exec < /dev/null\nexport {COMMAND_OWNER_ENV}={scope.token}\n{command}"
-            response = self._client.bash.exec(command=prepared, session_id=session_id, env=env, async_mode=True, hard_timeout=timeout, request_options=self._bounded_cleanup_request_options())
+            response = self._command_receipt(self._client.bash.exec, command=prepared, session_id=session_id, env=env, async_mode=True, hard_timeout=timeout, request_options=self._bounded_cleanup_request_options())
             initial = response.data if response else None
             command_id = getattr(initial, "command_id", None)
             if not command_id:
                 self._command_cleanup_failed = True
-                raise RuntimeError("AIO did not return the bash command identity")
+                raise _UnreadableCommandReceipt("AIO did not return the bash command identity")
             stdout, stderr = [], []
             offset = stderr_offset = 0
             while True:
@@ -1668,14 +1781,24 @@ class AioSandbox(Sandbox):
                     self._stop_owned_processes(scope)
                     raise CommandScopeCancelled("Sandbox execution was cancelled")
                 if time.monotonic() - started >= timeout:
-                    self._client.bash.kill(session_id=session_id, signal="SIGKILL", request_options=self._bounded_cleanup_request_options())
+                    self._command_receipt(self._client.bash.kill, accepted=True, require_data=False, session_id=session_id, signal="SIGKILL", request_options=self._bounded_cleanup_request_options())
                     return self._render_bash_output("".join(stdout), "".join(stderr), 124, "timed_out", timeout)
-                response = self._client.bash.output(session_id=session_id, command_id=command_id, offset=offset, stderr_offset=stderr_offset, wait=True, wait_timeout=1, request_options=self._bounded_cleanup_request_options())
-                data = response.data if response else None
+                response = self._command_receipt(
+                    self._client.bash.output,
+                    accepted=True,
+                    session_id=session_id,
+                    command_id=command_id,
+                    offset=offset,
+                    stderr_offset=stderr_offset,
+                    wait=True,
+                    wait_timeout=1,
+                    request_options=self._bounded_cleanup_request_options(),
+                )
+                data = response.data
                 command_info = getattr(data, "command", None)
                 if command_info is None:
                     self._command_cleanup_failed = True
-                    raise RuntimeError("AIO bash command result is unavailable")
+                    raise _UnreadableCommandReceipt("AIO bash command result is unavailable")
                 stdout.append(data.stdout or "")
                 stderr.append(data.stderr or "")
                 status = command_info.status
@@ -1685,7 +1808,7 @@ class AioSandbox(Sandbox):
                     return self._render_bash_output("".join(stdout), "".join(stderr), command_info.exit_code, status, timeout)
                 if (data.stdout and data.offset is None) or (data.stderr and data.stderr_offset is None):
                     self._command_cleanup_failed = True
-                    raise RuntimeError("AIO bash output position is unavailable")
+                    raise _UnreadableCommandReceipt("AIO bash output position is unavailable")
                 # Empty polls may omit offsets; retain the last known positions.
                 offset = data.offset if data.offset is not None else offset
                 stderr_offset = data.stderr_offset if data.stderr_offset is not None else stderr_offset
@@ -1723,7 +1846,8 @@ class AioSandbox(Sandbox):
                     # Counting this call is what makes it abortable at all.
                     token = f"df-{uuid.uuid4().hex}"
                     with self._command_in_flight(None, token):
-                        result = self._client.bash.exec(
+                        result = self._command_receipt(
+                            self._client.bash.exec,
                             # /v1/bash keeps a subprocess stdin pipe open for writes.
                             # This fresh, released session is non-interactive, so close
                             # its default input before running the original script.

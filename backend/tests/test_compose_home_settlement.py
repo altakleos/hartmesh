@@ -140,7 +140,9 @@ def test_idle_workspace_releases_interrupted_write(compose, session, workload):
             },
         ).json()
         assert stopped["attempt"]["id"] == held["attempt"]["id"]
-        await_attempt(session, context, held["id"], {"cancelled"})
+        terminal = await_attempt(session, context, held["id"], {"cancelled", "failed", "succeeded"})["attempt"]
+        assert terminal["id"] == held["attempt"]["id"]
+        assert terminal["status"] == "cancelled", (terminal["status"], terminal.get("contained"))
         eligible = time.monotonic()
     expected_digest = hashlib.sha256(MARKER).hexdigest()
 

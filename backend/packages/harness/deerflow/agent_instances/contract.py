@@ -48,11 +48,17 @@ class Refusal(Exception):
         self.extra = extra
 
 
+WORKSPACE_OUTCOME_UNVERIFIED = "workspace-outcome-unverified"
+
+
 class ExecutionUnavailable(Refusal):
     reason = "execution-unavailable"
 
     def __init__(self, execution_reason: str | None):
-        super().__init__("Synths cannot run on this deployment right now.", execution_reason=execution_reason)
+        detail = "Synths cannot run on this deployment right now."
+        if execution_reason == WORKSPACE_OUTCOME_UNVERIFIED:
+            detail = "Work in this workspace was interrupted and the command outcome is unknown. Check the saved files or the affected service before running it again."
+        super().__init__(detail, execution_reason=execution_reason)
 
 
 class ResidentUnavailable(Refusal):

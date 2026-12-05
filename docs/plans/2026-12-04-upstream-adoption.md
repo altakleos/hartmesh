@@ -229,6 +229,11 @@ the implementation and test evidence.
   in URLs and checkpoints. The offline upgrade checks ownership before moving
   files and run history. Managed Spaces retain the case-sensitive ext4 layout.
   See the [upgrade procedure](../../backend/docs/THREAD_STORAGE_UPGRADE.md).
+- **Compose sandbox recovery (row 314, HartMesh .98).** Adapted the
+  distinction between an uncertain command receipt and a confirmed lost
+  container to HartMesh's ordinary conversation leases and synth resident
+  attachments. Later work requires current storage and ownership checks.
+  Commands with uncertain outcomes are never resubmitted by recovery.
 
 ## Earlier decisions revisited
 

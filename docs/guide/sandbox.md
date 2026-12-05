@@ -229,6 +229,28 @@ Local `grep` reports file permission and I/O failures as errors rather than
 successful empty or partial searches. Binary files and files that disappear
 during scanning remain excluded.
 
+A Compose shell or Bash command may finish before its reply reaches HartMesh.
+If the result says the outcome is unknown, check the saved output or the
+external service the command used before deciding whether to run it again.
+Recovery never resubmits that command. A later operation checks current access
+and the identity of the original workspace. A new conversation container can
+read its persisted workspace files. Changes in the old container's private
+filesystem last only for its lifetime.
+
+In the default Compose allowlist profile a lost primary container can leave a
+relay and networks behind. If recovery reports that it cannot verify cleanup,
+the operator can use `ai status` to inspect execution readiness and active
+runs, then review the Gateway logs. At a controlled Gateway restart, startup
+reconciles the Docker inventory with pending records and workspace claims.
+Resume when the Gateway reports readiness. Keep the original state available
+for inspection if custody is still unresolved. See the [Compose storage and
+agents guide](../../deploy/compose/README.md#storage-and-agents).
+
+A synth run is tied to its resident Home attachment. If that workspace becomes
+unavailable following a lost command response, the web notice reports the
+uncertain result. After the Home is available again, an authorized new run can
+inspect its saved files. The previous run keeps its original outcome.
+
 AIO sandboxes recycle after an uncertain implicit-shell outcome or session
 creation; a confirmed `hard_timeout` remains eligible for warm reuse. The Gateway
 waits for all execution and upload holders to finish, including command-session

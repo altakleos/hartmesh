@@ -529,7 +529,7 @@ class ResidentRegistry:
                 await self.settle(instance_id=instance_id, reason="start-failed", attachment_id=attachment_id, live_run_ids=frozenset(self.in_flight(instance_id)))
         finally:
             try:
-                if entry is not None:
+                if entry is not None and entry.attachment_id == attachment_id:
                     await self._recycle_if_idle(entry)
             finally:
                 self._drop_slot(home_id)

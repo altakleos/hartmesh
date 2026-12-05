@@ -478,19 +478,38 @@ class TestAioSandboxEnvInjection:
             "max_retries": 0,
         }
 
-    def test_env_path_retries_on_error_observation_signature(self, sandbox):
-        """The env path shares the legacy persistent-shell recovery contract: if
-        the (unlikely, fresh-session) corruption marker appears, the call is
-        retried rather than returned verbatim."""
+    def test_env_lost_receipt_is_not_replayed_with_the_original_secrets(self, sandbox):
         from deerflow.community.aio_sandbox.aio_sandbox import _ERROR_OBSERVATION_SIGNATURE
 
-        corrupted = SimpleNamespace(data=SimpleNamespace(stdout=_ERROR_OBSERVATION_SIGNATURE, stderr=None))
-        clean = SimpleNamespace(data=SimpleNamespace(stdout="recovered", stderr=None))
-        sandbox._client.bash.exec = MagicMock(side_effect=[corrupted, clean])
-        out = sandbox.execute_command("script", env={"TOK": "v"})
-        assert sandbox._client.bash.exec.call_count == 2
-        assert "recovered" in out
-        assert _ERROR_OBSERVATION_SIGNATURE not in out
+        bash = sandbox._client.bash
+        unreadable = SimpleNamespace(data=SimpleNamespace(stdout=_ERROR_OBSERVATION_SIGNATURE, stderr=None))
+        check_result = SimpleNamespace(data=SimpleNamespace(stdout="saved", exit_code=0, status="completed"))
+        bash.exec.side_effect = [unreadable, check_result]
+        out = sandbox.execute_command("original", env={"TOK": "first-value"})
+        assert "outcome is unknown" in out and "not retried" in out
+        assert "first-value" not in out and _ERROR_OBSERVATION_SIGNATURE not in out
+        bash.exec.assert_called_once()
+        original = bash.exec.call_args.kwargs
+        assert original["env"]["TOK"] == "first-value"
+        assert original["command"].splitlines()[-1] == "original"
+
+        assert sandbox.execute_command("check saved files", env={"TOK": "second-value"}) == "saved"
+        assert bash.exec.call_count == 2
+        check = bash.exec.call_args.kwargs
+        assert check["env"]["TOK"] == "second-value"
+        assert check["command"].splitlines()[-1] == "check saved files"
+        assert sandbox.command_outcome_uncertain
+        assert check["session_id"] != original["session_id"]
+        assert [call.args[0] for call in bash.close_session.call_args_list] == [original["session_id"], check["session_id"]]
+
+    def test_env_completed_output_can_contain_the_sdk_error_text(self, sandbox):
+        from deerflow.community.aio_sandbox.aio_sandbox import _ERROR_OBSERVATION_SIGNATURE
+
+        output = f"reported: {_ERROR_OBSERVATION_SIGNATURE}"
+        sandbox._client.bash.exec.return_value = SimpleNamespace(data=SimpleNamespace(stdout=output, stderr=None, exit_code=0, status="completed"))
+        assert sandbox.execute_command("show saved text", env={"TOK": "example"}) == output
+        sandbox._client.bash.exec.assert_called_once()
+        assert not sandbox.command_outcome_uncertain
 
     @pytest.mark.parametrize(
         ("retry_result", "expected_fragments", "expected_suffix"),
@@ -546,30 +565,21 @@ class TestAioSandboxEnvInjection:
             ),
         ],
     )
-    def test_env_error_observation_retry_returns_authoritative_outcome(
+    def test_env_missing_session_replacement_returns_its_command_outcome(
         self,
         sandbox,
         retry_result,
         expected_fragments,
         expected_suffix,
     ):
-        from deerflow.community.aio_sandbox.aio_sandbox import _ERROR_OBSERVATION_SIGNATURE
+        from agent_sandbox.core.api_error import ApiError
 
-        corrupted = SimpleNamespace(
-            data=SimpleNamespace(
-                stdout=f"corrupted: {_ERROR_OBSERVATION_SIGNATURE}",
-                stderr=None,
-                exit_code=0,
-                status="completed",
-            )
-        )
-        sandbox._client.bash.exec = MagicMock(side_effect=[corrupted, retry_result])
+        missing = ApiError(status_code=404, body={"message": "Session not found"})
+        sandbox._client.bash.exec.side_effect = [missing, retry_result]
 
-        out = sandbox.execute_command("unsafe-to-repeat", env={"X": "1"}, timeout=3)
+        out = sandbox.execute_command("produce result", env={"X": "1"}, timeout=3)
 
         assert sandbox._client.bash.exec.call_count == 2
-        assert "corrupted:" not in out
-        assert _ERROR_OBSERVATION_SIGNATURE not in out
         for expected_fragment in expected_fragments:
             assert expected_fragment in out
         if expected_suffix is not None:

@@ -371,6 +371,8 @@ def test_native_storage_gate_requires_resident_and_trim_cases():
     for name in (
         "test_agent_two_chats_use_one_qualified_home_with_real_aio_protocol",
         "test_host_containment_removes_the_real_container_and_the_next_run_attaches_afresh",
+        "test_compose_aio_recovers_stored_chat_without_replaying_interrupted_command[open]",
+        "test_compose_aio_recovers_stored_chat_without_replaying_interrupted_command[managed-allowlist]",
         "test_scheduled_trim_preserves_reserved_images_and_unprotected_control_loses_allocation",
         "test_prepare_restores_a_trimmed_image_and_keeps_its_files",
         "test_a_real_partial_set_goes_and_the_owner_can_start_again",
@@ -378,6 +380,7 @@ def test_native_storage_gate_requires_resident_and_trim_cases():
         "test_a_real_leftover_is_removed_by_the_census[relay-and-networks]",
     ):
         assert repr(name) in source
+    assert "tests/test_compose_sandbox_recovery_docker.py" in source
     assert "len(names) == len(set(names))" in source
     assert 'tree.findall(".//skipped")' in source
 
