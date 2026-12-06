@@ -267,7 +267,6 @@ export interface Translations {
     | "delegateSuggestion"
     | "edit"
     | "empty"
-    | "error"
     | "high"
     | "history"
     | "input"

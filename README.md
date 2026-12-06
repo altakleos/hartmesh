@@ -194,7 +194,9 @@ decides, accepts and answers the synth's questions. An assignment names files of
 synth's library, of its assignments or of the designated Company shared folder. Files of a conversation
 are copied to it when it is given from there.
 
-The Work page separates progress, blockers, execution attempts and human review.
+Use **Add assignment** to save a new assignment and **Save assignment** to
+apply changes to an existing one. The Assignments tab separates progress,
+blockers, execution history and human review.
 A reviewer’s request-for-changes note stays in later attempts’ context until the
 result is accepted or the assignment is cancelled or reopened.
 In an agent bot, Start on an assignment awaiting review opens the current full

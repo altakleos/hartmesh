@@ -63,7 +63,7 @@ export function createEnUS(product: string): Translations {
       closed: "Closed",
       back: "Previous",
       next: "Next",
-      openWork: "Open Work",
+      openWork: "Open the assignment",
       file: "Existing file reference",
       space: "Space",
       path: "Relative file path",
@@ -73,7 +73,7 @@ export function createEnUS(product: string): Translations {
       unchecked: "Current file contents are unchecked.",
       noAssessment: (name) =>
         `The reply is saved. To let ${name} use it, open the assignment and press Resume.`,
-      outcome: "Submitted outcome statement",
+      outcome: "Reported outcome statement",
       state: "Request state",
       activity: "Last activity",
       sources: "Source references",
@@ -168,10 +168,10 @@ export function createEnUS(product: string): Translations {
       criteria: "Success criteria",
       priority: "Priority",
       due: "Due (local time; nothing starts by itself)",
-      delegate: "Delegate Work",
+      delegate: "Add assignment",
       sharedNotice: (name) =>
         `Everyone ${name} is shared with can see every assignment, with its notes, questions, answers, results and files. Write only what you mean to share.`,
-      empty: "No Work records yet.",
+      empty: "No assignments yet.",
       open: "Open",
       blocked: "Blocked",
       submitted: "Ready for review",
@@ -185,7 +185,7 @@ export function createEnUS(product: string): Translations {
       save: "Save assignment",
       cancelEdit: "Discard draft",
       cancel: "Withdraw assignment",
-      reopen: "Reopen Work",
+      reopen: "Reopen assignment",
       changes_requested: "Request changes",
       reconcile_mandate: "Confirm for the updated brief",
       accept: "Accept outcome statement",
@@ -211,12 +211,10 @@ export function createEnUS(product: string): Translations {
       history: "History",
       previous: "Previous page",
       next: "Next page",
-      refresh: "Refresh Work",
+      refresh: "Refresh assignments",
       retry: "Retry same request",
       unconfirmed:
         "The request outcome is unconfirmed. Retry the same request to recover its recorded result.",
-      error:
-        "Work operation failed. Review the current record before retrying.",
       progress: "Progress",
       nextAction: "Next action",
       lastActivity: "Last activity",
@@ -932,7 +930,7 @@ export function createEnUS(product: string): Translations {
       },
       work: {
         privateAttempt:
-          "This attempt ran in a conversation before assignments had their own. Only the people in that conversation can open it.",
+          "This work was done in a conversation before assignments had their own. Only the people in that conversation can open it.",
         sourceBeforeUpgrade: (owner) =>
           `This file is from before the upgrade. Ask ${owner} to save it to the library.`,
         sourceBeforeUpgradeOwnerless: (name) =>

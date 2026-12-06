@@ -8,7 +8,7 @@ import { synthDetail } from "../fixtures/synth";
 
 import { mockLangGraphAPI } from "./utils/mock-api";
 
-test("a human reply starts no run; Open Work selects the exact assignment for explicit Resume", async ({
+test("a human reply starts no run; Open the assignment selects the exact assignment for explicit Resume", async ({
   page,
 }) => {
   mockLangGraphAPI(page);
@@ -214,7 +214,9 @@ test("a human reply starts no run; Open Work selects the exact assignment for ex
     page.getByText("Use the installation guide.", { exact: true }),
   ).toBeVisible();
   expect(activations).toBe(0);
-  await page.getByRole("link", { name: "Open Work", exact: true }).click();
+  await page
+    .getByRole("link", { name: "Open the assignment", exact: true })
+    .click();
   await expect(page).toHaveURL(
     new RegExp(`instance=${instance}&tab=work&work=${work}`),
   );

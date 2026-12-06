@@ -143,7 +143,7 @@ test("Work delegation requires separate activation, retries exactly and retains 
     .getByLabel("Success criteria", { exact: true })
     .fill("Explain verified gaps");
   await page
-    .getByRole("button", { name: "Delegate Work", exact: true })
+    .getByRole("button", { name: "Add assignment", exact: true })
     .click();
   await page
     .getByRole("button", { name: "Retry same request", exact: true })
