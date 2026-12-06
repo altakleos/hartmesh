@@ -38,8 +38,14 @@ export async function WorkspaceContent({
 
   return (
     <QueryClientProvider>
-      <GatewayOfflineBanner gatewayUnavailable={gatewayUnavailable} />
-      <WorkspaceSessionGate route={children}>
+      <GatewayOfflineBanner
+        gatewayUnavailable={gatewayUnavailable}
+        showSupport
+      />
+      <WorkspaceSessionGate
+        route={children}
+        gatewayUnavailable={gatewayUnavailable}
+      >
         <FileActionLifetimeProvider>
           <HomeFileTransferProvider>
             <ExtensionPageBootstrap />

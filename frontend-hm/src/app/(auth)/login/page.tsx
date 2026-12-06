@@ -221,7 +221,7 @@ export default function LoginPage() {
   const actualTheme = theme === "system" ? resolvedTheme : theme;
 
   return (
-    <div className="bg-background relative flex min-h-screen items-center justify-center overflow-x-hidden overflow-y-auto">
+    <div className="bg-background relative flex flex-1 items-center justify-center overflow-x-hidden p-4">
       <FlickeringGrid
         className={
           identity?.mode === "configured"

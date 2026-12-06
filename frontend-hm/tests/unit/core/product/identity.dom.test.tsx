@@ -1,7 +1,14 @@
 import { afterEach, expect, rs, test } from "@rstest/core";
-import { cleanup, render, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
 
-rs.mock("next/navigation", () => ({ usePathname: () => "/workspace" }));
+const route = rs.hoisted(() => ({ pathname: "/workspace" }));
+rs.mock("next/navigation", () => ({ usePathname: () => route.pathname }));
 rs.mock("@/core/auth/AuthProvider", () => ({ useAuth: () => ({}) }));
 const aboutState = rs.hoisted(() => ({
   answered: true,
@@ -46,8 +53,10 @@ rs.mock("@/components/ui/sidebar", () => ({
 }));
 rs.mock("@/env", () => ({ env: {} }));
 
+import RootRouteError from "@/app/error";
 import { AboutSettingsPage } from "@/components/workspace/settings/about-settings-page";
 import { WorkspaceHeader } from "@/components/workspace/workspace-header";
+import { WorkspaceSessionGate } from "@/components/workspace/workspace-session-gate";
 import type { FeaturesResponse } from "@/core/features";
 import { useBranding, useDocumentTitle } from "@/core/features/hooks";
 import { useProductName } from "@/core/i18n/context";
@@ -95,10 +104,80 @@ function Surface() {
 }
 afterEach(() => {
   cleanup();
+  route.pathname = "/workspace";
   document.title = "";
   aboutState.answered = true;
   aboutState.error = false;
   aboutState.markdown = undefined;
+});
+
+test("a loading workspace offers support after five seconds", () => {
+  rs.useFakeTimers();
+  route.pathname = "/workspace/chats/new";
+  try {
+    const tree = (gatewayUnavailable: boolean) => (
+      <RuntimeProductProvider snapshot={profile("One")} initialLocale="en-US">
+        <WorkspaceSessionGate
+          route={null}
+          gatewayUnavailable={gatewayUnavailable}
+        >
+          <p>Private workspace</p>
+        </WorkspaceSessionGate>
+      </RuntimeProductProvider>
+    );
+    const view = render(tree(false));
+    expect(screen.getByText("Loading workspace")).toBeTruthy();
+    void act(() => rs.advanceTimersByTime(4999));
+    expect(
+      screen.queryByRole("link", { name: "Example Provider One support" }),
+    ).toBeNull();
+    void act(() => rs.advanceTimersByTime(1));
+    expect(
+      screen
+        .getByRole("link", { name: "Example Provider One support" })
+        .getAttribute("href"),
+    ).toBe("https://support.example.test/One");
+    view.rerender(tree(true));
+    view.rerender(tree(false));
+    expect(
+      screen.queryByRole("link", { name: "Example Provider One support" }),
+    ).toBeNull();
+    view.unmount();
+    expect(rs.getTimerCount()).toBe(0);
+  } finally {
+    rs.useRealTimers();
+  }
+});
+
+test("the layout error presents generic recovery without an identity context", () => {
+  const retry = rs.fn();
+  render(<RootRouteError retry={retry} />);
+  expect(
+    screen.getByRole("heading", { name: "Page unavailable" }),
+  ).toBeTruthy();
+  expect(screen.getByText("This page could not load.")).toBeTruthy();
+  expect(screen.queryByRole("link", { name: /support/i })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  expect(retry).toHaveBeenCalledTimes(1);
+});
+
+test("provider attribution uses the selected locale", () => {
+  render(
+    <RuntimeProductProvider snapshot={profile("One")} initialLocale="zh-CN">
+      <ProviderIdentity />
+    </RuntimeProductProvider>,
+  );
+  const link = screen.getByRole("link", { name: "Example Provider One 支持" });
+  expect(link.textContent).toBe("服务与支持：Example Provider One");
+});
+
+test("default identity does not supply public provider attribution", () => {
+  render(
+    <RuntimeProductProvider snapshot={DEFAULT_IDENTITY} initialLocale="en-US">
+      <ProviderIdentity />
+    </RuntimeProductProvider>,
+  );
+  expect(screen.queryByRole("link")).toBeNull();
 });
 
 test.each(["One", "Two"])("complete public identity for %s", (number) => {

@@ -171,7 +171,7 @@ export default function SetupPage() {
 
   if (mode === "loading") {
     return (
-      <div className="flex min-h-screen items-center justify-center">
+      <div className="flex flex-1 items-center justify-center">
         <p className="text-muted-foreground text-sm">Loading…</p>
       </div>
     );
@@ -179,7 +179,7 @@ export default function SetupPage() {
 
   if (mode === "unavailable") {
     return (
-      <div className="flex min-h-screen items-center justify-center px-4">
+      <div className="flex flex-1 items-center justify-center px-4">
         <div className="w-full max-w-md space-y-4 text-center">
           <div>
             <h1 className="text-xl font-semibold">
@@ -215,7 +215,7 @@ export default function SetupPage() {
   // ── Admin initialization form ──────────────────────────────────────
   if (mode === "init_admin") {
     return (
-      <div className="bg-background flex min-h-screen items-center justify-center">
+      <div className="bg-background relative flex flex-1 items-center justify-center p-4">
         <FlickeringGrid
           className={
             identity?.mode === "configured"
@@ -297,7 +297,7 @@ export default function SetupPage() {
   // with a one-time password: the same form, in words that fit each.
   const addedPerson = user?.system_role !== "admin";
   return (
-    <div className="bg-background flex min-h-screen items-center justify-center">
+    <div className="bg-background relative flex flex-1 items-center justify-center p-4">
       <FlickeringGrid
         className={
           identity?.mode === "configured"

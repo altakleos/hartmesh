@@ -1938,6 +1938,18 @@ export function createZhCN(product: string): Translations {
       chats: "对话",
     },
 
+    blocking: {
+      supportLine: (provider) => `服务与支持：${provider}`,
+      supportName: (provider) => `${provider} 支持`,
+      loadingWorkspace: "正在加载工作区",
+      notFoundTitle: "未找到页面",
+      notFoundMessage: "此地址无法打开页面。",
+      goToStart: "返回首页",
+      errorTitle: "页面暂不可用",
+      errorMessage: "无法加载此页面。",
+      retry: "重试",
+    },
+
     // Workspace
     workspace: {
       contactSupport: "联系支持",

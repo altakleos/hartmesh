@@ -9,9 +9,11 @@ import {
 } from "react";
 
 import type { Locale } from "@/core/i18n";
-import { I18nProvider } from "@/core/i18n/context";
+import { I18nContext, I18nProvider } from "@/core/i18n/context";
+import { enUS } from "@/core/i18n/locales/en-US";
 
 import { IDENTITY_UNAVAILABLE, type ProductIdentity } from "./identity";
+import { ProviderSupportLink } from "./support-link";
 
 const ProductContext = createContext<ProductIdentity | null>(null);
 export const useProductIdentity = () => useContext(ProductContext);
@@ -71,32 +73,12 @@ export function RuntimeProductProvider({
   );
 }
 
-/** Full provider attribution on entry, setup and product information. */
 export function ProviderIdentity() {
   const identity = useProductIdentity();
-  if (identity?.mode !== "configured") return null;
-  const provider = identity.provider;
-  return (
-    <a
-      href={provider.support_url}
-      target="_blank"
-      rel="noopener noreferrer"
-      referrerPolicy="no-referrer"
-      aria-label={`${provider.name} support`}
-      className="flex max-w-full items-center gap-2 rounded bg-white p-2 text-sm text-black underline"
-    >
-      <img
-        src={provider.logo}
-        alt=""
-        width={24}
-        height={24}
-        className="size-6 object-contain"
-      />
-      <span className="min-w-0 wrap-anywhere">
-        Service and support: <bdi>{provider.name}</bdi>
-      </span>
-    </a>
-  );
+  const copy = (useContext(I18nContext)?.t ?? enUS).blocking;
+  return identity?.mode === "configured" ? (
+    <ProviderSupportLink provider={identity.provider} copy={copy} />
+  ) : null;
 }
 
 export function ProductLogo() {

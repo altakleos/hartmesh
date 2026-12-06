@@ -60,6 +60,9 @@ no customer-facing storage notice exposes byte capacities or pool terminology.
    Provider support can use the authenticated response's `branding.provider`.
    Workspace text uses the product identity. The document title suffix uses the
    public product name after feature discovery has answered.
+   Blocking pages use public provider identity. The workspace's initial-session
+   warning shows support immediately, and the loading gate offers it after five
+   seconds. Route errors keep the group identity when its layout mounted.
    Successful key save/removal invalidates models while the workspace is active,
    even after Settings closes. Test key never persists credentials; draft/editor
    changes retire probes, and unmount retires probes, status/history and UI
