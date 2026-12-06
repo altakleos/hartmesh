@@ -75,7 +75,7 @@ def terminal(bundle, person, job, token, *, interrupted=False):
         item = person.request("GET", path + "/items/" + str(row["position"])).json()
         assert row["id"] == item["id"] and item["attempt"] == attempt and item["status"] == "succeeded" and item["report"] == report
         job["items"].append({k: row[k] for k in ("id", "attempt", "model_name", "token_usage", "status")})
-        assert sum((row["token_usage"] or {}).values()) > 0
+        assert row["token_usage"]["total_tokens"] > 0
     if interrupted or job["kind"] == "replacement":
         keys = "native-batch-followup:" + job["id"]
         observed = bundle.psql(f"SELECT run_id FROM runs WHERE thread_id={sql(job['thread'])} AND idempotency_key IN ({sql(keys)},{sql(keys + ':replacement')})")
