@@ -1642,6 +1642,18 @@ export interface Translations {
     chats: string;
   };
 
+  blocking: {
+    supportLine: (provider: string) => string;
+    supportName: (provider: string) => string;
+    loadingWorkspace: string;
+    notFoundTitle: string;
+    notFoundMessage: string;
+    goToStart: string;
+    errorTitle: string;
+    errorMessage: string;
+    retry: string;
+  };
+
   // Workspace
   workspace: {
     settingsAndMore: string;

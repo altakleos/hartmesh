@@ -41,7 +41,10 @@ export default defineConfig({
           command: "node tests/fixtures/product-gateway.mjs",
           url: `${productGatewayURL}/api/v1/auth/product-identity`,
           reuseExistingServer: !process.env.CI,
-          env: { E2E_PRODUCT_GATEWAY_PORT: productGatewayPort },
+          env: {
+            E2E_PRODUCT_GATEWAY_PORT: productGatewayPort,
+            E2E_CONFIGURED_PRODUCT_IDENTITY: "1",
+          },
         },
         {
           command: `pnpm build && pnpm exec next start -p ${frontendPort}`,

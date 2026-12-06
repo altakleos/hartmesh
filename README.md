@@ -5776,6 +5776,8 @@ remains authenticated.
 
 The sidebar shows only the product’s branding. Its logo stays at the top.
 The default **Settings and more → About** panel includes provider support.
+When public product identity is configured, the support link also appears on
+sign-in, setup, and blocking workspace or page errors.
 Operators can [replace the About content](docs/RUNTIME_PRODUCT_IDENTITY.md#operator-authored-about)
 with their own Markdown.
 The browser tab uses the product name. Authenticated workspace content reads the

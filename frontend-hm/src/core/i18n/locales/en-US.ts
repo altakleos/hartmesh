@@ -2079,6 +2079,18 @@ export function createEnUS(product: string): Translations {
       chats: "Chats",
     },
 
+    blocking: {
+      supportLine: (provider) => `Service and support: ${provider}`,
+      supportName: (provider) => `${provider} support`,
+      loadingWorkspace: "Loading workspace",
+      notFoundTitle: "Page not found",
+      notFoundMessage: "This address does not open a page.",
+      goToStart: "Go to the start",
+      errorTitle: "Page unavailable",
+      errorMessage: "This page could not load.",
+      retry: "Try again",
+    },
+
     // Workspace
     workspace: {
       contactSupport: "Contact support",

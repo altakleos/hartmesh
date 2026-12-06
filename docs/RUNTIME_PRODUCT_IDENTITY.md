@@ -109,6 +109,9 @@ return HTTP 503. The frontend validates one bounded response (2 MiB maximum,
 auth-request deadline) per server request.
 
 Sign-in/setup show the product and an explicitly public provider support control.
+The same support link appears on missing pages, on page-render errors with a
+known identity, and when the workspace opens with an unreadable session. The
+workspace also offers support after five seconds of loading the session.
 The authenticated sidebar shows the product mark and name. The default
 **Settings and more → About** panel identifies the product, shows the
 provider support link, and gives the **HartMesh component version**.

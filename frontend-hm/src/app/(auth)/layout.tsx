@@ -56,7 +56,7 @@ export default async function AuthLayout({
       // previously locked users out without any logout/retry capability.
       content = (
         <GatewayOfflineFallback renderBanner>
-          <div className="flex h-screen flex-col items-center justify-center gap-4">
+          <div className="flex flex-1 flex-col items-center justify-center gap-4 p-4">
             <p className="text-muted-foreground">
               Service temporarily unavailable.
             </p>
@@ -72,13 +72,15 @@ export default async function AuthLayout({
 
   return (
     <RuntimeProductProvider initialLocale={locale} snapshot={snapshot}>
-      <div className="fixed top-4 left-4 z-10">
-        <ProductLogo />
+      <div className="flex min-h-dvh flex-col">
+        <div className="px-4 pt-4 empty:hidden">
+          <ProductLogo />
+        </div>
+        <div className="flex min-w-0 flex-1 flex-col">{content}</div>
+        <div className="flex justify-end px-4 pb-4 empty:hidden">
+          <ProviderIdentity />
+        </div>
       </div>
-      <div className="fixed right-4 bottom-4 z-10">
-        <ProviderIdentity />
-      </div>
-      {content}
     </RuntimeProductProvider>
   );
 }
