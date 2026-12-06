@@ -112,6 +112,7 @@ async function setup(page: Page, supports = true, emptyThread = false) {
           : {}),
         agents_api: { enabled: true },
         agent_instances: { enabled: false },
+        branding: { company_name: "Example Services Co." },
         file_browser: {
           versions: [1],
           storage_mode: "ordinary",
@@ -365,12 +366,25 @@ for (const hasUndo of [true, false]) {
     const dialog = page.getByRole("dialog", {
       name: "Share conversation with everyone",
     });
+    await expect(
+      dialog.getByText(
+        "Everyone at the company can read this copy and its files.",
+      ),
+    ).toBeVisible();
+    await expect(
+      dialog.getByText(
+        "After sharing, everyone with access to Company shared at the company can read these messages and open these files.",
+      ),
+    ).toBeVisible();
+    await expect(dialog).not.toContainText("Example Services Co.");
     await expect(dialog).toContainText("2 messages");
     await expect(dialog).toContainText(/outside.*Export/);
     await expect(dialog).toContainText("17 byte");
     await expect(dialog).toContainText("Also named other/report.pdf");
     await dialog.getByRole("button", { name: "Share", exact: true }).click();
-    await expect(page.getByText(/Shared with everyone at/)).toBeVisible();
+    await expect(
+      page.getByText("Shared with everyone at the company, in Conversations."),
+    ).toBeVisible();
     expect(writes).toEqual([
       { thread_id: MOCK_THREAD_ID, snapshot: "a".repeat(64) },
     ]);

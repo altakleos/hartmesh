@@ -695,7 +695,6 @@ export default function ChatPage() {
                       <ShareConversationTrigger
                         canExport={canExportTranscript(thread.messages.length)}
                         thread={threadId}
-                        company={branding.companyName}
                       />
                     )}
                   <ExportTrigger threadId={threadId} />

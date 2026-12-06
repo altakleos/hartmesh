@@ -1649,7 +1649,6 @@ export interface Translations {
     providerSupport: (providerName: string) => string;
     about: string;
     /** About, for a workspace that carries a company's name. */
-    aboutCompany: (companyName: string) => string;
     logout: string;
     gatewayUnavailable: string;
     gatewayUnavailableRetrying: string;
@@ -1923,7 +1922,6 @@ export interface Translations {
     title: string;
     description: string;
     /** The same line in a company's workspace, which is not the product's to describe. */
-    descriptionForCompany: string;
     sections: {
       account: string;
       appearance: string;
@@ -2504,8 +2502,6 @@ export interface Translations {
       chatTitle: string;
       chatBody: string;
       /** For a tenant with a company name, which the product's name does not replace here. */
-      companyTitle: string;
-      companyBody: string;
       later: string;
     };
     sidebar: {

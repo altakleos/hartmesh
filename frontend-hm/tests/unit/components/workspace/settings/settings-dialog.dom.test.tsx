@@ -27,7 +27,6 @@ const channels = rs.hoisted(() => ({
 rs.mock("@/core/features", () => ({
   useDeveloperSurfacesVisible: () => presentation.developerSurfacesVisible,
   useWorkspacePresentation: () => ({ isLoading: presentation.isLoading }),
-  useBranding: () => ({ companyName: null, isLoading: false }),
   useAgentInstances: () => ({
     known: presentation.agentsKnown,
     enabled: true,

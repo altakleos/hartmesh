@@ -1,10 +1,7 @@
 import { APP_VERSION } from "@/version";
 
 /**
- * What About says: whose workspace this is -- the tenant's company when the
- * bundle names one, else the deployment's product name -- and the version
- * someone supporting them will ask for. Nothing else: no framework story, no
- * links elsewhere.
+ * The built-in About text shows the product name and version.
  */
 export function aboutMarkdown(
   name: string,

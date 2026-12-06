@@ -6,14 +6,26 @@ const featureState = rs.hoisted(() => ({
   companyName: "Example Customer",
 }));
 rs.mock("@tanstack/react-query", () => ({
-  useQuery: () => ({
-    data: featureState.answered
-      ? { companyName: featureState.companyName, hasLogo: true }
-      : undefined,
-  }),
+  useQuery: ({
+    select,
+  }: {
+    select: (features: FeaturesResponse) => unknown;
+  }) => {
+    const branding = {
+      company_name: featureState.companyName,
+      has_logo: true,
+      provider: {},
+    };
+    return {
+      data: featureState.answered
+        ? select({ agents_api: { enabled: true }, branding })
+        : undefined,
+    };
+  },
 }));
 rs.mock("@/core/auth/AuthProvider", () => ({ useAuth: () => ({}) }));
 
+import type { FeaturesResponse } from "@/core/features/api";
 import { useDocumentTitle } from "@/core/features/hooks";
 import { useProductName } from "@/core/i18n/context";
 import { RuntimeProductProvider } from "@/core/product/context";
@@ -91,8 +103,8 @@ describe("useDocumentTitle", () => {
       view.rerender(tree("Chats"));
       expect(document.title).toBe(`Chats - ${identity.name}`);
       featureState.companyName = "Another Customer";
-      view.rerender(tree("My files"));
-      expect(document.title).toBe(`My files - ${identity.name}`);
+      view.rerender(tree("Files"));
+      expect(document.title).toBe(`Files - ${identity.name}`);
     },
   );
 });

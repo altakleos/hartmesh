@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import type { ReactNode } from "react";
 
 rs.mock("@/components/workspace/connections/attention", () => ({
   ConnectionAttention: () => null,
@@ -8,14 +10,21 @@ const staticMode = rs.hoisted(() => ({ value: false }));
 rs.mock("@/core/static-mode", () => ({
   isStaticWebsiteOnly: () => staticMode.value,
 }));
-const branding = rs.hoisted(() => ({
-  companyName: null as string | null,
-  providerName: null as string | null,
-  supportURL: null as string | null,
+const features = {
+  agents_api: { enabled: true },
+  branding: {
+    company_name: "Customer",
+    provider: {
+      display_name: null as string | null,
+      support_url: null as string | null,
+    },
+  },
+};
+rs.mock("@/core/auth/AuthProvider", () => ({
+  useAuth: () => ({ user: null }),
 }));
-rs.mock("@/core/features", () => ({
-  useBranding: () => branding,
-  useFeatures: () => ({ data: null }),
+rs.mock("@/core/api/fetcher", () => ({
+  fetch: async () => Response.json(features),
 }));
 // The dialog has its own tests; here only whether the menu opens it.
 rs.mock("@/components/workspace/account-export-dialog", () => ({
@@ -31,13 +40,24 @@ import { enUS } from "@/core/i18n/locales";
 
 const t = enUS.accountExport;
 
+const clients = new Set<QueryClient>();
+
+function renderWithFeatures(children: ReactNode) {
+  const client = new QueryClient();
+  clients.add(client);
+  client.setQueryData(["features", null, null], features);
+  return render(
+    <QueryClientProvider client={client}>
+      <I18nProvider initialLocale="en-US">{children}</I18nProvider>
+    </QueryClientProvider>,
+  );
+}
+
 async function openMenu() {
-  render(
-    <I18nProvider initialLocale="en-US">
-      <SidebarProvider>
-        <WorkspaceNavMenu />
-      </SidebarProvider>
-    </I18nProvider>,
+  renderWithFeatures(
+    <SidebarProvider>
+      <WorkspaceNavMenu />
+    </SidebarProvider>,
   );
   const trigger = await screen.findByRole("button", { name: /settings/i });
   fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false });
@@ -47,9 +67,10 @@ async function openMenu() {
 afterEach(() => {
   cleanup();
   staticMode.value = false;
-  branding.companyName = null;
-  branding.providerName = null;
-  branding.supportURL = null;
+  clients.forEach((client) => client.clear());
+  clients.clear();
+  features.branding.provider.display_name = null;
+  features.branding.provider.support_url = null;
 });
 
 describe("the menu's Download all my data", () => {
@@ -67,9 +88,8 @@ describe("the menu's Download all my data", () => {
 });
 
 it("keeps About in the menu and provider support off the sidebar", async () => {
-  branding.companyName = "Customer";
-  branding.providerName = "Hosting";
-  branding.supportURL = "https://help.example.test/";
+  features.branding.provider.display_name = "Hosting";
+  features.branding.provider.support_url = "https://help.example.test/";
   await openMenu();
   expect(screen.getByRole("menuitem", { name: "About HartMesh" })).toBeTruthy();
   expect(
@@ -84,26 +104,20 @@ describe("provider support in About", () => {
   ] as const)(
     "opens the configured destination with provider name %s",
     (provider, name) => {
-      branding.providerName = provider;
-      branding.supportURL = "https://help.example.test/";
-      render(
-        <I18nProvider initialLocale="en-US">
-          <AboutSettingsPage />
-        </I18nProvider>,
-      );
+      features.branding.provider.display_name = provider;
+      features.branding.provider.support_url = "https://help.example.test/";
+      renderWithFeatures(<AboutSettingsPage />);
       const link = screen.getByRole("link", { name });
-      expect(link.getAttribute("href")).toBe(branding.supportURL);
+      expect(link.getAttribute("href")).toBe(
+        features.branding.provider.support_url,
+      );
       expect(link.getAttribute("target")).toBe("_blank");
       expect(link.getAttribute("rel")).toBe("noopener noreferrer");
       expect(link.getAttribute("referrerpolicy")).toBe("no-referrer");
     },
   );
   it("omits the link when no destination is configured", () => {
-    render(
-      <I18nProvider initialLocale="en-US">
-        <AboutSettingsPage />
-      </I18nProvider>,
-    );
+    renderWithFeatures(<AboutSettingsPage />);
     expect(screen.queryByRole("link")).toBeNull();
   });
 });

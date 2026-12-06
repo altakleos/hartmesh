@@ -57,9 +57,9 @@ no customer-facing storage notice exposes byte capacities or pool terminology.
    optional capabilities stay disabled, developer screens stay available, and
    Agents API keeps its last-known fallback. Do not split the transport cache
    by selected field or introduce a module-global feature cache.
-   Workspace branding text and optional tenant support use the branding fields
-   of this authenticated response. The document title suffix uses the public
-   product name after feature discovery has answered.
+   Provider support can use the authenticated response's `branding.provider`.
+   Workspace text uses the product identity. The document title suffix uses the
+   public product name after feature discovery has answered.
    Successful key save/removal invalidates models while the workspace is active,
    even after Settings closes. Test key never persists credentials; draft/editor
    changes retire probes, and unmount retires probes, status/history and UI

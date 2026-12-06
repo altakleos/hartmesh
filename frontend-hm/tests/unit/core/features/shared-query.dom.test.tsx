@@ -36,6 +36,10 @@ const response = {
     company_name: "  Example Company  ",
     colors: { primary: "#123456", secondary: "invalid" },
     has_logo: true,
+    provider: {
+      display_name: "Example Hosting",
+      support_url: "https://support.example.test/",
+    },
   },
   ui: {
     profile: "business",
@@ -132,12 +136,8 @@ describe("shared feature discovery", () => {
     await waitFor(() => expect(state().branding.isLoading).toBe(false));
     expect(state()).toEqual({
       branding: {
-        companyName: "Example Company",
-        primary: "#123456",
-        secondary: null,
-        hasLogo: true,
-        providerName: null,
-        supportURL: null,
+        providerName: "Example Hosting",
+        supportURL: "https://support.example.test/",
         isLoading: false,
       },
       browser: { enabled: true, isLoading: false },
@@ -166,10 +166,6 @@ describe("shared feature discovery", () => {
     render(<App client={newClient()} />);
     await waitFor(() => expect(state().branding.isLoading).toBe(false));
     expect(state().branding).toEqual({
-      companyName: null,
-      primary: null,
-      secondary: null,
-      hasLogo: false,
       providerName: null,
       supportURL: null,
       isLoading: false,
@@ -208,7 +204,7 @@ describe("shared feature discovery", () => {
     mockedFetch.mockImplementation(async () => Response.json(response));
     app.rerender(<App client={client} />);
     await waitFor(() =>
-      expect(state().branding.companyName).toBe("Example Company"),
+      expect(state().branding.providerName).toBe("Example Hosting"),
     );
     expect(mockedFetch).toHaveBeenCalledTimes(4);
     expect(state().developer).toBe(false);
@@ -219,14 +215,14 @@ describe("shared feature discovery", () => {
     mockedFetch.mockImplementation(async () => Response.json(response));
     const app = render(<App client={client} />);
     await waitFor(() =>
-      expect(state().branding.companyName).toBe("Example Company"),
+      expect(state().branding.providerName).toBe("Example Hosting"),
     );
     app.rerender(<App client={client} show={false} />);
     mockedFetch.mockRejectedValue(new Error("Offline"));
     app.rerender(<App client={client} />);
     await waitFor(() => expect(mockedFetch).toHaveBeenCalledTimes(4));
     await waitFor(() => expect(client.isFetching()).toBe(0));
-    expect(state().branding.companyName).toBe("Example Company");
+    expect(state().branding.providerName).toBe("Example Hosting");
     expect(state().browser.enabled).toBe(true);
     expect(state().developer).toBe(false);
 
@@ -234,7 +230,7 @@ describe("shared feature discovery", () => {
     mockedFetch.mockClear();
     render(<App client={newClient()} />);
     await waitFor(() => expect(state().presentation.isLoading).toBe(false));
-    expect(state().branding.companyName).toBeNull();
+    expect(state().branding.providerName).toBeNull();
     expect(state().branding.isLoading).toBe(true);
     expect(state().agents).toEqual({ enabled: false, isLoading: false });
     expect(state().developer).toBe(true);
