@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.2.0+hartmesh.103] - 2026-12-06
+
+### Workspace
+
+- Find My files and Company shared under the same Files title and breadcrumb.
+  The conversation dialog says “Share conversation with everyone.”
+- Workspace text uses the configured product identity. Company-wide sharing
+  refers to everyone at the company.
+- Reach the configured provider's support from blocked session, missing-page,
+  and page-load error screens.
+- Create, reopen, and review synth assignments with consistent assignment
+  labels. Next action explains when a follow-up awaits a start or interrupted
+  work needs review.
+- An open workspace reports a server outage and briefly confirms recovery.
+  The conversation stays open and the draft stays in the composer.
+
+### Schema changes
+
+No database schema changes since v2.2.0+hartmesh.102.
+
 ## [2.2.0+hartmesh.102] - 2026-12-06
 
 ### Synth library uploads
