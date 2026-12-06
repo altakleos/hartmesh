@@ -254,10 +254,11 @@ def verify_copies(session, agent, actual, digest):
     assert hashlib.sha256(session.request("GET", url, params={"path": actual}).content).hexdigest() == digest
 
 
-def check_library_upload_sizes(bundle, page, agent, scratch, observations):
+def check_library_upload_sizes(bundle, user, page, agent, scratch, observations):
     from playwright.sync_api import expect
 
-    endpoint = f"/api/agent-instances/{agent['id']}/home/operations/content"
+    operations = f"/api/agent-instances/{agent['id']}/home/operations"
+    endpoint = operations + "/content"
     browse(page, bundle.url, location(agent), TITLE)
     picker = page.locator('input[type="file"]').first
     for size_kib in (512, 2048, 61440):
@@ -275,10 +276,11 @@ def check_library_upload_sizes(bundle, page, agent, scratch, observations):
             logs = bundle.run("logs", "--no-color", "--no-log-prefix", service).stdout
             row[service] = [int(match) for match in re.findall(rf'"PUT {endpoint}\?[^ "\n]*operation_id={operation}[^ "\n]* HTTP/1\.[01]" (\d{{3}})', logs)]
         if response.ok:
-            receipt = response.json()
+            status = user.request("GET", f"{operations}/{operation}").json()
+            receipt = status.get("file", {})
             with path.open("rb") as source:
                 digest = hashlib.file_digest(source, "sha256").hexdigest()
-            row["saved"] = receipt["size"] == size_bytes and receipt["sha256"] == digest
+            row["saved"] = status["status"] == "complete" and receipt["size"] == size_bytes and receipt["sha256"] == digest
     oversized = scratch / "library-66-mib.bin"
     with oversized.open("wb") as source:
         source.truncate(66 * 1024 * 1024)
@@ -291,7 +293,7 @@ def check_library_upload_sizes(bundle, page, agent, scratch, observations):
     page.on("request", observe)
     try:
         picker.set_input_files(oversized)
-        message = page.get_by_text(re.compile(r"library-66-mib\.bin is larger than 64 M(?:i)?B, the most one file can be\."))
+        message = page.get_by_text(f"{oversized.name} is larger than 64 MiB, the most one file can be.", exact=True)
         expect(message).to_be_visible()
         observations.append({"bytes": oversized.stat().st_size, "message": message.inner_text(), "upload_requests": len(requests)})
     finally:
@@ -412,7 +414,7 @@ def test_installed_workspace_files(compose, session, member, tmp_path):
             feature = page.request.get(compose.url + "/api/features").json()["file_browser"]
             assert feature["storage_mode"] == "spaces" and all("folder" in feature["operations"][area] for area in ("agent", "personal", "shared")) and "remove" in feature["operations"]["shared"]
             record["library_upload_sizes"] = []
-            check_library_upload_sizes(compose, page, agent, tmp_path, record["library_upload_sizes"])
+            check_library_upload_sizes(compose, session, page, agent, tmp_path, record["library_upload_sizes"])
             measure(compose, session, page, agent, evidence, record)
             record["phone"] = phone_geometry(page, compose.url, evidence)
             record["shared"] = shared_cycle(session)
