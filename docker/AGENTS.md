@@ -39,6 +39,8 @@ cd backend && python -m pytest tests -q -k "nginx or compose or sigterm"
   Stream multipart Queue requests under the upload ingress limit. The hosted
   Compose qualification sends same-named files into ordinary and synth follow-ups
   and verifies the hashes returned by the file tool.
+- Use the same 65 MiB streaming location for scoped and unscoped synth Home
+  uploads and synth conversation attachments in both Compose nginx configs.
 - Sandbox management stays on the internal provisioner service. Public API
   requests go to the Gateway in every maintained nginx configuration.
 - **Publish a port with an explicit bind address.** A bare `"${PORT}:2026"`

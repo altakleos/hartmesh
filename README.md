@@ -96,10 +96,11 @@ separate instance scope, with current audience checks and stale-write fencing.
 A synth has one memory, used for everyone it answers; only its owner reads or
 changes it. The step that writes it is told the synth's brief and the name of
 the person each message came from.
-The direct Home file APIs accept uploads up to 64 MiB before or during a run,
-reuse identical files and preserve different files under numbered names. Authorized
-humans can edit a loaded revision, create folders, rename and remove files without
-starting a workspace. Writes retain human attribution and recheck current access.
+The synth's Files tab and direct Home file APIs accept uploads up to 64 MiB
+before or during a run, reuse identical files and preserve different files under
+numbered names. Authorized people can edit a loaded revision, create folders,
+rename and remove files without starting a workspace. Writes retain human
+attribution and recheck current access.
 After an operator closes a workspace, the next message confirms its original
 containment before preparing a replacement; uncertain cleanup keeps it unavailable.
 See [the file API](docs/AGENT_EXECUTION.md#direct-agent-file-writes). Open **Synths**

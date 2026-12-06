@@ -340,7 +340,9 @@ gh workflow run compose-instances.yml --repo altakleos/hartmesh --ref <release-b
 ```
 
 Check `workspace-files.json` for the timed folders, a lost library upload
-confirmed across a Gateway restart and the refused second person. Check
+confirmed across a Gateway restart and the refused second person.
+`library_upload_sizes` records the browser, proxy and Gateway results, the
+saved receipts and the browser refusal above 64 MiB. Check
 `attachment-browser.json` and `interrupted-conversation-upload.json` for a file
 attached in a synth conversation from Chromium while the Gateway is killed: the
 proxy's 502, the unavailable result, and one confirmed file after the restart.

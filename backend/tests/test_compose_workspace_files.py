@@ -254,6 +254,55 @@ def verify_copies(session, agent, actual, digest):
     assert hashlib.sha256(session.request("GET", url, params={"path": actual}).content).hexdigest() == digest
 
 
+def check_library_upload_sizes(bundle, user, page, agent, scratch, observations):
+    from playwright.sync_api import expect
+
+    operations = f"/api/agent-instances/{agent['id']}/home/operations"
+    endpoint = operations + "/content"
+    browse(page, bundle.url, location(agent), TITLE)
+    picker = page.locator('input[type="file"]').first
+    for size_kib in (512, 2048, 61440):
+        path = scratch / f"library-{size_kib}-kib.bin"
+        size_bytes = size_kib * 1024
+        with path.open("wb") as source:
+            source.truncate(size_bytes)
+        with page.expect_response(lambda response: response.request.method == "PUT" and urlsplit(response.url).path == endpoint, timeout=60000) as pending:
+            picker.set_input_files(path)
+        response = pending.value
+        operation = parse_qs(urlsplit(response.url).query)["operation_id"][0]
+        row = {"bytes": size_bytes, "browser_status": response.status}
+        observations.append(row)
+        for service in ("nginx", "gateway"):
+            logs = bundle.run("logs", "--no-color", "--no-log-prefix", service).stdout
+            row[service] = [int(match) for match in re.findall(rf'"PUT {endpoint}\?[^ "\n]*operation_id={operation}[^ "\n]* HTTP/1\.[01]" (\d{{3}})', logs)]
+        if response.ok:
+            status = user.request("GET", f"{operations}/{operation}").json()
+            receipt = status.get("file", {})
+            with path.open("rb") as source:
+                digest = hashlib.file_digest(source, "sha256").hexdigest()
+            row["saved"] = status["status"] == "complete" and receipt["size"] == size_bytes and receipt["sha256"] == digest
+    oversized = scratch / "library-66-mib.bin"
+    with oversized.open("wb") as source:
+        source.truncate(66 * 1024 * 1024)
+    requests = []
+
+    def observe(request):
+        if request.method == "PUT" and urlsplit(request.url).path == endpoint:
+            requests.append(request.url)
+
+    page.on("request", observe)
+    try:
+        picker.set_input_files(oversized)
+        message = page.get_by_text(f"{oversized.name} is larger than 64 MiB, the most one file can be.", exact=True)
+        expect(message).to_be_visible()
+        observations.append({"bytes": oversized.stat().st_size, "message": message.inner_text(), "upload_requests": len(requests)})
+    finally:
+        page.remove_listener("request", observe)
+    assert not requests
+    for row in observations[:-1]:
+        assert row["browser_status"] == 200 and row["nginx"] == row["gateway"] == [200] and row["saved"], observations
+
+
 def check_upload(bundle, user, page, agent, evidence, result):
     from playwright.sync_api import TimeoutError as BrowserTimeout
     from playwright.sync_api import expect
@@ -342,7 +391,7 @@ def check_upload(bundle, user, page, agent, evidence, result):
         page.remove_listener("response", receipt_response)
 
 
-def test_installed_workspace_files(compose, session, member):
+def test_installed_workspace_files(compose, session, member, tmp_path):
     evidence = Path(required("EVIDENCE"))
     record = {"complete": False, "revision": required("FILES_BROWSER_REVISION"), "workflow_sha": required("GITHUB_SHA"), "attempt": required("GITHUB_RUN_ATTEMPT"), "ui": {}, "http": {}, "transfer": {}}
     try:
@@ -364,6 +413,8 @@ def test_installed_workspace_files(compose, session, member):
         with signed_in_browser(compose, session) as page:
             feature = page.request.get(compose.url + "/api/features").json()["file_browser"]
             assert feature["storage_mode"] == "spaces" and all("folder" in feature["operations"][area] for area in ("agent", "personal", "shared")) and "remove" in feature["operations"]["shared"]
+            record["library_upload_sizes"] = []
+            check_library_upload_sizes(compose, session, page, agent, tmp_path, record["library_upload_sizes"])
             measure(compose, session, page, agent, evidence, record)
             record["phone"] = phone_geometry(page, compose.url, evidence)
             record["shared"] = shared_cycle(session)
