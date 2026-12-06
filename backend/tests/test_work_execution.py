@@ -982,6 +982,7 @@ async def test_derived_work_uses_adopted_defaults_and_retains_report_history(exe
     rows = await service.work.list(actor=ALICE, instance_id=admitted.instance.id)
     child = next(r for r in rows if r["id"] != row["id"])
     assert child["priority"] == "high" and child["review_required"] and child["attempt"] is None
+    assert current["next_action"] == "A follow-up assignment was created and has not been started: " + child["id"]
     current = await scope.report(admitted, ReportWork(operation_id=operation(), expected_revision=current["revision"], action="outcome", statement="A retained candidate"))
     run.status = "error"
     await scope.finish(admitted, run, settled=True)
@@ -1019,6 +1020,7 @@ async def test_attempt_recovery_requires_completed_exact_containment(execution):
         request=command(current, "reconcile_attempt", attempt_id=scope.attempt_id, containment_operation_id=intent, note="Prior environment contained; inspect effects before resuming"),
     )
     assert result["attempt"]["status"] == "failed" and result["outcome"] is None
+    assert result["next_action"] == "The last work on this was interrupted. Check what it changed before you press Resume."
 
 
 @pytest.mark.asyncio

@@ -116,7 +116,7 @@ it("a person it is shared with gives and starts assignments, and decides nothing
   show(shared);
   await open();
   await screen.findByRole("button", { name: "Work on this" });
-  expect(screen.getByRole("button", { name: "Delegate Work" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Add assignment" })).toBeTruthy();
   for (const name of [copy.edit, copy.cancel])
     expect(screen.queryByRole("button", { name })).toBeNull();
   expect(screen.queryByLabelText(copy.priority)).toBeNull();
@@ -124,6 +124,17 @@ it("a person it is shared with gives and starts assignments, and decides nothing
   await press("Work on this");
   await waitFor(() => expect(api.activateWork).toHaveBeenCalledTimes(1));
 });
+it.each([
+  "A follow-up assignment was created and has not been started: " +
+    "f".repeat(32),
+  "The last work on this was interrupted. Check what it changed before you press Resume.",
+])("shows the server's next action: %s", async (next_action) => {
+  current(record({ next_action }));
+  show();
+  await open();
+  expect(await screen.findByText("Next action: " + next_action)).toBeTruthy();
+});
+
 it("only the owner decides, accepts, reopens and asks for changes", async () => {
   const submitted = record({
     status: "submitted",
@@ -351,7 +362,7 @@ it("allows exact containment recovery while its activation acknowledgement remai
     attempt: { ...value.attempt!, status: "uncertain" },
   });
   view.show(panel({}, [receipt]));
-  await press("Refresh Work");
+  await press("Refresh assignments");
   await closeByHand("Environment contained");
   await press("Close this by hand");
   await waitFor(() => expect(api.commandWork).toHaveBeenCalledTimes(1));
@@ -442,7 +453,7 @@ it("delegates records without claiming execution and retries an uncertain respon
   fireEvent.change(screen.getByLabelText("Success criteria"), {
     target: { value: "Explain the gaps" },
   });
-  await press("Delegate Work");
+  await press("Add assignment");
   await press("Retry same request");
   await waitFor(() => expect(api.delegateWork).toHaveBeenCalledTimes(2));
   const calls = rs.mocked(api.delegateWork).mock.calls;
@@ -469,7 +480,7 @@ it.each([
     fireEvent.change(screen.getByLabelText("Success criteria"), {
       target: { value: "Explain the gaps" },
     });
-    await press("Delegate Work");
+    await press("Add assignment");
     await screen.findByText(text);
     expect(screen.queryByText(/PRIVATE/)).toBeNull();
   },
@@ -479,7 +490,7 @@ it("retains history and withholds every change without the permission to write",
   show({}, [], false);
   await open();
   expect(await screen.findByText("Explain the gaps")).toBeTruthy();
-  for (const name of ["Delegate Work", "Edit assignment", "Work on this"])
+  for (const name of ["Add assignment", "Edit assignment", "Work on this"])
     expect(screen.queryByRole("button", { name })).toBeNull();
   fireEvent.click(screen.getByText("History"));
   await waitFor(() => expect(api.workHistory).toHaveBeenCalled());
@@ -511,7 +522,7 @@ it("retires a pending delegation when the account changes", async () => {
   fireEvent.change(screen.getByLabelText("Success criteria"), {
     target: { value: "Current account" },
   });
-  await press("Delegate Work");
+  await press("Add assignment");
   await waitFor(() => expect(api.delegateWork).toHaveBeenCalledTimes(1));
   const signal = rs.mocked(api.delegateWork).mock.calls[0]?.[2];
   state.user = "bob";
@@ -575,6 +586,12 @@ it("requires consent to replace unavailable sources and strips projection fields
   show();
   await open();
   await press("Edit assignment");
+  expect(
+    screen.getAllByRole("button", { name: "Add assignment" }),
+  ).toHaveLength(1);
+  expect(
+    screen.getAllByRole("button", { name: "Save assignment" }),
+  ).toHaveLength(1);
   const buttons = screen.getAllByRole<HTMLButtonElement>("button", {
     name: "Remove reference",
     hidden: true,
@@ -639,7 +656,7 @@ it("a new source is chosen from the library, the assignments or Shared, never fr
   fireEvent.change(screen.getByLabelText("Success criteria"), {
     target: { value: "Gaps" },
   });
-  await press("Delegate Work");
+  await press("Add assignment");
   await waitFor(() => expect(api.delegateWork).toHaveBeenCalledTimes(1));
   expect(rs.mocked(api.delegateWork).mock.calls[0]![1].sources).toEqual([
     {
