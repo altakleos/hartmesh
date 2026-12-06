@@ -44,16 +44,12 @@ export function useFeatures<T>(
   });
 }
 
-/** Authenticated deployment branding and support details for workspace content. */
+/** Provider support details with the public product identity taking precedence. */
 export function useBranding() {
   const { data } = useFeatures(selectBranding);
   const identity = useProductIdentity();
   const provider = identity?.mode === "configured" ? identity.provider : null;
   return {
-    companyName: data?.companyName ?? null,
-    primary: data?.primary ?? null,
-    secondary: data?.secondary ?? null,
-    hasLogo: data?.hasLogo ?? false,
     providerName: provider?.name ?? data?.providerName ?? null,
     supportURL: provider?.support_url ?? data?.supportURL ?? null,
     isLoading: data === undefined,

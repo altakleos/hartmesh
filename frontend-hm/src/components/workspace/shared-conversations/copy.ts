@@ -28,23 +28,20 @@ export function useSnapshotCopy() {
     retry: t.files.retry,
     loading: t.common.loading,
     download: t.files.download,
-    audience: (company: string | null) =>
-      zh
-        ? `${company ?? "公司"}的所有人都可以阅读此副本及其文件。`
-        : `Everyone at ${company ?? "the company"} can read this copy and its files.`,
-    after: (company: string | null) =>
-      zh
-        ? `分享后，${company ?? "公司"}中可读取公司共享的所有人都能阅读这些消息并打开文件。`
-        : `After sharing, everyone with access to Company shared at ${company ?? "the company"} can read these messages and open these files.`,
+    audience: zh
+      ? "公司的所有人都可以阅读此副本及其文件。"
+      : "Everyone at the company can read this copy and its files.",
+    after: zh
+      ? "分享后，公司中可读取公司共享的所有人都能阅读这些消息并打开文件。"
+      : "After sharing, everyone with access to Company shared at the company can read these messages and open these files.",
     freeze: zh
       ? "仅分享当前可见的消息和对话中提供的文件。后续消息、工具步骤以及未作为结果提供的附件不会被包含。"
       : "This copy includes the visible messages and the files presented in the conversation. Later messages, tool steps and attachments that were never presented stay out.",
     count: (n: number) =>
       zh ? `${n} 条消息` : `${n} ${n === 1 ? "message" : "messages"}`,
-    shared: (company: string | null) =>
-      zh
-        ? `已与${company ?? "公司"}的所有人分享至「对话」。`
-        : `Shared with everyone at ${company ?? "the company"}, in Conversations.`,
+    shared: zh
+      ? "已与公司的所有人分享至「对话」。"
+      : "Shared with everyone at the company, in Conversations.",
     already: zh ? "此版本已分享。" : "This version is already shared.",
     open: zh ? "打开" : "Open",
     undo: t.shared.undo,

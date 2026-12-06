@@ -3,7 +3,7 @@
 import { useSearchParams } from "next/navigation";
 
 import { Button } from "@/components/ui/button";
-import { useBranding, useTelegram } from "@/core/features/hooks";
+import { useTelegram } from "@/core/features/hooks";
 import { useI18n } from "@/core/i18n/hooks";
 import { useLocalSettings } from "@/core/settings";
 import { useTelegramBots, useTelegramReader } from "@/core/telegram-bots/hooks";
@@ -17,7 +17,6 @@ export function TelegramWelcomeCard() {
   const { t } = useI18n();
   const strings = t.telegramBots;
   const feature = useTelegram();
-  const { companyName } = useBranding();
   const reader = useTelegramReader();
   const { data } = useTelegramBots();
   const [settings, setSettings] = useLocalSettings();
@@ -56,15 +55,9 @@ export function TelegramWelcomeCard() {
       className="mt-4 w-full max-w-md rounded-lg border p-4 text-left"
       data-testid="telegram-welcome-card"
     >
-      <h2 className="font-medium">
-        {companyName === null
-          ? strings.offer.chatTitle
-          : strings.offer.companyTitle}
-      </h2>
+      <h2 className="font-medium">{strings.offer.chatTitle}</h2>
       <p className="text-muted-foreground mt-1 text-sm">
-        {companyName === null
-          ? strings.offer.chatBody
-          : strings.offer.companyBody}
+        {strings.offer.chatBody}
       </p>
       <div className="mt-3 flex gap-2">
         <Button

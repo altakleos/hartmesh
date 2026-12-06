@@ -1944,7 +1944,6 @@ export function createZhCN(product: string): Translations {
       providerSupport: (providerName) => `联系 ${providerName} 支持`,
       settingsAndMore: "设置和更多",
       about: `关于 ${product}`,
-      aboutCompany: (companyName: string) => `关于 ${companyName}`,
       logout: "退出登录",
       gatewayUnavailable: "网关暂时不可用。",
       gatewayUnavailableRetrying: "正在后台重试…",
@@ -2245,7 +2244,6 @@ export function createZhCN(product: string): Translations {
       providerEnablement: "自定义功能需要服务提供方启用。",
       title: "设置",
       description: `根据你的偏好调整 ${product} 的界面和行为。`,
-      descriptionForCompany: "根据你的偏好调整工作区的界面和行为。",
       sections: {
         account: "账号",
         appearance: "外观",
@@ -2971,9 +2969,6 @@ export function createZhCN(product: string): Translations {
         tip: ({ name }) => `在 Telegram 上与 ${name} 聊天。`,
         chatTitle: `随身带上 ${product}`,
         chatBody: `在 Telegram 上与 ${product} 聊天：在手机上提问、发送文件并获得回答。设置需要几分钟。`,
-        companyTitle: "随身带上此聊天",
-        companyBody:
-          "在 Telegram 上聊天：在手机上提问、发送文件并获得回答。设置需要几分钟。",
         later: "以后再说",
       },
       sidebar: {
