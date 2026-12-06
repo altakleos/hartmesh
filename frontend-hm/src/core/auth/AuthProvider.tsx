@@ -309,7 +309,7 @@ export function AuthProvider({
         document.visibilityState !== "visible" ||
         user === null ||
         activeRefresh.current ||
-        retryTimer.current !== null ||
+        (monitorConnection && retryTimer.current !== null) ||
         currentConnection.current === "unreachable"
       ) {
         return;
@@ -324,7 +324,7 @@ export function AuthProvider({
     return () => {
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
-  }, [staticMode, user, refreshUser]);
+  }, [staticMode, user, refreshUser, monitorConnection]);
 
   const lastSignalCheck = React.useRef<number | null>(null);
   useEffect(() => {
