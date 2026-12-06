@@ -5,6 +5,7 @@ import { useEffect, useRef } from "react";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { userSchema, type User } from "@/core/auth/types";
 import { useI18n } from "@/core/i18n/hooks";
+import { ProviderIdentity } from "@/core/product/context";
 
 import {
   OFFLINE_BANNER_RETRY_INTERVAL_MS,
@@ -20,10 +21,12 @@ interface GatewayOfflineBannerProps {
    * confirms the gateway is healthy and `user` becomes populated.
    */
   gatewayUnavailable: boolean;
+  showSupport?: boolean;
 }
 
 export function GatewayOfflineBanner({
   gatewayUnavailable,
+  showSupport = false,
 }: GatewayOfflineBannerProps) {
   const { t } = useI18n();
   const { user, applyUser, refreshUser, logout } = useAuth();
@@ -115,24 +118,31 @@ export function GatewayOfflineBanner({
   }
 
   return (
-    <div
-      role="status"
-      aria-live="polite"
-      className="bg-muted text-muted-foreground flex items-center justify-between gap-3 border-b px-4 py-2 text-sm"
-    >
-      <span>
-        {t.workspace.gatewayUnavailable}{" "}
-        {t.workspace.gatewayUnavailableRetrying}
-      </span>
-      <button
-        type="button"
-        onClick={() => {
-          void logout();
-        }}
-        className="hover:bg-background rounded-md border px-3 py-1 text-xs"
+    <div className="bg-muted text-muted-foreground border-b px-4 py-2 text-sm">
+      <div
+        role="status"
+        aria-live="polite"
+        className="flex items-center justify-between gap-3"
       >
-        {t.workspace.logout}
-      </button>
+        <span>
+          {t.workspace.gatewayUnavailable}{" "}
+          {t.workspace.gatewayUnavailableRetrying}
+        </span>
+        <button
+          type="button"
+          onClick={() => {
+            void logout();
+          }}
+          className="hover:bg-background rounded-md border px-3 py-1 text-xs"
+        >
+          {t.workspace.logout}
+        </button>
+      </div>
+      {showSupport && (
+        <div className="mt-2 empty:hidden">
+          <ProviderIdentity />
+        </div>
+      )}
     </div>
   );
 }

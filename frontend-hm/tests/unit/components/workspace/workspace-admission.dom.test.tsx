@@ -31,10 +31,6 @@ rs.mock("next/navigation", () => ({
 }));
 rs.mock("@/core/static-mode", () => ({ isStaticWebsiteOnly: () => false }));
 rs.mock("@/core/config", () => ({ getBackendBaseURL: () => "" }));
-rs.mock("@/core/product/context", () => ({
-  useProductIdentity: () => DEFAULT_IDENTITY,
-  RuntimeProductProvider: ({ children }: { children: ReactNode }) => children,
-}));
 rs.mock("@/core/auth/server", () => ({
   getServerSideUser: async () => server.result,
 }));
@@ -44,17 +40,6 @@ rs.mock("@/core/i18n/server", () => ({
 rs.mock("@/core/product/server", () => ({
   getServerSideProductIdentity: async () => DEFAULT_IDENTITY,
   productMetadata: async () => ({}),
-}));
-rs.mock("@/core/i18n/hooks", () => ({
-  useI18n: () => ({
-    t: {
-      workspace: {
-        logout: "Log out",
-        gatewayUnavailable: "Gateway unavailable",
-        gatewayUnavailableRetrying: "Retrying",
-      },
-    },
-  }),
 }));
 rs.mock("@/components/ui/sidebar", () => ({
   SidebarInset: ({ children }: { children: ReactNode }) => children,
@@ -87,6 +72,7 @@ import WorkspaceLayout from "@/app/workspace/layout";
 import { WorkspaceContent } from "@/app/workspace/workspace-content";
 import { AuthProvider, useAuth, type User } from "@/core/auth/AuthProvider";
 import { useFileActionLifetime } from "@/core/file-areas/file-action-lifetime";
+import { RuntimeProductProvider } from "@/core/product/context";
 import { DEFAULT_IDENTITY } from "@/core/product/identity";
 
 afterEach(() => {
@@ -94,6 +80,14 @@ afterEach(() => {
   rs.restoreAllMocks();
   routing.pathname = "/workspace/chats/new";
 });
+
+function WorkspaceTestProviders({ children }: { children: ReactNode }) {
+  return (
+    <RuntimeProductProvider snapshot={DEFAULT_IDENTITY} initialLocale="en-US">
+      <AuthProvider initialUser={null}>{children}</AuthProvider>
+    </RuntimeProductProvider>
+  );
+}
 
 function requestURL(input: RequestInfo | URL): string {
   return typeof input === "string"
@@ -161,7 +155,7 @@ test("workspace composition waits for auth recovery and retires account-owned st
     gatewayUnavailable: true,
     children: <Probe />,
   });
-  const app = render(<AuthProvider initialUser={null}>{tree}</AuthProvider>);
+  const app = render(<WorkspaceTestProviders>{tree}</WorkspaceTestProviders>);
   expect(screen.queryByText("Private workspace chrome")).toBeNull();
   await act(async () => releaseAuth(Response.json(one)));
   await screen.findByText("Account one");
@@ -176,13 +170,13 @@ test("workspace composition waits for auth recovery and retires account-owned st
     gatewayUnavailable: true,
     children: <p>Index route control</p>,
   });
-  app.rerender(<AuthProvider initialUser={null}>{index}</AuthProvider>);
+  app.rerender(<WorkspaceTestProviders>{index}</WorkspaceTestProviders>);
   await screen.findByText("Index route control");
   expect(screen.getByText("Private workspace chrome")).toBeTruthy();
   expect(firstSignal.aborted).toBe(false);
   expect(firstLifetime.toasts.has("pending-file-notice")).toBe(true);
   routing.pathname = "/workspace/chats/new";
-  app.rerender(<AuthProvider initialUser={null}>{tree}</AuthProvider>);
+  app.rerender(<WorkspaceTestProviders>{tree}</WorkspaceTestProviders>);
   await screen.findByText("Account one");
   expect(lifetime).toBe(firstLifetime);
   fireEvent.click(screen.getByRole("button", { name: "Switch account" }));
@@ -204,7 +198,7 @@ test("unverified workspace entry can run pure route control while private UI sta
     gatewayUnavailable: true,
     children: <p>Index route control</p>,
   });
-  render(<AuthProvider initialUser={null}>{tree}</AuthProvider>);
+  render(<WorkspaceTestProviders>{tree}</WorkspaceTestProviders>);
   await screen.findByText("Index route control");
   expect(screen.queryByText("Private workspace chrome")).toBeNull();
 });
