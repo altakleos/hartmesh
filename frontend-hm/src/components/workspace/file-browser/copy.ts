@@ -15,7 +15,7 @@ export function useBrowserCopy() {
     myAudience: zh ? "仅你可见" : "Only you",
     companyAudience: zh ? "公司中的所有人" : "Everyone at the company",
     disclose: zh
-      ? "发布副本到公司共享区。公司中的所有人都可以打开，包括通过 Synth。"
+      ? "发布副本到公司共享。公司中的所有人都可以打开，包括通过 Synth。"
       : "Publish a copy to Company shared. Everyone at the company can open it, including through synths.",
     folderFilter: zh ? "筛选当前文件夹" : "Filter this folder",
     limited: zh ? "搜索已加载的文件" : "Search loaded files",

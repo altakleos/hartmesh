@@ -561,6 +561,7 @@ async def test_stale_removal_cannot_take_a_later_publication(paths: Paths, repo)
         second = client.post("/api/shared/publish", json={"path": source}).json()
         stale = client.delete(f"/api/shared/report.txt?expected_publication_id={first_id}")
         assert stale.status_code == 409
+        assert stale.json()["detail"] == "The sharing details for this file in Company shared changed. Refresh before removing it."
         assert client.get("/api/shared/report.txt").content == b"owned fixture"
         assert client.get("/api/shared").json()["files"][0]["publication_id"] == second["publication_id"]
     assert first_id != second["publication_id"]

@@ -156,7 +156,7 @@ function ShareDialog({
       </DialogTrigger>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>{w.share}</DialogTitle>
+          <DialogTitle>{w.shareConversation}</DialogTitle>
           <DialogDescription>{w.audience(company)}</DialogDescription>
         </DialogHeader>
         <p>{w.after(company)}</p>

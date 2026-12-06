@@ -616,19 +616,19 @@ it("a new source is chosen from the library, the assignments or Shared, never fr
   );
   show(shared);
   fireEvent.click(screen.getByText(copy.sources));
-  await screen.findByRole("option", { name: "Shared" });
+  await screen.findByRole("option", { name: "Company shared" });
   const place = () => screen.getByLabelText(copy.space);
   expect(
     within(place())
       .getAllByRole("option")
       .map((option) => option.textContent),
-  ).toEqual(["—", enUS.synths.library.switch, copy.title, "Shared"]);
+  ).toEqual(["—", enUS.synths.library.switch, copy.title, "Company shared"]);
   fireEvent.change(place(), { target: { value: "library" } });
   fireEvent.change(screen.getByLabelText(copy.path), {
     target: { value: "guide.md" },
   });
   await press(copy.addSource);
-  await screen.findByRole("option", { name: "Shared" });
+  await screen.findByRole("option", { name: "Company shared" });
   fireEvent.change(place(), { target: { value: "shared" } });
   await press("Policies/");
   await press("travel.md");
@@ -659,7 +659,7 @@ it("Shared is not offered where no Space holds it", async () => {
   fireEvent.click(screen.getByText(copy.sources));
   await waitFor(() => expect(readWorkspaceFolder).toHaveBeenCalled());
   await screen.findByRole("option", { name: enUS.synths.library.switch });
-  expect(screen.queryByRole("option", { name: "Shared" })).toBeNull();
+  expect(screen.queryByRole("option", { name: "Company shared" })).toBeNull();
 });
 it("lets the owner discard a stale note and answer the current blocker", async () => {
   let value = record({

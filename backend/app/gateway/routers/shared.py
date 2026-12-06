@@ -68,7 +68,7 @@ async def _recover_removals(repo, state) -> None:
 @asynccontextmanager
 async def _shared_mutation(repo):
     retry = caller_retries_storage_locks.get()
-    busy = HTTPException(409, {"code": "storage-busy", "message": "Shared is busy"})
+    busy = HTTPException(409, {"code": "storage-busy", "message": "Company shared is busy"})
     try:
         # With an outer budget, acquire immediately or let the caller retry.
         # Cancelling a queued lock waiter cannot interrupt an admitted write.
@@ -88,7 +88,7 @@ async def _shared_mutation(repo):
                 raise HTTPException(status_code=501, detail=str(exc)) from None
             except Exception:
                 logger.exception("Shared removal recovery could not settle; mutation refused")
-                raise HTTPException(status_code=503, detail="Shared removal recovery is unavailable; retry after the storage service recovers") from None
+                raise HTTPException(status_code=503, detail="Removal recovery for Company shared is unavailable. Try again after the storage service recovers.") from None
             yield state
         finally:
             await await_drained(asyncio.to_thread(state.close))
@@ -430,11 +430,11 @@ async def remove_shared(path: str, request: Request, expected_publication_id: An
             try:
                 observed = await asyncio.to_thread(observed_file, source, use_cache=True)
             except FileNotFoundError:
-                raise HTTPException(status_code=404, detail="Shared file is unavailable") from None
+                raise HTTPException(status_code=404, detail="The file in Company shared is unavailable") from None
             except SharedFileError:
-                raise HTTPException(status_code=409, detail="This Shared publication changed; refresh before removing it") from None
+                raise HTTPException(status_code=409, detail="The sharing details for this file in Company shared changed. Refresh before removing it.") from None
             except OSError:
-                raise HTTPException(status_code=503, detail="Could not verify this Shared file; nothing was removed") from None
+                raise HTTPException(status_code=503, detail="Could not verify this file in Company shared. Nothing was removed.") from None
             try:
                 record = await repo.live_publication(relative)
             except Exception:
@@ -443,7 +443,7 @@ async def remove_shared(path: str, request: Request, expected_publication_id: An
                 record = None
             current_id = "" if record is None else record["publication_id"]
             if expected_publication_id is not None and expected_publication_id != current_id:
-                raise HTTPException(status_code=409, detail="This Shared publication changed; refresh before removing it")
+                raise HTTPException(status_code=409, detail="The sharing details for this file in Company shared changed. Refresh before removing it.")
             if not _may_remove(record, user_id=user_id, admin=await is_admin_user(request)):
                 raise HTTPException(status_code=403, detail="Only the person who published this, or an admin, can remove it")
             try:

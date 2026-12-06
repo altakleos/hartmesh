@@ -133,7 +133,7 @@ test("one tolerant bundle supplies private company content while page titles and
   await about.getByRole("button", { name: "Close", exact: true }).click();
 
   await page.getByRole("link", { name: "Files", exact: true }).click();
-  await expect(page).toHaveTitle(`My files - ${product}`);
+  await expect(page).toHaveTitle(`Files - ${product}`);
   const threadId = crypto.randomUUID();
   const csrf = (await page.context().cookies()).find(
     (cookie) => cookie.name === "csrf_token",
@@ -151,7 +151,7 @@ test("one tolerant bundle supplies private company content while page titles and
     })
     .click();
   const share = page.getByRole("dialog", {
-    name: "Share with everyone",
+    name: "Share conversation with everyone",
     exact: true,
   });
   await expect(

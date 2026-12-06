@@ -9,8 +9,8 @@ export function useSnapshotCopy() {
     locale,
     product,
     damaged: zh
-      ? "无法读取此对话的快照。你可以查看共享文件夹中当前的文件。"
-      : "The shared conversation could not be read. These are the current contents of its Shared folder.",
+      ? "无法读取此共享对话。以下是它在公司共享中的文件夹当前包含的内容。"
+      : "The shared conversation could not be read. These are the current contents of its folder in Company shared.",
     moreFolderFiles: zh
       ? "此处仅显示部分文件夹内容。"
       : "Only part of the folder is shown here.",
@@ -19,7 +19,6 @@ export function useSnapshotCopy() {
       ? "如需发送给公司外部的人员，请使用对话标题栏中的“导出”下载对话记录。"
       : "For someone outside the company, use Export in the conversation header to download the transcript.",
     group: zh ? "对话" : "Conversations",
-    share: zh ? "与所有人分享" : "Share with everyone",
     shareConversation: zh
       ? "与所有人分享此对话"
       : "Share conversation with everyone",
@@ -35,7 +34,7 @@ export function useSnapshotCopy() {
         : `Everyone at ${company ?? "the company"} can read this copy and its files.`,
     after: (company: string | null) =>
       zh
-        ? `分享后，${company ?? "公司"}中可读取公司共享区的所有人都能阅读这些消息并打开文件。`
+        ? `分享后，${company ?? "公司"}中可读取公司共享的所有人都能阅读这些消息并打开文件。`
         : `After sharing, everyone with access to Company shared at ${company ?? "the company"} can read these messages and open these files.`,
     freeze: zh
       ? "仅分享当前可见的消息和对话中提供的文件。后续消息、工具步骤以及未作为结果提供的附件不会被包含。"
@@ -95,10 +94,10 @@ export function useSnapshotCopy() {
         : `${product} will answer, not ${who}.`,
     remove: t.shared.remove,
     removeTitle: zh
-      ? "从共享中移除此对话？"
-      : "Remove this conversation from Shared?",
+      ? "从公司共享中移除此对话？"
+      : "Remove this conversation from Company shared?",
     retained: zh ? "保留的文件" : "Files kept",
-    removed: zh ? "已从共享中移除。" : "Removed from Shared.",
+    removed: zh ? "已从公司共享中移除。" : "Removed from Company shared.",
     copies: zh
       ? "已继续此对话的人将保留其对话和文件副本。"
       : "People who continued from it keep their conversations and their copies of the files.",
@@ -131,8 +130,8 @@ export function useSnapshotCopy() {
           : `Copied from “${title}”, a conversation ${who} shared on ${date}.`,
     retired: (who: string, date: string) =>
       zh
-        ? `复制自${who}于${date}分享的对话，该对话已从共享中移除。`
-        : `Copied from a conversation ${who} shared on ${date}, since removed from Shared.`,
+        ? `复制自${who}于${date}分享的对话，该对话已从公司共享中移除。`
+        : `Copied from a conversation ${who} shared on ${date}, since removed from Company shared.`,
     answers: (name: string, other?: string) =>
       zh
         ? `接下来由${name}${other ? "而非" + other : ""}回答。`
@@ -185,8 +184,8 @@ export function useSnapshotCopy() {
                 : "The destination folder path exceeds 1,024 characters. Shorten the nested folder names.";
             case "snapshot-path-depth":
               return zh
-                ? "共享文件路径最多包含 16 段（包括文件名）。请减少嵌套文件夹。"
-                : "A Shared file path can have up to 16 parts, including its name. Use fewer nested folders.";
+                ? "公司共享中的文件路径最多包含 16 段（包括文件名）。请减少嵌套文件夹。"
+                : "A file path in Company shared can have up to 16 parts, including its name. Use fewer nested folders.";
             case "snapshot-source-path-limit":
               return zh
                 ? "源文件路径超过 4,096 个字符。请缩短文件或文件夹名称。"
@@ -221,20 +220,20 @@ export function useSnapshotCopy() {
                 : "A file changed while sharing. Try again.";
             case "shared-busy":
               return zh
-                ? "共享空间正忙，请稍后重试。"
-                : "Shared is busy. Try again.";
+                ? "公司共享正忙，请稍后重试。"
+                : "Company shared is busy. Try again.";
             case "snapshot-file-conflict":
               if ("publisher" in detail && typeof detail.publisher === "string")
                 return zh
-                  ? `${detail.publisher}已在共享位置放置其他文件，请联系该成员或管理员。`
+                  ? `${detail.publisher}已在公司共享中的该位置放置其他文件，请联系该成员或管理员。`
                   : `${detail.publisher} already put a different file there. Ask them or an administrator to remove it.`;
               return zh
-                ? "该共享位置已有文件。请联系管理员。"
-                : "There is another file at that place in Shared. Ask an administrator to remove it.";
+                ? "公司共享中的该位置已有文件。请联系管理员。"
+                : "There is another file at that place in Company shared. Ask an administrator to remove it.";
             case "unrecorded-file":
               return zh
-                ? "共享位置已有未记录发布者的文件。请联系管理员。"
-                : "A file nobody published is at that place in Shared. Ask an administrator to remove it.";
+                ? "公司共享中的该位置已有未记录发布者的文件。请联系管理员。"
+                : "A file nobody published is at that place in Company shared. Ask an administrator to remove it.";
           }
         }
         if (error.status === 404 || error.status === 410)

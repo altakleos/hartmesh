@@ -51,7 +51,7 @@ keep it unavailable.
 
 An ordinary conversation’s owner can choose **Share conversation with everyone**
 to review the current messages and presented files before publishing a frozen
-copy. Find it in **Files → Shared → Conversations**, in the file browser.
+copy. Find it in **Files → Company shared → Conversations**.
 **Continue** opens a private chat with the assistant. The first message can
 include the files copied into that chat. Removing the snapshot leaves existing
 private conversations and their copies intact. The published copy retains the
@@ -357,7 +357,8 @@ to leave it. In search results, **Open containing folder** shows the file alongs
 its siblings. Back restores the search and focuses the result's folder button.
 **More actions** shows the full path, current audience, and available actions.
 The address preserves your folder. Agent searches filter the current folder.
-On supported Gateways, opening My files or Company shared loads the current
+The browser tab and breadcrumb say **Files** in both My files and Company shared.
+On supported Gateways, opening either location loads the current
 folder, including groups that contain a visible file. Entering a search loads the available files across that location. Folder
 listings and search results each indicate when they reach their own limit.
 
@@ -4887,7 +4888,7 @@ Open the conversation and select **Share with everyone**. The confirmation lists
 
 Anyone with access to Company shared can read the published messages and download those files. Open and Download use the exact publication shown in the shared conversation. If someone removes or replaces the transcript or a file, its link reports that it is no longer available. Later messages and edits stay in the original conversation. You can remove the published copy from Company shared. If another operation is changing Shared, publishing and removal retry from the first storage check and share one wait budget of up to a minute.
 
-If the published conversation cannot be read, its page lists the current contents of its Shared folder. Open **View current folder files** to browse the folder. For a recipient outside the company, use **Export** in the conversation header to download the transcript.
+If the published conversation cannot be read, its page lists the current contents of its folder in Company shared. Open **View current folder files** to browse the folder. For a recipient outside the company, use **Export** in the conversation header to download the transcript.
 
 ### Continue a shared conversation
 
