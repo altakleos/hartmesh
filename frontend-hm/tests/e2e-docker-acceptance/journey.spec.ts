@@ -35,8 +35,14 @@ async function openSharedFiles(page: Page) {
       .click();
   }
   const response = await listing;
-  expect(response.status(), await response.text()).toBe(200);
-  expect(await response.json()).toMatchObject({
+  expect(response.status()).toBe(200);
+  await expect(page).toHaveURL(/\/workspace\/files\?tab=shared$/);
+
+  // Verify the data under the browser session's credentials. Chromium can discard
+  // a response body from the earlier document before Playwright reads it.
+  const folder = await page.request.get(response.url());
+  expect(folder.status(), await folder.text()).toBe(200);
+  expect(await folder.json()).toMatchObject({
     files: expect.arrayContaining([
       expect.objectContaining({
         kind: "file",
@@ -46,7 +52,6 @@ async function openSharedFiles(page: Page) {
     ]),
     truncated: false,
   });
-  await expect(page).toHaveURL(/\/workspace\/files\?tab=shared$/);
   const shared = page.getByRole("region", {
     name: "Company shared",
     exact: true,

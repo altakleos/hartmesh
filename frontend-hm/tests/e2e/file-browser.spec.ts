@@ -306,9 +306,11 @@ test("Shared confirmation sends the observed revision and disables removal after
     .click();
   await page.getByRole("button", { name: "Remove", exact: true }).click();
   const confirmation = page.getByRole("dialog", {
-    name: "Remove from Shared?",
+    name: "Remove from Company shared?",
   });
-  await expect(confirmation).toContainText("report.txt");
+  await expect(confirmation).toContainText(
+    "Remove report.txt from Company shared?",
+  );
   await confirmation
     .getByRole("button", { name: "Remove", exact: true })
     .click();
@@ -375,6 +377,12 @@ test("Chinese details preserve keyboard focus and full names in forced colors", 
   });
   await setup(page, ["报告.txt"]);
   await page.goto("/workspace/files?view=browser");
+  await expect(page).toHaveTitle("文件 - HartMesh");
+  await expect(
+    page
+      .getByRole("navigation", { name: "breadcrumb" })
+      .getByRole("link", { name: "文件", exact: true }),
+  ).toBeVisible();
   const more = page.getByRole("button", { name: "报告.txt 的更多操作" });
   await more.focus();
   await page.keyboard.press("Enter");
@@ -442,10 +450,15 @@ for (const access of [
     if (operator) {
       await remove.click();
       await page
-        .getByRole("dialog", { name: "Remove from Shared?" })
+        .getByRole("dialog", { name: "Remove from Company shared?" })
         .getByRole("button", { name: "Remove", exact: true })
         .click();
       await expect.poll(() => posts.length).toBe(1);
+      await expect(
+        page.getByText("Removed report.txt from Company shared", {
+          exact: true,
+        }),
+      ).toBeVisible();
       expect(posts[0]).toMatchObject({
         expected_publication_id: null,
         expected_revision: "3".repeat(64),
@@ -499,7 +512,7 @@ test("missing a Shared row keeps other eligible publications removable", async (
     .click();
   await page.getByRole("button", { name: "Remove", exact: true }).click();
   await expect(
-    page.getByRole("dialog", { name: "Remove from Shared?" }),
+    page.getByRole("dialog", { name: "Remove from Company shared?" }),
   ).toContainText("other.txt");
 });
 

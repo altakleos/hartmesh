@@ -25,6 +25,15 @@ test.describe("My files", () => {
       .locator("a[href='/workspace/files']")
       .click();
     await page.waitForURL("**/workspace/files");
+    await expect(page).toHaveTitle("Files - HartMesh");
+    await expect(
+      page
+        .getByRole("navigation", { name: "breadcrumb" })
+        .getByRole("link", { name: "Files", exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("heading", { name: "My files", exact: true }),
+    ).toBeVisible();
 
     await page.getByRole("button", { name: "Reports", exact: true }).click();
     await page
@@ -97,6 +106,7 @@ test("same-page Shared navigation and browser history follow the URL", async ({
   await expect(
     page.getByRole("region", { name: "Company shared", exact: true }),
   ).toBeVisible();
+  await expect(page).toHaveTitle("Files - HartMesh");
   await page.goBack();
   await expect(
     page.getByRole("region", { name: "My files", exact: true }),

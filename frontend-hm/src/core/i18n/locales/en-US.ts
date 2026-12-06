@@ -63,7 +63,7 @@ export function createEnUS(product: string): Translations {
       closed: "Closed",
       back: "Previous",
       next: "Next",
-      openWork: "Open Work",
+      openWork: "Open the assignment",
       file: "Existing file reference",
       space: "Space",
       path: "Relative file path",
@@ -73,7 +73,7 @@ export function createEnUS(product: string): Translations {
       unchecked: "Current file contents are unchecked.",
       noAssessment: (name) =>
         `The reply is saved. To let ${name} use it, open the assignment and press Resume.`,
-      outcome: "Submitted outcome statement",
+      outcome: "Reported outcome statement",
       state: "Request state",
       activity: "Last activity",
       sources: "Source references",
@@ -168,10 +168,10 @@ export function createEnUS(product: string): Translations {
       criteria: "Success criteria",
       priority: "Priority",
       due: "Due (local time; nothing starts by itself)",
-      delegate: "Delegate Work",
+      delegate: "Add assignment",
       sharedNotice: (name) =>
         `Everyone ${name} is shared with can see every assignment, with its notes, questions, answers, results and files. Write only what you mean to share.`,
-      empty: "No Work records yet.",
+      empty: "No assignments yet.",
       open: "Open",
       blocked: "Blocked",
       submitted: "Ready for review",
@@ -185,7 +185,7 @@ export function createEnUS(product: string): Translations {
       save: "Save assignment",
       cancelEdit: "Discard draft",
       cancel: "Withdraw assignment",
-      reopen: "Reopen Work",
+      reopen: "Reopen assignment",
       changes_requested: "Request changes",
       reconcile_mandate: "Confirm for the updated brief",
       accept: "Accept outcome statement",
@@ -211,12 +211,10 @@ export function createEnUS(product: string): Translations {
       history: "History",
       previous: "Previous page",
       next: "Next page",
-      refresh: "Refresh Work",
+      refresh: "Refresh assignments",
       retry: "Retry same request",
       unconfirmed:
         "The request outcome is unconfirmed. Retry the same request to recover its recorded result.",
-      error:
-        "Work operation failed. Review the current record before retrying.",
       progress: "Progress",
       nextAction: "Next action",
       lastActivity: "Last activity",
@@ -365,7 +363,7 @@ export function createEnUS(product: string): Translations {
         giveScope: (name) =>
           `${name} can use this connection without asking anyone first in conversations, assignments and work started by an approved package. It can also use the connection to prepare the final reply for an unattended large job.`,
         giveData: (name) =>
-          `Anything ${name} can read can be sent to the service, including its conversations, attachments, files and your company’s Shared folder. It can act on someone’s request or on what it reads, including information returned by people outside your company. You choose who it is shared with and which connections it has. The outside service controls what it returns.`,
+          `Anything ${name} can read can be sent to the service, including its conversations, attachments, files and the Company shared folder. It can act on someone’s request or on what it reads, including information returned by people outside your company. You choose who it is shared with and which connections it has. The outside service controls what it returns.`,
         giveAccount:
           "The service sees the account configured for the connection, whoever asked. An administrator can change the service or account at any time.",
         brief: (name) =>
@@ -408,7 +406,7 @@ export function createEnUS(product: string): Translations {
         title: (name) => `${name} is ready`,
         body: (name) =>
           `${name} keeps files and a memory from one conversation to the next.`,
-        sharedReadable: (name) => `${name} can read Shared.`,
+        sharedReadable: (name) => `${name} can read Company shared.`,
         prefilled:
           "A first message is ready in the message box. Nothing is sent until you press Send.",
         firstMessage: (name) =>
@@ -932,7 +930,7 @@ export function createEnUS(product: string): Translations {
       },
       work: {
         privateAttempt:
-          "This attempt ran in a conversation before assignments had their own. Only the people in that conversation can open it.",
+          "This work was done in a conversation before assignments had their own. Only the people in that conversation can open it.",
         sourceBeforeUpgrade: (owner) =>
           `This file is from before the upgrade. Ask ${owner} to save it to the library.`,
         sourceBeforeUpgradeOwnerless: (name) =>
@@ -1094,7 +1092,7 @@ export function createEnUS(product: string): Translations {
             `${name}'s files are full, so nothing new can start. Delete files of a conversation you are in or a conversation only you are in.`,
         },
         "source-not-shared": (name, file) =>
-          `Only files in ${name}'s library, in its assignments or in Shared can be given to an assignment. Save ${file} to the library first, then choose it from there.`,
+          `Only files in ${name}'s library, in its assignments or in Company shared can be given to an assignment. Save ${file} to the library first, then choose it from there.`,
         "same-owner": (person, name) =>
           `${person} already owns ${name}, so nothing was changed.`,
         "not-yours":
@@ -1683,11 +1681,11 @@ export function createEnUS(product: string): Translations {
 
     shared: {
       full: (support) =>
-        `The company's shared files are full, so the file could not be shared. Remove what you shared and no longer need, or ask ${support} for more room.`,
-      busy: "Shared is being changed right now. Try again in a moment.",
+        `Company shared is full, so the file could not be shared. Remove what you shared and no longer need, or ask ${support} for more room.`,
+      busy: "Company shared is being changed right now. Try again in a moment.",
       unchecked:
-        "Shared did not pass the safety check and cannot be opened. Everything in it is kept.",
-      title: "Shared",
+        "Company shared did not pass the safety check and cannot be opened. Everything in it is kept.",
+      title: "Company shared",
       description:
         "What anyone at the company published. Everyone here can open these, in any chat.",
       empty: "Nothing shared yet",
@@ -1699,11 +1697,11 @@ export function createEnUS(product: string): Translations {
       publisher: "Shared by",
       published: "Shared on",
       remove: "Remove",
-      removeTitle: "Remove from Shared?",
+      removeTitle: "Remove from Company shared?",
       removeConfirm: (name) =>
-        `Remove ${name} from Shared? Nobody at the company will be able to open it here. Your own copy, if you have one, stays.`,
+        `Remove ${name} from Company shared? Nobody at the company will be able to open it here. Your own copy, if you have one, stays.`,
       removing: "Removing…",
-      removed: (name) => `Removed ${name} from Shared`,
+      removed: (name) => `Removed ${name} from Company shared`,
       removeFailed: "Couldn't remove it. Try again.",
       truncated: (count) =>
         `Showing the first ${count.toLocaleString()} files.`,
@@ -1721,7 +1719,7 @@ export function createEnUS(product: string): Translations {
       shareFailed: "Couldn't share it. Try again.",
       openShared: "Open Company shared",
       undo: "Undo",
-      undone: (name) => `Took ${name} back out of Shared`,
+      undone: (name) => `Took ${name} back out of Company shared`,
       alreadyShared: (name) => `${name} is already shared with everyone`,
       alreadySharedAs: (name, sharedAs) =>
         `${name} is already shared with everyone, as ${sharedAs}`,
@@ -2079,16 +2077,29 @@ export function createEnUS(product: string): Translations {
       chats: "Chats",
     },
 
+    blocking: {
+      supportLine: (provider) => `Service and support: ${provider}`,
+      supportName: (provider) => `${provider} support`,
+      loadingWorkspace: "Loading workspace",
+      notFoundTitle: "Page not found",
+      notFoundMessage: "This address does not open a page.",
+      goToStart: "Go to the start",
+      errorTitle: "Page unavailable",
+      errorMessage: "This page could not load.",
+      retry: "Try again",
+    },
+
     // Workspace
     workspace: {
       contactSupport: "Contact support",
       providerSupport: (providerName) => `Contact ${providerName} support`,
       settingsAndMore: "Settings and more",
       about: `About ${product}`,
-      aboutCompany: (companyName: string) => `About ${companyName}`,
       logout: "Log out",
       gatewayUnavailable: "Gateway is temporarily unavailable.",
       gatewayUnavailableRetrying: "Retrying in the background…",
+      connectionUnreachable: `${product} cannot reach its server. What you do now may not be saved or sent. Trying again…`,
+      connectionRestored: "Connected again.",
       modelLoadFailed:
         "Models couldn't be loaded. Model selection and token usage may be unavailable.",
       modelLoadRetry: "Retry",
@@ -2400,8 +2411,6 @@ export function createEnUS(product: string): Translations {
       providerEnablement: "Customization requires provider enablement.",
       title: "Settings",
       description: `Adjust how ${product} looks and behaves for you.`,
-      descriptionForCompany:
-        "Adjust how your workspace looks and behaves for you.",
       sections: {
         account: "Account",
         appearance: "Appearance",
@@ -3185,9 +3194,6 @@ export function createEnUS(product: string): Translations {
         tip: ({ name }) => `Chat with ${name} on Telegram.`,
         chatTitle: `Take ${product} with you`,
         chatBody: `Chat with ${product} on Telegram: ask, send files and get answers on your phone. A few minutes to set up.`,
-        companyTitle: "Take this chat with you",
-        companyBody:
-          "Chat on Telegram: ask, send files and get answers on your phone. A few minutes to set up.",
         later: "Not now",
       },
       sidebar: {

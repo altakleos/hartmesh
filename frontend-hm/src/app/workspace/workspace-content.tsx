@@ -9,6 +9,7 @@ import { GatewayOfflineBanner } from "@/components/workspace/gateway-offline-ban
 import { ModelLoadErrorBanner } from "@/components/workspace/model-load-error-banner";
 import { SettingsDialogHost } from "@/components/workspace/settings";
 import { TelegramSetupHost } from "@/components/workspace/telegram/setup-host";
+import { WorkspaceConnectionStatus } from "@/components/workspace/workspace-connection-status";
 import { WorkspaceSessionGate } from "@/components/workspace/workspace-session-gate";
 import { WorkspaceSettingsDeepLink } from "@/components/workspace/workspace-settings-deep-link";
 import { WorkspaceSidebar } from "@/components/workspace/workspace-sidebar";
@@ -38,21 +39,32 @@ export async function WorkspaceContent({
 
   return (
     <QueryClientProvider>
-      <GatewayOfflineBanner gatewayUnavailable={gatewayUnavailable} />
-      <WorkspaceSessionGate route={children}>
+      <GatewayOfflineBanner
+        gatewayUnavailable={gatewayUnavailable}
+        showSupport
+      />
+      <WorkspaceSessionGate
+        route={children}
+        gatewayUnavailable={gatewayUnavailable}
+      >
         <FileActionLifetimeProvider>
           <HomeFileTransferProvider>
             <ExtensionPageBootstrap />
-            <SidebarProvider
-              className="h-screen"
-              defaultOpen={initialSidebarOpen}
-            >
-              <WorkspaceSidebar />
-              <SidebarInset className="min-w-0">
-                <ModelLoadErrorBanner gatewayUnavailable={gatewayUnavailable} />
-                {children}
-              </SidebarInset>
-            </SidebarProvider>
+            <div className="flex h-dvh min-w-0 flex-col">
+              <WorkspaceConnectionStatus />
+              <SidebarProvider
+                className="relative min-h-0 flex-1"
+                defaultOpen={initialSidebarOpen}
+              >
+                <WorkspaceSidebar className="absolute h-full" />
+                <SidebarInset className="min-w-0">
+                  <ModelLoadErrorBanner
+                    gatewayUnavailable={gatewayUnavailable}
+                  />
+                  {children}
+                </SidebarInset>
+              </SidebarProvider>
+            </div>
             <CommandPalette />
             <SettingsDialogHost />
             <TelegramSetupHost />

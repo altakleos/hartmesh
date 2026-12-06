@@ -650,7 +650,7 @@ class WorkExecution:
         )
         session.add(child)
         await self._event(session, parent, child, uuid4().hex, "derived", {"source_work_id": row.id, "attempt_id": attempt.id})
-        row.next_action = "Derived Work awaits explicit activation: " + child.id
+        row.next_action = "A follow-up assignment was created and has not been started: " + child.id
 
     async def finish(self, execution, scope, record, *, settled):
         """Only the owning worker calls after host cleanup; crashes remain uncertain."""

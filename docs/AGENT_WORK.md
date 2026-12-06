@@ -1,4 +1,4 @@
-# Work records
+# Assignment records
 
 An assignment (Work in the code and the routes) is a durable commitment of a synth.
 A person with access gives it an objective and assessable success criteria; the
@@ -51,7 +51,7 @@ Work. An admitted agent can also request information or a decision. Human
 commands cannot invent a completion report; only the exact current attempt may
 report a completion candidate. Submitted assignments
 require **Request changes** before editing; Completed/Cancelled assignments
-require **Reopen Work**. Both clear current outcome/review bindings and preserve
+require **Reopen assignment**. Both clear current outcome/review bindings and preserve
 history. Assignment changes retire the old blocker and advance the assignment
 revision. Progress/input changes advance the row revision without silently
 changing the commitment.

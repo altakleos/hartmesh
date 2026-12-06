@@ -74,17 +74,17 @@ class SharedBehavior:
                 except FileNotFoundError:
                     raise
                 except OSError as exc:
-                    raise BackingUnavailable("Could not verify the selected Shared file") from exc
+                    raise BackingUnavailable("Could not verify the selected file in Company shared") from exc
                 record = await repo.live_publication(path)
                 revision = values.get("expected_revision")
                 if revision is not None and (selected_revision(path, observed.metadata) != revision or (record is not None and not observed.matches(record))):
-                    raise SpaceConflict("This Shared file changed; refresh before removing it")
+                    raise SpaceConflict("This file in Company shared changed. Refresh before removing it.")
                 if not observed.matches(record):
                     record = None
                 publication_id = "" if record is None else record["publication_id"]
                 expected = values.get("expected_publication_id")
                 if expected is not None and expected != publication_id:
-                    raise SpaceConflict("This Shared publication changed; refresh before removing it")
+                    raise SpaceConflict("The sharing details for this file in Company shared changed. Refresh before removing it.")
                 if not values.get("admin", False) and (record is None or record.get("published_by") != user_id):
                     raise SpaceDenied("Only the publisher or an administrator can remove this publication")
                 stage_admission = values.get("stage_admission")

@@ -45,7 +45,7 @@ for (const [elapsed, sentence] of [
     ).toBeVisible();
     state.work[0]!.attempt = attempt;
     await page
-      .getByRole("button", { name: "Refresh Work", exact: true })
+      .getByRole("button", { name: "Refresh assignments", exact: true })
       .click();
     await expect(
       page.getByRole("heading", {

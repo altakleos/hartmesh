@@ -29,7 +29,7 @@ async function signIn(page: Page) {
   await expect(page).toHaveURL(/\/workspace\/chats\/new/);
 }
 
-test("one tolerant bundle supplies private company content while page titles and navigation use the public product", async ({
+test("tenant branding stays out of the interface while the product name and provider support appear", async ({
   page,
   request,
 }) => {
@@ -113,10 +113,11 @@ test("one tolerant bundle supplies private company content while page titles and
   const about = page.getByRole("dialog");
   await expect(
     about.getByRole("heading", {
-      name: configuredProvider ? product : company,
+      name: product,
       exact: true,
     }),
   ).toBeVisible();
+  await expect(about).not.toContainText(company);
   const supportLink = about.getByRole("link", {
     name: configuredProvider
       ? `${configuredProvider} support`
@@ -133,7 +134,7 @@ test("one tolerant bundle supplies private company content while page titles and
   await about.getByRole("button", { name: "Close", exact: true }).click();
 
   await page.getByRole("link", { name: "Files", exact: true }).click();
-  await expect(page).toHaveTitle(`My files - ${product}`);
+  await expect(page).toHaveTitle(`Files - ${product}`);
   const threadId = crypto.randomUUID();
   const csrf = (await page.context().cookies()).find(
     (cookie) => cookie.name === "csrf_token",
@@ -151,15 +152,16 @@ test("one tolerant bundle supplies private company content while page titles and
     })
     .click();
   const share = page.getByRole("dialog", {
-    name: "Share with everyone",
+    name: "Share conversation with everyone",
     exact: true,
   });
   await expect(
     share.getByText(
-      `Everyone at ${company} can read this copy and its files.`,
+      "Everyone at the company can read this copy and its files.",
       { exact: true },
     ),
   ).toBeVisible();
+  await expect(share).not.toContainText(company);
   await share.getByRole("button", { name: "Cancel", exact: true }).click();
   expect(obsoleteRequests).toEqual([]);
 });

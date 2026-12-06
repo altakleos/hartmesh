@@ -168,18 +168,15 @@ describe("the welcome card", () => {
     );
   });
 
-  it("speaks for the product, or for nobody where a company has its name up", async () => {
-    serve(READY);
-    renderWithClient(<TelegramWelcomeCard />);
-    await screen.findByText("Take HartMesh with you");
-    cleanup();
-    clearClients();
-
-    serve(READY, listOf([]), { company_name: "Acme" });
-    renderWithClient(<TelegramWelcomeCard />);
-    await screen.findByText("Take this chat with you");
-    expect(screen.queryByText(/HartMesh/)).toBeNull();
-  });
+  it.each([undefined, { company_name: "Example Services Co." }])(
+    "uses the product title and body with branding %j",
+    async (branding) => {
+      serve(READY, listOf([]), branding);
+      renderWithClient(<TelegramWelcomeCard />);
+      await screen.findByRole("heading", { name: "Take HartMesh with you" });
+      expect(screen.getByText(/Chat with HartMesh on Telegram/)).toBeTruthy();
+    },
+  );
 });
 
 describe("the sidebar row", () => {

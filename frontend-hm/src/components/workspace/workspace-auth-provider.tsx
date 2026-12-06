@@ -79,7 +79,7 @@ export function WorkspaceAuthProvider({
     }
   }, [evidence.retired]);
   return (
-    <AuthProvider initialUser={verifiedUser ?? null}>
+    <AuthProvider initialUser={verifiedUser ?? null} monitorConnection>
       <VerifiedWorkspaceSession
         verifiedUser={verifiedUser}
         evidence={evidence}

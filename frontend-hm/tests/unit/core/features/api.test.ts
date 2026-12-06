@@ -5,7 +5,7 @@ rs.mock("@/core/config", () => ({ getBackendBaseURL: () => "" }));
 
 import { fetch } from "@/core/api/fetcher";
 import {
-  fetchBranding,
+  selectBranding,
   fetchSubagentBatchesCapability,
   fetchWorkspacePresentation,
 } from "@/core/features/api";
@@ -119,114 +119,47 @@ describe("workspace presentation", () => {
   });
 });
 
-/**
- * Whose workspace this is comes from the deployment's tenant bundle, after
- * sign-in. The frontend takes the block as reported and never invents a
- * company: a blank name is no name, a colour that is not #rrggbb is no colour,
- * and a Gateway from before the block existed is the product's own.
- */
-describe("branding", () => {
-  it("reads the company, its colours and whether there is a logo", async () => {
-    mockedFetch.mockResolvedValueOnce(
-      jsonResponse({
+describe("provider support", () => {
+  it("selects provider support from a response with customer branding", () => {
+    const branding = {
+      company_name: "Example Services Co.",
+      colors: { primary: "#0a6b3d", secondary: "#9ccdb4" },
+      has_logo: true,
+      provider: {
+        display_name: " Hosting ",
+        support_url: "https://help.example.test/help",
+      },
+    };
+    expect(selectBranding({ agents_api: { enabled: true }, branding })).toEqual(
+      {
+        providerName: "Hosting",
+        supportURL: "https://help.example.test/help",
+      },
+    );
+  });
+
+  it("defaults to no provider details on older Gateways", () => {
+    expect(selectBranding({ agents_api: { enabled: true } })).toEqual({
+      providerName: null,
+      supportURL: null,
+    });
+  });
+
+  it("keeps a valid link when the provider name is invalid", () => {
+    expect(
+      selectBranding({
         agents_api: { enabled: true },
         branding: {
-          company_name: "Example Services Co.",
-          colors: { primary: "#0a6b3d", secondary: "#9ccdb4" },
-          has_logo: true,
-        },
-      }),
-    );
-
-    await expect(fetchBranding()).resolves.toEqual({
-      companyName: "Example Services Co.",
-      primary: "#0a6b3d",
-      secondary: "#9ccdb4",
-      hasLogo: true,
-      providerName: null,
-      supportURL: null,
-    });
-  });
-
-  it("is the product's own when the Gateway reports no block", async () => {
-    mockedFetch.mockResolvedValueOnce(
-      jsonResponse({ agents_api: { enabled: true } }),
-    );
-
-    await expect(fetchBranding()).resolves.toEqual({
-      companyName: null,
-      primary: null,
-      secondary: null,
-      hasLogo: false,
-      providerName: null,
-      supportURL: null,
-    });
-  });
-
-  it("retains usable fields when a bundle has partial metadata", async () => {
-    mockedFetch.mockResolvedValueOnce(
-      jsonResponse({
-        branding: {
-          company_name: "  Example Company  ",
-          colors: { primary: "#123456", secondary: "missing" },
           provider: {
             display_name: 42,
             support_url: "https://support.example.test/",
           },
         },
       }),
-    );
-
-    await expect(fetchBranding()).resolves.toEqual({
-      companyName: "Example Company",
-      primary: "#123456",
-      secondary: null,
-      hasLogo: false,
+    ).toEqual({
       providerName: null,
       supportURL: "https://support.example.test/",
     });
-  });
-
-  it("takes nothing it cannot show", async () => {
-    mockedFetch.mockResolvedValueOnce(
-      jsonResponse({
-        agents_api: { enabled: true },
-        branding: {
-          company_name: "   ",
-          colors: { primary: "green", secondary: 42 },
-          has_logo: "yes",
-        },
-      }),
-    );
-
-    await expect(fetchBranding()).resolves.toEqual({
-      companyName: null,
-      primary: null,
-      secondary: null,
-      hasLogo: false,
-      providerName: null,
-      supportURL: null,
-    });
-  });
-});
-
-describe("provider support", () => {
-  it("keeps customer and provider names distinct", async () => {
-    mockedFetch.mockResolvedValueOnce(
-      jsonResponse({
-        branding: {
-          company_name: "Customer",
-          provider: {
-            display_name: "Hosting",
-            support_url: "https://help.example.test/help",
-          },
-        },
-      }),
-    );
-    const branding = await fetchBranding();
-    expect(branding.companyName).toBe("Customer");
-    expect(branding.providerName).toBe("Hosting");
-    expect(branding.supportURL).toBe("https://help.example.test/help");
   });
   it.each([
     "javascript:alert(1)",
@@ -237,10 +170,12 @@ describe("provider support", () => {
     "https://example.test\\path",
     "not a url",
     42,
-  ])("drops an invalid support destination: %s", async (support_url) => {
-    mockedFetch.mockResolvedValueOnce(
-      jsonResponse({ branding: { provider: { support_url } } }),
-    );
-    expect((await fetchBranding()).supportURL).toBeNull();
+  ])("drops an invalid support destination: %s", (support_url) => {
+    expect(
+      selectBranding({
+        agents_api: { enabled: true },
+        branding: { provider: { support_url } },
+      }).supportURL,
+    ).toBeNull();
   });
 });

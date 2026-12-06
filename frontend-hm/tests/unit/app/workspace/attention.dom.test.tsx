@@ -196,7 +196,7 @@ it("a reply refers to files in the library, the assignments or Shared, never to 
     spaceId: "shared",
   });
   show();
-  await screen.findByRole("option", { name: "Shared" });
+  await screen.findByRole("option", { name: "Company shared" });
   const place = screen.getByLabelText(copy.space);
   await waitFor(() =>
     expect(
@@ -207,7 +207,7 @@ it("a reply refers to files in the library, the assignments or Shared, never to 
       "—",
       enUS.synths.library.switch,
       enUS.agentWork.title,
-      "Shared",
+      "Company shared",
     ]),
   );
   fireEvent.change(place, { target: { value: "library" } });

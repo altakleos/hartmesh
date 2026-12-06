@@ -267,7 +267,6 @@ export interface Translations {
     | "delegateSuggestion"
     | "edit"
     | "empty"
-    | "error"
     | "high"
     | "history"
     | "input"
@@ -1642,6 +1641,18 @@ export interface Translations {
     chats: string;
   };
 
+  blocking: {
+    supportLine: (provider: string) => string;
+    supportName: (provider: string) => string;
+    loadingWorkspace: string;
+    notFoundTitle: string;
+    notFoundMessage: string;
+    goToStart: string;
+    errorTitle: string;
+    errorMessage: string;
+    retry: string;
+  };
+
   // Workspace
   workspace: {
     settingsAndMore: string;
@@ -1649,10 +1660,11 @@ export interface Translations {
     providerSupport: (providerName: string) => string;
     about: string;
     /** About, for a workspace that carries a company's name. */
-    aboutCompany: (companyName: string) => string;
     logout: string;
     gatewayUnavailable: string;
     gatewayUnavailableRetrying: string;
+    connectionUnreachable: string;
+    connectionRestored: string;
     modelLoadFailed: string;
     modelLoadRetry: string;
     modelLoadRetrying: string;
@@ -1923,7 +1935,6 @@ export interface Translations {
     title: string;
     description: string;
     /** The same line in a company's workspace, which is not the product's to describe. */
-    descriptionForCompany: string;
     sections: {
       account: string;
       appearance: string;
@@ -2504,8 +2515,6 @@ export interface Translations {
       chatTitle: string;
       chatBody: string;
       /** For a tenant with a company name, which the product's name does not replace here. */
-      companyTitle: string;
-      companyBody: string;
       later: string;
     };
     sidebar: {

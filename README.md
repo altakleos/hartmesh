@@ -51,7 +51,7 @@ keep it unavailable.
 
 An ordinary conversation’s owner can choose **Share conversation with everyone**
 to review the current messages and presented files before publishing a frozen
-copy. Find it in **Files → Shared → Conversations**, in the file browser.
+copy. Find it in **Files → Company shared → Conversations**.
 **Continue** opens a private chat with the assistant. The first message can
 include the files copied into that chat. Removing the snapshot leaves existing
 private conversations and their copies intact. The published copy retains the
@@ -194,7 +194,9 @@ decides, accepts and answers the synth's questions. An assignment names files of
 synth's library, of its assignments or of the designated Company shared folder. Files of a conversation
 are copied to it when it is given from there.
 
-The Work page separates progress, blockers, execution attempts and human review.
+Use **Add assignment** to save a new assignment and **Save assignment** to
+apply changes to an existing one. The Assignments tab separates progress,
+blockers, execution history and human review.
 A reviewer’s request-for-changes note stays in later attempts’ context until the
 result is accepted or the assignment is cancelled or reopened.
 In an agent bot, Start on an assignment awaiting review opens the current full
@@ -357,7 +359,8 @@ to leave it. In search results, **Open containing folder** shows the file alongs
 its siblings. Back restores the search and focuses the result's folder button.
 **More actions** shows the full path, current audience, and available actions.
 The address preserves your folder. Agent searches filter the current folder.
-On supported Gateways, opening My files or Company shared loads the current
+The browser tab and breadcrumb say **Files** in both My files and Company shared.
+On supported Gateways, opening either location loads the current
 folder, including groups that contain a visible file. Entering a search loads the available files across that location. Folder
 listings and search results each indicate when they reach their own limit.
 
@@ -445,7 +448,9 @@ the new paths printed by the command. Report JSON and database schemas are uncha
 Missing chart images are omitted from the report card; a new report revision
 retries them without disrupting the rest of the report.
 
-Workspace branding and feature controls share one settings request. Direct page
+The workspace and built-in About panel use the product name. Generated reports
+can use the company name, logo and colours from the tenant bundle.
+Provider support and feature controls share one settings request. Direct page
 fetching keeps its four concurrent slots until extraction finishes, even after
 cancellation, and converts HTML to Markdown off the Gateway's event loop.
 
@@ -1512,18 +1517,18 @@ The bundled Docker, local and Helm nginx configs proxy Live Browser WebSocket up
 
 Browser login uses `HttpOnly` session cookies. The login page offers a "keep me signed in" option that extends the browser session when the request is HTTPS (including trusted `X-Forwarded-Proto: https`) or localhost HTTP. The localhost exception uses the direct request `Host` and ignores forwarded host headers. Public HTTP deployments, including many temporary sandbox URLs, fall back to session cookies by default. DeerFlow never stores the password in browser storage; the UI may remember only the email address.
 
-A temporary connection or session-check failure preserves unsaved workspace edits and retries briefly. A confirmed expired session or account/permission change still clears the old workspace. Server authorization continues to check every request.
-
 Local password changes invalidate prior browser sessions using an atomic database version increment. If credentials change during a password request, it returns a conflict and asks the user to sign in again. Login hash upgrades preserve concurrent account changes and session revocations.
 
 OIDC/SSO authorization endpoints may include provider query parameters such as `?prompt=login`. The sign-in redirect preserves those parameters when adding the login request, including for configured `authorization_endpoint` overrides.
 
-If an authentication refresh fails during a temporary network outage, a visible
-tab rechecks the unknown session when connectivity returns or on a later tab
-switch. Reconnects received in a background tab are remembered until it becomes
-visible, without waiting for the tab-switch throttle. Identity is restored only
-after a successful auth response; a confirmed expired session or explicit logout
-still requires signing in again.
+If an open workspace cannot reach its server, it keeps the current conversation
+and draft visible. After two failed session checks, a status bar explains that
+actions may not be saved or sent and shows the provider's public support link
+when configured. The workspace checks the session every ten seconds during the
+outage and as soon as the browser reconnects. “Connected again.” appears for
+five seconds after a successful check. A confirmed expired session or verified
+account or permission change still retires the old workspace. Server
+authorization continues to check each request.
 
 Password forms accept non-ASCII email addresses and trim surrounding email whitespace.
 Sign-in requires at least six password characters; creating an account or choosing
@@ -4887,7 +4892,7 @@ Open the conversation and select **Share with everyone**. The confirmation lists
 
 Anyone with access to Company shared can read the published messages and download those files. Open and Download use the exact publication shown in the shared conversation. If someone removes or replaces the transcript or a file, its link reports that it is no longer available. Later messages and edits stay in the original conversation. You can remove the published copy from Company shared. If another operation is changing Shared, publishing and removal retry from the first storage check and share one wait budget of up to a minute.
 
-If the published conversation cannot be read, its page lists the current contents of its Shared folder. Open **View current folder files** to browse the folder. For a recipient outside the company, use **Export** in the conversation header to download the transcript.
+If the published conversation cannot be read, its page lists the current contents of its folder in Company shared. Open **View current folder files** to browse the folder. For a recipient outside the company, use **Export** in the conversation header to download the transcript.
 
 ### Continue a shared conversation
 
@@ -5773,6 +5778,8 @@ remains authenticated.
 
 The sidebar shows only the product’s branding. Its logo stays at the top.
 The default **Settings and more → About** panel includes provider support.
+When public product identity is configured, the support link also appears on
+sign-in, setup, and blocking workspace or page errors.
 Operators can [replace the About content](docs/RUNTIME_PRODUCT_IDENTITY.md#operator-authored-about)
 with their own Markdown.
 The browser tab uses the product name. Authenticated workspace content reads the

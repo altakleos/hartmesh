@@ -58,7 +58,7 @@ export function createZhCN(product: string): Translations {
       closed: "已关闭",
       back: "上一页",
       next: "下一页",
-      openWork: "打开 Work",
+      openWork: "打开任务",
       file: "现有文件引用",
       space: "存储空间",
       path: "相对文件路径",
@@ -68,7 +68,7 @@ export function createZhCN(product: string): Translations {
       unchecked: "尚未核查文件当前内容。",
       noAssessment: (name) =>
         `回复已保存。要让${name}使用此回复，请打开任务并点击恢复。`,
-      outcome: "已提交的结果陈述",
+      outcome: "已报告的结果陈述",
       state: "请求状态",
       activity: "最近活动",
       sources: "来源引用",
@@ -157,10 +157,10 @@ export function createZhCN(product: string): Translations {
       criteria: "成功标准",
       priority: "优先级",
       due: "截止时间（本地时间；不会自动启动）",
-      delegate: "委派工作",
+      delegate: "添加任务",
       sharedNotice: (name) =>
         `共享给 ${name} 的每个人都可以看到每个任务及其备注、问题、回答、结果和文件。请只写你愿意共享的内容。`,
-      empty: "暂无工作记录。",
+      empty: "暂无任务。",
       open: "待处理",
       blocked: "受阻",
       submitted: "待审核",
@@ -174,7 +174,7 @@ export function createZhCN(product: string): Translations {
       save: "保存任务",
       cancelEdit: "放弃草稿",
       cancel: "撤回任务",
-      reopen: "重新打开工作",
+      reopen: "重新打开任务",
       changes_requested: "要求修改",
       reconcile_mandate: "按更新后的职责说明确认",
       accept: "接受结果陈述",
@@ -199,10 +199,9 @@ export function createZhCN(product: string): Translations {
       history: "历史",
       previous: "上一页",
       next: "下一页",
-      refresh: "刷新工作",
+      refresh: "刷新任务",
       retry: "重试同一请求",
       unconfirmed: "请求结果尚未确认。请重试同一请求以获取已记录的结果。",
-      error: "工作操作失败。重试前请查看当前记录。",
       progress: "进展",
       nextAction: "下一步",
       lastActivity: "最近活动",
@@ -344,7 +343,7 @@ export function createZhCN(product: string): Translations {
         giveScope: (name) =>
           `${name}可以在对话、任务以及获准软件包发起的工作中使用此连接，也可以用它为无人值守的大型任务生成最终回复。以上用途均无需事先询问。`,
         giveData: (name) =>
-          `${name}可以读取的任何内容，包括对话、附件、文件和公司「共享」文件夹里的内容，都可能被发送到该服务。它可能根据他人的请求或读到的内容采取行动，包括公司外部人员通过连接返回的信息。你决定共享给谁以及开启哪些连接，外部服务决定返回什么内容。`,
+          `${name}可以读取的任何内容，包括对话、附件、文件和「公司共享」文件夹里的内容，都可能被发送到该服务。它可能根据他人的请求或读到的内容采取行动，包括公司外部人员通过连接返回的信息。你决定共享给谁以及开启哪些连接，外部服务决定返回什么内容。`,
         giveAccount:
           "无论由谁提出请求，服务看到的都是连接配置的账号。管理员可以随时更改服务或账号。",
         brief: (name) =>
@@ -383,7 +382,7 @@ export function createZhCN(product: string): Translations {
       welcome: {
         title: (name) => `${name} 已准备好`,
         body: (name) => `${name} 会在对话之间保留文件和记忆。`,
-        sharedReadable: (name) => `${name} 可以阅读共享文件。`,
+        sharedReadable: (name) => `${name} 可以读取公司共享。`,
         prefilled: "消息框中已准备好第一条消息。只有点击发送后才会发送。",
         firstMessage: (name) =>
           `你好，${name}。请简要介绍你的角色、可以交给你的工作，以及如何交接文件。`,
@@ -880,7 +879,7 @@ export function createZhCN(product: string): Translations {
       },
       work: {
         privateAttempt:
-          "此次尝试是在任务拥有独立对话之前进行的，只有该对话中的人可以打开。",
+          "这项工作是在任务拥有独立对话之前进行的。只有该对话中的人可以打开它。",
         sourceBeforeUpgrade: (owner) =>
           `此文件来自升级之前。请联系 ${owner} 将它保存到资料库。`,
         sourceBeforeUpgradeOwnerless: (name) =>
@@ -1031,7 +1030,7 @@ export function createZhCN(product: string): Translations {
             `${name} 的文件空间已满，无法开始新的工作。请删除你参与的对话中的文件或只有你参与的对话。`,
         },
         "source-not-shared": (name, file) =>
-          `只有 ${name} 资料库中、它的任务中或「共享」文件夹中的文件可以提供给任务。请先将 ${file} 保存到资料库，再从资料库中选择。`,
+          `只有 ${name} 资料库中、它的任务中或公司共享中的文件可以提供给任务。请先将 ${file} 保存到资料库，再从资料库中选择。`,
         "same-owner": (person, name) =>
           `${person} 已是 ${name} 的所有者，因此未作任何更改。`,
         "not-yours": "你只能删除自己保存到资料库的文件。",
@@ -1564,10 +1563,10 @@ export function createZhCN(product: string): Translations {
 
     shared: {
       full: (support) =>
-        `公司的共享文件存储已满，无法共享此文件。请移除您共享且不再需要的文件，或联系${support}增加存储。`,
-      busy: "共享文件正在更改中。请稍后重试。",
-      unchecked: "共享文件未通过安全检查，无法打开。其中的所有内容都已保留。",
-      title: "共享",
+        `公司共享已满，无法共享此文件。请移除您共享且不再需要的文件，或联系${support}增加存储。`,
+      busy: "公司共享正在更改中。请稍后重试。",
+      unchecked: "公司共享未通过安全检查，无法打开。其中的所有内容都已保留。",
+      title: "公司共享",
       description:
         "公司里任何人共享的文件。这里的每个人都能在任何对话中打开它们。",
       empty: "还没有共享任何文件",
@@ -1579,11 +1578,11 @@ export function createZhCN(product: string): Translations {
       publisher: "共享者",
       published: "共享时间",
       remove: "移除",
-      removeTitle: "从共享中移除？",
+      removeTitle: "从公司共享中移除？",
       removeConfirm: (name) =>
-        `从共享中移除 ${name}？公司里的人将无法再在这里打开它。你自己的副本（如果有）会保留。`,
+        `从公司共享中移除 ${name}？公司里的人将无法再在这里打开它。你自己的副本（如果有）会保留。`,
       removing: "移除中…",
-      removed: (name) => `已从共享中移除 ${name}`,
+      removed: (name) => `已从公司共享中移除 ${name}`,
       removeFailed: "无法移除，请重试。",
       truncated: (count) => `仅显示前 ${count.toLocaleString()} 个文件。`,
       shareWithEveryone: "共享给所有人",
@@ -1599,7 +1598,7 @@ export function createZhCN(product: string): Translations {
       shareFailed: "无法共享，请重试。",
       openShared: "打开公司共享",
       undo: "撤销",
-      undone: (name) => `已将 ${name} 撤出共享`,
+      undone: (name) => `已将 ${name} 撤出公司共享`,
       alreadyShared: (name) => `${name} 已共享给所有人`,
       alreadySharedAs: (name, sharedAs) =>
         `${name} 已以 ${sharedAs} 的名称共享给所有人`,
@@ -1938,16 +1937,29 @@ export function createZhCN(product: string): Translations {
       chats: "对话",
     },
 
+    blocking: {
+      supportLine: (provider) => `服务与支持：${provider}`,
+      supportName: (provider) => `${provider} 支持`,
+      loadingWorkspace: "正在加载工作区",
+      notFoundTitle: "未找到页面",
+      notFoundMessage: "此地址无法打开页面。",
+      goToStart: "返回首页",
+      errorTitle: "页面暂不可用",
+      errorMessage: "无法加载此页面。",
+      retry: "重试",
+    },
+
     // Workspace
     workspace: {
       contactSupport: "联系支持",
       providerSupport: (providerName) => `联系 ${providerName} 支持`,
       settingsAndMore: "设置和更多",
       about: `关于 ${product}`,
-      aboutCompany: (companyName: string) => `关于 ${companyName}`,
       logout: "退出登录",
       gatewayUnavailable: "网关暂时不可用。",
       gatewayUnavailableRetrying: "正在后台重试…",
+      connectionUnreachable: `${product} 无法连接到服务器。你现在执行的操作可能无法保存或发送。正在重试…`,
+      connectionRestored: "已重新连接。",
       modelLoadFailed:
         "模型列表加载失败，模型选择和 Token 用量信息可能暂时不可用。",
       modelLoadRetry: "重试",
@@ -2245,7 +2257,6 @@ export function createZhCN(product: string): Translations {
       providerEnablement: "自定义功能需要服务提供方启用。",
       title: "设置",
       description: `根据你的偏好调整 ${product} 的界面和行为。`,
-      descriptionForCompany: "根据你的偏好调整工作区的界面和行为。",
       sections: {
         account: "账号",
         appearance: "外观",
@@ -2971,9 +2982,6 @@ export function createZhCN(product: string): Translations {
         tip: ({ name }) => `在 Telegram 上与 ${name} 聊天。`,
         chatTitle: `随身带上 ${product}`,
         chatBody: `在 Telegram 上与 ${product} 聊天：在手机上提问、发送文件并获得回答。设置需要几分钟。`,
-        companyTitle: "随身带上此聊天",
-        companyBody:
-          "在 Telegram 上聊天：在手机上提问、发送文件并获得回答。设置需要几分钟。",
         later: "以后再说",
       },
       sidebar: {
