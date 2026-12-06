@@ -141,6 +141,7 @@ function nameOfSegment(
   if (!segment) return t.common.home;
   if (segment === "workspace") return t.breadcrumb.workspace;
   if (segment === "chats") return t.breadcrumb.chats;
+  if (segment === "files") return t.files.pageTitle;
   if (segment === "attention") return t.attention.title;
   if (segment === "instances" || segment === "synths")
     return t.synths.list.title;

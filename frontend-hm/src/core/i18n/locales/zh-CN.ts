@@ -344,7 +344,7 @@ export function createZhCN(product: string): Translations {
         giveScope: (name) =>
           `${name}可以在对话、任务以及获准软件包发起的工作中使用此连接，也可以用它为无人值守的大型任务生成最终回复。以上用途均无需事先询问。`,
         giveData: (name) =>
-          `${name}可以读取的任何内容，包括对话、附件、文件和公司「共享」文件夹里的内容，都可能被发送到该服务。它可能根据他人的请求或读到的内容采取行动，包括公司外部人员通过连接返回的信息。你决定共享给谁以及开启哪些连接，外部服务决定返回什么内容。`,
+          `${name}可以读取的任何内容，包括对话、附件、文件和「公司共享」文件夹里的内容，都可能被发送到该服务。它可能根据他人的请求或读到的内容采取行动，包括公司外部人员通过连接返回的信息。你决定共享给谁以及开启哪些连接，外部服务决定返回什么内容。`,
         giveAccount:
           "无论由谁提出请求，服务看到的都是连接配置的账号。管理员可以随时更改服务或账号。",
         brief: (name) =>
@@ -383,7 +383,7 @@ export function createZhCN(product: string): Translations {
       welcome: {
         title: (name) => `${name} 已准备好`,
         body: (name) => `${name} 会在对话之间保留文件和记忆。`,
-        sharedReadable: (name) => `${name} 可以阅读共享文件。`,
+        sharedReadable: (name) => `${name} 可以读取公司共享。`,
         prefilled: "消息框中已准备好第一条消息。只有点击发送后才会发送。",
         firstMessage: (name) =>
           `你好，${name}。请简要介绍你的角色、可以交给你的工作，以及如何交接文件。`,
@@ -1031,7 +1031,7 @@ export function createZhCN(product: string): Translations {
             `${name} 的文件空间已满，无法开始新的工作。请删除你参与的对话中的文件或只有你参与的对话。`,
         },
         "source-not-shared": (name, file) =>
-          `只有 ${name} 资料库中、它的任务中或「共享」文件夹中的文件可以提供给任务。请先将 ${file} 保存到资料库，再从资料库中选择。`,
+          `只有 ${name} 资料库中、它的任务中或公司共享中的文件可以提供给任务。请先将 ${file} 保存到资料库，再从资料库中选择。`,
         "same-owner": (person, name) =>
           `${person} 已是 ${name} 的所有者，因此未作任何更改。`,
         "not-yours": "你只能删除自己保存到资料库的文件。",
@@ -1564,10 +1564,10 @@ export function createZhCN(product: string): Translations {
 
     shared: {
       full: (support) =>
-        `公司的共享文件存储已满，无法共享此文件。请移除您共享且不再需要的文件，或联系${support}增加存储。`,
-      busy: "共享文件正在更改中。请稍后重试。",
-      unchecked: "共享文件未通过安全检查，无法打开。其中的所有内容都已保留。",
-      title: "共享",
+        `公司共享已满，无法共享此文件。请移除您共享且不再需要的文件，或联系${support}增加存储。`,
+      busy: "公司共享正在更改中。请稍后重试。",
+      unchecked: "公司共享未通过安全检查，无法打开。其中的所有内容都已保留。",
+      title: "公司共享",
       description:
         "公司里任何人共享的文件。这里的每个人都能在任何对话中打开它们。",
       empty: "还没有共享任何文件",
@@ -1579,11 +1579,11 @@ export function createZhCN(product: string): Translations {
       publisher: "共享者",
       published: "共享时间",
       remove: "移除",
-      removeTitle: "从共享中移除？",
+      removeTitle: "从公司共享中移除？",
       removeConfirm: (name) =>
-        `从共享中移除 ${name}？公司里的人将无法再在这里打开它。你自己的副本（如果有）会保留。`,
+        `从公司共享中移除 ${name}？公司里的人将无法再在这里打开它。你自己的副本（如果有）会保留。`,
       removing: "移除中…",
-      removed: (name) => `已从共享中移除 ${name}`,
+      removed: (name) => `已从公司共享中移除 ${name}`,
       removeFailed: "无法移除，请重试。",
       truncated: (count) => `仅显示前 ${count.toLocaleString()} 个文件。`,
       shareWithEveryone: "共享给所有人",
@@ -1599,7 +1599,7 @@ export function createZhCN(product: string): Translations {
       shareFailed: "无法共享，请重试。",
       openShared: "打开公司共享",
       undo: "撤销",
-      undone: (name) => `已将 ${name} 撤出共享`,
+      undone: (name) => `已将 ${name} 撤出公司共享`,
       alreadyShared: (name) => `${name} 已共享给所有人`,
       alreadySharedAs: (name, sharedAs) =>
         `${name} 已以 ${sharedAs} 的名称共享给所有人`,

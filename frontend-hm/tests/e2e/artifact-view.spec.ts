@@ -460,7 +460,7 @@ test("selected file actions keep their explicit destination and publication Undo
       },
     ]);
   await expect(
-    page.getByText("Took summary.pdf back out of Shared"),
+    page.getByText("Took summary.pdf back out of Company shared"),
   ).toBeVisible();
 });
 

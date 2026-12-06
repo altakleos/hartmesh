@@ -305,7 +305,9 @@ test("retired manifest discloses only its byline", async ({ page }) => {
     }),
   );
   await page.goto("/workspace/files/conversations/" + publication);
-  await expect(page.getByText(/Sam.*since removed from Shared/)).toBeVisible();
+  await expect(
+    page.getByText(/Sam.*since removed from Company shared/),
+  ).toBeVisible();
   await expect(
     page.getByRole("main").getByText(summary.title, { exact: true }),
   ).toHaveCount(0);
@@ -360,7 +362,9 @@ for (const hasUndo of [true, false]) {
     await page
       .getByRole("button", { name: "Share conversation with everyone" })
       .click();
-    const dialog = page.getByRole("dialog");
+    const dialog = page.getByRole("dialog", {
+      name: "Share conversation with everyone",
+    });
     await expect(dialog).toContainText("2 messages");
     await expect(dialog).toContainText(/outside.*Export/);
     await expect(dialog).toContainText("17 byte");
@@ -540,11 +544,17 @@ test("Remove names retained members and refreshes the Shared group", async ({
   );
   await page.goto("/workspace/files/conversations/" + publication);
   await page.getByRole("button", { name: "Remove", exact: true }).click();
-  const dialog = page.getByRole("dialog");
+  const dialog = page.getByRole("dialog", {
+    name: "Remove this conversation from Company shared?",
+  });
   await expect(dialog).toContainText("keep their conversations");
   await dialog.getByRole("button", { name: "Remove", exact: true }).click();
   await expect(page).toHaveURL(/tab=shared/);
-  await expect(page.getByText(/Files kept.*sibling.txt.*Jess/)).toBeVisible();
+  await expect(
+    page.getByText(
+      /Removed from Company shared\..*Files kept.*sibling.txt.*Jess/,
+    ),
+  ).toBeVisible();
   await expect(page.getByRole("region", { name: "Conversations" })).toHaveCount(
     0,
   );

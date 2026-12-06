@@ -189,10 +189,7 @@ export default function FilesPage() {
   useRetireBrowserHistory("personal", denied);
   useRetireBrowserHistory("shared", denied);
   const tab = tabOf(searchParams?.get("tab") ?? null);
-  useDocumentTitle(
-    tab === "shared" ? t.shared.title : t.files.title,
-    t.pages.appName,
-  );
+  useDocumentTitle(t.files.pageTitle, t.pages.appName);
 
   return (
     <WorkspaceContainer>
