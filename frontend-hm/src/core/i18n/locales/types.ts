@@ -1663,6 +1663,8 @@ export interface Translations {
     logout: string;
     gatewayUnavailable: string;
     gatewayUnavailableRetrying: string;
+    connectionUnreachable: string;
+    connectionRestored: string;
     modelLoadFailed: string;
     modelLoadRetry: string;
     modelLoadRetrying: string;

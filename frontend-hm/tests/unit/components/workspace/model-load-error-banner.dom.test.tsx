@@ -49,6 +49,7 @@ function createAuthState(user: User | null): ReturnType<typeof useAuth> {
     user,
     isAuthenticated: user !== null,
     isLoading: false,
+    connectionStatus: "online",
     logout: rs.fn(),
     refreshUser: rs.fn(),
     applyUser: rs.fn(),
@@ -215,6 +216,32 @@ describe("ModelLoadErrorBanner", () => {
     rerender(renderView());
 
     expect(await screen.findByRole("alert")).not.toBeNull();
+  });
+
+  it("hides the model warning during an outage and recovery without fetching again", async () => {
+    mockedLoadModels.mockRejectedValue(new Error("Gateway returned 503"));
+    const { QueryWrapper } = createWrapper();
+    const view = () => (
+      <>
+        <ModelLoadErrorBanner />
+        <ModelConsumer />
+      </>
+    );
+    const { rerender } = render(view(), { wrapper: QueryWrapper });
+    expect(await screen.findByRole("alert")).not.toBeNull();
+    const initialReads = mockedLoadModels.mock.calls.length;
+    for (const connectionStatus of ["unreachable", "reconnected"] as const) {
+      mockedUseAuth.mockReturnValue({
+        ...createAuthState(fakeUser),
+        connectionStatus,
+      });
+      rerender(view());
+      expect(screen.queryByRole("alert")).toBeNull();
+    }
+    mockedUseAuth.mockReturnValue(createAuthState(fakeUser));
+    rerender(view());
+    expect(screen.getByRole("alert")).not.toBeNull();
+    expect(mockedLoadModels).toHaveBeenCalledTimes(initialReads);
   });
 
   it("keeps the error visible without showing manual retry progress during a shared refetch", async () => {

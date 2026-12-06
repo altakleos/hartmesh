@@ -9,7 +9,8 @@ import {
 
 const route = rs.hoisted(() => ({ pathname: "/workspace" }));
 rs.mock("next/navigation", () => ({ usePathname: () => route.pathname }));
-rs.mock("@/core/auth/AuthProvider", () => ({ useAuth: () => ({}) }));
+const session = rs.hoisted(() => ({ connectionStatus: "online" }));
+rs.mock("@/core/auth/AuthProvider", () => ({ useAuth: () => session }));
 const aboutState = rs.hoisted(() => ({
   answered: true,
   error: false,
@@ -55,6 +56,7 @@ rs.mock("@/env", () => ({ env: {} }));
 
 import RootRouteError from "@/app/error";
 import { AboutSettingsPage } from "@/components/workspace/settings/about-settings-page";
+import { WorkspaceConnectionStatus } from "@/components/workspace/workspace-connection-status";
 import { WorkspaceHeader } from "@/components/workspace/workspace-header";
 import { WorkspaceSessionGate } from "@/components/workspace/workspace-session-gate";
 import type { FeaturesResponse } from "@/core/features";
@@ -105,6 +107,7 @@ function Surface() {
 afterEach(() => {
   cleanup();
   route.pathname = "/workspace";
+  session.connectionStatus = "online";
   document.title = "";
   aboutState.answered = true;
   aboutState.error = false;
@@ -371,4 +374,44 @@ test("unconfigured mode preserves legacy Unicode names without relaxing configur
   const strict = profile("One");
   strict.name = strict.product.name = legacy;
   expect(parseProductIdentity(strict)).toBeNull();
+});
+
+test("the connection notice uses the provider and product's translated identity", () => {
+  session.connectionStatus = "unreachable";
+  render(
+    <RuntimeProductProvider snapshot={profile("One")} initialLocale="zh-CN">
+      <WorkspaceConnectionStatus />
+    </RuntimeProductProvider>,
+  );
+  const status = screen.getByRole("status");
+  expect(status.textContent).toBe(
+    "Example Product One 无法连接到服务器。你现在执行的操作可能无法保存或发送。正在重试…",
+  );
+  expect(status.getAttribute("aria-live")).toBe("polite");
+  expect(
+    screen
+      .getByRole("link", { name: "Example Provider One 支持" })
+      .getAttribute("href"),
+  ).toBe("https://support.example.test/One");
+});
+
+test("connection status has no provider link in a default installation", () => {
+  session.connectionStatus = "unreachable";
+  const tree = (
+    <RuntimeProductProvider snapshot={DEFAULT_IDENTITY} initialLocale="en-US">
+      <WorkspaceConnectionStatus />
+    </RuntimeProductProvider>
+  );
+  const { rerender } = render(tree);
+  expect(screen.getByRole("status").textContent).toContain(
+    "cannot reach its server",
+  );
+  expect(screen.queryByRole("link")).toBeNull();
+  session.connectionStatus = "reconnected";
+  rerender(
+    <RuntimeProductProvider snapshot={DEFAULT_IDENTITY} initialLocale="en-US">
+      <WorkspaceConnectionStatus />
+    </RuntimeProductProvider>,
+  );
+  expect(screen.getByRole("status").textContent).toBe("Connected again.");
 });
