@@ -58,7 +58,7 @@ export function createZhCN(product: string): Translations {
       closed: "已关闭",
       back: "上一页",
       next: "下一页",
-      openWork: "打开 Work",
+      openWork: "打开任务",
       file: "现有文件引用",
       space: "存储空间",
       path: "相对文件路径",
@@ -68,7 +68,7 @@ export function createZhCN(product: string): Translations {
       unchecked: "尚未核查文件当前内容。",
       noAssessment: (name) =>
         `回复已保存。要让${name}使用此回复，请打开任务并点击恢复。`,
-      outcome: "已提交的结果陈述",
+      outcome: "已报告的结果陈述",
       state: "请求状态",
       activity: "最近活动",
       sources: "来源引用",
@@ -157,10 +157,10 @@ export function createZhCN(product: string): Translations {
       criteria: "成功标准",
       priority: "优先级",
       due: "截止时间（本地时间；不会自动启动）",
-      delegate: "委派工作",
+      delegate: "添加任务",
       sharedNotice: (name) =>
         `共享给 ${name} 的每个人都可以看到每个任务及其备注、问题、回答、结果和文件。请只写你愿意共享的内容。`,
-      empty: "暂无工作记录。",
+      empty: "暂无任务。",
       open: "待处理",
       blocked: "受阻",
       submitted: "待审核",
@@ -174,7 +174,7 @@ export function createZhCN(product: string): Translations {
       save: "保存任务",
       cancelEdit: "放弃草稿",
       cancel: "撤回任务",
-      reopen: "重新打开工作",
+      reopen: "重新打开任务",
       changes_requested: "要求修改",
       reconcile_mandate: "按更新后的职责说明确认",
       accept: "接受结果陈述",
@@ -199,10 +199,9 @@ export function createZhCN(product: string): Translations {
       history: "历史",
       previous: "上一页",
       next: "下一页",
-      refresh: "刷新工作",
+      refresh: "刷新任务",
       retry: "重试同一请求",
       unconfirmed: "请求结果尚未确认。请重试同一请求以获取已记录的结果。",
-      error: "工作操作失败。重试前请查看当前记录。",
       progress: "进展",
       nextAction: "下一步",
       lastActivity: "最近活动",
@@ -880,7 +879,7 @@ export function createZhCN(product: string): Translations {
       },
       work: {
         privateAttempt:
-          "此次尝试是在任务拥有独立对话之前进行的，只有该对话中的人可以打开。",
+          "这项工作是在任务拥有独立对话之前进行的。只有该对话中的人可以打开它。",
         sourceBeforeUpgrade: (owner) =>
           `此文件来自升级之前。请联系 ${owner} 将它保存到资料库。`,
         sourceBeforeUpgradeOwnerless: (name) =>

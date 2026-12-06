@@ -81,7 +81,7 @@ unchecked.
 | `POST /api/human-input/{id}/read` | Mark a seen row revision read, without changing content revisions |
 
 Request purpose is `information`, `decision` or `review`. Review creation requires
-an actual canonical Submitted outcome; clients cannot manufacture one. State is
+a canonical outcome in the `submitted` state. State is
 `pending`, `answered` (information only), or `closed` with a reason of `resolved`,
 `superseded` or `withdrawn`.
 
@@ -132,5 +132,5 @@ file formats and runtime configuration versions are unchanged.
 
 Migration `0040_work_execution` adds explicit human/nonhuman attribution to request
 creation and history events. Existing records default to human attribution.
-Replies remain human-attributed. **Open Work** selects the exact source assignment;
+Replies remain human-attributed. **Open the assignment** selects the exact source assignment.
 **Resume** is a separate authorized action after a reply is saved.

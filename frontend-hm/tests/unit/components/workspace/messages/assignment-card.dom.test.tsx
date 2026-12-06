@@ -131,7 +131,7 @@ describe("a proposal made in Telegram", () => {
 });
 
 describe("a proposal given from a conversation", () => {
-  const give = () => screen.getByRole("button", { name: "Delegate Work" });
+  const give = () => screen.getByRole("button", { name: "Add assignment" });
   it("warns before confirming that everyone a shared synth is shared with sees it", () => {
     draw({}, { synth: synthDetail({ shared_count: 0 }), confirm: true });
     expect(
@@ -169,7 +169,7 @@ describe("a proposal given from a conversation", () => {
       conversation_files: { thread_id: "thread", paths: ["outputs/a.txt"] },
     });
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(screen.queryByRole("button", { name: "Delegate Work" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add assignment" })).toBeNull();
   });
   it("repeats an unanswered request as it was sent and explains a refusal", async () => {
     rs.mocked(api.delegateWork).mockRejectedValueOnce(new TypeError("lost"));
@@ -190,6 +190,6 @@ describe("a proposal given from a conversation", () => {
   });
   it("offers nothing to give while the synth is paused", () => {
     draw({}, { synth: synthDetail({ status: "suspended" }), confirm: true });
-    expect(screen.queryByRole("button", { name: "Delegate Work" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add assignment" })).toBeNull();
   });
 });

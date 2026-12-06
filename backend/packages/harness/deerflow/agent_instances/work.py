@@ -612,7 +612,7 @@ class AgentWork:
                 raise AgentConflict("The exact prior execution must be contained before recovery")
             # Preserve candidate/effect history. Containment proves cessation, not success.
             attempt.status, attempt.settled_at = "failed", datetime.now(UTC)
-            row.next_action = "Prior attempt contained; inspect its effects before explicitly resuming."
+            row.next_action = "The last work on this was interrupted. Check what it changed before you press Resume."
         elif action in {"edit", "reconcile_mandate"}:
             if row.status not in {"open", "blocked"}:
                 raise AgentConflict("Changes requested or Reopen is required before assignment edits")
