@@ -1517,18 +1517,18 @@ The bundled Docker, local and Helm nginx configs proxy Live Browser WebSocket up
 
 Browser login uses `HttpOnly` session cookies. The login page offers a "keep me signed in" option that extends the browser session when the request is HTTPS (including trusted `X-Forwarded-Proto: https`) or localhost HTTP. The localhost exception uses the direct request `Host` and ignores forwarded host headers. Public HTTP deployments, including many temporary sandbox URLs, fall back to session cookies by default. DeerFlow never stores the password in browser storage; the UI may remember only the email address.
 
-A temporary connection or session-check failure preserves unsaved workspace edits and retries briefly. A confirmed expired session or account/permission change still clears the old workspace. Server authorization continues to check every request.
-
 Local password changes invalidate prior browser sessions using an atomic database version increment. If credentials change during a password request, it returns a conflict and asks the user to sign in again. Login hash upgrades preserve concurrent account changes and session revocations.
 
 OIDC/SSO authorization endpoints may include provider query parameters such as `?prompt=login`. The sign-in redirect preserves those parameters when adding the login request, including for configured `authorization_endpoint` overrides.
 
-If an authentication refresh fails during a temporary network outage, a visible
-tab rechecks the unknown session when connectivity returns or on a later tab
-switch. Reconnects received in a background tab are remembered until it becomes
-visible, without waiting for the tab-switch throttle. Identity is restored only
-after a successful auth response; a confirmed expired session or explicit logout
-still requires signing in again.
+If an open workspace cannot reach its server, it keeps the current conversation
+and draft visible. After two failed session checks, a status bar explains that
+actions may not be saved or sent and shows the provider's public support link
+when configured. The workspace checks the session every ten seconds during the
+outage and as soon as the browser reconnects. “Connected again.” appears for
+five seconds after a successful check. A confirmed expired session or verified
+account or permission change still retires the old workspace. Server
+authorization continues to check each request.
 
 Password forms accept non-ASCII email addresses and trim surrounding email whitespace.
 Sign-in requires at least six password characters; creating an account or choosing

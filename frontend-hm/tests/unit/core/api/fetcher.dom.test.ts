@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 
 import { fetch as apiFetch } from "@/core/api/fetcher";
+import { observeGatewayFailures } from "@/core/api/gateway-reachability";
 
 describe("api fetcher unauthorized redirect", () => {
   let originalFetch: typeof globalThis.fetch;
@@ -126,5 +127,109 @@ describe("api fetcher CSRF cookies", () => {
     await apiFetch("http://localhost/api/threads", { method: "POST" });
 
     expect(sentHeaders[0]?.get("X-CSRF-Token")).toBe("cookie-token");
+  });
+});
+
+describe("gateway reachability signals", () => {
+  const check = rs.fn();
+  let stopObserving: () => void;
+
+  beforeEach(() => {
+    check.mockReset();
+    stopObserving = observeGatewayFailures({
+      check,
+      isUnreachable: () => false,
+    });
+  });
+
+  afterEach(() => {
+    stopObserving();
+    rs.unstubAllGlobals();
+  });
+
+  it.each([502, 503, 504, 500, 404, 422])(
+    "classifies HTTP %i",
+    async (status) => {
+      rs.stubGlobal(
+        "fetch",
+        rs.fn(async () => new Response(null, { status })),
+      );
+      expect((await apiFetch("/api/models")).status).toBe(status);
+      expect(check).toHaveBeenCalledTimes(
+        [502, 503, 504].includes(status) ? 1 : 0,
+      );
+    },
+  );
+
+  it.each([204, 205, 304])(
+    "keeps a native no-content response with HTTP %i",
+    async (status) => {
+      const response = new Response("");
+      Object.defineProperty(response, "status", { value: status });
+      rs.stubGlobal(
+        "fetch",
+        rs.fn(async () => response),
+      );
+
+      expect(await apiFetch("/api/threads/example", { method: "DELETE" })).toBe(
+        response,
+      );
+      expect(check).not.toHaveBeenCalled();
+    },
+  );
+
+  it("does not check for a cancelled request", async () => {
+    const controller = new AbortController();
+    const request = new Request(new URL("/api/models", window.location.href), {
+      signal: controller.signal,
+    });
+    const disconnected = new TypeError("Failed to fetch");
+    rs.stubGlobal(
+      "fetch",
+      rs.fn(async () => {
+        throw disconnected;
+      }),
+    );
+    controller.abort();
+    await expect(apiFetch(request)).rejects.toBe(disconnected);
+    expect(check).not.toHaveBeenCalled();
+  });
+
+  it("observes a broken response body while preserving the original error", async () => {
+    let stream!: ReadableStreamDefaultController<Uint8Array>;
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        stream = controller;
+      },
+    });
+    const error = new TypeError("Connection reset");
+    rs.stubGlobal(
+      "fetch",
+      rs.fn(
+        async () =>
+          new Response(body, {
+            headers: { "Content-Type": "application/json" },
+          }),
+      ),
+    );
+    const response = await apiFetch("/api/models");
+    expect(response.headers.get("Content-Type")).toBe("application/json");
+    expect(check).not.toHaveBeenCalled();
+    stream.error(error);
+    await expect(response.clone().body?.getReader().read()).rejects.toBe(error);
+    expect(check).toHaveBeenCalledOnce();
+  });
+
+  it("forwards stream cancellation without treating it as a broken connection", async () => {
+    const cancel = rs.fn();
+    const body = new ReadableStream<Uint8Array>({ cancel });
+    rs.stubGlobal(
+      "fetch",
+      rs.fn(async () => new Response(body)),
+    );
+    const response = await apiFetch("/api/models");
+    await response.body?.cancel();
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(check).not.toHaveBeenCalled();
   });
 });

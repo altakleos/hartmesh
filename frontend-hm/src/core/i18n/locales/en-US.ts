@@ -2098,6 +2098,8 @@ export function createEnUS(product: string): Translations {
       logout: "Log out",
       gatewayUnavailable: "Gateway is temporarily unavailable.",
       gatewayUnavailableRetrying: "Retrying in the background…",
+      connectionUnreachable: `${product} cannot reach its server. What you do now may not be saved or sent. Trying again…`,
+      connectionRestored: "Connected again.",
       modelLoadFailed:
         "Models couldn't be loaded. Model selection and token usage may be unavailable.",
       modelLoadRetry: "Retry",

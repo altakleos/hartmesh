@@ -38,12 +38,12 @@ no customer-facing storage notice exposes byte capacities or pool terminology.
    change, disposing queries and isolating late callbacks from the new client.
    Logout unmounts private UI before clearing the cookie; auth refreshes cannot
    restore an identity superseded by logout or another completed probe.
-   Transport/5xx/invalid-body refreshes retain the last verified identity and
-   mounted drafts. Checks have a 10-second abort deadline and three delayed
-   retries; manual/visible-tab checks can recover later. Validate successful
-   bodies with `userSchema`. Only 401, logout or verified account/permission
-   changes retire that identity. Retirement/unmount cancels queued checks and
-   fences late responses, including transports that ignore abort.
+   Session checks retain the verified account and drafts on transport, 5xx or
+   invalid-body failures. A second failure after two seconds shows the status.
+   Both API clients and browser network events can prompt checks. Throttle these
+   to ten seconds, poll during outages, and validate users with `userSchema`.
+   Three consecutive session 401s end an outage session. The shared helper
+   defers its redirect during the outage. Scope changes fence old checks.
    Workspace-level FileActionLifetimeProvider retires Files/Shared batches,
    deletion, key-update follow-ups and filename toasts in the commit that
    replaces or unmounts the account subtree. Navigation keeps batches and

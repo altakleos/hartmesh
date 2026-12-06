@@ -15,6 +15,7 @@ import {
 import type { AgentThreadState } from "../threads/types";
 
 import { isStateChangingMethod, readCsrfCookie } from "./fetcher";
+import { fetchWithGatewayObservation } from "./gateway-reachability";
 import {
   clearReconnectRun,
   readReconnectRun,
@@ -327,7 +328,7 @@ async function fetchWithThreadReadRetry(
   init?: RequestInit,
 ): Promise<Response> {
   try {
-    return await globalThis.fetch(input, init);
+    return await fetchWithGatewayObservation(input, init);
   } catch (error) {
     // The SDK stops its retry loop on a pre-response network failure.
     // Its history lookup is a read even though it posts a checkpoint filter.
@@ -343,7 +344,7 @@ async function fetchWithThreadReadRetry(
     ) {
       await new Promise((resolve) => setTimeout(resolve, 250));
       if (signal?.aborted) throw error;
-      return globalThis.fetch(input, init);
+      return fetchWithGatewayObservation(input, init);
     }
     throw error;
   }

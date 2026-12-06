@@ -11,6 +11,7 @@ import React, {
   type ReactNode,
 } from "react";
 
+import { observeGatewayFailures } from "../api/gateway-reachability";
 import { isStaticWebsiteOnly } from "../static-mode";
 
 import { currentReturnPath } from "./next-path";
@@ -18,6 +19,11 @@ import { type User, buildLoginUrl, userSchema } from "./types";
 
 const REFRESH_RETRY_DELAYS_MS = [2_000, 5_000, 15_000] as const;
 const REFRESH_TIMEOUT_MS = 10_000;
+const OUTAGE_PROBE_INTERVAL_MS = 10_000;
+const RECONNECTED_NOTICE_MS = 5_000;
+const OUTAGE_AUTH_FAILURES = 3;
+
+type ConnectionStatus = "online" | "unreachable" | "reconnected";
 
 // Re-export for consumers
 export type { User };
@@ -29,6 +35,7 @@ interface AuthContextType {
   user: User | null;
   isAuthenticated: boolean;
   isLoading: boolean;
+  connectionStatus: ConnectionStatus;
   logout: () => Promise<void>;
   refreshUser: () => Promise<void>;
   applyUser: (user: User | null) => void;
@@ -39,6 +46,7 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 interface AuthProviderProps {
   children: ReactNode;
   initialUser: User | null;
+  monitorConnection?: boolean;
 }
 
 /**
@@ -49,10 +57,19 @@ interface AuthProviderProps {
  * - initialUser comes from server-side guard, avoiding client flicker
  * - Provides logout and refresh capabilities
  */
-export function AuthProvider({ children, initialUser }: AuthProviderProps) {
+export function AuthProvider({
+  children,
+  initialUser,
+  monitorConnection = false,
+}: AuthProviderProps) {
   const [user, setUser] = useState<User | null>(initialUser);
   const [isLoading, setIsLoading] = useState(false);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
+  const [connectionStatus, setConnectionStatus] =
+    useState<ConnectionStatus>("online");
+  const currentConnection = React.useRef<ConnectionStatus>("online");
+  const failedChecks = React.useRef(0);
+  const unauthorizedChecks = React.useRef(0);
   const refreshGeneration = React.useRef(0);
   const retryTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const activeRefresh = React.useRef<{
@@ -65,6 +82,24 @@ export function AuthProvider({ children, initialUser }: AuthProviderProps) {
   const staticMode = isStaticWebsiteOnly();
 
   const isAuthenticated = user !== null;
+  // This scope also keys the subtree that owns queries, mutations, and drafts.
+  const identity = JSON.stringify(
+    user ? [user.id, user.system_role, user.permissions?.slice().sort()] : null,
+  );
+
+  const updateConnection = useCallback((status: ConnectionStatus) => {
+    currentConnection.current = status;
+    setConnectionStatus(status);
+  }, []);
+
+  useEffect(() => {
+    if (connectionStatus !== "reconnected") return;
+    const timer = setTimeout(
+      () => updateConnection("online"),
+      RECONNECTED_NOTICE_MS,
+    );
+    return () => clearTimeout(timer);
+  }, [connectionStatus, updateConnection]);
 
   const cancelRefresh = useCallback(() => {
     if (retryTimer.current !== null) {
@@ -99,10 +134,13 @@ export function AuthProvider({ children, initialUser }: AuthProviderProps) {
     (next: User | null) => {
       refreshGeneration.current += 1;
       cancelRefresh();
+      failedChecks.current = 0;
+      unauthorizedChecks.current = 0;
+      if (next === null) updateConnection("online");
       setUser(next);
       setIsLoading(false);
     },
-    [cancelRefresh],
+    [cancelRefresh, updateConnection],
   );
 
   /**
@@ -111,17 +149,34 @@ export function AuthProvider({ children, initialUser }: AuthProviderProps) {
    */
   const requestRefresh = useCallback(
     async function refresh(attempt = 0) {
-      if (staticMode) return;
+      if (staticMode || activeRefresh.current) return;
+      const started = Date.now();
+      const checkingOutage = currentConnection.current === "unreachable";
       const generation = ++refreshGeneration.current;
       cancelRefresh();
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), REFRESH_TIMEOUT_MS);
       activeRefresh.current = { controller, timeout };
+      let couldNotReachGateway = true;
+
+      const schedule = (delay: number, nextAttempt: number) => {
+        retryTimer.current = setTimeout(() => {
+          retryTimer.current = null;
+          if (generation === refreshGeneration.current)
+            void refresh(nextAttempt);
+        }, delay);
+      };
+      const nextOutageProbe = () =>
+        schedule(
+          Math.max(0, OUTAGE_PROBE_INTERVAL_MS - (Date.now() - started)),
+          0,
+        );
 
       try {
         setIsLoading(true);
         const res = await fetch("/api/v1/auth/me", {
           credentials: "include",
+          cache: "no-store",
           signal: controller.signal,
         });
 
@@ -129,8 +184,16 @@ export function AuthProvider({ children, initialUser }: AuthProviderProps) {
           const data = userSchema.parse(await res.json());
           if (generation !== refreshGeneration.current) return;
           applyUser(data);
+          if (checkingOutage) updateConnection("reconnected");
         } else if (res.status === 401) {
           if (generation !== refreshGeneration.current) return;
+          if (
+            checkingOutage &&
+            ++unauthorizedChecks.current < OUTAGE_AUTH_FAILURES
+          ) {
+            nextOutageProbe();
+            return;
+          }
           // Session expired or invalid
           applyUser(null);
           // Redirect to login if on a protected route
@@ -138,6 +201,7 @@ export function AuthProvider({ children, initialUser }: AuthProviderProps) {
             router.push(buildLoginUrl(currentReturnPath()));
           }
         } else {
+          couldNotReachGateway = res.status >= 500;
           throw new Error("Session check unavailable");
         }
       } catch {
@@ -146,12 +210,21 @@ export function AuthProvider({ children, initialUser }: AuthProviderProps) {
         // its query client and drafts while the server remains authoritative.
         // Do not log a malformed body or provider-supplied error details.
         console.warn("Session check temporarily unavailable");
-        if (user !== null && attempt < REFRESH_RETRY_DELAYS_MS.length) {
-          retryTimer.current = setTimeout(() => {
-            retryTimer.current = null;
-            if (generation === refreshGeneration.current)
-              void refresh(attempt + 1);
-          }, REFRESH_RETRY_DELAYS_MS[attempt]);
+        unauthorizedChecks.current = 0;
+        if (checkingOutage) {
+          nextOutageProbe();
+          return;
+        }
+        if (!isAuthenticated) return;
+        failedChecks.current = couldNotReachGateway
+          ? failedChecks.current + 1
+          : 0;
+        const retryDelay = REFRESH_RETRY_DELAYS_MS[attempt];
+        if (monitorConnection && failedChecks.current >= 2) {
+          updateConnection("unreachable");
+          schedule(OUTAGE_PROBE_INTERVAL_MS, 0);
+        } else if (retryDelay !== undefined) {
+          schedule(retryDelay, attempt + 1);
         }
       } finally {
         clearTimeout(timeout);
@@ -160,7 +233,15 @@ export function AuthProvider({ children, initialUser }: AuthProviderProps) {
         if (generation === refreshGeneration.current) setIsLoading(false);
       }
     },
-    [staticMode, router, applyUser, cancelRefresh, user],
+    [
+      staticMode,
+      router,
+      applyUser,
+      cancelRefresh,
+      isAuthenticated,
+      monitorConnection,
+      updateConnection,
+    ],
   );
 
   const refreshUser = useCallback(() => requestRefresh(), [requestRefresh]);
@@ -224,7 +305,15 @@ export function AuthProvider({ children, initialUser }: AuthProviderProps) {
     if (staticMode) return;
 
     const handleVisibilityChange = () => {
-      if (document.visibilityState !== "visible" || user === null) return;
+      if (
+        document.visibilityState !== "visible" ||
+        user === null ||
+        activeRefresh.current ||
+        (monitorConnection && retryTimer.current !== null) ||
+        currentConnection.current === "unreachable"
+      ) {
+        return;
+      }
       const now = Date.now();
       if (now - lastCheckRef.current < 60_000) return;
       lastCheckRef.current = now;
@@ -235,22 +324,58 @@ export function AuthProvider({ children, initialUser }: AuthProviderProps) {
     return () => {
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
-  }, [staticMode, user, refreshUser]);
+  }, [staticMode, user, refreshUser, monitorConnection]);
+
+  const lastSignalCheck = React.useRef<number | null>(null);
+  useEffect(() => {
+    if (!monitorConnection || staticMode || !isAuthenticated) return;
+
+    const isUnreachable = () => currentConnection.current === "unreachable";
+    const check = () => {
+      if (
+        activeRefresh.current ||
+        retryTimer.current !== null ||
+        isUnreachable()
+      )
+        return;
+      const now = Date.now();
+      if (
+        lastSignalCheck.current !== null &&
+        now - lastSignalCheck.current < OUTAGE_PROBE_INTERVAL_MS
+      ) {
+        return;
+      }
+      lastSignalCheck.current = now;
+      void refreshUser();
+    };
+    const online = () => {
+      if (isUnreachable()) {
+        if (!activeRefresh.current) void refreshUser();
+      } else {
+        check();
+      }
+    };
+
+    const unobserve = observeGatewayFailures({ check, isUnreachable });
+    window.addEventListener("offline", check);
+    window.addEventListener("online", online);
+    return () => {
+      window.removeEventListener("offline", check);
+      window.removeEventListener("online", online);
+      unobserve();
+    };
+  }, [monitorConnection, staticMode, isAuthenticated, identity, refreshUser]);
 
   const value: AuthContextType = {
     user,
     isAuthenticated,
     isLoading,
+    connectionStatus,
     logout,
     refreshUser,
     applyUser,
   };
 
-  // A separate subtree owns all queries, mutations and local display state.
-  // Late callbacks retain only the retired client, never the next account's.
-  const identity = JSON.stringify(
-    user ? [user.id, user.system_role, user.permissions?.slice().sort()] : null,
-  );
   return (
     <AuthContext.Provider value={value}>
       {!isLoggingOut && <Fragment key={identity}>{children}</Fragment>}
