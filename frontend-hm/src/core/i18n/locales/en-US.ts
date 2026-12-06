@@ -2085,7 +2085,6 @@ export function createEnUS(product: string): Translations {
       providerSupport: (providerName) => `Contact ${providerName} support`,
       settingsAndMore: "Settings and more",
       about: `About ${product}`,
-      aboutCompany: (companyName: string) => `About ${companyName}`,
       logout: "Log out",
       gatewayUnavailable: "Gateway is temporarily unavailable.",
       gatewayUnavailableRetrying: "Retrying in the background…",
@@ -2400,8 +2399,6 @@ export function createEnUS(product: string): Translations {
       providerEnablement: "Customization requires provider enablement.",
       title: "Settings",
       description: `Adjust how ${product} looks and behaves for you.`,
-      descriptionForCompany:
-        "Adjust how your workspace looks and behaves for you.",
       sections: {
         account: "Account",
         appearance: "Appearance",
@@ -3185,9 +3182,6 @@ export function createEnUS(product: string): Translations {
         tip: ({ name }) => `Chat with ${name} on Telegram.`,
         chatTitle: `Take ${product} with you`,
         chatBody: `Chat with ${product} on Telegram: ask, send files and get answers on your phone. A few minutes to set up.`,
-        companyTitle: "Take this chat with you",
-        companyBody:
-          "Chat on Telegram: ask, send files and get answers on your phone. A few minutes to set up.",
         later: "Not now",
       },
       sidebar: {

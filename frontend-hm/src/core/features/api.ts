@@ -158,16 +158,8 @@ export interface FeaturesResponse {
   };
 }
 
-/**
- * Whose workspace this is, as the deployment's tenant bundle says. Every
- * field is optional; a deployment that names no company is the product's own.
- */
+/** Optional provider support details supplied by the authenticated Gateway. */
 export interface Branding {
-  companyName: string | null;
-  primary: string | null;
-  secondary: string | null;
-  /** Whether `logoURL()` serves a picture. */
-  hasLogo: boolean;
   providerName: string | null;
   supportURL: string | null;
 }
@@ -428,12 +420,6 @@ export function selectSubagentBatchesCapability(
   };
 }
 
-const HEX_COLOR = /^#[0-9a-fA-F]{6}$/;
-
-function color(value: unknown): string | null {
-  return typeof value === "string" && HEX_COLOR.test(value) ? value : null;
-}
-
 export function validateProviderSupportURL(value: unknown): string | null {
   if (
     typeof value !== "string" ||
@@ -458,30 +444,13 @@ export function validateProviderSupportURL(value: unknown): string | null {
   }
 }
 
-/**
- * The company the workspace shows. A Gateway from before this existed reports
- * no `branding`, which is the same as a bundle that names nothing.
- */
-export async function fetchBranding(): Promise<Branding> {
-  return selectBranding(await fetchFeatures());
-}
-
 export function selectBranding(features: FeaturesResponse): Branding {
-  const branding = features.branding;
-  const name =
-    typeof branding?.company_name === "string"
-      ? branding.company_name.trim()
-      : "";
-  const provider = branding?.provider;
+  const provider = features.branding?.provider;
   const providerName =
     typeof provider?.display_name === "string"
       ? provider.display_name.trim()
       : "";
   return {
-    companyName: name.length > 0 ? name : null,
-    primary: color(branding?.colors?.primary),
-    secondary: color(branding?.colors?.secondary),
-    hasLogo: branding?.has_logo === true,
     providerName:
       providerName &&
       providerName.length <= 80 &&
@@ -490,11 +459,6 @@ export function selectBranding(features: FeaturesResponse): Branding {
         : null,
     supportURL: validateProviderSupportURL(provider?.support_url),
   };
-}
-
-/** Where the tenant's logo is served from; only meaningful when `hasLogo`. */
-export function logoURL(): string {
-  return `${getBackendBaseURL()}/api/branding/logo`;
 }
 
 /** How many starters Home will draw, mirroring the backend's own cap. */

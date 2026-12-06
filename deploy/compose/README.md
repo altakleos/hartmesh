@@ -99,7 +99,7 @@ get explicit `environment:` entries and never see a provider key.
 | `HARTMESH_TELEGRAM_MAX_BOTS` | How many bot links the deployment may hold: a whole number from 1 to 500. Absent, 100. A link in any state counts, including one whose person's access is turned off. Lowering it removes nothing: a deployment over the limit keeps its bots and cannot add another. Raise it only with the Gateway's memory in view (§ "Memory budget"): every bot is one more polling connection in the Gateway process. Any other value refuses to render: `render_config: refusing to render: HARTMESH_TELEGRAM_MAX_BOTS must be a whole number from 1 to 500`. (§ "Telegram bots"). |
 | `HARTMESH_TELEGRAM_MAX_BOTS_PER_PERSON` | How many bot links one person may hold: a whole number from 1 to 40. Absent, 10. Telegram itself allows an account 20 bots, 40 with Telegram Premium, counting every bot that person owns anywhere. Lowering it removes nothing. Any other value refuses to render: `render_config: refusing to render: HARTMESH_TELEGRAM_MAX_BOTS_PER_PERSON must be a whole number from 1 to 40`. (§ "Telegram bots"). |
 | `HARTMESH_APP_SUBNET` | The `app` bridge's IPAM subnet **and** the Gateway's `AUTH_TRUSTED_PROXIES`, which are the same reference. Absent -- which is what every existing tenant `.env` is -- both take the shipped default, `10.201.26.0/24`. Set it only when that range collides with something the guest must still reach (§ "Network model"). |
-| `HARTMESH_PRODUCT_NAME` | What the product is called: the heading on the sign-in and setup pages, the browser tab, the workspace when the tenant bundle names no company, the assistant's own name, and DingTalk's message title. Rendered into `ui.product_name` (the template must not carry it); one line of at most 40 characters, surrounding spaces trimmed. Absent -- which is what every existing tenant `.env` is -- `HartMesh`. A name the Gateway would refuse (a control or reordering character, over 40 characters), or one beginning with `$` (the Gateway would read it as an environment variable), refuses to render. It is read at Gateway start: a new name takes a restart. Quote a name containing `#` (`HARTMESH_PRODUCT_NAME="Acme #1"`), or `.env` reads the rest as a comment. A company name from the tenant bundle still wins inside the workspace after sign-in (§ "Tenant bundle"). |
+| `HARTMESH_PRODUCT_NAME` | What the product is called: the heading on the sign-in and setup pages, the browser tab, the workspace and built-in About panel, the assistant's own name, and DingTalk's message title. Rendered into `ui.product_name` (the template must not carry it); one line of at most 40 characters, surrounding spaces trimmed. Absent -- which is what every existing tenant `.env` is -- `HartMesh`. A name the Gateway would refuse (a control or reordering character, over 40 characters), or one beginning with `$` (the Gateway would read it as an environment variable), refuses to render. It is read at Gateway start: a new name takes a restart. Quote a name containing `#` (`HARTMESH_PRODUCT_NAME="Acme #1"`), or `.env` reads the rest as a comment. |
 | `HARTMESH_MODELS_FILE` | The path of the operator's own model file, read by `gateway/render_config.py` at every Gateway start. Absent -- which is what every existing tenant `.env` is -- the rendered `models:` section comes from the bundled provider catalog exactly as before. Set, that one file is the whole model list (§ "Operator-managed models"). |
 | `HARTMESH_PROVIDER_KEYS_SECRET` | The wrapping key for provider keys an administrator sets in the product and for the tokens of Telegram bots people connect, at least 32 characters (`openssl rand -base64 32`). Absent -- which is what every existing tenant `.env` is -- nothing changes and the product refuses to store a key, saying why, and no Telegram bot can be added or polled (§ "Telegram bots"). Best supplied from the environment of the `docker compose` command rather than this file, which shares a disk with the database it protects (§ "Provider keys in the product"). |
 | `HARTMESH_PROVIDER_KEYS_SECRET_PREVIOUS` | Only while rotating that key: the old value, so keys wrapped under it are read and rewrapped under the new one at the next start (§ "Provider keys in the product"). |
@@ -996,13 +996,13 @@ See the [About configuration example](../../docs/RUNTIME_PRODUCT_IDENTITY.md#ope
 
 ### Tenant bundle
 
-`/srv/hartmesh/operator/tenant/` is where the operator writes what the
-workspace says about the company it serves. Two readers, one directory, no
-copy: every sandbox mounts it read-only at `/mnt/tenant` (a `sandbox.mounts`
-entry in `config.yaml`), which is where the `business-report` skill picks up
-the company name, logo and colours by itself, and the Gateway reads the same
-path (`tenant_bundle.path`) for legacy About content, agent roles and provider support text. A person sees the company after signing in; the login
-page stays the product's own.
+The operator places company branding and other tenant settings in
+`/srv/hartmesh/operator/tenant/`. Every sandbox mounts the directory read-only
+at `/mnt/tenant` (a `sandbox.mounts` entry in `config.yaml`). The
+`business-report` skill reads the company name, logo and colours there for
+reports. The Gateway reads the same directory (`tenant_bundle.path`) for agent
+roles and provider support details. The workspace uses the product identity
+after sign-in.
 
 The layout is the skill's contract, and every file is optional:
 

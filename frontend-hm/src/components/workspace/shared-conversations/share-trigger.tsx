@@ -34,11 +34,9 @@ import { useSnapshotCopy } from "./copy";
 /** An ordinary chat only; a conversation with a synth is not published. */
 export function ShareConversationTrigger({
   thread,
-  company,
   canExport,
 }: {
   thread: string;
-  company: string | null;
   canExport: boolean;
 }) {
   const access = useSharing();
@@ -47,7 +45,6 @@ export function ShareConversationTrigger({
     <ShareDialog
       key={JSON.stringify([access.scope, thread])}
       thread={thread}
-      company={company}
       canExport={canExport}
       scope={access.scope}
       canUndo={access.canUndo}
@@ -56,13 +53,11 @@ export function ShareConversationTrigger({
 }
 function ShareDialog({
   thread,
-  company,
   canExport,
   scope,
   canUndo,
 }: {
   thread: string;
-  company: string | null;
   canExport: boolean;
   scope: string;
   canUndo: boolean;
@@ -111,7 +106,7 @@ function ShareDialog({
         }
       };
       lifetime.toasts.add(
-        toast.success(result.already_shared ? w.already : w.shared(company), {
+        toast.success(result.already_shared ? w.already : w.shared, {
           action:
             canUndo && !!receipt && result.created_publication_ids.length
               ? { label: w.undo, onClick: () => void undo() }
@@ -157,9 +152,9 @@ function ShareDialog({
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{w.shareConversation}</DialogTitle>
-          <DialogDescription>{w.audience(company)}</DialogDescription>
+          <DialogDescription>{w.audience}</DialogDescription>
         </DialogHeader>
-        <p>{w.after(company)}</p>
+        <p>{w.after}</p>
         <p>{w.freeze}</p>
         {canExport && <p>{w.outside}</p>}
         {draft.isFetching ? (

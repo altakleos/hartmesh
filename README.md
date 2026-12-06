@@ -446,7 +446,9 @@ the new paths printed by the command. Report JSON and database schemas are uncha
 Missing chart images are omitted from the report card; a new report revision
 retries them without disrupting the rest of the report.
 
-Workspace branding and feature controls share one settings request. Direct page
+The workspace and built-in About panel use the product name. Generated reports
+can use the company name, logo and colours from the tenant bundle.
+Provider support and feature controls share one settings request. Direct page
 fetching keeps its four concurrent slots until extraction finishes, even after
 cancellation, and converts HTML to Markdown off the Gateway's event loop.
 

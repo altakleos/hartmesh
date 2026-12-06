@@ -15,7 +15,7 @@ import { APP_VERSION } from "@/version";
 import { aboutMarkdown } from "./about-content";
 
 export function AboutSettingsPage() {
-  const { companyName, isLoading, providerName, supportURL } = useBranding();
+  const { isLoading, providerName, supportURL } = useBranding();
   const { data: about, isError } = useFeatures(selectAboutMarkdown);
   const { t } = useI18n();
   const productName = useProductName();
@@ -54,9 +54,7 @@ export function AboutSettingsPage() {
   }
   return (
     <>
-      <SafeStreamdown>
-        {aboutMarkdown(companyName ?? productName)}
-      </SafeStreamdown>
+      <SafeStreamdown>{aboutMarkdown(productName)}</SafeStreamdown>
       {supportURL && (
         <a
           href={supportURL}

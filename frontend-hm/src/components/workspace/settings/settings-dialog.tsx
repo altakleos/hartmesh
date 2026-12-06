@@ -29,7 +29,6 @@ import {
   useDeveloperSurfacesVisible,
   useWorkspacePresentation,
 } from "@/core/features";
-import { useBranding } from "@/core/features";
 import { useCustomerAdministration, useTelegram } from "@/core/features/hooks";
 import { useI18n } from "@/core/i18n/hooks";
 import { cn } from "@/lib/utils";
@@ -131,7 +130,6 @@ type SettingsDialogProps = React.ComponentProps<typeof Dialog> & {
 export function SettingsDialog(props: SettingsDialogProps) {
   const { defaultSection = "appearance", ...dialogProps } = props;
   const { t } = useI18n();
-  const { companyName } = useBranding();
   const developerSurfacesVisible = useDeveloperSurfacesVisible();
   const { localSkillManagement } = useCustomerAdministration();
   // The screens stay offered while the deployment's answer is unknown, so a
@@ -251,9 +249,7 @@ export function SettingsDialog(props: SettingsDialogProps) {
         <DialogHeader className="gap-1">
           <DialogTitle>{t.settings.title}</DialogTitle>
           <p className="text-muted-foreground text-sm">
-            {companyName === null
-              ? t.settings.description
-              : t.settings.descriptionForCompany}
+            {t.settings.description}
           </p>
         </DialogHeader>
         <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] gap-4 md:grid-cols-[220px_minmax(0,1fr)]">

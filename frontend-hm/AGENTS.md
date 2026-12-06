@@ -332,10 +332,9 @@ About waits for authenticated feature discovery, then displays the operator’s
 Markdown when present. A deliberately empty override stays empty. The built-in
 panel is the fallback when the response omits the override.
 
-Tenant branding (`useBranding`) selects the authenticated features response's
-company name, colors, logo availability and optional provider support. Workspace
-copy and About in default product mode may show the company. Colors stay metadata.
-Configured product mode preserves product and provider identity in About.
+`useBranding` selects provider support from authenticated feature discovery and
+prefers the configured public provider identity. Workspace copy and the built-in
+About panel use the product identity.
 Sign-in and setup show the public product identity. Support links use validated
 HTTPS with no referrer. Sidebar names, logos, initials and menu labels use only
 the product identity. Client document titles show the page name until feature

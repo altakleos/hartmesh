@@ -124,6 +124,7 @@ export type MockAPIOptions = {
     /** Report Queue/Steer support (`run_inputs`); off unless a spec opts in. */
     runInputs?: boolean;
     telegram?: Record<string, unknown> | null;
+    branding?: Record<string, unknown>;
   };
   runStreamHandler?: (route: Route) => Promise<void>;
 };
@@ -1482,6 +1483,7 @@ export function mockLangGraphAPI(page: Page, options?: MockAPIOptions) {
           mcp_tasks: { enabled: featureFlags.mcpTasksEnabled },
           run_inputs: featureFlags.runInputs,
           telegram: featureFlags.telegram,
+          branding: options?.features?.branding,
           storage_spaces: {
             enabled: false,
             state: "off",
