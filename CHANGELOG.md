@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.2.0+hartmesh.102] - 2026-12-06
+
+### Synth library uploads
+
+- In Compose, upload files up to 64 MiB from a synth's Files tab. The proxy
+  streams the library upload to the Gateway.
+
+### Schema changes
+
+No database schema changes since v2.2.0+hartmesh.101.
+
 ## [2.2.0+hartmesh.101] - 2026-12-05
 
 ### Changelog links
