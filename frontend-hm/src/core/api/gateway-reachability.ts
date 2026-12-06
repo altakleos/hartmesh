@@ -62,8 +62,16 @@ export async function fetchWithGatewayObservation(
     throw error;
   }
   if ([502, 503, 504].includes(response.status)) reportFailure();
-  if (!response.body || signal?.aborted || monitor !== observer)
+  // Chromium can expose a body stream for intercepted no-content responses.
+  // The Response constructor still rejects a body for these status codes.
+  if (
+    !response.body ||
+    [204, 205, 304].includes(response.status) ||
+    signal?.aborted ||
+    monitor !== observer
+  ) {
     return response;
+  }
 
   // Observe actual read failures without cloning or draining the upstream body.
   // The caller keeps backpressure, cancellation and the original read error.

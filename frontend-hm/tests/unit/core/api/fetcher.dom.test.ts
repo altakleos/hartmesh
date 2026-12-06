@@ -161,6 +161,23 @@ describe("gateway reachability signals", () => {
     },
   );
 
+  it.each([204, 205, 304])(
+    "keeps a native no-content response with HTTP %i",
+    async (status) => {
+      const response = new Response("");
+      Object.defineProperty(response, "status", { value: status });
+      rs.stubGlobal(
+        "fetch",
+        rs.fn(async () => response),
+      );
+
+      expect(await apiFetch("/api/threads/example", { method: "DELETE" })).toBe(
+        response,
+      );
+      expect(check).not.toHaveBeenCalled();
+    },
+  );
+
   it("does not check for a cancelled request", async () => {
     const controller = new AbortController();
     const request = new Request(new URL("/api/models", window.location.href), {
