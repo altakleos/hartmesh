@@ -46,6 +46,7 @@ export function useBrowserHistory(
   const [view, setView] = useState<ViewState>(initial);
   const value = useRef<ViewState>(initial);
   const restore = useRef(false);
+  const restoreFocus = useRef(false);
   const readEntry = useCallback(() => {
     let map = sessions.get(signal);
     if (!map) {
@@ -56,6 +57,9 @@ export function useBrowserHistory(
       if (record.source === source && record.grant !== grant) map.delete(id);
     const key: unknown = history.state?.fileBrowserEntry;
     const previous = typeof key === "string" ? map.get(key) : undefined;
+    // Preserve the workspace tab order on a direct visit. Later folder and
+    // history navigation can restore focus within an existing browser session.
+    if (key !== entry.current) restoreFocus.current = map.size > 0;
     entry.current =
       typeof key === "string" && previous?.scope === scope
         ? key
@@ -121,7 +125,9 @@ export function useBrowserHistory(
           ),
         ).find((el) => el.dataset.fileControl === active)
       : undefined;
-    (target ?? heading.current)?.focus({ preventScroll: true });
+    if (restoreFocus.current) {
+      (target ?? heading.current)?.focus({ preventScroll: true });
+    }
     container.current.scrollTop = value.current.scroll;
   }, [view, scope, ready, searchMode]);
   return { view, save, container, heading, openCurrentFolder };

@@ -118,6 +118,7 @@ for (const kind of ["native", "passive"] as const) {
       page.getByRole("link", { name: "Download Printable sample" }),
     ).toBeVisible();
     await expect(page.getByText("Unpresented sample")).toHaveCount(0);
+    await page.getByRole("button", { name: "Open the menu" }).click();
     await page.getByRole("link", { name: "Summary samples" }).click();
     await expect(page.getByText("Installed page sample")).toBeVisible();
   });
