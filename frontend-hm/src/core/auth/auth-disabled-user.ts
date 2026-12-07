@@ -3,6 +3,7 @@ import type { User } from "./types";
 export const AUTH_DISABLED_USER: User = {
   id: "default",
   email: "default@test.local",
+  name: null,
   system_role: "admin",
   needs_setup: false,
   oauth_provider: null,
