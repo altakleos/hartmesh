@@ -475,7 +475,6 @@ export default function AgentChatPage() {
                     }
                     defaultModelName={agent?.model}
                     defaultModelLoading={isAgentLoading}
-                    autoFocus={isWelcomeMode}
                     status={
                       thread.error
                         ? "error"
