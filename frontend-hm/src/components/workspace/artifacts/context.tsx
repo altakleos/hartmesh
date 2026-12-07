@@ -34,6 +34,7 @@ export interface ArtifactsContextType {
   open: boolean;
   autoOpen: boolean;
   setOpen: (open: boolean) => void;
+  openPreviewFrom: (artifact: string, trigger: HTMLButtonElement) => void;
 
   drafts: ArtifactDrafts;
   setDrafts: Dispatch<SetStateAction<ArtifactDrafts>>;
@@ -131,8 +132,10 @@ export function ArtifactsProvider({ children }: ArtifactsProviderProps) {
   const pathname = usePathname();
   const key = user && pathname ? storageKey(user.id, pathname) : null;
   const hydratedKeyRef = useRef<string | null>(null);
+  const previewTrigger = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
+    previewTrigger.current = null;
     const persisted = key ? readPersistedState(key) : null;
     setArtifacts(persisted?.artifacts ?? []);
     setSelectedArtifact(persisted?.selectedArtifact ?? null);
@@ -185,6 +188,23 @@ export function ArtifactsProvider({ children }: ArtifactsProviderProps) {
     [setSidebarOpen, setSelectedArtifact, setAutoSelect],
   );
 
+  const openPreviewFrom = useCallback(
+    (artifact: string, trigger: HTMLButtonElement) => {
+      previewTrigger.current = trigger;
+      trigger.focus({ preventScroll: true });
+      select(artifact);
+      setOpen(true);
+    },
+    [select],
+  );
+
+  useEffect(() => {
+    if (open) return;
+    const trigger = previewTrigger.current;
+    previewTrigger.current = null;
+    if (trigger?.isConnected) trigger.focus();
+  }, [open]);
+
   const deselect = useCallback(() => {
     setSelectedArtifact(null);
     setAutoSelect(true);
@@ -198,6 +218,7 @@ export function ArtifactsProvider({ children }: ArtifactsProviderProps) {
     open,
     autoOpen,
     autoSelect,
+    openPreviewFrom,
     setOpen: (isOpen: boolean) => {
       if (!isOpen && autoOpen) {
         setAutoOpen(false);

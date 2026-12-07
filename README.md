@@ -304,6 +304,9 @@ actors; nonhuman callers never impersonate a human owner. Resource pages request
 actions. Older page/action contracts remain supported. See the
 [extension storage contract](docs/STORAGE_SPACES.md#extension-storage-contract).
 
+In an ordinary conversation, Tab to a returned file's name and press Enter or
+Space to open its preview. Closing the preview returns focus to that file.
+
 Editable artifact previews capture at most 2 MiB so their SHA-256 and byte ranges
 describe the same bytes. Larger artifacts stream from one opened file without a
 full-content hash. Workspace change scans also retain directory and file descriptors;

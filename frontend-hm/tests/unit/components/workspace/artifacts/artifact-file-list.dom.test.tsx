@@ -10,8 +10,7 @@ import {
 
 const artifactState = rs.hoisted(() => ({
   canInstall: false,
-  select: rs.fn(),
-  setOpen: rs.fn(),
+  openPreviewFrom: rs.fn(),
 }));
 const archiveState = rs.hoisted(() => {
   class RequestError extends Error {
@@ -53,6 +52,10 @@ rs.mock("sonner", () => ({
 }));
 
 import { ArtifactFileList } from "@/components/workspace/artifacts/artifact-file-list";
+import {
+  ConversationFilesContext,
+  type ConversationFilesState,
+} from "@/components/workspace/chats/conversation-files";
 import { ArtifactRequestError } from "@/core/artifacts/api";
 import { I18nContext } from "@/core/i18n/context";
 import { enUS } from "@/core/i18n/locales/en-US";
@@ -64,6 +67,11 @@ const files = [
 
 function renderList(
   props: Partial<React.ComponentProps<typeof ArtifactFileList>> = {},
+  conversation: ConversationFilesState = {
+    agent: null,
+    locked: false,
+    sentence: null,
+  },
 ) {
   const componentProps = { files, threadId: "thread-1", ...props };
   const queryClient = new QueryClient({
@@ -76,7 +84,9 @@ function renderList(
       <I18nContext.Provider
         value={{ locale: "en-US", setLocale: () => undefined, t: enUS }}
       >
-        <ArtifactFileList {...nextProps} />
+        <ConversationFilesContext.Provider value={conversation}>
+          <ArtifactFileList {...nextProps} />
+        </ConversationFilesContext.Provider>
       </I18nContext.Provider>
     </QueryClientProvider>
   );
@@ -92,7 +102,64 @@ function renderList(
 afterEach(cleanup);
 afterEach(() => {
   artifactState.canInstall = false;
+  artifactState.openPreviewFrom.mockClear();
   rs.restoreAllMocks();
+});
+
+describe("ArtifactFileList preview control", () => {
+  it("offers a separately named native button for each file", () => {
+    renderList();
+    const opener = screen.getByRole("button", { name: "report.md" });
+    expect(opener.tagName).toBe("BUTTON");
+    expect(screen.getByRole("button", { name: "data.csv" })).toBeTruthy();
+    fireEvent.click(opener);
+    expect(artifactState.openPreviewFrom).toHaveBeenCalledExactlyOnceWith(
+      files[0],
+      opener,
+    );
+    const download = screen.getAllByRole("link", { name: "Download" })[0]!;
+    download.addEventListener("click", (event) => event.preventDefault());
+    fireEvent.click(download);
+    expect(artifactState.openPreviewFrom).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the file name as a separate link in synth conversations", () => {
+    renderList(
+      {},
+      {
+        agent: {
+          id: "synth",
+          name: "Example synth",
+          status: "active",
+          requester_id: "user",
+        },
+        locked: false,
+        sentence: null,
+      },
+    );
+    const link = screen.getByRole("link", { name: "report.md" });
+    expect(link.getAttribute("href")).toContain(
+      "/artifacts/mnt/user-data/outputs/report.md",
+    );
+    expect(link.getAttribute("target")).toBe("_blank");
+    expect(screen.queryByRole("button", { name: "report.md" })).toBeNull();
+    link.addEventListener("click", (event) => event.preventDefault());
+    fireEvent.click(link);
+    expect(artifactState.openPreviewFrom).not.toHaveBeenCalled();
+  });
+
+  it("leaves locked cards without an opener or download", () => {
+    renderList(
+      {},
+      { agent: null, locked: true, sentence: "Files are locked." },
+    );
+    const title = screen.getByText("report.md");
+    expect(title.closest('[aria-disabled="true"]')).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "report.md" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Download" })).toBeNull();
+    fireEvent.click(title);
+    expect(artifactState.openPreviewFrom).not.toHaveBeenCalled();
+  });
 });
 
 describe("ArtifactFileList archive download", () => {
