@@ -59,7 +59,8 @@ export function ArtifactFileList({
   // Nothing of a synth opens while its files are being changed or moved.
   const moving = !!conversation.detail && filesBlocked(conversation.detail);
   const { localSkillManagement: canInstallSkill } = useCustomerAdministration();
-  const { select: selectArtifact, setOpen } = useArtifacts();
+  const { openPreviewFrom } = useArtifacts();
+  const canOpenPreview = !conversation.locked && !conversation.agent;
   const [downloadingArchive, setDownloadingArchive] = useState(false);
   const [installingFile, setInstallingFile] = useState<string | null>(null);
   const staticWebsiteOnly = isStaticWebsiteOnly();
@@ -71,15 +72,6 @@ export function ArtifactFileList({
     staleTime: Infinity,
   });
   const archiveCount = archiveManifest?.fileCount;
-
-  const handleClick = useCallback(
-    (filepath: string) => {
-      if (conversation.locked) return;
-      selectArtifact(filepath);
-      setOpen(true);
-    },
-    [conversation.locked, selectArtifact, setOpen],
-  );
 
   const handleInstallSkill = useCallback(
     async (e: React.MouseEvent, filepath: string) => {
@@ -181,9 +173,15 @@ export function ArtifactFileList({
             )}
             aria-disabled={conversation.locked || undefined}
             onClick={
-              conversation.locked || conversation.agent
-                ? undefined
-                : () => handleClick(file)
+              canOpenPreview
+                ? (event) => {
+                    const trigger =
+                      event.currentTarget.querySelector<HTMLButtonElement>(
+                        '[data-slot="artifact-preview-trigger"]',
+                      );
+                    if (trigger) openPreviewFrom(file, trigger);
+                  }
+                : undefined
             }
           >
             <CardHeader className="grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 pr-2 pl-1">
@@ -197,6 +195,14 @@ export function ArtifactFileList({
                     >
                       {getFileName(file)}
                     </a>
+                  ) : canOpenPreview ? (
+                    <button
+                      data-slot="artifact-preview-trigger"
+                      type="button"
+                      className="focus-visible:ring-ring/50 cursor-pointer rounded-sm text-left [overflow-wrap:anywhere] outline-none focus-visible:ring-[3px]"
+                    >
+                      {getFileName(file)}
+                    </button>
                   ) : (
                     getFileName(file)
                   )}
