@@ -337,6 +337,7 @@ test.describe("360px workspace layout", () => {
           {
             thread_id: MOCK_THREAD_ID,
             title: "Example conversation",
+            artifacts: ["/mnt/user-data/outputs/summary.txt"],
             messages: [
               { type: "human", id: "question", content: "What is ready?" },
               {
@@ -350,6 +351,7 @@ test.describe("360px workspace layout", () => {
       });
       await page.goto(`/workspace/chats/${MOCK_THREAD_ID}`);
       await expect(page.getByText("The example reply is ready.")).toBeVisible();
+      await page.getByTestId("artifact-trigger").click({ trial: true });
       measurements["Chat with a reply"] = await measureScreen(page);
       await page.locator('[data-sidebar="trigger"]:visible').first().click();
       await expect(

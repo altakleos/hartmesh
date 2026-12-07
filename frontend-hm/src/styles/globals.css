@@ -463,12 +463,14 @@ body:has(
 
 @utility control-target {
   position: relative;
+  isolation: isolate;
   min-block-size: var(--control-target-size);
   min-inline-size: var(--control-target-size);
 
   /* A rounded border does not cover the corners of the target square. */
   &::before {
     position: absolute;
+    z-index: -1;
     top: 50%;
     left: 50%;
     width: var(--control-target-size);

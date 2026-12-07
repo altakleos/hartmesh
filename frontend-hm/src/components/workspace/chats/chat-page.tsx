@@ -634,7 +634,7 @@ export default function ChatPage() {
                     />
                   )}
                 </div>
-                <div className="flex shrink-0 items-center gap-2">
+                <div className="flex min-w-0 items-center max-md:overflow-x-auto max-md:overscroll-x-contain max-md:py-0.5 max-md:[scrollbar-width:none] md:shrink-0 md:gap-2">
                   {!isNewThread &&
                     !isMock &&
                     env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true" && (
