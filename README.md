@@ -84,8 +84,9 @@ A private synth is for its owner. The owner of a shared synth can give colleague
 access. A shared synth can keep working for those colleagues while it has no owner. The opt-in management
 API supports inspection, generation-checked rename and instance conversations.
 Those conversations use the adopted definition and one qualified Docker Home
-across chats, for its owner and the people it is shared with. They inherit no requester
-files, private skills, memory or credentials. When the operator enables company
+across chats, for its owner and the people it is shared with. The line below the
+message box explains who can read the conversation and what the synth remembers.
+These conversations inherit no requester files, private skills, memory or credentials. When the operator enables company
 connections, the owner of a synth can switch a selected company HTTP or SSE
 connection on for it. Everyone with access sees its name and host. People can
 also enable their own service connections individually in the synth's Settings.

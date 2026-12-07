@@ -16,8 +16,9 @@ export function ConversationPrivacy({
 }) {
   const { t } = useI18n();
   if (kind === "assignment") return null;
+  // The composer's background extends below its border. Paint the line over it.
   return (
-    <p className="text-muted-foreground mt-2 text-center text-xs">
+    <p className="text-muted-foreground relative z-10 mt-2 text-center text-xs">
       {synth.sharing === "private"
         ? t.synths.privateNotice(synth.name)
         : t.synths.conversation.privacy(synth.name)}
