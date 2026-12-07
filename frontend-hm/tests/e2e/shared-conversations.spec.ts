@@ -318,7 +318,7 @@ test("retired manifest discloses only its byline", async ({ page }) => {
 });
 
 for (const hasUndo of [true, false]) {
-  test(`owner reviews frozen copy and respects Undo receipt ${hasUndo}`, async ({
+  test(`owner reviews frozen copy and respects Undo receipt ${hasUndo} @phone`, async ({
     page,
   }) => {
     await setup(page);
@@ -389,7 +389,20 @@ for (const hasUndo of [true, false]) {
       { thread_id: MOCK_THREAD_ID, snapshot: "a".repeat(64) },
     ]);
     if (hasUndo) {
-      await page.getByRole("button", { name: "Undo", exact: true }).click();
+      await expect(dialog).toBeHidden();
+      const notice = page.locator('[data-sonner-toast][data-removed="false"]');
+      await expect(notice).toHaveCSS("background-color", "rgb(28, 27, 25)");
+      for (const glyph of ["[data-icon] svg", "[data-close-button] svg"]) {
+        await expect(notice.locator(glyph)).toBeVisible();
+        await expect(notice.locator(glyph)).toHaveCSS(
+          "stroke",
+          "rgb(250, 249, 246)",
+        );
+      }
+      await page
+        .getByRole("button", { name: "Send", exact: true })
+        .click({ trial: true, timeout: 3000 });
+      await notice.getByRole("button", { name: "Undo", exact: true }).click();
       await expect
         .poll(() => writes.at(-1))
         .toEqual({
