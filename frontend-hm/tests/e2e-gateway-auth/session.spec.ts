@@ -46,10 +46,24 @@ test("login, SSR session, CSRF, and logout work through the Hartmesh proxy", asy
 
   await page.reload();
   await expect(page.getByPlaceholder(/how can i assist you/i)).toBeVisible();
-  const logout = await context.request.post("/api/v1/auth/logout", {
-    headers: { "X-CSRF-Token": csrf! },
-  });
-  expect(logout.ok()).toBe(true);
-  await page.reload();
+  await page
+    .locator("[data-sidebar='sidebar']")
+    .getByRole("button", { name: "Settings and more" })
+    .click();
+  await page.getByRole("menuitem", { name: "Settings", exact: true }).click();
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await settings.getByRole("button", { name: "Account", exact: true }).click();
+  const logout = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === "/api/v1/auth/logout" &&
+      response.request().method() === "POST",
+  );
+  await settings.getByRole("button", { name: "Sign Out", exact: true }).click();
+  expect((await logout).ok()).toBe(true);
+  await expect(page).toHaveURL(/\/login(?:\?|$)/);
+  expect(
+    (await context.cookies()).some(({ name }) => name === "access_token"),
+  ).toBe(false);
+  await page.goto("/workspace/chats/new");
   await expect(page).toHaveURL(/\/login(?:\?|$)/);
 });

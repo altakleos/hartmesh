@@ -84,8 +84,9 @@ A private synth is for its owner. The owner of a shared synth can give colleague
 access. A shared synth can keep working for those colleagues while it has no owner. The opt-in management
 API supports inspection, generation-checked rename and instance conversations.
 Those conversations use the adopted definition and one qualified Docker Home
-across chats, for its owner and the people it is shared with. They inherit no requester
-files, private skills, memory or credentials. When the operator enables company
+across chats, for its owner and the people it is shared with. The line below the
+message box explains who can read the conversation and what the synth remembers.
+These conversations inherit no requester files, private skills, memory or credentials. When the operator enables company
 connections, the owner of a synth can switch a selected company HTTP or SSE
 connection on for it. Everyone with access sees its name and host. People can
 also enable their own service connections individually in the synth's Settings.
@@ -304,6 +305,9 @@ actors; nonhuman callers never impersonate a human owner. Resource pages request
 actions. Older page/action contracts remain supported. See the
 [extension storage contract](docs/STORAGE_SPACES.md#extension-storage-contract).
 
+In an ordinary conversation, Tab to a returned file's name and press Enter or
+Space to open its preview. Closing the preview returns focus to that file.
+
 Editable artifact previews capture at most 2 MiB so their SHA-256 and byte ranges
 describe the same bytes. Larger artifacts stream from one opened file without a
 full-content hash. Workspace change scans also retain directory and file descriptors;
@@ -351,6 +355,9 @@ The report skill now publishes a passive view with explicitly generated download
 inside each immutable draft. Its existing Python formatters own the displayed
 values and checks. Oversized views explain omissions; failed views retain ordinary
 formats. The report model schema ships with the skill.
+
+When the workspace cannot check your session, **Log out** in the outage notice
+clears this browser's session and opens sign-in.
 
 Workspace Files and an agent’s Files tab use the same file browser on phones, tablets and
 desktops. **Locations** opens My files, Company shared, and the agent homes
