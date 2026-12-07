@@ -356,6 +356,9 @@ inside each immutable draft. Its existing Python formatters own the displayed
 values and checks. Oversized views explain omissions; failed views retain ordinary
 formats. The report model schema ships with the skill.
 
+When the workspace cannot check your session, **Log out** in the outage notice
+clears this browser's session and opens sign-in.
+
 Workspace Files and an agent’s Files tab use the same file browser on phones, tablets and
 desktops. **Locations** opens My files, Company shared, and the agent homes
 you can inspect. If the current Home listing is busy or unavailable, use Locations

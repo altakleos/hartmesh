@@ -54,6 +54,17 @@ const server = createServer((request, response) => {
     );
     return;
   }
+  if (
+    configured &&
+    request.method === "POST" &&
+    request.url === "/api/v1/auth/logout" &&
+    request.headers.cookie
+      ?.split(/;\s*/)
+      .includes("access_token=stalled-logout-session")
+  ) {
+    // Leave the legacy logout request unanswered until its client disconnects.
+    return;
+  }
   response.writeHead(503);
   response.end(
     JSON.stringify({ detail: "Gateway unavailable in browser-mocked suite" }),

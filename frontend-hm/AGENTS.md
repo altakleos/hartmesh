@@ -21,7 +21,8 @@ preferences retain their existing behavior, and managed integration installation
 is provider-only. EN/ZH notices use configured provider links.
 
 Dialog and Sheet allow notice presses without dismissal.
-Artifact previews restore focus to the card's file button.
+Artifact previews restore focus to the file button.
+Offline logout expires session cookies through a frontend POST.
 
 ## Project Overview
 
@@ -129,7 +130,7 @@ Next builds type-check product sources with `tsconfig.build.json`; provider-depe
 test fixtures remain in the default `tsconfig.json` checked by `pnpm check`.
 The frontend image must build without sibling backend source files.
 
-Rstest tests in `tests/unit/` mirror `src/`; import product modules through `@/`.
+Unit tests mirror `src/` in `tests/unit/`; use `@/` imports.
 
 Webpack is the default development bundler. Use `DEER_FLOW_DEV_BUNDLER=turbo` with `pnpm dev` to opt in to Turbopack when diagnosing a local Next.js bundler issue.
 
