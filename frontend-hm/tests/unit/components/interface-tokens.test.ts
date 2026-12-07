@@ -18,7 +18,7 @@ describe.each([":root", ".dark"])("interface token contrast in %s", (theme) => {
   const colors = new Map(
     [
       ...css
-        .slice(css.indexOf(`${theme}, [data-theme-preview=`))
+        .slice(css.indexOf(`${theme},`))
         .split("}")[0]!
         .matchAll(/--([\w-]+): #([0-9a-f]{6});/g),
     ].map(([, name, color]) => [name, luminance(color!)]),
