@@ -26,7 +26,7 @@ const languageOptions: { value: Locale; label: string }[] = [
 export function AppearanceSettingsPage() {
   const { t, locale, changeLocale } = useI18n();
   const { theme, setTheme, systemTheme } = useTheme();
-  const currentTheme = (theme ?? "system") as "system" | "light" | "dark";
+  const currentTheme = (theme ?? "light") as "system" | "light" | "dark";
 
   const themeOptions = useMemo(
     () => [
@@ -153,20 +153,11 @@ function ThemePreviewCard({
         </div>
       </div>
       <div
-        className={cn(
-          "relative overflow-hidden rounded-md border text-xs transition-colors",
-          previewMode === "dark"
-            ? "border-neutral-800 bg-neutral-900 text-neutral-200"
-            : "border-slate-200 bg-white text-slate-900",
-        )}
+        data-theme-preview={previewMode}
+        className="relative overflow-hidden rounded-md border text-xs transition-colors"
       >
-        <div className="border-border/50 flex items-center gap-2 border-b px-3 py-2">
-          <div
-            className={cn(
-              "h-2 w-2 rounded-full",
-              previewMode === "dark" ? "bg-emerald-400" : "bg-emerald-500",
-            )}
-          />
+        <div className="flex items-center gap-2 border-b px-3 py-2">
+          <div className="size-2 rounded-full bg-current/60" />
           <div className="h-2 w-10 rounded-full bg-current/20" />
           <div className="h-2 w-6 rounded-full bg-current/15" />
         </div>

@@ -134,8 +134,8 @@ export function AccountSettingsPage() {
               required
               minLength={8}
             />
-            {error && <p className="text-sm text-red-500">{error}</p>}
-            {message && <p className="text-sm text-green-500">{message}</p>}
+            {error && <p className="text-bad text-sm">{error}</p>}
+            {message && <p className="text-ok text-sm">{message}</p>}
             <Button
               type="submit"
               variant="outline"

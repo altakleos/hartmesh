@@ -710,7 +710,7 @@ export function ProviderKeysSection() {
             {notice}
           </p>
         )}
-        {error && <p className="text-sm text-red-500">{error}</p>}
+        {error && <p className="text-bad text-sm">{error}</p>}
         {group("models", copy.groupModels)}
         {group("tools", copy.groupTools)}
         {events.length > 0 && (

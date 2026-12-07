@@ -22,6 +22,9 @@ Learn more and see **real demos** on our [**official website**](https://deerflow
 
 ## HartMesh application
 
+The workspace starts in light mode. Settings → Appearance also offers dark mode
+and a theme that follows your device.
+
 This distribution builds its authenticated workspace from `frontend-hm/`.
 The sibling `frontend/` is the pinned upstream reference. HartMesh's routes and
 selected UI features are listed in the [frontend scope guide](docs/FRONTEND_ISOLATION.md#product-scope);

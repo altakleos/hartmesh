@@ -159,7 +159,7 @@ export function ThreadDeleteDialogProvider({
       >
         <DialogContent
           role="alertdialog"
-          showCloseButton={false}
+          showCloseButton={!isPending}
           onOpenAutoFocus={(event) => {
             event.preventDefault();
             cancelButton.current?.focus();

@@ -97,7 +97,8 @@ async function measureScreen(page: Page) {
 for (const { width, touch, minimum } of [
   { width: 360, touch: true, minimum: 44 },
   { width: 1280, touch: true, minimum: 44 },
-  { width: 1280, touch: false, minimum: 32 },
+  { width: 768, touch: true, minimum: 44 },
+  { width: 1280, touch: false, minimum: 36 },
 ]) {
   test.describe(`control targets at ${width}px with ${touch ? "touch" : "a fine pointer"}`, () => {
     test.use({
@@ -134,20 +135,20 @@ for (const { width, touch, minimum } of [
         if (!touch) {
           for (const [name, height] of [
             ["Button default", 36],
-            ["Button sm", 32],
+            ["Button sm", 36],
             ["Button lg", 40],
             ["Button icon", 36],
-            ["Button icon-sm", 32],
+            ["Button icon-sm", 36],
             ["Button icon-lg", 40],
             ["Input", 36],
             ["Select default", 36],
-            ["Select small", 32],
+            ["Select small", 36],
             ["Toggle default", 36],
-            ["Toggle sm", 32],
+            ["Toggle sm", 36],
             ["Toggle lg", 40],
-            ["Input group sm", 32],
-            ["Input group icon-sm", 32],
-            ["Sidebar input", 32],
+            ["Input group sm", 36],
+            ["Input group icon-sm", 36],
+            ["Sidebar input", 36],
           ] as const) {
             await expect(page.getByLabel(name, { exact: true })).toHaveCSS(
               "height",

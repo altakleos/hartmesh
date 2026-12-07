@@ -951,6 +951,9 @@ export interface Translations {
     share: string;
     openInNewWindow: string;
     close: string;
+    dialogContents: string;
+    conversation: string;
+    dismiss: string;
     more: string;
     search: string;
     loadMore: string;

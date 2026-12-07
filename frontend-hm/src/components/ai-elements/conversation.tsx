@@ -1,5 +1,8 @@
 "use client";
 
+import { useContext } from "react";
+
+import { I18nContext } from "@/core/i18n/context";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { ArrowDownIcon } from "lucide-react";
@@ -26,12 +29,19 @@ export type ConversationContentProps = ComponentProps<
 export const ConversationContent = ({
   className,
   ...props
-}: ConversationContentProps) => (
-  <StickToBottom.Content
-    className={cn("flex flex-col gap-8 p-4", className)}
-    {...props}
-  />
-);
+}: ConversationContentProps) => {
+  const label =
+    useContext(I18nContext)?.t.common.conversation ?? "Conversation";
+  return (
+    <StickToBottom.Content
+      tabIndex={0}
+      role="region"
+      aria-label={label}
+      className={cn("flex flex-col gap-8 p-4", className)}
+      {...props}
+    />
+  );
+};
 
 export type ConversationEmptyStateProps = ComponentProps<"div"> & {
   title?: string;

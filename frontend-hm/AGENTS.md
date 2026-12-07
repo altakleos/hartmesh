@@ -454,3 +454,7 @@ turns by verified thread seed IDs. Bind continued upload paths to account, threa
 answerer. Retry the same transport request. A new answerer needs a new click.
 
 Settings → Connections and chat reconnect cards share the account- and role-scoped connection query in `src/core/connections/`. Only the workspace return handler consumes sign-in outcomes. Render returned service details as text. The administrator’s Add by address section retains the existing MCP configuration API.
+
+Shared workspace chrome uses the theme tokens in `src/styles/globals.css`. Use the
+semantic surface, text and status colors and the shared control target. Use Dialog
+for modal forms and confirmations and keep the footer in view as content scrolls.

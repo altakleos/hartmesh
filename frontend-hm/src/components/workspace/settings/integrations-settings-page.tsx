@@ -746,14 +746,14 @@ function LarkIntegrationCard() {
                 {data.latest_available_version &&
                   data.latest_available_version !==
                     (data.manifest_version ?? data.version) && (
-                    <span className="text-amber-600 dark:text-amber-500">
+                    <span className="text-warn">
                       {t.settings.integrations.lark.updateAvailable(
                         data.latest_available_version,
                       )}
                     </span>
                   )}
                 {data.runtime_version_mismatch && (
-                  <span className="text-amber-600 dark:text-amber-500">
+                  <span className="text-warn">
                     {t.settings.integrations.lark.runtimeVersionMismatch}
                   </span>
                 )}

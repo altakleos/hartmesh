@@ -17,6 +17,7 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 import { useFileActionLifetime } from "@/core/file-areas/file-action-lifetime";
+import { useI18n } from "@/core/i18n/hooks";
 import {
   publishSnapshot,
   snapshotDraft,
@@ -67,6 +68,7 @@ function ShareDialog({
     lifetime = useFileActionLifetime(),
     capture = useSpaceActionSignal(thread),
     refresh = useRefreshShared();
+  const { t } = useI18n();
   const [open, setOpen] = useState(false),
     [pending, setPending] = useState(false),
     [failure, setFailure] = useState<string | null>(null);
@@ -107,6 +109,7 @@ function ShareDialog({
       };
       lifetime.toasts.add(
         toast.success(result.already_shared ? w.already : w.shared, {
+          duration: Infinity,
           action:
             canUndo && !!receipt && result.created_publication_ids.length
               ? { label: w.undo, onClick: () => void undo() }
@@ -141,12 +144,14 @@ function ShareDialog({
     >
       <DialogTrigger asChild>
         <Button
-          size="icon"
+          size="sm"
           variant="ghost"
           aria-label={w.shareConversation}
           title={w.shareConversation}
+          className="max-w-full gap-1 whitespace-normal"
         >
           <Share2Icon />
+          <span>{t.common.share}</span>
         </Button>
       </DialogTrigger>
       <DialogContent>
@@ -168,7 +173,12 @@ function ShareDialog({
           </p>
         ) : (
           data && (
-            <div className="max-h-60 overflow-auto">
+            <div
+              tabIndex={0}
+              role="region"
+              aria-label={t.common.dialogContents}
+              className="max-h-60 overflow-auto"
+            >
               <h3 className="font-medium">{data.title || w.untitled}</h3>
               <p>{w.count(data.message_count)}</p>
               <ul>

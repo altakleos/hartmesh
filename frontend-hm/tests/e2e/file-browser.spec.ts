@@ -379,6 +379,7 @@ for (const width of [360, 1280]) {
       "Undo leaves the details open",
       { tag: width === 360 ? "@phone" : [] },
       async ({ page }) => {
+        await page.clock.install();
         const entry = await managedShared(page);
         const revision = "3".repeat(64),
           removals: unknown[] = [];
@@ -405,6 +406,28 @@ for (const width of [360, 1280]) {
         await expect(undo).toHaveCSS("pointer-events", "auto", {
           timeout: 1200,
         });
+        await page.clock.fastForward(10_000);
+        await expect(undo).toBeVisible();
+        await expect
+          .poll(() =>
+            undo.evaluate((button) => {
+              const rect = button.getBoundingClientRect();
+              const misses = [];
+              for (const x of [rect.left + 1, rect.right - 1]) {
+                for (const y of [rect.top + 1, rect.bottom - 1]) {
+                  const target = document.elementFromPoint(x, y);
+                  if (!button.contains(target))
+                    misses.push({
+                      x,
+                      y,
+                      target: target?.outerHTML.slice(0, 120),
+                    });
+                }
+              }
+              return misses;
+            }),
+          )
+          .toEqual([]);
         if (width === 360) await undo.tap();
         else await undo.click();
         const confirmation = page.getByText(
@@ -412,6 +435,9 @@ for (const width of [360, 1280]) {
         );
         await expect(confirmation).toBeVisible();
         await expect(confirmation).toHaveCSS("pointer-events", "none");
+        await page.mouse.move(0, 0);
+        await page.clock.fastForward(6500);
+        await expect(confirmation).toBeHidden();
         await expect(details).toBeVisible();
         expect(removals).toEqual([
           {

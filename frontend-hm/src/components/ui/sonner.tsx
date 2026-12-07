@@ -8,33 +8,79 @@ import {
   TriangleAlertIcon,
 } from "lucide-react";
 import { useTheme } from "next-themes";
-import { Toaster as Sonner, type ToasterProps } from "sonner";
+import { useEffect, useRef } from "react";
+import { Toaster as Sonner } from "sonner";
 
-const Toaster = ({ ...props }: ToasterProps) => {
-  const { theme = "system" } = useTheme();
+import { useI18n } from "@/core/i18n/hooks";
+
+const frontNotice =
+  '[data-sonner-toast][data-front="true"][data-mounted="true"][data-removed="false"]';
+
+function Toaster() {
+  const { resolvedTheme } = useTheme();
+  const { t } = useI18n();
+  const container = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const root = container.current;
+    if (!root) return;
+
+    let notice: HTMLElement | null = null;
+    const style = document.documentElement.style;
+    const measure = () => {
+      const next = root.querySelector<HTMLElement>(frontNotice);
+      if (notice !== next) {
+        resize.disconnect();
+        notice = next;
+        if (notice) resize.observe(notice);
+      }
+      if (notice) {
+        style.setProperty(
+          "--notice-space",
+          `calc(${notice.offsetHeight + 16}px + env(safe-area-inset-bottom))`,
+        );
+      } else {
+        style.removeProperty("--notice-space");
+      }
+    };
+    const resize = new ResizeObserver(measure);
+    const changes = new MutationObserver(measure);
+    changes.observe(root, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: ["data-front", "data-mounted", "data-removed"],
+    });
+    measure();
+    return () => {
+      resize.disconnect();
+      changes.disconnect();
+      style.removeProperty("--notice-space");
+    };
+  }, []);
 
   return (
-    <Sonner
-      theme={theme as ToasterProps["theme"]}
-      className="toaster group"
-      icons={{
-        success: <CircleCheckIcon className="size-4" />,
-        info: <InfoIcon className="size-4" />,
-        warning: <TriangleAlertIcon className="size-4" />,
-        error: <OctagonXIcon className="size-4" />,
-        loading: <Loader2Icon className="size-4 animate-spin" />,
-      }}
-      style={
-        {
-          "--normal-bg": "var(--popover)",
-          "--normal-text": "var(--popover-foreground)",
-          "--normal-border": "var(--border)",
-          "--border-radius": "var(--radius)",
-        } as React.CSSProperties
-      }
-      {...props}
-    />
+    <div ref={container}>
+      <Sonner
+        className="workspace-notices"
+        theme={resolvedTheme === "dark" ? "dark" : "light"}
+        position="bottom-center"
+        visibleToasts={1}
+        closeButton
+        duration={6000}
+        offset={{ bottom: "calc(8px + env(safe-area-inset-bottom))" }}
+        mobileOffset={{ bottom: "calc(8px + env(safe-area-inset-bottom))" }}
+        toastOptions={{ closeButtonAriaLabel: t.common.dismiss }}
+        icons={{
+          success: <CircleCheckIcon className="size-4" />,
+          info: <InfoIcon className="size-4" />,
+          warning: <TriangleAlertIcon className="size-4" />,
+          error: <OctagonXIcon className="size-4" />,
+          loading: <Loader2Icon className="size-4 animate-spin" />,
+        }}
+      />
+    </div>
   );
-};
+}
 
 export { Toaster };

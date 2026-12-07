@@ -134,6 +134,8 @@ export function RemoveConversationDialog({
     }
   }
 
+  const cancelButton = useRef<HTMLButtonElement>(null);
+
   return (
     <Dialog
       open
@@ -141,7 +143,14 @@ export function RemoveConversationDialog({
         if (!open && !busyRef.current) onClose();
       }}
     >
-      <DialogContent showCloseButton={!busy}>
+      <DialogContent
+        showCloseButton={!busy}
+        role="alertdialog"
+        onOpenAutoFocus={(event) => {
+          event.preventDefault();
+          cancelButton.current?.focus();
+        }}
+      >
         <DialogTitle>{copy.removeTitle}</DialogTitle>
         <DialogDescription>
           {people === null
@@ -155,6 +164,7 @@ export function RemoveConversationDialog({
           <Button
             type="button"
             variant="outline"
+            ref={cancelButton}
             disabled={busy}
             onClick={onClose}
           >

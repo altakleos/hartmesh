@@ -216,7 +216,10 @@ export function useShareWithEveryone(threadId?: string) {
               : clicked === sharedAs
                 ? t.shared.alreadyShared(clicked)
                 : t.shared.alreadySharedAs(clicked, sharedAs),
-            { action: { label: t.shared.openShared, onClick: openShared } },
+            {
+              duration: Infinity,
+              action: { label: t.shared.openShared, onClick: openShared },
+            },
           ),
         );
         return published;
@@ -259,6 +262,7 @@ export function useShareWithEveryone(threadId?: string) {
           {
             // Handing a file to the whole company is one click, so taking it
             // back is one click too, right where the person is looking.
+            duration: undo.length ? Infinity : undefined,
             action: undo.length
               ? {
                   label: t.shared.undo,

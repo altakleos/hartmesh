@@ -134,6 +134,7 @@ export function useSaveToMyFiles(threadId: string) {
               ? t.files.savedManyToFolder(kept.length, folder)
               : t.files.savedMany(kept.length),
           {
+            duration: Infinity,
             action: {
               label: t.files.openMyFiles,
               onClick: () => {
