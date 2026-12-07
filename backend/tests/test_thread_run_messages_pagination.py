@@ -60,6 +60,69 @@ def _make_event_store(rows: list[dict]):
     return store
 
 
+def test_reply_outcomes_survive_a_new_manager_and_store(tmp_path):
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    from deerflow.persistence.base import Base
+    from deerflow.persistence.run.model import RunChangeClockRow, RunRow
+    from deerflow.persistence.run.sql import RunRepository
+    from deerflow.runtime.runs.schemas import RunStatus
+
+    url = f"sqlite+aiosqlite:///{tmp_path / 'runs.db'}"
+    before = create_async_engine(url)
+    manager = RunManager(store=RunRepository(async_sessionmaker(before, expire_on_commit=False)))
+
+    async def seed():
+        async with before.begin() as connection:
+            await connection.run_sync(Base.metadata.create_all, tables=[RunRow.__table__, RunChangeClockRow.__table__])
+        expected = {}
+        for status, reason, outcome in [
+            (RunStatus.success, None, "finished"),
+            (RunStatus.error, None, "interrupted"),
+            (RunStatus.timeout, None, "interrupted"),
+            (RunStatus.interrupted, "gateway_stopped", "interrupted"),
+            (RunStatus.interrupted, None, "stopped"),
+            (RunStatus.running, None, "running"),
+        ]:
+            thread_id = f"thread-{status}-{reason or outcome}"
+            run = await manager.create(thread_id, user_id="default")
+            if outcome != "stopped":
+                await manager.set_status(run.run_id, status, stop_reason=reason)
+            expected[thread_id] = (run.run_id, outcome)
+        return expected
+
+    expected = asyncio.run(seed())
+
+    async def list_messages_by_run(thread_id, run_id, **kwargs):
+        return [{"seq": 1, "run_id": run_id, "content": {"type": "ai", "content": "Saved reply"}}]
+
+    events = _make_event_store([])
+    events.list_messages_by_run.side_effect = list_messages_by_run
+    app = _make_app(event_store=events, run_manager=manager)
+    with TestClient(app) as client:
+        stopped_thread = "thread-interrupted-stopped"
+        stopped_run, _ = expected[stopped_thread]
+        response = client.post(f"/api/threads/{stopped_thread}/runs/{stopped_run}/cancel")
+        assert response.status_code in {202, 204}, response.text
+
+        def verify(reader):
+            for thread_id, (run_id, outcome) in expected.items():
+                response = reader.get(f"/api/threads/{thread_id}/runs/{run_id}/messages")
+                assert response.status_code == 200, response.text
+                details = response.json()["data"][0]["content"]["additional_kwargs"]
+                assert details["turn_outcome"] == outcome
+                assert ("turn_duration" in details) == (outcome == "finished")
+
+        verify(client)
+    asyncio.run(before.dispose())
+
+    after = create_async_engine(url)
+    restarted = RunManager(store=RunRepository(async_sessionmaker(after, expire_on_commit=False)))
+    with TestClient(_make_app(event_store=events, run_manager=restarted)) as client:
+        verify(client)
+    asyncio.run(after.dispose())
+
+
 def _make_message(seq: int) -> dict:
     return {"seq": seq, "event_type": "ai_message", "category": "message", "content": f"msg-{seq}"}
 

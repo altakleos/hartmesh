@@ -243,6 +243,12 @@ Only the newest entry carries `messages`, the `goal` while it is active, and
 entries carry only `title` and `thread_data`. `goal_outcome` is server-owned:
 state updates and run input that include it are rejected with 400.
 
+The last visible assistant message for a run carries
+`additional_kwargs.turn_outcome` in history and message pages. It is
+`finished`, `stopped` for a person's Stop, `interrupted` for another failure,
+or `running` while pending or active. Finished replies carry `turn_duration`
+in seconds when available. Legacy replies with no known outcome are finished.
+
 External state updates and run input that supply a non-null `goal` must include
 a string `objective` that is non-empty after whitespace normalization and at
 most 4,000 normalized characters. Invalid values return 400 before state writes

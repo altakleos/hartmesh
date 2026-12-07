@@ -364,6 +364,7 @@ class RunRecord:
     terminal_write_unconfirmed: bool = False
     stop_reason: str | None = None
     goal_verdict: dict[str, Any] | None = None
+    cancel_actor_kind: str | None = None
     human_input_request: dict[str, Any] | None = None
     terminal_status_persisted: bool = True
     # Process-local finalization barrier for a worker-installed scheduled goal.
@@ -1138,6 +1139,7 @@ class RunManager:
             lease_expires_at=row.get("lease_expires_at"),
             stop_reason=row.get("stop_reason"),
             goal_verdict=row.get("goal_verdict"),
+            cancel_actor_kind=row.get("cancel_actor_kind"),
             idempotency_key=row.get("idempotency_key"),
             idempotency_request=row.get("idempotency_request"),
         )
@@ -2695,6 +2697,8 @@ class RunManager:
                     return CancelOutcome.cancelled
                 if record.status not in (RunStatus.pending, RunStatus.running) and not record.scheduled_goal_cleanup_pending:
                     return CancelOutcome.cancelled if durable_cancel_won else CancelOutcome.not_cancellable
+                if not durable_owner and requested_by is not None:
+                    record.cancel_actor_kind = "requester" if requested_by == record.user_id else "manager"
                 record.abort_action = action
                 record.abort_event.set()
                 task_active = record.task is not None and not record.task.done()

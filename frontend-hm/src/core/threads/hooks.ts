@@ -47,7 +47,12 @@ import {
 } from "../file-areas/storage-state";
 import { useI18n } from "../i18n/hooks";
 import type { Translations } from "../i18n/locales";
-import { getMessageRunId, parseRunStartTime } from "../messages/run-duration";
+import {
+  getMessageRunId,
+  getTurnOutcome,
+  parseRunStartTime,
+  type TurnOutcome,
+} from "../messages/run-duration";
 import { canonicalSentIndex, type SentTurn } from "../messages/sent-turn";
 import {
   hasContent,
@@ -367,6 +372,41 @@ function messageIdentity(message: Message): string | undefined {
   return undefined;
 }
 
+type TurnMetadata = { turn_duration?: number; turn_outcome?: TurnOutcome };
+
+function rememberTurnMetadata(
+  known: Map<string, TurnMetadata>,
+  identity: string,
+  message: Message,
+) {
+  const duration = message.additional_kwargs?.turn_duration;
+  const outcome = getTurnOutcome(message.additional_kwargs?.turn_outcome);
+  if (typeof duration === "number" || outcome !== undefined) {
+    known.set(identity, {
+      ...known.get(identity),
+      ...(typeof duration === "number" ? { turn_duration: duration } : {}),
+      ...(outcome === undefined ? {} : { turn_outcome: outcome }),
+    });
+  }
+}
+
+function restoreTurnMetadata(message: Message, saved?: TurnMetadata): Message {
+  if (!saved) return message;
+  const current = message.additional_kwargs;
+  const duration = current?.turn_duration ?? saved.turn_duration;
+  const outcome = current?.turn_outcome ?? saved.turn_outcome;
+  if (duration === current?.turn_duration && outcome === current?.turn_outcome)
+    return message;
+  return {
+    ...message,
+    additional_kwargs: {
+      ...current,
+      ...(duration === undefined ? {} : { turn_duration: duration }),
+      ...(outcome === undefined ? {} : { turn_outcome: outcome }),
+    },
+  } as Message;
+}
+
 function dedupeMessagesByIdentity(messages: Message[]): Message[] {
   // A steered run answers a still-running task with a pending receipt, and
   // later in the same run with its final result under the same identity.
@@ -396,7 +436,7 @@ function dedupeMessagesByIdentity(messages: Message[]): Message[] {
   // treated as control messages for this merged view; hidden messages carrying
   // independent tracing/task semantics should use a distinct id or a custom
   // stream/state channel instead of relying on message dedupe preservation.
-  const preservedTurnDurations = new Map<string, number>();
+  const preservedTurnMetadata = new Map<string, TurnMetadata>();
   messages.forEach((message, index) => {
     if (supersededPending(message)) return;
     const identity = messageIdentity(message);
@@ -405,12 +445,7 @@ function dedupeMessagesByIdentity(messages: Message[]): Message[] {
       if (!isHiddenFromUIMessage(message)) {
         lastVisibleIndexByIdentity.set(identity, index);
       }
-      if (message.additional_kwargs?.turn_duration !== undefined) {
-        preservedTurnDurations.set(
-          identity,
-          message.additional_kwargs.turn_duration as number,
-        );
-      }
+      rememberTurnMetadata(preservedTurnMetadata, identity, message);
     }
   });
 
@@ -429,20 +464,9 @@ function dedupeMessagesByIdentity(messages: Message[]): Message[] {
     })
     .map((message) => {
       const identity = messageIdentity(message);
-      if (
-        identity &&
-        preservedTurnDurations.has(identity) &&
-        message.additional_kwargs?.turn_duration === undefined
-      ) {
-        return {
-          ...message,
-          additional_kwargs: {
-            ...message.additional_kwargs,
-            turn_duration: preservedTurnDurations.get(identity),
-          },
-        } as Message;
-      }
-      return message;
+      return identity
+        ? restoreTurnMetadata(message, preservedTurnMetadata.get(identity))
+        : message;
     });
 }
 
@@ -673,7 +697,7 @@ export function mergeMessages(
   optimisticMessages: Message[],
   sentTurn?: SentTurn | null,
 ): Message[] {
-  const savedTurnDurations = new Map<string, number>();
+  const savedTurnMetadata = new Map<string, TurnMetadata>();
   const savedRunIds = new Map<string, string>();
   for (const msg of historyMessages) {
     const identity = messageIdentity(msg);
@@ -681,12 +705,7 @@ export function mergeMessages(
     if (identity && runId) {
       savedRunIds.set(identity, runId);
     }
-    if (identity && msg.additional_kwargs?.turn_duration !== undefined) {
-      savedTurnDurations.set(
-        identity,
-        msg.additional_kwargs.turn_duration as number,
-      );
-    }
+    if (identity) rememberTurnMetadata(savedTurnMetadata, identity, msg);
   }
 
   const canonical = dedupeMessagesByIdentity(historyMessages);
@@ -820,26 +839,16 @@ export function mergeMessages(
     if (!identity) {
       return message;
     }
-    const shouldRestoreRunId =
-      savedRunIds.has(identity) && !getMessageRunId(message);
-    const shouldRestoreTurnDuration =
-      savedTurnDurations.has(identity) &&
-      message.additional_kwargs?.turn_duration === undefined;
-    if (shouldRestoreRunId || shouldRestoreTurnDuration) {
-      return {
-        ...message,
-        ...(shouldRestoreRunId ? { run_id: savedRunIds.get(identity) } : {}),
-        ...(shouldRestoreTurnDuration
-          ? {
-              additional_kwargs: {
-                ...message.additional_kwargs,
-                turn_duration: savedTurnDurations.get(identity),
-              },
-            }
-          : {}),
-      } as Message;
+    const runId = getMessageRunId(message) ?? savedRunIds.get(identity);
+    const withTurnMetadata = restoreTurnMetadata(
+      message,
+      savedTurnMetadata.get(identity),
+    );
+    if (runId && !getMessageRunId(message)) {
+      const restored = { ...withTurnMetadata, run_id: runId };
+      return restored;
     }
-    return message;
+    return withTurnMetadata;
   });
   // Either the journal or the SDK checkpoint can reach the display first.
   // Local rows cannot confirm one another. A server ID may resemble a local ID.
