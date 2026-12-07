@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.2.0+hartmesh.107] - 2026-12-07
+
+### Workspace
+
+- Find colleagues by the start of a name or email address in directories that
+  allow prefix search. Search ignores case and accents in names. Open
+  registration continues to require the full email address.
+- Keep directory search text out of request logs and offer the matching keyboard
+  and hint in the colleague picker.
+
+### Schema changes
+
+Migration `0063_directory_name_search` adds nullable `users.display_name_search`
+after `0062_user_display_name`. Startup fills it from stored names for both
+SQLite and PostgreSQL. No account changes or new sign-ins are required. Take a
+snapshot before upgrading and restore it to return to v2.2.0+hartmesh.106.
+The account export includes the new value for accounts with a display name.
+
 ## [2.2.0+hartmesh.106] - 2026-12-07
 
 ### Workspace
