@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.2.0+hartmesh.104] - 2026-12-07
+
+### Workspace
+
+- Press notice buttons such as Undo and Open My files while a dialog or sheet is open.
+- Tab to a returned file and open its preview with Enter or Space. Closing the
+  preview returns focus to the file, and Download remains a separate control.
+- Read the full synth privacy line beneath the message box on phones, tablets,
+  and desktops.
+- Log out from the outage notice to clear this browser's session and open
+  sign-in even when the Gateway cannot respond.
+
+### Schema changes
+
+No database schema changes since v2.2.0+hartmesh.103.
+
 ## [2.2.0+hartmesh.103] - 2026-12-06
 
 ### Workspace
