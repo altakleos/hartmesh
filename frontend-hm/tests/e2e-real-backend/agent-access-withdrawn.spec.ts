@@ -34,7 +34,7 @@ test("the chat is read-only and the synth is gone from the list, Recent chats an
   await expect(
     page.getByRole("link", { name: /Guide discussion/ }),
   ).toHaveCount(0);
-  await expect(
-    page.getByRole("link", { name: /Attention/ }).locator("[title]"),
-  ).toHaveAttribute("title", "0 waiting for your reply");
+  const attention = page.getByRole("link", { name: "Attention", exact: true });
+  await expect(attention).toBeVisible();
+  await expect(attention.locator("[title]")).toHaveCount(0);
 });
