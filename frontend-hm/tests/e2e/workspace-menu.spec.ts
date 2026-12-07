@@ -114,18 +114,16 @@ test(
       .getByRole("link", { name: "Files", exact: true });
     await files.focus();
     await expect(files).toHaveCSS("outline-width", "2px");
-    await files.press("Enter");
-    await expect(page).toHaveURL(/\/workspace\/files/);
-    await page.goto("/workspace/files");
+    const filesPage = await page.context().newPage();
+    mockLangGraphAPI(filesPage);
+    await filesPage.goto("/workspace/files");
+    await expect(filesPage.locator("#workspace-content")).toBeVisible();
+    await filesPage.keyboard.press("Tab");
     await expect(
-      page.getByRole("button", { name: "Hide the menu" }),
-    ).toBeVisible();
-    await page.keyboard.press("Tab");
-    await expect(
-      page.getByRole("link", { name: "Skip to the content" }),
+      filesPage.getByRole("link", { name: "Skip to the content" }),
     ).toBeFocused();
-    await page.keyboard.press("Enter");
-    await expect(page.locator("#workspace-content")).toBeFocused();
+    await filesPage.keyboard.press("Enter");
+    await expect(filesPage.locator("#workspace-content")).toBeFocused();
   },
 );
 

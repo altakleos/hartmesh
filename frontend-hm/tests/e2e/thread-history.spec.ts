@@ -880,7 +880,7 @@ test.describe("Thread history", () => {
     await expect(page).toHaveURL(
       new RegExp(`/workspace/chats/${MOCK_THREAD_ID}$`),
     );
-    await expect(newChatLink).toHaveAttribute("data-active", "false");
+    await expect(newChatLink).not.toHaveAttribute("aria-current", "page");
 
     // One click must reset the chat without a second click or unrelated UI
     // interaction forcing another render.

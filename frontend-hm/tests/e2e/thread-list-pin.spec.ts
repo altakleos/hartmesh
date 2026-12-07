@@ -46,6 +46,7 @@ test("sidebar recent chats can be pinned and unpinned", async ({ page }) => {
   await olderItem.hover();
   await olderItem.getByRole("button", { name: "More" }).click();
   await page.getByRole("menuitem", { name: "Pin chat" }).click();
+  await expect(page.getByRole("menu")).toBeHidden();
 
   await expect
     .poll(() => recentChatTitles(page))
