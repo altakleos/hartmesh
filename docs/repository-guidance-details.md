@@ -68,3 +68,9 @@ independently of package review. Exercise dependency fallbacks with the optional
 import unavailable and mock HTTP transport to keep tests offline.
 Video, podcast, and chart-visualization CLI failures exit non-zero;
 diagnostics on stderr, success URLs on stdout; test offline.
+
+## Workspace UI
+
+Shared workspace chrome uses the theme tokens in `frontend-hm/src/styles/globals.css`. Use the
+semantic surface, text and status colors and the shared control target. Use Dialog
+for modal forms and confirmations and keep the footer in view as content scrolls.
