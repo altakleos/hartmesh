@@ -16,6 +16,7 @@ import logging
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 
 from deerflow.persistence.json_compat import dumps_json_safe
+from deerflow.persistence.logging import protect_database_logs
 from deerflow.utils.file_io import await_drained
 
 # Recycle pooled Postgres connections before stale idle sockets can hang
@@ -60,6 +61,7 @@ def _postgres_engine_kwargs(
 
 
 logger = logging.getLogger(__name__)
+protect_database_logs()
 
 _engine: AsyncEngine | None = None
 _session_factory: async_sessionmaker[AsyncSession] | None = None

@@ -1338,6 +1338,7 @@ class AccountExportService:
             person = {"id": user_id, "email": str(getattr(user, "email", "") or "")}
             if display_name := getattr(user, "display_name", None):
                 person["name"] = display_name
+                person["display_name_search"] = user.display_name_search
             manifest: dict[str, Any] = {
                 "format": FORMAT,
                 "version": FORMAT_VERSION,

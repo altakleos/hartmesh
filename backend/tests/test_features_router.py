@@ -47,6 +47,7 @@ def _app_with_config(
     scheduler_running: bool = False,
     scheduler_tool_enabled: bool = False,
     channel_connections_enabled: bool | None = None,
+    auth=None,
 ) -> FastAPI:
     app = FastAPI()
     app.state.scheduled_task_repo = object() if scheduled_task_repo_available else None
@@ -63,6 +64,7 @@ def _app_with_config(
     if conversation_references_enabled:
         tools.append(SimpleNamespace(name="read_conversation", use="deerflow.tools.conversation:read_conversation", model_extra={}))
     fake_config = SimpleNamespace(
+        auth=auth or SimpleNamespace(local=SimpleNamespace(enabled=True), oidc=SimpleNamespace(enabled=False, providers=[])),
         agents_api=SimpleNamespace(enabled=agents_api_enabled, synths=10, synths_per_user=5),
         agent_connections=SimpleNamespace(enabled=agent_connections_enabled),
         tools=tools,
@@ -339,10 +341,19 @@ async def test_features_project_explicit_development_and_attributed_internal_own
     assert response["storage_spaces"]["own"] == "not-assigned"
 
 
-@pytest.mark.parametrize("registration_open,expected", [(True, "exact"), (False, "prefix")])
-def test_features_people_search_follows_local_registration(monkeypatch, registration_open, expected):
-    monkeypatch.setattr(features, "local_registration_open", lambda: registration_open)
-    with TestClient(_app_with_config(agents_api_enabled=False)) as client:
+@pytest.mark.parametrize(
+    "local,registration,oidc,expected",
+    [(False, False, True, "name_or_address"), (True, False, True, "name_or_address"), (True, False, False, "prefix"), (True, True, True, "exact"), (True, None, False, "exact")],
+)
+def test_features_people_search_follows_sign_on_and_registration(monkeypatch, local, registration, oidc, expected):
+    def registration_open():
+        if registration is None:
+            raise ValueError("Unreadable authentication configuration")
+        return registration
+
+    monkeypatch.setattr(features, "local_registration_open", registration_open)
+    auth = SimpleNamespace(local=SimpleNamespace(enabled=local), oidc=SimpleNamespace(enabled=oidc, providers=["test"] if oidc else []))
+    with TestClient(_app_with_config(agents_api_enabled=False, auth=auth)) as client:
         response = client.get("/api/features")
     assert response.json()["people_search"] == expected
 

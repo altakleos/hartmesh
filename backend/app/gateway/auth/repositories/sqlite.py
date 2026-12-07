@@ -28,6 +28,7 @@ from app.gateway.auth.repositories.base import UserNotFoundError, UserRepository
 from deerflow.config.auth_config import LOCAL_ACCOUNT_ISSUER
 from deerflow.persistence.readers import reader_session
 from deerflow.persistence.user.access import LIMIT_ROLES, ROLES, DisabledIdentityRow, IdentityHoldRow, RoleLimitRow, identity_lock_key, issuer_key, limited_role, local_account
+from deerflow.persistence.user.directory import normalize_display_name
 from deerflow.persistence.user.model import OAUTH_IDENTITY_INDEX_NAME, UserRow
 
 # ``email`` is ``mapped_column(unique=True, index=True)``, which SQLAlchemy
@@ -196,6 +197,7 @@ class SQLiteUserRepository(UserRepository):
             id=UUID(row.id),
             email=row.email,
             display_name=row.display_name,
+            display_name_search=row.display_name_search,
             password_hash=row.password_hash,
             # The role every reader sees: the stored one, held at the limit.
             # The column is kept at or below it too, but a write that carries
@@ -261,6 +263,7 @@ class SQLiteUserRepository(UserRepository):
             id=str(user.id),
             email=user.email,
             display_name=user.display_name,
+            display_name_search=normalize_display_name(user.display_name) if user.display_name is not None else None,
             password_hash=user.password_hash,
             system_role=user.system_role,
             created_at=user.created_at,
@@ -324,6 +327,7 @@ class SQLiteUserRepository(UserRepository):
             user.role_limit = await self._role_limit(session, probe)
             user.system_role = limited_role(user.system_role, user.role_limit)  # type: ignore[assignment]
         row = self._user_to_row(user)
+        user.display_name_search = row.display_name_search
         session.add(row)
         try:
             await session.flush()
@@ -687,6 +691,7 @@ class SQLiteUserRepository(UserRepository):
             "oauth_issuer": oauth_issuer,
             "last_sign_in_at": last_sign_in_at,
             "display_name": display_name,
+            "display_name_search": normalize_display_name(display_name) if display_name is not None else None,
         }
         async with self._sf() as session:
             if session.get_bind().dialect.name == "sqlite":
@@ -791,7 +796,15 @@ class SQLiteUserRepository(UserRepository):
             statement = statement.where(UserRow.id.in_(ids))
         elif query is not None:
             address = func.lower(UserRow.email)
-            statement = statement.where(address == query.lower() if exact else address.startswith(query.lower(), autoescape=True, escape="\\"))
+            if exact:
+                statement = statement.where(address == query.lower())
+            else:
+                match = address.startswith(query.lower(), autoescape=True, escape="\\")
+                key = normalize_display_name(query)
+                if len(key) >= 2:
+                    name = UserRow.display_name_search
+                    match = or_(match, name.startswith(key, autoescape=True, escape="\\"), name.contains(" " + key, autoescape=True, escape="\\"))
+                statement = statement.where(match)
         else:
             raise ValueError("Account lookup requires a query or IDs")
         async with self._sf() as session:

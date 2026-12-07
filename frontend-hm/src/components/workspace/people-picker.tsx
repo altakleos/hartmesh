@@ -45,8 +45,14 @@ function Picker({
   const { t } = useI18n();
   const copy = t.agentInstances.access;
   const discovery = useFeatures(selectPeopleSearch);
-  const mode =
-    !discovery.isError && discovery.data === "prefix" ? "prefix" : "exact";
+  const mode = discovery.isError ? "exact" : (discovery.data ?? "exact");
+  const exact = mode === "exact";
+  const nameSearch = mode === "name_or_address";
+  const hint = nameSearch
+    ? copy.searchHintName
+    : exact
+      ? copy.searchHintFull
+      : copy.searchHint;
   const id = useId();
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(-1);
@@ -59,7 +65,7 @@ function Picker({
   const sequence = useRef(0);
   const text = query.trim();
   const length = Array.from(text).length;
-  const valid = length >= 2 && length <= (mode === "prefix" ? 64 : 320);
+  const valid = length >= 2 && length <= (exact ? 320 : 64);
   const scope = `${mode}\0${query}`;
   const result = answer?.scope === scope && !disabled ? answer : undefined;
   const busy = result?.state === "loading";
@@ -92,7 +98,7 @@ function Picker({
     cancel();
     setActive(-1);
     const timer =
-      mode === "prefix" && valid && !disabled
+      !exact && valid && !disabled
         ? setTimeout(() => {
             void find();
           }, 300)
@@ -101,7 +107,7 @@ function Picker({
       clearTimeout(timer);
       cancel();
     };
-  }, [mode, valid, disabled, find, cancel]);
+  }, [exact, mode, valid, disabled, find, cancel]);
 
   const self: Person | null =
     includeSelf && user
@@ -128,15 +134,21 @@ function Picker({
   }
 
   return (
-    <div className="space-y-2">
+    <div className="min-w-0 space-y-2 [overflow-wrap:anywhere]">
       <label htmlFor={id}>{label ?? copy.add}</label>
       <p id={`${id}-hint`} className="text-muted-foreground text-sm">
-        {mode === "prefix" ? copy.searchHint : copy.searchHintFull}
+        {hint}
       </p>
       <div className="flex gap-2">
         <Input
           id={id}
           role="combobox"
+          type="text"
+          inputMode={nameSearch ? "text" : "email"}
+          autoCapitalize="none"
+          autoCorrect="off"
+          spellCheck={false}
+          className="md:text-base"
           aria-autocomplete="list"
           aria-controls={`${id}-results`}
           aria-expanded={options.length > 0}
@@ -148,7 +160,7 @@ function Picker({
           aria-describedby={`${id}-hint`}
           value={query}
           disabled={disabled}
-          maxLength={mode === "prefix" ? 64 : 320}
+          maxLength={exact ? 320 : 64}
           onChange={(event) => setQuery(event.target.value)}
           onKeyDown={(event) => {
             if (isIMEComposing(event)) return;
@@ -191,7 +203,11 @@ function Picker({
         result.users.filter((person) => person.id !== user?.id && person.active)
           .length === 0 && (
           <p role="status">
-            {mode === "prefix" ? copy.noResults : copy.notFoundFull}
+            {exact
+              ? copy.notFoundFull
+              : nameSearch && !text.includes("@")
+                ? copy.noNameMatch
+                : copy.noResults}
           </p>
         )}
       <div
