@@ -342,9 +342,9 @@ async def test_each_transcript_is_the_one_the_conversation_s_own_export_writes(t
 async def test_the_manifest_contains_the_callers_display_name(tmp_path, monkeypatch) -> None:
     deployment = _Deployment(tmp_path, monkeypatch)
     await _two_people(deployment)
-    person = PERSON_A.model_copy(update={"display_name": "Ana Silva"})
+    person = PERSON_A.model_copy(update={"display_name": "Ana Silva", "display_name_search": "ana silva"})
     manifest = _manifest(await deployment.export(person))
-    assert manifest["person"] == {"id": A_ID, "email": "ana@example.com", "name": "Ana Silva"}
+    assert manifest["person"] == {"id": A_ID, "email": "ana@example.com", "name": "Ana Silva", "display_name_search": "ana silva"}
 
 
 @pytest.mark.anyio

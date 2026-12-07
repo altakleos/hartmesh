@@ -67,12 +67,16 @@ def _section(config: dict[str, Any], name: str) -> dict[str, Any]:
 def _is_browser_tool(tool: Any) -> bool:
     if not isinstance(tool, Mapping):
         return False
-    return str(tool.get("name") or "").startswith("browser_") or "browser_automation" in str(tool.get("use") or "")
+    return str(tool.get("name") or "").startswith(
+        "browser_"
+    ) or "browser_automation" in str(tool.get("use") or "")
 
 
 def _is_local_aio_sandbox(sandbox: Mapping[str, Any]) -> bool:
     """AIO sandboxes run as named Docker containers on this host unless a provisioner owns them."""
-    return "aio_sandbox" in str(sandbox.get("use") or "") and not sandbox.get("provisioner_url")
+    return "aio_sandbox" in str(sandbox.get("use") or "") and not sandbox.get(
+        "provisioner_url"
+    )
 
 
 def sandbox_container_prefix(state_dir: Path | str) -> str:
@@ -111,7 +115,9 @@ def build_multi_instance_config(
     database["backend"] = "postgres"
     database["postgres_url"] = database_url
     cache = database.get("checkpoint_cache")
-    if isinstance(cache, dict) and (cache.get("type") == "redis" or cache.get("redis_url")):
+    if isinstance(cache, dict) and (
+        cache.get("type") == "redis" or cache.get("redis_url")
+    ):
         cache["redis_url"] = redis_url
         notes.append("pointed database.checkpoint_cache at the harness Redis")
 
@@ -128,12 +134,20 @@ def build_multi_instance_config(
         # checkpoints and the Store: a sqlite/memory one would split threads per
         # process, a postgres one would write into the developer's database.
         kind = checkpointer.get("type") if isinstance(checkpointer, Mapping) else None
-        notes.append(f"removed checkpointer (type {kind!r}); the harness Postgres holds checkpoints and the Store")
+        notes.append(
+            f"removed checkpointer (type {kind!r}); the harness Postgres holds checkpoints and the Store"
+        )
 
     scheduler = config.get("scheduler")
-    if isinstance(scheduler, dict) and scheduler.get("enabled") and not scheduler.get("multi_instance"):
+    if (
+        isinstance(scheduler, dict)
+        and scheduler.get("enabled")
+        and not scheduler.get("multi_instance")
+    ):
         scheduler["multi_instance"] = True
-        notes.append("set scheduler.multi_instance: true (the scheduler is enabled; the gate refuses a per-process scheduler)")
+        notes.append(
+            "set scheduler.multi_instance: true (the scheduler is enabled; the gate refuses a per-process scheduler)"
+        )
 
     tools = config.get("tools")
     if isinstance(tools, list):
@@ -154,11 +168,15 @@ def build_multi_instance_config(
             ownership.pop("redis_cluster_nodes", None)
             ownership.update(type="redis", redis_url=redis_url)
             sandbox["ownership"] = ownership
-            notes.append(f"pointed sandbox.ownership at the harness Redis (was {previous})")
+            notes.append(
+                f"pointed sandbox.ownership at the harness Redis (was {previous})"
+            )
         if _is_local_aio_sandbox(sandbox):
             previous_prefix = sandbox.get("container_prefix") or "deer-flow-sandbox"
             sandbox["container_prefix"] = sandbox_container_prefix
-            notes.append(f"set sandbox.container_prefix: {sandbox_container_prefix} (was {previous_prefix!r}) so the harness never adopts or reaps other sandbox containers")
+            notes.append(
+                f"set sandbox.container_prefix: {sandbox_container_prefix} (was {previous_prefix!r}) so the harness never adopts or reaps other sandbox containers"
+            )
 
     if not keep_channels:
         # UI-connectable providers can start transports after credentials arrive,
@@ -168,11 +186,19 @@ def build_multi_instance_config(
             channels = config.get(section_name)
             if not isinstance(channels, dict):
                 continue
-            disabled = sorted(name for name, value in channels.items() if name != "leader_lease" and isinstance(value, dict) and value.get("enabled"))
+            disabled = sorted(
+                name
+                for name, value in channels.items()
+                if name != "leader_lease"
+                and isinstance(value, dict)
+                and value.get("enabled")
+            )
             for name in disabled:
                 channels[name]["enabled"] = False
             if disabled:
-                notes.append(f"disabled IM channels under {section_name}: {', '.join(disabled)}: the harness keeps your bots offline unless asked (set DEERFLOW_MI_KEEP_CHANNELS=1 to keep them; the leader lease then gives each bot to one Gateway)")
+                notes.append(
+                    f"disabled IM channels under {section_name}: {', '.join(disabled)}: the harness keeps your bots offline unless asked (set DEERFLOW_MI_KEEP_CHANNELS=1 to keep them; the leader lease then gives each bot to one Gateway)"
+                )
 
     memory = _section(config, "memory")
     manager_class = memory.get("manager_class")
@@ -183,17 +209,35 @@ def build_multi_instance_config(
             memory["backend_config"] = backend_config
         # Empty storage_path means the harness DEER_FLOW_HOME. Both spellings go:
         # a legacy top-level memory.storage_path is migrated into backend_config on load.
-        dropped = [f"{label}={value!r}" for label, value in (("memory.storage_path", memory.pop("storage_path", None)), ("memory.backend_config.storage_path", backend_config.pop("storage_path", None))) if value]
+        dropped = [
+            f"{label}={value!r}"
+            for label, value in (
+                ("memory.storage_path", memory.pop("storage_path", None)),
+                (
+                    "memory.backend_config.storage_path",
+                    backend_config.pop("storage_path", None),
+                ),
+            )
+            if value
+        ]
         if dropped:
-            notes.append(f"dropped {', '.join(dropped)}: DeerMem data stays in the harness home")
+            notes.append(
+                f"dropped {', '.join(dropped)}: DeerMem data stays in the harness home"
+            )
         backend_config["retrieval_index_path"] = f"${RETRIEVAL_INDEX_ENV_VAR}"
     else:
-        notes.append(f"memory.manager_class={manager_class!r} is not DeerMem: the harness uses that backend as configured, shared with your own deployment")
+        notes.append(
+            f"memory.manager_class={manager_class!r} is not DeerMem: the harness uses that backend as configured, shared with your own deployment"
+        )
 
     blob_storage = config.get("blob_storage")
-    blob_config = blob_storage.get("backend_config") if isinstance(blob_storage, dict) else None
+    blob_config = (
+        blob_storage.get("backend_config") if isinstance(blob_storage, dict) else None
+    )
     if isinstance(blob_config, dict) and blob_config.get("root"):
-        notes.append(f"dropped blob_storage.backend_config.root={blob_config.pop('root')!r}: blobs stay in the harness home")
+        notes.append(
+            f"dropped blob_storage.backend_config.root={blob_config.pop('root')!r}: blobs stay in the harness home"
+        )
 
     return config, notes
 
@@ -208,7 +252,15 @@ def _write_private_text(path: Path, text: str) -> None:
     os.replace(tmp, path)
 
 
-def render_config(base_path: Path, out_path: Path, *, database_url: str, redis_url: str, state_dir: Path, keep_channels: bool = False) -> list[str]:
+def render_config(
+    base_path: Path,
+    out_path: Path,
+    *,
+    database_url: str,
+    redis_url: str,
+    state_dir: Path,
+    keep_channels: bool = False,
+) -> list[str]:
     """Write the generated multi-instance config (mode 0600) and return its notes."""
     import yaml
 
@@ -222,7 +274,9 @@ def render_config(base_path: Path, out_path: Path, *, database_url: str, redis_u
         sandbox_container_prefix=sandbox_container_prefix(state_dir),
         keep_channels=keep_channels,
     )
-    body = yaml.safe_dump(config, sort_keys=False, allow_unicode=True, default_flow_style=False)
+    body = yaml.safe_dump(
+        config, sort_keys=False, allow_unicode=True, default_flow_style=False
+    )
     _write_private_text(Path(out_path), GENERATED_HEADER.format(base=base_path) + body)
     return notes
 
@@ -237,7 +291,9 @@ def generate_shared_secrets() -> dict[str, str]:
         "AUTH_JWT_SECRET": secrets.token_urlsafe(32),
         "DEER_FLOW_INTERNAL_AUTH_TOKEN": secrets.token_urlsafe(32),
         # A raw urlsafe-base64 32-byte Fernet key, not a passphrase.
-        "DEER_FLOW_CREDENTIALS_KEY": base64.urlsafe_b64encode(secrets.token_bytes(32)).decode("ascii"),
+        "DEER_FLOW_CREDENTIALS_KEY": base64.urlsafe_b64encode(
+            secrets.token_bytes(32)
+        ).decode("ascii"),
         "DEERFLOW_MI_POSTGRES_PASSWORD": secrets.token_hex(16),
     }
 
@@ -263,7 +319,9 @@ def ensure_secrets_file(path: Path) -> dict[str, str]:
     except FileExistsError:
         return read_env_file(path)
     with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        fh.write("# Shared by every Gateway of the dev_multi_instance harness. Do not commit.\n")
+        fh.write(
+            "# Shared by every Gateway of the dev_multi_instance harness. Do not commit.\n"
+        )
         for name in SHARED_SECRET_NAMES:
             fh.write(f"{name}={values[name]}\n")
     return values
@@ -288,14 +346,26 @@ def _nginx_path(path: Path) -> str:
     """
     text = str(path)
     if "$" in text or any(ord(char) < 32 for char in text):
-        raise ValueError(f"nginx cannot reference {text!r}: choose a state directory without '$' or control characters")
+        raise ValueError(
+            f"nginx cannot reference {text!r}: choose a state directory without '$' or control characters"
+        )
     return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
-def render_nginx_conf(*, listen_port: int, gateway_ports: Sequence[int], frontend_port: int, state_dir: Path) -> str:
+def render_nginx_conf(
+    *,
+    listen_port: int,
+    gateway_ports: Sequence[int],
+    frontend_port: int,
+    state_dir: Path,
+) -> str:
     """Return a minimal nginx config that round-robins ``/api`` over every Gateway."""
     state_dir = Path(state_dir)
-    run_dir, log_dir, temp_dir = state_dir / "run", state_dir / "logs", state_dir / "nginx" / "temp"
+    run_dir, log_dir, temp_dir = (
+        state_dir / "run",
+        state_dir / "logs",
+        state_dir / "nginx" / "temp",
+    )
     servers = "\n".join(f"        server 127.0.0.1:{port};" for port in gateway_ports)
     return f"""# Generated by scripts/dev_multi_instance.sh; regenerated on every `up`.
 worker_processes 1;
@@ -311,6 +381,8 @@ http {{
         default 1;
         /api/connections/callback 0;
         /api/connections/callback/ 0;
+        /api/v1/auth/users 0;
+        /api/v1/auth/users/ 0;
     }}
     log_format connection_callback '$remote_addr [$time_local] "$request_method $uri $server_protocol" $status upstream_status=$upstream_status';
     access_log {_nginx_path(log_dir / "nginx-access.log")} combined if=$log_connection_request;
@@ -358,7 +430,7 @@ http {{
 
         location /api/ {{
             # nginx error messages can include the entire request. Keep callback diagnostics query-free.
-            location ~ ^/api/connections/callback/?$ {{
+            location ~ ^/api/(connections/callback|v1/auth/users)/?$ {{
                 access_log {_nginx_path(log_dir / "nginx-access.log")} connection_callback;
                 error_log /dev/null;
                 proxy_pass http://deerflow_gateways;
@@ -466,25 +538,45 @@ class Harness:
         import httpx
 
         # Every target is loopback: never route it through an HTTP(S)_PROXY from the shell.
-        self.http = httpx.Client(timeout=httpx.Timeout(self.timeout, read=max(self.timeout, 60.0)), follow_redirects=False, trust_env=False)
+        self.http = httpx.Client(
+            timeout=httpx.Timeout(self.timeout, read=max(self.timeout, 60.0)),
+            follow_redirects=False,
+            trust_env=False,
+        )
 
     # -- request helpers -----------------------------------------------------
 
     def headers(self, *, mutating: bool = False) -> dict[str, str]:
         headers: dict[str, str] = {}
         if self.cookies:
-            headers["Cookie"] = "; ".join(f"{name}={value}" for name, value in self.cookies.items())
+            headers["Cookie"] = "; ".join(
+                f"{name}={value}" for name, value in self.cookies.items()
+            )
         if mutating and "csrf_token" in self.cookies:
             headers["X-CSRF-Token"] = self.cookies["csrf_token"]
         return headers
 
-    def request(self, method: str, base: str, path: str, *, expect: Iterable[int] = (200,), session: bool = True, **kwargs: Any):
+    def request(
+        self,
+        method: str,
+        base: str,
+        path: str,
+        *,
+        expect: Iterable[int] = (200,),
+        session: bool = True,
+        **kwargs: Any,
+    ):
         mutating = method.upper() in {"POST", "PUT", "PATCH", "DELETE"}
-        headers = {**(self.headers(mutating=mutating) if session else {}), **kwargs.pop("headers", {})}
+        headers = {
+            **(self.headers(mutating=mutating) if session else {}),
+            **kwargs.pop("headers", {}),
+        }
         response = self.http.request(method, f"{base}{path}", headers=headers, **kwargs)
         self.http.cookies.clear()  # cookies travel explicitly, never through the jar
         if response.status_code not in tuple(expect):
-            raise CheckFailed(f"{method} {base}{path} -> HTTP {response.status_code}: {response.text[:300]}")
+            raise CheckFailed(
+                f"{method} {base}{path} -> HTTP {response.status_code}: {response.text[:300]}"
+            )
         return response
 
     @property
@@ -511,18 +603,31 @@ class Harness:
         creds_path = self.state_dir / "check-user.json"
         if creds_path.is_file():
             creds = json.loads(creds_path.read_text(encoding="utf-8"))
-            response = self.request("POST", self.a, "/api/v1/auth/login/local", data={"username": creds["email"], "password": creds["password"]}, expect=(200, 401))
+            response = self.request(
+                "POST",
+                self.a,
+                "/api/v1/auth/login/local",
+                data={"username": creds["email"], "password": creds["password"]},
+                expect=(200, 401),
+            )
             if response.status_code == 200:
                 self._adopt_session(response)
                 self.is_admin = bool(creds.get("admin"))
                 return f"logged in as {creds['email']} on A"
-        creds = {"email": f"mi-check-{secrets.token_hex(4)}@example.com", "password": secrets.token_urlsafe(18)}
+        creds = {
+            "email": f"mi-check-{secrets.token_hex(4)}@example.com",
+            "password": secrets.token_urlsafe(18),
+        }
         setup = self.request("GET", self.a, "/api/v1/auth/setup-status").json()
         if setup.get("needs_setup"):
-            response = self.request("POST", self.a, "/api/v1/auth/initialize", json=creds, expect=(201,))
+            response = self.request(
+                "POST", self.a, "/api/v1/auth/initialize", json=creds, expect=(201,)
+            )
             creds["admin"] = True
         else:
-            response = self.request("POST", self.a, "/api/v1/auth/register", json=creds, expect=(201,))
+            response = self.request(
+                "POST", self.a, "/api/v1/auth/register", json=creds, expect=(201,)
+            )
             creds["admin"] = False
         self._adopt_session(response)
         self.is_admin = creds["admin"]
@@ -537,7 +642,9 @@ def _check_health(h: Harness) -> str:
         body = h.request("GET", base, "/health/ready").json()
         if body.get("status") != "ready" or body.get("stream_bridge") != "ok":
             raise CheckFailed(f"{name} /health/ready: {body}")
-        seen.append(f"{name}: database={body.get('database')} stream_bridge={body.get('stream_bridge')}")
+        seen.append(
+            f"{name}: database={body.get('database')} stream_bridge={body.get('stream_bridge')}"
+        )
     return "; ".join(seen)
 
 
@@ -557,8 +664,23 @@ def _check_internal_token(h: Harness) -> str:
     bodies = []
     for _name, base in h.gateways:
         # Negative control first: without a session, a wrong token must be refused.
-        h.request("GET", base, "/api/models", session=False, headers={"X-DeerFlow-Internal-Token": "not-the-token"}, expect=(401,))
-        bodies.append(h.request("GET", base, "/api/models", session=False, headers={"X-DeerFlow-Internal-Token": h.internal_token}).json())
+        h.request(
+            "GET",
+            base,
+            "/api/models",
+            session=False,
+            headers={"X-DeerFlow-Internal-Token": "not-the-token"},
+            expect=(401,),
+        )
+        bodies.append(
+            h.request(
+                "GET",
+                base,
+                "/api/models",
+                session=False,
+                headers={"X-DeerFlow-Internal-Token": h.internal_token},
+            ).json()
+        )
     models = bodies[0].get("models", []) if isinstance(bodies[0], dict) else []
     h.models = models
     return f"both Gateways accept the shared DEER_FLOW_INTERNAL_AUTH_TOKEN ({len(models)} model(s) configured)"
@@ -571,7 +693,12 @@ def _require_thread(h: Harness) -> str:
 
 
 def _check_thread(h: Harness) -> str:
-    created = h.request("POST", h.a, "/api/threads", json={"metadata": {"source": "dev_multi_instance check"}}).json()
+    created = h.request(
+        "POST",
+        h.a,
+        "/api/threads",
+        json={"metadata": {"source": "dev_multi_instance check"}},
+    ).json()
     thread_id = created["thread_id"]
     fetched = h.request("GET", h.b, f"/api/threads/{thread_id}").json()
     if fetched.get("thread_id") != thread_id:
@@ -584,8 +711,16 @@ def _check_upload(h: Harness) -> str:
     thread_id = _require_thread(h)
     name = f"mi-check-{secrets.token_hex(4)}.txt"
     payload = f"multi-instance upload {secrets.token_hex(16)}\n".encode()
-    uploaded = h.request("POST", h.a, f"/api/threads/{thread_id}/uploads", files={"files": (name, payload, "text/plain")}).json()
-    info = next((item for item in uploaded.get("files", []) if item.get("filename") == name), None)
+    uploaded = h.request(
+        "POST",
+        h.a,
+        f"/api/threads/{thread_id}/uploads",
+        files={"files": (name, payload, "text/plain")},
+    ).json()
+    info = next(
+        (item for item in uploaded.get("files", []) if item.get("filename") == name),
+        None,
+    )
     if info is None:
         raise CheckFailed(f"A did not report {name}: {uploaded}")
     listed = h.request("GET", h.b, f"/api/threads/{thread_id}/uploads/list").json()
@@ -593,13 +728,17 @@ def _check_upload(h: Harness) -> str:
         raise CheckFailed(f"B does not list {name}: {listed}")
     body = h.request("GET", h.b, info["artifact_url"]).content
     if body != payload:
-        raise CheckFailed(f"B served {len(body)} bytes that differ from the {len(payload)} uploaded on A")
+        raise CheckFailed(
+            f"B served {len(body)} bytes that differ from the {len(payload)} uploaded on A"
+        )
     return f"uploaded on A; B lists it and serves identical bytes via {info['artifact_url']}"
 
 
 def _check_skill_toggle(h: Harness) -> str:
     if not h.is_admin:
-        raise CheckSkipped("the check user is not an admin (an admin already existed); PUT /api/skills is admin-only")
+        raise CheckSkipped(
+            "the check user is not an admin (an admin already existed); PUT /api/skills is admin-only"
+        )
     skills = h.request("GET", h.a, "/api/skills").json().get("skills", [])
     skill = next((s for s in skills if s.get("category") == "public"), None)
     if skill is None:
@@ -610,11 +749,16 @@ def _check_skill_toggle(h: Harness) -> str:
         started = time.monotonic()
         deadline = started + 30
         while True:
-            seen = {s["name"]: s.get("enabled") for s in h.request("GET", h.b, "/api/skills").json().get("skills", [])}
+            seen = {
+                s["name"]: s.get("enabled")
+                for s in h.request("GET", h.b, "/api/skills").json().get("skills", [])
+            }
             if seen.get(name) is (not original):
                 return f"skill {name!r} toggled on A is {'enabled' if not original else 'disabled'} on B after {time.monotonic() - started:.1f}s (restored)"
             if time.monotonic() > deadline:
-                raise CheckFailed(f"B still reports {name!r} enabled={seen.get(name)} 30s after A toggled it")
+                raise CheckFailed(
+                    f"B still reports {name!r} enabled={seen.get(name)} 30s after A toggled it"
+                )
             time.sleep(1)
     finally:
         h.request("PUT", h.a, f"/api/skills/{name}", json={"enabled": original})
@@ -622,14 +766,18 @@ def _check_skill_toggle(h: Harness) -> str:
 
 def _check_nginx(h: Harness) -> str:
     if not h.nginx_url:
-        raise CheckSkipped("nginx is not running (up --no-nginx, or nginx not installed)")
+        raise CheckSkipped(
+            "nginx is not running (up --no-nginx, or nginx not installed)"
+        )
     expected = {base.split("://", 1)[1] for _name, base in h.gateways}
     upstreams = set()
     for _ in range(2 * len(h.gateways) + 2):
         response = h.request("GET", h.nginx_url, "/health")
         upstreams.add(response.headers.get("x-deerflow-upstream", ""))
     if not expected <= upstreams:
-        raise CheckFailed(f"nginx reached {sorted(upstreams)}, expected every Gateway {sorted(expected)}")
+        raise CheckFailed(
+            f"nginx reached {sorted(upstreams)}, expected every Gateway {sorted(expected)}"
+        )
     detail = f"round-robin reached {', '.join(sorted(expected))}"
     if h.thread_id:
         for _ in range(len(h.gateways) * 2):
@@ -638,7 +786,13 @@ def _check_nginx(h: Harness) -> str:
     return detail
 
 
-def bounded_lines(lines: Iterable[str], *, deadline: float, what: str, clock: Callable[[], float] = time.monotonic) -> Iterator[str]:
+def bounded_lines(
+    lines: Iterable[str],
+    *,
+    deadline: float,
+    what: str,
+    clock: Callable[[], float] = time.monotonic,
+) -> Iterator[str]:
     """Yield raw SSE lines until *deadline*, counting comment heartbeats too.
 
     The production stream keeps an idle live run open with ``: heartbeat``
@@ -651,7 +805,14 @@ def bounded_lines(lines: Iterable[str], *, deadline: float, what: str, clock: Ca
         yield line
 
 
-def _read_stream(h: Harness, base: str, path: str, *, last_event_id: str | None = None, budget: float = 90.0) -> list[SSEEvent]:
+def _read_stream(
+    h: Harness,
+    base: str,
+    path: str,
+    *,
+    last_event_id: str | None = None,
+    budget: float = 90.0,
+) -> list[SSEEvent]:
     headers = {**h.headers(), "Accept": "text/event-stream"}
     if last_event_id:
         headers["Last-Event-ID"] = last_event_id
@@ -661,8 +822,16 @@ def _read_stream(h: Harness, base: str, path: str, *, last_event_id: str | None 
         with h.http.stream("GET", f"{base}{path}", headers=headers) as response:
             if response.status_code != 200:
                 response.read()
-                raise CheckFailed(f"GET {base}{path} -> HTTP {response.status_code}: {response.text[:300]}")
-            for event in parse_sse_events(bounded_lines(response.iter_lines(), deadline=deadline, what=f"GET {base}{path} ({budget:g}s budget)")):
+                raise CheckFailed(
+                    f"GET {base}{path} -> HTTP {response.status_code}: {response.text[:300]}"
+                )
+            for event in parse_sse_events(
+                bounded_lines(
+                    response.iter_lines(),
+                    deadline=deadline,
+                    what=f"GET {base}{path} ({budget:g}s budget)",
+                )
+            ):
                 events.append(event)
                 if event.event == "end":
                     break
@@ -676,24 +845,45 @@ def _check_sse_resume(h: Harness) -> str:
     if not h.with_llm:
         # Only a confirmed empty model list makes the run free (it fails before any LLM call).
         if h.models is None:
-            raise CheckSkipped("model discovery did not succeed, so a run might call an LLM; rerun with `check --with-llm`")
+            raise CheckSkipped(
+                "model discovery did not succeed, so a run might call an LLM; rerun with `check --with-llm`"
+            )
         if h.models:
-            raise CheckSkipped(f"{len(h.models)} model(s) configured: a run would call the LLM; rerun with `check --with-llm`")
-    body = {"assistant_id": "lead_agent", "input": {"messages": [{"role": "user", "content": "Reply with the single word: pong"}]}}
+            raise CheckSkipped(
+                f"{len(h.models)} model(s) configured: a run would call the LLM; rerun with `check --with-llm`"
+            )
+    body = {
+        "assistant_id": "lead_agent",
+        "input": {
+            "messages": [
+                {"role": "user", "content": "Reply with the single word: pong"}
+            ]
+        },
+    }
     run = h.request("POST", h.a, f"/api/threads/{thread_id}/runs", json=body).json()
     run_id = run["run_id"]
     path = f"/api/threads/{thread_id}/runs/{run_id}/join"
     full = _read_stream(h, h.b, path)
     ids = [event.id for event in full if event.id]
     if not full or full[-1].event != "end":
-        raise CheckFailed(f"joining on B did not reach `end`: {[e.event for e in full]}")
+        raise CheckFailed(
+            f"joining on B did not reach `end`: {[e.event for e in full]}"
+        )
     if len(ids) < 2:
-        raise CheckSkipped(f"run {run_id} produced only {len(ids)} event id(s); nothing to resume from")
+        raise CheckSkipped(
+            f"run {run_id} produced only {len(ids)} event id(s); nothing to resume from"
+        )
     resumed = _read_stream(h, h.a, path, last_event_id=ids[0])
     resumed_ids = [event.id for event in resumed if event.id]
     if resumed_ids != ids[1:]:
-        raise CheckFailed(f"resuming on A after {ids[0]} returned ids {resumed_ids}, expected {ids[1:]}")
-    status = h.request("GET", h.b, f"/api/threads/{thread_id}/runs/{run_id}").json().get("status")
+        raise CheckFailed(
+            f"resuming on A after {ids[0]} returned ids {resumed_ids}, expected {ids[1:]}"
+        )
+    status = (
+        h.request("GET", h.b, f"/api/threads/{thread_id}/runs/{run_id}")
+        .json()
+        .get("status")
+    )
     kind = "no-model (fails fast, no LLM call)" if h.models == [] else "LLM"
     return f"{kind} run {run_id} created on A (status {status}); B replayed {len(full)} events; A resumed from Last-Event-ID {ids[0]} with the remaining {len(resumed_ids)}"
 
@@ -731,9 +921,18 @@ def run_checks(h: Harness, *, out=sys.stdout) -> list[CheckResult]:
             result = CheckResult(name, FAIL, f"{type(exc).__name__}: {exc}")
         results.append(result)
         print(f"[{result.status}] {result.name}: {result.detail}", file=out, flush=True)
-    counts = {status: sum(1 for r in results if r.status == status) for status in (PASS, FAIL, SKIP)}
-    print(f"\n{counts[PASS]} passed, {counts[FAIL]} failed, {counts[SKIP]} skipped", file=out)
-    print('Still manual (backend/docs/CONFIGURATION.md, "Local two-Gateway harness"):', file=out)
+    counts = {
+        status: sum(1 for r in results if r.status == status)
+        for status in (PASS, FAIL, SKIP)
+    }
+    print(
+        f"\n{counts[PASS]} passed, {counts[FAIL]} failed, {counts[SKIP]} skipped",
+        file=out,
+    )
+    print(
+        'Still manual (backend/docs/CONFIGURATION.md, "Local two-Gateway harness"):',
+        file=out,
+    )
     for item in MANUAL_CHECKS:
         print(f"  - {item}", file=out)
     return results
@@ -747,37 +946,61 @@ def run_checks(h: Harness, *, out=sys.stdout) -> list[CheckResult]:
 def _parse_gateway(value: str) -> tuple[str, str]:
     name, sep, url = value.partition("=")
     if not sep or not name or not url:
-        raise argparse.ArgumentTypeError("expected NAME=URL, e.g. A=http://127.0.0.1:8001")
+        raise argparse.ArgumentTypeError(
+            "expected NAME=URL, e.g. A=http://127.0.0.1:8001"
+        )
     return name, url.rstrip("/")
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    render = sub.add_parser("render-config", help="write the multi-instance config.yaml")
+    render = sub.add_parser(
+        "render-config", help="write the multi-instance config.yaml"
+    )
     render.add_argument("--base", required=True, type=Path)
-    render.add_argument("--out", required=True, type=Path, help="output file path (not a directory)")
+    render.add_argument(
+        "--out", required=True, type=Path, help="output file path (not a directory)"
+    )
     render.add_argument("--database-url", required=True)
     render.add_argument("--redis-url", required=True)
     render.add_argument("--state-dir", required=True, type=Path)
     render.add_argument("--keep-channels", action="store_true")
 
-    secrets_cmd = sub.add_parser("secrets", help="create the shared secrets file if missing")
-    secrets_cmd.add_argument("--out", required=True, type=Path, help="output file path (not a directory)")
+    secrets_cmd = sub.add_parser(
+        "secrets", help="create the shared secrets file if missing"
+    )
+    secrets_cmd.add_argument(
+        "--out", required=True, type=Path, help="output file path (not a directory)"
+    )
 
     nginx = sub.add_parser("nginx-conf", help="write the round-robin nginx config")
-    nginx.add_argument("--out", required=True, type=Path, help="output file path (not a directory)")
+    nginx.add_argument(
+        "--out", required=True, type=Path, help="output file path (not a directory)"
+    )
     nginx.add_argument("--state-dir", required=True, type=Path)
     nginx.add_argument("--listen-port", required=True, type=int)
     nginx.add_argument("--gateway-port", required=True, type=int, action="append")
     nginx.add_argument("--frontend-port", type=int, default=3000)
 
     check = sub.add_parser("check", help="run the cross-instance checks")
-    check.add_argument("--gateway", required=True, type=_parse_gateway, action="append", help="NAME=URL; pass exactly two")
+    check.add_argument(
+        "--gateway",
+        required=True,
+        type=_parse_gateway,
+        action="append",
+        help="NAME=URL; pass exactly two",
+    )
     check.add_argument("--nginx", default=None)
     check.add_argument("--state-dir", required=True, type=Path)
-    check.add_argument("--with-llm", action="store_true", help="allow checks that start a run on a configured model")
+    check.add_argument(
+        "--with-llm",
+        action="store_true",
+        help="allow checks that start a run on a configured model",
+    )
     check.add_argument("--timeout", type=float, default=15.0)
 
     args = parser.parse_args(argv)
@@ -794,21 +1017,47 @@ def main(argv: Sequence[str] | None = None) -> int:
                 break
 
     if args.command == "render-config":
-        for note in render_config(args.base, args.out, database_url=args.database_url, redis_url=args.redis_url, state_dir=args.state_dir, keep_channels=args.keep_channels):
+        for note in render_config(
+            args.base,
+            args.out,
+            database_url=args.database_url,
+            redis_url=args.redis_url,
+            state_dir=args.state_dir,
+            keep_channels=args.keep_channels,
+        ):
             print(f"  note: {note}")
         return 0
     if args.command == "secrets":
         ensure_secrets_file(args.out)
         return 0
     if args.command == "nginx-conf":
-        _write_private_text(args.out, render_nginx_conf(listen_port=args.listen_port, gateway_ports=args.gateway_port, frontend_port=args.frontend_port, state_dir=args.state_dir))
+        _write_private_text(
+            args.out,
+            render_nginx_conf(
+                listen_port=args.listen_port,
+                gateway_ports=args.gateway_port,
+                frontend_port=args.frontend_port,
+                state_dir=args.state_dir,
+            ),
+        )
         return 0
     if args.command == "check":
         if len(args.gateway) != 2:
             parser.error("check needs exactly two --gateway NAME=URL values")
         secrets_path = args.state_dir / "secrets.env"
-        token = read_env_file(secrets_path).get("DEER_FLOW_INTERNAL_AUTH_TOKEN", "") if secrets_path.is_file() else ""
-        harness = Harness(gateways=args.gateway, nginx_url=(args.nginx or "").rstrip("/") or None, state_dir=args.state_dir, with_llm=args.with_llm, timeout=args.timeout, internal_token=token)
+        token = (
+            read_env_file(secrets_path).get("DEER_FLOW_INTERNAL_AUTH_TOKEN", "")
+            if secrets_path.is_file()
+            else ""
+        )
+        harness = Harness(
+            gateways=args.gateway,
+            nginx_url=(args.nginx or "").rstrip("/") or None,
+            state_dir=args.state_dir,
+            with_llm=args.with_llm,
+            timeout=args.timeout,
+            internal_token=token,
+        )
         return exit_code(run_checks(harness))
     return 2
 

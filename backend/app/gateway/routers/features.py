@@ -299,7 +299,7 @@ class FeaturesResponse(BaseModel):
     storage_spaces: StorageSpacesFeature = Field(default_factory=StorageSpacesFeature)
     accounts: AccountsFeature = Field(default_factory=AccountsFeature)
     agent_instances: AgentInstancesFeature = Field(default_factory=AgentInstancesFeature)
-    people_search: Literal["prefix", "exact"] = "exact"
+    people_search: Literal["name_or_address", "prefix", "exact"] = "exact"
     agents_api: AgentsApiFeature
     browser_control: BrowserControlFeature
     mcp_tasks: McpTasksFeature
@@ -342,7 +342,12 @@ async def list_features(request: Request, response: Response, config: AppConfig 
     storage, accounts, instances = await _storage_features(request, config)
     sharing = SharedConversationsFeature()
     try:
-        people_search = "exact" if await run_file_io(local_registration_open) else "prefix"
+        if await run_file_io(local_registration_open):
+            people_search = "exact"
+        elif not config.auth.local.enabled or (config.auth.oidc.enabled and config.auth.oidc.providers):
+            people_search = "name_or_address"
+        else:
+            people_search = "prefix"
     except Exception:
         logger.exception("People-search availability could not be read")
         people_search = "exact"

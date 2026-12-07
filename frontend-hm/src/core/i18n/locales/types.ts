@@ -497,6 +497,8 @@ export interface Translations {
     access: {
       add: string;
       searchHint: string;
+      searchHintName: string;
+      noNameMatch: string;
       noResults: string;
       searchHintFull: string;
       find: string;
