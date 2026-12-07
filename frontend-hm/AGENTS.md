@@ -20,7 +20,7 @@ created as artifacts. Local MCP controls require effective delegation, remote
 preferences retain their existing behavior, and managed integration installation
 is provider-only. EN/ZH notices use configured provider links.
 
-Dialog and Sheet allow notice presses without dismissal.
+Use `control-target` for shared hit areas. Dialogs and sheets keep notice actions clickable.
 Artifact previews restore focus to the file button.
 Offline logout expires session cookies through a frontend POST.
 
@@ -130,9 +130,9 @@ Next builds type-check product sources with `tsconfig.build.json`; provider-depe
 test fixtures remain in the default `tsconfig.json` checked by `pnpm check`.
 The frontend image must build without sibling backend source files.
 
-Unit tests mirror `src/` in `tests/unit/`; use `@/` imports.
+Mirror `src/` in `tests/unit/`; use `@/` imports.
 
-Webpack is the default development bundler. Use `DEER_FLOW_DEV_BUNDLER=turbo` with `pnpm dev` to opt in to Turbopack when diagnosing a local Next.js bundler issue.
+Webpack is the development default. Opt into Turbopack with `DEER_FLOW_DEV_BUNDLER=turbo`.
 
 Rstest has node and happy-dom projects in `rstest.config.ts`. Pure logic uses
 `*.test.ts(x)`; React hooks/components use `*.dom.test.ts(x)`. Keep effect,

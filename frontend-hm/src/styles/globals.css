@@ -450,3 +450,68 @@ body:has(
   button:enabled {
   pointer-events: auto;
 }
+
+:root {
+  --control-target-size: 32px;
+}
+
+@media (width < 768px), (pointer: coarse) {
+  :root {
+    --control-target-size: 44px;
+  }
+}
+
+@utility control-target {
+  position: relative;
+  isolation: isolate;
+  min-block-size: var(--control-target-size);
+  min-inline-size: var(--control-target-size);
+
+  /* A rounded border does not cover the corners of the target square. */
+  &::before {
+    position: absolute;
+    z-index: -1;
+    top: 50%;
+    left: 50%;
+    width: var(--control-target-size);
+    height: var(--control-target-size);
+    transform: translate(-50%, -50%);
+    content: "";
+  }
+}
+
+/* Preserve native inputs and their labels throughout the application. */
+input:is([type="checkbox"], [type="radio"]):not([aria-hidden="true"]) {
+  @apply control-target shrink-0;
+}
+
+/* Reserve adjacent space for the action instead of extending it over the link. */
+[data-slot="sidebar-menu-item"]:has(> [data-sidebar="menu-action"])
+  > [data-sidebar="menu-button"] {
+  width: calc(100% - var(--control-target-size));
+}
+
+[data-slot="sidebar-group"]:has(> [data-sidebar="group-action"])
+  > [data-sidebar="group-label"] {
+  min-block-size: calc(var(--control-target-size) + 1rem);
+  padding-inline-end: var(--control-target-size);
+}
+
+@media (pointer: coarse) {
+  [data-sidebar="menu-action"] {
+    opacity: 1;
+  }
+}
+
+[data-slot="dialog-content"]:has(> [data-slot="dialog-close"])
+  > [data-slot="dialog-header"],
+[data-slot="sheet-content"]:has(> [data-slot="sheet-close"])
+  > [data-slot="sheet-header"] {
+  padding-inline-end: calc(var(--control-target-size) + 0.5rem);
+}
+
+[data-slot="dialog-content"]:has(> [data-slot="dialog-close"])
+  > [data-slot="command"]
+  [data-slot="command-input-wrapper"] {
+  padding-inline-end: calc(var(--control-target-size) + 0.5rem);
+}

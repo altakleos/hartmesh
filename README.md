@@ -356,6 +356,9 @@ inside each immutable draft. Its existing Python formatters own the displayed
 values and checks. Oversized views explain omissions; failed views retain ordinary
 formats. The report model schema ships with the skill.
 
+Shared controls and the chat composer provide 44 px press targets on narrow or
+touch screens and at least 32 px on other screens.
+
 When the workspace cannot check your session, **Log out** in the outage notice
 clears this browser's session and opens sign-in.
 
