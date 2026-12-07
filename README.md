@@ -171,6 +171,9 @@ checkpoints, a middleware that restores tool declarations when copied can
 prevent an instance run from starting. Updating its copy behavior restores
 the run. Existing conversations remain readable.
 
+When you reopen a conversation, only finished replies show a completion time.
+A partial reply remains in the conversation after you stop it.
+
 A synth’s runtime guidance describes its working folder, library and
 available file tools. Files survive conversations; clearing recalled memory does
 not remove them. Presenting an output registers a mutable reference: viewing and

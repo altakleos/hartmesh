@@ -48,6 +48,10 @@ function sameReusableMessage(previous: Message, next: Message) {
     Object.is(
       previous.additional_kwargs?.turn_duration,
       next.additional_kwargs?.turn_duration,
+    ) &&
+    Object.is(
+      previous.additional_kwargs?.turn_outcome,
+      next.additional_kwargs?.turn_outcome,
     )
   );
 }

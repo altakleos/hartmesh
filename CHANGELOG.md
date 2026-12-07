@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.2.0+hartmesh.106] - 2026-12-07
+
+### Workspace
+
+- Show the display name supplied by single sign-on alongside the email address
+  in account and people views. Long addresses wrap. An account export includes
+  the saved name, and releasing the account's seat clears it.
+- Keep partial replies visible after Stop. Reopened conversations show completion
+  times for finished replies and preserve durations for older conversations.
+
+### Schema changes
+
+Migration `0062_user_display_name` adds a nullable `users.display_name` column
+after `0061_synth_connection_grants`. HartMesh applies it during startup.
+Existing accounts keep their email addresses and pick up a name on the next
+single sign-on that supplies one. Take a snapshot before upgrading and restore
+it to return to v2.2.0+hartmesh.105.
+
 ## [2.2.0+hartmesh.105] - 2026-12-07
 
 ### Workspace

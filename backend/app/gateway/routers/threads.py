@@ -2518,7 +2518,7 @@ async def get_thread_history(
                 if messages:
                     serialized_msgs = hide_context(request, thread_id, serialize_channel_values_for_api({"messages": messages})).get("messages", [])
                     try:
-                        from app.gateway.routers.thread_runs import stamp_turn_duration_on_last_ai
+                        from app.gateway.routers.thread_runs import _run_scope_user_id, compute_turn_outcomes, stamp_turn_duration_on_last_ai
 
                         # Human messages define turn boundaries. New checkpoints
                         # carry the completed turns' durations in metadata, so the
@@ -2643,12 +2643,27 @@ async def get_thread_history(
                                     audited_message_ids=ai_message_ids,
                                 )
 
+                        # A checkpoint may cache a duration before a run's
+                        # terminal state is known. Resolve outcomes by exact
+                        # run ID after the legacy correlation, in one batch.
+                        run_outcomes = {}
+                        attributed_run_ids = {run_id for msg in serialized_msgs if msg.get("type") == "ai" and isinstance((run_id := msg.get("run_id")), str) and run_id}
+                        if attributed_run_ids:
+                            from app.gateway.deps import get_run_manager
+
+                            run_mgr = get_run_manager(request)
+                            if callable(load_runs := getattr(run_mgr, "get_many_by_thread", None)):
+                                scoped_user_id = await _run_scope_user_id(request, thread_id)
+                                records = await load_runs(thread_id, attributed_run_ids, user_id=scoped_user_id)
+                                run_outcomes = compute_turn_outcomes(records.values())
+
                         # Stamp only after exact attribution is final. Stamping
                         # the synthesized boundary first can leave its duration
                         # attached to a message whose run ID is later corrected.
                         stamp_turn_duration_on_last_ai(
                             serialized_msgs,
                             resolved_run_durations,
+                            run_outcomes=run_outcomes,
                             thread_id=thread_id,
                         )
 

@@ -95,6 +95,123 @@ test.describe("Thread history", () => {
     ).toBeVisible({ timeout: 15_000 });
   });
 
+  test("keeps the partial reply after Stop without showing a completed duration on reload", async ({
+    page,
+  }) => {
+    const runId = "00000000-0000-0000-0000-0000000000b2";
+    const question = {
+      type: "human",
+      id: "partial-question",
+      content: "Write the report",
+    };
+    const partial = {
+      type: "ai",
+      id: "partial-reply",
+      content: "The report starts with these findings.",
+    };
+    const threadUrl = `/workspace/chats/${MOCK_THREAD_ID}`;
+    let stopped = false;
+    let legacy = true;
+    let cancellations = 0;
+    const run = () => ({
+      run_id: runId,
+      thread_id: MOCK_THREAD_ID,
+      assistant_id: "lead_agent",
+      status: legacy ? "success" : stopped ? "interrupted" : "running",
+      metadata: {},
+      kwargs: {},
+      created_at: "2026-01-01T00:00:00Z",
+      updated_at: "2026-01-01T00:00:02Z",
+    });
+    mockLangGraphAPI(page, {
+      features: { runInputs: true },
+      threads: [
+        { thread_id: MOCK_THREAD_ID, title: "Report", messages: [question] },
+      ],
+    });
+    await page.route(`**/api/threads/${MOCK_THREAD_ID}/inputs`, (route) =>
+      route.fulfill({
+        json: { items: [], active_run_id: legacy || stopped ? null : runId },
+      }),
+    );
+    await page.route(
+      new RegExp(`/api/langgraph/threads/${MOCK_THREAD_ID}/runs(?:\\?|$)`),
+      (route) => route.fulfill({ json: [run()] }),
+    );
+    await page.route(
+      new RegExp(
+        `/api/langgraph/threads/${MOCK_THREAD_ID}/runs/${runId}(?:\\?|$)`,
+      ),
+      (route) => route.fulfill({ json: run() }),
+    );
+    await page.route(
+      `**/api/langgraph/threads/${MOCK_THREAD_ID}/runs/${runId}/stream**`,
+      () => {
+        // The reply remains in flight until the separate cancellation request.
+      },
+    );
+    await page.route(
+      `**/api/langgraph/threads/${MOCK_THREAD_ID}/runs/${runId}/cancel**`,
+      (route) => {
+        cancellations += 1;
+        stopped = true;
+        return route.fulfill({ status: 204 });
+      },
+    );
+    await page.route(
+      `**/api/threads/${MOCK_THREAD_ID}/messages/page**`,
+      (route) =>
+        route.fulfill({
+          json: {
+            data: [
+              question,
+              {
+                ...partial,
+                additional_kwargs: legacy
+                  ? { turn_duration: 2 }
+                  : {
+                      turn_duration: 2,
+                      turn_outcome: stopped ? "stopped" : "running",
+                    },
+              },
+            ].map((content, index) => ({
+              content,
+              run_id: runId,
+              seq: index + 1,
+              metadata: { caller: "lead_agent" },
+              created_at: `2026-01-01T00:00:0${index}Z`,
+            })),
+            has_more: false,
+            next_before_seq: null,
+          },
+        }),
+    );
+
+    const requests: string[] = [];
+    page.on("request", (request) => {
+      const path = new URL(request.url()).pathname;
+      if (path.includes(`/threads/${MOCK_THREAD_ID}`))
+        requests.push(`${request.method()} ${path}`);
+    });
+    await page.goto(threadUrl);
+    await expect(page.getByTestId("run-duration")).toContainText(
+      "Completed in 2s",
+    );
+    const legacyRequests = requests.splice(0).sort();
+
+    legacy = false;
+    await page.reload();
+    await expect(page.getByText(partial.content)).toBeVisible();
+    await page.getByRole("button", { name: "Stop current task" }).click();
+    await expect.poll(() => cancellations).toBeGreaterThan(0);
+
+    requests.length = 0;
+    await page.reload();
+    await expect(page.getByText(partial.content)).toBeVisible();
+    await expect.poll(() => [...requests].sort()).toEqual(legacyRequests);
+    await expect(page.getByTestId("run-duration")).toHaveCount(0);
+  });
+
   test("shows the conversation outline only at the long-chat threshold", async ({
     page,
   }) => {

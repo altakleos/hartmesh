@@ -2,9 +2,12 @@ import type { Message } from "@langchain/langgraph-sdk";
 
 import type { MessageGroup } from "./utils";
 
-export interface RunDurationDisplay {
+export type TurnOutcome = "finished" | "stopped" | "interrupted" | "running";
+
+interface RunTurnResult {
   runId: string;
-  durationSeconds: number;
+  durationSeconds?: number;
+  outcome?: TurnOutcome;
 }
 
 export interface RunDurationFormatter {
@@ -29,17 +32,26 @@ function normalizeDuration(value: unknown): number | undefined {
   return Math.floor(value);
 }
 
+export function getTurnOutcome(value: unknown): TurnOutcome | undefined {
+  if (
+    value === "finished" ||
+    value === "stopped" ||
+    value === "interrupted" ||
+    value === "running"
+  ) {
+    return value;
+  }
+}
+
 /**
- * Locate the single UI position that owns each completed run's wall-clock
- * duration. The backend keeps the value on every AI message for compatibility,
- * but the UI treats it as run-scoped metadata and renders it after the last
- * visible group belonging to that run.
+ * Place each run's metadata after its last visible group. Legacy messages may
+ * carry only a wall-clock duration and may repeat it across the run.
  */
-export function getRunDurationDisplaysByGroupIndex(
+export function getRunTurnResultsByGroupIndex(
   groups: MessageGroup[],
-): RunDurationDisplay[][] {
-  const displays = groups.map(() => [] as RunDurationDisplay[]);
-  const durationByRunId = new Map<string, number>();
+): RunTurnResult[][] {
+  const displays = groups.map(() => [] as RunTurnResult[]);
+  const resultsByRunId = new Map<string, RunTurnResult>();
   const lastGroupIndexByRunId = new Map<string, number>();
 
   groups.forEach((group, groupIndex) => {
@@ -57,16 +69,22 @@ export function getRunDurationDisplaysByGroupIndex(
       const duration = normalizeDuration(
         message.additional_kwargs?.turn_duration,
       );
-      if (duration !== undefined) {
-        durationByRunId.set(runId, duration);
+      const outcome = getTurnOutcome(message.additional_kwargs?.turn_outcome);
+      if (duration !== undefined || outcome !== undefined) {
+        resultsByRunId.set(runId, {
+          ...resultsByRunId.get(runId),
+          runId,
+          ...(duration === undefined ? {} : { durationSeconds: duration }),
+          ...(outcome === undefined ? {} : { outcome }),
+        });
       }
     }
   });
 
-  for (const [runId, durationSeconds] of durationByRunId) {
+  for (const [runId, result] of resultsByRunId) {
     const groupIndex = lastGroupIndexByRunId.get(runId);
     if (groupIndex !== undefined) {
-      displays[groupIndex]?.push({ runId, durationSeconds });
+      displays[groupIndex]?.push(result);
     }
   }
 

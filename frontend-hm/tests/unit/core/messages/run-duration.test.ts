@@ -5,7 +5,7 @@ import { enUS } from "@/core/i18n/locales/en-US";
 import { zhCN } from "@/core/i18n/locales/zh-CN";
 import {
   formatRunDuration,
-  getRunDurationDisplaysByGroupIndex,
+  getRunTurnResultsByGroupIndex,
   parseRunStartTime,
 } from "@/core/messages/run-duration";
 import { getMessageGroups } from "@/core/messages/utils";
@@ -53,7 +53,7 @@ describe("run duration display placement", () => {
     ]);
 
     expect(
-      getRunDurationDisplaysByGroupIndex(groups).map((displays) =>
+      getRunTurnResultsByGroupIndex(groups).map((displays) =>
         displays.map(({ runId, durationSeconds }) => ({
           runId,
           durationSeconds,
@@ -70,7 +70,7 @@ describe("run duration display placement", () => {
       message("ai-2", "ai", "Second answer", "run-2", 114),
     ]);
 
-    expect(getRunDurationDisplaysByGroupIndex(groups)).toEqual([
+    expect(getRunTurnResultsByGroupIndex(groups)).toEqual([
       [],
       [{ runId: "run-1", durationSeconds: 114 }],
       [],
@@ -92,7 +92,7 @@ describe("run duration display placement", () => {
       } as Message,
     ]);
 
-    expect(getRunDurationDisplaysByGroupIndex(groups)).toEqual([
+    expect(getRunTurnResultsByGroupIndex(groups)).toEqual([
       [],
       [],
       [{ runId: "run-1", durationSeconds: 9 }],
@@ -107,7 +107,7 @@ describe("run duration display placement", () => {
       message("ai-infinite", "ai", "Infinite", "run-infinite", Infinity),
     ]);
 
-    expect(getRunDurationDisplaysByGroupIndex(groups)).toEqual([
+    expect(getRunTurnResultsByGroupIndex(groups)).toEqual([
       [{ runId: "run-zero", durationSeconds: 0 }],
       [],
       [],

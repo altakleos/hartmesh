@@ -13,7 +13,7 @@ import type { MessageGroup } from "./utils";
  * groups hold exactly one message and that message's id may be absent.
  *
  * Candidates are restricted to `assistant` groups, unlike
- * `getRunDurationDisplaysByGroupIndex`, which accepts a run's last group of any
+ * `getRunTurnResultsByGroupIndex`, which accepts a run's last group of any
  * type. The asymmetry is load-bearing rather than an oversight: run duration is
  * rendered by `MessageList` around every group, while this card is rendered by
  * `MessageListItem`, which `MessageList` invokes only for `human`/`assistant`
