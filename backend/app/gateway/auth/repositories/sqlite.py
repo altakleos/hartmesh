@@ -195,6 +195,7 @@ class SQLiteUserRepository(UserRepository):
         return User(
             id=UUID(row.id),
             email=row.email,
+            display_name=row.display_name,
             password_hash=row.password_hash,
             # The role every reader sees: the stored one, held at the limit.
             # The column is kept at or below it too, but a write that carries
@@ -259,6 +260,7 @@ class SQLiteUserRepository(UserRepository):
         return UserRow(
             id=str(user.id),
             email=user.email,
+            display_name=user.display_name,
             password_hash=user.password_hash,
             system_role=user.system_role,
             created_at=user.created_at,
@@ -653,7 +655,7 @@ class SQLiteUserRepository(UserRepository):
             await session.commit()
             return bool(result.rowcount)
 
-    async def record_sign_in(self, user_id: str, *, system_role: str, oauth_issuer: str | None, last_sign_in_at: datetime, email: str | None = None) -> bool:
+    async def record_sign_in(self, user_id: str, *, system_role: str, oauth_issuer: str | None, last_sign_in_at: datetime, email: str | None = None, display_name: str | None = None) -> bool:
         """What a provider sign-in writes to an existing account, and nothing else.
 
         Returns whether the address followed: ``False`` when none was offered,
@@ -680,7 +682,12 @@ class SQLiteUserRepository(UserRepository):
         sign-in that read the claim before the deployer's limit committed
         stores the limit if the limit is there when the write runs.
         """
-        stamp: dict[str, object] = {"system_role": self._role_within_limit(system_role, oauth_issuer), "oauth_issuer": oauth_issuer, "last_sign_in_at": last_sign_in_at}
+        stamp: dict[str, object] = {
+            "system_role": self._role_within_limit(system_role, oauth_issuer),
+            "oauth_issuer": oauth_issuer,
+            "last_sign_in_at": last_sign_in_at,
+            "display_name": display_name,
+        }
         async with self._sf() as session:
             if session.get_bind().dialect.name == "sqlite":
                 await self.serialize_seats(session)

@@ -38,7 +38,7 @@ async def lookup_people(*, query: str | None, ids: list[str] | None, limit: int)
             identity = str(user.id)
             if identity in seen or (ids is None and not live):
                 continue
-            people.append({"id": identity, "email": user.email, "name": None, "active": live})
+            people.append({"id": identity, "email": user.email, "name": user.display_name, "active": live})
             seen.add(identity)
             if ids is None and len(people) >= (1 if exact else limit):
                 return people

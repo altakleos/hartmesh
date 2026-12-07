@@ -10,6 +10,7 @@ export const userSchema = z.object({
   // here turned those accounts' sessions into gateway_unavailable. Empty is
   // invalid backend-side.
   email: z.string().min(1),
+  name: z.string().nullish(),
   system_role: z.enum(["admin", "user"]),
   needs_setup: z.boolean().optional().default(false),
   oauth_provider: z.string().nullable().optional().default(null),

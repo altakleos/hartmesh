@@ -1,6 +1,12 @@
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
 import type { ReactNode } from "react";
 
 rs.mock("@/components/workspace/connections/attention", () => ({
@@ -20,8 +26,11 @@ const features = {
     },
   },
 };
+const account = rs.hoisted(() => ({
+  user: null as { id: string; name: string | null; email: string } | null,
+}));
 rs.mock("@/core/auth/AuthProvider", () => ({
-  useAuth: () => ({ user: null }),
+  useAuth: () => account,
 }));
 rs.mock("@/core/api/fetcher", () => ({
   fetch: async () => Response.json(features),
@@ -62,16 +71,32 @@ async function openMenu() {
   const trigger = await screen.findByRole("button", { name: /settings/i });
   fireEvent.pointerDown(trigger, { button: 0, ctrlKey: false });
   await screen.findByRole("menu");
+  return trigger;
 }
 
 afterEach(() => {
   cleanup();
   staticMode.value = false;
+  account.user = null;
   clients.forEach((client) => client.clear());
   clients.clear();
   features.branding.provider.display_name = null;
   features.branding.provider.support_url = null;
 });
+
+it.each(["Sofia Park", null])(
+  "shows the account identity in both places with name %s",
+  async (name) => {
+    const email = "an-address-that-needs-to-wrap-for-this-person@example.test";
+    account.user = { id: "reader", email, name };
+    const trigger = await openMenu();
+    for (const container of [trigger, screen.getByRole("menu")]) {
+      const content = within(container);
+      expect(content.getAllByText(email, { exact: true })).toHaveLength(1);
+      if (name) expect(content.getByText(name, { exact: true })).toBeTruthy();
+    }
+  },
+);
 
 describe("the menu's Download all my data", () => {
   it("opens the dialog", async () => {

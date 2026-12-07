@@ -122,6 +122,19 @@ async def get_or_provision_oidc_user(
         raise refuse_turned_off(provider_config, identity)
     admitted = admitted_values(provider_config, identity)
     now = datetime.now(UTC)
+    name = identity.name
+    display_name = None
+    if isinstance(name, str):
+        # A provider can send escaped NULs or lone surrogates that SQL text cannot hold.
+        safe_name = name.replace("\x00", "").encode("utf-8", "ignore").decode("utf-8")
+        display_name = safe_name.strip()[:200].rstrip() or None
+
+    async def finish_concurrent_sign_in(user: User) -> dict:
+        await _require_current_account(user, provider_config, identity)
+        user.last_sign_in_at = now
+        user.display_name = display_name
+        await _record_live_sign_in(local_provider, user, provider_config, identity)
+        return {"user": user, "created": False}
 
     # 1. Existing OAuth link, pinned to the issuer that created it. The lookup
     # key is (provider name, subject); the issuer is what stops a provider
@@ -147,6 +160,7 @@ async def get_or_provision_oidc_user(
         held = existing.email
         follows = await _address_that_follows(provider_id, provider_config, identity, existing, local_provider)
         existing.last_sign_in_at = now
+        existing.display_name = display_name
 
         def settle(address: str | None, *, regrade: bool) -> None:
             """Put the account on *address* (or back on the one it held) and read its role from there."""
@@ -262,6 +276,7 @@ async def get_or_provision_oidc_user(
             system_role=role,
             oauth_issuer=provider_config.issuer,
             last_sign_in_at=now,
+            display_name=display_name,
         )
     except NoSeatLeft as exc:
         # Another callback for this same identity may have taken the last seat.
@@ -270,8 +285,7 @@ async def get_or_provision_oidc_user(
         if existing is not None:
             if await local_provider.is_identity_disabled(provider_config.issuer, identity.subject):
                 raise refuse_turned_off(provider_config, identity) from None
-            await _require_current_account(existing, provider_config, identity)
-            return {"user": existing, "created": False}
+            return await finish_concurrent_sign_in(existing)
         raise AccessRefused(code="no_seats_left", message=str(exc)) from None
     except ValidationError as exc:
         # The record refused the address itself. This arm comes first because
@@ -290,8 +304,7 @@ async def get_or_provision_oidc_user(
         # otherwise the email now belongs to a different account → 409.
         existing = await local_provider.get_user_by_oauth(provider_id, identity.subject)
         if existing:
-            await _require_current_account(existing, provider_config, identity)
-            return {"user": existing, "created": False}
+            return await finish_concurrent_sign_in(existing)
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=("An account with this email already exists. Contact your administrator to link it to your SSO account."),

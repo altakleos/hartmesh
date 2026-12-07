@@ -12,6 +12,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { PeoplePicker } from "@/components/workspace/people-picker";
+import { PersonIdentityById } from "@/components/workspace/person-identity";
 import { usePersonNames } from "@/components/workspace/person-name";
 import { InstanceApiError } from "@/core/agent-instances/api";
 import { synthRefusal } from "@/core/agent-instances/refusals";
@@ -190,11 +191,12 @@ export function ShareDialog({
                 {add.map((person) => (
                   <li
                     key={person}
-                    className="bg-muted flex items-center gap-1 rounded-full px-3 py-1 text-sm"
+                    className="bg-muted flex max-w-full min-w-0 items-center gap-1 rounded-2xl px-3 py-1 text-sm"
                   >
-                    {nameOf(person)}
+                    <PersonIdentityById id={person} fallback={nameOf(person)} />
                     <button
                       type="button"
+                      className="shrink-0"
                       aria-label={`${t.synths.people.remove} ${nameOf(person)}`}
                       disabled={busy}
                       onClick={() =>
@@ -222,9 +224,9 @@ export function ShareDialog({
                       checked={remove.includes(person)}
                       onChange={(event) => tick(person, event.target.checked)}
                     />
-                    <span>{nameOf(person)}</span>
+                    <PersonIdentityById id={person} fallback={nameOf(person)} />
                     {synths.length > 1 && (
-                      <span className="text-muted-foreground text-sm">
+                      <span className="text-muted-foreground shrink-0 text-sm">
                         {copy.onSome(count)}
                       </span>
                     )}

@@ -1,0 +1,54 @@
+"use client";
+
+import { useAuth } from "@/core/auth/AuthProvider";
+import { usePeople } from "@/core/people/hooks";
+import { cn } from "@/lib/utils";
+
+type Identity = { email: string; name?: string | null };
+
+export function PersonIdentity({
+  person,
+  className,
+}: {
+  person: Identity;
+  className?: string;
+}) {
+  const name = person.name?.trim();
+  const label = name?.length ? name : person.email;
+  return (
+    <span
+      className={cn(
+        "block min-w-0 text-left [overflow-wrap:anywhere] whitespace-normal",
+        className,
+      )}
+    >
+      <span className="block font-medium">{label}</span>
+      {name && (
+        <span className="text-muted-foreground block text-sm">
+          {person.email}
+        </span>
+      )}
+    </span>
+  );
+}
+
+export function PersonIdentityById({
+  id,
+  fallback,
+}: {
+  id: string;
+  fallback: string;
+}) {
+  const { user } = useAuth();
+  const isSelf = user?.id === id;
+  const directory = usePeople(isSelf ? [] : [id]);
+  const peer = directory.get(id)?.person;
+  const person = isSelf ? user : peer?.active ? peer : null;
+  return person?.email ? (
+    <PersonIdentity person={person} />
+  ) : (
+    <span className="min-w-0 [overflow-wrap:anywhere] whitespace-normal">
+      {fallback}
+    </span>
+  );
+}

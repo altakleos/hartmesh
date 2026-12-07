@@ -1541,6 +1541,7 @@ class AccountsCommand:
                 backing = await session.get(SpaceBackingRow, space.backing_handle)
                 slot = backing.slot_id if backing is not None else None
             now = datetime.now(UTC)
+            current.display_name = None
             if current.released_at is None:
                 current.released_at = now
                 if current.email_released_from is None:

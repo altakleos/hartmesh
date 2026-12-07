@@ -37,5 +37,9 @@ export function PersonName({
   inline?: boolean;
 }) {
   const name = usePersonName(id, inline);
-  return <span aria-busy={name === null}>{name ?? "…"}</span>;
+  return (
+    <span aria-busy={name === null} className="[overflow-wrap:anywhere]">
+      {name ?? "…"}
+    </span>
+  );
 }

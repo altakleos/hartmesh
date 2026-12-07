@@ -660,6 +660,7 @@ async def get_me(request: Request):
     return UserResponse(
         id=str(user.id),
         email=user.email,
+        name=user.display_name,
         system_role=user.system_role,
         needs_setup=user.needs_setup,
         oauth_provider=user.oauth_provider,

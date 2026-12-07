@@ -1335,12 +1335,15 @@ class AccountExportService:
 
             job.stage = "writing the manifest"
             listed = {conversation["id"] for conversation in conversations}
+            person = {"id": user_id, "email": str(getattr(user, "email", "") or "")}
+            if display_name := getattr(user, "display_name", None):
+                person["name"] = display_name
             manifest: dict[str, Any] = {
                 "format": FORMAT,
                 "version": FORMAT_VERSION,
                 "exported_at": exported_at.isoformat(),
                 "release": release(),
-                "person": {"id": user_id, "email": str(getattr(user, "email", "") or "")},
+                "person": person,
                 "conversations": conversations,
                 "folders_without_conversation": [_conversation_folder(tid) for tid in plan.thread_folders if tid not in listed],
                 "files": written,

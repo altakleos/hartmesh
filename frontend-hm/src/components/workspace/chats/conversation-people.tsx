@@ -11,6 +11,7 @@ import {
   DialogFooter,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { PersonIdentityById } from "@/components/workspace/person-identity";
 import { usePersonNames } from "@/components/workspace/person-name";
 import { InstanceApiError } from "@/core/agent-instances/api";
 import { dateText } from "@/core/agent-instances/dates";
@@ -27,6 +28,7 @@ import {
 import { awaitAbortable } from "@/core/api/abort";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { useI18n } from "@/core/i18n/hooks";
+import { usePeople } from "@/core/people/hooks";
 import { useSpaceActionSignal } from "@/core/spaces/lifetime";
 
 import { PeopleLine } from "./people-line";
@@ -54,7 +56,7 @@ export function ConversationPeople(props: Props) {
     <>
       <button
         type="button"
-        className="underline underline-offset-2"
+        className="min-w-0 text-left [overflow-wrap:anywhere] underline underline-offset-2"
         aria-label={t.synths.people.panelTitle}
         onClick={() => setOpen(true)}
       >
@@ -114,7 +116,10 @@ function PeoplePanel({
         <ul className="space-y-2">
           {ordered.map((person) => (
             <li key={person.user_id} className="rounded border p-2">
-              <p>{nameOf(person.user_id)}</p>
+              <PersonIdentityById
+                id={person.user_id}
+                fallback={nameOf(person.user_id)}
+              />
               <p className="text-muted-foreground text-sm">
                 {person.user_id === requesterId
                   ? copy.started
@@ -198,6 +203,9 @@ function AddPerson({
   const copy = t.synths.people;
   const captureSignal = useSpaceActionSignal(threadId);
   const [chosen, setChosen] = useState<string | null>(null);
+  const chosenPerson = usePeople(chosen ? [chosen] : []).get(
+    chosen ?? "",
+  )?.person;
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
   const [error, setError] = useState<string>();
@@ -281,13 +289,13 @@ function AddPerson({
             <Button
               type="button"
               variant="outline"
-              className="w-full justify-start"
+              className="h-auto w-full justify-start"
               onClick={() => {
                 setError(undefined);
                 setChosen(id);
               }}
             >
-              {nameOf(id)}
+              <PersonIdentityById id={id} fallback={nameOf(id)} />
             </Button>
           </li>
         ))}
@@ -298,11 +306,17 @@ function AddPerson({
           if (!open && !busy) setChosen(null);
         }}
       >
-        <DialogContent showCloseButton={!busy}>
+        <DialogContent
+          className="[overflow-wrap:anywhere]"
+          showCloseButton={!busy}
+        >
           <DialogTitle>
             {copy.addTitle(chosen ? nameOf(chosen) : "")}
           </DialogTitle>
           <DialogDescription>
+            {chosenPerson?.name?.trim() && (
+              <span className="mb-2 block">{chosenPerson.email}</span>
+            )}
             {copy.addWarning(chosen ? nameOf(chosen) : "")}
           </DialogDescription>
           {error && <p role="alert">{error}</p>}
