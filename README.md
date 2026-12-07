@@ -22,6 +22,10 @@ Learn more and see **real demos** on our [**official website**](https://deerflow
 
 ## HartMesh application
 
+Closed-registration installations can find colleagues by the beginning of a
+name or email address. Deployments with open registration continue to require
+the whole email address.
+
 The workspace starts in light mode. Settings → Appearance also offers dark mode
 and a theme that follows your device.
 

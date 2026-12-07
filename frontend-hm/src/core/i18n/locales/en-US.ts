@@ -529,6 +529,10 @@ export function createEnUS(product: string): Translations {
         add: "Add a colleague",
         searchHint: "Type the beginning of your colleague's email address.",
         noResults: "No colleague matches.",
+        searchHintName:
+          "Type the beginning of your colleague's name or email address.",
+        noNameMatch:
+          "No colleague matches. Try the beginning of their email address.",
         searchHintFull:
           "Type your colleague's full email address, then press Find.",
         find: "Find",

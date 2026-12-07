@@ -19,6 +19,7 @@ class User(BaseModel):
     id: UUID = Field(default_factory=uuid4, description="Primary key")
     email: EmailStr = Field(..., description="Unique email address")
     display_name: str | None = Field(None, max_length=200, repr=False)
+    display_name_search: str | None = Field(None, exclude=True, repr=False)
     password_hash: str | None = Field(None, description="bcrypt hash, nullable for OAuth users")
     # Plain string on purpose: the DB column is String(16) and the RBAC
     # provider accepts arbitrary configured role names (RFC #4063 gap 2 —

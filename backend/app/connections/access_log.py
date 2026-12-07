@@ -1,4 +1,4 @@
-"""Keep the browser's authorization response out of Uvicorn access records."""
+"""Keep private connection and directory arguments out of access records."""
 
 import logging
 
@@ -9,7 +9,7 @@ class _CallbackQueryFilter(logging.Filter):
         args = record.args
         if isinstance(args, tuple) and len(args) == 5 and isinstance(args[2], str):
             path, separator, _ = args[2].partition("?")
-            if separator and path.rstrip("/").endswith("/api/connections/callback"):
+            if separator and path.rstrip("/").endswith(("/api/connections/callback", "/api/v1/auth/users")):
                 record.args = (*args[:2], path, *args[3:])
         return True
 

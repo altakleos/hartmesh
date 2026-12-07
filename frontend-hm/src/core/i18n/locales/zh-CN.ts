@@ -495,6 +495,8 @@ export function createZhCN(product: string): Translations {
       access: {
         add: "添加同事",
         searchHint: "输入同事邮箱地址的开头。",
+        searchHintName: "输入同事姓名或邮箱地址的开头。",
+        noNameMatch: "找不到匹配的同事。试试输入对方邮箱地址的开头。",
         noResults: "没有匹配的同事。",
         searchHintFull: "输入同事的完整邮箱地址，然后点击“查找”。",
         find: "查找",

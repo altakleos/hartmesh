@@ -331,8 +331,9 @@ export function selectAgentInstances(
 
 export function selectPeopleSearch(
   features: FeaturesResponse | undefined,
-): "prefix" | "exact" {
-  return features?.people_search === "prefix" ? "prefix" : "exact";
+): "name_or_address" | "prefix" | "exact" {
+  const mode = features?.people_search;
+  return mode === "prefix" || mode === "name_or_address" ? mode : "exact";
 }
 
 /** Failed, absent or malformed discovery never grants file availability. */
