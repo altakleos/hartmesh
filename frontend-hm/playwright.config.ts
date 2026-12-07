@@ -4,6 +4,8 @@ const baseURL = process.env.PLAYWRIGHT_BASE_URL ?? "http://localhost:3000";
 const skipWebServer = process.env.PLAYWRIGHT_SKIP_WEB_SERVER === "1";
 const productGatewayPort = process.env.E2E_PRODUCT_GATEWAY_PORT ?? "3019";
 const productGatewayURL = `http://127.0.0.1:${productGatewayPort}`;
+const phoneViewport = { width: 360, height: 640 };
+const phoneTests = /@(?:phone|workspace-smoke)\b/;
 
 export default defineConfig({
   testDir: "./tests/e2e",
@@ -24,6 +26,21 @@ export default defineConfig({
     {
       name: "chromium",
       use: { ...devices["Desktop Chrome"] },
+    },
+    {
+      name: "chromium-phone",
+      grep: phoneTests,
+      use: { ...devices["Pixel 5"], viewport: phoneViewport },
+    },
+    {
+      name: "webkit-phone",
+      grep: phoneTests,
+      use: { ...devices["iPhone SE"], viewport: phoneViewport },
+    },
+    {
+      name: "webkit-desktop",
+      grep: /@workspace-smoke\b/,
+      use: { ...devices["Desktop Safari"] },
     },
   ],
 

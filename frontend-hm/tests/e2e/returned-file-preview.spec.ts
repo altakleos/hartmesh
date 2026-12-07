@@ -127,18 +127,22 @@ for (const width of [360, 1280]) {
       hasTouch: width === 360,
     });
 
-    test("pressing the card still opens the file", async ({ page }) => {
-      await openConversation(page);
-      const card = page
-        .getByRole("log")
-        .locator('[data-slot="card"]')
-        .filter({ hasText: filenames[0]! });
-      const description = card.locator('[data-slot="card-description"]');
-      if (width === 360) await description.tap();
-      else await description.click();
-      await expect(
-        page.getByText(`Preview of ${filenames[0]}.`, { exact: true }),
-      ).toBeVisible();
-    });
+    test(
+      "pressing the card still opens the file",
+      { tag: width === 360 ? "@phone" : [] },
+      async ({ page }) => {
+        await openConversation(page);
+        const card = page
+          .getByRole("log")
+          .locator('[data-slot="card"]')
+          .filter({ hasText: filenames[0]! });
+        const description = card.locator('[data-slot="card-description"]');
+        if (width === 360) await description.tap();
+        else await description.click();
+        await expect(
+          page.getByText(`Preview of ${filenames[0]}.`, { exact: true }),
+        ).toBeVisible();
+      },
+    );
   });
 }

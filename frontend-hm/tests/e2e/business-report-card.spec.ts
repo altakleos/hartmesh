@@ -207,70 +207,74 @@ test.describe("business report card", () => {
   });
 
   for (const mode of ["projection", "fallback", "remount"] as const) {
-    test(`preserves canonical rows through ${mode} editing and saving`, async ({
-      page,
-    }) => {
-      const requests: string[] = [];
-      const saves: string[] = [];
-      if (mode === "remount")
-        await page.setViewportSize({ width: 390, height: 844 });
-      const card = await openTheReport(
-        page,
-        requests,
-        saves,
-        mode !== "fallback",
-      );
-      await expect(card).toBeVisible();
-      expect(requests.length).toBeGreaterThan(0);
-      if (mode !== "fallback")
+    test(
+      `preserves canonical rows through ${mode} editing and saving`,
+      { tag: mode === "remount" ? "@phone" : [] },
+      async ({ page }) => {
+        const requests: string[] = [];
+        const saves: string[] = [];
+        if (mode === "remount")
+          await page.setViewportSize({ width: 390, height: 844 });
+        const card = await openTheReport(
+          page,
+          requests,
+          saves,
+          mode !== "fallback",
+        );
+        await expect(card).toBeVisible();
+        expect(requests.length).toBeGreaterThan(0);
+        if (mode !== "fallback")
+          expect(
+            requests.some((url) =>
+              url.includes("preview=hartmesh.legacy-report%2Freport"),
+            ),
+          ).toBe(true);
+        const fullResponse =
+          mode !== "fallback"
+            ? page.waitForResponse((response) =>
+                response.url().endsWith(REPORT_PATH),
+              )
+            : null;
+        await page.getByRole("button", { name: "Edit", exact: true }).click();
+        if (fullResponse)
+          expect(await (await fullResponse).text()).toContain(
+            "KEEP_SOURCE_ROWS",
+          );
+        await page.locator(".cm-content").click();
+        await page.locator(".cm-content").press("Control+End");
+        await expect(
+          page.getByText("KEEP_SOURCE_ROWS", { exact: false }),
+        ).toBeVisible();
+        await expect(
+          page.getByRole("button", { name: "Save", exact: true }),
+        ).toBeDisabled();
+        await page.locator(".cm-content").press("ArrowLeft");
+        await page.keyboard.insertText(',"editor_note":"EDITOR_SAVED"');
+        if (mode === "remount") {
+          await page.keyboard.press("Escape");
+          await expect(page.locator(".cm-content")).toHaveCount(0);
+          await page
+            .getByText("2026-08-business-review.report.json")
+            .first()
+            .click();
+          await expect(page.locator(".cm-content")).toBeVisible();
+        }
+        await page.getByRole("button", { name: "Save", exact: true }).click();
+        await expect.poll(() => saves.length).toBe(1);
         expect(
-          requests.some((url) =>
-            url.includes("preview=hartmesh.legacy-report%2Freport"),
-          ),
-        ).toBe(true);
-      const fullResponse =
-        mode !== "fallback"
-          ? page.waitForResponse((response) =>
-              response.url().endsWith(REPORT_PATH),
-            )
-          : null;
-      await page.getByRole("button", { name: "Edit", exact: true }).click();
-      if (fullResponse)
-        expect(await (await fullResponse).text()).toContain("KEEP_SOURCE_ROWS");
-      await page.locator(".cm-content").click();
-      await page.locator(".cm-content").press("Control+End");
-      await expect(
-        page.getByText("KEEP_SOURCE_ROWS", { exact: false }),
-      ).toBeVisible();
-      await expect(
-        page.getByRole("button", { name: "Save", exact: true }),
-      ).toBeDisabled();
-      await page.locator(".cm-content").press("ArrowLeft");
-      await page.keyboard.insertText(',"editor_note":"EDITOR_SAVED"');
-      if (mode === "remount") {
-        await page.keyboard.press("Escape");
-        await expect(page.locator(".cm-content")).toHaveCount(0);
-        await page
-          .getByText("2026-08-business-review.report.json")
-          .first()
-          .click();
-        await expect(page.locator(".cm-content")).toBeVisible();
-      }
-      await page.getByRole("button", { name: "Save", exact: true }).click();
-      await expect.poll(() => saves.length).toBe(1);
-      expect((JSON.parse(saves[0]!) as { raw_rows: unknown }).raw_rows).toEqual(
-        [{ canonical_row: "KEEP_SOURCE_ROWS" }],
-      );
-      expect(
-        (JSON.parse(saves[0]!) as { editor_note: string }).editor_note,
-      ).toBe("EDITOR_SAVED");
-      // A clean saved draft must display the saved cache entry, not revert to
-      // the pre-save fallback body. CodeMirror virtualizes long source lines.
-      await page.locator(".cm-content").press("Control+End");
-      await expect(
-        page.getByText("EDITOR_SAVED", { exact: false }),
-      ).toBeVisible();
-    });
+          (JSON.parse(saves[0]!) as { raw_rows: unknown }).raw_rows,
+        ).toEqual([{ canonical_row: "KEEP_SOURCE_ROWS" }]);
+        expect(
+          (JSON.parse(saves[0]!) as { editor_note: string }).editor_note,
+        ).toBe("EDITOR_SAVED");
+        // A clean saved draft must display the saved cache entry, not revert to
+        // the pre-save fallback body. CodeMirror virtualizes long source lines.
+        await page.locator(".cm-content").press("Control+End");
+        await expect(
+          page.getByText("EDITOR_SAVED", { exact: false }),
+        ).toBeVisible();
+      },
+    );
   }
 
   test("shows a built report as the card its downloads were rendered from", async ({
@@ -313,7 +317,7 @@ test.describe("business report card", () => {
     ).toBeVisible();
   });
 
-  test("stays readable on a phone", async ({ page }) => {
+  test("stays readable on a phone", { tag: "@phone" }, async ({ page }) => {
     await page.setViewportSize({ width: 360, height: 780 });
     const card = await openTheReport(page);
 
@@ -331,43 +335,45 @@ test.describe("business report card", () => {
     expect(overflow).toBeLessThanOrEqual(0);
   });
 
-  test("keeps historical figures and downloads readable at 360px in dark theme", async ({
-    page,
-  }) => {
-    await page.setViewportSize({ width: 360, height: 780 });
-    await page.addInitScript(() => localStorage.setItem("theme", "dark"));
-    const card = await openTheReport(page);
-    await expect(card.locator(".dark")).toBeVisible();
-    await expect(
-      card.getByRole("link", { name: "Download PDF" }),
-    ).toBeInViewport();
-    const geometry = await card
-      .getByTestId("business-report-kpis")
-      .evaluate((grid) =>
-        Array.from(grid.children).map((tile) => {
-          const value = tile.querySelector<HTMLElement>(
-            "[data-testid='business-report-kpi-value']",
-          )!;
-          const range = document.createRange();
-          range.selectNodeContents(value);
-          return {
-            lines: range.getClientRects().length,
-            overflow: value.scrollWidth - value.clientWidth,
-          };
-        }),
-      );
-    expect(geometry.length).toBeGreaterThan(1);
-    expect(
-      geometry.every((item) => item.lines === 1 && item.overflow <= 0),
-    ).toBe(true);
-    expect(
-      await page.evaluate(
-        () =>
-          document.documentElement.scrollWidth -
-          document.documentElement.clientWidth,
-      ),
-    ).toBeLessThanOrEqual(0);
-  });
+  test(
+    "keeps historical figures and downloads readable at 360px in dark theme",
+    { tag: "@phone" },
+    async ({ page }) => {
+      await page.setViewportSize({ width: 360, height: 780 });
+      await page.addInitScript(() => localStorage.setItem("theme", "dark"));
+      const card = await openTheReport(page);
+      await expect(card.locator(".dark")).toBeVisible();
+      await expect(
+        card.getByRole("link", { name: "Download PDF" }),
+      ).toBeInViewport();
+      const geometry = await card
+        .getByTestId("business-report-kpis")
+        .evaluate((grid) =>
+          Array.from(grid.children).map((tile) => {
+            const value = tile.querySelector<HTMLElement>(
+              "[data-testid='business-report-kpi-value']",
+            )!;
+            const range = document.createRange();
+            range.selectNodeContents(value);
+            return {
+              lines: range.getClientRects().length,
+              overflow: value.scrollWidth - value.clientWidth,
+            };
+          }),
+        );
+      expect(geometry.length).toBeGreaterThan(1);
+      expect(
+        geometry.every((item) => item.lines === 1 && item.overflow <= 0),
+      ).toBe(true);
+      expect(
+        await page.evaluate(
+          () =>
+            document.documentElement.scrollWidth -
+            document.documentElement.clientWidth,
+        ),
+      ).toBeLessThanOrEqual(0);
+    },
+  );
 
   test("omits missing charts while preserving the report and downloads", async ({
     page,

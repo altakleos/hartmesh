@@ -154,7 +154,7 @@ config under `.hartmesh-test/` extending `../tsconfig.build.json`. Next can upda
 that config without rewriting the tracked build config. Use the same variables
 for build and start, distinct ports, and disk-backed suite temporary directories.
 
-E2E tests live under `tests/e2e/` and use Playwright with Chromium. They mock all backend APIs via `page.route()` network interception and test real page interactions (navigation, chat input, streaming responses). Config: `playwright.config.ts`.
+In `tests/e2e/`, mock APIs with `page.route()`. `pnpm test:e2e` runs desktop Chromium. Select `chromium-phone`, `webkit-phone` or `webkit-desktop` with `pnpm exec playwright test --project=…`. Both phones select `@phone` and `@workspace-smoke`; desktop WebKit selects smoke.
 
 `playwright.real-backend.config.ts` tests the real replay Gateway without
 provider credentials. `playwright.gateway-auth.config.ts` uses the same
