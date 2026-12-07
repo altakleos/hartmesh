@@ -303,6 +303,7 @@ test(
   async ({ browserName, page }, testInfo) => {
     test.skip(browserName !== "chromium", syntheticMicrophone);
     await configure(page);
+    await page.addInitScript(() => localStorage.setItem("theme", "system"));
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/workspace/chats/new");
     expect(

@@ -511,6 +511,17 @@ body:has(
   }
 }
 
+/* Full-width menu rows already own their rectangles. Their hit areas must
+ * not extend over an adjacent option in a menu. */
+:is(
+  [data-slot="dropdown-menu-item"],
+  [data-slot="dropdown-menu-checkbox-item"],
+  [data-slot="dropdown-menu-radio-item"],
+  [data-slot="dropdown-menu-sub-trigger"]
+)::before {
+  pointer-events: none;
+}
+
 /* Preserve native inputs and their labels throughout the application. */
 input:is([type="checkbox"], [type="radio"]):not([aria-hidden="true"]) {
   @apply control-target shrink-0;
