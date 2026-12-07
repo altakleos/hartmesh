@@ -29,7 +29,7 @@ export function GatewayOfflineBanner({
   showSupport = false,
 }: GatewayOfflineBannerProps) {
   const { t } = useI18n();
-  const { user, applyUser, refreshUser, logout } = useAuth();
+  const { user, applyUser, refreshUser } = useAuth();
   // Count consecutive 401s so we can distinguish "transient warm-up 401"
   // from "session actually expired" and avoid lying with the banner.
   const authFailuresRef = useRef(0);
@@ -128,15 +128,14 @@ export function GatewayOfflineBanner({
           {t.workspace.gatewayUnavailable}{" "}
           {t.workspace.gatewayUnavailableRetrying}
         </span>
-        <button
-          type="button"
-          onClick={() => {
-            void logout();
-          }}
-          className="hover:bg-background rounded-md border px-3 py-1 text-xs"
-        >
-          {t.workspace.logout}
-        </button>
+        <form action="/auth/logout-local" method="post">
+          <button
+            type="submit"
+            className="hover:bg-background rounded-md border px-3 py-1 text-xs"
+          >
+            {t.workspace.logout}
+          </button>
+        </form>
       </div>
       {showSupport && (
         <div className="mt-2 empty:hidden">
