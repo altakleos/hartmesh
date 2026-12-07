@@ -363,7 +363,7 @@ export function RecentChatList() {
                         </Link>
                       </SidebarMenuButton>
                       {env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true" && (
-                        <DropdownMenu>
+                        <DropdownMenu modal={false}>
                           <DropdownMenuTrigger asChild>
                             <SidebarMenuAction
                               showOnHover
