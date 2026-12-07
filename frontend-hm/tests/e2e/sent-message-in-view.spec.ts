@@ -9,6 +9,10 @@ import {
   MOCK_RUN_ID,
   MOCK_THREAD_ID,
 } from "./utils/mock-api";
+import {
+  acceptStreamRequest,
+  connectRunStream,
+} from "./utils/run-stream-fixture";
 
 const sent = "What is the next step for this draft?";
 const short = "Review the draft together, then send it to the team.";
@@ -38,20 +42,22 @@ async function heldChat(
   let response: ServerResponse | undefined;
   const frame = (event: string, data: unknown) =>
     response!.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
-  const server = createServer((_req, res) => {
+  const server = createServer((request, res) => {
+    if (!acceptStreamRequest(request, res)) return;
     response = res;
     res.writeHead(200, {
-      "Access-Control-Allow-Origin": "*",
-      "Access-Control-Expose-Headers": "Content-Location",
       "Content-Location": `/api/threads/${MOCK_THREAD_ID}/runs/${MOCK_RUN_ID}`,
+      "Cache-Control": "no-cache",
       "Content-Type": "text/event-stream",
     });
+    // Send enough data for the browser to start consuming a held-open stream.
+    res.write(`: ${" ".repeat(4096)}\n\n`);
     frame("metadata", { run_id: MOCK_RUN_ID, thread_id: MOCK_THREAD_ID });
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/runs/stream`;
-  await page.route("**/api/langgraph/threads/*/runs/stream", (route) =>
-    route.continue({ url }),
+  await connectRunStream(
+    page,
+    `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
   );
   await page.goto(
     `/workspace/${agent ? "agents/test-agent/" : ""}chats/${MOCK_THREAD_ID}`,
@@ -106,220 +112,248 @@ for (const [width, height, count, agent] of [
   [390, 844, 10, false],
   [360, 640, 80, true],
 ] as const) {
-  test(`sent row stays in view through reply and resize (${width}px, ${count} messages)`, async ({
-    page,
-  }) => {
-    await page.setViewportSize({ width, height });
-    const chat = await heldChat(page, count, agent);
-    try {
-      await chat.send();
-      const aligned = () =>
-        expect
-          .poll(async () =>
-            Math.abs((await offset(chat.row, chat.viewport)) - 16),
-          )
-          .toBeLessThanOrEqual(2);
-      await aligned();
-      chat.reply(short);
-      await expect(page.getByText(short)).toBeVisible();
-      await aligned();
-      await page.setViewportSize({ width, height: height - 120 });
-      await aligned();
+  test(
+    `sent row stays in view through reply and resize (${width}px, ${count} messages)`,
+    { tag: "@phone" },
+    async ({ page }) => {
       await page.setViewportSize({ width, height });
-      await aligned();
-      chat.finish();
-      await expect(
-        page
-          .getByText(short)
-          .locator("xpath=ancestor::*[@data-message-group-index][1]")
-          .getByRole("button", { name: "Regenerate" }),
-      ).toBeEnabled();
-      await expect(chat.composer).toBeInViewport({ ratio: 1 });
-      await aligned();
-      await expect(
-        page.getByRole("button", { name: /scroll to bottom/i }),
-      ).toBeHidden();
-      await test.info().attach("Sent question, reply and composer", {
-        body: await page.screenshot({ animations: "disabled" }),
-        contentType: "image/png",
-      });
-    } finally {
-      await chat.close();
-    }
-  });
-
-  test(`a long answer grows below the sent row and the jump reaches the real bottom (${width}px)`, async ({
-    page,
-  }) => {
-    await page.setViewportSize({ width, height });
-    const chat = await heldChat(page, count, agent);
-    try {
-      await chat.send();
-      await expect.poll(() => offset(chat.row, chat.viewport)).toBe(16);
-      const long = Array.from(
-        { length: 35 },
-        (_, i) => `Paragraph ${i + 1} about the conversation.`,
-      ).join("\n\n");
-      chat.reply(long);
-      const jump = page.getByRole("button", { name: /scroll to bottom/i });
-      await expect(jump).toBeVisible();
-      await expect.poll(() => offset(chat.row, chat.viewport)).toBe(16);
-      await jump.click();
-      await expect(
-        page.getByText("Paragraph 35 about the conversation."),
-      ).toBeInViewport();
-      await expect
-        .poll(() =>
-          chat.viewport.evaluate(
-            (v) => v.scrollHeight - v.clientHeight - v.scrollTop,
-          ),
-        )
-        .toBeLessThanOrEqual(2);
-    } finally {
-      await chat.close();
-    }
-  });
-
-  test(`a message taller than the viewport keeps the ordinary bottom-follow behavior (${width}px)`, async ({
-    page,
-  }) => {
-    await page.setViewportSize({ width, height });
-    const text = "Sentence with enough words to wrap on a phone. "
-      .repeat(80)
-      .trim();
-    const chat = await heldChat(page, count, agent, text);
-    try {
-      await chat.send();
-      await expect
-        .poll(() => chat.row.evaluate((r) => r.clientHeight))
-        .toBeGreaterThan(await chat.viewport.evaluate((v) => v.clientHeight));
-      await expect.poll(() => offset(chat.row, chat.viewport)).toBeLessThan(0);
-      chat.reply(short);
-      await expect(page.getByText(short)).toBeInViewport();
-    } finally {
-      await chat.close();
-    }
-  });
-}
-
-test("keyboard scrolling releases the held row while the answer is arriving", async ({
-  page,
-}) => {
-  await page.setViewportSize({ width: 390, height: 844 });
-  const chat = await heldChat(page, 20, false);
-  try {
-    await chat.send();
-    await expect.poll(() => offset(chat.row, chat.viewport)).toBe(16);
-    await chat.viewport.evaluate((v) => {
-      v.tabIndex = 0;
-      v.focus({ preventScroll: true });
-    });
-    await page.keyboard.press("PageUp");
-    await expect
-      .poll(() => offset(chat.row, chat.viewport))
-      .toBeGreaterThan(100);
-    chat.reply(short);
-    await expect(page.getByText(short)).toBeAttached();
-    await page.setViewportSize({ width: 390, height: 754 });
-    await expect
-      .poll(() => offset(chat.row, chat.viewport))
-      .toBeGreaterThan(100);
-    await expect(chat.viewport).toBeFocused();
-  } finally {
-    await chat.close();
-  }
-});
-
-for (const holdJournal of [false, true]) {
-  test(`the first admitted send survives new-chat URL replacement and reload (${holdJournal ? "late" : "immediate"} journal)`, async ({
-    page,
-  }) => {
-    await page.setViewportSize({ width: 390, height: 844 });
-    const human = { id: "first-human", type: "human", content: sent };
-    const answer = {
-      id: "msg-ai-1",
-      type: "ai",
-      content: "Hello from DeerFlow!",
-    };
-    // New threads start empty. The journal and the stream receipt identify
-    // the same run even when their updates reach the view in different orders.
-    const journal: Record<string, unknown>[] = [];
-    mockLangGraphAPI(page, {
-      createdThreadMessages: journal,
-      runStreamHandler: (route) => {
-        journal.push(
-          ...[human, answer].map((message) => ({
-            ...message,
-            run_id: MOCK_RUN_ID,
-          })),
-        );
-        return handleRunStream(route, {}, [human], { responseMessage: answer });
-      },
-    });
-    let releaseJournal: () => void = () => undefined;
-    let requested = false;
-    const journalPage = /\/api\/threads\/[^/]+\/messages\/page/;
-    if (holdJournal) {
-      const gate = new Promise<void>((resolve) => {
-        releaseJournal = resolve;
-      });
-      await page.route(journalPage, async (route) => {
-        requested = true;
-        await gate;
-        await route.fallback();
-      });
-    }
-    try {
-      await page.goto("/workspace/chats/new", {
-        waitUntil: "domcontentloaded",
-      });
-      const composer = page.getByPlaceholder(/how can i assist you/i);
-      await composer.fill(sent);
-      await composer.press("Enter");
-      const viewport = page
-        .getByTestId("main-message-list")
-        .locator(":scope > div")
-        .first();
-      const row = page
-        .getByText(sent, { exact: true })
-        .locator("xpath=ancestor::*[@data-message-group-index][1]");
-      await expect(page.getByText("Hello from DeerFlow!")).toBeVisible();
-      await expect(page).not.toHaveURL(/\/new$/);
-      await expect(row).toHaveCount(1);
-      await expect.poll(() => offset(row, viewport)).toBe(16);
-      if (holdJournal) {
-        await expect.poll(() => requested).toBe(true);
+      const chat = await heldChat(page, count, agent);
+      try {
+        await chat.send();
+        const aligned = () =>
+          expect
+            .poll(async () =>
+              Math.abs((await offset(chat.row, chat.viewport)) - 16),
+            )
+            .toBeLessThanOrEqual(2);
+        await aligned();
+        chat.reply(short);
+        await expect(page.getByText(short)).toBeVisible();
+        await aligned();
+        await page.setViewportSize({ width, height: height - 120 });
+        await aligned();
+        await page.setViewportSize({ width, height });
+        await aligned();
+        chat.finish();
         await expect(
           page
-            .getByText(answer.content)
+            .getByText(short)
             .locator("xpath=ancestor::*[@data-message-group-index][1]")
             .getByRole("button", { name: "Regenerate" }),
         ).toBeEnabled();
-        const delivered = page.waitForResponse(journalPage);
-        releaseJournal();
-        await (await delivered).finished();
+        await expect(chat.composer).toBeInViewport({ ratio: 1 });
+        await aligned();
         await expect(
-          viewport.getByRole("button", { name: /loading/i }),
+          page.getByRole("button", { name: /scroll to bottom/i }),
         ).toBeHidden();
-        await expect(row).toHaveCount(1);
-        await expect.poll(() => offset(row, viewport)).toBe(16);
+        await test.info().attach("Sent question, reply and composer", {
+          body: await page.screenshot({ animations: "disabled" }),
+          contentType: "image/png",
+        });
+      } finally {
+        await chat.close();
       }
-      await page.reload({ waitUntil: "domcontentloaded" });
-      await expect(composer).toBeVisible({ timeout: 15_000 });
-      await expect(page.getByText("Hello from DeerFlow!")).toBeVisible();
+    },
+  );
+
+  test(
+    `a long answer grows below the sent row and the jump reaches the real bottom (${width}px)`,
+    { tag: "@phone" },
+    async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      const chat = await heldChat(page, count, agent);
+      try {
+        await chat.send();
+        await expect.poll(() => offset(chat.row, chat.viewport)).toBe(16);
+        const long = Array.from(
+          { length: 35 },
+          (_, i) => `Paragraph ${i + 1} about the conversation.`,
+        ).join("\n\n");
+        chat.reply(long);
+        const jump = page.getByRole("button", { name: /scroll to bottom/i });
+        await expect(jump).toBeVisible();
+        await expect.poll(() => offset(chat.row, chat.viewport)).toBe(16);
+        await jump.click();
+        await expect(
+          page.getByText("Paragraph 35 about the conversation."),
+        ).toBeInViewport();
+        await expect
+          .poll(() =>
+            chat.viewport.evaluate(
+              (v) => v.scrollHeight - v.clientHeight - v.scrollTop,
+            ),
+          )
+          .toBeLessThanOrEqual(2);
+      } finally {
+        await chat.close();
+      }
+    },
+  );
+
+  test(
+    `a message taller than the viewport keeps the ordinary bottom-follow behavior (${width}px)`,
+    { tag: "@phone" },
+    async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      const text = "Sentence with enough words to wrap on a phone. "
+        .repeat(80)
+        .trim();
+      const chat = await heldChat(page, count, agent, text);
+      try {
+        await chat.send();
+        await expect
+          .poll(() => chat.row.evaluate((r) => r.clientHeight))
+          .toBeGreaterThan(await chat.viewport.evaluate((v) => v.clientHeight));
+        await expect
+          .poll(() => offset(chat.row, chat.viewport))
+          .toBeLessThan(0);
+        await expect
+          .poll(() =>
+            chat.viewport.evaluate(
+              (viewport) =>
+                viewport.scrollHeight -
+                viewport.clientHeight -
+                viewport.scrollTop,
+            ),
+          )
+          .toBeLessThanOrEqual(2);
+        chat.reply(short);
+        await expect(page.getByText(short)).toBeInViewport();
+      } finally {
+        await chat.close();
+      }
+    },
+  );
+}
+
+test(
+  "keyboard scrolling releases the held row while the answer is arriving",
+  { tag: "@phone" },
+  async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const chat = await heldChat(page, 20, false);
+    try {
+      await chat.send();
+      await expect.poll(() => offset(chat.row, chat.viewport)).toBe(16);
+      await chat.viewport.evaluate((v) => {
+        v.tabIndex = 0;
+        v.focus({ preventScroll: true });
+      });
+      await page.keyboard.press("PageUp");
       await expect
-        .poll(() =>
-          viewport.evaluate(
-            (v) =>
-              parseFloat(
-                (v.firstElementChild?.lastElementChild as HTMLElement)?.style
-                  .marginBottom,
-              ) || 0,
-          ),
-        )
-        .toBe(0);
+        .poll(() => offset(chat.row, chat.viewport))
+        .toBeGreaterThan(100);
+      chat.reply(short);
+      await expect(page.getByText(short)).toBeAttached();
+      await page.setViewportSize({ width: 390, height: 754 });
+      await expect
+        .poll(() => offset(chat.row, chat.viewport))
+        .toBeGreaterThan(100);
+      await expect(chat.viewport).toBeFocused();
     } finally {
-      releaseJournal();
+      await chat.close();
     }
-  });
+  },
+);
+
+for (const holdJournal of [false, true]) {
+  test(
+    `the first admitted send survives new-chat URL replacement and reload (${holdJournal ? "late" : "immediate"} journal)`,
+    { tag: "@phone" },
+    async ({ page }) => {
+      await page.setViewportSize({ width: 390, height: 844 });
+      const human = { id: "first-human", type: "human", content: sent };
+      const answer = {
+        id: "msg-ai-1",
+        type: "ai",
+        content: "Hello from DeerFlow!",
+      };
+      // New threads start empty. The journal and the stream receipt identify
+      // the same run even when their updates reach the view in different orders.
+      const journal: Record<string, unknown>[] = [];
+      mockLangGraphAPI(page, {
+        createdThreadMessages: journal,
+        runStreamHandler: (route) => {
+          journal.push(
+            ...[human, answer].map((message) => ({
+              ...message,
+              run_id: MOCK_RUN_ID,
+            })),
+          );
+          return handleRunStream(route, {}, [human], {
+            responseMessage: answer,
+          });
+        },
+      });
+      let releaseJournal: () => void = () => undefined;
+      let requested = false;
+      const journalPage = /\/api\/threads\/[^/]+\/messages\/page/;
+      if (holdJournal) {
+        const gate = new Promise<void>((resolve) => {
+          releaseJournal = resolve;
+        });
+        await page.route(journalPage, async (route) => {
+          requested = true;
+          await gate;
+          await route.fallback();
+        });
+      }
+      try {
+        await page.goto("/workspace/chats/new", {
+          waitUntil: "domcontentloaded",
+        });
+        const composer = page.getByPlaceholder(/how can i assist you/i);
+        await composer.fill(sent);
+        await composer.press("Enter");
+        const viewport = page
+          .getByTestId("main-message-list")
+          .locator(":scope > div")
+          .first();
+        const row = page
+          .getByText(sent, { exact: true })
+          .locator("xpath=ancestor::*[@data-message-group-index][1]");
+        await expect(page.getByText("Hello from DeerFlow!")).toBeVisible();
+        await expect(page).not.toHaveURL(/\/new$/);
+        await expect(row).toHaveCount(1);
+        const expectAligned = () =>
+          expect
+            .poll(async () => Math.abs((await offset(row, viewport)) - 16))
+            .toBeLessThanOrEqual(2);
+        await expectAligned();
+        if (holdJournal) {
+          await expect.poll(() => requested).toBe(true);
+          await expect(
+            page
+              .getByText(answer.content)
+              .locator("xpath=ancestor::*[@data-message-group-index][1]")
+              .getByRole("button", { name: "Regenerate" }),
+          ).toBeEnabled();
+          const delivered = page.waitForResponse(journalPage);
+          releaseJournal();
+          await (await delivered).finished();
+          await expect(
+            viewport.getByRole("button", { name: /loading/i }),
+          ).toBeHidden();
+          await expect(row).toHaveCount(1);
+          await expectAligned();
+        }
+        await page.reload({ waitUntil: "domcontentloaded" });
+        await expect(composer).toBeVisible({ timeout: 15_000 });
+        await expect(page.getByText("Hello from DeerFlow!")).toBeVisible();
+        await expect
+          .poll(() =>
+            viewport.evaluate(
+              (v) =>
+                parseFloat(
+                  (v.firstElementChild?.lastElementChild as HTMLElement)?.style
+                    .marginBottom,
+                ) || 0,
+            ),
+          )
+          .toBe(0);
+      } finally {
+        releaseJournal();
+      }
+    },
+  );
 }

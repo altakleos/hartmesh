@@ -121,24 +121,28 @@ test.describe("Artifacts panel resize", () => {
       .toBeGreaterThan(widthBefore + 100);
   });
 
-  test("the full draft filename wraps in a narrow panel", async ({ page }) => {
-    // The mobile sheet leaves about 280px for the artifact card at this width.
-    await page.setViewportSize({ width: 320, height: 800 });
-    await openArtifact(page);
-    const panel = page.getByRole("dialog", { name: "Artifacts" });
-    const filename = panel.getByText(DRAFT_NAME, { exact: true });
-    const lines = await filename.evaluate((element) => {
-      const text = document.createRange();
-      text.selectNodeContents(element);
-      const lineTops = Array.from(text.getClientRects(), (rect) => rect.top);
-      return new Set(lineTops).size;
-    });
-    expect(lines).toBeGreaterThan(1);
-    await expectFilenameClearOfControls(panel, filename);
-    expect(
-      await filename.evaluate((el) => el.scrollHeight - el.clientHeight),
-    ).toBeLessThanOrEqual(1);
-  });
+  test(
+    "the full draft filename wraps in a narrow panel",
+    { tag: "@phone" },
+    async ({ page }) => {
+      // The mobile sheet leaves about 280px for the artifact card at this width.
+      await page.setViewportSize({ width: 320, height: 800 });
+      await openArtifact(page);
+      const panel = page.getByRole("dialog", { name: "Artifacts" });
+      const filename = panel.getByText(DRAFT_NAME, { exact: true });
+      const lines = await filename.evaluate((element) => {
+        const text = document.createRange();
+        text.selectNodeContents(element);
+        const lineTops = Array.from(text.getClientRects(), (rect) => rect.top);
+        return new Set(lineTops).size;
+      });
+      expect(lines).toBeGreaterThan(1);
+      await expectFilenameClearOfControls(panel, filename);
+      expect(
+        await filename.evaluate((el) => el.scrollHeight - el.clientHeight),
+      ).toBeLessThanOrEqual(1);
+    },
+  );
 
   test("drag-collapse closes the panel and it can be reopened", async ({
     page,
@@ -329,47 +333,49 @@ async function openSavedReport(page: Page, panel: Locator, filename: string) {
   await panel.getByText(filename, { exact: true }).click();
 }
 
-test("the saved file selector shows the full filename on mobile", async ({
-  page,
-}) => {
-  await page.setViewportSize({ width: 320, height: 800 });
-  const panel = page.getByRole("dialog", { name: "Artifacts" });
-  await openSavedReport(page, panel, WEEKLY_REPORT_NAME);
-  const trigger = panel.getByRole("combobox");
-  await trigger.press("Enter");
+test(
+  "the saved file selector shows the full filename on mobile",
+  { tag: "@phone" },
+  async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 800 });
+    const panel = page.getByRole("dialog", { name: "Artifacts" });
+    await openSavedReport(page, panel, WEEKLY_REPORT_NAME);
+    const trigger = panel.getByRole("combobox");
+    await trigger.press("Enter");
 
-  const menu = page.getByRole("listbox");
-  await expect(menu).toBeInViewport({ ratio: 1 });
-  const option = menu.getByRole("option", {
-    name: WEEKLY_REPORT_NAME,
-    exact: true,
-  });
-  const label = option.getByText(WEEKLY_REPORT_NAME, { exact: true });
-  await expect
-    .poll(() =>
-      label.evaluate((element) => {
-        const bounds = element
-          .closest('[role="listbox"]')!
-          .getBoundingClientRect();
-        const text = document.createRange();
-        text.selectNodeContents(element);
-        const lines = Array.from(text.getClientRects());
-        return {
-          wrapped: new Set(lines.map((line) => line.top)).size > 1,
-          visible: lines.every(
-            (line) =>
-              line.left >= bounds.left &&
-              line.right <= bounds.right &&
-              line.top >= bounds.top &&
-              line.bottom <= bounds.bottom,
-          ),
-        };
-      }),
-    )
-    .toEqual({ wrapped: true, visible: true });
-  await menu.getByRole("option", { name: REPORT_NAME, exact: true }).click();
-  await expect(trigger).toHaveText(REPORT_NAME);
-});
+    const menu = page.getByRole("listbox");
+    await expect(menu).toBeInViewport({ ratio: 1 });
+    const option = menu.getByRole("option", {
+      name: WEEKLY_REPORT_NAME,
+      exact: true,
+    });
+    const label = option.getByText(WEEKLY_REPORT_NAME, { exact: true });
+    await expect
+      .poll(() =>
+        label.evaluate((element) => {
+          const bounds = element
+            .closest('[role="listbox"]')!
+            .getBoundingClientRect();
+          const text = document.createRange();
+          text.selectNodeContents(element);
+          const lines = Array.from(text.getClientRects());
+          return {
+            wrapped: new Set(lines.map((line) => line.top)).size > 1,
+            visible: lines.every(
+              (line) =>
+                line.left >= bounds.left &&
+                line.right <= bounds.right &&
+                line.top >= bounds.top &&
+                line.bottom <= bounds.bottom,
+            ),
+          };
+        }),
+      )
+      .toEqual({ wrapped: true, visible: true });
+    await menu.getByRole("option", { name: REPORT_NAME, exact: true }).click();
+    await expect(trigger).toHaveText(REPORT_NAME);
+  },
+);
 
 for (const resize of ["divider", "browser"] as const) {
   test(`long Markdown filenames stay clear of the controls when resizing the ${resize}`, async ({

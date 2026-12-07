@@ -46,51 +46,53 @@ for (const width of [360, 768, 1280]) {
     });
 
     for (const sharing of ["private", "shared"] as const) {
-      test(`${sharing} synth privacy text is unobstructed`, async ({
-        page,
-      }, testInfo) => {
-        await setupAgents(page, {
-          instance: agent({
-            name,
-            sharing,
-            ...(sharing === "private" ? { memory_enabled: false } : {}),
-          }),
-          messages: history,
-        });
-        await page.goto(`/workspace/chats/${MOCK_THREAD_ID}`);
-        const privacy = page.getByText(
-          sharing === "private"
-            ? `Only you can use ${name}. It can never be shared.`
-            : `Only the people in this conversation can read it. ${name} remembers what it learns here and may use it with anyone it is shared with, now or later.`,
-          { exact: true },
-        );
-        await expect(privacy).toBeVisible();
-        const clip = await lowerViewport(page);
-        await page.screenshot({
-          path: testInfo.outputPath("privacy.png"),
-          clip,
-          animations: "disabled",
-        });
-        const points = await privacy.evaluate((paragraph) => {
-          const range = document.createRange();
-          range.selectNodeContents(paragraph);
-          return [...range.getClientRects()].map(({ x, y, width, height }) =>
-            [0.15, 0.5, 0.85].flatMap((dy) =>
-              [0.1, 0.3, 0.5, 0.7, 0.9].map((dx) =>
-                paragraph.contains(
-                  document.elementFromPoint(x + dx * width, y + dy * height),
+      test(
+        `${sharing} synth privacy text is unobstructed`,
+        { tag: width === 360 ? "@phone" : [] },
+        async ({ page }, testInfo) => {
+          await setupAgents(page, {
+            instance: agent({
+              name,
+              sharing,
+              ...(sharing === "private" ? { memory_enabled: false } : {}),
+            }),
+            messages: history,
+          });
+          await page.goto(`/workspace/chats/${MOCK_THREAD_ID}`);
+          const privacy = page.getByText(
+            sharing === "private"
+              ? `Only you can use ${name}. It can never be shared.`
+              : `Only the people in this conversation can read it. ${name} remembers what it learns here and may use it with anyone it is shared with, now or later.`,
+            { exact: true },
+          );
+          await expect(privacy).toBeVisible();
+          const clip = await lowerViewport(page);
+          await page.screenshot({
+            path: testInfo.outputPath("privacy.png"),
+            clip,
+            animations: "disabled",
+          });
+          const points = await privacy.evaluate((paragraph) => {
+            const range = document.createRange();
+            range.selectNodeContents(paragraph);
+            return [...range.getClientRects()].map(({ x, y, width, height }) =>
+              [0.15, 0.5, 0.85].flatMap((dy) =>
+                [0.1, 0.3, 0.5, 0.7, 0.9].map((dx) =>
+                  paragraph.contains(
+                    document.elementFromPoint(x + dx * width, y + dy * height),
+                  ),
                 ),
               ),
-            ),
+            );
+          });
+          expect(points.length).toBeGreaterThanOrEqual(
+            sharing === "shared" ? 2 : 1,
           );
-        });
-        expect(points.length).toBeGreaterThanOrEqual(
-          sharing === "shared" ? 2 : 1,
-        );
-        expect(points.map((row) => row.filter(Boolean).length)).toEqual(
-          points.map((row) => row.length),
-        );
-      });
+          expect(points.map((row) => row.filter(Boolean).length)).toEqual(
+            points.map((row) => row.length),
+          );
+        },
+      );
     }
   });
 }

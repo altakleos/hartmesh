@@ -8,6 +8,10 @@ import {
   MOCK_RUN_ID,
   MOCK_THREAD_ID,
 } from "./utils/mock-api";
+import {
+  acceptStreamRequest,
+  connectRunStream,
+} from "./utils/run-stream-fixture";
 
 const STOPPED_TASK_PROMPT =
   "Investigate why the stopped subtask card should not remain running after reload.";
@@ -123,6 +127,7 @@ async function startRunningSubtaskStream() {
     invalid_tool_calls: [],
   };
   const server = createServer((request, response) => {
+    if (!acceptStreamRequest(request, response)) return;
     let body = "";
     request.on("data", (chunk: Buffer) => {
       body += chunk.toString();
@@ -188,11 +193,11 @@ async function startRunningSubtaskStream() {
         )
         .join("");
       response.writeHead(200, {
-        "Access-Control-Allow-Origin": "*",
         "Cache-Control": "no-cache",
         "Content-Type": "text/event-stream",
       });
-      response.write(frames);
+      // Send enough data for the browser to start consuming a held-open stream.
+      response.write(`: ${" ".repeat(4096)}\n\n${frames}`);
     });
   });
 
@@ -253,40 +258,43 @@ test.describe("Subtask card", () => {
     await expect(title).toBeVisible({ timeout: 15_000 });
     await expectSingleLineEllipsis(title);
   });
-  test("keeps the header inside the card on a 375px viewport", async ({
-    page,
-  }) => {
-    await page.setViewportSize({ width: 375, height: 800 });
-    mockLangGraphAPI(page, {
-      threads: [longSubtaskThread],
-    });
+  test(
+    "keeps the header inside the card on a 375px viewport",
+    { tag: "@phone" },
+    async ({ page }) => {
+      await page.setViewportSize({ width: 375, height: 800 });
+      mockLangGraphAPI(page, {
+        threads: [longSubtaskThread],
+      });
 
-    await page.goto(`/workspace/chats/${MOCK_THREAD_ID}`);
-    await page.reload();
+      await page.goto(`/workspace/chats/${MOCK_THREAD_ID}`);
+      await page.reload();
 
-    const title = page.getByTitle(LONG_TASK_PROMPT, { exact: true });
-    await expect(title).toBeVisible({ timeout: 15_000 });
+      const title = page.getByTitle(LONG_TASK_PROMPT, { exact: true });
+      await expect(title).toBeVisible({ timeout: 15_000 });
 
-    // The status cluster is shrinkable (`min-w-0`, per-item `truncate`), so a
-    // narrow card ellipsizes the cluster instead of collapsing the title to
-    // zero width and overflowing the row.
-    const row = title.locator(
-      "xpath=ancestor::div[contains(@class,'justify-between')][1]",
-    );
-    const rowMetrics = await row.evaluate((el) => ({
-      scrollWidth: el.scrollWidth,
-      clientWidth: el.clientWidth,
-    }));
-    expect(rowMetrics.scrollWidth).toBeLessThanOrEqual(rowMetrics.clientWidth);
-    await expectSingleLineEllipsis(title);
-  });
+      // The status cluster is shrinkable (`min-w-0`, per-item `truncate`), so a
+      // narrow card ellipsizes the cluster instead of collapsing the title to
+      // zero width and overflowing the row.
+      const row = title.locator(
+        "xpath=ancestor::div[contains(@class,'justify-between')][1]",
+      );
+      const rowMetrics = await row.evaluate((el) => ({
+        scrollWidth: el.scrollWidth,
+        clientWidth: el.clientWidth,
+      }));
+      expect(rowMetrics.scrollWidth).toBeLessThanOrEqual(
+        rowMetrics.clientWidth,
+      );
+      await expectSingleLineEllipsis(title);
+    },
+  );
   test("truncates a running task title with the shimmer inline", async ({
     page,
   }) => {
     const streamServer = await startRunningSubtaskStream();
-    mockLangGraphAPI(page, {
-      runStreamHandler: (route) => route.continue({ url: streamServer.url }),
-    });
+    mockLangGraphAPI(page);
+    await connectRunStream(page, streamServer.url);
 
     try {
       await page.goto("/workspace/chats/new");
@@ -309,49 +317,52 @@ test.describe("Subtask card", () => {
       await streamServer.close();
     }
   });
-  test("keeps a running card inside the row on a 375px viewport", async ({
-    page,
-  }) => {
-    await page.setViewportSize({ width: 375, height: 800 });
-    const streamServer = await startRunningSubtaskStream();
-    mockLangGraphAPI(page, {
-      runStreamHandler: (route) => route.continue({ url: streamServer.url }),
-    });
+  test(
+    "keeps a running card inside the row on a 375px viewport",
+    { tag: "@phone" },
+    async ({ page }) => {
+      await page.setViewportSize({ width: 375, height: 800 });
+      const streamServer = await startRunningSubtaskStream();
+      mockLangGraphAPI(page);
+      await connectRunStream(page, streamServer.url);
 
-    try {
-      await page.goto("/workspace/chats/new");
-      const textarea = page.getByPlaceholder(/how can i assist you/i);
-      await expect(textarea).toBeVisible({ timeout: 15_000 });
-      await textarea.fill("Run a subtask with a long status");
-      await textarea.press("Enter");
+      try {
+        await page.goto("/workspace/chats/new");
+        const textarea = page.getByPlaceholder(/how can i assist you/i);
+        await expect(textarea).toBeVisible({ timeout: 15_000 });
+        await textarea.fill("Run a subtask with a long status");
+        await textarea.press("Enter");
 
-      // The long `task_running` status pushes the right-hand cluster's
-      // max-content past the card width. The cluster must absorb that by
-      // ellipsizing (`min-w-0` on both wrappers + per-item `truncate`), not by
-      // pinning its width with `shrink-0` and overflowing the row; the title's
-      // `min-w-24` floor keeps it visible instead of collapsing to zero.
-      const status = page.getByText(LONG_RUNNING_STATUS, { exact: true });
-      await expect(status).toBeVisible({ timeout: 15_000 });
-      const title = page.getByTitle(LONG_TASK_PROMPT, { exact: true });
-      await expect(title).toBeVisible({ timeout: 15_000 });
-      await expectSingleLineEllipsis(title);
-      const pill = status.locator("xpath=..");
-      const row = status.locator(
-        "xpath=ancestor::div[contains(@class,'justify-between')][1]",
-      );
-      const metrics = await row.evaluate((el) => ({
-        scrollWidth: el.scrollWidth,
-        clientWidth: el.clientWidth,
-      }));
-      expect(metrics.scrollWidth).toBeLessThanOrEqual(metrics.clientWidth);
+        // The long `task_running` status pushes the right-hand cluster's
+        // max-content past the card width. The cluster must absorb that by
+        // ellipsizing (`min-w-0` on both wrappers + per-item `truncate`), not by
+        // pinning its width with `shrink-0` and overflowing the row; the title's
+        // `min-w-24` floor keeps it visible instead of collapsing to zero.
+        const status = page.getByText(LONG_RUNNING_STATUS, { exact: true });
+        await expect(status).toBeVisible({ timeout: 15_000 });
+        const title = page.getByTitle(LONG_TASK_PROMPT, { exact: true });
+        await expect(title).toBeVisible({ timeout: 15_000 });
+        await expectSingleLineEllipsis(title);
+        const pill = status.locator("xpath=..");
+        const row = status.locator(
+          "xpath=ancestor::div[contains(@class,'justify-between')][1]",
+        );
+        const metrics = await row.evaluate((el) => ({
+          scrollWidth: el.scrollWidth,
+          clientWidth: el.clientWidth,
+        }));
+        expect(metrics.scrollWidth).toBeLessThanOrEqual(metrics.clientWidth);
 
-      const pillMetrics = await pill.evaluate((el) => ({
-        scrollWidth: el.scrollWidth,
-        clientWidth: el.clientWidth,
-      }));
-      expect(pillMetrics.scrollWidth).toBeGreaterThan(pillMetrics.clientWidth);
-    } finally {
-      await streamServer.close();
-    }
-  });
+        const pillMetrics = await pill.evaluate((el) => ({
+          scrollWidth: el.scrollWidth,
+          clientWidth: el.clientWidth,
+        }));
+        expect(pillMetrics.scrollWidth).toBeGreaterThan(
+          pillMetrics.clientWidth,
+        );
+      } finally {
+        await streamServer.close();
+      }
+    },
+  );
 });

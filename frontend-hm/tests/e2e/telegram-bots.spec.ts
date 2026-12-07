@@ -838,35 +838,41 @@ test.describe("Telegram bots", () => {
     await expect(page).not.toHaveURL(/settings=/);
   });
 
-  test("a phone reaches every control of the section", async ({ page }) => {
-    const name = "customer-support-assistant";
-    await page.setViewportSize({ width: 390, height: 844 });
-    await mockTelegram(page, {
-      bots: [
-        bot(),
-        bot({
-          ...WAITING,
-          id: "link-b",
-          bot_id: 2,
-          agent_kind: "custom_agent",
-          agent_ref: name,
-          agent_name: name,
-          bot_name: name,
-          bot_username: "customersupportassis_x7q2_bot",
-        }),
-      ],
-    });
-    await page.goto(DEEP_LINK);
-    await expect(section(page)).toBeVisible();
-    const menu = page.getByRole("button", { name: strings.row.menu({ name }) });
-    await menu.scrollIntoViewIfNeeded();
-    const box = await menu.boundingBox();
-    expect(box!.x + box!.width).toBeLessThanOrEqual(390);
-    await menu.click();
-    await expect(
-      page.getByRole("menuitem", { name: strings.action.remove }),
-    ).toBeVisible();
-  });
+  test(
+    "a phone reaches every control of the section",
+    { tag: "@phone" },
+    async ({ page }) => {
+      const name = "customer-support-assistant";
+      await page.setViewportSize({ width: 390, height: 844 });
+      await mockTelegram(page, {
+        bots: [
+          bot(),
+          bot({
+            ...WAITING,
+            id: "link-b",
+            bot_id: 2,
+            agent_kind: "custom_agent",
+            agent_ref: name,
+            agent_name: name,
+            bot_name: name,
+            bot_username: "customersupportassis_x7q2_bot",
+          }),
+        ],
+      });
+      await page.goto(DEEP_LINK);
+      await expect(section(page)).toBeVisible();
+      const menu = page.getByRole("button", {
+        name: strings.row.menu({ name }),
+      });
+      await menu.scrollIntoViewIfNeeded();
+      const box = await menu.boundingBox();
+      expect(box!.x + box!.width).toBeLessThanOrEqual(390);
+      await menu.click();
+      await expect(
+        page.getByRole("menuitem", { name: strings.action.remove }),
+      ).toBeVisible();
+    },
+  );
 });
 
 const OWN_ID = "a".repeat(32);

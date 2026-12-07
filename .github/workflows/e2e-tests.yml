@@ -93,6 +93,7 @@ jobs:
         working-directory: frontend-hm
         run: >-
           pnpm exec playwright test
+          --project=chromium
           --shard=${{ matrix.shard }}/4
           --workers=1
           --reporter=github,html
@@ -128,5 +129,45 @@ jobs:
         if: ${{ !cancelled() }}
         with:
           name: playwright-report-${{ matrix.shard }}
+          path: frontend-hm/playwright-report/
+          retention-days: 7
+
+  browser-project:
+    name: ${{ matrix.project }}
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - project: chromium-phone
+            browser: chromium
+          - project: webkit-phone
+            browser: webkit
+          - project: webkit-desktop
+            browser: webkit
+    defaults:
+      run:
+        working-directory: frontend-hm
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: corepack enable
+      - run: corepack prepare pnpm@10.26.2 --activate
+      - run: pnpm install --frozen-lockfile
+      - name: Install Playwright ${{ matrix.browser }}
+        run: pnpm exec playwright install ${{ matrix.browser }} --with-deps
+      - name: Run ${{ matrix.project }}
+        run: pnpm exec playwright test --project=${{ matrix.project }} --reporter=github,html
+        env:
+          SKIP_ENV_VALIDATION: '1'
+      - name: Upload Playwright report
+        uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: playwright-report-${{ matrix.project }}
           path: frontend-hm/playwright-report/
           retention-days: 7
