@@ -11,7 +11,7 @@ export function AttentionNav({ enabled = true }: { enabled?: boolean }) {
   const query = useAttention("pending", 0, undefined, enabled);
   const { t } = useI18n();
   const path = usePathname();
-  const counts = !query.isError && query.data?.counts;
+  const counts = enabled && !query.isError && query.data?.counts;
   return (
     <SidebarMenuItem>
       <SidebarMenuButton

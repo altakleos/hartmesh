@@ -78,14 +78,15 @@ test("keeps Synths and Attention reachable while synths are held for another rea
   expect(screen.getByRole("link", { name: /Attention/ })).toBeDefined();
 });
 test.each(["loading", "unknown", "disabled"])(
-  "greys Synths out and hides Attention when %s",
+  "keeps Attention reachable without a count and greys Synths out when %s",
   (mode) => {
     state.agents.isLoading = mode === "loading";
     state.agents.known = mode !== "unknown";
     if (mode === "disabled") state.agents.enabled = false;
     show();
     expect(screen.queryByRole("link", { name: /Synths/ })).toBeNull();
-    expect(screen.queryByRole("link", { name: /Attention/ })).toBeNull();
+    expect(screen.getByRole("link", { name: "Attention" })).toBeDefined();
+    expect(screen.queryByLabelText("3 waiting for your reply")).toBeNull();
     expect(
       screen
         .getByRole("button", { name: /Synths/ })
