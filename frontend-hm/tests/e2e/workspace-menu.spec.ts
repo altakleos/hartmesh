@@ -114,16 +114,22 @@ test(
       .getByRole("link", { name: "Files", exact: true });
     await files.focus();
     await expect(files).toHaveCSS("outline-width", "2px");
-    const filesPage = await page.context().newPage();
-    mockLangGraphAPI(filesPage);
-    await filesPage.goto("/workspace/files");
-    await expect(filesPage.locator("#workspace-content")).toBeVisible();
-    await filesPage.keyboard.press("Tab");
+  },
+);
+
+test(
+  "the Files page starts at the content skip link",
+  { tag: "@phone" },
+  async ({ page }) => {
+    mockLangGraphAPI(page);
+    await page.goto("/workspace/files");
+    await expect(page.getByRole("heading", { name: "My files" })).toBeVisible();
+    await page.keyboard.press("Tab");
     await expect(
-      filesPage.getByRole("link", { name: "Skip to the content" }),
+      page.getByRole("link", { name: "Skip to the content" }),
     ).toBeFocused();
-    await filesPage.keyboard.press("Enter");
-    await expect(filesPage.locator("#workspace-content")).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page.locator("#workspace-content")).toBeFocused();
   },
 );
 
