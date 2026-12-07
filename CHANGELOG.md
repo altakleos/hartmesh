@@ -23,6 +23,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Add keyboard links to the composer or main content and give missing pages
   a title and an explanation.
 
+### Schema changes
+
+No database schema changes since v2.2.0+hartmesh.107.
+
 ## [2.2.0+hartmesh.107] - 2026-12-07
 
 ### Workspace
