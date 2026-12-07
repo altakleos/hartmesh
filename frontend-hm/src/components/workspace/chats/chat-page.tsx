@@ -587,7 +587,12 @@ export default function ChatPage() {
                 )}
               >
                 {!isMock && <SidebarTrigger />}
-                <div className="flex min-w-0 flex-1 items-center text-sm font-medium">
+                <div
+                  className={cn(
+                    "flex flex-1 items-center text-sm font-medium",
+                    binding ? "min-w-0" : "min-w-[min(50%,12rem)]",
+                  )}
+                >
                   {binding ? (
                     <ConversationAgentHeader
                       binding={binding}
@@ -634,7 +639,14 @@ export default function ChatPage() {
                     />
                   )}
                 </div>
-                <div className="flex min-w-0 items-center max-md:overflow-x-auto max-md:overscroll-x-contain max-md:py-0.5 max-md:[scrollbar-width:none] md:shrink-0 md:gap-2">
+                <div
+                  className={cn(
+                    "flex min-w-0 items-center max-md:py-0.5 md:gap-2",
+                    binding
+                      ? "max-md:overflow-x-auto max-md:overscroll-x-contain max-md:[scrollbar-width:none] md:shrink-0"
+                      : "overflow-x-auto overscroll-x-contain [scrollbar-width:none]",
+                  )}
+                >
                   {!isNewThread &&
                     !isMock &&
                     env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true" && (

@@ -720,6 +720,10 @@ input:is([type="checkbox"], [type="radio"]):not([aria-hidden="true"]) {
   [data-slot="dialog-content"] {
     max-width: 100%;
   }
+
+  [data-slot="sidebar-inset"] {
+    padding-bottom: var(--notice-space, 0px);
+  }
 }
 
 /* Draw the rounded action inside the rectangular hit area. */

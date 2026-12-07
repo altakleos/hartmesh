@@ -15,6 +15,7 @@ export type ThreadTitleProps = {
 };
 
 export function ThreadTitle({
+  className,
   threadId,
   thread,
   canonicalTitle,
@@ -31,5 +32,11 @@ export function ThreadTitle({
   if (!title) {
     return null;
   }
-  return <FlipDisplay uniqueKey={threadId}>{title}</FlipDisplay>;
+  return (
+    <FlipDisplay className={className} uniqueKey={threadId}>
+      <span className="block truncate" title={title}>
+        {title}
+      </span>
+    </FlipDisplay>
+  );
 }

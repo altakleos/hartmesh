@@ -12,6 +12,7 @@ async function installFixture(
     kind?: "native" | "passive";
     enabled?: boolean;
     broken?: boolean;
+    title?: string;
     label?: () => string;
     entryRevision?: () => string;
   } = {},
@@ -20,7 +21,7 @@ async function installFixture(
     threads: [
       {
         thread_id: THREAD,
-        title: "Summary sample",
+        title: options.title ?? "Summary sample",
         artifacts: [SOURCE, PDF],
         messages: [
           { type: "human", id: "human-summary", content: "Show the sample." },
@@ -102,6 +103,47 @@ async function installFixture(
   await page.goto(`/workspace/chats/${THREAD}`);
   await page.getByRole("log").getByText("sample.summary.json").first().click();
 }
+
+test(
+  "a conversation with a file keeps its title on one line",
+  { tag: "@phone" },
+  async ({ page, isMobile }) => {
+    await page.setViewportSize(
+      isMobile ? { width: 360, height: 640 } : { width: 1280, height: 800 },
+    );
+    const title = "Library orders for June";
+    await installFixture(page, { title });
+    await expect(
+      page.getByRole("heading", { name: "Installed summary" }),
+    ).toBeVisible();
+    if (isMobile) {
+      await page.keyboard.press("Escape");
+      await expect(
+        page.getByRole("dialog", { name: "Artifacts" }),
+      ).toBeHidden();
+    }
+    const label = page
+      .locator("header")
+      .getByText(title, { exact: true })
+      .last();
+    await expect(label).toBeVisible();
+    expect(
+      await label.evaluate((element) => {
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        const lines = Array.from(range.getClientRects());
+        const visible = element
+          .closest(".overflow-hidden")
+          ?.getBoundingClientRect();
+        return (
+          lines.length === 1 &&
+          !!visible &&
+          lines[0]!.right <= visible.right + 0.5
+        );
+      }),
+    ).toBe(true);
+  },
+);
 
 for (const kind of ["native", "passive"] as const) {
   test(`installed ${kind} presentation works in the production artifact panel`, async ({
