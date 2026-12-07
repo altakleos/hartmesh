@@ -11,6 +11,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { PeoplePicker } from "@/components/workspace/people-picker";
+import { PersonIdentity } from "@/components/workspace/person-identity";
 import { InstanceApiError, operationID } from "@/core/agent-instances/api";
 import { synthRefusal } from "@/core/agent-instances/refusals";
 import { handOver, type SynthView } from "@/core/agent-instances/synths";
@@ -108,8 +109,8 @@ export function HandOverDialog({
           onChange={setPerson}
         />
         {person && (
-          <div className="space-y-2 text-sm">
-            <p className="font-medium">{shown(person)}</p>
+          <div className="space-y-2 text-sm [overflow-wrap:anywhere]">
+            <PersonIdentity person={person} />
             <p>{copy.gets(shown(person), synth.name)}</p>
             {synth.before_upgrade && (
               <p>{copy.getsBeforeUpgrade(shown(person))}</p>

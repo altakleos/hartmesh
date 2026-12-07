@@ -10,10 +10,12 @@ from fastapi.testclient import TestClient
 from test_auth_me_permissions import _initialize_admin
 from test_auth_me_permissions import _setup_auth as _setup_auth
 from test_compose_account_seats import seated_accounts as seated_accounts
+from test_oidc_auth import _identity, _provider_config
 
 from app.gateway.auth import create_access_token
 from app.gateway.auth.accounts import AccountsCommand
 from app.gateway.auth.models import User
+from app.gateway.auth.user_provisioning import get_or_provision_oidc_user
 
 
 @pytest.mark.asyncio
@@ -73,6 +75,57 @@ def account_command(command, person):
 
     result = asyncio.run(AccountsCommand(get_user_repo(), tokens=None, schedules=None).run(command, account_id=str(person.id)))
     assert result["returncode"] == 0, result
+
+
+def test_provider_name_follows_sign_in_and_is_removed_when_the_seat_is_released(directory_client, caplog):
+    from app.gateway.deps import get_local_provider, get_user_repo
+
+    client, _config = directory_client
+    (colleague,) = people("colleague@example.com")
+    provider = get_local_provider()
+    directory_session = {"access_token": create_access_token(str(colleague.id))}
+    caplog.set_level("INFO", logger="app.gateway.auth.user_provisioning")
+
+    def sign_in(name):
+        result = asyncio.run(get_or_provision_oidc_user("keycloak", _provider_config(), _identity(name=name), provider))
+        return result["user"]
+
+    def directory_entry(person):
+        client.cookies.clear()
+        client.cookies.update(directory_session)
+        response = client.get("/api/v1/auth/users", params={"ids": str(person.id)})
+        assert response.status_code == 200, response.text
+        return response.json()["users"][0]
+
+    for claim, expected in [
+        ("  Morgan Field  ", "Morgan Field"),
+        ("a" * 201, "a" * 200),
+        ("Field\x00\ud800 Morgan", "Field Morgan"),
+        ("\t ", None),
+        (None, None),
+        ("Morgan Silva", "Morgan Silva"),
+    ]:
+        person = sign_in(claim)
+        client.cookies.clear()
+        client.cookies.set("access_token", create_access_token(str(person.id)))
+        response = client.get("/api/v1/auth/me")
+        assert response.status_code == 200, response.text
+        assert response.json()["name"] == expected
+        assert directory_entry(person)["name"] == expected
+    assert "Morgan Field" not in caplog.text and "Morgan Silva" not in caplog.text
+
+    assert client.get("/api/v1/auth/me").json()["name"] is None
+    assert directory_entry(colleague)["name"] is None
+    client.cookies.clear()
+    response = client.get("/api/v1/auth/users", params={"ids": str(person.id)})
+    assert response.status_code == 401
+    assert "Morgan Silva" not in response.text
+
+    account_command("disable", person)
+    account_command("release-seat", person)
+    released = asyncio.run(get_user_repo().get_user_by_id(str(person.id)))
+    assert released.released_at is not None and released.display_name is None
+    assert directory_entry(person)["name"] is None
 
 
 def test_query_returns_active_accounts_by_prefix_when_registration_is_closed(directory_client, monkeypatch):

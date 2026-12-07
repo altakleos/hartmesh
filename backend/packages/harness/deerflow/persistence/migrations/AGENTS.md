@@ -1,4 +1,7 @@
-Head `0061_synth_connection_grants` adds an empty personal grant table with cascading
+Head `0062_user_display_name` adds a nullable `users.display_name` without a
+backfill. Downgrade drops the column directly to preserve referencing rows.
+
+`0061_synth_connection_grants` adds an empty personal grant table with cascading
 references to synths and service connections. A rollback drops only the grants.
 
 `0060_connection_sign_in` adds four empty tables after

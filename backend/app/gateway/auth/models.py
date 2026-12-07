@@ -18,6 +18,7 @@ class User(BaseModel):
 
     id: UUID = Field(default_factory=uuid4, description="Primary key")
     email: EmailStr = Field(..., description="Unique email address")
+    display_name: str | None = Field(None, max_length=200, repr=False)
     password_hash: str | None = Field(None, description="bcrypt hash, nullable for OAuth users")
     # Plain string on purpose: the DB column is String(16) and the RBAC
     # provider accepts arbitrary configured role names (RFC #4063 gap 2 —
@@ -54,6 +55,7 @@ class UserResponse(BaseModel):
 
     id: str
     email: str
+    name: str | None = None
     system_role: str = Field(..., min_length=1)
     # No ``disabled`` flag: HartMesh refuses a disabled account at sign-in, so
     # every /me answer would report false, and the upstream admin user list

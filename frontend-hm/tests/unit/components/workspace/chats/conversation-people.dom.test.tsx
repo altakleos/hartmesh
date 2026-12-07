@@ -3,10 +3,28 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 
 const auth = rs.hoisted(() => ({
   id: "ana",
+  email: undefined as string | undefined,
+  name: null as string | null,
   permissions: ["threads:read", "threads:write"],
 }));
 rs.mock("@/core/auth/AuthProvider", () => ({
   useAuth: () => ({ user: auth }),
+}));
+const directory = rs.hoisted(
+  () =>
+    new Map<
+      string,
+      { id: string; email: string; name: string | null; active: boolean }
+    >(),
+);
+rs.mock("@/core/people/hooks", () => ({
+  usePeople: (ids: string[]) =>
+    new Map(
+      ids.map((id) => [
+        id,
+        { status: "ready", person: directory.get(id) ?? null },
+      ]),
+    ),
 }));
 const names = rs.hoisted(
   () =>
@@ -78,6 +96,9 @@ function open({
 const dialog = () => within(screen.getAllByRole("dialog").at(-1)!);
 beforeEach(() => {
   auth.id = "ana";
+  auth.email = undefined;
+  auth.name = null;
+  directory.clear();
   auth.permissions = [
     "agents:write",
     "threads:read",
@@ -124,6 +145,43 @@ test("lists who is in the conversation, the reader first, with who added them an
       .map((row) => row.textContent),
   ).toEqual([`You${copy.started}`, `Ben${copy.addedBy("You", "Nov 2, 2026")}`]);
 });
+test("names the reader and distinguishes people with the same name by address", () => {
+  auth.name = "Ana Reed";
+  auth.email = "ana@example.test";
+  directory.set("ben", {
+    id: "ben",
+    email: "ben@example.test",
+    name: "Sam Reed",
+    active: true,
+  });
+  directory.set("kim", {
+    id: "kim",
+    email: "kim@example.test",
+    name: "Sam Reed",
+    active: true,
+  });
+  directory.set("lee", {
+    id: "lee",
+    email: "lee-with-a-long-local-part@example.test",
+    name: null,
+    active: true,
+  });
+  open({
+    people: [ana, ben, { ...ben, user_id: "kim" }, { ...ben, user_id: "lee" }],
+  });
+  expect(dialog().getByText("Ana Reed", { exact: true })).toBeTruthy();
+  expect(dialog().getByText(auth.email, { exact: true })).toBeTruthy();
+  for (const email of ["ben@example.test", "kim@example.test"]) {
+    const row = dialog().getByText(email, { exact: true }).closest("li")!;
+    expect(within(row).getByText("Sam Reed", { exact: true })).toBeTruthy();
+  }
+  expect(
+    dialog().getAllByText("lee-with-a-long-local-part@example.test", {
+      exact: true,
+    }),
+  ).toHaveLength(1);
+});
+
 test("adds a person with access who is not in it yet, after saying what they will read", async () => {
   open();
   fireEvent.click(dialog().getByRole("button", { name: copy.add }));

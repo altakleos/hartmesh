@@ -11,6 +11,8 @@ import { useI18n } from "@/core/i18n/hooks";
 import { searchPeople, type Person } from "@/core/people/api";
 import { isIMEComposing } from "@/lib/ime";
 
+import { PersonIdentity } from "./person-identity";
+
 interface PeoplePickerProps {
   onChange: (person: Person) => void;
   value?: Person | null;
@@ -103,7 +105,12 @@ function Picker({
 
   const self: Person | null =
     includeSelf && user
-      ? { id: user.id, email: user.email, name: null, active: true }
+      ? {
+          id: user.id,
+          email: user.email,
+          name: user.name ?? null,
+          active: true,
+        }
       : null;
   const options = [
     ...(self ? [self] : []),
@@ -213,14 +220,13 @@ function Picker({
               className="hover:bg-muted aria-selected:bg-muted flex w-full flex-col rounded border p-2 text-left disabled:opacity-50"
               onClick={() => select(index)}
             >
-              <span>{isSelf ? t.people.you : name}</span>
-              {!isSelf && trimmed?.length && (
-                <span className="text-muted-foreground text-sm">
-                  {person.email}
-                </span>
+              {isSelf ? (
+                <span>{t.people.you}</span>
+              ) : (
+                <PersonIdentity person={person} />
               )}
               {already && (
-                <span className="text-muted-foreground text-sm">
+                <span className="text-muted-foreground text-sm [overflow-wrap:anywhere]">
                   {copy.alreadyHasAccess(name)}
                 </span>
               )}

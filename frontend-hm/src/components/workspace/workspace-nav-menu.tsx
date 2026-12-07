@@ -14,6 +14,7 @@ import {
   DropdownMenuContent,
   DropdownMenuGroup,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
@@ -23,25 +24,34 @@ import {
   SidebarMenuItem,
   useSidebar,
 } from "@/components/ui/sidebar";
+import { useAuth } from "@/core/auth/AuthProvider";
+import type { User } from "@/core/auth/types";
 import { useI18n } from "@/core/i18n/hooks";
 import { isStaticWebsiteOnly } from "@/core/static-mode";
 
 import { AccountExportDialog } from "./account-export-dialog";
 import { ConnectionAttention } from "./connections/attention";
+import { PersonIdentity } from "./person-identity";
 import { useSettingsDialog } from "./settings";
 
 function NavMenuButtonContent({
   isSidebarOpen,
+  user,
   t,
 }: {
   isSidebarOpen: boolean;
+  user: User | null;
   t: ReturnType<typeof useI18n>["t"];
 }) {
   return isSidebarOpen ? (
     <div className="text-muted-foreground flex w-full items-center gap-2 text-left text-sm">
-      <SettingsIcon className="size-4" />
-      <span>{t.workspace.settingsAndMore}</span>
-      <ChevronsUpDown className="text-muted-foreground ml-auto size-4" />
+      <SettingsIcon className="size-4 shrink-0" />
+      {user ? (
+        <PersonIdentity person={user} className="flex-1" />
+      ) : (
+        <span>{t.workspace.settingsAndMore}</span>
+      )}
+      <ChevronsUpDown className="text-muted-foreground ml-auto size-4 shrink-0" />
     </div>
   ) : (
     <div className="flex size-full items-center justify-center">
@@ -52,6 +62,7 @@ function NavMenuButtonContent({
 
 export function WorkspaceNavMenu() {
   const { openSettings } = useSettingsDialog();
+  const { user } = useAuth();
   const [mounted, setMounted] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const { open, isMobile } = useSidebar();
@@ -72,16 +83,28 @@ export function WorkspaceNavMenu() {
                 <SidebarMenuButton
                   size="lg"
                   aria-label={t.workspace.settingsAndMore}
-                  className="data-[state=open]:bg-sidebar-accent data-[state=open]:text-sidebar-accent-foreground"
+                  className="data-[state=open]:bg-sidebar-accent data-[state=open]:text-sidebar-accent-foreground h-auto min-h-12 group-data-[collapsible=icon]:min-h-0"
                 >
-                  <NavMenuButtonContent isSidebarOpen={isSidebarOpen} t={t} />
+                  <NavMenuButtonContent
+                    isSidebarOpen={isSidebarOpen}
+                    user={user}
+                    t={t}
+                  />
                 </SidebarMenuButton>
               </DropdownMenuTrigger>
               <DropdownMenuContent
-                className="w-(--radix-dropdown-menu-trigger-width) min-w-56 rounded-lg"
+                className="w-(--radix-dropdown-menu-trigger-width) max-w-(--radix-dropdown-menu-content-available-width) min-w-56 rounded-lg"
                 align="end"
                 sideOffset={4}
               >
+                {user && (
+                  <>
+                    <DropdownMenuLabel>
+                      <PersonIdentity person={user} />
+                    </DropdownMenuLabel>
+                    <DropdownMenuSeparator />
+                  </>
+                )}
                 <DropdownMenuGroup>
                   <DropdownMenuItem
                     onClick={() => {
@@ -112,8 +135,15 @@ export function WorkspaceNavMenu() {
               </DropdownMenuContent>
             </DropdownMenu>
           ) : (
-            <SidebarMenuButton size="lg" className="pointer-events-none">
-              <NavMenuButtonContent isSidebarOpen={isSidebarOpen} t={t} />
+            <SidebarMenuButton
+              size="lg"
+              className="pointer-events-none h-auto min-h-12 group-data-[collapsible=icon]:min-h-0"
+            >
+              <NavMenuButtonContent
+                isSidebarOpen={isSidebarOpen}
+                user={user}
+                t={t}
+              />
             </SidebarMenuButton>
           )}
         </SidebarMenuItem>

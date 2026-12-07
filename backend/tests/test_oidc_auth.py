@@ -247,6 +247,7 @@ async def test_oidc_auto_create_assigns_admin_role_from_configured_email():
         system_role="admin",
         oauth_issuer="https://issuer.example.com",
         last_sign_in_at=ANY,
+        display_name="Test User",
     )
 
 
@@ -360,6 +361,7 @@ async def test_oidc_auto_create_uses_normalized_email():
         system_role="user",
         oauth_issuer="https://issuer.example.com",
         last_sign_in_at=ANY,
+        display_name="Test User",
     )
 
 
@@ -1183,7 +1185,7 @@ async def test_oidc_userinfo_without_sub_cannot_make_a_first_login_an_admin():
         local_provider=local_provider,
     )
 
-    local_provider.create_oauth_user.assert_awaited_once_with(email="user@example.com", oauth_provider="keycloak", oauth_id="s1", system_role="user", oauth_issuer="https://issuer.example.com", last_sign_in_at=ANY)
+    local_provider.create_oauth_user.assert_awaited_once_with(email="user@example.com", oauth_provider="keycloak", oauth_id="s1", system_role="user", oauth_issuer="https://issuer.example.com", last_sign_in_at=ANY, display_name=None)
     assert result["created"] and result["user"].system_role == "user"
 
 

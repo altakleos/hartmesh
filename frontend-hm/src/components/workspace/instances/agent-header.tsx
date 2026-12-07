@@ -216,7 +216,7 @@ function HeaderContent({
               {shared ? synths.sharing.shared : synths.sharing.private}
             </Badge>
           </div>
-          <p>
+          <p className="[overflow-wrap:anywhere]">
             {owner
               ? synths.page.youOwn(instance.name)
               : ownerName === null

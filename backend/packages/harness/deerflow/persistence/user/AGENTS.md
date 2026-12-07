@@ -15,6 +15,8 @@ Local credential writes use `rehash_password` / `replace_password`, never a whol
 
 Password/rehash predicates exclude released seats; whole-user and sign-in writes
 lock a fresh row and reject `released_at`, including after a sign-in rollback.
+The nullable `users.display_name` is set at SSO creation and refreshed by the
+targeted sign-in write. Seat release clears it in the account transaction.
 Local disablement uses a private reserved issuer plus immutable account ID in
 `disabled_identities`, never email or synthetic OAuth linkage. Exclude that issuer
 from provider subject-only fallback. Issuer normalization is Python `issuer_key`;

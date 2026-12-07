@@ -13,6 +13,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { PeoplePicker } from "@/components/workspace/people-picker";
+import { PersonIdentity } from "@/components/workspace/person-identity";
 import {
   usePersonName,
   usePersonNames,
@@ -493,7 +494,7 @@ function AssignDialog({
               disabled={busy || unconfirmed}
               onChange={setPerson}
             />
-            {person && <p className="font-medium">{name}</p>}
+            {person && <PersonIdentity person={person} />}
             {list === "ownerless" ? (
               <div className="space-y-2 text-sm">
                 <p>{copy.assignGets}</p>

@@ -46,10 +46,11 @@ def test_auth_disabled_me_matches_the_frontend_synthetic_user(monkeypatch):
 
     assert response.status_code == 200
     payload = response.json()
-    assert set(payload) == {"id", "email", "system_role", "needs_setup", "oauth_provider", "permissions"}
-    assert {key: payload[key] for key in ("id", "email", "system_role", "needs_setup", "oauth_provider")} == {
+    assert set(payload) == {"id", "email", "name", "system_role", "needs_setup", "oauth_provider", "permissions"}
+    assert {key: payload[key] for key in ("id", "email", "name", "system_role", "needs_setup", "oauth_provider")} == {
         "id": "default",
         "email": "default@test.local",
+        "name": None,
         "system_role": "admin",
         "needs_setup": False,
         "oauth_provider": None,

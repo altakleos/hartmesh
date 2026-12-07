@@ -147,7 +147,14 @@ class LocalAuthProvider(AuthProvider):
         Returns whether the address followed; ``False`` also when another
         account took it between the caller's check and this write.
         """
-        return await self._repo.record_sign_in(str(user.id), system_role=user.system_role, oauth_issuer=user.oauth_issuer, last_sign_in_at=user.last_sign_in_at, email=email)
+        return await self._repo.record_sign_in(
+            str(user.id),
+            system_role=user.system_role,
+            oauth_issuer=user.oauth_issuer,
+            last_sign_in_at=user.last_sign_in_at,
+            email=email,
+            display_name=user.display_name,
+        )
 
     async def release_email(self, user_id: str, *, replacement: str) -> str | None:
         """Give up an account's address, recording what it held; ``None`` when there was nothing to release."""
@@ -165,6 +172,7 @@ class LocalAuthProvider(AuthProvider):
         system_role: str = "user",
         oauth_issuer: str | None = None,
         last_sign_in_at: datetime | None = None,
+        display_name: str | None = None,
     ) -> User:
         """Create a new user from an OAuth/OIDC login.
 
@@ -180,6 +188,7 @@ class LocalAuthProvider(AuthProvider):
         """
         user = User(
             email=email,
+            display_name=display_name,
             password_hash=None,
             system_role=system_role,
             needs_setup=False,
