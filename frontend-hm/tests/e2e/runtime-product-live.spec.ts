@@ -62,6 +62,7 @@ test("runtime identity across public entry and authenticated product information
   expect((await request.get("/api/features")).status()).toBe(401);
   expect((await request.get("/api/branding/logo")).status()).toBe(401);
 
+  await page.addInitScript(() => localStorage.setItem("theme", "system"));
   await page.goto("/login");
   await expect(
     page.getByRole("heading", { name: product, exact: true }),
@@ -91,6 +92,7 @@ test("runtime identity across public entry and authenticated product information
   if (provider) {
     for (const scheme of ["light", "dark"] as const) {
       await page.emulateMedia({ colorScheme: scheme });
+      await expect(page.locator("html")).toHaveCSS("color-scheme", scheme);
       await page.setViewportSize({ width: 390, height: 844 });
       await expect
         .poll(() =>
