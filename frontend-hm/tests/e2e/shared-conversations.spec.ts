@@ -392,6 +392,7 @@ for (const hasUndo of [true, false]) {
       await expect(dialog).toBeHidden();
       const notice = page.locator('[data-sonner-toast][data-removed="false"]');
       await expect(notice).toHaveCSS("background-color", "rgb(28, 27, 25)");
+      await expect(notice).toHaveCSS("opacity", "1");
       for (const glyph of ["[data-icon] svg", "[data-close-button] svg"]) {
         await expect(notice.locator(glyph)).toBeVisible();
         await expect(notice.locator(glyph)).toHaveCSS(
