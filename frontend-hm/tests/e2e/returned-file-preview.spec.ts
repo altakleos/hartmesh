@@ -61,11 +61,11 @@ async function tabTo(page: Page, target: Locator) {
     stops.push(
       await page.evaluate(() => {
         const node = document.activeElement;
+        if (!node || node === document.body) return "(document)";
         return (
-          node?.getAttribute("aria-label") ||
-          node?.textContent?.trim().slice(0, 50) ||
-          node?.tagName ||
-          "(document)"
+          node.getAttribute("aria-label") ??
+          node.textContent?.trim().slice(0, 50) ??
+          node.tagName
         );
       }),
     );
@@ -104,7 +104,7 @@ test("Tab opens returned files, Download stays separate, and closing restores fo
     await page.keyboard.press("Tab");
     const download = reply
       .locator('[data-slot="card"]')
-      .filter({ has: opener })
+      .filter({ has: page.getByRole("button", { name, exact: true }) })
       .getByRole("link", { name: "Download" });
     await expect(download).toBeFocused();
     const downloaded = page.waitForEvent("download");
