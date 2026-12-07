@@ -710,7 +710,14 @@ _ADD_USER_ADMIN_DETAIL = "Admin role required to add people"
 async def list_people(request: Request, response: Response, query: str | None = Query(None, min_length=2, max_length=320), ids: list[UserIdentifier] | None = Query(None), limit: int = Query(20, ge=1, le=50)):
     await get_current_user_from_request(request)
     response.headers["Cache-Control"] = "no-store"
-    return {"users": await lookup_people(query=query, ids=ids, limit=limit)}
+    response.headers["Referrer-Policy"] = "no-referrer"
+    try:
+        return {"users": await lookup_people(query=query, ids=ids, limit=limit)}
+    except HTTPException:
+        raise
+    except Exception as error:
+        logger.warning("Directory lookup failed (%s)", type(error).__name__)
+        raise HTTPException(503, "Directory lookup unavailable") from None
 
 
 @router.post("/users", response_model=AddedUserResponse, status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_session_source)])

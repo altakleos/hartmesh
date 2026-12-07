@@ -1,5 +1,6 @@
 """Session directory data; account identifiers never confer authority."""
 
+from bisect import insort
 from typing import Annotated
 
 from fastapi import HTTPException
@@ -7,6 +8,7 @@ from pydantic import AfterValidator
 
 from app.gateway.auth.mode import account_refusal, local_registration_open
 from app.gateway.deps import get_user_repo
+from deerflow.persistence.user.directory import folded_text
 from deerflow.spaces.contract import PrincipalRef
 from deerflow.utils.file_io import run_file_io
 
@@ -24,13 +26,20 @@ async def lookup_people(*, query: str | None, ids: list[str] | None, limit: int)
         raise HTTPException(400, "Give either query or ids")
     if ids is not None and len(ids) > 50:
         raise HTTPException(400, "At most 50 ids")
-    exact = await run_file_io(local_registration_open)
+    try:
+        exact = await run_file_io(local_registration_open)
+    except Exception:
+        exact = True
     if query is not None and not exact and len(query) > 64:
         raise HTTPException(400, "Search text is at most 64 characters")
+    # NUL cannot be stored on either supported installation's directory.
+    if query is not None and "\x00" in query:
+        return []
     repository = get_user_repo()
     if repository is None:
         return []
     people, seen, offset = [], set(), 0
+    ranked = []
     while True:
         users = await repository.lookup_users(query=query, ids=ids, exact=exact, offset=offset)
         active = await run_file_io(lambda: [account_refusal(user) is None for user in users])
@@ -38,10 +47,20 @@ async def lookup_people(*, query: str | None, ids: list[str] | None, limit: int)
             identity = str(user.id)
             if identity in seen or (ids is None and not live):
                 continue
-            people.append({"id": identity, "email": user.email, "name": user.display_name, "active": live})
+            person = {"id": identity, "email": user.email, "name": user.display_name, "active": live}
             seen.add(identity)
-            if ids is None and len(people) >= (1 if exact else limit):
-                return people
+            if ids is not None or exact:
+                people.append(person)
+                if ids is None:
+                    return people
+            else:
+                email = folded_text(user.email)
+                key = (user.display_name_search if user.display_name_search is not None else email, email, user.email, identity)
+                # Use the same Unicode ordering on both stores and keep only
+                # the best matching live accounts, even across candidate pages.
+                insort(ranked, (key, person))
+                if len(ranked) > limit:
+                    ranked.pop()
         if ids is not None or len(users) < 50:
-            return people
+            return people if ids is not None or exact else [person for _, person in ranked]
         offset += len(users)

@@ -454,3 +454,6 @@ turns by verified thread seed IDs. Bind continued upload paths to account, threa
 answerer. Retry the same transport request. A new answerer needs a new click.
 
 Settings → Connections and chat reconnect cards share the account- and role-scoped connection query in `src/core/connections/`. Only the workspace return handler consumes sign-in outcomes. Render returned service details as text. The administrator’s Add by address section retains the existing MCP configuration API.
+
+PeoplePicker follows the discovery mode for its hint, keyboard and debounce.
+Directory reads stay scoped to the active browser account and its permissions.

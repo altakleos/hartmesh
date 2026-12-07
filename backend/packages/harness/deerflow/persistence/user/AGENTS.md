@@ -31,3 +31,8 @@ terminal cancellation of pending/sending outbox rows share one transaction;
 reenabling never reopens them. PostgreSQL enqueue/patch lock preference rows in
 provider order; SQLite uses the enclosing writer transaction. Browser preference
 storage is unchanged. The app owns route auth, CSRF and stale-viewer checks.
+
+Account creation and sign-in write `display_name_search` alongside
+`display_name`. Seat release clears both. Keep the normalization in the
+backfill migration frozen. The normalized value is private account data
+and appears only in the account archive.

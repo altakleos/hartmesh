@@ -100,7 +100,10 @@ async def run_migrations_online() -> None:
 
         connect_args = build_asyncpg_connect_args(pg_schema)
 
-    connectable = create_async_engine(url, connect_args=connect_args)
+    from deerflow.persistence.logging import protect_database_logs
+
+    protect_database_logs()
+    connectable = create_async_engine(url, connect_args=connect_args, hide_parameters=True)
 
     # Cross-process bootstrap safety for SQLite: every connection alembic
     # opens needs a wide ``busy_timeout`` so that when another process holds

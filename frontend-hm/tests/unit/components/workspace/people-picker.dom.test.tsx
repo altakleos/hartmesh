@@ -228,3 +228,58 @@ test("retires an old search when the account changes and ignores its late result
   expect(screen.queryByRole("option", { name: /Lee/ })).toBeNull();
   expect(screen.getByRole<HTMLInputElement>("combobox").value).toBe("");
 });
+
+test.each([
+  [
+    "name_or_address",
+    "la",
+    "text",
+    "Type the beginning of your colleague's name or email address.",
+    "No colleague matches. Try the beginning of their email address.",
+  ],
+  [
+    "name_or_address",
+    "l@",
+    "text",
+    "Type the beginning of your colleague's name or email address.",
+    "No colleague matches.",
+  ],
+  [
+    "prefix",
+    "la",
+    "email",
+    "Type the beginning of your colleague's email address.",
+    "No colleague matches.",
+  ],
+  [
+    "exact",
+    "lee@example.com",
+    "email",
+    "Type your colleague's full email address, then press Find.",
+    "No one at your company has an account with that email address. Check the spelling, or ask an administrator to add the person.",
+  ],
+])(
+  "describes and configures the %s field for %s",
+  async (mode, text, keyboard, hint, empty) => {
+    state.mode = mode;
+    rs.mocked(searchPeople).mockResolvedValue({ users: [] });
+    render(tree({ label: "Choose a reader" }));
+    const field = screen.getByRole("combobox", { name: "Choose a reader" });
+    expect(field.getAttribute("aria-describedby")).toBe(
+      screen.getByText(hint).id,
+    );
+    expect(field.getAttribute("inputmode")).toBe(keyboard);
+    expect(field.getAttribute("autocapitalize")).toBe("none");
+    expect(field.getAttribute("autocorrect")).toBe("off");
+    expect(field.getAttribute("spellcheck")).toBe("false");
+    expect(
+      screen.getByRole("listbox", { name: "Choose a reader" }).children.length,
+    ).toBe(0);
+    fireEvent.change(field, { target: { value: text } });
+    if (mode === "exact")
+      fireEvent.click(screen.getByRole("button", { name: "Find" }));
+    expect((await screen.findByText(empty)).getAttribute("role")).toBe(
+      "status",
+    );
+  },
+);
