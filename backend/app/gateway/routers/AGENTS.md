@@ -89,6 +89,8 @@ compatibility. Create's default null binding proves nothing about actual binding
 `POST /api/threads/{id}/history` returns the newest checkpoint’s title/messages
 and rendered `artifacts`, `todos` and non-null `goal`. Keep the API channel
 serializer and explicit projection; expose no internal sandbox state. Omit absent/null goals; preserve empty lists.
+History and message pages project the stored run outcome on its last visible
+AI reply. Preserve the first accepted cancellation's actor and cache duration only.
 Admitted employee metadata and unpinned history can use a freshly proved empty
 root checkpoint. Preserve the binding and inspection, and materialize populated reads.
 

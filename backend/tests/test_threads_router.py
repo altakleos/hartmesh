@@ -2215,6 +2215,30 @@ def test_get_thread_history_associates_tool_messages_from_checkpoint_turn() -> N
     assert len(ai_messages) == 2
     assert "turn_duration" not in (ai_messages[0].get("additional_kwargs") or {})
     assert ai_messages[1]["additional_kwargs"]["turn_duration"] == 4
+    assert ai_messages[1]["additional_kwargs"]["turn_outcome"] == "finished"
+
+
+def test_history_uses_persisted_outcome_even_when_checkpoint_already_has_a_duration():
+    from deerflow.runtime import RunRecord
+
+    app, _store, checkpointer = _build_thread_app()
+    thread_id = "history-stopped-with-duration"
+    run_id = "stopped-run"
+    messages = [HumanMessage(id="ask", content="Draft a report"), AIMessage(id="partial", content="The report begins", additional_kwargs={"turn_duration": 8})]
+    asyncio.run(_write_checkpoint(checkpointer, thread_id, "checkpoint", messages, step=1, metadata={"run_durations": {run_id: 8}, "run_message_ids": {"partial": run_id}}))
+    record = RunRecord(run_id=run_id, thread_id=thread_id, assistant_id=None, status="interrupted", on_disconnect="cancel", cancel_actor_kind="requester")
+    load_runs = AsyncMock(return_value={run_id: record})
+    app.state.run_manager = SimpleNamespace(get_many_by_thread=load_runs)
+
+    with TestClient(app) as client:
+        response = client.post(f"/api/threads/{thread_id}/history", json={"limit": 10})
+
+    assert response.status_code == 200, response.text
+    details = response.json()[0]["values"]["messages"][-1]["additional_kwargs"]
+    assert details["turn_outcome"] == "stopped"
+    assert "turn_duration" not in details
+    assert load_runs.await_args.args == (thread_id, {run_id})
+    assert load_runs.await_count == 1
 
 
 def test_get_thread_history_fast_path_skips_runs_already_in_checkpoint_metadata() -> None:
@@ -3024,6 +3048,7 @@ def test_get_thread_history_injects_turn_duration_once_per_run() -> None:
 
     run_manager = AsyncMock()
     run_manager.list_by_thread = AsyncMock(return_value=[_run("run-1", 5), _run("run-2", 9)])
+    run_manager.get_many_by_thread.return_value = {}
     run_manager.reserve_thread_operation = _ThreadTestRunManager().reserve_thread_operation
     event_store = MagicMock()
     event_store.find_latest_ai_message_run_ids = AsyncMock(return_value={})
@@ -3050,7 +3075,7 @@ def test_stamp_turn_duration_recovers_from_non_mapping_additional_kwargs(caplog)
     with caplog.at_level("WARNING", logger="app.gateway.routers.thread_runs"):
         stamp_turn_duration_on_last_ai(messages, {"run-1": 4}, thread_id="thread-1")
 
-    assert messages[0]["additional_kwargs"] == {"turn_duration": 4}
+    assert messages[0]["additional_kwargs"] == {"turn_duration": 4, "turn_outcome": "finished"}
     assert any("thread thread-1" in record.message and "row seq 7" in record.message for record in caplog.records)
 
 

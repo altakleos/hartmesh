@@ -252,8 +252,26 @@ def compute_run_durations(runs) -> dict[str, int]:
     return durations
 
 
-def stamp_turn_duration_on_last_ai(messages, run_durations: dict[str, int], *, thread_id: str | None = None) -> None:
-    """Attach each run's elapsed seconds to that run's final visible AI message only.
+TurnOutcome = Literal["finished", "stopped", "interrupted", "running"]
+
+
+def compute_turn_outcomes(runs) -> dict[str, TurnOutcome]:
+    outcomes: dict[str, TurnOutcome] = {}
+    for run in runs:
+        if run.status in (RunStatus.pending, RunStatus.running):
+            outcome = "running"
+        elif run.status == RunStatus.interrupted and run.stop_reason is None and run.cancel_actor_kind in {"requester", "manager"}:
+            outcome = "stopped"
+        elif run.status in (RunStatus.error, RunStatus.timeout, RunStatus.interrupted):
+            outcome = "interrupted"
+        else:
+            outcome = "finished"
+        outcomes[run.run_id] = outcome
+    return outcomes
+
+
+def stamp_turn_duration_on_last_ai(messages, run_durations: dict[str, int], *, run_outcomes: Mapping[str, TurnOutcome] | None = None, thread_id: str | None = None) -> None:
+    """Attach run outcome and finished duration to its final visible AI message.
 
     ``turn_duration`` is the run's wall-clock lifetime (``compute_run_durations``),
     not model thinking time — it belongs to the run, not to individual messages.
@@ -273,10 +291,11 @@ def stamp_turn_duration_on_last_ai(messages, run_durations: dict[str, int], *, t
     thread metadata, not the ``messages`` channel, so no middleware message
     reaches a checkpoint's ``messages`` list to begin with.
     """
+    run_outcomes = run_outcomes or {}
     stamped: set[str] = set()
     for msg in reversed(messages):
         rid = msg.get("run_id")
-        if not rid or rid in stamped or rid not in run_durations:
+        if not rid or rid in stamped:
             continue
         content = msg.get("content")
         payload = content if isinstance(content, dict) else msg
@@ -310,7 +329,12 @@ def stamp_turn_duration_on_last_ai(messages, run_durations: dict[str, int], *, t
                 )
                 additional_kwargs = {}
             payload["additional_kwargs"] = additional_kwargs
-            additional_kwargs["turn_duration"] = run_durations[rid]
+            outcome = run_outcomes.get(rid, "finished")
+            additional_kwargs["turn_outcome"] = outcome
+            if outcome == "finished" and rid in run_durations:
+                additional_kwargs["turn_duration"] = run_durations[rid]
+            elif outcome != "finished":
+                additional_kwargs.pop("turn_duration", None)
             stamped.add(rid)
 
 
@@ -1567,8 +1591,7 @@ async def cancel_run(
     from app.gateway.agent_conversations import require_run_cancellation
 
     requested_by = await require_run_cancellation(request, record, action=action)
-    attribution = {"requested_by": requested_by} if requested_by is not None else {}
-    outcome = await run_mgr.cancel(run_id, action=action, **attribution)
+    outcome = await run_mgr.cancel(run_id, action=action, requested_by=requested_by or get_effective_user_id())
 
     # Success paths — the run was cancelled locally, durably requested from
     # a live owner, or taken over from a dead worker.
@@ -1672,8 +1695,7 @@ async def _stream_existing_run(
         from app.gateway.agent_conversations import require_run_cancellation
 
         requested_by = await require_run_cancellation(request, record, action=action)
-        attribution = {"requested_by": requested_by} if requested_by is not None else {}
-        outcome = await run_mgr.cancel(run_id, action=action, **attribution)
+        outcome = await run_mgr.cancel(run_id, action=action, requested_by=requested_by or get_effective_user_id())
         if outcome == CancelOutcome.taken_over:
             # The run was on another worker and is now marked ``error`` in the
             # store.  There is no local stream to drain — return immediately so
@@ -1817,8 +1839,7 @@ async def list_thread_messages(
     runs = await run_mgr.list_by_thread(thread_id, user_id=user_id)
     run_durations = compute_run_durations(runs)
 
-    if run_durations:
-        stamp_turn_duration_on_last_ai(messages, run_durations, thread_id=thread_id)
+    stamp_turn_duration_on_last_ai(messages, run_durations, run_outcomes=compute_turn_outcomes(runs), thread_id=thread_id)
 
     return hide_context(request, thread_id, messages)
 
@@ -1887,7 +1908,7 @@ async def _enrich_thread_message_page(
     # endpoints already use ``stamp_turn_duration_on_last_ai``; the page
     # endpoint was inlining the equivalent loop but stamping every AI row,
     # which #4163 fixed for the other paths and missed here.
-    stamp_turn_duration_on_last_ai(data, run_durations, thread_id=thread_id)
+    stamp_turn_duration_on_last_ai(data, run_durations, run_outcomes=compute_turn_outcomes(records.values()), thread_id=thread_id)
     return data
 
 
@@ -1966,10 +1987,8 @@ async def list_run_messages(
     if data:
         run_mgr = get_run_manager(request)
         record = await run_mgr.get(run_id)
-        if record:
-            durations = compute_run_durations([record])
-            if durations:
-                stamp_turn_duration_on_last_ai(data, durations, thread_id=thread_id)
+        records = [record] if record else []
+        stamp_turn_duration_on_last_ai(data, compute_run_durations(records), run_outcomes=compute_turn_outcomes(records), thread_id=thread_id)
 
     return {"data": hide_context(request, thread_id, data), "has_more": has_more}
 

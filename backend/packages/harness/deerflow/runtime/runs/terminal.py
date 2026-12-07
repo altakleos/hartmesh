@@ -231,6 +231,7 @@ async def _persist_terminal(manager, record, status, *, error=None, stop_reason=
                             record.status = RunStatus(source)
                             record.error = row.get("error")
                             record.stop_reason = row.get("stop_reason")
+                            record.cancel_actor_kind = row.get("cancel_actor_kind")
                             record.updated_at = row["updated_at"]
                             record.terminal_confirmed = True
                             _acknowledge_upstream_terminal(manager, record)
@@ -312,6 +313,7 @@ async def _persist_terminal(manager, record, status, *, error=None, stop_reason=
                             record.status = status
                             record.error = saved_error
                             record.stop_reason = saved_reason
+                            record.cancel_actor_kind = row.get("cancel_actor_kind")
                             if verdict is not None:
                                 record.goal_verdict = deepcopy(verdict)
                             record.updated_at = datetime.now(UTC).isoformat()

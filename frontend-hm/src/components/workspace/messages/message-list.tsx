@@ -60,7 +60,7 @@ import {
 import { importedFileReceipt } from "@/core/messages/imported-file";
 import {
   getMessageRunId,
-  getRunDurationDisplaysByGroupIndex,
+  getRunTurnResultsByGroupIndex,
 } from "@/core/messages/run-duration";
 import type { SentTurn } from "@/core/messages/sent-turn";
 import {
@@ -656,8 +656,8 @@ export function MessageList({
     previousTurnUsageStateRef.current = state;
     return state.byGroupIndex;
   }, [groupedMessages]);
-  const runDurationDisplaysByGroupIndex = useMemo(
-    () => getRunDurationDisplaysByGroupIndex(groupedMessages),
+  const runTurnResultsByGroupIndex = useMemo(
+    () => getRunTurnResultsByGroupIndex(groupedMessages),
     [groupedMessages],
   );
   const artifactArchiveCandidatesByGroupIndex = useMemo(
@@ -675,7 +675,7 @@ export function MessageList({
   useEffect(() => {
     setClientDurationsByGroupId((current) => {
       let next: Map<string, number> | undefined;
-      runDurationDisplaysByGroupIndex.forEach((displays, groupIndex) => {
+      runTurnResultsByGroupIndex.forEach((displays, groupIndex) => {
         const groupId = groupedMessages[groupIndex]?.id;
         if (displays.length === 0 || !groupId) {
           return;
@@ -689,7 +689,7 @@ export function MessageList({
       });
       return next ?? current;
     });
-  }, [groupedMessages, runDurationDisplaysByGroupIndex, threadId]);
+  }, [groupedMessages, runTurnResultsByGroupIndex, threadId]);
   const tokenDebugSteps = useMemo(
     () =>
       tokenUsageInlineMode === "step_debug"
@@ -1246,14 +1246,16 @@ export function MessageList({
     groupIndex: number,
     content: ReactNode,
   ) => {
-    const persistedDisplays = runDurationDisplaysByGroupIndex[groupIndex] ?? [];
+    const persistedResults = runTurnResultsByGroupIndex[groupIndex] ?? [];
     const clientDuration =
       !thread.error && group.id
         ? clientDurationsByGroupId.get(`${threadId}:${group.id}`)
         : undefined;
     const displays =
-      persistedDisplays.length > 0
-        ? persistedDisplays
+      persistedResults.length > 0
+        ? persistedResults.filter(
+            (result) => !result.outcome || result.outcome === "finished",
+          )
         : clientDuration !== undefined
           ? [
               {
@@ -1282,12 +1284,14 @@ export function MessageList({
         {additions && <ConversationNotices notices={additions} />}
         {content}
         {links}
-        {displays.map((display) => (
-          <RunDuration
-            key={display.runId}
-            durationSeconds={display.durationSeconds}
-          />
-        ))}
+        {displays.map((display) =>
+          display.durationSeconds === undefined ? null : (
+            <RunDuration
+              key={display.runId}
+              durationSeconds={display.durationSeconds}
+            />
+          ),
+        )}
       </div>
     );
   };

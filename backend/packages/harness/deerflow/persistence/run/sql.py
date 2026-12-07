@@ -235,7 +235,6 @@ class RunRepository(RunStore):
     def _row_to_dict(row: RunRow) -> dict[str, Any]:
         d = row.to_dict()
         # Remap JSON columns to match RunStore interface
-        d.pop("cancel_actor_kind", None)
         d["metadata"] = d.pop("metadata_json", {})
         d["kwargs"] = d.pop("kwargs_json", {})
         d["run_inputs"] = d.pop("run_inputs_json", None)
