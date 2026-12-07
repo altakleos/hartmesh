@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   text and control contrast in both themes.
 - Keep dialog actions reachable on short screens and restore keyboard focus
   when dialogs close. Leave notices with an action available until dismissed.
+- Keep conversation titles on one line and the mobile Send button reachable
+  while a notice is visible.
 - Open the workspace menu as a sheet on smaller screens and a 288 px column
   on larger screens. Give Recent chats its own scroll area and a retry action.
 - Show the signed-in account and its actions in the menu. Add a recovery page
