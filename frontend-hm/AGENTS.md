@@ -20,9 +20,8 @@ created as artifacts. Local MCP controls require effective delegation, remote
 preferences retain their existing behavior, and managed integration installation
 is provider-only. EN/ZH notices use configured provider links.
 
-Visible notice buttons can receive pointer input over a shared dialog or sheet.
-The content primitives exclude those buttons from outside dismissal and retain
-the dialog's focus handling.
+Dialog and Sheet let visible notice buttons receive pointer input without
+dismissing the surface or moving its focus.
 
 ## Project Overview
 
