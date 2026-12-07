@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import { MOCK_THREAD_ID, mockLangGraphAPI } from "./utils/mock-api";
+import { expectPressableTarget } from "./utils/pressable-target";
 
 // Real Chromium MediaRecorder, with a synthetic microphone. Only the remote
 // feature/transcription endpoints are replaced; no speech service is required.
@@ -314,3 +315,38 @@ test("mobile recording and cancel remain accessible in both themes", async ({
   await page.keyboard.press("Enter");
   await expect(page.getByTestId("voice-input-status")).toBeHidden();
 });
+
+for (const [width, touch, minimum] of [
+  [360, true, 44],
+  [1280, true, 44],
+  [1280, false, 32],
+] as const) {
+  test.describe(`voice targets at ${width}px with ${touch ? "touch" : "pointer"}`, () => {
+    test.use({
+      viewport: { width, height: width === 360 ? 640 : 800 },
+      hasTouch: touch,
+      isMobile: touch,
+    });
+
+    test(
+      "record and cancel reach their corners",
+      { tag: width === 360 ? "@phone" : [] },
+      async ({ page }) => {
+        await configure(page);
+        await page.goto("/workspace/chats/new");
+        expect(
+          await page.evaluate(() => matchMedia("(pointer: coarse)").matches),
+        ).toBe(touch);
+        await expectPressableTarget(
+          page.getByTestId("voice-transcription-button"),
+          minimum,
+        );
+        await startRecording(page);
+        const cancel = page.getByRole("button", { name: "Cancel voice input" });
+        await expectPressableTarget(cancel, minimum);
+        await cancel.click();
+        await expect(cancel).toBeHidden();
+      },
+    );
+  });
+}

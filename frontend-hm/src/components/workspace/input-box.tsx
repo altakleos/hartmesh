@@ -2885,14 +2885,14 @@ export function InputBox({
           {polishingInput && (
             <div
               aria-live="polite"
-              className="text-primary bg-primary/10 border-primary/20 relative z-30 flex h-7 items-center gap-1.5 rounded-full border py-0 pr-1 pl-2.5 text-xs font-medium"
+              className="text-primary bg-primary/10 border-primary/20 relative z-30 flex min-h-(--control-target-size) items-center gap-1.5 rounded-full border py-0 pr-1 pl-2.5 text-xs font-medium"
               role="status"
             >
               <Loader2Icon className="size-3 animate-spin" />
               {t.inputBox.inputPolishing}
               <button
                 aria-label={t.inputBox.inputPolishCancel}
-                className="hover:bg-primary/20 focus-visible:ring-primary/40 -mr-0.5 ml-0.5 flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-full transition-colors focus-visible:ring-2 focus-visible:outline-none"
+                className="hover:bg-primary/20 focus-visible:ring-primary/40 control-target -mr-0.5 ml-0.5 flex shrink-0 cursor-pointer items-center justify-center rounded-full transition-colors focus-visible:ring-2 focus-visible:outline-none"
                 data-testid="cancel-polish-input-button"
                 onClick={abortInputPolishRequest}
                 type="button"
@@ -3377,7 +3377,7 @@ export function InputBox({
                 </PromptInputActionMenu>
               )}
           </PromptInputTools>
-          <PromptInputTools className="min-w-0 justify-end">
+          <PromptInputTools className="min-w-0 flex-wrap justify-end">
             {goalObjectiveCounter && (
               <span
                 aria-label={t.inputBox.goalLengthCounter

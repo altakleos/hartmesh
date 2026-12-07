@@ -1,0 +1,389 @@
+import { expect, test, type Page } from "@playwright/test";
+
+import {
+  AGENT_ID,
+  setupAgents,
+} from "../e2e-real-backend/utils/compose-agents";
+
+import { mockLangGraphAPI, MOCK_THREAD_ID } from "./utils/mock-api";
+import { expectPressableTarget } from "./utils/pressable-target";
+import { sharedControlsMarkup } from "./utils/shared-controls";
+
+const targetControls = [
+  "button",
+  "a[href]",
+  "input:not([type=hidden]):not([aria-hidden=true])",
+  "textarea",
+  '[role="button"]',
+  '[role="combobox"]',
+  '[role="menuitem"]',
+  '[role="option"]',
+  '[role="tab"]',
+].join(",");
+
+async function measureScreen(page: Page) {
+  return page.evaluate((selector) => {
+    const small: string[] = [];
+    const centers: { label: string; x: number; y: number }[] = [];
+    const controls = Array.from(
+      document.querySelectorAll<HTMLElement>(selector),
+    );
+    for (const control of controls) {
+      if (
+        control.closest('[aria-hidden="true"], [inert]') ||
+        control.matches(":disabled, [aria-disabled=true]") ||
+        (control.matches("a") && control.closest("p"))
+      )
+        continue;
+      const rect = control.getBoundingClientRect();
+      if (!rect.width || !rect.height) continue;
+      const center = document.elementFromPoint(
+        rect.left + rect.width / 2,
+        rect.top + rect.height / 2,
+      );
+      if (!control.contains(center)) continue;
+      const size = 23;
+      const hits = [-size / 2, size / 2].every((x) =>
+        [-size / 2, size / 2].every((y) =>
+          control.contains(
+            document.elementFromPoint(
+              rect.left + rect.width / 2 + x,
+              rect.top + rect.height / 2 + y,
+            ),
+          ),
+        ),
+      );
+      const name =
+        control.getAttribute("aria-label") ??
+        control.getAttribute("title") ??
+        control.getAttribute("placeholder") ??
+        control.textContent?.trim().slice(0, 70);
+      const label = `${control.dataset.slot ?? control.tagName} · ${name?.trim() ?? ""}`;
+      if (!hits) {
+        small.push(
+          `${label} (${Math.round(rect.width)} × ${Math.round(rect.height)})`,
+        );
+      }
+      if (
+        control.matches(
+          '.control-target,input[type="checkbox"],input[type="radio"]',
+        )
+      ) {
+        centers.push({
+          label,
+          x: rect.left + rect.width / 2,
+          y: rect.top + rect.height / 2,
+        });
+      }
+    }
+    const overlaps = centers.flatMap((first, index) =>
+      centers
+        .slice(index + 1)
+        .filter(
+          (second) =>
+            Math.abs(first.x - second.x) < 43.99 &&
+            Math.abs(first.y - second.y) < 43.99,
+        )
+        .map((second) => [first.label, second.label]),
+    );
+    return {
+      width: document.documentElement.scrollWidth,
+      below24: small,
+      overlaps,
+    };
+  }, targetControls);
+}
+
+for (const { width, touch, minimum } of [
+  { width: 360, touch: true, minimum: 44 },
+  { width: 1280, touch: true, minimum: 44 },
+  { width: 1280, touch: false, minimum: 32 },
+]) {
+  test.describe(`control targets at ${width}px with ${touch ? "touch" : "a fine pointer"}`, () => {
+    test.use({
+      viewport: { width, height: width === 360 ? 640 : 800 },
+      hasTouch: touch,
+      isMobile: touch,
+      reducedMotion: "reduce",
+    });
+
+    test(
+      "shared control variants reach their corners",
+      { tag: width === 360 ? "@phone" : [] },
+      async ({ page }) => {
+        mockLangGraphAPI(page);
+        await page.goto("/workspace/chats/new");
+        const styles = await page
+          .locator('link[rel="stylesheet"], style')
+          .evaluateAll((nodes) => nodes.map((node) => node.outerHTML).join(""));
+        const markup = sharedControlsMarkup();
+        await page.route("**/test-controls", (route) =>
+          route.fulfill({
+            contentType: "text/html",
+            body: `<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">${styles}</head><body>${markup}</body></html>`,
+          }),
+        );
+        await page.goto("/test-controls");
+        expect(
+          await page.evaluate(() => matchMedia("(pointer: coarse)").matches),
+        ).toBe(touch);
+        const controls = page.locator(targetControls);
+        for (const control of await controls.all()) {
+          await expectPressableTarget(control, minimum);
+        }
+        if (!touch) {
+          for (const [name, height] of [
+            ["Button default", 36],
+            ["Button sm", 32],
+            ["Button lg", 40],
+            ["Button icon", 36],
+            ["Button icon-sm", 32],
+            ["Button icon-lg", 40],
+            ["Input", 36],
+            ["Select default", 36],
+            ["Select small", 32],
+            ["Toggle default", 36],
+            ["Toggle sm", 32],
+            ["Toggle lg", 40],
+            ["Input group sm", 32],
+            ["Input group icon-sm", 32],
+            ["Sidebar input", 32],
+          ] as const) {
+            await expect(page.getByLabel(name, { exact: true })).toHaveCSS(
+              "height",
+              `${height}px`,
+            );
+          }
+          await expect(
+            page.getByRole("button", { name: "Entry lg", exact: true }),
+          ).toHaveCSS("height", "48px");
+        }
+      },
+    );
+
+    test(
+      "composer, sidebar, menu and modal controls reach their corners",
+      { tag: width === 360 ? "@phone" : [] },
+      async ({ page }) => {
+        mockLangGraphAPI(page);
+        await page.goto("/workspace/chats/new");
+        expect(
+          await page.evaluate(() => matchMedia("(pointer: coarse)").matches),
+        ).toBe(touch);
+        const composer = page.getByRole("textbox").first();
+        await composer.fill(
+          "A first line\nA second line\nA third line\nA fourth line",
+        );
+        const attach = page.getByRole("button", { name: "Add attachments" });
+        const send = page.getByRole("button", { name: "Send", exact: true });
+        for (const control of [attach, send]) {
+          await expect(control).toBeInViewport({ ratio: 1 });
+          await expectPressableTarget(control, minimum);
+        }
+        await attach.click();
+        const file = page.getByRole("menuitem", {
+          name: "Upload from device",
+        });
+        await expectPressableTarget(file, minimum);
+        const picker = page.waitForEvent("filechooser");
+        await file.click();
+        await (
+          await picker
+        ).setFiles({
+          name: "notes.txt",
+          mimeType: "text/plain",
+          buffer: Buffer.from("Example notes"),
+        });
+        await expect(file).toBeHidden();
+        const remove = page.getByRole("button", { name: "Remove attachment" });
+        await expectPressableTarget(remove, minimum);
+        await remove.click();
+        const model = page.getByRole("button", { name: "Synthetic model" });
+        await expectPressableTarget(model, minimum);
+        await model.click();
+        const option = page.locator('[data-slot="command-item"]').first();
+        await expectPressableTarget(option, minimum);
+        await option.click();
+
+        const trigger = page
+          .locator('[data-sidebar="trigger"]:visible')
+          .first();
+        await expectPressableTarget(trigger, minimum);
+        if (width === 360) await trigger.click();
+        const newChat = page.getByRole("link", {
+          name: "New chat",
+          exact: true,
+        });
+        await expectPressableTarget(newChat, minimum);
+        const footer = page.getByRole("button", { name: "Settings and more" });
+        await expectPressableTarget(footer, minimum);
+        await footer.click();
+        const open = page.getByRole("menuitem", {
+          name: "Settings",
+          exact: true,
+        });
+        await expectPressableTarget(open, minimum);
+        await open.click();
+        const settings = page.getByRole("dialog", { name: "Settings" });
+        await expectPressableTarget(
+          settings.getByRole("button", { name: "Close", exact: true }),
+          minimum,
+        );
+        await settings
+          .getByRole("button", { name: "Appearance", exact: true })
+          .click();
+        const language = settings.getByRole("combobox");
+        await expectPressableTarget(language, minimum);
+        await language.click();
+        const english = page.getByRole("option", {
+          name: "English",
+          exact: true,
+        });
+        await expectPressableTarget(english, minimum);
+        await english.click();
+        await expect
+          .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+          .toBeLessThanOrEqual(width);
+      },
+    );
+
+    test(
+      "pressable sheet close and polish cancellation",
+      { tag: width === 360 ? "@phone" : [] },
+      async ({ page }) => {
+        mockLangGraphAPI(page, {
+          features: { mcpTasksEnabled: true },
+          threads: [
+            { thread_id: MOCK_THREAD_ID, title: "Example conversation" },
+          ],
+        });
+        await page.goto(`/workspace/chats/${MOCK_THREAD_ID}`);
+        await page.getByTestId("background-tasks-trigger").click();
+        const sheet = page.locator('[data-slot="sheet-content"]');
+        const close = sheet.getByRole("button", { name: "Close", exact: true });
+        await expectPressableTarget(close, minimum);
+        await close.click();
+        await expect(sheet).toBeHidden();
+
+        let finish!: () => void;
+        const held = new Promise<void>((resolve) => {
+          finish = resolve;
+        });
+        await page.route("**/api/input-polish", async (route) => {
+          await held;
+          await route.fulfill({
+            json: { rewritten_text: "Prepare example notes.", changed: true },
+          });
+        });
+        try {
+          await page.getByRole("textbox").first().fill("Prepare notes");
+          await page.getByTestId("polish-input-button").click();
+          const cancel = page.getByTestId("cancel-polish-input-button");
+          await expectPressableTarget(cancel, minimum);
+          await cancel.click();
+          await expect(cancel).toBeHidden();
+        } finally {
+          finish();
+        }
+      },
+    );
+  });
+}
+
+test.describe("360px workspace layout", () => {
+  test.use({
+    viewport: { width: 360, height: 640 },
+    hasTouch: true,
+    isMobile: true,
+    reducedMotion: "reduce",
+  });
+
+  test(
+    "workspace destinations have no sideways document scroll",
+    { tag: "@phone" },
+    async ({ page }, info) => {
+      await setupAgents(page);
+      const screens = [
+        ["/workspace/chats/new", page.getByRole("textbox").first()],
+        ["/workspace/files", page.getByRole("heading", { name: "My files" })],
+        [
+          "/workspace/synths",
+          page.getByRole("heading", { name: "Synths", exact: true }),
+        ],
+        [
+          `/workspace/instances?instance=${AGENT_ID}`,
+          page.getByText("Researcher", { exact: true }).first(),
+        ],
+        [
+          "/workspace/attention",
+          page.getByRole("heading", { name: "Attention" }),
+        ],
+        [
+          "/workspace/scheduled-tasks",
+          page.getByRole("heading", { name: "Scheduled tasks" }),
+        ],
+      ] as const;
+      const measurements: Record<
+        string,
+        Awaited<ReturnType<typeof measureScreen>>
+      > = {};
+      for (const [path, ready] of screens) {
+        await page.goto(path);
+        await expect(ready).toBeVisible();
+        measurements[path] = await measureScreen(page);
+      }
+      mockLangGraphAPI(page, {
+        threads: [
+          {
+            thread_id: MOCK_THREAD_ID,
+            title: "Example conversation",
+            messages: [
+              { type: "human", id: "question", content: "What is ready?" },
+              {
+                type: "ai",
+                id: "answer",
+                content: "The example reply is ready.",
+              },
+            ],
+          },
+        ],
+      });
+      await page.goto(`/workspace/chats/${MOCK_THREAD_ID}`);
+      await expect(page.getByText("The example reply is ready.")).toBeVisible();
+      measurements["Chat with a reply"] = await measureScreen(page);
+      await page.locator('[data-sidebar="trigger"]:visible').first().click();
+      await expect(
+        page.getByRole("link", { name: "New chat", exact: true }),
+      ).toBeVisible();
+      measurements["Open sidebar"] = await measureScreen(page);
+      await page.getByRole("button", { name: "Settings and more" }).click();
+      await page
+        .getByRole("menuitem", { name: "Settings", exact: true })
+        .click();
+      const settings = page.getByRole("dialog", { name: "Settings" });
+      const sections = settings.getByRole("navigation").getByRole("button");
+      await expect(sections.first()).toBeVisible();
+      for (const section of await sections.all()) {
+        const name = (await section.textContent())!.trim();
+        await section.click();
+        measurements[`Settings · ${name}`] = await measureScreen(page);
+      }
+      await info.attach("workspace-control-measurements", {
+        body: JSON.stringify(measurements, null, 2),
+        contentType: "application/json",
+      });
+      expect(
+        Object.fromEntries(
+          Object.entries(measurements).filter(
+            ([, value]) => value.overlaps.length > 0,
+          ),
+        ),
+      ).toEqual({});
+      expect(
+        Object.fromEntries(
+          Object.entries(measurements).filter(([, value]) => value.width > 360),
+        ),
+      ).toEqual({});
+    },
+  );
+});
