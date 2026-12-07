@@ -103,7 +103,7 @@ test("each reason disables the controls with its sentence and shows no server te
       await expect(entry).toHaveAttribute("aria-describedby", /.+/);
       if (reason === "agents-none")
         await expect(entry).toHaveAttribute("aria-disabled", "true");
-      else await expect(entry.locator("svg.text-amber-600")).toBeVisible();
+      else await expect(entry.locator("svg.text-warn")).toBeVisible();
     }
     if (reason === "operator-hold")
       await expect(
