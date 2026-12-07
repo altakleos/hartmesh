@@ -133,6 +133,41 @@ test(
   },
 );
 
+for (const { path, field, destination, label } of [
+  {
+    path: "/workspace/chats",
+    field: 'input[type="search"]',
+    destination: "#workspace-content",
+    label: "Skip to the content",
+  },
+  {
+    path: "/workspace/agents/new",
+    field: 'input[placeholder="e.g. code-reviewer"]',
+    destination: "#workspace-content",
+    label: "Skip to the content",
+  },
+  {
+    path: "/workspace/agents/test-agent/chats/new",
+    field: "[data-message-box]",
+    destination: "[data-message-box]",
+    label: "Skip to the message box",
+  },
+]) {
+  test(
+    `the skip link precedes the first field on ${path}`,
+    { tag: "@phone" },
+    async ({ page }) => {
+      mockLangGraphAPI(page, { agents: [{ name: "test-agent" }] });
+      await page.goto(path);
+      await expect(page.locator(field).first()).toBeVisible();
+      await page.keyboard.press("Tab");
+      await expect(page.getByRole("link", { name: label })).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect(page.locator(destination).first()).toBeFocused();
+    },
+  );
+}
+
 test(
   "recent chats distinguish empty and failed lists and can retry",
   { tag: "@phone" },
