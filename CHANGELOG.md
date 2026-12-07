@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.2.0+hartmesh.108] - 2026-12-07
+
+### Workspace
+
+- Default to light mode and keep the selected theme across visits. Improve
+  text and control contrast in both themes.
+- Keep dialog actions reachable on short screens and restore keyboard focus
+  when dialogs close. Leave notices with an action available until dismissed.
+- Open the workspace menu as a sheet on smaller screens and a 288 px column
+  on larger screens. Give Recent chats its own scroll area and a retry action.
+- Show the signed-in account and its actions in the menu. Add a recovery page
+  with automatic retry, immediate retry and local sign-out when the server
+  is away.
+- Add keyboard links to the composer or main content and give missing pages
+  a title and an explanation.
+
 ## [2.2.0+hartmesh.107] - 2026-12-07
 
 ### Workspace
