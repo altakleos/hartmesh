@@ -54,3 +54,9 @@ describe.each([":root", ".dark"])("interface token contrast in %s", (theme) => {
     });
   }
 });
+
+test("the shared native field rule preserves the 16px floor", () => {
+  expect(css.replaceAll(/\s+/g, " ")).toMatch(
+    /:is\(\s*input:not\(\[type="checkbox"\], \[type="radio"\]\), select, textarea, \[contenteditable="true"\]\s*\)\s*\{\s*font-size:\s*max\(1rem, 1em\)/s,
+  );
+});

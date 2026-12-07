@@ -1108,7 +1108,10 @@ for (const { width, height } of [
 
       await page.keyboard.press("Escape");
       await expect(trigger).toBeFocused();
-      if (width === 360 && await page.evaluate(() => navigator.maxTouchPoints > 0)) {
+      if (
+        width === 360 &&
+        (await page.evaluate(() => navigator.maxTouchPoints > 0))
+      ) {
         await trigger.tap();
         await dialog.getByRole("button", { name: "Close", exact: true }).tap();
         await expect(trigger).toBeFocused();
