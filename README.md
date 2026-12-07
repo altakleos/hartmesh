@@ -358,6 +358,7 @@ you can inspect. If the current Home listing is busy or unavailable, use Locatio
 to leave it. In search results, **Open containing folder** shows the file alongside
 its siblings. Back restores the search and focuses the result's folder button.
 **More actions** shows the full path, current audience, and available actions.
+You can use **Undo** from a sharing notice while those details are still open.
 The address preserves your folder. Agent searches filter the current folder.
 The browser tab and breadcrumb say **Files** in both My files and Company shared.
 On supported Gateways, opening either location loads the current

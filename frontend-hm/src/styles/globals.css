@@ -434,3 +434,19 @@ html.dark .shiki span {
   --container-width-md: calc(var(--spacing) * 204);
   --container-width-lg: calc(var(--spacing) * 256);
 }
+
+/* Radix disables outside pointer input on the body while a modal is open.
+ * Only the buttons in notices that Sonner is displaying can opt back in. */
+body:has(
+    :is(
+      [data-slot="dialog-content"],
+      [data-slot="sheet-content"]
+    )[data-state="open"]
+  )
+  [data-sonner-toast][data-mounted="true"][data-visible="true"][data-removed="false"]:is(
+    [data-front="true"],
+    [data-expanded="true"]
+  )
+  button:enabled {
+  pointer-events: auto;
+}

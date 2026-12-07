@@ -364,6 +364,60 @@ test("Undo uses the original confirmed created copy and its actual destination",
   });
 });
 
+for (const width of [360, 1280]) {
+  test.describe(`notice above file details at ${width}px`, () => {
+    test.use({
+      viewport: { width, height: width === 360 ? 640 : 800 },
+      hasTouch: width === 360,
+    });
+
+    test("Undo leaves the details open", async ({ page }) => {
+      const entry = await managedShared(page);
+      const revision = "3".repeat(64),
+        removals: unknown[] = [];
+      await page.route("**/api/shared/publish", (route) =>
+        route.fulfill({ status: 201, json: { ...entry, revision } }),
+      );
+      await page.route("**/api/file-browser/v1/shared/remove", (route) => {
+        removals.push(route.request().postDataJSON());
+        return route.fulfill({ status: 204 });
+      });
+      await page.goto("/workspace/files?view=browser");
+      await page
+        .getByRole("button", { name: "More actions for report.txt" })
+        .click();
+      const details = page.getByRole("dialog", { name: "report.txt" });
+      const share = details.getByRole("button", {
+        name: "Share with everyone",
+      });
+      await share.click();
+      const undo = page
+        .locator("[data-sonner-toast] button")
+        .filter({ hasText: /^Undo$/ });
+      await expect(undo).toBeVisible();
+      await expect(undo).toHaveCSS("pointer-events", "auto", { timeout: 1200 });
+      if (width === 360) await undo.tap();
+      else await undo.click();
+      const confirmation = page.getByText(
+        "Took report.txt back out of Company shared",
+      );
+      await expect(confirmation).toBeVisible();
+      await expect(confirmation).toHaveCSS("pointer-events", "none");
+      await expect(details).toBeVisible();
+      expect(removals).toEqual([
+        {
+          path: entry.path,
+          expected_revision: revision,
+          expected_publication_id: entry.publication_id,
+          operation_id: expect.stringMatching(/^[0-9a-f]{32}$/),
+        },
+      ]);
+      await details.getByRole("button", { name: "Close", exact: true }).click();
+      await expect(details).toBeHidden();
+    });
+  });
+}
+
 test("Chinese details preserve keyboard focus and full names in forced colors", async ({
   page,
   context,
