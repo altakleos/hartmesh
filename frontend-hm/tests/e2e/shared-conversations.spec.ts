@@ -399,9 +399,18 @@ for (const hasUndo of [true, false]) {
           "rgb(250, 249, 246)",
         );
       }
-      await page
-        .getByRole("button", { name: "Send", exact: true })
-        .click({ trial: true, timeout: 3000 });
+      const send = page.getByRole("button", { name: "Send", exact: true });
+      const composer = page.locator("form").filter({ has: send });
+      await expect
+        .poll(async () => {
+          const [form, toast] = await Promise.all([
+            composer.boundingBox(),
+            notice.boundingBox(),
+          ]);
+          return !!form && !!toast && form.y + form.height <= toast.y;
+        })
+        .toBe(true);
+      await send.click({ trial: true, timeout: 3000 });
       await notice.getByRole("button", { name: "Undo", exact: true }).click();
       await expect
         .poll(() => writes.at(-1))
