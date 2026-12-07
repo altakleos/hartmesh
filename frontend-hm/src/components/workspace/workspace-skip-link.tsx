@@ -16,14 +16,15 @@ export function WorkspaceSkipLink() {
       className="workspace-skip-link"
       href="#workspace-content"
       onClick={(event) => {
-        if (!hasComposer) return;
-        const composer = document.querySelector<HTMLElement>(
-          "#workspace-content [data-message-box]:not(:disabled, [aria-disabled=true])",
-        );
-        if (composer) {
-          event.preventDefault();
-          composer.focus();
-        }
+        const content = document.getElementById("workspace-content");
+        if (!content) return;
+        const composer = hasComposer
+          ? content.querySelector<HTMLElement>(
+              "[data-message-box]:not(:disabled, [aria-disabled=true])",
+            )
+          : null;
+        event.preventDefault();
+        (composer ?? content).focus();
       }}
     >
       {hasComposer ? t.workspace.skipToMessage : t.workspace.skipToContent}

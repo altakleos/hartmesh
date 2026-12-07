@@ -82,8 +82,11 @@ for (const width of [320, 360, 390, 430, 768, 1024, 1280, 1440]) {
         expect(box!.height).toBeGreaterThanOrEqual(44);
       }
       await fullPath.click();
-      await expect(page.getByRole("dialog")).toContainText(long);
+      const pathDialog = page.getByRole("dialog", { name: "Full path" });
+      await expect(pathDialog).toContainText(long);
       await page.keyboard.press("Escape");
+      await expect(pathDialog).toBeHidden();
+      await expect(fullPath).toBeFocused();
       await menu.focus();
       await page.keyboard.press("Enter");
       await expect(page.getByRole("dialog")).toContainText(title);
