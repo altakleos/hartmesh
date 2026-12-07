@@ -20,6 +20,9 @@ created as artifacts. Local MCP controls require effective delegation, remote
 preferences retain their existing behavior, and managed integration installation
 is provider-only. EN/ZH notices use configured provider links.
 
+Dialog and Sheet let visible notice buttons receive pointer input without
+dismissing the surface or moving its focus.
+
 ## Project Overview
 
 `/workspace/synths` lists synths under Mine and Shared with me; `/workspace/synths/company`

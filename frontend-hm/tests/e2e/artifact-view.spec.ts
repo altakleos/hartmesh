@@ -275,6 +275,72 @@ async function openView(
   return page.getByTestId("artifact-view");
 }
 
+for (const width of [360, 1280]) {
+  test.describe(`file panel notices at ${width}px`, () => {
+    test.use({
+      viewport: { width, height: width === 360 ? 640 : 800 },
+      hasTouch: width === 360,
+    });
+
+    for (const operation of ["save", "share"] as const) {
+      test(`${operation} notice action answers a press`, async ({ page }) => {
+        const removals: unknown[] = [];
+        await page.route("**/api/file-browser/v1/personal/folder?*", (route) =>
+          route.fulfill({ json: { files: [], count: 0, truncated: false } }),
+        );
+        await page.route("**/api/file-browser/v1/shared/remove", (route) => {
+          removals.push(route.request().postDataJSON());
+          return route.fulfill({ status: 204 });
+        });
+        const card = await openView(page, {
+          guardedShared: true,
+          publicationRevision: PUBLICATION_REVISION,
+          producerHandover: true,
+        });
+        const sheet = page.getByRole("dialog", { name: "Artifacts" });
+        if (width === 360) await expect(sheet).toBeVisible();
+        await card
+          .getByRole("checkbox", { name: "Editable summary" })
+          .uncheck();
+        const save = operation === "save";
+        await card
+          .getByRole("button", {
+            name: save ? "Save to My files" : "Share with everyone",
+          })
+          .click();
+        const action = page.locator("[data-sonner-toast] button").filter({
+          hasText: save ? /^Open My files$/ : /^Undo$/,
+        });
+        await expect(action).toBeVisible();
+        await expect(action).toHaveCSS("pointer-events", "auto", {
+          timeout: 1200,
+        });
+        if (width === 360) await action.tap();
+        else await action.click();
+        if (save) {
+          await expect(page).toHaveURL(/\/workspace\/files$/);
+          await expect(
+            page.getByRole("heading", { name: "My files", exact: true }),
+          ).toBeVisible();
+        } else {
+          await expect(
+            page.getByText("Took summary.pdf back out of Company shared"),
+          ).toBeVisible();
+          expect(removals).toEqual([
+            {
+              path: "Summaries/summary.pdf",
+              expected_revision: PUBLICATION_REVISION,
+              expected_publication_id: PUBLICATION_ID,
+              operation_id: expect.stringMatching(/^[0-9a-f]{32}$/),
+            },
+          ]);
+          if (width === 360) await expect(sheet).toBeVisible();
+        }
+      });
+    }
+  });
+}
+
 test("a unique presented sibling view is preferred while canonical source stays accessible", async ({
   page,
 }) => {
