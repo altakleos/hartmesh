@@ -412,7 +412,7 @@ for (const width of [360, 1280]) {
           .poll(() =>
             undo.evaluate((button) => {
               const rect = button.getBoundingClientRect();
-              const misses = [];
+              const misses: Array<{ x: number; y: number; target?: string }> = [];
               for (const x of [rect.left + 1, rect.right - 1]) {
                 for (const y of [rect.top + 1, rect.bottom - 1]) {
                   const target = document.elementFromPoint(x, y);
