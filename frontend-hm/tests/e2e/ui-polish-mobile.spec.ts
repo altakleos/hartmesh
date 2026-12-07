@@ -12,7 +12,7 @@ test.describe("UI polish mobile regressions", () => {
 
       await page.goto("/workspace/chats/new");
       await expect(page.getByText(/Welcome to HartMesh/)).toBeVisible();
-      await page.getByRole("button", { name: /toggle sidebar/i }).click();
+      await page.getByRole("button", { name: "Open the menu" }).click();
 
       await expect(page.getByRole("link", { name: /new chat/i })).toBeVisible();
       // One entry leads to synths; custom agents are reached from Settings.

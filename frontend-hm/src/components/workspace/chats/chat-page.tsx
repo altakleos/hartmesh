@@ -586,7 +586,7 @@ export default function ChatPage() {
                     : "bg-background/80 z-30 shadow-xs backdrop-blur",
                 )}
               >
-                {!isMock && <SidebarTrigger className="md:hidden" />}
+                {!isMock && <SidebarTrigger />}
                 <div className="flex min-w-0 flex-1 items-center text-sm font-medium">
                   {binding ? (
                     <ConversationAgentHeader
@@ -951,7 +951,6 @@ export default function ChatPage() {
                           isWelcomeMode={isWelcomeMode}
                           threadId={threadId}
                           draftThreadId={isNewThread ? "new" : threadId}
-                          autoFocus={isWelcomeMode}
                           status={
                             thread.isLoading
                               ? "streaming"

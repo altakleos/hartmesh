@@ -7,6 +7,7 @@ import { AuthProvider } from "@/core/auth/AuthProvider";
 import { getServerSideUser } from "@/core/auth/server";
 import { assertNever } from "@/core/auth/types";
 import { detectLocaleServer } from "@/core/i18n/server";
+import { loadTranslations } from "@/core/i18n/translations";
 import {
   RuntimeProductProvider,
   ProviderIdentity,
@@ -35,6 +36,10 @@ export default async function AuthLayout({
     getServerSideProductIdentity(),
   ]);
 
+  const { workspace: copy } = await loadTranslations(
+    locale,
+    snapshot?.name ?? "",
+  );
   let content: ReactNode;
 
   switch (result.tag) {
@@ -73,10 +78,19 @@ export default async function AuthLayout({
   return (
     <RuntimeProductProvider initialLocale={locale} snapshot={snapshot}>
       <div className="flex min-h-dvh flex-col">
+        <a className="workspace-skip-link" href="#auth-content">
+          {copy.skipToContent}
+        </a>
         <div className="px-4 pt-4 empty:hidden">
           <ProductLogo />
         </div>
-        <div className="flex min-w-0 flex-1 flex-col">{content}</div>
+        <div
+          id="auth-content"
+          tabIndex={-1}
+          className="flex min-w-0 flex-1 flex-col"
+        >
+          {content}
+        </div>
         <div className="flex justify-end px-4 pb-4 empty:hidden">
           <ProviderIdentity />
         </div>

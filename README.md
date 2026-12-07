@@ -5813,3 +5813,6 @@ sandbox mounts, digest admission and format compatibility.
 Native and remote file tools distinguish provider read failures from actual file
 contents. A file beginning with `Error:` remains data; a failed SDK read reports
 an error status and does not create a successful read receipt.
+
+The workspace menu opens over the page below 1024 px and uses a 288 px column
+on wider screens. Its account row opens Settings, data export, About and sign out.

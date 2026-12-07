@@ -1,11 +1,13 @@
 "use client";
 
+import { usePathname, useRouter } from "next/navigation";
+import { useEffect } from "react";
+
 import {
   Sidebar,
   SidebarHeader,
   SidebarContent,
   SidebarFooter,
-  SidebarRail,
   useSidebar,
 } from "@/components/ui/sidebar";
 
@@ -15,29 +17,69 @@ import { RecentChatList } from "./recent-chat-list";
 import { ThreadDeleteDialogProvider } from "./thread-delete-dialog";
 import { WorkspaceHeader } from "./workspace-header";
 import { WorkspaceNavChatList } from "./workspace-nav-chat-list";
-import { WorkspaceNavMenu } from "./workspace-nav-menu";
+import { WorkspaceAccountMenu, WorkspaceNavMenu } from "./workspace-nav-menu";
 
 export function WorkspaceSidebar({
   ...props
 }: React.ComponentProps<typeof Sidebar>) {
-  const { open: isSidebarOpen } = useSidebar();
+  const pathname = usePathname();
+  const router = useRouter();
+  const { isMobile, setOpenMobile } = useSidebar();
+  useEffect(() => {
+    setOpenMobile(false);
+  }, [pathname, setOpenMobile]);
   return (
-    <ThreadDeleteDialogProvider>
-      <Sidebar variant="sidebar" collapsible="icon" {...props}>
-        <SidebarHeader className="py-0">
-          <WorkspaceHeader />
-        </SidebarHeader>
-        <SidebarContent>
-          <WorkspaceNavChatList />
-          <WorkspaceChannelsList />
-          <PluginNavigation />
-          {isSidebarOpen && <RecentChatList />}
-        </SidebarContent>
-        <SidebarFooter>
-          <WorkspaceNavMenu />
-        </SidebarFooter>
-        <SidebarRail />
-      </Sidebar>
-    </ThreadDeleteDialogProvider>
+    <WorkspaceAccountMenu>
+      <ThreadDeleteDialogProvider>
+        <Sidebar variant="sidebar" collapsible="offcanvas" {...props}>
+          <div
+            className="flex min-h-0 flex-1 flex-col p-2"
+            onClickCapture={(event) => {
+              if (
+                !isMobile ||
+                event.button !== 0 ||
+                event.metaKey ||
+                event.ctrlKey ||
+                event.shiftKey ||
+                event.altKey
+              ) {
+                return;
+              }
+              const link =
+                event.target instanceof Element
+                  ? event.target.closest("a[href]")
+                  : null;
+              if (
+                !(link instanceof HTMLAnchorElement) ||
+                link.origin !== location.origin ||
+                link.target ||
+                link.hasAttribute("download")
+              ) {
+                return;
+              }
+              // Finish navigation before dismissing the sheet that owns the link.
+              event.preventDefault();
+              if (link.pathname === pathname) setOpenMobile(false);
+              router.push(link.pathname + link.search + link.hash);
+            }}
+          >
+            <SidebarHeader className="px-1 py-0">
+              <WorkspaceHeader />
+            </SidebarHeader>
+            <nav aria-label="Workspace">
+              <WorkspaceNavChatList />
+              <WorkspaceChannelsList />
+              <PluginNavigation />
+            </nav>
+            <SidebarContent className="-mx-2 border-t">
+              <RecentChatList />
+            </SidebarContent>
+            <SidebarFooter className="-mx-2 border-t p-1">
+              <WorkspaceNavMenu />
+            </SidebarFooter>
+          </div>
+        </Sidebar>
+      </ThreadDeleteDialogProvider>
+    </WorkspaceAccountMenu>
   );
 }

@@ -27,7 +27,7 @@ test("the seats line and the disabled Add person", async ({ page }) => {
     .locator("[data-sidebar='sidebar']")
     .getByRole("button", { name: /Settings and more/ })
     .click();
-  await page.getByRole("menuitem", { name: "Settings", exact: true }).click();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Settings" });
   await dialog.getByRole("button", { name: "Account", exact: true }).click();
   await expect(

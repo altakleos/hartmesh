@@ -108,7 +108,7 @@ test("tenant branding stays out of the interface while the product name and prov
 
   await page.getByRole("button", { name: /settings and more/i }).click();
   await page
-    .getByRole("menuitem", { name: `About ${product}`, exact: true })
+    .getByRole("button", { name: `About ${product}`, exact: true })
     .click();
   const about = page.getByRole("dialog");
   await expect(

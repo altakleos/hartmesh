@@ -43,6 +43,7 @@ import {
   SidebarMenuAction,
   SidebarMenuButton,
   SidebarMenuItem,
+  useSidebar,
 } from "@/components/ui/sidebar";
 import { RemoveConversationDialog } from "@/components/workspace/chats/remove-conversation";
 import { AgentAvatar } from "@/components/workspace/instances/agent-avatar";
@@ -91,6 +92,7 @@ export function RecentChatList() {
   const { t } = useI18n();
   const { user } = useAuth();
   const pathname = usePathname();
+  const { isMobile } = useSidebar();
   const { thread_id: threadIdFromPath } = useParams<{
     thread_id: string;
     agent_name?: string;
@@ -100,6 +102,9 @@ export function RecentChatList() {
     fetchNextPage,
     hasNextPage,
     isFetchingNextPage,
+    isPending,
+    isError,
+    refetch,
   } = useInfiniteThreads();
   const threadListModel = useMemo(
     () => buildThreadListModel(infiniteThreads?.pages ?? []),
@@ -253,9 +258,6 @@ export function RecentChatList() {
     [t],
   );
 
-  if (threads.length === 0) {
-    return null;
-  }
   return (
     <>
       <SidebarGroup>
@@ -265,6 +267,26 @@ export function RecentChatList() {
             : t.sidebar.demoChats}
         </SidebarGroupLabel>
         <SidebarGroupContent className="group-data-[collapsible=icon]:pointer-events-none group-data-[collapsible=icon]:-mt-8 group-data-[collapsible=icon]:opacity-0">
+          {isPending && (
+            <p role="status" className="p-2 text-sm">
+              {t.common.loading}
+            </p>
+          )}
+          {isError && (
+            <div className="p-2">
+              <p role="alert" className="text-sm">
+                {t.sidebar.recentFailed}
+              </p>
+              <Button variant="outline" onClick={() => void refetch()}>
+                {t.sidebar.recentRetry}
+              </Button>
+            </div>
+          )}
+          {!isPending && !isError && branchList.threads.length === 0 && (
+            <p className="text-muted-foreground p-2 text-sm">
+              {t.sidebar.recentEmpty}
+            </p>
+          )}
           <SidebarMenu>
             {/* Keep pagination at the old list boundary when this switches to virtual rows. */}
             <div
@@ -272,7 +294,7 @@ export function RecentChatList() {
               style={{ overflowAnchor: "none" }}
             >
               <VirtualThreadList
-                estimateSize={36}
+                estimateSize={isMobile ? 44 : 36}
                 gap={4}
                 items={branchList.threads}
                 scrollParentSelector='[data-sidebar="content"]'
@@ -300,7 +322,8 @@ export function RecentChatList() {
                           aria-label={
                             thread.agent_instance ? undefined : branchLabel
                           }
-                          className="text-muted-foreground min-w-0 whitespace-nowrap group-hover/side-menu-item:overflow-hidden"
+                          aria-current={isActive ? "page" : undefined}
+                          className="text-foreground data-[active=true]:border-primary data-[active=true]:bg-surface h-auto min-w-0 whitespace-normal data-[active=true]:border-l-2 [&>span:last-child]:text-clip [&>span:last-child]:whitespace-normal"
                           data-branch-depth={
                             branchEntry && branchEntry.depth > 0
                               ? branchEntry.depth
@@ -343,7 +366,9 @@ export function RecentChatList() {
                               className="text-muted-foreground size-3.5 shrink-0"
                             />
                           )}
-                          <span className="min-w-0 truncate">{title}</span>
+                          <span className="line-clamp-2 min-w-0 [overflow-wrap:anywhere]">
+                            {title}
+                          </span>
                           {thread.agent_instance &&
                             thread.agent_instance.requester_id !== user?.id && (
                               <ConversationWith
@@ -362,102 +387,105 @@ export function RecentChatList() {
                           )}
                         </Link>
                       </SidebarMenuButton>
-                      {env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true" && (
-                        <DropdownMenu>
-                          <DropdownMenuTrigger asChild>
-                            <SidebarMenuAction
-                              showOnHover
-                              className="bg-background/50 hover:bg-background after:left-0!"
+                      {!isMobile &&
+                        env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true" && (
+                          <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                              <SidebarMenuAction
+                                showOnHover
+                                className="bg-background/50 hover:bg-background after:left-0!"
+                              >
+                                <MoreHorizontal />
+                                <span className="sr-only">{t.common.more}</span>
+                              </SidebarMenuAction>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent
+                              className="w-48 rounded-lg"
+                              side={"right"}
+                              align={"start"}
                             >
-                              <MoreHorizontal />
-                              <span className="sr-only">{t.common.more}</span>
-                            </SidebarMenuAction>
-                          </DropdownMenuTrigger>
-                          <DropdownMenuContent
-                            className="w-48 rounded-lg"
-                            side={"right"}
-                            align={"start"}
-                          >
-                            <DropdownMenuItem
-                              onSelect={() => handleTogglePin(thread)}
-                            >
-                              {pinned ? (
-                                <PinOff className="text-muted-foreground" />
-                              ) : (
-                                <Pin className="text-muted-foreground" />
-                              )}
-                              <span>
-                                {pinned ? t.chats.unpinChat : t.chats.pinChat}
-                              </span>
-                            </DropdownMenuItem>
-                            <DropdownMenuItem
-                              onSelect={() =>
-                                handleRenameClick(
-                                  thread.thread_id,
-                                  titleOfThread(thread),
-                                )
-                              }
-                            >
-                              <Pencil className="text-muted-foreground" />
-                              <span>{t.common.rename}</span>
-                            </DropdownMenuItem>
-                            <DropdownMenuItem
-                              onSelect={() => handleShare(thread)}
-                            >
-                              <Share2 className="text-muted-foreground" />
-                              <span>{t.common.share}</span>
-                            </DropdownMenuItem>
-                            <DropdownMenuSub>
-                              <DropdownMenuSubTrigger>
-                                <Download className="text-muted-foreground" />
-                                <span>{t.common.export}</span>
-                              </DropdownMenuSubTrigger>
-                              <DropdownMenuSubContent>
-                                <DropdownMenuItem
-                                  onSelect={() =>
-                                    handleExport(thread, "markdown")
-                                  }
-                                >
-                                  <FileText className="text-muted-foreground" />
-                                  <span>{t.common.exportAsMarkdown}</span>
-                                </DropdownMenuItem>
-                                <DropdownMenuItem
-                                  onSelect={() => handleExport(thread, "json")}
-                                >
-                                  <FileJson className="text-muted-foreground" />
-                                  <span>{t.common.exportAsJSON}</span>
-                                </DropdownMenuItem>
-                              </DropdownMenuSubContent>
-                            </DropdownMenuSub>
-                            <ConversationExtensionActions
-                              context={{ thread }}
-                              placement="menu"
-                            />
-                            <DropdownMenuSeparator />
-                            <DropdownMenuItem
-                              onSelect={() =>
-                                thread.agent_instance
-                                  ? setRemoving({
-                                      synth: thread.agent_instance,
-                                      threadId: thread.thread_id,
-                                      path: pathOfThread(thread),
-                                    })
-                                  : requestDelete({
-                                      thread,
-                                      recentThreadId: threads[0]?.thread_id,
-                                    })
-                              }
-                            >
-                              <Trash2 className="text-muted-foreground" />
-                              <span>
-                                {thread.agent_instance
-                                  ? t.synths.conversation.removeFromList
-                                  : t.common.delete}
-                              </span>
-                            </DropdownMenuItem>
-                          </DropdownMenuContent>
-                        </DropdownMenu>
-                      )}
+                              <DropdownMenuItem
+                                onSelect={() => handleTogglePin(thread)}
+                              >
+                                {pinned ? (
+                                  <PinOff className="text-muted-foreground" />
+                                ) : (
+                                  <Pin className="text-muted-foreground" />
+                                )}
+                                <span>
+                                  {pinned ? t.chats.unpinChat : t.chats.pinChat}
+                                </span>
+                              </DropdownMenuItem>
+                              <DropdownMenuItem
+                                onSelect={() =>
+                                  handleRenameClick(
+                                    thread.thread_id,
+                                    titleOfThread(thread),
+                                  )
+                                }
+                              >
+                                <Pencil className="text-muted-foreground" />
+                                <span>{t.common.rename}</span>
+                              </DropdownMenuItem>
+                              <DropdownMenuItem
+                                onSelect={() => handleShare(thread)}
+                              >
+                                <Share2 className="text-muted-foreground" />
+                                <span>{t.common.share}</span>
+                              </DropdownMenuItem>
+                              <DropdownMenuSub>
+                                <DropdownMenuSubTrigger>
+                                  <Download className="text-muted-foreground" />
+                                  <span>{t.common.export}</span>
+                                </DropdownMenuSubTrigger>
+                                <DropdownMenuSubContent>
+                                  <DropdownMenuItem
+                                    onSelect={() =>
+                                      handleExport(thread, "markdown")
+                                    }
+                                  >
+                                    <FileText className="text-muted-foreground" />
+                                    <span>{t.common.exportAsMarkdown}</span>
+                                  </DropdownMenuItem>
+                                  <DropdownMenuItem
+                                    onSelect={() =>
+                                      handleExport(thread, "json")
+                                    }
+                                  >
+                                    <FileJson className="text-muted-foreground" />
+                                    <span>{t.common.exportAsJSON}</span>
+                                  </DropdownMenuItem>
+                                </DropdownMenuSubContent>
+                              </DropdownMenuSub>
+                              <ConversationExtensionActions
+                                context={{ thread }}
+                                placement="menu"
+                              />
+                              <DropdownMenuSeparator />
+                              <DropdownMenuItem
+                                onSelect={() =>
+                                  thread.agent_instance
+                                    ? setRemoving({
+                                        synth: thread.agent_instance,
+                                        threadId: thread.thread_id,
+                                        path: pathOfThread(thread),
+                                      })
+                                    : requestDelete({
+                                        thread,
+                                        recentThreadId: threads[0]?.thread_id,
+                                      })
+                                }
+                              >
+                                <Trash2 className="text-muted-foreground" />
+                                <span>
+                                  {thread.agent_instance
+                                    ? t.synths.conversation.removeFromList
+                                    : t.common.delete}
+                                </span>
+                              </DropdownMenuItem>
+                            </DropdownMenuContent>
+                          </DropdownMenu>
+                        )}
                     </SidebarMenuItem>
                   );
                 }}

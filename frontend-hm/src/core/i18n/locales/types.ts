@@ -1273,6 +1273,13 @@ export interface Translations {
 
   // Sidebar
   sidebar: {
+    menu: string;
+    openMenu: string;
+    hideMenu: string;
+    closeMenu: string;
+    recentEmpty: string;
+    recentFailed: string;
+    recentRetry: string;
     synths: string;
     synthsMark: (count: number) => string;
     synthsMarkOwnerless: (count: number, ownerless: number) => string;
@@ -1645,6 +1652,7 @@ export interface Translations {
   };
 
   blocking: {
+    notFoundDetail: string;
     supportLine: (provider: string) => string;
     supportName: (provider: string) => string;
     loadingWorkspace: string;
@@ -1658,6 +1666,14 @@ export interface Translations {
 
   // Workspace
   workspace: {
+    settingsSignedIn: (person: string) => string;
+    signedInAs: (address: string) => string;
+    skipToMessage: string;
+    skipToContent: string;
+    offlineHeading: string;
+    offlineBody: string;
+    offlineLastTried: (time: string, seconds: number) => string;
+    offlineTryNow: string;
     settingsAndMore: string;
     contactSupport: string;
     providerSupport: (providerName: string) => string;

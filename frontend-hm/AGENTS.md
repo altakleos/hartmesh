@@ -458,3 +458,8 @@ Settings → Connections and chat reconnect cards share the account- and role-sc
 Shared workspace chrome uses the theme tokens in `src/styles/globals.css`. Use the
 semantic surface, text and status colors and the shared control target. Use Dialog
 for modal forms and confirmations and keep the footer in view as content scrolls.
+
+Workspace navigation owns its 1024px breakpoint and persists the desktop open
+state. Only Recent chats scrolls. Keep the account dialog outside the mobile
+sheet so navigation dismissal cannot retire it. The initial outage page uses
+the existing auth probe and browser-local logout.

@@ -210,7 +210,7 @@ for (const { width, touch, minimum } of [
           .locator('[data-sidebar="trigger"]:visible')
           .first();
         await expectPressableTarget(trigger, minimum);
-        if (width === 360) await trigger.click();
+        if (width < 1024) await trigger.click();
         const newChat = page.getByRole("link", {
           name: "New chat",
           exact: true,
@@ -219,7 +219,7 @@ for (const { width, touch, minimum } of [
         const footer = page.getByRole("button", { name: "Settings and more" });
         await expectPressableTarget(footer, minimum);
         await footer.click();
-        const open = page.getByRole("menuitem", {
+        const open = page.getByRole("button", {
           name: "Settings",
           exact: true,
         });
@@ -360,9 +360,7 @@ test.describe("360px workspace layout", () => {
       ).toBeVisible();
       measurements["Open sidebar"] = await measureScreen(page);
       await page.getByRole("button", { name: "Settings and more" }).click();
-      await page
-        .getByRole("menuitem", { name: "Settings", exact: true })
-        .click();
+      await page.getByRole("button", { name: "Settings", exact: true }).click();
       const settings = page.getByRole("dialog", { name: "Settings" });
       const sections = settings.getByRole("navigation").getByRole("button");
       await expect(sections.first()).toBeVisible();

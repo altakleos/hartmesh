@@ -746,3 +746,32 @@ input:is([type="checkbox"], [type="radio"]):not([aria-hidden="true"]) {
 [data-slot="input-group-control"]:focus-visible {
   outline: none;
 }
+
+.workspace-skip-link {
+  position: fixed;
+  inset: 8px auto auto 8px;
+  z-index: 60;
+  padding: 8px 12px;
+  border: 1px solid var(--control);
+  border-radius: var(--control-radius);
+  background: var(--surface);
+  color: var(--action);
+}
+
+.workspace-skip-link:not(:focus) {
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+[data-workspace-menu-sheet] {
+  width: min(88vw, 360px);
+  max-width: none;
+  padding: 0;
+  border-radius: 0 var(--sheet-radius) var(--sheet-radius) 0;
+}
+
+[data-sidebar="content"] {
+  overscroll-behavior: contain;
+}

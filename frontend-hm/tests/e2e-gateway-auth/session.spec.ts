@@ -50,7 +50,7 @@ test("login, SSR session, CSRF, and logout work through the Hartmesh proxy", asy
     .locator("[data-sidebar='sidebar']")
     .getByRole("button", { name: "Settings and more" })
     .click();
-  await page.getByRole("menuitem", { name: "Settings", exact: true }).click();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings.getByRole("button", { name: "Account", exact: true }).click();
   const logout = page.waitForResponse(
@@ -58,7 +58,7 @@ test("login, SSR session, CSRF, and logout work through the Hartmesh proxy", asy
       new URL(response.url()).pathname === "/api/v1/auth/logout" &&
       response.request().method() === "POST",
   );
-  await settings.getByRole("button", { name: "Sign Out", exact: true }).click();
+  await settings.getByRole("button", { name: "Sign out", exact: true }).click();
   expect((await logout).ok()).toBe(true);
   await expect(page).toHaveURL(/\/login(?:\?|$)/);
   expect(

@@ -5,7 +5,6 @@ import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
 import { Toaster } from "@/components/ui/sonner";
 import { CommandPalette } from "@/components/workspace/command-palette";
 import { WorkspaceConnectionReturn } from "@/components/workspace/connections/workspace-return";
-import { GatewayOfflineBanner } from "@/components/workspace/gateway-offline-banner";
 import { ModelLoadErrorBanner } from "@/components/workspace/model-load-error-banner";
 import { SettingsDialogHost } from "@/components/workspace/settings";
 import { TelegramSetupHost } from "@/components/workspace/telegram/setup-host";
@@ -13,6 +12,7 @@ import { WorkspaceConnectionStatus } from "@/components/workspace/workspace-conn
 import { WorkspaceSessionGate } from "@/components/workspace/workspace-session-gate";
 import { WorkspaceSettingsDeepLink } from "@/components/workspace/workspace-settings-deep-link";
 import { WorkspaceSidebar } from "@/components/workspace/workspace-sidebar";
+import { WorkspaceSkipLink } from "@/components/workspace/workspace-skip-link";
 import { HomeFileTransferProvider } from "@/core/agent-instances/home-transfers";
 import { ExtensionPageBootstrap } from "@/core/extensions/hooks";
 import { FileActionLifetimeProvider } from "@/core/file-areas/file-action-lifetime";
@@ -39,10 +39,6 @@ export async function WorkspaceContent({
 
   return (
     <QueryClientProvider>
-      <GatewayOfflineBanner
-        gatewayUnavailable={gatewayUnavailable}
-        showSupport
-      />
       <WorkspaceSessionGate
         route={children}
         gatewayUnavailable={gatewayUnavailable}
@@ -51,13 +47,18 @@ export async function WorkspaceContent({
           <HomeFileTransferProvider>
             <ExtensionPageBootstrap />
             <div className="flex h-dvh min-w-0 flex-col">
+              <WorkspaceSkipLink />
               <WorkspaceConnectionStatus />
               <SidebarProvider
                 className="relative min-h-0 flex-1"
                 defaultOpen={initialSidebarOpen}
               >
                 <WorkspaceSidebar className="absolute h-full" />
-                <SidebarInset className="min-w-0">
+                <SidebarInset
+                  id="workspace-content"
+                  tabIndex={-1}
+                  className="min-w-[min(320px,100vw)]"
+                >
                   <ModelLoadErrorBanner
                     gatewayUnavailable={gatewayUnavailable}
                   />

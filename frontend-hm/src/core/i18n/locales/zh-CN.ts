@@ -1501,6 +1501,13 @@ export function createZhCN(product: string): Translations {
 
     // Sidebar
     sidebar: {
+      menu: "菜单",
+      openMenu: "打开菜单",
+      hideMenu: "隐藏菜单",
+      closeMenu: "关闭菜单",
+      recentEmpty: "还没有聊天。你的对话将显示在这里。",
+      recentFailed: "无法加载你的聊天。",
+      recentRetry: "重试",
       synths: "Synth",
       synthsMark: (count) => `${count} 个新的`,
       synthsMarkOwnerless: (count, ownerless) =>
@@ -1941,6 +1948,7 @@ export function createZhCN(product: string): Translations {
     },
 
     blocking: {
+      notFoundDetail: "对话或文件可能已被删除，也可能是地址输入有误。",
       supportLine: (provider) => `服务与支持：${provider}`,
       supportName: (provider) => `${provider} 支持`,
       loadingWorkspace: "正在加载工作区",
@@ -1954,6 +1962,15 @@ export function createZhCN(product: string): Translations {
 
     // Workspace
     workspace: {
+      settingsSignedIn: (person) => `已登录为 ${person}。设置及更多`,
+      signedInAs: (address) => `已登录为 ${address}`,
+      skipToMessage: "跳到消息输入框",
+      skipToContent: "跳到内容",
+      offlineHeading: `${product} 无法连接到服务器。`,
+      offlineBody: "服务器响应后才能打开此页面。系统每隔几秒会自动重试。",
+      offlineLastTried: (time, seconds) =>
+        `上次尝试时间为 ${time}。将在 ${seconds} 秒后重试。`,
+      offlineTryNow: "立即重试",
       contactSupport: "联系支持",
       providerSupport: (providerName) => `联系 ${providerName} 支持`,
       settingsAndMore: "设置和更多",
@@ -2252,7 +2269,7 @@ export function createZhCN(product: string): Translations {
       keyboardShortcuts: "键盘快捷键",
       keyboardShortcutsDescription: `使用键盘快捷键更快地操作 ${product}。`,
       openCommandPalette: "打开命令面板",
-      toggleSidebar: "切换侧边栏",
+      toggleSidebar: "显示或隐藏菜单",
     },
 
     // Settings

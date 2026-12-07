@@ -2952,11 +2952,13 @@ export function InputBox({
                   "data-[empty=true]:before:content-[attr(data-placeholder)]",
                   composerLocked && "cursor-not-allowed opacity-50",
                 )}
+                data-message-box
                 tabIndex={composerLocked ? -1 : 0}
               />
             </div>
           ) : (
             <PromptInputTextarea
+              data-message-box
               className="min-h-6! w-full min-w-0 p-0! leading-6!"
               disabled={composerLocked}
               placeholder={t.inputBox.placeholder}

@@ -5,7 +5,7 @@ import { Slot } from "@radix-ui/react-slot";
 import { cva, type VariantProps } from "class-variance-authority";
 import { PanelLeftCloseIcon, PanelLeftOpenIcon } from "lucide-react";
 
-import { useIsMobile } from "@/hooks/use-mobile";
+import { I18nContext } from "@/core/i18n/context";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -27,12 +27,20 @@ import {
 
 const SIDEBAR_COOKIE_NAME = "sidebar_state";
 const SIDEBAR_COOKIE_MAX_AGE = 60 * 60 * 24 * 7;
-const SIDEBAR_WIDTH = "16rem";
+const SIDEBAR_WIDTH = "18rem";
 const SIDEBAR_WIDTH_MOBILE = "18rem";
 const SIDEBAR_WIDTH_ICON = "max(3rem, calc(var(--control-target-size) + 1rem))";
 const SIDEBAR_KEYBOARD_SHORTCUT = "b";
 
+const sheetMedia = "(width < 1024px)";
+function subscribeToSheet(callback: () => void) {
+  const media = window.matchMedia(sheetMedia);
+  media.addEventListener("change", callback);
+  return () => media.removeEventListener("change", callback);
+}
+
 type SidebarContextProps = {
+  opener: React.RefObject<HTMLButtonElement | null>;
   state: "expanded" | "collapsed";
   open: boolean;
   setOpen: (open: boolean) => void;
@@ -66,7 +74,12 @@ function SidebarProvider({
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
 }) {
-  const isMobile = useIsMobile();
+  const isMobile = React.useSyncExternalStore(
+    subscribeToSheet,
+    () => window.matchMedia(sheetMedia).matches,
+    () => false,
+  );
+  const opener = React.useRef<HTMLButtonElement>(null);
   const [openMobile, setOpenMobile] = React.useState(false);
 
   // This is the internal state of the sidebar.
@@ -115,6 +128,7 @@ function SidebarProvider({
 
   const contextValue = React.useMemo<SidebarContextProps>(
     () => ({
+      opener,
       state,
       open,
       setOpen,
@@ -163,7 +177,8 @@ function Sidebar({
   variant?: "sidebar" | "floating" | "inset";
   collapsible?: "offcanvas" | "icon" | "none";
 }) {
-  const { isMobile, state, openMobile, setOpenMobile } = useSidebar();
+  const { isMobile, state, openMobile, setOpenMobile, opener } = useSidebar();
+  const copy = React.useContext(I18nContext)?.t.sidebar;
 
   if (collapsible === "none") {
     return (
@@ -185,9 +200,16 @@ function Sidebar({
       <Sheet open={openMobile} onOpenChange={setOpenMobile} {...props}>
         <SheetContent
           data-sidebar="sidebar"
-          data-slot="sidebar"
+          id="workspace-menu"
+          data-workspace-menu-sheet
           data-mobile="true"
-          className="bg-sidebar text-sidebar-foreground w-(--sidebar-width) p-0 [&>button]:hidden"
+          onCloseAutoFocus={(event) => {
+            if (opener.current?.isConnected) {
+              event.preventDefault();
+              opener.current.focus({ preventScroll: true });
+            }
+          }}
+          className="bg-sidebar text-sidebar-foreground w-(--sidebar-width) max-w-[calc(100%-24px)] p-0 [&>button]:hidden"
           style={
             {
               "--sidebar-width": SIDEBAR_WIDTH_MOBILE,
@@ -196,8 +218,8 @@ function Sidebar({
           side={side}
         >
           <SheetHeader className="sr-only">
-            <SheetTitle>Sidebar</SheetTitle>
-            <SheetDescription>Displays the mobile sidebar.</SheetDescription>
+            <SheetTitle>{copy?.menu ?? "Menu"}</SheetTitle>
+            <SheetDescription>{copy?.menu ?? "Menu"}</SheetDescription>
           </SheetHeader>
           <div className="flex h-full w-full flex-col">{children}</div>
         </SheetContent>
@@ -207,12 +229,14 @@ function Sidebar({
 
   return (
     <div
-      className="group peer text-sidebar-foreground hidden md:block"
+      className="group peer text-sidebar-foreground hidden lg:block"
       data-state={state}
       data-collapsible={state === "collapsed" ? collapsible : ""}
       data-variant={variant}
       data-side={side}
       data-slot="sidebar"
+      id="workspace-menu"
+      inert={state === "collapsed" && collapsible === "offcanvas"}
     >
       {/* This is what handles the sidebar gap on desktop */}
       <div
@@ -229,7 +253,7 @@ function Sidebar({
       <div
         data-slot="sidebar-container"
         className={cn(
-          "fixed inset-y-0 z-10 hidden h-svh w-(--sidebar-width) transition-[left,right,width] duration-200 ease-linear md:flex",
+          "fixed inset-y-0 z-10 hidden h-svh w-(--sidebar-width) transition-[left,right,width] duration-200 ease-linear lg:flex",
           side === "left"
             ? "left-0 group-data-[collapsible=offcanvas]:left-[calc(var(--sidebar-width)*-1)]"
             : "right-0 group-data-[collapsible=offcanvas]:right-[calc(var(--sidebar-width)*-1)]",
@@ -258,7 +282,9 @@ function SidebarTrigger({
   onClick,
   ...props
 }: React.ComponentProps<typeof Button>) {
-  const { open, toggleSidebar } = useSidebar();
+  const { open, openMobile, isMobile, opener, toggleSidebar } = useSidebar();
+  const copy = React.useContext(I18nContext)?.t.sidebar;
+  const expanded = isMobile ? openMobile : open;
 
   return (
     <Button
@@ -266,15 +292,24 @@ function SidebarTrigger({
       data-slot="sidebar-trigger"
       variant="ghost"
       size="icon"
-      className={cn("size-7 opacity-50 hover:opacity-100", className)}
+      aria-expanded={expanded}
+      aria-controls="workspace-menu"
+      aria-label={
+        expanded
+          ? (copy?.hideMenu ?? "Hide the menu")
+          : (copy?.openMenu ?? "Open the menu")
+      }
+      className={cn("size-9", className)}
       onClick={(event) => {
         onClick?.(event);
-        toggleSidebar();
+        if (!event.defaultPrevented) {
+          opener.current = event.currentTarget;
+          toggleSidebar();
+        }
       }}
       {...props}
     >
-      {open ? <PanelLeftCloseIcon /> : <PanelLeftOpenIcon />}
-      <span className="sr-only">Toggle Sidebar</span>
+      {expanded ? <PanelLeftCloseIcon /> : <PanelLeftOpenIcon />}
     </Button>
   );
 }
@@ -286,10 +321,9 @@ function SidebarRail({ className, ...props }: React.ComponentProps<"button">) {
     <button
       data-sidebar="rail"
       data-slot="sidebar-rail"
-      aria-label="Toggle Sidebar"
+      aria-hidden="true"
       tabIndex={-1}
       onClick={toggleSidebar}
-      title="Toggle Sidebar"
       className={cn(
         "hover:after:bg-sidebar-border absolute inset-y-0 z-20 hidden w-4 -translate-x-1/2 transition-all ease-linear group-data-[side=left]:-right-4 group-data-[side=right]:left-0 after:absolute after:inset-y-0 after:left-1/2 after:w-[2px] sm:flex",
         "in-data-[side=left]:cursor-w-resize in-data-[side=right]:cursor-e-resize",

@@ -47,6 +47,9 @@ function Entry({
 }) {
   const pathname = usePathname();
   const id = useId();
+  const current =
+    pathname === href ||
+    (href !== "/workspace/chats" && pathname.startsWith(`${href}/`));
   const content = (
     <>
       <Icon />
@@ -75,10 +78,11 @@ function Entry({
       {content}
     </SidebarMenuButton>
   ) : (
-    <SidebarMenuButton isActive={pathname.startsWith(href)} asChild>
+    <SidebarMenuButton isActive={current} asChild>
       <Link
-        className="text-muted-foreground"
+        className="text-foreground"
         href={href}
+        aria-current={current ? "page" : undefined}
         aria-describedby={explanation ? id : undefined}
       >
         {content}
@@ -123,9 +127,9 @@ export function WorkspaceNavChatList() {
       agents.reason === "agents-none");
   const marked = newForMe + ownerless;
   return (
-    <SidebarGroup className="pt-1">
-      <SidebarMenu>
-        {available && <AttentionNav />}
+    <SidebarGroup className="px-1 pt-0">
+      <SidebarMenu className="gap-0">
+        <AttentionNav enabled={available} />
         <Entry
           href="/workspace/chats"
           label={t.sidebar.chats}

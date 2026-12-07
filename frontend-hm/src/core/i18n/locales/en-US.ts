@@ -1616,6 +1616,13 @@ export function createEnUS(product: string): Translations {
 
     // Sidebar
     sidebar: {
+      menu: "Menu",
+      openMenu: "Open the menu",
+      hideMenu: "Hide the menu",
+      closeMenu: "Close the menu",
+      recentEmpty: "No chats yet. Your conversations will be listed here.",
+      recentFailed: "Your chats could not be loaded.",
+      recentRetry: "Try again",
       synths: "Synths",
       synthsMark: (count) => `${count} new`,
       synthsMarkOwnerless: (count, ownerless) =>
@@ -2081,6 +2088,8 @@ export function createEnUS(product: string): Translations {
     },
 
     blocking: {
+      notFoundDetail:
+        "The conversation or file may have been deleted, or the address may be mistyped.",
       supportLine: (provider) => `Service and support: ${provider}`,
       supportName: (provider) => `${provider} support`,
       loadingWorkspace: "Loading workspace",
@@ -2094,11 +2103,21 @@ export function createEnUS(product: string): Translations {
 
     // Workspace
     workspace: {
+      settingsSignedIn: (person) => `Signed in as ${person}. Settings and more`,
+      signedInAs: (address) => `Signed in as ${address}`,
+      skipToMessage: "Skip to the message box",
+      skipToContent: "Skip to the content",
+      offlineHeading: `${product} cannot reach its server.`,
+      offlineBody:
+        "This page cannot open until the server answers. It tries again by itself every few seconds.",
+      offlineLastTried: (time, seconds) =>
+        `Last tried at ${time}. Trying again in ${seconds} seconds.`,
+      offlineTryNow: "Try now",
       contactSupport: "Contact support",
       providerSupport: (providerName) => `Contact ${providerName} support`,
       settingsAndMore: "Settings and more",
       about: `About ${product}`,
-      logout: "Log out",
+      logout: "Sign out",
       gatewayUnavailable: "Gateway is temporarily unavailable.",
       gatewayUnavailableRetrying: "Retrying in the background…",
       connectionUnreachable: `${product} cannot reach its server. What you do now may not be saved or sent. Trying again…`,
@@ -2406,7 +2425,7 @@ export function createEnUS(product: string): Translations {
       keyboardShortcuts: "Keyboard Shortcuts",
       keyboardShortcutsDescription: `Navigate ${product} faster with keyboard shortcuts.`,
       openCommandPalette: "Open Command Palette",
-      toggleSidebar: "Toggle Sidebar",
+      toggleSidebar: "Show or hide the menu",
     },
 
     // Settings
@@ -2955,7 +2974,7 @@ export function createEnUS(product: string): Translations {
         networkError: "Network error. Please try again.",
         updating: "Updating...",
         updatePassword: "Update Password",
-        signOut: "Sign Out",
+        signOut: "Sign out",
         addPersonTitle: "Add a person",
         addPersonDescription:
           "Create an account for someone on your team. They sign in once with a one-time password and then choose their own.",

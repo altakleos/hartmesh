@@ -12,15 +12,21 @@ export default async function NotFound() {
     detectLocaleServer(),
     getServerSideProductIdentity(),
   ]);
-  const { blocking: copy } = await loadTranslations(
+  const { blocking: copy, workspace } = await loadTranslations(
     locale,
     identity?.name ?? "",
   );
   return (
     <main className="flex min-h-dvh">
+      <title>{copy.notFoundTitle}</title>
+      <a className="workspace-skip-link" href="#missing-content">
+        {workspace.skipToContent}
+      </a>
       <BlockingPage
-        heading={identity?.name ?? copy.notFoundTitle}
-        message={copy.notFoundMessage}
+        id="missing-content"
+        heading={copy.notFoundMessage}
+        eyebrow={identity?.name}
+        message={copy.notFoundDetail}
         support={
           identity?.provider && (
             <ProviderSupportLink provider={identity.provider} copy={copy} />
