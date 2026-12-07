@@ -1,6 +1,6 @@
 {
   "name": "hartmesh-frontend",
-  "version": "2.2.0+hartmesh.104",
+  "version": "2.2.0+hartmesh.105",
   "private": true,
   "type": "module",
   "engines": {
@@ -20,7 +20,7 @@
     "preview": "next build && next start",
     "start": "next start",
     "test": "rstest",
-    "test:e2e": "playwright test",
+    "test:e2e": "playwright test --project=chromium",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

@@ -6,13 +6,20 @@ import { expectPressableTarget } from "./utils/pressable-target";
 // Real Chromium MediaRecorder, with a synthetic microphone. Only the remote
 // feature/transcription endpoints are replaced; no speech service is required.
 test.use({
-  launchOptions: {
-    args: [
-      "--use-fake-ui-for-media-stream",
-      "--use-fake-device-for-media-stream",
-    ],
-  },
+  launchOptions: ({ browserName }, setOptions) =>
+    setOptions(
+      browserName === "chromium"
+        ? {
+            args: [
+              "--use-fake-ui-for-media-stream",
+              "--use-fake-device-for-media-stream",
+            ],
+          }
+        : {},
+    ),
 });
+
+const syntheticMicrophone = "Requires Chromium's synthetic microphone";
 
 async function configure(
   page: Page,
@@ -290,31 +297,36 @@ test("recording stops automatically at the configured duration", async ({
   );
 });
 
-test("mobile recording and cancel remain accessible in both themes", async ({
-  page,
-}, testInfo) => {
-  await configure(page);
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto("/workspace/chats/new");
-  expect(
-    (await page.getByTestId("voice-transcription-button").boundingBox())!
-      .height,
-  ).toBeGreaterThanOrEqual(44);
-  await startRecording(page);
-  for (const theme of ["light", "dark"] as const) {
-    await page.emulateMedia({ colorScheme: theme });
-    await expect(page.locator("html")).toHaveCSS("color-scheme", theme);
-    const cancel = page.getByRole("button", { name: "Cancel voice input" });
-    expect((await cancel.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+test(
+  "mobile recording and cancel remain accessible in both themes",
+  { tag: "@phone" },
+  async ({ browserName, page }, testInfo) => {
+    test.skip(browserName !== "chromium", syntheticMicrophone);
+    await configure(page);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/workspace/chats/new");
     expect(
-      await page.evaluate(() => document.documentElement.scrollWidth),
-    ).toBeLessThanOrEqual(390);
-    await page.screenshot({ path: testInfo.outputPath(`voice-${theme}.png`) });
-  }
-  await page.getByRole("button", { name: "Cancel voice input" }).focus();
-  await page.keyboard.press("Enter");
-  await expect(page.getByTestId("voice-input-status")).toBeHidden();
-});
+      (await page.getByTestId("voice-transcription-button").boundingBox())!
+        .height,
+    ).toBeGreaterThanOrEqual(44);
+    await startRecording(page);
+    for (const theme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme: theme });
+      await expect(page.locator("html")).toHaveCSS("color-scheme", theme);
+      const cancel = page.getByRole("button", { name: "Cancel voice input" });
+      expect((await cancel.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+      ).toBeLessThanOrEqual(390);
+      await page.screenshot({
+        path: testInfo.outputPath(`voice-${theme}.png`),
+      });
+    }
+    await page.getByRole("button", { name: "Cancel voice input" }).focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByTestId("voice-input-status")).toBeHidden();
+  },
+);
 
 for (const [width, touch, minimum] of [
   [360, true, 44],
@@ -331,7 +343,8 @@ for (const [width, touch, minimum] of [
     test(
       "record and cancel reach their corners",
       { tag: width === 360 ? "@phone" : [] },
-      async ({ page }) => {
+      async ({ browserName, page }) => {
+        test.skip(browserName !== "chromium", syntheticMicrophone);
         await configure(page);
         await page.goto("/workspace/chats/new");
         expect(

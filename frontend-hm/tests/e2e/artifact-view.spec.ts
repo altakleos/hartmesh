@@ -283,60 +283,68 @@ for (const width of [360, 1280]) {
     });
 
     for (const operation of ["save", "share"] as const) {
-      test(`${operation} notice action answers a press`, async ({ page }) => {
-        const removals: unknown[] = [];
-        await page.route("**/api/file-browser/v1/personal/folder?*", (route) =>
-          route.fulfill({ json: { files: [], count: 0, truncated: false } }),
-        );
-        await page.route("**/api/file-browser/v1/shared/remove", (route) => {
-          removals.push(route.request().postDataJSON());
-          return route.fulfill({ status: 204 });
-        });
-        const card = await openView(page, {
-          guardedShared: true,
-          publicationRevision: PUBLICATION_REVISION,
-          producerHandover: true,
-        });
-        const sheet = page.getByRole("dialog", { name: "Artifacts" });
-        if (width === 360) await expect(sheet).toBeVisible();
-        await card
-          .getByRole("checkbox", { name: "Editable summary" })
-          .uncheck();
-        const save = operation === "save";
-        await card
-          .getByRole("button", {
-            name: save ? "Save to My files" : "Share with everyone",
-          })
-          .click();
-        const action = page.locator("[data-sonner-toast] button").filter({
-          hasText: save ? /^Open My files$/ : /^Undo$/,
-        });
-        await expect(action).toBeVisible();
-        await expect(action).toHaveCSS("pointer-events", "auto", {
-          timeout: 1200,
-        });
-        if (width === 360) await action.tap();
-        else await action.click();
-        if (save) {
-          await expect(page).toHaveURL(/\/workspace\/files$/);
-          await expect(
-            page.getByRole("heading", { name: "My files", exact: true }),
-          ).toBeVisible();
-        } else {
-          await expect(
-            page.getByText("Took summary.pdf back out of Company shared"),
-          ).toBeVisible();
-          expect(removals).toEqual([
-            {
-              path: "Summaries/summary.pdf",
-              expected_revision: PUBLICATION_REVISION,
-              expected_publication_id: PUBLICATION_ID,
-              operation_id: expect.stringMatching(/^[0-9a-f]{32}$/),
-            },
-          ]);
+      test(
+        `${operation} notice action answers a press`,
+        { tag: width === 360 ? "@phone" : [] },
+        async ({ page }) => {
+          const removals: unknown[] = [];
+          await page.route(
+            "**/api/file-browser/v1/personal/folder?*",
+            (route) =>
+              route.fulfill({
+                json: { files: [], count: 0, truncated: false },
+              }),
+          );
+          await page.route("**/api/file-browser/v1/shared/remove", (route) => {
+            removals.push(route.request().postDataJSON());
+            return route.fulfill({ status: 204 });
+          });
+          const card = await openView(page, {
+            guardedShared: true,
+            publicationRevision: PUBLICATION_REVISION,
+            producerHandover: true,
+          });
+          const sheet = page.getByRole("dialog", { name: "Artifacts" });
           if (width === 360) await expect(sheet).toBeVisible();
-        }
-      });
+          await card
+            .getByRole("checkbox", { name: "Editable summary" })
+            .uncheck();
+          const save = operation === "save";
+          await card
+            .getByRole("button", {
+              name: save ? "Save to My files" : "Share with everyone",
+            })
+            .click();
+          const action = page.locator("[data-sonner-toast] button").filter({
+            hasText: save ? /^Open My files$/ : /^Undo$/,
+          });
+          await expect(action).toBeVisible();
+          await expect(action).toHaveCSS("pointer-events", "auto", {
+            timeout: 1200,
+          });
+          if (width === 360) await action.tap();
+          else await action.click();
+          if (save) {
+            await expect(page).toHaveURL(/\/workspace\/files$/);
+            await expect(
+              page.getByRole("heading", { name: "My files", exact: true }),
+            ).toBeVisible();
+          } else {
+            await expect(
+              page.getByText("Took summary.pdf back out of Company shared"),
+            ).toBeVisible();
+            expect(removals).toEqual([
+              {
+                path: "Summaries/summary.pdf",
+                expected_revision: PUBLICATION_REVISION,
+                expected_publication_id: PUBLICATION_ID,
+                operation_id: expect.stringMatching(/^[0-9a-f]{32}$/),
+              },
+            ]);
+            if (width === 360) await expect(sheet).toBeVisible();
+          }
+        },
+      );
     }
   });
 }
@@ -553,34 +561,36 @@ for (const guardedShared of [true, false]) {
 }
 
 for (const theme of ["light", "dark"])
-  test(`keeps text readable and tables keyboard accessible at 360px in ${theme}`, async ({
-    page,
-  }) => {
-    await page.setViewportSize({ width: 360, height: 800 });
-    await page.addInitScript(
-      (value) => localStorage.setItem("theme", value),
-      theme,
-    );
-    const card = await openView(page);
-    await expect(card).toBeVisible();
-    const measurements = await card.evaluate((element) => {
-      const title = element.querySelector("h2")!;
-      const value = element.querySelector("dd")!;
-      const range = document.createRange();
-      range.selectNodeContents(value);
-      return {
-        overflow: element.scrollWidth - element.clientWidth,
-        color: getComputedStyle(title).color,
-        lines: range.getClientRects().length,
-      };
-    });
-    expect(measurements.overflow).toBeLessThanOrEqual(1);
-    expect(measurements.color).not.toBe("rgb(0, 255, 0)");
-    expect(measurements.lines).toBe(1);
-    const table = card.getByRole("region", { name: "Items" });
-    await table.focus();
-    await expect(table).toBeFocused();
-  });
+  test(
+    `keeps text readable and tables keyboard accessible at 360px in ${theme}`,
+    { tag: "@phone" },
+    async ({ page }) => {
+      await page.setViewportSize({ width: 360, height: 800 });
+      await page.addInitScript(
+        (value) => localStorage.setItem("theme", value),
+        theme,
+      );
+      const card = await openView(page);
+      await expect(card).toBeVisible();
+      const measurements = await card.evaluate((element) => {
+        const title = element.querySelector("h2")!;
+        const value = element.querySelector("dd")!;
+        const range = document.createRange();
+        range.selectNodeContents(value);
+        return {
+          overflow: element.scrollWidth - element.clientWidth,
+          color: getComputedStyle(title).color,
+          lines: range.getClientRects().length,
+        };
+      });
+      expect(measurements.overflow).toBeLessThanOrEqual(1);
+      expect(measurements.color).not.toBe("rgb(0, 255, 0)");
+      expect(measurements.lines).toBe(1);
+      const table = card.getByRole("region", { name: "Items" });
+      await table.focus();
+      await expect(table).toBeFocused();
+    },
+  );
 
 test("ignores an unsafe collection visibly and uses the ordinary destination", async ({
   page,

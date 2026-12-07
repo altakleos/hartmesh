@@ -50,53 +50,55 @@ async function setup(
   );
 }
 for (const width of [320, 360, 390, 430, 768, 1024, 1280, 1440]) {
-  test(`visible menu, deep path and nested navigation at ${width}px`, async ({
-    page,
-  }) => {
-    await page.setViewportSize({
-      width,
-      height: width === 320 ? 568 : width === 768 ? 1024 : 800,
-    });
-    await setup(page, [long + "/" + long + "/" + title]);
-    await page.goto(
-      "/workspace/files?view=browser&folder=" +
-        encodeURIComponent(long + "/" + long),
-    );
-    if (width === 320)
-      await page.addStyleTag({ content: "html{font-size:200%}" });
-    const menu = page.getByRole("button", {
-      name: "More actions for " + title,
-    });
-    await expect(menu).toBeVisible({ timeout: 90_000 });
-    const box = await menu.boundingBox();
-    expect(box!.width).toBeGreaterThanOrEqual(44);
-    expect(box!.height).toBeGreaterThanOrEqual(44);
-    const fullPath = page.getByRole("button", {
-      name: "Full path",
-      exact: true,
-    });
-    if (width === 320) {
-      const box = await fullPath.boundingBox();
+  test(
+    `visible menu, deep path and nested navigation at ${width}px`,
+    { tag: width < 768 ? "@phone" : [] },
+    async ({ page }) => {
+      await page.setViewportSize({
+        width,
+        height: width === 320 ? 568 : width === 768 ? 1024 : 800,
+      });
+      await setup(page, [long + "/" + long + "/" + title]);
+      await page.goto(
+        "/workspace/files?view=browser&folder=" +
+          encodeURIComponent(long + "/" + long),
+      );
+      if (width === 320)
+        await page.addStyleTag({ content: "html{font-size:200%}" });
+      const menu = page.getByRole("button", {
+        name: "More actions for " + title,
+      });
+      await expect(menu).toBeVisible({ timeout: 90_000 });
+      const box = await menu.boundingBox();
       expect(box!.width).toBeGreaterThanOrEqual(44);
       expect(box!.height).toBeGreaterThanOrEqual(44);
-    }
-    await fullPath.click();
-    await expect(page.getByRole("dialog")).toContainText(long);
-    await page.keyboard.press("Escape");
-    await menu.focus();
-    await page.keyboard.press("Enter");
-    await expect(page.getByRole("dialog")).toContainText(title);
-    await page.keyboard.press("Escape");
-    await expect(menu).toBeFocused();
-    await expect(
-      page.getByRole("link", { name: title, exact: true }),
-    ).toHaveAttribute("href", /api\/files\//);
-    expect(
-      await page.evaluate(
-        () => document.documentElement.scrollWidth <= window.innerWidth + 1,
-      ),
-    ).toBe(true);
-  });
+      const fullPath = page.getByRole("button", {
+        name: "Full path",
+        exact: true,
+      });
+      if (width === 320) {
+        const box = await fullPath.boundingBox();
+        expect(box!.width).toBeGreaterThanOrEqual(44);
+        expect(box!.height).toBeGreaterThanOrEqual(44);
+      }
+      await fullPath.click();
+      await expect(page.getByRole("dialog")).toContainText(long);
+      await page.keyboard.press("Escape");
+      await menu.focus();
+      await page.keyboard.press("Enter");
+      await expect(page.getByRole("dialog")).toContainText(title);
+      await page.keyboard.press("Escape");
+      await expect(menu).toBeFocused();
+      await expect(
+        page.getByRole("link", { name: title, exact: true }),
+      ).toHaveAttribute("href", /api\/files\//);
+      expect(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= window.innerWidth + 1,
+        ),
+      ).toBe(true);
+    },
+  );
 }
 test("bounded search and Back preserve a later result's row control", async ({
   page,
@@ -228,21 +230,23 @@ test.describe("touch file browser", () => {
       "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) Mobile Safari",
     viewport: { width: 390, height: 844 },
   });
-  test("opens the browser by default and preserves a saved folder URL", async ({
-    page,
-  }) => {
-    await setup(page, ["papers/note.txt"]);
-    await page.goto("/workspace/files");
-    await expect(
-      page.getByRole("link", { name: "Use file browser" }),
-    ).toHaveCount(0);
-    await page.getByRole("button", { name: "papers", exact: true }).click();
-    await expect(page).toHaveURL(/folder=papers/);
-    await page.goto("/workspace/files?view=classic&folder=papers");
-    await expect(
-      page.getByRole("button", { name: "More actions for note.txt" }),
-    ).toBeVisible();
-  });
+  test(
+    "opens the browser by default and preserves a saved folder URL",
+    { tag: "@phone" },
+    async ({ page }) => {
+      await setup(page, ["papers/note.txt"]);
+      await page.goto("/workspace/files");
+      await expect(
+        page.getByRole("link", { name: "Use file browser" }),
+      ).toHaveCount(0);
+      await page.getByRole("button", { name: "papers", exact: true }).click();
+      await expect(page).toHaveURL(/folder=papers/);
+      await page.goto("/workspace/files?view=classic&folder=papers");
+      await expect(
+        page.getByRole("button", { name: "More actions for note.txt" }),
+      ).toBeVisible();
+    },
+  );
 });
 
 async function managedShared(page: Page) {
@@ -371,50 +375,58 @@ for (const width of [360, 1280]) {
       hasTouch: width === 360,
     });
 
-    test("Undo leaves the details open", async ({ page }) => {
-      const entry = await managedShared(page);
-      const revision = "3".repeat(64),
-        removals: unknown[] = [];
-      await page.route("**/api/shared/publish", (route) =>
-        route.fulfill({ status: 201, json: { ...entry, revision } }),
-      );
-      await page.route("**/api/file-browser/v1/shared/remove", (route) => {
-        removals.push(route.request().postDataJSON());
-        return route.fulfill({ status: 204 });
-      });
-      await page.goto("/workspace/files?view=browser");
-      await page
-        .getByRole("button", { name: "More actions for report.txt" })
-        .click();
-      const details = page.getByRole("dialog", { name: "report.txt" });
-      const share = details.getByRole("button", {
-        name: "Share with everyone",
-      });
-      await share.click();
-      const undo = page
-        .locator("[data-sonner-toast] button")
-        .filter({ hasText: /^Undo$/ });
-      await expect(undo).toBeVisible();
-      await expect(undo).toHaveCSS("pointer-events", "auto", { timeout: 1200 });
-      if (width === 360) await undo.tap();
-      else await undo.click();
-      const confirmation = page.getByText(
-        "Took report.txt back out of Company shared",
-      );
-      await expect(confirmation).toBeVisible();
-      await expect(confirmation).toHaveCSS("pointer-events", "none");
-      await expect(details).toBeVisible();
-      expect(removals).toEqual([
-        {
-          path: entry.path,
-          expected_revision: revision,
-          expected_publication_id: entry.publication_id,
-          operation_id: expect.stringMatching(/^[0-9a-f]{32}$/),
-        },
-      ]);
-      await details.getByRole("button", { name: "Close", exact: true }).click();
-      await expect(details).toBeHidden();
-    });
+    test(
+      "Undo leaves the details open",
+      { tag: width === 360 ? "@phone" : [] },
+      async ({ page }) => {
+        const entry = await managedShared(page);
+        const revision = "3".repeat(64),
+          removals: unknown[] = [];
+        await page.route("**/api/shared/publish", (route) =>
+          route.fulfill({ status: 201, json: { ...entry, revision } }),
+        );
+        await page.route("**/api/file-browser/v1/shared/remove", (route) => {
+          removals.push(route.request().postDataJSON());
+          return route.fulfill({ status: 204 });
+        });
+        await page.goto("/workspace/files?view=browser");
+        await page
+          .getByRole("button", { name: "More actions for report.txt" })
+          .click();
+        const details = page.getByRole("dialog", { name: "report.txt" });
+        const share = details.getByRole("button", {
+          name: "Share with everyone",
+        });
+        await share.click();
+        const undo = page
+          .locator("[data-sonner-toast] button")
+          .filter({ hasText: /^Undo$/ });
+        await expect(undo).toBeVisible();
+        await expect(undo).toHaveCSS("pointer-events", "auto", {
+          timeout: 1200,
+        });
+        if (width === 360) await undo.tap();
+        else await undo.click();
+        const confirmation = page.getByText(
+          "Took report.txt back out of Company shared",
+        );
+        await expect(confirmation).toBeVisible();
+        await expect(confirmation).toHaveCSS("pointer-events", "none");
+        await expect(details).toBeVisible();
+        expect(removals).toEqual([
+          {
+            path: entry.path,
+            expected_revision: revision,
+            expected_publication_id: entry.publication_id,
+            operation_id: expect.stringMatching(/^[0-9a-f]{32}$/),
+          },
+        ]);
+        await details
+          .getByRole("button", { name: "Close", exact: true })
+          .click();
+        await expect(details).toBeHidden();
+      },
+    );
   });
 }
 

@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.2.0+hartmesh.105] - 2026-12-07
+
+### Workspace
+
+- Press larger shared buttons, form controls and composer actions on phones
+  and touch screens. Desktop controls keep their existing sizes where they
+  already meet the minimum.
+- Reach chat actions in a narrow header by scrolling the action row.
+
+### Browser checks
+
+- Check the workspace on touch profiles in Chromium and WebKit, with six
+  smoke tests for chat, synths, Attention and assignments. Desktop WebKit
+  runs the same smoke tests.
+
+### Schema changes
+
+No database schema changes since v2.2.0+hartmesh.104.
+
 ## [2.2.0+hartmesh.104] - 2026-12-07
 
 ### Workspace

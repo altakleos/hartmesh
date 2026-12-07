@@ -276,7 +276,7 @@ export async function setupAgents(
   await page.route("**/api/agents**", (route) =>
     route.fulfill({ json: { agents: [] } }),
   );
-  await page.route("**/api/human-input**", (route) => {
+  await page.route(/\/api\/human-input(?:[/?]|$)/, (route) => {
     const path = new URL(route.request().url()).pathname;
     if (/\/(responses|history)$/.test(path))
       return route.fulfill({
