@@ -190,7 +190,7 @@ export function ConversationShareDialog({
             <DialogTitle className="text-base">
               {t.chatHeader.stopShare}
             </DialogTitle>
-            <DialogDescription>{data?.title || w.untitled}</DialogDescription>
+            <DialogDescription>{data?.title ?? w.untitled}</DialogDescription>
           </DialogHeader>
           <DialogFooter className="grid grid-cols-2 md:flex">
             <Button variant="outline" disabled={pending} onClick={close}>

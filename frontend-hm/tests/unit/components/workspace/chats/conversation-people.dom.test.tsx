@@ -87,7 +87,7 @@ function open({
       people={people}
       changed={changed}
       removed={removed}
-      close={() => {}}
+      close={() => undefined}
     />,
   );
   return view;

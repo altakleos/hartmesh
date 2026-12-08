@@ -172,8 +172,14 @@ export function ConversationHeader({
   const { available: canDownload, download } = useConversationExport(threadId);
   const pin = usePinThread();
   const deleteThread = useThreadDeleteDialog();
-  const title =
-    metadata?.values?.title || thread.values?.title || t.pages.untitled;
+  const canonicalTitle = metadata?.values?.title;
+  const conversationTitle = canonicalTitle?.trim()
+    ? canonicalTitle
+    : thread.values?.title;
+  const title = conversationTitle?.trim()
+    ? conversationTitle
+    : t.pages.untitled;
+  const agentName = binding?.name ?? customAgent;
   useDocumentTitle(isNew ? t.pages.newChat : title, productName);
 
   const isOwner = !!user && metadata?.owner_user_id === user.id;
@@ -241,11 +247,9 @@ export function ConversationHeader({
               className="hover:bg-muted flex h-11 w-full min-w-0 flex-col justify-center rounded-lg px-2 text-left text-sm font-semibold"
               onClick={(event) => openFrom(event.currentTarget, "menu")}
             >
-              {(binding || customAgent) && (
+              {agentName && (
                 <span className="flex w-full items-center gap-1.5">
-                  <span className="truncate">
-                    {binding?.name ?? customAgent}
-                  </span>
+                  <span className="truncate">{agentName}</span>
                   {synth && (
                     <span className="bg-muted text-muted-foreground shrink-0 rounded-full px-1.5 text-[11px]">
                       {t.synths.sharing[synth.sharing]}
@@ -256,8 +260,7 @@ export function ConversationHeader({
               <span
                 className={cn(
                   "w-full truncate",
-                  (binding || customAgent) &&
-                    "text-muted-foreground text-xs font-normal",
+                  agentName && "text-muted-foreground text-xs font-normal",
                 )}
               >
                 {title}

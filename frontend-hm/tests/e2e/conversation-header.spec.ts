@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+
 import { synthDetail, SYNTH_ID } from "../fixtures/synth";
 
 import { mockLangGraphAPI, MOCK_THREAD_ID } from "./utils/mock-api";

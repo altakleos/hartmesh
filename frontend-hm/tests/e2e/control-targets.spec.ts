@@ -1,15 +1,14 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import {
-  chooseConversationAction,
-  openConversationMenu,
-} from "./utils/conversation-menu";
-
-import {
   AGENT_ID,
   setupAgents,
 } from "../e2e-real-backend/utils/compose-agents";
 
+import {
+  chooseConversationAction,
+  openConversationMenu,
+} from "./utils/conversation-menu";
 import { mockLangGraphAPI, MOCK_THREAD_ID } from "./utils/mock-api";
 import { expectPressableTarget } from "./utils/pressable-target";
 import { sharedControlsMarkup } from "./utils/shared-controls";

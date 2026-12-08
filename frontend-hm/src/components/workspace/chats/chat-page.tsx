@@ -5,15 +5,15 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
-import { Button } from "@/components/ui/button";
 import { type PromptInputMessage } from "@/components/ai-elements/prompt-input";
+import { Button } from "@/components/ui/button";
 import { GoalStatus } from "@/components/workspace/goal-status";
 import {
   InputBox,
   type InputBoxSubmitOptions,
 } from "@/components/workspace/input-box";
-import { ConnectionDisclosure } from "@/components/workspace/instances/instance-connections";
 import { AgentAvailabilityNotice } from "@/components/workspace/instances/agent-header";
+import { ConnectionDisclosure } from "@/components/workspace/instances/instance-connections";
 import {
   MessageList,
   MESSAGE_LIST_DEFAULT_PADDING_BOTTOM,
@@ -79,10 +79,10 @@ import { cn } from "@/lib/utils";
 import { AgentWelcome } from "./agent-welcome";
 import { branchRefusal } from "./branch-refusal";
 import { ChatBox } from "./chat-box";
-import { ConversationHeader } from "./conversation-header";
 import { ConversationAttachmentChips } from "./conversation-attachment-chips";
 import { ConversationFileDropHint } from "./conversation-file-drop-hint";
 import { ConversationFilesContext } from "./conversation-files";
+import { ConversationHeader } from "./conversation-header";
 import { ConversationPrivacy } from "./conversation-privacy";
 import { FilesStateNotice } from "./files-state-notice";
 import { InstanceRunNotice } from "./instance-run-notice";

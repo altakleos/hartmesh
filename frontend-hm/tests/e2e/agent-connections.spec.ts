@@ -1,7 +1,5 @@
 import { expect, test } from "@playwright/test";
 
-import { openConversationMenu } from "./utils/conversation-menu";
-
 import { enUS } from "../../src/core/i18n/locales/en-US";
 import {
   agent as synth,
@@ -9,6 +7,7 @@ import {
   SHARED,
 } from "../e2e-real-backend/utils/compose-agents";
 
+import { openConversationMenu } from "./utils/conversation-menu";
 import { mockLangGraphAPI, MOCK_THREAD_ID } from "./utils/mock-api";
 
 const copy = enUS.agentInstances.connections;

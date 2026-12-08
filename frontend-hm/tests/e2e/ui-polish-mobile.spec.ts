@@ -1,7 +1,6 @@
 import { expect, test } from "@playwright/test";
 
 import { openConversationMenu } from "./utils/conversation-menu";
-
 import { MOCK_THREAD_ID, mockLangGraphAPI } from "./utils/mock-api";
 
 test.describe("UI polish mobile regressions", () => {

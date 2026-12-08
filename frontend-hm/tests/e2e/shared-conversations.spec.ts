@@ -5,7 +5,6 @@ import { refreshAccount } from "../e2e-real-backend/utils/compose-agents";
 import { workInstance } from "../fixtures/agent-work";
 
 import { openConversationMenu } from "./utils/conversation-menu";
-
 import {
   mockLangGraphAPI,
   MOCK_THREAD_ID,

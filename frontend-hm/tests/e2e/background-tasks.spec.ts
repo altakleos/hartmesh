@@ -1,7 +1,6 @@
 import { expect, test } from "@playwright/test";
 
 import { openConversationMenu } from "./utils/conversation-menu";
-
 import { MOCK_THREAD_ID, mockLangGraphAPI } from "./utils/mock-api";
 
 test("hides background tasks and sends no task request when the feature is unavailable", async ({

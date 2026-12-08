@@ -75,7 +75,7 @@ async function openFiles(sharing: "private" | "shared") {
       threadId="thread"
       reader={{ name: "Nova", isOwner: false, owner: "Kim" }}
       open={open}
-      setOpen={() => {}}
+      setOpen={() => undefined}
     />
   );
   const view = renderSynth(panel(false));
