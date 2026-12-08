@@ -147,6 +147,9 @@ for (const width of [360, 1280]) {
       const thorough = dialog.getByRole("radio", { name: /^Thorough/ });
       await expect(careful).toBeChecked();
       await quick.check();
+      await quick.press("Tab");
+      await page.keyboard.press("Shift+Tab");
+      await expectKeyboardFocus(quick);
       await quick.press("ArrowRight");
       await expect(careful).toBeChecked();
       await expectKeyboardFocus(careful);
@@ -175,6 +178,9 @@ for (const width of [360, 1280]) {
       const steer = page.getByRole("radio", { name: /^Use it in this reply/ });
       await expect(queue).toBeChecked();
       await expectMark(queue, 20);
+      await queue.press("Tab");
+      await page.keyboard.press("Shift+Tab");
+      await expectKeyboardFocus(queue);
       await queue.press("ArrowDown");
       await expect(steer).toBeChecked();
       await expectKeyboardFocus(steer);

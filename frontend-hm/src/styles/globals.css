@@ -652,8 +652,9 @@ input:is([type="checkbox"], [type="radio"]):not([aria-hidden="true"]):disabled {
   padding-inline-end: calc(var(--control-target-size) + 0.5rem);
 }
 
-/* Keep the same visible focus indicator on native and composed controls. */
-:focus-visible {
+/* Browsers differ on focus-visible after native radio arrow navigation. */
+:focus-visible,
+input:is([type="checkbox"], [type="radio"]):not([aria-hidden="true"]):focus {
   outline: 2px solid var(--action);
   outline-offset: 2px;
 }
