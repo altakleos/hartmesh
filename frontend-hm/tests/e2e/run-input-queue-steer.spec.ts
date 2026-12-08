@@ -1,5 +1,9 @@
 import { once } from "node:events";
-import { createServer } from "node:http";
+import {
+  createServer,
+  type IncomingMessage,
+  type ServerResponse,
+} from "node:http";
 
 import { expect, test, type Route } from "@playwright/test";
 
@@ -263,7 +267,10 @@ for (const kind of ["ordinary", "synth"] as const) {
     );
     // WebKit's request inspector omits multipart file bytes. Receive the
     // browser's real upload on loopback and keep testing both file contents.
-    const uploads = createServer(async (request, response) => {
+    async function handleUpload(
+      request: IncomingMessage,
+      response: ServerResponse,
+    ) {
       response.setHeader("Content-Type", "application/json");
       if (request.headers.origin) {
         response.setHeader(
@@ -329,6 +336,9 @@ for (const kind of ["ordinary", "synth"] as const) {
         response.statusCode = 500;
         response.end(JSON.stringify({ detail: String(error) }));
       }
+    }
+    const uploads = createServer((request, response) => {
+      void handleUpload(request, response);
     });
     const listening = once(uploads, "listening");
     uploads.listen(0, "127.0.0.1");
