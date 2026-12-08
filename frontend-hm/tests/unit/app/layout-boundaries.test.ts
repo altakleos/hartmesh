@@ -20,9 +20,14 @@ describe("layout performance boundaries", () => {
     expect(rootLayout).toContain("DEFAULT_LOCALE");
   });
 
-  it("assigns rich-content styles to routes that render them", () => {
-    expect(source("src/app/workspace/layout.tsx")).toContain(
-      'import "streamdown/styles.css"',
+  it("loads rich-content styles when the renderer is needed", () => {
+    expect(source("src/app/workspace/layout.tsx")).not.toContain(
+      "streamdown/styles.css",
+    );
+    const renderer = source("src/components/ai-elements/streamdown.tsx");
+    expect(renderer).toContain('import "streamdown/styles.css"');
+    expect(source("src/core/streamdown/plugins.ts")).toContain(
+      'import "katex/dist/katex.min.css"',
     );
     const artifactViewerLayout = source("src/app/artifacts/view/layout.tsx");
     expect(artifactViewerLayout).toContain('import "streamdown/styles.css"');

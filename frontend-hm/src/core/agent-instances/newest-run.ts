@@ -1,4 +1,3 @@
-import type { Message } from "@langchain/langgraph-sdk";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
@@ -6,15 +5,11 @@ import { awaitAbortable } from "@/core/api/abort";
 import { fetch as fetchWithAuth } from "@/core/api/fetcher";
 import { useAuth } from "@/core/auth/AuthProvider";
 import { getBackendBaseURL } from "@/core/config";
-import {
-  hasContent,
-  hasToolCalls,
-  isHiddenFromUIMessage,
-  isUploadPlaceholderMessage,
-} from "@/core/messages/utils";
 
 import type { Refusal } from "./errors";
 import { hasCeiling } from "./presentation";
+
+export { hasFinalAgentAnswer } from "@/core/messages/utils";
 
 export interface NewestAgentRun {
   run_id: string;
@@ -44,18 +39,6 @@ export function agentRunEnding(run: NewestAgentRun): AgentRunEnding | null {
     ? { kind: "refusal", refusal: { reason: run.stop_reason!, extra: {} } }
     : null;
 }
-export function hasFinalAgentAnswer(messages: readonly Message[]) {
-  for (let index = messages.length - 1; index >= 0; index--) {
-    const message = messages[index]!;
-    if (isHiddenFromUIMessage(message) || isUploadPlaceholderMessage(message))
-      continue;
-    return (
-      message.type === "ai" && hasContent(message) && !hasToolCalls(message)
-    );
-  }
-  return false;
-}
-
 export async function readNewestAgentRun(
   threadId: string,
   owner?: AbortSignal,

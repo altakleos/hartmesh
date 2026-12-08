@@ -22,7 +22,6 @@ import {
   takeRefusal,
   type Refusal,
 } from "../agent-instances/errors";
-import { hasFinalAgentAnswer } from "../agent-instances/newest-run";
 import { cancelActiveThreadRun, getAPIClient } from "../api";
 import { fetch } from "../api/fetcher";
 import {
@@ -57,6 +56,7 @@ import {
 import { canonicalSentIndex, type SentTurn } from "../messages/sent-turn";
 import {
   hasContent,
+  hasFinalAgentAnswer,
   hasToolCalls,
   isHiddenFromUIMessage,
   isUploadPlaceholderMessage,
@@ -2063,6 +2063,7 @@ export function useThreadStream({
 
   useEffect(() => {
     if (
+      firstReplyAccount &&
       history.some(
         (message) =>
           message.type === "ai" &&
@@ -2073,7 +2074,7 @@ export function useThreadStream({
     ) {
       rememberFirstReply();
     }
-  }, [history, rememberFirstReply]);
+  }, [firstReplyAccount, history, rememberFirstReply]);
 
   // Keep listeners ref updated with latest callbacks
   useEffect(() => {
@@ -2609,8 +2610,9 @@ export function useThreadStream({
         return;
       if (threadIdRef.current) clearTurnProgress(threadIdRef.current);
       if (
+        firstReplyAccount &&
         !stoppingThreadIdRef.current &&
-        hasFinalAgentAnswer(state.values.messages)
+        hasFinalAgentAnswer(state.values.messages ?? [])
       ) {
         rememberFirstReply();
       }
