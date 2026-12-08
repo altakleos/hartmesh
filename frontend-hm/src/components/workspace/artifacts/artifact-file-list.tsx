@@ -8,6 +8,7 @@ import { Card } from "@/components/ui/card";
 import { useConversationFiles } from "@/components/workspace/chats/conversation-files";
 import { filesBlocked } from "@/core/agent-instances/presentation";
 import {
+  archivePresentedFiles,
   ArtifactRequestError,
   downloadArtifactArchive,
   getArtifactArchiveManifest,
@@ -100,16 +101,23 @@ export function ArtifactFileList({
     [threadId, installingFile, t],
   );
 
+  const canDownloadArchive =
+    archiveAllowed &&
+    archiveCount !== undefined &&
+    archiveCount > 1 &&
+    archiveCount <= MAX_ARTIFACT_ARCHIVE_FILES &&
+    !staticWebsiteOnly;
+
   const handleDownloadArchive = useCallback(async () => {
-    if (!runId || downloadingArchive) return;
+    if (downloadingArchive) return;
 
     setDownloadingArchive(true);
     let objectUrl: string | undefined;
     try {
-      const { blob, filename } = await downloadArtifactArchive({
-        threadId,
-        runId,
-      });
+      const { blob, filename } =
+        canDownloadArchive && runId
+          ? await downloadArtifactArchive({ threadId, runId })
+          : await archivePresentedFiles(threadId, files);
       objectUrl = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = objectUrl;
@@ -125,17 +133,14 @@ export function ArtifactFileList({
           : t.artifactArchive.downloadFailed,
       );
     } finally {
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
+      if (objectUrl) {
+        const url = objectUrl;
+        if (canDownloadArchive) URL.revokeObjectURL(url);
+        else window.setTimeout(() => URL.revokeObjectURL(url), 1_000);
+      }
       setDownloadingArchive(false);
     }
-  }, [downloadingArchive, runId, t, threadId]);
-
-  const canDownloadArchive =
-    archiveAllowed &&
-    archiveCount !== undefined &&
-    archiveCount > 1 &&
-    archiveCount <= MAX_ARTIFACT_ARCHIVE_FILES &&
-    !staticWebsiteOnly;
+  }, [canDownloadArchive, downloadingArchive, files, runId, t, threadId]);
 
   function downloadFile(path: string) {
     const link = document.createElement("a");
@@ -259,13 +264,7 @@ export function ArtifactFileList({
               type="button"
               variant="outline"
               disabled={downloadingArchive}
-              onClick={() => {
-                if (canDownloadArchive) {
-                  void handleDownloadArchive();
-                } else {
-                  files.forEach(downloadFile);
-                }
-              }}
+              onClick={() => void handleDownloadArchive()}
             >
               {downloadingArchive ? (
                 <LoaderIcon className="animate-spin" />

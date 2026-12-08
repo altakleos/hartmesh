@@ -513,7 +513,14 @@ export default function ChatPage() {
     [thread.messages],
   );
 
-  if (!isNewThread && !isMock && threadMetadata.data === null) notFound();
+  if (
+    !isNewThread &&
+    !isMock &&
+    threadMetadata.data === null &&
+    !hasThreadMessages &&
+    !isHistoryLoading
+  )
+    notFound();
 
   return (
     <ConversationFilesContext.Provider

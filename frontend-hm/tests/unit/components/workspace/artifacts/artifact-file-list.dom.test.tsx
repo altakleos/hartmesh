@@ -42,6 +42,7 @@ rs.mock("@/components/workspace/artifacts/context", () => ({
   useArtifacts: () => artifactState,
 }));
 rs.mock("@/core/artifacts/api", () => ({
+  archivePresentedFiles: rs.fn(),
   ArtifactRequestError: archiveState.RequestError,
   downloadArtifactArchive: archiveState.download,
   getArtifactArchiveManifest: archiveState.manifest,

@@ -9,6 +9,9 @@ const state = rs.hoisted(() => ({
   backend: "",
   image: "/mnt/user-data/outputs/chart.png",
 }));
+rs.mock("@/core/auth/AuthProvider", () => ({
+  useAuth: () => ({ user: { id: "reader" } }),
+}));
 rs.mock("@/core/config", () => ({ getBackendBaseURL: () => state.backend }));
 rs.mock("@/components/workspace/artifacts/context", () => ({
   useArtifacts: () => ({ select: state.select, setOpen: state.setOpen }),
@@ -20,6 +23,7 @@ rs.mock("@/core/artifacts/api", () => ({
   getArtifactArchiveManifest: state.manifest,
   MAX_ARTIFACT_ARCHIVE_FILES: 50,
   downloadArtifactArchive: rs.fn(),
+  archivePresentedFiles: rs.fn(),
   ArtifactRequestError: class extends Error {},
 }));
 rs.mock("@/components/workspace/messages/markdown-content", () => ({
@@ -99,14 +103,28 @@ test("pending file authority stays locked without fabricating an explanatory sen
   expect(screen.queryByRole("link")).toBeNull();
   expect(state.manifest).not.toHaveBeenCalled();
 });
-test("an inspector can open individual agent files but never requests an unsupported archive", () => {
+test("an inspector can open individual agent files without requesting a run archive", () => {
   show(false, null);
-  fireEvent.click(screen.getByText("report.pdf"));
-  expect(state.select).not.toHaveBeenCalled();
-  expect(
-    screen.getByRole("link", { name: "report.pdf" }).getAttribute("href"),
-  ).toContain("/api/threads/thread/artifacts/mnt/user-data/outputs/report.pdf");
-  expect(screen.getAllByRole("link", { name: "Download" })).toHaveLength(2);
+  const open = rs.spyOn(window, "open").mockReturnValue(null);
+  try {
+    fireEvent.click(
+      screen.getByRole("button", { name: "Open report.pdf, PDF" }),
+    );
+    expect(state.select).not.toHaveBeenCalled();
+    expect(open).toHaveBeenCalledWith(
+      "/api/threads/thread/artifacts/mnt/user-data/outputs/report.pdf",
+      "_blank",
+      "noopener,noreferrer",
+    );
+    expect(
+      screen.getByRole("button", { name: "Download report.pdf" }),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: "Download reviewer.skill" }),
+    ).toBeTruthy();
+  } finally {
+    open.mockRestore();
+  }
   expect(state.manifest).not.toHaveBeenCalled();
 });
 test("file links in Markdown are inert under the same current authority without blocking external citations", () => {

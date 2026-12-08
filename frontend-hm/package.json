@@ -71,6 +71,7 @@
     "defu": "6.1.5",
     "dotenv": "^17.2.3",
     "embla-carousel-react": "^8.6.0",
+    "fflate": "0.8.4",
     "github-slugger": "^2.0.0",
     "gsap": "^3.13.0",
     "hast": "^1.0.0",

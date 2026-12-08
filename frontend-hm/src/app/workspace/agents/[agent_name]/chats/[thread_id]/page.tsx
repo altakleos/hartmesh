@@ -234,7 +234,14 @@ export default function AgentChatPage() {
     [thread.messages],
   );
 
-  if (!isNewThread && !isMock && threadMetadata.data === null) notFound();
+  if (
+    !isNewThread &&
+    !isMock &&
+    threadMetadata.data === null &&
+    !thread.messages.length &&
+    !isHistoryLoading
+  )
+    notFound();
 
   return (
     <ThreadContext.Provider value={{ thread, isMock }}>

@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 
 import { expect, test, type Page, type Route } from "@playwright/test";
+import { unzipSync } from "fflate";
 
 import {
   handleRunStream,
@@ -226,16 +227,15 @@ test("@phone two returned files have named keyboard stops and download together"
   await expect(
     page.getByRole("button", { name: "Download notes.md" }),
   ).toBeFocused();
-  const downloaded: Promise<string>[] = [];
-  page.on("download", (download) => {
-    downloaded.push(download.path().then((path) => readFile(path, "utf8")));
-  });
+  const downloaded = page.waitForEvent("download");
   await page.getByRole("button", { name: "Download both files" }).click();
-  await expect.poll(() => downloaded.length).toBe(2);
-  expect((await Promise.all(downloaded)).sort()).toEqual([
-    "notes.md",
-    "stock.xlsx",
-  ]);
+  const archive = await downloaded;
+  expect(archive.suggestedFilename()).toBe("returned-files.zip");
+  const documents = unzipSync(await readFile(await archive.path()));
+  expect(Object.keys(documents).sort()).toEqual(["notes.md", "stock.xlsx"]);
+  for (const [name, bytes] of Object.entries(documents)) {
+    expect(Buffer.from(bytes).toString()).toBe(name);
+  }
 });
 
 test("@phone step details keep commands and internal paths behind each step", async ({
@@ -493,6 +493,9 @@ test("@phone an absent or private conversation stays on the unknown-address page
   for (const status of [404, 403]) {
     const metadata = `**/api/langgraph/threads/${MOCK_THREAD_ID}`;
     await page.route(metadata, (route) => route.fulfill({ status }));
+    await page.route(messagesPath, (route) => route.fulfill({ status }));
+    const historyPath = `**/api/langgraph/threads/${MOCK_THREAD_ID}/history**`;
+    await page.route(historyPath, (route) => route.fulfill({ status }));
     await page.goto(chat);
     await expect(
       page.getByRole("heading", { name: "This address does not open a page." }),
@@ -502,6 +505,8 @@ test("@phone an absent or private conversation stays on the unknown-address page
       page.getByRole("textbox", { name: "Message", exact: true }),
     ).toHaveCount(0);
     await page.unroute(metadata);
+    await page.unroute(messagesPath);
+    await page.unroute(historyPath);
   }
 });
 

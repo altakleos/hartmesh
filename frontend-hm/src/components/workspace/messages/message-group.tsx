@@ -442,7 +442,7 @@ function MessageGroupComponent({
             type="button"
             variant="ghost"
             aria-expanded={showAbove}
-            className="text-muted-foreground min-h-11 max-w-full justify-start gap-2 px-1 text-left text-sm whitespace-normal"
+            className="text-muted-foreground min-h-11 max-w-full justify-start gap-2 px-1 text-left text-xs whitespace-normal"
             onClick={() => setShowAbove((shown) => !shown)}
           >
             <ChevronUp
