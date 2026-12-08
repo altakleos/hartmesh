@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.2.0+hartmesh.109] - 2026-12-08
+
+### Workspace
+
+- Keep the conversation title and its controls on one row on phones and
+  beside the desktop file panel. Use one menu for conversation actions.
+- Use one row for attachment, answer and send controls. Explain send and
+  attachment failures beside the draft, with a retry or a return from sign-in.
+- Keep stopped or interrupted replies visible with a status and an action to
+  ask again. Offer a reload when an existing conversation cannot be read.
+- Open the latest reply's actions on touch screens, expand individual steps,
+  and scroll wide tables while keeping the first column visible.
+- Open or download each returned file with named controls, or download the
+  returned files together.
+
+### Schema changes
+
+No database schema changes since v2.2.0+hartmesh.108.
+
+
 ## [2.2.0+hartmesh.108] - 2026-12-08
 
 ### Workspace
