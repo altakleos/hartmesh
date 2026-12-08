@@ -26,6 +26,11 @@ Closed-registration installations can find colleagues by the beginning of a
 name or email address. Deployments with open registration continue to require
 the whole email address.
 
+Open the conversation menu from the title or More to find files, download
+the transcript, rename, pin, share, or delete a conversation. Optional tools
+appear there when available. On wide screens, Files also opens the file panel
+directly.
+
 The workspace starts in light mode. Settings → Appearance also offers dark mode
 and a theme that follows your device.
 

@@ -37,41 +37,73 @@ import { useI18n } from "@/core/i18n/hooks";
 import { formatTimeAgo } from "@/core/utils/datetime";
 import { cn } from "@/lib/utils";
 
-export function ThreadBackgroundTasks({ threadId }: { threadId: string }) {
-  const { t } = useI18n();
+export function useConversationBackgroundTasks(
+  threadId: string,
+  enabled = true,
+) {
   const { enabled: mcpTasksEnabled } = useMcpTasksEnabled();
   const tasksQuery = useBackgroundTasks(threadId, {
-    enabled: mcpTasksEnabled,
+    enabled: enabled && mcpTasksEnabled,
   });
-  const cancelTask = useCancelBackgroundTask(threadId);
   const tasks = tasksQuery.data ?? [];
   const activeTasks = tasks.filter(isActiveBackgroundTask);
   const recentTasks = tasks.filter((task) => !isActiveBackgroundTask(task));
 
-  if (!mcpTasksEnabled) {
+  return {
+    enabled: enabled && mcpTasksEnabled,
+    tasksQuery,
+    tasks,
+    activeTasks,
+    recentTasks,
+  };
+}
+
+export function ThreadBackgroundTasks({
+  threadId,
+  panel,
+}: {
+  threadId: string;
+  panel?: { open: boolean; close: () => void };
+}) {
+  const { t } = useI18n();
+  const { enabled, tasksQuery, tasks, activeTasks, recentTasks } =
+    useConversationBackgroundTasks(threadId);
+  const cancelTask = useCancelBackgroundTask(threadId);
+  if (!enabled) {
     return null;
   }
 
   return (
-    <Sheet>
-      <SheetTrigger asChild>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          aria-label={t.backgroundTasks.label}
-          data-testid="background-tasks-trigger"
-          className="relative"
-        >
-          <ListChecksIcon />
-          <span className="hidden lg:inline">{t.backgroundTasks.label}</span>
-          {activeTasks.length > 0 && (
-            <span className="bg-primary text-primary-foreground grid size-4 place-items-center rounded-full text-[10px] font-semibold">
-              {activeTasks.length > 9 ? "9+" : activeTasks.length}
-            </span>
-          )}
-        </Button>
-      </SheetTrigger>
+    <Sheet
+      open={panel?.open}
+      onOpenChange={
+        panel
+          ? (open) => {
+              if (!open) panel.close();
+            }
+          : undefined
+      }
+    >
+      {!panel && (
+        <SheetTrigger asChild>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            aria-label={t.backgroundTasks.label}
+            data-testid="background-tasks-trigger"
+            className="relative"
+          >
+            <ListChecksIcon />
+            <span className="hidden lg:inline">{t.backgroundTasks.label}</span>
+            {activeTasks.length > 0 && (
+              <span className="bg-primary text-primary-foreground grid size-4 place-items-center rounded-full text-[10px] font-semibold">
+                {activeTasks.length > 9 ? "9+" : activeTasks.length}
+              </span>
+            )}
+          </Button>
+        </SheetTrigger>
+      )}
       <SheetContent className="w-[min(92vw,420px)] gap-0 p-0 sm:max-w-[420px]">
         <SheetHeader className="border-border border-b px-5 py-4">
           <SheetTitle className="flex items-center gap-2">

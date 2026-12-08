@@ -26,7 +26,7 @@ export function canExportTranscript(messageCount: number) {
   return messageCount > 0 && !isStaticWebsiteOnly();
 }
 
-export function ExportTrigger({ threadId }: { threadId: string }) {
+export function useConversationExport(threadId: string) {
   const { t } = useI18n();
   const { thread } = useThread();
 
@@ -52,8 +52,17 @@ export function ExportTrigger({ threadId }: { threadId: string }) {
     [messages.length, threadId, t],
   );
 
+  return {
+    available: canExportTranscript(messages.length),
+    download: handleExport,
+  };
+}
+
+export function ExportTrigger({ threadId }: { threadId: string }) {
+  const { t } = useI18n();
+  const { available, download } = useConversationExport(threadId);
   // The Gateway writes the transcript; a static demo has none to ask.
-  if (!canExportTranscript(messages.length)) {
+  if (!available) {
     return null;
   }
 
@@ -72,11 +81,11 @@ export function ExportTrigger({ threadId }: { threadId: string }) {
         </DropdownMenuTrigger>
       </Tooltip>
       <DropdownMenuContent align="end">
-        <DropdownMenuItem onSelect={() => void handleExport("markdown")}>
+        <DropdownMenuItem onSelect={() => void download("markdown")}>
           <FileText className="text-muted-foreground" />
           <span>{t.common.exportAsMarkdown}</span>
         </DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => void handleExport("json")}>
+        <DropdownMenuItem onSelect={() => void download("json")}>
           <FileJson className="text-muted-foreground" />
           <span>{t.common.exportAsJSON}</span>
         </DropdownMenuItem>

@@ -3,15 +3,11 @@
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
-import { Button } from "@/components/ui/button";
 import {
-  DropdownMenu,
-  DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSub,
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
-  DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { resolveConversationActions } from "@/core/extensions/actions";
 import type {
@@ -20,35 +16,30 @@ import type {
   FrontendContribution,
 } from "@/core/extensions/contracts";
 import {
-  useFrontendServices,
   useFrontendExtensions,
+  useFrontendServices,
 } from "@/core/extensions/hooks";
 import { awaitPluginOperation } from "@/core/extensions/operations";
 import {
-  extensionIcon,
   activeFrontendExtensions,
+  extensionIcon,
 } from "@/core/extensions/registry";
 import { bindFrontendServices } from "@/core/extensions/services";
 import { useFileActionLifetime } from "@/core/file-areas/file-action-lifetime";
 import { useI18n } from "@/core/i18n/hooks";
 
-import { Tooltip } from "./tooltip";
-
-/** Shared host slot used by the chat toolbar AND every sidebar conversation. */
-export function ConversationExtensionActions({
-  context,
-  placement = "toolbar",
-}: {
-  context: ConversationActionContext;
-  placement?: "toolbar" | "menu";
-}) {
+export function useConversationExtensionActions(
+  context?: ConversationActionContext,
+) {
   const { t, locale } = useI18n();
   const query = useFrontendExtensions();
   const services = useFrontendServices();
   const lifetime = useFileActionLifetime();
   const controller = useRef(new AbortController());
-  const [busy, setBusy] = useState(false);
-  const entries = query.isError ? [] : (query.data ?? []);
+  const active = useRef<string>(null);
+  const [running, setRunning] = useState<string | null>(null);
+  const threadId = context?.thread.thread_id;
+
   useEffect(() => {
     if (controller.current.signal.aborted)
       controller.current = new AbortController();
@@ -56,20 +47,24 @@ export function ConversationExtensionActions({
     const parentSignal = lifetime.signal;
     const abort = () => current.abort();
     parentSignal.addEventListener("abort", abort, { once: true });
-    setBusy(false);
+    active.current = null;
+    setRunning(null);
     return () => {
       current.abort();
       parentSignal.removeEventListener("abort", abort);
     };
-  }, [context.thread.thread_id, query.data, lifetime]);
+  }, [threadId, query.data, lifetime]);
 
   async function execute(
+    id: string,
     action: ConversationAction,
     contribution: FrontendContribution,
   ) {
     const signal = controller.current.signal;
-    if (!lifetime.active || signal.aborted) return;
-    setBusy(true);
+    if (!context || !lifetime.active || signal.aborted || active.current)
+      return;
+    active.current = id;
+    setRunning(id);
     try {
       await awaitPluginOperation(
         action.execute(
@@ -83,63 +78,71 @@ export function ConversationExtensionActions({
         lifetime.toasts.add(toast.error(t.extensions.actionFailed));
       }
     } finally {
-      if (lifetime.active && !signal.aborted) setBusy(false);
+      if (lifetime.active && !signal.aborted) {
+        active.current = null;
+        setRunning(null);
+      }
     }
   }
 
-  return activeFrontendExtensions(entries).map(
+  const entries =
+    context && context.messages?.length !== 0 && !query.isError
+      ? (query.data ?? [])
+      : [];
+  const groups = activeFrontendExtensions(entries).flatMap(
     ({ contribution, extension }) => {
-      if (context.messages?.length === 0) return null;
       const group = resolveConversationActions(
         extension,
         contribution,
         t,
         locale,
       );
-      if (!group) return null;
-      const actions = group.actions;
-      const GroupIcon = extensionIcon(group.icon);
-      const items = actions.map((action) => {
-        const Icon = extensionIcon(action.icon);
-        return (
-          <DropdownMenuItem
-            key={action.id}
-            disabled={busy}
-            onSelect={() => void execute(action, contribution)}
-          >
-            <Icon className="text-muted-foreground" />
-            <span>{action.label}</span>
-          </DropdownMenuItem>
-        );
-      });
-      if (placement === "menu")
-        return (
-          <DropdownMenuSub key={contribution.namespace}>
-            <DropdownMenuSubTrigger>
-              <GroupIcon className="text-muted-foreground" />
-              <span>{group.label}</span>
-            </DropdownMenuSubTrigger>
-            <DropdownMenuSubContent>{items}</DropdownMenuSubContent>
-          </DropdownMenuSub>
-        );
-      return (
-        <DropdownMenu key={contribution.namespace}>
-          <Tooltip content={group.label}>
-            <DropdownMenuTrigger asChild>
-              <Button
-                aria-label={group.label}
-                className="text-muted-foreground hover:text-foreground"
-                variant="ghost"
-                disabled={busy}
-              >
-                <GroupIcon />
-                <span className="hidden sm:inline">{group.label}</span>
-              </Button>
-            </DropdownMenuTrigger>
-          </Tooltip>
-          <DropdownMenuContent align="end">{items}</DropdownMenuContent>
-        </DropdownMenu>
-      );
+      if (!group) return [];
+      return [
+        {
+          id: contribution.namespace,
+          icon: extensionIcon(group.icon),
+          label: group.label,
+          actions: group.actions.map((action) => {
+            const id = `${contribution.namespace}:${action.id}`;
+            return {
+              id,
+              icon: extensionIcon(action.icon),
+              label: action.label,
+              execute: () => void execute(id, action, contribution),
+            };
+          }),
+        },
+      ];
     },
   );
+  return { groups, running };
+}
+
+export function ConversationExtensionActions({
+  context,
+}: {
+  context: ConversationActionContext;
+}) {
+  const { groups, running } = useConversationExtensionActions(context);
+  return groups.map((group) => (
+    <DropdownMenuSub key={group.id}>
+      <DropdownMenuSubTrigger>
+        <group.icon className="text-muted-foreground" />
+        <span>{group.label}</span>
+      </DropdownMenuSubTrigger>
+      <DropdownMenuSubContent>
+        {group.actions.map((action) => (
+          <DropdownMenuItem
+            key={action.id}
+            disabled={running !== null}
+            onSelect={action.execute}
+          >
+            <action.icon className="text-muted-foreground" />
+            <span>{action.label}</span>
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuSubContent>
+    </DropdownMenuSub>
+  ));
 }

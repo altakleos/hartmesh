@@ -7,6 +7,7 @@ import { CommandPalette } from "@/components/workspace/command-palette";
 import { WorkspaceConnectionReturn } from "@/components/workspace/connections/workspace-return";
 import { ModelLoadErrorBanner } from "@/components/workspace/model-load-error-banner";
 import { SettingsDialogHost } from "@/components/workspace/settings";
+import { ThreadDeleteDialogProvider } from "@/components/workspace/thread-delete-dialog";
 import { TelegramSetupHost } from "@/components/workspace/telegram/setup-host";
 import { WorkspaceConnectionStatus } from "@/components/workspace/workspace-connection-status";
 import { WorkspaceSessionGate } from "@/components/workspace/workspace-session-gate";
@@ -53,17 +54,19 @@ export async function WorkspaceContent({
                 className="relative min-h-0 flex-1"
                 defaultOpen={initialSidebarOpen}
               >
-                <WorkspaceSidebar className="absolute h-full" />
-                <SidebarInset
-                  id="workspace-content"
-                  tabIndex={-1}
-                  className="min-w-[min(320px,100vw)]"
-                >
-                  <ModelLoadErrorBanner
-                    gatewayUnavailable={gatewayUnavailable}
-                  />
-                  {children}
-                </SidebarInset>
+                <ThreadDeleteDialogProvider>
+                  <WorkspaceSidebar className="absolute h-full" />
+                  <SidebarInset
+                    id="workspace-content"
+                    tabIndex={-1}
+                    className="min-w-[min(320px,100vw)]"
+                  >
+                    <ModelLoadErrorBanner
+                      gatewayUnavailable={gatewayUnavailable}
+                    />
+                    {children}
+                  </SidebarInset>
+                </ThreadDeleteDialogProvider>
               </SidebarProvider>
             </div>
             <CommandPalette />

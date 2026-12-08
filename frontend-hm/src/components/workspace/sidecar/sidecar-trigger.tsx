@@ -10,7 +10,7 @@ import { Tooltip } from "../tooltip";
 
 import { useMaybeSidecar } from "./context";
 
-export function SidecarTrigger() {
+export function useSidecarAction() {
   const { t } = useI18n();
   const sidecar = useMaybeSidecar();
   const [isReconciling, setIsReconciling] = useState(false);
@@ -43,6 +43,13 @@ export function SidecarTrigger() {
     }
   };
 
+  return { label, isReconciling, handleClick, open: sidecar.open };
+}
+
+export function SidecarTrigger() {
+  const action = useSidecarAction();
+  if (!action) return null;
+  const { label, isReconciling, handleClick, open } = action;
   return (
     <Tooltip content={label}>
       <Button
@@ -52,7 +59,7 @@ export function SidecarTrigger() {
         disabled={isReconciling}
         size="icon"
         type="button"
-        variant={sidecar.open ? "secondary" : "ghost"}
+        variant={open ? "secondary" : "ghost"}
         onClick={() => {
           void handleClick();
         }}

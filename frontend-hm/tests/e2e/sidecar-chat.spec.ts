@@ -1,6 +1,11 @@
 import { createServer, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 
+import {
+  chooseConversationAction,
+  openConversationMenu,
+} from "./utils/conversation-menu";
+
 import { expect, test, type Page, type Route } from "@playwright/test";
 
 import {
@@ -358,7 +363,7 @@ async function openSidecarAndExpectNoAnimatedScroll(page: Page) {
     );
   });
 
-  await page.getByTestId("sidecar-header-trigger").click();
+  await chooseConversationAction(page, "sidecar-header-trigger");
   await expect(page.getByTestId("sidecar-message-list")).toBeVisible();
   for (let index = 0; index < 20; index += 1) {
     await page.waitForTimeout(25);
@@ -437,7 +442,7 @@ test.describe("Side chat", () => {
       { name: "locale", value: "zh-CN", url: baseURL! },
     ]);
     await page.goto(`/workspace/chats/${MOCK_THREAD_ID}`);
-    await page.getByTestId("sidecar-header-trigger").click();
+    await chooseConversationAction(page, "sidecar-header-trigger");
     await expect(
       page
         .getByTestId("sidecar-panel")
@@ -1010,19 +1015,23 @@ test.describe("Side chat", () => {
     await expect(sidecarInput).toHaveValue("");
     await expect(sidecarReference).toBeHidden();
     await expectComposerHeightsEqual(page);
+    await openConversationMenu(page);
     await expect(page.getByTestId("sidecar-header-trigger")).toBeVisible();
+    await page.keyboard.press("Escape");
 
     // Hiding the side chat is owned by the header trigger; the panel's own
     // button deletes the side chat instead of hiding it.
+    await openConversationMenu(page);
     await expect(
       page.getByTestId("sidecar-header-trigger"),
     ).toHaveAccessibleName("Close side chat");
-    await page.getByTestId("sidecar-header-trigger").click();
+    await chooseConversationAction(page, "sidecar-header-trigger");
     await expect(page.getByTestId("sidecar-panel")).toBeHidden();
+    await openConversationMenu(page);
     await expect(
       page.getByTestId("sidecar-header-trigger"),
     ).toHaveAccessibleName("Open side chat");
-    await page.getByTestId("sidecar-header-trigger").click();
+    await chooseConversationAction(page, "sidecar-header-trigger");
     await expect(page.getByTestId("sidecar-panel")).toBeVisible();
 
     await expect(
@@ -1102,15 +1111,18 @@ test.describe("Side chat", () => {
     await expect(page.getByText("Switch target.")).toBeVisible({
       timeout: 15_000,
     });
+    await openConversationMenu(page);
     await expect(page.getByTestId("sidecar-header-trigger")).toBeHidden();
 
     await page.goto(`/workspace/chats/${MOCK_THREAD_ID}`);
     await expect(
       page.getByText("Build it as a side conversation."),
     ).toBeVisible({ timeout: 15_000 });
+    await openConversationMenu(page);
     await expect(page.getByTestId("sidecar-header-trigger")).toBeVisible({
       timeout: 10_000,
     });
+    await page.keyboard.press("Escape");
 
     await selectTextAndClickToolbarButton(
       page,
@@ -1254,13 +1266,15 @@ test.describe("Side chat", () => {
     await expect(
       page.getByText("Build it as a side conversation."),
     ).toBeVisible({ timeout: 15_000 });
+    await openConversationMenu(page);
     await expect(page.getByTestId("sidecar-header-trigger")).toBeVisible({
       timeout: 10_000,
     });
+    await page.keyboard.press("Escape");
 
     await openSidecarAndExpectNoAnimatedScroll(page);
     await expectSidecarScrollDoesNotAnimateAfterOpen(page);
-    await page.getByTestId("sidecar-header-trigger").click();
+    await chooseConversationAction(page, "sidecar-header-trigger");
     await expect(page.getByTestId("sidecar-panel")).toBeHidden();
     await page.waitForTimeout(350);
     await openSidecarAndExpectNoAnimatedScroll(page);
@@ -1317,9 +1331,11 @@ test.describe("Side chat", () => {
     await expect(
       page.getByText("Build it as a side conversation."),
     ).toBeVisible({ timeout: 15_000 });
+    await openConversationMenu(page);
     await expect(page.getByTestId("sidecar-header-trigger")).toBeVisible({
       timeout: 10_000,
     });
+    await page.keyboard.press("Escape");
 
     // Simulate the sidecar thread being deleted from another surface: the
     // backend search now returns no matching sidecar thread.
@@ -1336,8 +1352,9 @@ test.describe("Side chat", () => {
 
     // Clicking the (still-cached) trigger forces a re-query; because the thread
     // is gone the trigger hides itself instead of opening a dead thread (#3555).
-    await page.getByTestId("sidecar-header-trigger").click();
+    await chooseConversationAction(page, "sidecar-header-trigger");
     await expect(page.getByTestId("sidecar-panel")).toBeHidden();
+    await openConversationMenu(page);
     await expect(page.getByTestId("sidecar-header-trigger")).toBeHidden({
       timeout: 10_000,
     });
@@ -1394,12 +1411,14 @@ test.describe("Side chat", () => {
     await expect(
       page.getByText("Build it as a side conversation."),
     ).toBeVisible({ timeout: 15_000 });
+    await openConversationMenu(page);
     await expect(page.getByTestId("sidecar-header-trigger")).toBeVisible({
       timeout: 10_000,
     });
+    await page.keyboard.press("Escape");
 
     // Open the side chat panel via the header trigger.
-    await page.getByTestId("sidecar-header-trigger").click();
+    await chooseConversationAction(page, "sidecar-header-trigger");
     await expect(page.getByTestId("sidecar-panel")).toBeVisible();
 
     // The panel's own button deletes the side chat (it does not merely hide it).
@@ -1419,6 +1438,7 @@ test.describe("Side chat", () => {
     // The panel closes and, because the sidecar thread is gone, the header
     // trigger unmounts too — hiding is owned by the trigger, deleting by this.
     await expect(page.getByTestId("sidecar-panel")).toBeHidden();
+    await openConversationMenu(page);
     await expect(page.getByTestId("sidecar-header-trigger")).toBeHidden({
       timeout: 10_000,
     });
@@ -1489,11 +1509,13 @@ test.describe("Side chat", () => {
     await expect(
       page.getByText("Build it as a side conversation."),
     ).toBeVisible({ timeout: 15_000 });
+    await openConversationMenu(page);
     await expect(page.getByTestId("sidecar-header-trigger")).toBeVisible({
       timeout: 10_000,
     });
+    await page.keyboard.press("Escape");
 
-    await page.getByTestId("sidecar-header-trigger").click();
+    await chooseConversationAction(page, "sidecar-header-trigger");
     await expect(page.getByTestId("sidecar-panel")).toBeVisible();
 
     await page.getByTestId("sidecar-delete-button").click();

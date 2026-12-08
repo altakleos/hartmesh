@@ -5,22 +5,14 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 
-import { type PromptInputMessage } from "@/components/ai-elements/prompt-input";
 import { Button } from "@/components/ui/button";
-import { SidebarTrigger } from "@/components/ui/sidebar";
-import { ArtifactTrigger } from "@/components/workspace/artifacts";
-import { BrowserTrigger } from "@/components/workspace/browser-view";
-import { ContextUsageBadge } from "@/components/workspace/context-usage-badge";
-import { ConversationExtensionActions } from "@/components/workspace/conversation-extension-actions";
-import {
-  canExportTranscript,
-  ExportTrigger,
-} from "@/components/workspace/export-trigger";
+import { type PromptInputMessage } from "@/components/ai-elements/prompt-input";
 import { GoalStatus } from "@/components/workspace/goal-status";
 import {
   InputBox,
   type InputBoxSubmitOptions,
 } from "@/components/workspace/input-box";
+import { ConnectionDisclosure } from "@/components/workspace/instances/instance-connections";
 import { AgentAvailabilityNotice } from "@/components/workspace/instances/agent-header";
 import {
   MessageList,
@@ -29,19 +21,10 @@ import {
 import { ThreadContext } from "@/components/workspace/messages/context";
 import { usePersonName } from "@/components/workspace/person-name";
 import { SharedHistoryBoundary } from "@/components/workspace/shared-conversations/history";
-import { ShareConversationTrigger } from "@/components/workspace/shared-conversations/share-trigger";
-import {
-  SidecarProvider,
-  SidecarTrigger,
-} from "@/components/workspace/sidecar";
+import { SidecarProvider } from "@/components/workspace/sidecar";
 import { TelegramWelcomeCard } from "@/components/workspace/telegram/welcome-card";
-import { ThreadBackgroundTasks } from "@/components/workspace/thread-background-tasks";
 import { ThreadRunInputs } from "@/components/workspace/thread-run-inputs";
-import { ThreadScheduledTasksLink } from "@/components/workspace/thread-scheduled-tasks-link";
-import { ThreadSubagentBatches } from "@/components/workspace/thread-subagent-batches";
-import { ThreadTitle } from "@/components/workspace/thread-title";
 import { TodoList } from "@/components/workspace/todo-list";
-import { TokenUsageIndicator } from "@/components/workspace/token-usage-indicator";
 import { useActiveGoal } from "@/components/workspace/use-active-goal";
 import { Welcome } from "@/components/workspace/welcome";
 import { useConversationAttachments } from "@/core/agent-instances/conversation-attachments";
@@ -88,12 +71,7 @@ import {
   useBranchThread,
   useThreadMetadata,
   useThreadStream,
-  useThreadTokenUsage,
 } from "@/core/threads/hooks";
-import {
-  selectContextUsage,
-  threadTokenUsageToTokenUsage,
-} from "@/core/threads/token-usage";
 import { textOfMessage } from "@/core/threads/utils";
 import { env } from "@/env";
 import { cn } from "@/lib/utils";
@@ -101,12 +79,10 @@ import { cn } from "@/lib/utils";
 import { AgentWelcome } from "./agent-welcome";
 import { branchRefusal } from "./branch-refusal";
 import { ChatBox } from "./chat-box";
-import { ConversationAgentHeader } from "./conversation-agent-header";
+import { ConversationHeader } from "./conversation-header";
 import { ConversationAttachmentChips } from "./conversation-attachment-chips";
 import { ConversationFileDropHint } from "./conversation-file-drop-hint";
 import { ConversationFilesContext } from "./conversation-files";
-import { ConversationFilesPanel } from "./conversation-files-panel";
-import { ConversationPeople } from "./conversation-people";
 import { ConversationPrivacy } from "./conversation-privacy";
 import { FilesStateNotice } from "./files-state-notice";
 import { InstanceRunNotice } from "./instance-run-notice";
@@ -137,15 +113,11 @@ export default function ChatPage() {
   // `isNewThread` stays true until the backend actually creates the thread.
   const [isWelcomeMode, setIsWelcomeMode] = useState(isNewThread);
   const [settings, setSettings] = useThreadSettings(threadId);
-  const [localSettings, setLocalSettings] = useLocalSettings();
+  const [localSettings] = useLocalSettings();
   const { enabled: browserControlEnabled } = useBrowserControlEnabled();
   const storage = useStorage();
   const branding = useBranding();
   const { tokenUsageEnabled } = useModels();
-  const threadTokenUsage = useThreadTokenUsage(
-    isNewThread || isMock ? undefined : threadId,
-    { enabled: !isMock },
-  );
   const threadMetadata = useThreadMetadata(threadId, {
     enabled: !isNewThread && !isMock,
     isMock,
@@ -161,8 +133,6 @@ export default function ChatPage() {
   const binding = identity.agent;
   const legacyCapabilities = identity.legacyCapabilities;
   const branchThread = useBranchThread();
-  const backendTokenUsage = threadTokenUsageToTokenUsage(threadTokenUsage.data);
-  const contextUsage = selectContextUsage(threadTokenUsage.data);
   const mountedRef = useRef(false);
   useSpecificChatMode();
 
@@ -187,7 +157,6 @@ export default function ChatPage() {
 
   const {
     thread,
-    pendingUsageMessages,
     sentTurn,
     sendMessage,
     regenerateMessage,
@@ -569,7 +538,7 @@ export default function ChatPage() {
           enabled={legacyCapabilities}
         >
           <ChatBox threadId={threadId} browserEnabled={browserEnabled}>
-            <div className="relative flex size-full min-h-0 justify-between">
+            <div className="relative flex size-full min-h-0 flex-col">
               {binding && (
                 <ConversationFileDropHint
                   key={`${threadId}:${binding.id}`}
@@ -577,150 +546,40 @@ export default function ChatPage() {
                   enabled={!agentDisabled && !isMock}
                 />
               )}
-              <header
-                className={cn(
-                  "absolute top-0 right-0 left-0 flex shrink-0 items-center gap-2 px-2 sm:px-4",
-                  binding ? "h-16" : "h-12",
-                  isWelcomeMode
-                    ? "bg-background/0 z-40 backdrop-blur-none"
-                    : "bg-background/80 z-30 shadow-xs backdrop-blur",
-                )}
-              >
-                {!isMock && <SidebarTrigger />}
-                <div
-                  className={cn(
-                    "flex flex-1 items-center text-sm font-medium",
-                    binding ? "min-w-0" : "min-w-[min(50%,12rem)]",
-                  )}
-                >
-                  {binding ? (
-                    <ConversationAgentHeader
-                      binding={binding}
-                      showConnections={!isMock && feature.connections === true}
-                      detail={instance}
-                      people={
-                        instance &&
-                        people.people &&
-                        people.kind && (
-                          <ConversationPeople
-                            key={threadId}
-                            synth={instance}
-                            threadId={threadId}
-                            kind={people.kind}
-                            requesterId={people.requesterId}
-                            people={people.people}
-                            changed={() => void people.refresh()}
-                            removed={() =>
-                              router.replace("/workspace/chats/new")
-                            }
-                          />
-                        )
-                      }
-                      alsoWorking={
-                        !!instance &&
-                        (thread.isLoading
-                          ? people.kind !== "assignment" &&
-                            instance.activity.assignments.length > 0
-                          : instance.working)
-                      }
-                      title={
-                        <ThreadTitle
-                          threadId={threadId}
-                          thread={thread}
-                          canonicalTitle={threadMetadata.data?.values?.title}
-                        />
-                      }
+              <ConversationHeader
+                key={threadId}
+                threadId={threadId}
+                metadata={threadMetadata.data}
+                isNew={isNewThread}
+                legacyCapabilities={legacyCapabilities}
+                browserEnabled={browserEnabled}
+                binding={binding}
+                synth={instance}
+                people={people.people}
+                kind={people.kind}
+                requesterId={people.requesterId}
+                refreshPeople={() => void people.refresh()}
+                reader={withdrawn ? undefined : reader}
+                refreshFiles={() => void resident.refresh()}
+                batchNoticeContainer={batchNoticeContainer}
+                synthWorking={
+                  !!instance &&
+                  (thread.isLoading
+                    ? people.kind !== "assignment" &&
+                      instance.activity.assignments.length > 0
+                    : instance.working)
+                }
+                synthSettings={
+                  !isMock &&
+                  feature.connections === true &&
+                  instance?.status === "active" ? (
+                    <ConnectionDisclosure
+                      key={instance.id}
+                      instance={instance}
                     />
-                  ) : (
-                    <ThreadTitle
-                      threadId={threadId}
-                      thread={thread}
-                      canonicalTitle={threadMetadata.data?.values?.title}
-                    />
-                  )}
-                </div>
-                <div
-                  className={cn(
-                    "flex min-w-0 items-center max-md:py-0.5 md:gap-2",
-                    binding
-                      ? "max-md:overflow-x-auto max-md:overscroll-x-contain max-md:[scrollbar-width:none] md:shrink-0"
-                      : "overflow-x-auto overscroll-x-contain [scrollbar-width:none]",
-                  )}
-                >
-                  {!isNewThread &&
-                    !isMock &&
-                    env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true" && (
-                      <ThreadBackgroundTasks threadId={threadId} />
-                    )}
-                  {!isNewThread &&
-                    !isMock &&
-                    env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true" && (
-                      <ThreadSubagentBatches
-                        threadId={threadId}
-                        accountId={user?.id}
-                        noticeContainer={batchNoticeContainer}
-                        hideWhenEmpty={
-                          !!binding && binding.requester_id !== user?.id
-                        }
-                      />
-                    )}
-                  {!isNewThread && !isMock && legacyCapabilities && (
-                    <ThreadScheduledTasksLink threadId={threadId} />
-                  )}
-                  {tokenUsageEnabled ? (
-                    <TokenUsageIndicator
-                      threadId={isNewThread ? undefined : threadId}
-                      backendUsage={backendTokenUsage}
-                      contextUsage={contextUsage}
-                      enabled={tokenUsageEnabled}
-                      messages={thread.messages}
-                      pendingMessages={pendingUsageMessages}
-                      preferences={localSettings.tokenUsage}
-                      onPreferencesChange={(preferences) =>
-                        setLocalSettings("tokenUsage", preferences)
-                      }
-                    />
-                  ) : (
-                    <ContextUsageBadge contextUsage={contextUsage} />
-                  )}
-                  {legacyCapabilities && <SidecarTrigger />}
-                  {synthConversation &&
-                    instance &&
-                    !withdrawn &&
-                    people.kind !== "assignment" && (
-                      <ConversationFilesPanel
-                        synth={instance}
-                        threadId={threadId}
-                        reader={reader}
-                        changed={() => void resident.refresh()}
-                      />
-                    )}
-                  {browserEnabled && <BrowserTrigger />}
-                  {!isNewThread &&
-                    !isMock &&
-                    user &&
-                    threadMetadata.isSuccess &&
-                    !threadMetadata.isError &&
-                    threadMetadata.data?.agent_instance === null &&
-                    threadMetadata.data.owner_user_id === user.id &&
-                    hasCeiling(user.permissions, "threads:write") && (
-                      <ShareConversationTrigger
-                        canExport={canExportTranscript(thread.messages.length)}
-                        thread={threadId}
-                      />
-                    )}
-                  <ExportTrigger threadId={threadId} />
-                  {!isMock && threadMetadata.data && (
-                    <ConversationExtensionActions
-                      context={{
-                        thread: threadMetadata.data,
-                        messages: thread.messages,
-                      }}
-                    />
-                  )}
-                  {legacyCapabilities && <ArtifactTrigger />}
-                </div>
-              </header>
+                  ) : null
+                }
+              />
               <main className="flex min-h-0 max-w-full grow flex-col">
                 <div className="flex min-h-0 flex-1 justify-center">
                   {binding && !hasThreadMessages && !isHistoryLoading ? (
@@ -752,10 +611,7 @@ export default function ChatPage() {
                           legacyCapabilities &&
                           (isNewThread || isMock || threadMetadata.data != null)
                         }
-                        className={cn(
-                          "size-full",
-                          !isWelcomeMode && (binding ? "pt-16" : "pt-10"),
-                        )}
+                        className="size-full"
                         testId="main-message-list"
                         threadId={threadId}
                         thread={thread}

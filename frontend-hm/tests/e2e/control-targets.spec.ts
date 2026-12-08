@@ -1,6 +1,11 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import {
+  chooseConversationAction,
+  openConversationMenu,
+} from "./utils/conversation-menu";
+
+import {
   AGENT_ID,
   setupAgents,
 } from "../e2e-real-backend/utils/compose-agents";
@@ -259,7 +264,7 @@ for (const { width, touch, minimum } of [
           ],
         });
         await page.goto(`/workspace/chats/${MOCK_THREAD_ID}`);
-        await page.getByTestId("background-tasks-trigger").click();
+        await chooseConversationAction(page, "background-tasks-trigger");
         const sheet = page.locator('[data-slot="sheet-content"]');
         const close = sheet.getByRole("button", { name: "Close", exact: true });
         await expectPressableTarget(close, minimum);
@@ -352,7 +357,15 @@ test.describe("360px workspace layout", () => {
       });
       await page.goto(`/workspace/chats/${MOCK_THREAD_ID}`);
       await expect(page.getByText("The example reply is ready.")).toBeVisible();
-      await page.getByTestId("artifact-trigger").click({ trial: true });
+      if ((page.viewportSize()?.width ?? 0) >= 1024)
+        await page.getByTestId("artifact-trigger").click({ trial: true });
+      else {
+        await openConversationMenu(page);
+        await page
+          .getByRole("button", { name: /Files in this conversation/ })
+          .click({ trial: true });
+        await page.keyboard.press("Escape");
+      }
       measurements["Chat with a reply"] = await measureScreen(page);
       await page.locator('[data-sidebar="trigger"]:visible').first().click();
       await expect(

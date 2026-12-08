@@ -1,5 +1,7 @@
 import { expect, test } from "@playwright/test";
 
+import { openConversationMenu } from "./utils/conversation-menu";
+
 import { MOCK_THREAD_ID, mockLangGraphAPI } from "./utils/mock-api";
 
 test("hides background tasks and sends no task request when the feature is unavailable", async ({
@@ -21,6 +23,7 @@ test("hides background tasks and sends no task request when the feature is unava
   });
 
   await page.goto(`/workspace/chats/${MOCK_THREAD_ID}`);
+  await openConversationMenu(page);
   await expect(page.getByTestId("background-tasks-trigger")).toHaveCount(0);
   await page.waitForTimeout(500);
   expect(taskRequests).toBe(0);
@@ -197,6 +200,7 @@ test("shows, refreshes, and cancels current-chat background tasks", async ({
   });
 
   await page.goto(`/workspace/chats/${MOCK_THREAD_ID}`);
+  await openConversationMenu(page);
   const trigger = page.getByTestId("background-tasks-trigger");
   await expect(trigger).toBeVisible({ timeout: 15_000 });
   await trigger.click();

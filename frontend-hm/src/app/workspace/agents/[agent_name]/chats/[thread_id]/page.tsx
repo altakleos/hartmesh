@@ -1,23 +1,16 @@
 "use client";
 
-import { BotIcon, PlusSquare } from "lucide-react";
 import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import type { PromptInputMessage } from "@/components/ai-elements/prompt-input";
-import { Button } from "@/components/ui/button";
-import { SidebarTrigger } from "@/components/ui/sidebar";
 import { AgentWelcome } from "@/components/workspace/agent-welcome";
-import { ArtifactTrigger } from "@/components/workspace/artifacts";
-import { BrowserTrigger } from "@/components/workspace/browser-view";
 import {
   ChatBox,
   usePrewarmWorkspace,
   useThreadChat,
 } from "@/components/workspace/chats";
-import { ContextUsageBadge } from "@/components/workspace/context-usage-badge";
-import { ConversationExtensionActions } from "@/components/workspace/conversation-extension-actions";
-import { ExportTrigger } from "@/components/workspace/export-trigger";
+import { ConversationHeader } from "@/components/workspace/chats/conversation-header";
 import { GoalStatus } from "@/components/workspace/goal-status";
 import {
   InputBox,
@@ -28,17 +21,9 @@ import {
   MESSAGE_LIST_DEFAULT_PADDING_BOTTOM,
 } from "@/components/workspace/messages";
 import { ThreadContext } from "@/components/workspace/messages/context";
-import {
-  SidecarProvider,
-  SidecarTrigger,
-} from "@/components/workspace/sidecar";
-import { ThreadBackgroundTasks } from "@/components/workspace/thread-background-tasks";
+import { SidecarProvider } from "@/components/workspace/sidecar";
 import { ThreadRunInputs } from "@/components/workspace/thread-run-inputs";
-import { ThreadSubagentBatches } from "@/components/workspace/thread-subagent-batches";
-import { ThreadTitle } from "@/components/workspace/thread-title";
 import { TodoList } from "@/components/workspace/todo-list";
-import { TokenUsageIndicator } from "@/components/workspace/token-usage-indicator";
-import { Tooltip } from "@/components/workspace/tooltip";
 import { useActiveGoal } from "@/components/workspace/use-active-goal";
 import { useAgent } from "@/core/agents";
 import { useAuth } from "@/core/auth/AuthProvider";
@@ -54,16 +39,8 @@ import { isHiddenFromUIMessage } from "@/core/messages/utils";
 import { useModels } from "@/core/models/hooks";
 import { useNotification } from "@/core/notification/hooks";
 import { useLocalSettings, useThreadSettings } from "@/core/settings";
-import {
-  useThreadMetadata,
-  useThreadStream,
-  useThreadTokenUsage,
-} from "@/core/threads/hooks";
-import {
-  selectContextUsage,
-  threadTokenUsageToTokenUsage,
-} from "@/core/threads/token-usage";
-import { textOfMessage } from "@/core/threads/utils";
+import { useThreadMetadata, useThreadStream } from "@/core/threads/hooks";
+import { pathOfThread, textOfMessage } from "@/core/threads/utils";
 import { env } from "@/env";
 import { cn } from "@/lib/utils";
 
@@ -89,19 +66,13 @@ export default function AgentChatPage() {
   // it can flip immediately on submit without triggering eager history loads.
   const [isWelcomeMode, setIsWelcomeMode] = useState(isNewThread);
   const [settings, setSettings] = useThreadSettings(threadId);
-  const [localSettings, setLocalSettings] = useLocalSettings();
+  const [localSettings] = useLocalSettings();
   const { enabled: browserControlEnabled } = useBrowserControlEnabled();
   const { tokenUsageEnabled } = useModels();
-  const threadTokenUsage = useThreadTokenUsage(
-    isNewThread || isMock ? undefined : threadId,
-    { enabled: !isMock },
-  );
   const threadMetadata = useThreadMetadata(threadId, {
     enabled: !isNewThread && !isMock,
     isMock,
   });
-  const backendTokenUsage = threadTokenUsageToTokenUsage(threadTokenUsage.data);
-  const contextUsage = selectContextUsage(threadTokenUsage.data);
 
   const { showNotification } = useNotification();
 
@@ -111,7 +82,6 @@ export default function AgentChatPage() {
 
   const {
     thread,
-    pendingUsageMessages,
     sentTurn,
     sendMessage,
     regenerateMessage,
@@ -280,86 +250,17 @@ export default function AgentChatPage() {
         isMock={isMock}
       >
         <ChatBox threadId={threadId} browserEnabled={browserEnabled}>
-          <div className="relative flex size-full min-h-0 justify-between">
-            <header
-              className={cn(
-                "absolute top-0 right-0 left-0 flex h-12 shrink-0 items-center gap-2 px-2 sm:px-4",
-                isWelcomeMode
-                  ? "bg-background/0 z-40 backdrop-blur-none"
-                  : "bg-background/80 z-30 shadow-xs backdrop-blur",
-              )}
-            >
-              <SidebarTrigger />
-              {/* Agent badge */}
-              <div className="flex min-w-0 shrink-0 items-center gap-1.5 rounded-md border px-2 py-1">
-                <BotIcon className="text-primary h-3.5 w-3.5" />
-                <span className="hidden max-w-24 truncate text-xs font-medium sm:inline sm:max-w-none">
-                  {agent?.name ?? agent_name}
-                </span>
-              </div>
-
-              <div className="flex min-w-0 flex-1 items-center text-sm font-medium">
-                <ThreadTitle
-                  threadId={threadId}
-                  thread={thread}
-                  canonicalTitle={threadMetadata.data?.values?.title}
-                />
-              </div>
-              <div className="flex shrink-0 items-center sm:mr-4">
-                {!isNewThread &&
-                  !isMock &&
-                  env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true" && (
-                    <ThreadBackgroundTasks threadId={threadId} />
-                  )}
-                {!isNewThread &&
-                  !isMock &&
-                  env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true" && (
-                    <ThreadSubagentBatches threadId={threadId} />
-                  )}
-                <Tooltip content={t.agents.newChat}>
-                  <Button
-                    className="px-2 sm:px-3"
-                    size="sm"
-                    variant="secondary"
-                    onClick={() => {
-                      router.push(`/workspace/agents/${agent_name}/chats/new`);
-                    }}
-                  >
-                    <PlusSquare />
-                    <span className="hidden sm:inline">{t.agents.newChat}</span>
-                  </Button>
-                </Tooltip>
-                {tokenUsageEnabled ? (
-                  <TokenUsageIndicator
-                    threadId={isNewThread ? undefined : threadId}
-                    backendUsage={backendTokenUsage}
-                    contextUsage={contextUsage}
-                    enabled={tokenUsageEnabled}
-                    messages={thread.messages}
-                    pendingMessages={pendingUsageMessages}
-                    preferences={localSettings.tokenUsage}
-                    onPreferencesChange={(preferences) =>
-                      setLocalSettings("tokenUsage", preferences)
-                    }
-                  />
-                ) : (
-                  <ContextUsageBadge contextUsage={contextUsage} />
-                )}
-                <SidecarTrigger />
-                {browserEnabled && <BrowserTrigger />}
-                <ExportTrigger threadId={threadId} />
-                {!isMock && threadMetadata.data && (
-                  <ConversationExtensionActions
-                    context={{
-                      thread: threadMetadata.data,
-                      messages: thread.messages,
-                    }}
-                  />
-                )}
-                <ArtifactTrigger />
-              </div>
-            </header>
-
+          <div className="relative flex size-full min-h-0 flex-col">
+            <ConversationHeader
+              key={threadId}
+              threadId={threadId}
+              metadata={threadMetadata.data}
+              isNew={isNewThread}
+              legacyCapabilities
+              browserEnabled={browserEnabled}
+              customAgent={agent?.name ?? agent_name}
+              newHref={pathOfThread("new", { agent_name })}
+            />
             <main className="flex min-h-0 max-w-full grow flex-col">
               <div className="flex min-h-0 flex-1 justify-center">
                 <MessageList
@@ -370,7 +271,7 @@ export default function AgentChatPage() {
                   archiveDownloadsEnabled={
                     isNewThread || isMock || threadMetadata.data != null
                   }
-                  className={cn("size-full", !isWelcomeMode && "pt-10")}
+                  className="size-full"
                   testId="main-message-list"
                   threadId={threadId}
                   thread={thread}

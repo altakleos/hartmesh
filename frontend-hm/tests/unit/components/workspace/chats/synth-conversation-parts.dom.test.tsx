@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test, rs } from "@rstest/core";
-import { fireEvent, screen } from "@testing-library/react";
+import { screen } from "@testing-library/react";
 
 rs.mock("@/core/auth/AuthProvider", () => ({
   useAuth: () => ({ user: { id: "reader", permissions: ["*"] } }),
@@ -69,15 +69,18 @@ test("the conversation of an assignment has no such line", () => {
 });
 
 async function openFiles(sharing: "private" | "shared") {
-  renderSynth(
+  const panel = (open: boolean) => (
     <ConversationFilesPanel
       synth={synthDetail({ sharing })}
       threadId="thread"
       reader={{ name: "Nova", isOwner: false, owner: "Kim" }}
-    />,
+      open={open}
+      setOpen={() => {}}
+    />
   );
+  const view = renderSynth(panel(false));
   expect(files.listArea).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("button", { name: "Files" }));
+  view.show(panel(true));
   await screen.findByText(copy.files.conversationEmpty("Nova"));
 }
 test("a conversation's files open from its header and say who can open them", async () => {

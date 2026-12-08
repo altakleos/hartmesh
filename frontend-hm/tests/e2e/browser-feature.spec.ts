@@ -1,5 +1,7 @@
 import { expect, test } from "@playwright/test";
 
+import { openConversationMenu } from "./utils/conversation-menu";
+
 import { MOCK_THREAD_ID, mockLangGraphAPI } from "./utils/mock-api";
 
 test.describe("Browser feature flag", () => {
@@ -12,6 +14,7 @@ test.describe("Browser feature flag", () => {
 
     await page.goto(`/workspace/chats/${MOCK_THREAD_ID}`);
 
+    await openConversationMenu(page);
     await expect(page.getByTestId("browser-trigger")).toBeVisible({
       timeout: 15_000,
     });
@@ -34,6 +37,7 @@ test.describe("Browser feature flag", () => {
     };
     expect(features.browser_control?.enabled).toBe(false);
 
+    await openConversationMenu(page);
     await expect(page.getByTestId("browser-trigger")).toHaveCount(0);
   });
 });

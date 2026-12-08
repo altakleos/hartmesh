@@ -1725,6 +1725,41 @@ export interface Translations {
   };
 
   // Conversation
+  chatHeader: {
+    downloadFile: (name: string) => string;
+    closeBrowser: string;
+    more: string;
+    files: string;
+    filesTitle: string;
+    fileCount: (n: number) => string;
+    noFiles: string;
+    download: string;
+    markdown: string;
+    json: string;
+    scheduled: string;
+    active: string;
+    activeCount: (n: number) => string;
+    rename: string;
+    name: string;
+    emptyName: string;
+    delete: string;
+    deleteConfirm: (name: string) => string;
+    deleted: string;
+    share: string;
+    shareHint: string;
+    stopShare: string;
+    sharedHint: string;
+    shared: string;
+    unshared: string;
+    outside: string;
+    peopleControl: (n: number) => string;
+    peopleCount: (n: number) => string;
+    openSynth: (name: string) => string;
+    synthFiles: string;
+    leave: string;
+    you: string;
+  };
+
   conversation: {
     noMessages: string;
     startConversation: string;

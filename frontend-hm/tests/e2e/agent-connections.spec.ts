@@ -1,5 +1,7 @@
 import { expect, test } from "@playwright/test";
 
+import { openConversationMenu } from "./utils/conversation-menu";
+
 import { enUS } from "../../src/core/i18n/locales/en-US";
 import {
   agent as synth,
@@ -200,6 +202,7 @@ test("a person it is shared with sees the connections in use, also when the owne
   await expect(page.getByRole("switch")).toHaveCount(0);
   await page.clock.install();
   await page.goto("/workspace/chats/" + MOCK_THREAD_ID);
+  await openConversationMenu(page);
   const active = page.getByRole("button", { name: /Researcher can use:/ });
   await expect(active).toContainText("Weekly notes");
   const photo = testInfo.outputPath("chat-connections.png");
@@ -222,6 +225,7 @@ test("a person it is shared with sees the connections in use, also when the owne
   await expect(
     page.getByText("Show the weekly notes.", { exact: true }),
   ).toBeVisible();
+  await openConversationMenu(page);
   await expect(active).toHaveCount(0);
   expect(reads).toBe(before);
 });

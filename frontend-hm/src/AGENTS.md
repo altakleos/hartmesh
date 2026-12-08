@@ -127,7 +127,11 @@ no customer-facing storage notice exposes byte capacities or pool terminology.
    as removable "missing" entries instead of silently widening the allowlist.
 6. Components subscribe to thread state and render updates
 
-The chat header's context-window control is intentionally persistent: while `context_usage` is unavailable, `ContextUsageBadge` renders a gauge placeholder rather than unmounting; once data arrives, the same position shows the percentage. `useThreadTokenUsage` retains placeholder data only when the response `thread_id` still matches the active route, so same-thread refetches do not flicker and cross-thread navigation never displays the previous chat's usage.
+`ConversationHeader` owns the one-row bar and the action dialog for ordinary,
+Custom Agent, and synth routes. Its title and More button open the same dialog
+and restore focus to the initiating button. Optional rows retain the feature
+and permission checks of their panels. Keep the transcript and composer in
+flow below the bar. The bar does not fetch token usage to display a gauge.
 
 Settings skill uploads reject archives larger than 100 MiB before starting the
 request and disable the hidden file input while an install is pending. The API
