@@ -9,6 +9,7 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from deerflow.persistence.base import Base
+from deerflow.persistence.run.model import RunRow
 from deerflow.persistence.user.model import UserRow
 from deerflow.persistence.user.preferences import UserPreferencesRepository
 
@@ -187,3 +188,24 @@ async def test_first_reply_preference_is_saved_for_only_the_current_account(api)
     identity.id = "bob"
     client.headers["X-Expected-User-Id"] = "bob"
     assert (await client.get(path)).json()["first_reply_completed"] is None
+
+
+@pytest.mark.anyio
+async def test_first_reply_preference_recognizes_existing_completed_replies(api, preference_repo):
+    client, _ = api
+    path = "/api/v1/auth/preferences"
+    async with preference_repo.sessions() as session:
+        session.add_all(
+            [
+                RunRow(run_id="other-account", thread_id="other-thread", user_id="bob", status="success", first_human_message="Hello", last_ai_message="Finished"),
+                RunRow(run_id="partial", thread_id="this-thread", user_id="alice", status="interrupted", first_human_message="Hello", last_ai_message="Partial"),
+                RunRow(run_id="no-reply", thread_id="this-thread", user_id="alice", status="success", first_human_message="Hello", last_ai_message=None),
+            ]
+        )
+        await session.commit()
+    assert (await client.get(path)).json()["first_reply_completed"] is None
+    async with preference_repo.sessions() as session:
+        session.add(RunRow(run_id="completed", thread_id="this-thread", user_id="alice", status="success", first_human_message="Hello", last_ai_message="Finished"))
+        await session.commit()
+    assert (await client.get(path)).json()["first_reply_completed"] is True
+    assert (await preference_repo.get("alice"))["first_reply_completed"] is True

@@ -106,12 +106,15 @@ export function ReturnedFileActions({
     if (lifetime.active && published) setSharedPath(published.path);
   };
 
+  const showsSharedNotice =
+    sharedPath !== undefined && sharedPath === receipt?.published;
+  const showsSavedNotice =
+    savedPath !== undefined && savedPath === receipt?.kept;
   return (
     <>
-      {((sharedPath && sharedPath === receipt?.published) ||
-        (savedPath && savedPath === receipt?.kept)) && (
+      {(showsSharedNotice || showsSavedNotice) && (
         <div className="grid shrink-0 gap-2 px-4 pt-4">
-          {sharedPath && sharedPath === receipt?.published && (
+          {showsSharedNotice && (
             <div className="bg-ok-bg flex items-start gap-3 rounded-[var(--card-radius)] p-3 text-sm">
               <CheckIcon
                 className="text-ok mt-1 size-4 shrink-0"
@@ -134,7 +137,7 @@ export function ReturnedFileActions({
               </div>
             </div>
           )}
-          {savedPath && savedPath === receipt?.kept && (
+          {showsSavedNotice && (
             <div className="bg-ok-bg flex items-start gap-3 rounded-[var(--card-radius)] p-3 text-sm">
               <CheckIcon
                 className="text-ok mt-1 size-4 shrink-0"

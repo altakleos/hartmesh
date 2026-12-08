@@ -52,7 +52,11 @@ def _repository() -> UserPreferencesRepository:
 @router.get("", response_model=Preferences)
 async def get_preferences(request: Request, x_expected_user_id: str = Header(...)) -> Preferences:
     owner = await _owner(request, x_expected_user_id)
-    stored = await _repository().get(owner)
+    repository = _repository()
+    stored = await repository.get(owner)
+    if stored.get("first_reply_completed") is not True and await repository.has_finished_reply(owner):
+        stored["first_reply_completed"] = True
+        await repository.patch(owner, {"first_reply_completed": True})
     # An invalid optional cosmetic setting must not hide the rest of the page.
     valid = {}
     for key, value in stored.items():

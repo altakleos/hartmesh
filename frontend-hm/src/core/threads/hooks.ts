@@ -16,13 +16,13 @@ import { toast } from "sonner";
 import type { PromptInputMessage } from "@/components/ai-elements/prompt-input";
 
 import { isAttachedPath } from "../agent-instances/attached-paths";
-import { hasFinalAgentAnswer } from "../agent-instances/newest-run";
 import {
   readRefusal,
   refusalSentence,
   takeRefusal,
   type Refusal,
 } from "../agent-instances/errors";
+import { hasFinalAgentAnswer } from "../agent-instances/newest-run";
 import { cancelActiveThreadRun, getAPIClient } from "../api";
 import { fetch } from "../api/fetcher";
 import {

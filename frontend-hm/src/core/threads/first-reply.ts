@@ -3,7 +3,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useMemo } from "react";
 
-import { fetch } from "@/core/api/fetcher";
+import { getCsrfHeaders } from "@/core/api/fetcher";
 import { getBackendBaseURL } from "@/core/config";
 
 function storageKey(account: string) {
@@ -35,8 +35,10 @@ export function useFirstReply(
     queryFn: async ({ signal }) => {
       if (!account || hasLocalReply(account)) return true;
       try {
+        // Preferences are optional on older gateways.
         const response = await fetch(url, {
           headers,
+          credentials: "include",
           signal,
         });
         if (response.ok) {
@@ -64,7 +66,12 @@ export function useFirstReply(
     client.setQueryData(key, true);
     void fetch(url, {
       method: "PATCH",
-      headers: { ...headers, "Content-Type": "application/json" },
+      headers: {
+        ...headers,
+        ...getCsrfHeaders(),
+        "Content-Type": "application/json",
+      },
+      credentials: "include",
       body: JSON.stringify({ first_reply_completed: true }),
     }).catch(() => undefined);
   }, [account, client, headers, key, url]);

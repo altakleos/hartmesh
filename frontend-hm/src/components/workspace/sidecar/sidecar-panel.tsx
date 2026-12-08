@@ -60,8 +60,8 @@ import {
   isArtifactRewriteClarification,
   type ArtifactSelectionEdit,
 } from "@/core/artifacts/selection";
-import { useFileActionLifetime } from "@/core/file-areas/file-action-lifetime";
 import { useAuth } from "@/core/auth/AuthProvider";
+import { useFileActionLifetime } from "@/core/file-areas/file-action-lifetime";
 import { useI18n } from "@/core/i18n/hooks";
 import {
   buildHumanInputResponseText,
