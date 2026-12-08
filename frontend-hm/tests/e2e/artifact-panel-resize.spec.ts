@@ -51,7 +51,10 @@ async function panelWidth(panel: Locator): Promise<number> {
   return box?.width ?? 0;
 }
 
-async function dragPanel(handle: Locator, ...deltas: number[]): Promise<void> {
+async function dragPanel(
+  handle: Locator,
+  ...deltas: (number | "right-edge")[]
+): Promise<void> {
   // hover() waits for a stable bounding box: the open animation moves the
   // 1px-wide divider, so coordinates read any earlier miss it entirely.
   await handle.hover();
@@ -67,7 +70,10 @@ async function dragPanel(handle: Locator, ...deltas: number[]): Promise<void> {
   await expect(handle).toHaveAttribute("data-separator", "active");
   let currentX = x;
   for (const delta of deltas) {
-    currentX += delta;
+    currentX =
+      delta === "right-edge"
+        ? handle.page().viewportSize()!.width - 2
+        : currentX + delta;
     await mouse.move(currentX, y, { steps: 10 });
   }
   await mouse.up();
@@ -173,12 +179,7 @@ test.describe("Artifacts panel resize", () => {
     const handle = page.locator('[data-slot="resizable-handle"]');
     await expect(artifactsPanel).toBeVisible();
 
-    // Let the sidebar finish changing the width of the panel group.
-    await expect
-      .poll(() => panelWidth(artifactsPanel))
-      .toBeGreaterThan(page.viewportSize()!.width / 3);
-    // End inside the viewport so releasing the drag reaches the group.
-    await narrowPanel(handle, (await panelWidth(artifactsPanel)) - 4);
+    await dragPanel(handle, "right-edge");
 
     await expect(artifactsPanel).toBeHidden();
     await expect(handle).toHaveAttribute("data-separator", "disabled");

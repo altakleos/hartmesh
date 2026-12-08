@@ -1,4 +1,4 @@
-/** Product identity for browser-mocked suites. */
+/** Gateway responses needed outside browser request interception. */
 import { createServer } from "node:http";
 
 const port = Number(process.env.E2E_PRODUCT_GATEWAY_PORT ?? "3019");
@@ -35,6 +35,20 @@ const server = createServer((request, response) => {
     request.url === "/api/v1/auth/product-identity"
   ) {
     response.end(JSON.stringify(identity));
+    return;
+  }
+  // WebKit's native download does not pass through Playwright page routes.
+  if (
+    request.method === "GET" &&
+    request.url ===
+      "/api/threads/00000000-0000-0000-0000-000000000001/artifacts/mnt/user-data/outputs/stock-count.xlsx?download=true"
+  ) {
+    response.setHeader("Content-Type", "application/octet-stream");
+    response.setHeader(
+      "Content-Disposition",
+      'attachment; filename="stock-count.xlsx"',
+    );
+    response.end("Spreadsheet bytes");
     return;
   }
   if (

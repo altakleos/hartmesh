@@ -159,6 +159,7 @@ export function ReturnedFileActions({
       >
         <Button variant="outline" className="grow px-2" asChild>
           <a
+            download
             href={urlOfArtifact({
               filepath: path,
               threadId,

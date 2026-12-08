@@ -106,7 +106,10 @@ export function ArtifactDownloadFallback({
       <p className="font-semibold">{title}</p>
       <p>{detail}</p>
       <Button asChild>
-        <a href={urlOfArtifact({ filepath, threadId, download: true, isMock })}>
+        <a
+          download
+          href={urlOfArtifact({ filepath, threadId, download: true, isMock })}
+        >
           <DownloadIcon />
           {t.common.download}
         </a>

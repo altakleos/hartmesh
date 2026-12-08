@@ -295,7 +295,10 @@ test(
       }
       await page.keyboard.press("Escape");
       await expect(viewer).toBeHidden();
-      await expect(noteCard, `file opener after Escape at ${width}px`).toBeFocused();
+      await expect(
+        noteCard,
+        `file opener after Escape at ${width}px`,
+      ).toBeFocused();
     }
   },
 );

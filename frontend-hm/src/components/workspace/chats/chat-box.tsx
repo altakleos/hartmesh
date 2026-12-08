@@ -497,6 +497,8 @@ const ChatBox: React.FC<{
         onLayoutChanged={handlePanelGroupLayoutChanged}
         className={cn(
           "[container-type:inline-size] size-full min-h-0",
+          // Embedded previews cannot take pointer events away from a divider drag.
+          "[&:has(>[data-separator=active])>[data-panel]]:pointer-events-none",
           // The sized flex item is the library's own `[data-panel]` element, not
           // the child `className` lands on, so the open/close transition has to be
           // addressed from here.
