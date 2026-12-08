@@ -11,12 +11,7 @@ const TASK_PROMPTS = [
   "Audit the thread sync hooks and report streaming regressions to the parent agent.",
   LAST_TASK_PROMPT,
 ];
-// use-stick-to-bottom treats the list as "at the bottom" within 70px
-// (STICK_TO_BOTTOM_OFFSET_PX), so the escape scroll must exceed that to
-// reveal the button. It must also land the last card box across the button's
-// center slot (~36px above the container's bottom edge): measured on this
-// layout the card sits 90px above the content end, so the covering window is
-// roughly 140-180px of scroll-up; the midpoint leaves margin on both sides.
+// Scroll past the near-bottom band so the jump control appears.
 const SCROLL_UP_PX = 160;
 const FILLER_MESSAGES = Array.from({ length: 12 }, (_, index) => [
   {
@@ -78,11 +73,7 @@ function subtaskCard(title: Locator): Locator {
 }
 
 test.describe("Scroll-to-bottom button", () => {
-  // The card wrapper renders `relative z-1` (message-list.tsx); the button is
-  // absolutely positioned without a stacking level, so a card scrolled under
-  // the control paints over it and swallows the click. The Playwright click
-  // below is the hit-test: an intercepted pointer fails the actionability wait.
-  test("stays clickable above a subtask card scrolled under it", async ({
+  test("stays clickable below the transcript while subtask cards scroll", async ({
     page,
   }) => {
     test.setTimeout(60_000);
@@ -94,15 +85,7 @@ test.describe("Scroll-to-bottom button", () => {
     const lastCard = subtaskCard(page.getByTitle(LAST_TASK_PROMPT));
     await expect(lastCard).toBeVisible({ timeout: 15_000 });
 
-    // `role="log"` lands on the StickToBottom wrapper; its only child is the
-    // actual scroll container (Content's scrollRef, put on computed
-    // `overflow: auto` by the library). Escape the stick lock the way a real
-    // user does — a wheel-up over the list, which the library handles in
-    // `handleWheel` directly. The restored thread's animation can still snap
-    // an escape back to the bottom and unmount the button, so the whole
-    // cycle — pin, wheel, geometry precondition, hit-test, click — retries
-    // until one round completes end to end. 160px clears the 70px near-bottom band and lands a card box
-    // across the button's slot.
+    // Scroll up with a wheel event to release the bottom-follow lock.
     const scroller = page.getByRole("log").locator("> div");
     const button = page.getByRole("button", {
       name: "Scroll to bottom",
@@ -127,40 +110,12 @@ test.describe("Scroll-to-bottom button", () => {
       await page.mouse.wheel(0, -SCROLL_UP_PX);
       await expect(button).toBeVisible({ timeout: 2_000 });
 
-      // Stacking check, in a single frame: one of the opaque card boxes must
-      // cover the button's center point (otherwise the click would pass
-      // vacuously), and the topmost element at that point must be the button
-      // itself — without the z-index the card wins the hit-test. One
-      // predicate, because separate polls leave a window where the restore
-      // animation snaps the list back down and unmounts the button.
-      const cardHandle = await subtaskCard(
-        page.getByTitle(FIRST_TASK_PROMPT),
-      ).elementHandle();
-      await expect
-        .poll(() =>
-          button.evaluate((el, cardEl) => {
-            if (!cardEl?.parentElement) {
-              return false;
-            }
-            const b = el.getBoundingClientRect();
-            const cx = b.left + b.width / 2;
-            const cy = b.top + b.height / 2;
-            const covered = Array.from(cardEl.parentElement.children).some(
-              (child) => {
-                const r = child.getBoundingClientRect();
-                return (
-                  cx >= r.left && cx <= r.right && cy >= r.top && cy <= r.bottom
-                );
-              },
-            );
-            if (!covered) {
-              return false;
-            }
-            const hit = document.elementFromPoint(cx, cy);
-            return hit === el || el.contains(hit);
-          }, cardHandle),
-        )
-        .toBe(true);
+      await expect(button).toBeInViewport();
+      const transcriptBottom = await scroller.evaluate(
+        (el) => el.getBoundingClientRect().bottom,
+      );
+      const jump = await button.boundingBox();
+      expect(jump?.y).toBeGreaterThanOrEqual(transcriptBottom - 1);
 
       await button.click({ timeout: 2_000 });
     }).toPass({ timeout: 45_000 });
