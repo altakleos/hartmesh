@@ -326,10 +326,13 @@ test("measure previews in a signed-in ordinary chat", async ({
 
     const officeEvidence: Record<string, unknown>[] = [];
     evidence.office = officeEvidence;
-    let selected = "sample.report.json";
-    const openSelector = () =>
-      page.getByRole("combobox").filter({ hasText: selected }).click();
     const artifactPanel = page.locator("#artifacts");
+    async function openSelector() {
+      await artifactPanel
+        .getByRole("button", { name: "More for this file" })
+        .click();
+      await page.getByRole("combobox", { name: "Select a file" }).click();
+    }
     for (const { kind, filename, source, expected, visible } of office) {
       const digest = sha256(source);
       const notice = expected.blocks.find(
@@ -366,16 +369,16 @@ test("measure previews in a signed-in ordinary chat", async ({
       expect.soft(elapsed).toBeLessThan(1000);
       await openSelector();
       await page.getByRole("option", { name: filename, exact: true }).click();
-      selected = filename;
       const view = artifactPanel.getByTestId("artifact-view");
       await expect(view.getByText(visible, { exact: true })).toBeVisible();
       await expect(view.getByText(notice, { exact: true })).toBeVisible();
       await view.screenshot({ path: info.outputPath(kind + ".png") });
-      const downloading = page.waitForEvent("download");
-      await artifactPanel
-        .getByRole("button", { name: "Download", exact: true })
-        .click();
-      const download = await downloading;
+      const [download] = await Promise.all([
+        page.waitForEvent("download"),
+        artifactPanel
+          .getByRole("link", { name: "Download", exact: true })
+          .click(),
+      ]);
       expect(download.suggestedFilename()).toBe(filename);
       entry.downloadSha256 = sha256(readFileSync(await download.path()));
       expect(entry.downloadSha256).toBe(digest);

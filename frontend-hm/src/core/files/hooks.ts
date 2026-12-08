@@ -84,7 +84,10 @@ export function useKeepInMyFiles(threadId: string) {
  * what was already kept in place — the Files page shows it — and names the
  * failure rather than reporting a success it did not have.
  */
-export function useSaveToMyFiles(threadId: string) {
+export function useSaveToMyFiles(
+  threadId: string,
+  successPlacement: "toast" | "inline" = "toast",
+) {
   const { t } = useI18n();
   const router = useRouter();
   const keep = useKeepInMyFiles(threadId);
@@ -128,7 +131,7 @@ export function useSaveToMyFiles(threadId: string) {
         );
         return kept;
       }
-      if (kept.length === 0) {
+      if (kept.length === 0 || successPlacement === "inline") {
         return kept;
       }
       // Where it went is part of what happened: a report's downloads are
@@ -156,7 +159,7 @@ export function useSaveToMyFiles(threadId: string) {
       );
       return kept;
     },
-    [available, copy, keep, lifetime, router, t.files],
+    [available, copy, keep, lifetime, router, successPlacement, t.files],
   );
   return {
     save,

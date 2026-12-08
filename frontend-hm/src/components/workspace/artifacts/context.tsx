@@ -35,6 +35,7 @@ export interface ArtifactsContextType {
   autoOpen: boolean;
   setOpen: (open: boolean) => void;
   openPreviewFrom: (artifact: string, trigger: HTMLElement) => void;
+  restorePreviewFocus: () => void;
 
   drafts: ArtifactDrafts;
   setDrafts: Dispatch<SetStateAction<ArtifactDrafts>>;
@@ -132,7 +133,10 @@ export function ArtifactsProvider({ children }: ArtifactsProviderProps) {
   const pathname = usePathname();
   const key = user && pathname ? storageKey(user.id, pathname) : null;
   const hydratedKeyRef = useRef<string | null>(null);
-  const previewTrigger = useRef<HTMLElement | null>(null);
+  const previewTrigger = useRef<{
+    artifact: string;
+    element: HTMLElement;
+  } | null>(null);
 
   useEffect(() => {
     previewTrigger.current = null;
@@ -178,7 +182,11 @@ export function ArtifactsProvider({ children }: ArtifactsProviderProps) {
   const select = useCallback(
     (artifact: string, autoSelect = false) => {
       setSelectedArtifact(artifact);
-      if (env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true") {
+      if (
+        env.NEXT_PUBLIC_STATIC_WEBSITE_ONLY !== "true" &&
+        (artifact.startsWith("write-file:") ||
+          window.matchMedia("(width < 1280px)").matches)
+      ) {
         setSidebarOpen(false);
       }
       if (!autoSelect) {
@@ -190,7 +198,7 @@ export function ArtifactsProvider({ children }: ArtifactsProviderProps) {
 
   const openPreviewFrom = useCallback(
     (artifact: string, trigger: HTMLElement) => {
-      previewTrigger.current = trigger;
+      previewTrigger.current = { artifact, element: trigger };
       trigger.focus({ preventScroll: true });
       select(artifact);
       setOpen(true);
@@ -198,12 +206,24 @@ export function ArtifactsProvider({ children }: ArtifactsProviderProps) {
     [select],
   );
 
+  const restorePreviewFocus = useCallback(() => {
+    const opener = previewTrigger.current;
+    if (!opener) return;
+    // A responsive layout can replace the opener while the file is open.
+    const trigger = opener.element.isConnected
+      ? opener.element
+      : Array.from(
+          document.querySelectorAll<HTMLButtonElement>(
+            '[data-slot="artifact-preview-trigger"]',
+          ),
+        ).find((button) => button.dataset.artifactPath === opener.artifact);
+    if (!trigger || trigger.closest('[aria-hidden="true"], [inert]')) return;
+    trigger.focus();
+    if (document.activeElement === trigger) previewTrigger.current = null;
+  }, []);
   useEffect(() => {
-    if (open) return;
-    const trigger = previewTrigger.current;
-    previewTrigger.current = null;
-    if (trigger?.isConnected) trigger.focus();
-  }, [open]);
+    if (!open) restorePreviewFocus();
+  }, [open, restorePreviewFocus]);
 
   const deselect = useCallback(() => {
     setSelectedArtifact(null);
@@ -219,6 +239,7 @@ export function ArtifactsProvider({ children }: ArtifactsProviderProps) {
     autoOpen,
     autoSelect,
     openPreviewFrom,
+    restorePreviewFocus,
     setOpen: (isOpen: boolean) => {
       if (!isOpen && autoOpen) {
         setAutoOpen(false);

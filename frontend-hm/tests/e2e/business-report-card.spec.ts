@@ -235,6 +235,7 @@ test.describe("business report card", () => {
                 response.url().endsWith(REPORT_PATH),
               )
             : null;
+        await page.getByRole("button", { name: "More for this file" }).click();
         await page.getByRole("button", { name: "Edit", exact: true }).click();
         if (fullResponse)
           expect(await (await fullResponse).text()).toContain(
@@ -309,7 +310,12 @@ test.describe("business report card", () => {
 
     // The JSON itself is still one toggle away.
     const artifactsPanel = page.locator("#artifacts");
-    await artifactsPanel.getByRole("radio").first().click();
+    await artifactsPanel
+      .getByRole("button", { name: "More for this file" })
+      .click();
+    await page
+      .getByRole("button", { name: "View source", exact: true })
+      .click();
     await expect(card).toHaveCount(0);
     await expect(artifactsPanel.locator(".cm-editor")).toBeVisible();
     await expect(
