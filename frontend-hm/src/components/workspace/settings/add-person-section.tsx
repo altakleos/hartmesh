@@ -198,7 +198,7 @@ export function AddPersonSection() {
               required
             />
             {error && !(full && error === noSeatsText) && (
-              <p className="text-sm text-red-500" role="alert">
+              <p className="text-bad text-sm" role="alert">
                 {error}
               </p>
             )}

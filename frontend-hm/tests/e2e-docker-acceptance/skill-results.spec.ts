@@ -152,6 +152,7 @@ test("ordinary skill archives produce rich views through real owner APIs and too
   context,
   browser,
 }) => {
+  await page.addInitScript(() => localStorage.setItem("theme", "system"));
   await createOwner(context, "skill-owner@example.com");
   const before = await context.request.get("/api/skills");
   expect(((await before.json()) as { skills: unknown[] }).skills).toEqual([]);

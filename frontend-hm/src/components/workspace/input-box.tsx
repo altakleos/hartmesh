@@ -2674,7 +2674,7 @@ export function InputBox({
       )}
       <PromptInput
         className={cn(
-          "bg-background/85 relative z-10 rounded-2xl backdrop-blur-sm transition-all duration-300 ease-out *:data-[slot='input-group']:rounded-2xl",
+          "bg-surface relative z-10 rounded-[var(--composer-radius)] transition-all duration-300 ease-out *:data-[slot='input-group']:rounded-[var(--composer-radius)]",
           polishingInput &&
             "shadow-primary/10 ring-primary/25 shadow-lg ring-1",
           className,
@@ -3105,15 +3105,10 @@ export function InputBox({
                       <GraduationCapIcon className="size-3" />
                     )}
                     {context.mode === "ultra" && (
-                      <RocketIcon className="size-3 text-[#dabb5e]" />
+                      <RocketIcon className="text-muted-foreground size-3" />
                     )}
                   </div>
-                  <div
-                    className={cn(
-                      "truncate text-xs font-normal",
-                      context.mode === "ultra" ? "golden-text" : "",
-                    )}
-                  >
+                  <div className={cn("truncate text-xs font-normal")}>
                     {(context.mode === "flash" && t.inputBox.flashMode) ||
                       (context.mode === "thinking" &&
                         t.inputBox.reasoningMode) ||
@@ -3132,7 +3127,7 @@ export function InputBox({
                       className={cn(
                         context.mode === "flash"
                           ? "text-accent-foreground"
-                          : "text-muted-foreground/65",
+                          : "text-muted-foreground",
                       )}
                       onSelect={() => handleModeSelect("flash")}
                     >
@@ -3162,7 +3157,7 @@ export function InputBox({
                         className={cn(
                           context.mode === "thinking"
                             ? "text-accent-foreground"
-                            : "text-muted-foreground/65",
+                            : "text-muted-foreground",
                         )}
                         onSelect={() => handleModeSelect("thinking")}
                       >
@@ -3192,7 +3187,7 @@ export function InputBox({
                       className={cn(
                         context.mode === "pro"
                           ? "text-accent-foreground"
-                          : "text-muted-foreground/65",
+                          : "text-muted-foreground",
                       )}
                       onSelect={() => handleModeSelect("pro")}
                     >
@@ -3221,7 +3216,7 @@ export function InputBox({
                       className={cn(
                         context.mode === "ultra"
                           ? "text-accent-foreground"
-                          : "text-muted-foreground/65",
+                          : "text-muted-foreground",
                       )}
                       onSelect={() => handleModeSelect("ultra")}
                     >
@@ -3230,7 +3225,8 @@ export function InputBox({
                           <RocketIcon
                             className={cn(
                               "mr-2 size-4",
-                              context.mode === "ultra" && "text-[#dabb5e]",
+                              context.mode === "ultra" &&
+                                "text-muted-foreground",
                             )}
                           />
                           <div
@@ -3285,7 +3281,7 @@ export function InputBox({
                           className={cn(
                             displayedEffort === "minimal"
                               ? "text-accent-foreground"
-                              : "text-muted-foreground/65",
+                              : "text-muted-foreground",
                           )}
                           onSelect={() =>
                             handleReasoningEffortSelect("minimal")
@@ -3309,7 +3305,7 @@ export function InputBox({
                           className={cn(
                             displayedEffort === "low"
                               ? "text-accent-foreground"
-                              : "text-muted-foreground/65",
+                              : "text-muted-foreground",
                           )}
                           onSelect={() => handleReasoningEffortSelect("low")}
                         >
@@ -3331,7 +3327,7 @@ export function InputBox({
                           className={cn(
                             displayedEffort === "medium" || !displayedEffort
                               ? "text-accent-foreground"
-                              : "text-muted-foreground/65",
+                              : "text-muted-foreground",
                           )}
                           onSelect={() => handleReasoningEffortSelect("medium")}
                         >
@@ -3353,7 +3349,7 @@ export function InputBox({
                           className={cn(
                             displayedEffort === "high"
                               ? "text-accent-foreground"
-                              : "text-muted-foreground/65",
+                              : "text-muted-foreground",
                           )}
                           onSelect={() => handleReasoningEffortSelect("high")}
                         >

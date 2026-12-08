@@ -168,7 +168,7 @@ export function ArtifactFileList({
           <Card
             key={file}
             className={cn(
-              "relative p-3",
+              "@container relative p-3",
               !conversation.locked && "cursor-pointer",
             )}
             aria-disabled={conversation.locked || undefined}
@@ -184,7 +184,7 @@ export function ArtifactFileList({
                 : undefined
             }
           >
-            <CardHeader className="grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 pr-2 pl-1">
+            <CardHeader className="grid-cols-1 items-center gap-x-3 gap-y-1 pr-2 pl-1 @sm:grid-cols-[minmax(0,1fr)_auto]">
               <CardTitle className="relative min-w-0 pl-8 leading-tight [overflow-wrap:anywhere] break-words">
                 <div className="min-w-0">
                   {conversation.agent && !conversation.locked && !moving ? (
@@ -214,7 +214,7 @@ export function ArtifactFileList({
               <CardDescription className="min-w-0 pl-8 text-xs">
                 {getFileExtensionDisplayName(file)} file
               </CardDescription>
-              <CardAction className="row-span-1 self-center">
+              <CardAction className="col-start-1 row-start-3 self-center justify-self-start @sm:col-start-2 @sm:row-start-1 @sm:justify-self-end">
                 {!conversation.locked &&
                   skillInstallEnabled &&
                   file.endsWith(".skill") &&

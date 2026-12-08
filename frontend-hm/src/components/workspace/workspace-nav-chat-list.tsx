@@ -52,10 +52,7 @@ function Entry({
       <Icon />
       <span>{label}</span>
       {warning && (
-        <TriangleAlertIcon
-          className="ml-auto size-4 text-amber-600"
-          aria-hidden
-        />
+        <TriangleAlertIcon className="text-warn ml-auto size-4" aria-hidden />
       )}
       {mark && (
         <span

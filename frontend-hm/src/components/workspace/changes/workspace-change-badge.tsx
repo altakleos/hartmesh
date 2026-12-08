@@ -137,8 +137,8 @@ function SummaryDelta({
         className,
       )}
     >
-      <span className="text-emerald-500">+{additions}</span>
-      <span className="text-red-500">-{deletions}</span>
+      <span className="text-ok">+{additions}</span>
+      <span className="text-bad">-{deletions}</span>
     </span>
   );
 }

@@ -250,7 +250,7 @@ export default function LoginPage() {
           <div
             role="status"
             aria-live="polite"
-            className="border-l-2 border-amber-500 ps-3 text-sm"
+            className="border-warn border-l-2 ps-3 text-sm"
           >
             <p className="font-medium">{t.login.serviceUnavailableTitle}</p>
             <p className="text-muted-foreground mt-1">
@@ -275,14 +275,14 @@ export default function LoginPage() {
         )}
 
         {systemNeedsAdminSetup && (
-          <div className="border-l-2 border-blue-500 ps-3 text-sm">
+          <div className="border-primary border-l-2 ps-3 text-sm">
             <p className="font-medium">{t.login.adminSetupRequiredTitle}</p>
             <p className="text-muted-foreground mt-1">
               {t.login.adminSetupRequiredDescription}
             </p>
             <Link
               href="/setup"
-              className="mt-2 inline-block font-medium text-blue-500 hover:underline"
+              className="text-primary mt-2 inline-block font-medium hover:underline"
             >
               {t.login.createAdminAccount}
             </Link>
@@ -296,7 +296,7 @@ export default function LoginPage() {
         )}
 
         {signOnOnly && (error || noSeatsError) && (
-          <p role="alert" className="text-sm text-red-500">
+          <p role="alert" className="text-bad text-sm">
             {noSeatsError
               ? t.auth.noSeats
               : ((errorParam &&
@@ -344,7 +344,7 @@ export default function LoginPage() {
             />
 
             {(error || noSeatsError) && (
-              <p className="text-sm text-red-500">
+              <p className="text-bad text-sm">
                 {noSeatsError ? t.auth.noSeats : error}
               </p>
             )}
@@ -405,7 +405,7 @@ export default function LoginPage() {
                 setNoSeatsError(false);
                 setShowSsoHint(false);
               }}
-              className="text-blue-500 hover:underline"
+              className="text-primary hover:underline"
             >
               {isLogin ? t.login.noAccountSignUp : t.login.haveAccountSignIn}
             </button>

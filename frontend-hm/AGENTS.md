@@ -457,3 +457,5 @@ Settings → Connections and chat reconnect cards share the account- and role-sc
 
 PeoplePicker follows the discovery mode for its hint, keyboard and debounce.
 Directory reads stay scoped to the active browser account and its permissions.
+
+[Workspace UI](../docs/repository-guidance-details.md#workspace-ui).

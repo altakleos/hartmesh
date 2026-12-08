@@ -26,6 +26,9 @@ Closed-registration installations can find colleagues by the beginning of a
 name or email address. Deployments with open registration continue to require
 the whole email address.
 
+The workspace starts in light mode. Settings → Appearance also offers dark mode
+and a theme that follows your device.
+
 This distribution builds its authenticated workspace from `frontend-hm/`.
 The sibling `frontend/` is the pinned upstream reference. HartMesh's routes and
 selected UI features are listed in the [frontend scope guide](docs/FRONTEND_ISOLATION.md#product-scope);

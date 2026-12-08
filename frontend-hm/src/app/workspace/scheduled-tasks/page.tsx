@@ -59,8 +59,8 @@ function ReuseThreadNotice({
   description: string;
 }) {
   return (
-    <Alert className="border-amber-500/50 bg-amber-500/10">
-      <TriangleAlertIcon className="text-amber-600 dark:text-amber-400" />
+    <Alert className="border-warn bg-warn-bg">
+      <TriangleAlertIcon className="text-warn" />
       <AlertTitle>{title}</AlertTitle>
       <AlertDescription>{description}</AlertDescription>
     </Alert>
@@ -101,10 +101,10 @@ function SchedulerOffNotice({
         : [strings.offTitle, strings.offDescription];
   return (
     <Alert
-      className="border-amber-500/50 bg-amber-500/10"
+      className="border-warn bg-warn-bg"
       data-testid="scheduler-off-notice"
     >
-      <TriangleAlertIcon className="text-amber-600 dark:text-amber-400" />
+      <TriangleAlertIcon className="text-warn" />
       <AlertTitle>{title}</AlertTitle>
       <AlertDescription>{description}</AlertDescription>
     </Alert>
@@ -569,7 +569,7 @@ export default function ScheduledTasksPage() {
                     {selectedTask.status === "enabled" &&
                     isPast(selectedTask.next_run_at) ? (
                       <span
-                        className="ml-2 text-amber-600 dark:text-amber-400"
+                        className="text-warn ml-2"
                         data-testid="scheduled-task-next-run-overdue"
                       >
                         ({st.scheduler.overdue})

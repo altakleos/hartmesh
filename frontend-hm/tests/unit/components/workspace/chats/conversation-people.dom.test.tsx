@@ -258,6 +258,8 @@ test("the conversation of an assignment has no people panel and is not removed f
   expect(screen.queryByRole("button")).toBeNull();
 });
 
+const confirmation = () => within(screen.getByRole("alertdialog"));
+
 async function askRemoval(options: Parameters<typeof open>[0] = {}) {
   open(options);
   fireEvent.click(
@@ -265,7 +267,7 @@ async function askRemoval(options: Parameters<typeof open>[0] = {}) {
   );
   await waitFor(() =>
     expect(
-      dialog().getByRole<HTMLButtonElement>("button", {
+      confirmation().getByRole<HTMLButtonElement>("button", {
         name: removal.removeFromList,
       }).disabled,
     ).toBe(false),
@@ -273,12 +275,12 @@ async function askRemoval(options: Parameters<typeof open>[0] = {}) {
 }
 const confirm = () =>
   fireEvent.click(
-    dialog().getByRole("button", { name: removal.removeFromList }),
+    confirmation().getByRole("button", { name: removal.removeFromList }),
   );
 test("while others remain the conversation only leaves the person's lists", async () => {
   await askRemoval();
-  expect(dialog().getByText(removal.removeTitle)).toBeDefined();
-  expect(dialog().getByText(removal.removeBody)).toBeDefined();
+  expect(confirmation().getByText(removal.removeTitle)).toBeDefined();
+  expect(confirmation().getByText(removal.removeBody)).toBeDefined();
   confirm();
   await waitFor(() => expect(removed).toHaveBeenCalledOnce());
   expect(synths.leaveConversation).toHaveBeenCalledOnce();
@@ -291,7 +293,7 @@ test.each([
   "%s is told that it is deleted with its files",
   async (_, options) => {
     await askRemoval({ ...options, people: [...options.people] });
-    expect(dialog().getByText(removal.removeBodyLast)).toBeDefined();
+    expect(confirmation().getByText(removal.removeBodyLast)).toBeDefined();
     confirm();
     await waitFor(() => expect(removed).toHaveBeenCalledOnce());
     expect(synths.deleteConversation).toHaveBeenCalledOnce();
@@ -309,8 +311,10 @@ test("when somebody was added meanwhile the question takes the other form", asyn
     requester_id: "ana",
   });
   confirm();
-  await dialog().findByText(removal.removeBody);
-  expect(dialog().getByText(enUS.synths.refusals["not-alone"])).toBeDefined();
+  await confirmation().findByText(removal.removeBody);
+  expect(
+    confirmation().getByText(enUS.synths.refusals["not-alone"]),
+  ).toBeDefined();
   confirm();
   await waitFor(() => expect(removed).toHaveBeenCalledOnce());
   expect(synths.leaveConversation).toHaveBeenCalledOnce();
@@ -326,7 +330,7 @@ test.each([
     );
     await askRemoval();
     confirm();
-    await dialog().findByText(text);
+    await confirmation().findByText(text);
     expect(document.body.textContent).not.toContain("DIAGNOSTIC");
     expect(removed).not.toHaveBeenCalled();
   },

@@ -318,7 +318,7 @@ test("retired manifest discloses only its byline", async ({ page }) => {
 });
 
 for (const hasUndo of [true, false]) {
-  test(`owner reviews frozen copy and respects Undo receipt ${hasUndo}`, async ({
+  test(`owner reviews frozen copy and respects Undo receipt ${hasUndo} @phone`, async ({
     page,
   }) => {
     await setup(page);
@@ -389,7 +389,30 @@ for (const hasUndo of [true, false]) {
       { thread_id: MOCK_THREAD_ID, snapshot: "a".repeat(64) },
     ]);
     if (hasUndo) {
-      await page.getByRole("button", { name: "Undo", exact: true }).click();
+      await expect(dialog).toBeHidden();
+      const notice = page.locator('[data-sonner-toast][data-removed="false"]');
+      await expect(notice).toHaveCSS("background-color", "rgb(28, 27, 25)");
+      await expect(notice).toHaveCSS("opacity", "1");
+      for (const glyph of ["[data-icon] svg", "[data-close-button] svg"]) {
+        await expect(notice.locator(glyph)).toBeVisible();
+        await expect(notice.locator(glyph)).toHaveCSS(
+          "stroke",
+          "rgb(250, 249, 246)",
+        );
+      }
+      const send = page.getByRole("button", { name: "Send", exact: true });
+      const composer = page.locator("form").filter({ has: send });
+      await expect
+        .poll(async () => {
+          const [form, toast] = await Promise.all([
+            composer.boundingBox(),
+            notice.boundingBox(),
+          ]);
+          return !!form && !!toast && form.y + form.height <= toast.y;
+        })
+        .toBe(true);
+      await send.click({ trial: true, timeout: 3000 });
+      await notice.getByRole("button", { name: "Undo", exact: true }).click();
       await expect
         .poll(() => writes.at(-1))
         .toEqual({
@@ -1053,3 +1076,69 @@ test("empty conversation offers no outside-recipient export hint", async ({
   await expect(dialog.getByRole("alert")).toContainText("no messages");
   await expect(dialog.getByText(/outside the company/)).toHaveCount(0);
 });
+
+for (const { width, height } of [
+  { width: 360, height: 640 },
+  { width: 360, height: 500 },
+  { width: 1280, height: 400 },
+]) {
+  test(
+    `share confirmation stays usable at ${width} × ${height}`,
+    { tag: "@phone" },
+    async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await setup(page);
+      await page.route("**/api/shared-conversations/draft?**", (route) =>
+        route.fulfill({
+          json: {
+            title: "Team notes",
+            snapshot: "a".repeat(64),
+            message_count: 12,
+            files: Array.from({ length: 20 }, (_, index) => ({
+              ...member,
+              path: `notes-${index}.pdf`,
+            })),
+            already_shared: false,
+            publication_id: null,
+          },
+        }),
+      );
+      await page.goto(`/workspace/chats/${MOCK_THREAD_ID}`);
+      const trigger = page.getByRole("button", {
+        name: "Share conversation with everyone",
+      });
+      await trigger.focus();
+      await page.keyboard.press("Enter");
+
+      const dialog = page.getByRole("dialog", {
+        name: "Share conversation with everyone",
+      });
+      const confirm = dialog.getByRole("button", {
+        name: "Share",
+        exact: true,
+      });
+      await expect(confirm).toBeEnabled();
+      await expect(confirm).toBeInViewport({ ratio: 1 });
+      await expect(confirm).toBeVisible();
+      await expect
+        .poll(() =>
+          dialog.evaluate((element) => element.getBoundingClientRect().bottom),
+        )
+        .toBeLessThanOrEqual(height);
+      const list = dialog.getByText("notes-19.pdf", { exact: false });
+      await list.scrollIntoViewIfNeeded();
+      await expect(confirm).toBeInViewport({ ratio: 1 });
+
+      await page.keyboard.press("Escape");
+      await expect(trigger).toBeFocused();
+      if (
+        width === 360 &&
+        (await page.evaluate(() => navigator.maxTouchPoints > 0))
+      ) {
+        await trigger.tap();
+        await dialog.getByRole("button", { name: "Close", exact: true }).tap();
+        await expect(trigger).toBeFocused();
+      }
+    },
+  );
+}

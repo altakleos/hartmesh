@@ -295,9 +295,9 @@ function ViewBlock({
             "rounded-md border-l-4 p-3 text-sm",
             {
               neutral: "border-border bg-muted/40",
-              positive: "border-emerald-500 bg-emerald-500/5",
-              warning: "border-amber-500 bg-amber-500/5",
-              negative: "border-red-500 bg-red-500/5",
+              positive: "border-ok bg-ok-bg",
+              warning: "border-warn bg-warn-bg",
+              negative: "border-bad bg-bad-bg",
             }[block.tone],
           )}
         >

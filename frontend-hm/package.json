@@ -113,6 +113,7 @@
     "@types/node": "^20.14.10",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
+    "axe-core": "4.11.1",
     "eslint": "^9.23.0",
     "eslint-config-next": "^15.2.3",
     "happy-dom": "^21.0.4",

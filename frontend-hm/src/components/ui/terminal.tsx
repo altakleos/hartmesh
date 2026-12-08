@@ -236,9 +236,9 @@ export const Terminal = ({
     >
       <div className="border-border flex flex-col gap-y-2 border-b p-4">
         <div className="flex flex-row gap-x-2">
-          <div className="h-2 w-2 rounded-full bg-red-500"></div>
-          <div className="h-2 w-2 rounded-full bg-yellow-500"></div>
-          <div className="h-2 w-2 rounded-full bg-green-500"></div>
+          <div className="bg-bad-bg h-2 w-2 rounded-full"></div>
+          <div className="bg-warn-bg h-2 w-2 rounded-full"></div>
+          <div className="bg-ok-bg h-2 w-2 rounded-full"></div>
         </div>
       </div>
       <pre className="p-4">

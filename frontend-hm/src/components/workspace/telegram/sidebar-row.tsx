@@ -70,10 +70,7 @@ export function TelegramSidebarRow() {
           type="button"
           size="sm"
           variant={bots.length === 0 ? "secondary" : "outline"}
-          className={cn(
-            "h-8 w-24 px-2 text-xs",
-            attention > 0 && "text-amber-600 dark:text-amber-400",
-          )}
+          className={cn("h-8 w-24 px-2 text-xs", attention > 0 && "text-warn")}
           onClick={() => openSettingsDialog("channels")}
         >
           <span className="truncate">
