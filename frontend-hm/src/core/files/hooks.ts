@@ -3,6 +3,10 @@ import { useRouter } from "next/navigation";
 import { useCallback } from "react";
 import { toast } from "sonner";
 
+import {
+  clearArtifactFileReceipt,
+  recordArtifactFileReceipt,
+} from "../artifacts/file-receipts";
 import { useAuth } from "../auth/AuthProvider";
 import { useStorage } from "../features";
 import { useFileActionLifetime } from "../file-areas/file-action-lifetime";
@@ -47,9 +51,11 @@ export function useMyFiles(folder?: string) {
 
 export function useDeleteMyFile() {
   const queryClient = useQueryClient();
+  const { user } = useAuth();
   return useMutation({
     mutationFn: (path: string) => deleteMyFile(path),
-    onSuccess: () => {
+    onSuccess: (_result, path) => {
+      clearArtifactFileReceipt(queryClient, user?.id, "kept", path);
       void queryClient.invalidateQueries({ queryKey: MY_FILES_QUERY_KEY });
       void queryClient.invalidateQueries({ queryKey: ["file-browser"] });
     },
@@ -58,10 +64,14 @@ export function useDeleteMyFile() {
 
 export function useKeepInMyFiles(threadId: string) {
   const queryClient = useQueryClient();
+  const { user } = useAuth();
   return useMutation({
     mutationFn: (request: KeepInMyFilesRequest) =>
       keepInMyFiles(threadId, request),
-    onSuccess: () => {
+    onSuccess: (file, request) => {
+      recordArtifactFileReceipt(queryClient, user?.id, threadId, request.path, {
+        kept: file.path,
+      });
       void queryClient.invalidateQueries({ queryKey: MY_FILES_QUERY_KEY });
       void queryClient.invalidateQueries({ queryKey: ["file-browser"] });
     },

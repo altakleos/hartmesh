@@ -135,12 +135,7 @@ for (const [width, height, count, agent] of [
         await page.setViewportSize({ width, height });
         await aligned();
         chat.finish();
-        await expect(
-          page
-            .getByText(short)
-            .locator("xpath=ancestor::*[@data-message-group-index][1]")
-            .getByRole("button", { name: "Regenerate" }),
-        ).toBeEnabled();
+        await expect(page.getByTestId("latest-reply-actions")).toBeVisible();
         await expect(chat.composer).toBeInViewport({ ratio: 1 });
         await aligned();
         await expect(
@@ -322,12 +317,7 @@ for (const holdJournal of [false, true]) {
         await expectAligned();
         if (holdJournal) {
           await expect.poll(() => requested).toBe(true);
-          await expect(
-            page
-              .getByText(answer.content)
-              .locator("xpath=ancestor::*[@data-message-group-index][1]")
-              .getByRole("button", { name: "Regenerate" }),
-          ).toBeEnabled();
+          await expect(page.getByTestId("latest-reply-actions")).toBeVisible();
           const delivered = page.waitForResponse(journalPage);
           releaseJournal();
           await (await delivered).finished();

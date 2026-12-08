@@ -11,6 +11,8 @@ import {
 import {
   memo,
   useCallback,
+  useEffect,
+  useRef,
   useId,
   useMemo,
   useState,
@@ -156,10 +158,12 @@ export function MessageListItem({
   threadId,
   artifactPaths = [],
   showCopyButton = true,
+  replyTables = false,
   showWorkspaceChanges = false,
   threadIsLoading = false,
   canEdit = false,
   isEditPending = false,
+  editRequest,
   onEditAndRegenerate,
 }: {
   className?: string;
@@ -173,6 +177,7 @@ export function MessageListItem({
   synthReader?: string;
   runId?: string;
   showCopyButton?: boolean;
+  replyTables?: boolean;
   showWorkspaceChanges?: boolean;
   /**
    * Whether *any* turn in this thread is still streaming, as opposed to
@@ -183,6 +188,7 @@ export function MessageListItem({
   threadIsLoading?: boolean;
   canEdit?: boolean;
   isEditPending?: boolean;
+  editRequest?: number;
   onEditAndRegenerate?: (replacementText: string) => void | Promise<boolean>;
 }) {
   const { t } = useI18n();
@@ -216,6 +222,18 @@ export function MessageListItem({
     setDraft(editableText);
     setIsEditing(true);
   }, [editableText]);
+  const lastEditRequest = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    if (
+      editRequest === undefined ||
+      lastEditRequest.current === editRequest ||
+      !canEdit
+    )
+      return;
+    lastEditRequest.current = editRequest;
+    startEditing();
+  }, [canEdit, editRequest, startEditing]);
+
   const cancelEditing = useCallback(() => {
     setIsEditing(false);
     setDraft("");
@@ -260,6 +278,7 @@ export function MessageListItem({
         isLoading={isLoading}
         threadId={threadId}
         artifactPaths={artifactPaths}
+        replyTables={replyTables}
         runId={runId}
         showWorkspaceChanges={showWorkspaceChanges}
         threadIsLoading={threadIsLoading}
@@ -282,10 +301,10 @@ export function MessageListItem({
             isHuman
               ? "absolute right-0 -bottom-9 left-0 justify-end"
               : "absolute right-0 bottom-0 left-0",
-            "z-20 opacity-0 transition-opacity delay-200 duration-300 group-hover/conversation-message:opacity-100",
+            "pointer-events-none z-20 opacity-0 transition-opacity delay-200 duration-300 group-hover/conversation-message:opacity-100 focus-within:opacity-100",
           )}
         >
-          <div className="pointer-events-auto flex gap-1">
+          <div className="pointer-events-none flex gap-1 group-hover/conversation-message:pointer-events-auto focus-within:pointer-events-auto">
             <CopyButton clipboardData={copyData} />
             {canEdit && isHuman && onEditAndRegenerate && !isEditing && (
               <Tooltip content={t.common.editAndRerun}>
@@ -433,6 +452,7 @@ function MessageContent_({
   isLoading = false,
   threadId,
   artifactPaths,
+  replyTables,
   runId,
   showWorkspaceChanges = false,
   threadIsLoading = false,
@@ -443,6 +463,7 @@ function MessageContent_({
   isLoading?: boolean;
   threadId: string;
   artifactPaths: readonly string[];
+  replyTables: boolean;
   runId?: string;
   showWorkspaceChanges?: boolean;
   threadIsLoading?: boolean;
@@ -581,6 +602,7 @@ function MessageContent_({
         {editState ? (
           <div className="bg-background border-border flex w-full min-w-0 flex-col gap-2 rounded-lg border p-2 shadow-sm">
             <Textarea
+              aria-label={t.reply.edit}
               autoFocus
               className="min-h-24 resize-y"
               disabled={editState.disabled}
@@ -643,6 +665,7 @@ function MessageContent_({
         </Reasoning>
       )}
       <MarkdownContent
+        replyTables={replyTables}
         content={contentToDisplay}
         isLoading={isLoading}
         className="my-3"

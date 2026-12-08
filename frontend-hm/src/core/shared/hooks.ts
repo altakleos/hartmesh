@@ -4,6 +4,10 @@ import { useCallback, useRef } from "react";
 import { toast } from "sonner";
 
 import { hasCeiling } from "../agent-instances/presentation";
+import {
+  clearArtifactFileReceipt,
+  recordArtifactFileReceipt,
+} from "../artifacts/file-receipts";
 import { useAuth } from "../auth/AuthProvider";
 import { useStorage } from "../features";
 import { parentFolder } from "../file-areas/browser";
@@ -109,7 +113,13 @@ export function useRemoveSharedFile() {
       );
     },
     onError: refused,
-    onSuccess: () => {
+    onSuccess: (_result, action) => {
+      clearArtifactFileReceipt(
+        queryClient,
+        user?.id,
+        "published",
+        action.selection.path,
+      );
       void queryClient.invalidateQueries({ queryKey: SHARED_FILES_QUERY_KEY });
       void queryClient.invalidateQueries({ queryKey: ["file-browser"] });
     },
@@ -119,9 +129,17 @@ export function useRemoveSharedFile() {
 
 export function usePublishToShared() {
   const queryClient = useQueryClient();
+  const { user } = useAuth();
   return useMutation({
     mutationFn: (request: PublishToSharedRequest) => publishToShared(request),
-    onSuccess: () => {
+    onSuccess: (outcome, request) => {
+      recordArtifactFileReceipt(
+        queryClient,
+        user?.id,
+        request.thread_id,
+        request.path,
+        { published: outcome.file.path },
+      );
       void queryClient.invalidateQueries({ queryKey: SHARED_FILES_QUERY_KEY });
       void queryClient.invalidateQueries({ queryKey: ["file-browser"] });
     },

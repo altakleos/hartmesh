@@ -2180,6 +2180,54 @@ export function createEnUS(product: string): Translations {
     },
 
     // Conversation
+    reply: {
+      copy: "Copy",
+      copied: "Copied.",
+      more: "More",
+      menuTitle: "This reply",
+      again: "Ask again",
+      againDetail: "Writes a new reply to the same message",
+      edit: "Edit my message and ask again",
+      editDetail:
+        "Files, memory and anything already done outside are not undone",
+      branchDetail:
+        "A new conversation of your own from this reply, with a copy of its files",
+      stopped: "You stopped this reply.",
+      stoppedDetail: "It is not complete.",
+      reconnecting: "This reply is not complete yet.",
+      reconnectingDetail: (product) =>
+        `The connection was lost while it was being written. ${product} is trying to get the rest.`,
+      interrupted: "This reply is not complete.",
+      interruptedDetail:
+        "The connection was lost while it was being written, and the rest could not be fetched.",
+      working: (seconds) => `Working… ${seconds}s`,
+      showSteps: "Show the steps",
+      hideSteps: "Hide the steps",
+      stepCount: (count) => `${count} ${count === 1 ? "step" : "steps"}`,
+      filesRead: (count) => `Read ${count} ${count === 1 ? "file" : "files"}`,
+      filesCreated: (count) =>
+        `Made ${count} ${count === 1 ? "file" : "files"}`,
+      filesReadAndCreated: (read, created) =>
+        `Read ${read} ${read === 1 ? "file" : "files"} and made ${created}`,
+      tableName: (subject) =>
+        `Table: ${subject}. Scroll sideways for more columns.`,
+      tableHint: "More columns to the right. Scroll the table sideways.",
+      tableEnd: "End of the table.",
+      openFile: (name, kind) => `Open ${name}, ${kind}`,
+      downloadFile: (name) => `Download ${name}`,
+      downloadBoth: "Download both files",
+      downloadAll: (count) => `Download all ${count} files`,
+      word: "Word document",
+      excel: "Excel spreadsheet",
+      powerpoint: "PowerPoint presentation",
+      pdf: "PDF",
+      text: "Text document",
+      picture: "Picture",
+      genericFile: (extension) => `${extension} file`,
+      unnamedKind: "File",
+      shared: "Shared with everyone",
+      saved: "In My files",
+    },
     composer: {
       message: "Message",
       placeholder: "Type your message",
@@ -2401,7 +2449,7 @@ export function createEnUS(product: string): Translations {
       moreSteps: (count: number) =>
         `${count} more step${count === 1 ? "" : "s"}`,
       lessSteps: "Less steps",
-      executeCommand: "Execute command",
+      executeCommand: "Ran a command",
       presentFiles: "Present files",
       showWebPage: "Offer a link to a page",
       proposeAssignment: "Propose an assignment",

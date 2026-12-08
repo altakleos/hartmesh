@@ -3972,7 +3972,12 @@ In the Web UI, completed assistant turns can be branched into a new main convers
 
 Branches preserve the source conversation's valid agent selection. A branch of a legacy conversation with an invalid agent ID uses the lead agent instead.
 
-The Web UI reports completed task time once per run. This is total wall-clock time—including model reasoning, tool calls, and waiting—not a per-step or model-only thinking duration. Reasoning content remains available through its own separate disclosure.
+A reply shows its elapsed time while it is being written. Stopped and interrupted
+replies keep an explanation beside the partial answer. The latest reply offers
+Copy and a More menu for asking again, editing your message and branching.
+Use Show the steps to see the work behind an answer. Wide tables keep their
+first column in view, and returned files have separate open and download controls.
+A conversation that fails to load offers a reload action in place of the message box.
 
 While a response streams, reasoning-only messages stay in the processing panel, including Anthropic thinking blocks. Once answer content arrives alongside reasoning, it appears in an assistant bubble.
 

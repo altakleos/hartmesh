@@ -95,7 +95,7 @@ test.describe("Thread history", () => {
     ).toBeVisible({ timeout: 15_000 });
   });
 
-  test("keeps the partial reply after Stop without showing a completed duration on reload", async ({
+  test("keeps the partial reply and stopped status without showing a completed duration", async ({
     page,
   }) => {
     const runId = "00000000-0000-0000-0000-0000000000b2";
@@ -194,9 +194,8 @@ test.describe("Thread history", () => {
         requests.push(`${request.method()} ${path}`);
     });
     await page.goto(threadUrl);
-    await expect(page.getByTestId("run-duration")).toContainText(
-      "Completed in 2s",
-    );
+    await expect(page.getByText(partial.content)).toBeVisible();
+    await expect(page.getByTestId("run-duration")).toHaveCount(0);
     const legacyRequests = requests.splice(0).sort();
 
     legacy = false;
@@ -208,7 +207,13 @@ test.describe("Thread history", () => {
     requests.length = 0;
     await page.reload();
     await expect(page.getByText(partial.content)).toBeVisible();
-    await expect.poll(() => [...requests].sort()).toEqual(legacyRequests);
+    expect(requests).toContain(
+      `GET /api/threads/${MOCK_THREAD_ID}/messages/page`,
+    );
+    expect(legacyRequests).toContain(
+      `GET /api/threads/${MOCK_THREAD_ID}/messages/page`,
+    );
+    await expect(page.getByText("You stopped this reply.")).toBeVisible();
     await expect(page.getByTestId("run-duration")).toHaveCount(0);
   });
 
@@ -479,7 +484,7 @@ test.describe("Thread history", () => {
       element.scrollTop = element.scrollHeight;
       element.dispatchEvent(new Event("scroll"));
     });
-    await expect(page.getByText("Completed in 11m 44s")).toBeVisible();
+    await expect(page.getByText("Completed in 11m 44s")).toHaveCount(0);
 
     const latestPageRequestsBeforeSubmit = latestPageRequestCount;
     const textarea = page.locator("textarea[name='message']");
@@ -497,19 +502,23 @@ test.describe("Thread history", () => {
     });
     await expect(page.getByText(followUpPrompt)).toBeVisible();
 
-    let preservedDurationFound = false;
+    let preservedStepFound = false;
     for (let step = 0; step <= 12; step += 1) {
       await scroller.evaluate((element, ratio) => {
         element.scrollTop =
           (element.scrollHeight - element.clientHeight) * ratio;
         element.dispatchEvent(new Event("scroll"));
       }, step / 12);
-      if (await page.getByText("Completed in 11m 44s").isVisible()) {
-        preservedDurationFound = true;
+      if (
+        await page
+          .getByText("Historical presentation step 50", { exact: true })
+          .isVisible()
+      ) {
+        preservedStepFound = true;
         break;
       }
     }
-    expect(preservedDurationFound).toBe(true);
+    expect(preservedStepFound).toBe(true);
 
     await scroller.evaluate((element) => {
       element.scrollTop = 0;
@@ -523,7 +532,7 @@ test.describe("Thread history", () => {
     await expect(page.getByText(followUpPrompt)).toBeVisible();
   });
 
-  test("shows a completed run duration once after multi-step history", async ({
+  test("leaves completed duration out of the transcript after multi-step history", async ({
     page,
   }) => {
     mockLangGraphAPI(page, {
@@ -563,8 +572,8 @@ test.describe("Thread history", () => {
       timeout: 15_000,
     });
 
-    await expect(page.getByTestId("run-duration")).toHaveCount(1);
-    await expect(page.getByText("Completed in 1m 54s")).toBeVisible();
+    await expect(page.getByTestId("run-duration")).toHaveCount(0);
+    await expect(page.getByTestId("latest-reply-actions")).toBeVisible();
     await expect(
       page.getByRole("button", { name: "Reasoning", exact: true }),
     ).toBeVisible();
@@ -941,9 +950,11 @@ test.describe("Thread history", () => {
     await expect(page.getByPlaceholder("Type your message")).toBeVisible();
 
     await page.goto(`/workspace/chats/${MOCK_THREAD_ID}`);
-    await page.waitForURL("**/workspace/chats/new");
+    await expect(
+      page.getByRole("heading", { name: "This address does not open a page." }),
+    ).toBeVisible();
     await expect(page.getByText("Hello from DeerFlow!")).toHaveCount(0);
-    await expect(page.getByPlaceholder("Type your message")).toBeVisible();
+    await expect(page.getByPlaceholder("Type your message")).toHaveCount(0);
   });
 
   test("mock thread does not load real backend run history", async ({

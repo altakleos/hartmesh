@@ -83,8 +83,25 @@ async function narrowPanel(handle: Locator, distance: number): Promise<void> {
   await dragPanel(handle, distance);
 }
 
-async function openArtifact(page: Page): Promise<void> {
+async function revealArtifactStep(page: Page): Promise<void> {
+  const steps = page.getByRole("button", {
+    name: /Show the steps|Hide the steps/,
+  });
+  await expect(steps).toBeVisible();
+  if ((await steps.getAttribute("aria-expanded")) === "false")
+    await steps.click();
+  const step = page.locator("summary").first();
+  if (
+    (await step.isVisible()) &&
+    (await step.locator("..").getAttribute("open")) === null
+  ) {
+    await step.click();
+  }
   await expect(page.getByText(ARTIFACT_PATH)).toBeVisible({ timeout: 15_000 });
+}
+
+async function openArtifact(page: Page): Promise<void> {
+  await revealArtifactStep(page);
   await page.getByText(ARTIFACT_PATH).click();
 }
 
@@ -218,9 +235,7 @@ test.describe("Artifacts panel resize", () => {
       .toBeGreaterThan(widthAfterDrag - 20);
   });
   test("opening animates the width, dragging does not", async ({ page }) => {
-    await expect(page.getByText(ARTIFACT_PATH)).toBeVisible({
-      timeout: 15_000,
-    });
+    await revealArtifactStep(page);
 
     // Listen for the transition instead of sampling widths: `transitionrun`
     // fires when the transition is created, so a loaded machine dropping

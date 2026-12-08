@@ -123,7 +123,7 @@ test("an ordinary chat previews the workbook and downloads its original bytes", 
   expect(readFileSync(await file.path())).toEqual(source);
 });
 
-test("a synth's workbook keeps the ordinary file link", async ({ page }) => {
+test("a synth's workbook opens its ordinary file viewer", async ({ page }) => {
   await setupAgents(page, {
     instance: agent(),
     messages,
@@ -135,8 +135,18 @@ test("a synth's workbook keeps the ordinary file link", async ({ page }) => {
       projections.push(request.url());
   });
   await page.goto(`/workspace/chats/${MOCK_THREAD_ID}`);
-  await expect(page.getByRole("link", { name: "sample.xlsx" })).toHaveAttribute(
-    "href",
+  await page
+    .context()
+    .route(`**/artifacts${filepath}`, (route) =>
+      route.fulfill({ body: "Workbook source" }),
+    );
+  const openFile = page.getByRole("button", {
+    name: "Open sample.xlsx, Excel spreadsheet",
+  });
+  const opened = page.context().waitForEvent("page");
+  await openFile.click();
+  const filePage = await opened;
+  await expect(filePage).toHaveURL(
     new RegExp(`/artifacts${filepath.replace(".", "\\.")}$`),
   );
   expect(projections).toEqual([]);

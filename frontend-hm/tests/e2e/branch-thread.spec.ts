@@ -92,8 +92,12 @@ test.describe("Branch from turn", () => {
 
     await expect(targetTurn).toBeVisible();
 
-    await targetTurn.hover();
-    await targetTurn
+    await page
+      .getByTestId("latest-reply-actions")
+      .getByRole("button", { name: "More", exact: true })
+      .click();
+    await page
+      .getByRole("dialog", { name: "This reply" })
       .getByRole("button", { name: /branch conversation/i })
       .click();
 

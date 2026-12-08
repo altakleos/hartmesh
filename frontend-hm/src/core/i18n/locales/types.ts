@@ -1725,6 +1725,47 @@ export interface Translations {
   };
 
   // Conversation
+  reply: {
+    copy: string;
+    copied: string;
+    more: string;
+    menuTitle: string;
+    again: string;
+    againDetail: string;
+    edit: string;
+    editDetail: string;
+    branchDetail: string;
+    stopped: string;
+    stoppedDetail: string;
+    reconnecting: string;
+    reconnectingDetail: (product: string) => string;
+    interrupted: string;
+    interruptedDetail: string;
+    working: (seconds: number) => string;
+    showSteps: string;
+    hideSteps: string;
+    stepCount: (count: number) => string;
+    filesRead: (count: number) => string;
+    filesCreated: (count: number) => string;
+    filesReadAndCreated: (read: number, created: number) => string;
+    tableName: (subject: string) => string;
+    tableHint: string;
+    tableEnd: string;
+    openFile: (name: string, kind: string) => string;
+    downloadFile: (name: string) => string;
+    downloadBoth: string;
+    downloadAll: (count: number) => string;
+    word: string;
+    excel: string;
+    powerpoint: string;
+    pdf: string;
+    text: string;
+    picture: string;
+    genericFile: (extension: string) => string;
+    unnamedKind: string;
+    shared: string;
+    saved: string;
+  };
   composer: {
     message: string;
     placeholder: string;

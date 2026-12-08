@@ -5,6 +5,7 @@ import { useId } from "react";
 import { StatusBlock } from "@/components/ui/status-block";
 import { useRunArtifactDelivery } from "@/core/artifact-delivery";
 import { useI18n } from "@/core/i18n/hooks";
+import { cn } from "@/lib/utils";
 
 import { ArtifactFileList } from "../artifacts/artifact-file-list";
 
@@ -51,7 +52,7 @@ export function UndeliveredFilesNotice({
   return (
     <div
       aria-labelledby={titleId}
-      className={className ? `mt-3 ${className}` : "mt-3"}
+      className={cn("mt-3 flex flex-col gap-2", className)}
       data-testid="undelivered-files-notice"
       role="group"
     >
@@ -83,6 +84,7 @@ export function UndeliveredFilesNotice({
       {!failure.verificationIncomplete && (
         <ArtifactFileList
           archiveDownloadsEnabled={false}
+          bulkDownloadEnabled={false}
           className="px-3 pb-3"
           files={failure.undeliveredPaths}
           skillInstallEnabled={false}
