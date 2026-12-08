@@ -221,7 +221,12 @@ test("@phone the steps fit on one line and the jump button clears a wide table",
   const steps = transcript.getByRole("button", {
     name: "Read 1 file and made 2 · Show the steps",
   });
-  await steps.scrollIntoViewIfNeeded();
+  await expect(page.getByTestId("latest-reply-actions")).toBeInViewport();
+  await transcript.evaluate((element) => {
+    const scroller = element.parentElement!;
+    scroller.dispatchEvent(new WheelEvent("wheel", { deltaY: -500 }));
+    scroller.scrollTo({ top: 0, behavior: "instant" });
+  });
   await expect(steps).toBeInViewport();
   const lines = await steps.locator("span").evaluate((label) => {
     const text = document.createRange();
