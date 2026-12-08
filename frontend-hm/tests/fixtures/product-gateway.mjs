@@ -1,4 +1,5 @@
 /** Gateway responses needed outside browser request interception. */
+import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 
 const port = Number(process.env.E2E_PRODUCT_GATEWAY_PORT ?? "3019");
@@ -37,19 +38,27 @@ const server = createServer((request, response) => {
     response.end(JSON.stringify(identity));
     return;
   }
-  // WebKit's native download does not pass through Playwright page routes.
-  if (
-    request.method === "GET" &&
-    request.url ===
-      "/api/threads/00000000-0000-0000-0000-000000000001/artifacts/mnt/user-data/outputs/stock-count.xlsx?download=true"
-  ) {
-    response.setHeader("Content-Type", "application/octet-stream");
-    response.setHeader(
-      "Content-Disposition",
-      'attachment; filename="stock-count.xlsx"',
-    );
-    response.end("Spreadsheet bytes");
-    return;
+  // Browsers can request native downloads outside Playwright interception.
+  const downloads =
+    "/api/threads/00000000-0000-0000-0000-000000000001/artifacts/mnt/user-data/outputs/";
+  if (request.method === "GET" && request.url?.startsWith(downloads)) {
+    const name = request.url.slice(downloads.length).split("?download=true")[0];
+    if (
+      request.url === `${downloads}${name}?download=true` &&
+      (name === "stock-count.xlsx" || name === "sample.xlsx")
+    ) {
+      response.setHeader("Content-Type", "application/octet-stream");
+      response.setHeader(
+        "Content-Disposition",
+        `attachment; filename="${name}"`,
+      );
+      response.end(
+        name === "sample.xlsx"
+          ? readFileSync(new URL("./office/sample.xlsx", import.meta.url))
+          : "Spreadsheet bytes",
+      );
+      return;
+    }
   }
   if (
     configured &&

@@ -76,7 +76,6 @@ async function installPackage(page: Page) {
 
 test("an ordinary chat previews the workbook and downloads its original bytes", async ({
   page,
-  context,
 }) => {
   mockLangGraphAPI(page, {
     threads: [
@@ -101,14 +100,6 @@ test("an ordinary chat previews the workbook and downloads its original bytes", 
       body: readFileSync("tests/fixtures/office/workbook.json"),
     }),
   );
-  await context.route(`${url}?download=true`, (route) =>
-    route.fulfill({
-      contentType:
-        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-      headers: { "Content-Disposition": 'attachment; filename="sample.xlsx"' },
-      body: source,
-    }),
-  );
   await page.goto(`/workspace/chats/${MOCK_THREAD_ID}`);
   await page.getByText("sample.xlsx", { exact: true }).first().click();
   const panel = page.locator("#artifacts");
@@ -116,9 +107,10 @@ test("an ordinary chat previews the workbook and downloads its original bytes", 
     panel.getByRole("table", { name: "Sheet: Samples" }),
   ).toBeVisible();
   await expect(panel.getByRole("cell", { name: "Apples" })).toBeVisible();
-  const downloaded = page.waitForEvent("download");
-  await panel.getByRole("button", { name: "Download", exact: true }).click();
-  const file = await downloaded;
+  const [file] = await Promise.all([
+    page.waitForEvent("download"),
+    panel.getByRole("link", { name: "Download", exact: true }).click(),
+  ]);
   expect(file.suggestedFilename()).toBe("sample.xlsx");
   expect(readFileSync(await file.path())).toEqual(source);
 });
