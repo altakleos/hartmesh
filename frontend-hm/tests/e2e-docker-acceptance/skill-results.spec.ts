@@ -519,16 +519,22 @@ test("ordinary skill archives produce rich views through real owner APIs and too
     page.getByText("Ordinary fallback files ready.", { exact: true }),
   ).toBeVisible();
   await expect(page.getByTestId("artifact-view")).toHaveCount(0);
-  await expect(
-    page.getByRole("button", { name: "Download", exact: true }).first(),
-  ).toBeVisible();
+  const viewer = page.getByTestId("returned-file-view");
+  const actions = viewer.getByTestId("returned-file-actions");
+  const downloadPlainFile = actions.getByRole("link", {
+    name: "Download",
+    exact: true,
+  });
+  await expect(downloadPlainFile).toBeVisible();
+  await actions.getByRole("button", { name: "More for this file" }).click();
   await page
+    .getByRole("dialog")
     .getByRole("combobox")
     .filter({ hasText: "broken.view.json" })
     .click();
   await page.getByRole("option", { name: "plain.pdf", exact: true }).click();
   const plainDownloading = page.waitForEvent("download");
-  await page.getByRole("button", { name: "Download", exact: true }).click();
+  await downloadPlainFile.click();
   const plainDownload = await plainDownloading;
   const plainDownloadedPath = await plainDownload.path();
   expect(plainDownloadedPath).not.toBeNull();
@@ -548,9 +554,12 @@ test("ordinary skill archives produce rich views through real owner APIs and too
   expect(await (await context.request.get("/api/files")).text()).toContain(
     "plain.pdf",
   );
+  await actions.getByRole("button", { name: "More for this file" }).click();
   await shareOrdinaryFiles(
     page,
-    page.getByRole("button", { name: "Share with everyone", exact: true }),
+    page
+      .getByRole("dialog")
+      .getByRole("button", { name: /^Share with everyone/ }),
     fallbackThread,
     [
       {
@@ -559,7 +568,7 @@ test("ordinary skill archives produce rich views through real owner APIs and too
         hash: sha(await ordinaryPdf.body()),
       },
     ],
-    "Shared plain.pdf with everyone at the company",
+    "Shared with everyone at the company.",
   );
   receipts.push({
     fallback_thread: fallbackThread,
