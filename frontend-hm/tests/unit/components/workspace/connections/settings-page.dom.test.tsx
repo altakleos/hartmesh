@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -197,24 +198,26 @@ describe("Connections settings", () => {
         mock.load.mockResolvedValue(
           catalog([{ ...gmail, company: fromConversation ? company : null }]),
         );
-        mount(
-          fromConversation ? (
-            <ReconnectCards
-              cards={[
-                {
-                  kind: "reconnect",
-                  scope: "company",
-                  owner_user_id: null,
-                  service_id: "gmail",
-                  service_name: "Gmail",
-                },
-              ]}
-            />
-          ) : (
-            <ConnectionsSettingsPage />
-          ),
-          locale,
-        );
+        await act(async () => {
+          mount(
+            fromConversation ? (
+              <ReconnectCards
+                cards={[
+                  {
+                    kind: "reconnect",
+                    scope: "company",
+                    owner_user_id: null,
+                    service_id: "gmail",
+                    service_name: "Gmail",
+                  },
+                ]}
+              />
+            ) : (
+              <ConnectionsSettingsPage />
+            ),
+            locale,
+          );
+        });
         const action = fromConversation
           ? zh
             ? "重新连接"

@@ -794,6 +794,18 @@ export function extractURLFromImageURLContent(
   return content.url;
 }
 
+export function hasFinalAgentAnswer(messages: readonly Message[]) {
+  for (let index = messages.length - 1; index >= 0; index--) {
+    const message = messages[index]!;
+    if (isHiddenFromUIMessage(message) || isUploadPlaceholderMessage(message))
+      continue;
+    return (
+      message.type === "ai" && hasContent(message) && !hasToolCalls(message)
+    );
+  }
+  return false;
+}
+
 export function hasContent(message: Message) {
   if (typeof message.content === "string") {
     return (
