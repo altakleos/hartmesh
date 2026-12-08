@@ -84,6 +84,8 @@ export default function AgentChatPage() {
     thread,
     sentTurn,
     sendMessage,
+    composerSendFailure,
+    clearComposerSendFailure,
     regenerateMessage,
     editAndRegenerateMessage,
     isUploading,
@@ -97,6 +99,7 @@ export default function AgentChatPage() {
     activeRunId,
     activeRunStartedAt,
   } = useThreadStream({
+    inlineSendFailures: true,
     threadId: isNewThread ? undefined : threadId,
     displayThreadId: threadId,
     context: { ...settings.context, agent_name: agent_name },
@@ -310,19 +313,10 @@ export default function AgentChatPage() {
               <div
                 className={cn(
                   "right-0 bottom-0 left-0 z-30 flex justify-center px-3 sm:px-4",
-                  isWelcomeMode ? "absolute" : "relative shrink-0 pb-4",
+                  "relative shrink-0 pb-4",
                 )}
               >
-                <div
-                  className={cn(
-                    "relative w-full",
-                    isWelcomeMode &&
-                      "-translate-y-[calc(50vh-48px)] sm:-translate-y-[calc(50vh-96px)]",
-                    isWelcomeMode
-                      ? "max-w-(--container-width-sm)"
-                      : "max-w-(--container-width-md)",
-                  )}
-                >
+                <div className="relative w-full max-w-[720px]">
                   {(hasGoal || hasTodos) && (
                     <div
                       className={cn(
@@ -351,19 +345,20 @@ export default function AgentChatPage() {
                   <ThreadRunInputs
                     account={user?.id}
                     inputs={runInputs}
+                    messages={thread.messages}
                     threadId={isNewThread || isMock ? undefined : threadId}
                     isRunning={thread.isLoading}
                   />
                   <InputBox
+                    sendFailure={composerSendFailure}
+                    clearSendFailure={clearComposerSendFailure}
+                    newChatHref={pathOfThread("new", { agent_name })}
                     allowTranscription={
                       isNewThread ||
                       threadMetadata.data?.agent_instance === null
                     }
                     conversationFilePicker
-                    className={cn(
-                      "bg-background/5 w-full",
-                      isWelcomeMode && "-translate-y-2 sm:-translate-y-4",
-                    )}
+                    className={cn("bg-background/5 w-full")}
                     isWelcomeMode={isWelcomeMode}
                     threadId={threadId}
                     draftThreadId={isNewThread ? "new" : threadId}

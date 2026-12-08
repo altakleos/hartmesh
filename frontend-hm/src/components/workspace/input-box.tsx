@@ -4,20 +4,14 @@ import type { Message } from "@langchain/langgraph-sdk";
 import { useQueryClient } from "@tanstack/react-query";
 import type { ChatStatus } from "ai";
 import {
-  CheckIcon,
-  ChevronDownIcon,
-  GraduationCapIcon,
-  LightbulbIcon,
   Loader2Icon,
   MicIcon,
   PaperclipIcon,
-  RocketIcon,
+  FolderOpenIcon,
   SparklesIcon,
   SquareIcon,
   TargetIcon,
-  Undo2Icon,
   XIcon,
-  ZapIcon,
 } from "lucide-react";
 import {
   useCallback,
@@ -37,10 +31,6 @@ import { toast } from "sonner";
 
 import {
   PromptInput,
-  PromptInputActionMenu,
-  PromptInputActionMenuContent,
-  PromptInputActionMenuItem,
-  PromptInputActionMenuTrigger,
   PromptInputAttachment,
   PromptInputAttachments,
   PromptInputButton,
@@ -61,11 +51,8 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  DialogTrigger,
 } from "@/components/ui/dialog";
-import {
-  DropdownMenuGroup,
-  DropdownMenuLabel,
-} from "@/components/ui/dropdown-menu";
 import { RetryContinuedFiles } from "@/components/workspace/shared-conversations/retry-files";
 import { hasCeiling } from "@/core/agent-instances/presentation";
 import type { Agent } from "@/core/agents/types";
@@ -116,8 +103,10 @@ import { useComposerImports } from "@/core/threads/composer-imports";
 import { useComposerReferences } from "@/core/threads/composer-references";
 import { useComposerStorageRefusal } from "@/core/threads/composer-storage";
 import type { ImportDestination } from "@/core/threads/conversation-file-import";
+import { useThreadTokenUsage } from "@/core/threads/hooks";
 import type {
   AgentThreadRunRefusal,
+  ComposerSendFailure,
   SendMessageOptions,
   ThreadRunRefusal,
 } from "@/core/threads/hooks";
@@ -127,7 +116,10 @@ import {
   resolveChatMode,
 } from "@/core/threads/run-context";
 import type { RunInputMode } from "@/core/threads/run-inputs";
-import { threadTokenUsageQueryKey } from "@/core/threads/token-usage";
+import {
+  selectContextUsage,
+  threadTokenUsageQueryKey,
+} from "@/core/threads/token-usage";
 import { textOfMessage } from "@/core/threads/utils";
 import {
   formatUploadSize,
@@ -152,23 +144,11 @@ import { useVoiceInput } from "@/core/voice-input/use-voice-input";
 import { isIMEComposing } from "@/lib/ime";
 import { cn } from "@/lib/utils";
 
-import {
-  ModelSelector,
-  ModelSelectorContent,
-  ModelSelectorInput,
-  ModelSelectorItem,
-  ModelSelectorList,
-  ModelSelectorName,
-  ModelSelectorTrigger,
-} from "../ai-elements/model-selector";
 import { Suggestion, Suggestions } from "../ai-elements/suggestion";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "../ui/dropdown-menu";
 
+import { ComposerOptions } from "./chats/composer-options";
+import { ComposerStatus, composerUploadSize } from "./chats/composer-status";
+import { ConversationActionRow } from "./chats/conversation-action-row";
 import { ConversationFilePicker } from "./chats/conversation-file-picker";
 import { FilesStateNotice } from "./chats/files-state-notice";
 import {
@@ -191,7 +171,6 @@ import {
   type SlashSuggestion,
 } from "./input-box-helpers";
 import { useThread } from "./messages/context";
-import { ModeHoverGuide } from "./mode-hover-guide";
 import { ReferenceAttachmentSummary, useMaybeSidecar } from "./sidecar";
 import { SlashSkillChip } from "./slash-skill-chip";
 import { Tooltip } from "./tooltip";
@@ -338,6 +317,9 @@ export function InputBox({
   allowBusySteer = true,
   onBusySubmit,
   onStop,
+  sendFailure,
+  clearSendFailure,
+  newChatHref = "/workspace/chats/new",
   ...props
 }: Omit<ComponentProps<typeof PromptInput>, "onSubmit"> & {
   assistantId?: string | null;
@@ -374,10 +356,8 @@ export function InputBox({
   };
   extraHeader?: React.ReactNode;
   /**
-   * Drawn out of flow under the composer. The welcome layout anchors this
-   * block by its bottom, so anything added in flow pushes the greeting and the
-   * starters off the top of a laptop screen. A window too short to show it
-   * whole cannot scroll to the rest, so there it is left out.
+   * Optional content below the composer, kept in the layout so it cannot
+   * cover message or attachment controls.
    */
   extraFooter?: React.ReactNode;
   /**
@@ -416,6 +396,9 @@ export function InputBox({
     options?: InputBoxSubmitOptions,
   ) => void | Promise<void>;
   onStop?: () => void;
+  sendFailure?: ComposerSendFailure | null;
+  clearSendFailure?: () => void;
+  newChatHref?: string;
   /**
    * Queue/Steer: submit while a reply runs. Queue also accepts browser files.
    * Present only when the Gateway reports a run that accepts inputs.
@@ -438,7 +421,10 @@ export function InputBox({
   const queueing = busyComposer && runInputMode === "queue";
   useEffect(() => setRunInputMode("queue"), [threadId]);
   const queryClient = useQueryClient();
-  const [modelDialogOpen, setModelDialogOpen] = useState(false);
+  const [uploadViolations, setUploadViolations] = useState<
+    UploadLimitViolation[]
+  >([]);
+  useEffect(() => setUploadViolations([]), [threadId]);
   const {
     models,
     hasLoadedModels,
@@ -475,6 +461,12 @@ export function InputBox({
   const removeAttachment = attachments.remove;
   const { skills, isLoading: skillsLoading } = useSkills();
   const { data: configuredUploadLimits } = useUploadLimits(threadId);
+  const tokenUsage = useThreadTokenUsage(
+    draftThreadId === "new" || isMock ? undefined : threadId,
+    { enabled: !isMock },
+  );
+  const nearlyFull =
+    (selectContextUsage(tokenUsage.data)?.percentage ?? 0) >= 80;
   const agentAttachments = !!agentFiles;
   const pickerScope = JSON.stringify([
     user?.id,
@@ -774,29 +766,20 @@ export function InputBox({
 
   const reportUploadLimitViolations = useCallback(
     (violations: UploadLimitViolation[]) => {
-      for (const violation of violations) {
-        if (violation.code === "max_file_size") {
-          toast.error(
-            t.uploads.filesTooLarge(
-              violation.files.map((file) => file.name).join(", "),
-              formatUploadSize(violation.limit),
-            ),
-          );
-        } else if (violation.code === "max_files") {
-          toast.error(
-            t.uploads.tooManyFiles(violation.files.length, violation.limit),
-          );
-        } else {
-          toast.error(
-            t.uploads.totalSizeTooLarge(
-              violation.files.length,
-              formatUploadSize(violation.limit),
-            ),
-          );
+      setUploadViolations((previous) => {
+        const next = new Map(
+          previous.map((violation) => [violation.code, violation]),
+        );
+        for (const violation of violations) {
+          next.set(violation.code, {
+            ...violation,
+            limit: configuredUploadLimits?.[violation.code] ?? violation.limit,
+          });
         }
-      }
+        return [...next.values()];
+      });
     },
-    [t.uploads],
+    [configuredUploadLimits],
   );
 
   useEffect(() => {
@@ -1176,7 +1159,6 @@ export function InputBox({
         mode: resolveChatMode(context.mode, model),
         reasoning_effort: context.reasoning_effort,
       });
-      setModelDialogOpen(false);
     },
     [disabled, onContextChange, context, models, polishingInput, threadId],
   );
@@ -1548,6 +1530,7 @@ export function InputBox({
     async (message: PromptInputMessage) => {
       if (recording) throw new Error("Recording in progress");
       if (runInputInFlight.current) throw new Error("input-in-flight");
+      clearSendFailure?.();
       references.cancelLookups();
       if (agentFiles?.uploading)
         return Promise.reject(new Error("Files are still being saved."));
@@ -1688,6 +1671,7 @@ export function InputBox({
     },
     [
       abortVoiceInput,
+      clearSendFailure,
       agentFiles?.uploading,
       allowAttachments,
       attachmentsUnavailable,
@@ -2672,6 +2656,60 @@ export function InputBox({
           </div>
         </div>
       )}
+      <ComposerStatus
+        failure={sendFailure}
+        violations={uploadViolations}
+        dismissFiles={(code) =>
+          setUploadViolations((previous) =>
+            previous.filter((violation) => violation.code !== code),
+          )
+        }
+        nearlyFull={nearlyFull}
+        newChatHref={newChatHref}
+        retry={() => {
+          const form =
+            textareaRef.current?.form ??
+            inlineSkillTextRef.current?.closest("form");
+          form?.requestSubmit();
+        }}
+      />
+      {busyComposer && textInput.value.trim() && (
+        <fieldset className="bg-surface mb-2 grid gap-1 rounded-[var(--composer-radius)] border p-2 text-sm">
+          <legend className="sr-only">{t.composer.timing}</legend>
+          <label className="hover:bg-muted flex min-h-11 cursor-pointer items-start gap-2 rounded-lg p-1">
+            <input
+              type="radio"
+              name="run-input-mode"
+              className="accent-primary mt-1 size-4 shrink-0"
+              checked={runInputMode === "queue"}
+              onChange={() => setRunInputMode("queue")}
+            />
+            <span>
+              <span className="block font-medium">{t.composer.queue}</span>
+              <span className="text-muted-foreground block text-xs">
+                {t.composer.queueHelp}
+              </span>
+            </span>
+          </label>
+          {allowBusySteer && (
+            <label className="hover:bg-muted flex min-h-11 cursor-pointer items-start gap-2 rounded-lg p-1">
+              <input
+                type="radio"
+                name="run-input-mode"
+                className="accent-primary mt-1 size-4 shrink-0"
+                checked={runInputMode === "steer"}
+                onChange={() => setRunInputMode("steer")}
+              />
+              <span>
+                <span className="block font-medium">{t.composer.steer}</span>
+                <span className="text-muted-foreground block text-xs">
+                  {t.composer.steerHelp}
+                </span>
+              </span>
+            </label>
+          )}
+        </fieldset>
+      )}
       <PromptInput
         className={cn(
           "bg-surface relative z-10 rounded-[var(--composer-radius)] transition-all duration-300 ease-out *:data-[slot='input-group']:rounded-[var(--composer-radius)]",
@@ -2849,7 +2887,7 @@ export function InputBox({
                 type="button"
                 variant="ghost"
                 size="icon"
-                aria-label={t.agentInstances.remove + " " + chip.file.filename}
+                aria-label={t.composer.remove(chip.file.filename)}
                 onClick={() => imports.remove([chip])}
               >
                 <XIcon />
@@ -2862,7 +2900,12 @@ export function InputBox({
               (!agentFiles ||
                 agentFiles.pendingPartIds.includes(attachment.id)) && (
                 <div className="max-w-60">
-                  <PromptInputAttachment data={attachment} />
+                  <PromptInputAttachment
+                    data={attachment}
+                    removeLabel={t.composer.remove(
+                      attachment.filename ?? t.composer.attach,
+                    )}
+                  />
                   {refused.failures[attachment.id] && (
                     <div className="text-destructive mt-1 text-xs">
                       <FilesStateNotice
@@ -2925,11 +2968,11 @@ export function InputBox({
                 onRemove={clearSelectedSlashSkill}
               />
               <span
-                aria-label={t.inputBox.placeholder}
+                aria-label={t.composer.message}
                 aria-multiline="true"
                 contentEditable={!composerLocked}
                 data-empty={textInput.value.length === 0}
-                data-placeholder={t.inputBox.placeholder}
+                data-placeholder={t.composer.placeholder}
                 data-slot="input-group-control"
                 onBlur={() => setTextareaFocused(false)}
                 onCompositionEnd={() => {
@@ -2942,7 +2985,7 @@ export function InputBox({
                 onInput={handleInlineSkillInput}
                 onKeyDown={handleInlineSkillKeyDown}
                 onPaste={handleInlineSkillPaste}
-                aria-placeholder={t.inputBox.placeholder}
+                aria-placeholder={t.composer.placeholder}
                 ref={inlineSkillTextRef}
                 role="textbox"
                 suppressContentEditableWarning
@@ -2961,7 +3004,8 @@ export function InputBox({
               data-message-box
               className="min-h-6! w-full min-w-0 p-0! leading-6!"
               disabled={composerLocked}
-              placeholder={t.inputBox.placeholder}
+              aria-label={t.composer.message}
+              placeholder={t.composer.placeholder}
               autoFocus={autoFocus}
               defaultValue={initialValue}
               onBlur={() => setTextareaFocused(false)}
@@ -2972,8 +3016,8 @@ export function InputBox({
             />
           )}
         </div>
-        <PromptInputFooter className="flex flex-wrap gap-2 sm:flex-nowrap">
-          <PromptInputTools className="min-w-0 flex-1 flex-wrap">
+        <PromptInputFooter className="min-w-0 flex-nowrap gap-0.5 px-2 sm:gap-1">
+          <PromptInputTools className="flex min-w-0 flex-1 flex-nowrap gap-0.5 sm:gap-1">
             {allowAttachments && (
               <AddAttachmentsButton
                 className="px-2!"
@@ -2982,7 +3026,7 @@ export function InputBox({
                 disabledReason={
                   steering ? t.inputBox.runInputSteerTextOnly : undefined
                 }
-                uploadLimits={queueing ? configuredUploadLimits : uploadLimits}
+                uploadLimits={configuredUploadLimits}
                 agentName={agentFiles?.name}
                 agentPrivate={agentFiles?.private}
                 openPicker={
@@ -3042,7 +3086,15 @@ export function InputBox({
                   }}
                 />
               )}
-            {!showRecording && (
+            {showRecording && (
+              <RecordingButton
+                disabled={composerLocked}
+                phase={recordingPhase}
+                supported={recordingSupported}
+                onToggle={toggleRecording}
+              />
+            )}
+            {!showRecording && voiceInputSupported && (
               <VoiceInputButton
                 disabled={composerLocked}
                 listening={voiceListening}
@@ -3050,339 +3102,8 @@ export function InputBox({
                 onToggle={toggleVoiceInput}
               />
             )}
-            <Tooltip
-              content={
-                polishingInput
-                  ? t.inputBox.inputPolishing
-                  : inputPolishUndoAvailable
-                    ? t.inputBox.inputPolishUndo
-                    : t.inputBox.inputPolish
-              }
-            >
-              <PromptInputButton
-                aria-label={
-                  inputPolishUndoAvailable
-                    ? t.inputBox.inputPolishUndo
-                    : t.inputBox.inputPolish
-                }
-                className="px-2!"
-                data-testid="polish-input-button"
-                disabled={inputPolishDisabled}
-                onClick={
-                  inputPolishUndoAvailable
-                    ? handleUndoInputPolish
-                    : handlePolishInput
-                }
-              >
-                {polishingInput ? (
-                  <Loader2Icon className="size-3 animate-spin" />
-                ) : inputPolishUndoAvailable ? (
-                  <Undo2Icon className="size-3" />
-                ) : (
-                  <SparklesIcon className="size-3" />
-                )}
-              </PromptInputButton>
-            </Tooltip>
-            <PromptInputActionMenu>
-              <ModeHoverGuide
-                mode={
-                  context.mode === "flash" ||
-                  context.mode === "thinking" ||
-                  context.mode === "pro" ||
-                  context.mode === "ultra"
-                    ? context.mode
-                    : "flash"
-                }
-              >
-                <PromptInputActionMenuTrigger
-                  className="max-w-28 gap-1! px-2! sm:max-w-none"
-                  disabled={composerLocked}
-                >
-                  <div>
-                    {context.mode === "flash" && <ZapIcon className="size-3" />}
-                    {context.mode === "thinking" && (
-                      <LightbulbIcon className="size-3" />
-                    )}
-                    {context.mode === "pro" && (
-                      <GraduationCapIcon className="size-3" />
-                    )}
-                    {context.mode === "ultra" && (
-                      <RocketIcon className="text-muted-foreground size-3" />
-                    )}
-                  </div>
-                  <div className={cn("truncate text-xs font-normal")}>
-                    {(context.mode === "flash" && t.inputBox.flashMode) ||
-                      (context.mode === "thinking" &&
-                        t.inputBox.reasoningMode) ||
-                      (context.mode === "pro" && t.inputBox.proMode) ||
-                      (context.mode === "ultra" && t.inputBox.ultraMode)}
-                  </div>
-                </PromptInputActionMenuTrigger>
-              </ModeHoverGuide>
-              <PromptInputActionMenuContent className="w-80">
-                <DropdownMenuGroup>
-                  <DropdownMenuLabel className="text-muted-foreground text-xs">
-                    {t.inputBox.mode}
-                  </DropdownMenuLabel>
-                  <PromptInputActionMenu>
-                    <PromptInputActionMenuItem
-                      className={cn(
-                        context.mode === "flash"
-                          ? "text-accent-foreground"
-                          : "text-muted-foreground",
-                      )}
-                      onSelect={() => handleModeSelect("flash")}
-                    >
-                      <div className="flex flex-col gap-2">
-                        <div className="flex items-center gap-1 font-bold">
-                          <ZapIcon
-                            className={cn(
-                              "mr-2 size-4",
-                              context.mode === "flash" &&
-                                "text-accent-foreground",
-                            )}
-                          />
-                          {t.inputBox.flashMode}
-                        </div>
-                        <div className="pl-7 text-xs">
-                          {t.inputBox.flashModeDescription}
-                        </div>
-                      </div>
-                      {context.mode === "flash" ? (
-                        <CheckIcon className="ml-auto size-4" />
-                      ) : (
-                        <div className="ml-auto size-4" />
-                      )}
-                    </PromptInputActionMenuItem>
-                    {offersReasoningMode(selectedModel) && (
-                      <PromptInputActionMenuItem
-                        className={cn(
-                          context.mode === "thinking"
-                            ? "text-accent-foreground"
-                            : "text-muted-foreground",
-                        )}
-                        onSelect={() => handleModeSelect("thinking")}
-                      >
-                        <div className="flex flex-col gap-2">
-                          <div className="flex items-center gap-1 font-bold">
-                            <LightbulbIcon
-                              className={cn(
-                                "mr-2 size-4",
-                                context.mode === "thinking" &&
-                                  "text-accent-foreground",
-                              )}
-                            />
-                            {t.inputBox.reasoningMode}
-                          </div>
-                          <div className="pl-7 text-xs">
-                            {t.inputBox.reasoningModeDescription}
-                          </div>
-                        </div>
-                        {context.mode === "thinking" ? (
-                          <CheckIcon className="ml-auto size-4" />
-                        ) : (
-                          <div className="ml-auto size-4" />
-                        )}
-                      </PromptInputActionMenuItem>
-                    )}
-                    <PromptInputActionMenuItem
-                      className={cn(
-                        context.mode === "pro"
-                          ? "text-accent-foreground"
-                          : "text-muted-foreground",
-                      )}
-                      onSelect={() => handleModeSelect("pro")}
-                    >
-                      <div className="flex flex-col gap-2">
-                        <div className="flex items-center gap-1 font-bold">
-                          <GraduationCapIcon
-                            className={cn(
-                              "mr-2 size-4",
-                              context.mode === "pro" &&
-                                "text-accent-foreground",
-                            )}
-                          />
-                          {t.inputBox.proMode}
-                        </div>
-                        <div className="pl-7 text-xs">
-                          {t.inputBox.proModeDescription}
-                        </div>
-                      </div>
-                      {context.mode === "pro" ? (
-                        <CheckIcon className="ml-auto size-4" />
-                      ) : (
-                        <div className="ml-auto size-4" />
-                      )}
-                    </PromptInputActionMenuItem>
-                    <PromptInputActionMenuItem
-                      className={cn(
-                        context.mode === "ultra"
-                          ? "text-accent-foreground"
-                          : "text-muted-foreground",
-                      )}
-                      onSelect={() => handleModeSelect("ultra")}
-                    >
-                      <div className="flex flex-col gap-2">
-                        <div className="flex items-center gap-1 font-bold">
-                          <RocketIcon
-                            className={cn(
-                              "mr-2 size-4",
-                              context.mode === "ultra" &&
-                                "text-muted-foreground",
-                            )}
-                          />
-                          <div
-                            className={cn(
-                              context.mode === "ultra" && "golden-text",
-                            )}
-                          >
-                            {t.inputBox.ultraMode}
-                          </div>
-                        </div>
-                        <div className="pl-7 text-xs">
-                          {t.inputBox.ultraModeDescription}
-                        </div>
-                      </div>
-                      {context.mode === "ultra" ? (
-                        <CheckIcon className="ml-auto size-4" />
-                      ) : (
-                        <div className="ml-auto size-4" />
-                      )}
-                    </PromptInputActionMenuItem>
-                  </PromptInputActionMenu>
-                </DropdownMenuGroup>
-              </PromptInputActionMenuContent>
-            </PromptInputActionMenu>
-            {supportReasoningEffort &&
-              (agentReasoning?.thinking_enabled ??
-                context.mode !== "flash") && (
-                <PromptInputActionMenu>
-                  <PromptInputActionMenuTrigger
-                    className="hidden gap-1! px-2! sm:inline-flex"
-                    disabled={composerLocked}
-                  >
-                    <div className="text-xs font-normal">
-                      {t.inputBox.reasoningEffort}:
-                      {displayedEffort === "minimal" &&
-                        " " + t.inputBox.reasoningEffortMinimal}
-                      {displayedEffort === "low" &&
-                        " " + t.inputBox.reasoningEffortLow}
-                      {(displayedEffort === "medium" || !displayedEffort) &&
-                        " " + t.inputBox.reasoningEffortMedium}
-                      {displayedEffort === "high" &&
-                        " " + t.inputBox.reasoningEffortHigh}
-                    </div>
-                  </PromptInputActionMenuTrigger>
-                  <PromptInputActionMenuContent className="w-70">
-                    <DropdownMenuGroup>
-                      <DropdownMenuLabel className="text-muted-foreground text-xs">
-                        {t.inputBox.reasoningEffort}
-                      </DropdownMenuLabel>
-                      <PromptInputActionMenu>
-                        <PromptInputActionMenuItem
-                          className={cn(
-                            displayedEffort === "minimal"
-                              ? "text-accent-foreground"
-                              : "text-muted-foreground",
-                          )}
-                          onSelect={() =>
-                            handleReasoningEffortSelect("minimal")
-                          }
-                        >
-                          <div className="flex flex-col gap-2">
-                            <div className="flex items-center gap-1 font-bold">
-                              {t.inputBox.reasoningEffortMinimal}
-                            </div>
-                            <div className="pl-2 text-xs">
-                              {t.inputBox.reasoningEffortMinimalDescription}
-                            </div>
-                          </div>
-                          {displayedEffort === "minimal" ? (
-                            <CheckIcon className="ml-auto size-4" />
-                          ) : (
-                            <div className="ml-auto size-4" />
-                          )}
-                        </PromptInputActionMenuItem>
-                        <PromptInputActionMenuItem
-                          className={cn(
-                            displayedEffort === "low"
-                              ? "text-accent-foreground"
-                              : "text-muted-foreground",
-                          )}
-                          onSelect={() => handleReasoningEffortSelect("low")}
-                        >
-                          <div className="flex flex-col gap-2">
-                            <div className="flex items-center gap-1 font-bold">
-                              {t.inputBox.reasoningEffortLow}
-                            </div>
-                            <div className="pl-2 text-xs">
-                              {t.inputBox.reasoningEffortLowDescription}
-                            </div>
-                          </div>
-                          {displayedEffort === "low" ? (
-                            <CheckIcon className="ml-auto size-4" />
-                          ) : (
-                            <div className="ml-auto size-4" />
-                          )}
-                        </PromptInputActionMenuItem>
-                        <PromptInputActionMenuItem
-                          className={cn(
-                            displayedEffort === "medium" || !displayedEffort
-                              ? "text-accent-foreground"
-                              : "text-muted-foreground",
-                          )}
-                          onSelect={() => handleReasoningEffortSelect("medium")}
-                        >
-                          <div className="flex flex-col gap-2">
-                            <div className="flex items-center gap-1 font-bold">
-                              {t.inputBox.reasoningEffortMedium}
-                            </div>
-                            <div className="pl-2 text-xs">
-                              {t.inputBox.reasoningEffortMediumDescription}
-                            </div>
-                          </div>
-                          {displayedEffort === "medium" || !displayedEffort ? (
-                            <CheckIcon className="ml-auto size-4" />
-                          ) : (
-                            <div className="ml-auto size-4" />
-                          )}
-                        </PromptInputActionMenuItem>
-                        <PromptInputActionMenuItem
-                          className={cn(
-                            displayedEffort === "high"
-                              ? "text-accent-foreground"
-                              : "text-muted-foreground",
-                          )}
-                          onSelect={() => handleReasoningEffortSelect("high")}
-                        >
-                          <div className="flex flex-col gap-2">
-                            <div className="flex items-center gap-1 font-bold">
-                              {t.inputBox.reasoningEffortHigh}
-                            </div>
-                            <div className="pl-2 text-xs">
-                              {t.inputBox.reasoningEffortHighDescription}
-                            </div>
-                          </div>
-                          {displayedEffort === "high" ? (
-                            <CheckIcon className="ml-auto size-4" />
-                          ) : (
-                            <div className="ml-auto size-4" />
-                          )}
-                        </PromptInputActionMenuItem>
-                      </PromptInputActionMenu>
-                    </DropdownMenuGroup>
-                  </PromptInputActionMenuContent>
-                </PromptInputActionMenu>
-              )}
-          </PromptInputTools>
-          <PromptInputTools className="min-w-0 flex-wrap justify-end">
             {goalObjectiveCounter && (
               <span
-                aria-label={t.inputBox.goalLengthCounter
-                  .replace("{length}", () =>
-                    String(goalObjectiveCounter.length),
-                  )
-                  .replace("{max}", () => String(goalObjectiveCounter.max))}
                 className={cn(
                   "shrink-0 text-xs tabular-nums",
                   goalObjectiveCounter.overLimit
@@ -3394,164 +3115,62 @@ export function InputBox({
                 {goalObjectiveCounter.length}/{goalObjectiveCounter.max}
               </span>
             )}
-            <ModelSelector
-              open={modelDialogOpen}
-              onOpenChange={setModelDialogOpen}
-            >
-              <ModelSelectorTrigger asChild>
-                <PromptInputButton
-                  className="max-w-40 min-w-0 sm:max-w-56"
-                  disabled={composerLocked}
-                >
-                  <div className="flex min-w-0 flex-col text-left">
-                    <ModelSelectorName className="text-xs font-normal">
-                      {selectedModel?.display_name ?? modelSubmitError}
-                    </ModelSelectorName>
-                  </div>
-                </PromptInputButton>
-              </ModelSelectorTrigger>
-              <ModelSelectorContent>
-                <ModelSelectorInput placeholder={t.inputBox.searchModels} />
-                <ModelSelectorList>
-                  {models.map((m) => (
-                    <ModelSelectorItem
-                      key={m.name}
-                      value={m.name}
-                      onSelect={() => handleModelSelect(m.name)}
-                    >
-                      <div className="flex min-w-0 flex-1 flex-col">
-                        <ModelSelectorName>{m.display_name}</ModelSelectorName>
-                        <span className="text-muted-foreground truncate text-[10px]">
-                          {m.model}
-                        </span>
-                      </div>
-                      {m.name === context.model_name ? (
-                        <CheckIcon className="ml-auto size-4" />
-                      ) : (
-                        <div className="ml-auto size-4" />
-                      )}
-                    </ModelSelectorItem>
-                  ))}
-                </ModelSelectorList>
-              </ModelSelectorContent>
-            </ModelSelector>
-            {busyComposer && (
-              <>
-                {allowBusySteer ? (
-                  <PromptInputActionMenu>
-                    <PromptInputActionMenuTrigger
-                      aria-label={t.inputBox.runInputMode}
-                      disabled={composerLocked}
-                    >
-                      {runInputMode === "queue"
-                        ? t.inputBox.queueMode
-                        : t.inputBox.steerMode}
-                      <ChevronDownIcon className="ml-1 size-3" aria-hidden />
-                    </PromptInputActionMenuTrigger>
-                    <PromptInputActionMenuContent>
-                      {(["queue", "steer"] as const).map((mode) => (
-                        <PromptInputActionMenuItem
-                          key={mode}
-                          onSelect={() => setRunInputMode(mode)}
-                        >
-                          <div>
-                            <div>
-                              {mode === "queue"
-                                ? t.inputBox.queueMode
-                                : t.inputBox.steerMode}
-                            </div>
-                            <div className="text-muted-foreground text-xs">
-                              {mode === "queue"
-                                ? t.inputBox.queueModeHelp
-                                : t.inputBox.steerModeHelp}
-                            </div>
-                          </div>
-                          {runInputMode === mode && (
-                            <CheckIcon className="ml-auto size-4" />
-                          )}
-                        </PromptInputActionMenuItem>
-                      ))}
-                    </PromptInputActionMenuContent>
-                  </PromptInputActionMenu>
-                ) : (
-                  <span
-                    className="px-2 text-xs"
-                    title={t.inputBox.queueModeHelp}
-                  >
-                    {t.inputBox.queueMode}
-                  </span>
-                )}
-                <PromptInputSubmit
-                  aria-label={t.inputBox.runInputSend}
-                  title={
-                    runInputMode === "queue"
-                      ? t.inputBox.queueModeHelp
-                      : t.inputBox.steerModeHelp
-                  }
-                  className="rounded-full"
-                  variant="outline"
-                  status={runInputSending ? "submitted" : "ready"}
-                  disabled={
-                    recording ||
-                    composerLocked ||
-                    agentFiles?.uploading === true ||
-                    (steering &&
-                      (attachmentParts.length > 0 || restoredFileCount > 0)) ||
-                    (!textInput.value.trim() &&
-                      (!queueing || !attachmentParts.length))
-                  }
-                />
-              </>
+          </PromptInputTools>
+          <PromptInputTools className="flex shrink-0 flex-nowrap justify-end gap-0.5 sm:gap-1">
+            {status === "streaming" && allowStop && (
+              <Button
+                type="button"
+                variant="outline"
+                className="min-h-11 gap-1 px-2"
+                disabled={stopDisabled || polishingInput}
+                onClick={handleStopStreaming}
+              >
+                <SquareIcon /> {t.composer.stop}
+              </Button>
             )}
-            {showRecording && (
-              <RecordingButton
-                disabled={composerLocked}
-                phase={recordingPhase}
-                supported={recordingSupported}
-                onToggle={toggleRecording}
-              />
-            )}
-            {(status !== "streaming" || allowStop) && (
-              <Tooltip
-                content={
-                  status !== "streaming" && agentFiles?.uploading
-                    ? t.inputBox.agentFile.sendWaits
+            {status !== "streaming" && (
+              <ComposerOptions
+                selectedMode={context.mode ?? "flash"}
+                selectedModel={selectedModel?.name}
+                models={models}
+                onMode={handleModeSelect}
+                onModel={handleModelSelect}
+                admin={user?.system_role === "admin"}
+                canReason={offersReasoningMode(selectedModel)}
+                currentEffort={displayedEffort}
+                minimumEffort
+                onEffort={
+                  supportReasoningEffort
+                    ? handleReasoningEffortSelect
                     : undefined
                 }
-              >
-                <span>
-                  <PromptInputSubmit
-                    className="rounded-full"
-                    disabled={
-                      status === "streaming"
-                        ? stopDisabled || polishingInput
-                        : recording ||
-                          composerLocked ||
-                          agentFiles?.uploading === true ||
-                          (draftNeedsModel && Boolean(modelSubmitError))
-                    }
-                    variant="outline"
-                    status={status}
-                    aria-label={
-                      status === "streaming"
-                        ? t.inputBox.stopRun
-                        : t.inputBox.send
-                    }
-                    title={
-                      status === "streaming"
-                        ? t.inputBox.stopRun
-                        : t.inputBox.send
-                    }
-                    onClick={(e) => {
-                      if (status === "streaming") {
-                        e.preventDefault();
-                        handleStopStreaming();
-                      }
-                    }}
-                  />
-                </span>
-              </Tooltip>
+                disabled={composerLocked || recording}
+                polishDisabled={inputPolishDisabled}
+                canUndoPolish={inputPolishUndoAvailable}
+                onPolish={() => void handlePolishInput()}
+                onUndoPolish={handleUndoInputPolish}
+              />
             )}
+            <PromptInputSubmit
+              className="size-11 rounded-full"
+              status={runInputSending ? "submitted" : "ready"}
+              aria-label={t.inputBox.send}
+              title={t.inputBox.send}
+              disabled={
+                recording ||
+                composerLocked ||
+                agentFiles?.uploading === true ||
+                (status === "streaming" && !busyComposer) ||
+                (steering &&
+                  (attachmentParts.length > 0 || restoredFileCount > 0)) ||
+                (!textInput.value.trim() &&
+                  attachmentParts.length === 0 &&
+                  restoredFileCount === 0) ||
+                (status !== "streaming" &&
+                  draftNeedsModel &&
+                  Boolean(modelSubmitError))
+              }
+            />
           </PromptInputTools>
         </PromptInputFooter>
       </PromptInput>
@@ -3560,7 +3179,7 @@ export function InputBox({
       )}
 
       {extraFooter && (
-        <div className="absolute top-full right-0 left-0 flex justify-center [@media(max-height:515px)]:hidden">
+        <div className="flex justify-center [@media(max-height:515px)]:hidden">
           {extraFooter}
         </div>
       )}
@@ -3607,9 +3226,7 @@ function VoiceInputButton({
     : listening
       ? t.inputBox.voiceInputListening
       : t.inputBox.voiceInputStart;
-  const label = listening
-    ? t.inputBox.voiceInputStopLabel
-    : t.inputBox.voiceInputStartLabel;
+  const label = listening ? t.inputBox.voiceInputStopLabel : t.composer.speak;
 
   return (
     <Tooltip content={<span className="block max-w-72">{tooltipContent}</span>}>
@@ -3617,7 +3234,7 @@ function VoiceInputButton({
         aria-label={label}
         aria-pressed={listening}
         className={cn(
-          "px-2!",
+          "size-11 px-2!",
           listening && "text-primary bg-primary/10 hover:bg-primary/15",
         )}
         data-testid="voice-input-button"
@@ -3655,58 +3272,70 @@ function AddAttachmentsButton({
   openPicker?: () => void;
   pickerFull?: boolean;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const attachments = usePromptInputAttachments();
-  const tooltipContent =
-    disabledReason ??
-    (unavailable
-      ? t.chat.filesUnavailable
-      : agentName
-        ? agentPrivate
-          ? t.inputBox.agentFile.attach(agentName)
-          : t.inputBox.agentFile.hint(agentName)
-        : uploadLimits
-          ? t.uploads.limitsHint(
-              uploadLimits.max_files,
-              formatUploadSize(uploadLimits.max_file_size),
-              formatUploadSize(uploadLimits.max_total_size),
-            )
-          : t.inputBox.addAttachments);
-  const button = (
-    <PromptInputButton
-      type="button"
-      aria-label={
-        agentName
-          ? t.inputBox.agentFile.attach(agentName)
-          : t.inputBox.addAttachments
-      }
-      className={cn("px-2!", className)}
-      data-testid="add-attachments-button"
-      disabled={disabled}
-      onClick={openPicker ? undefined : () => attachments.openFileDialog()}
-    >
-      <PaperclipIcon className="size-3" />
-    </PromptInputButton>
-  );
+  const [open, setOpen] = useState(false);
+  const label = agentName
+    ? t.composer.attachFor(agentName)
+    : t.composer.attachTitle;
   return (
-    <Tooltip content={<span className="block max-w-80">{tooltipContent}</span>}>
-      <span>
-        {openPicker ? (
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>{button}</DropdownMenuTrigger>
-            <DropdownMenuContent align="start">
-              <DropdownMenuItem onSelect={() => attachments.openFileDialog()}>
-                {t.inputBox.conversationFile.device}
-              </DropdownMenuItem>
-              <DropdownMenuItem disabled={pickerFull} onSelect={openPicker}>
-                {t.inputBox.conversationFile.menu}
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        ) : (
-          button
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>
+        <PromptInputButton
+          type="button"
+          aria-label={t.composer.attach}
+          className={cn("min-h-11 gap-1 px-2!", className)}
+          data-testid="add-attachments-button"
+          disabled={disabled}
+          title={
+            disabledReason ??
+            (unavailable ? t.chat.filesUnavailable : undefined)
+          }
+        >
+          <PaperclipIcon />
+          {t.composer.attach}
+        </PromptInputButton>
+      </DialogTrigger>
+      <DialogContent aria-describedby={undefined}>
+        <DialogHeader>
+          <DialogTitle>{label}</DialogTitle>
+        </DialogHeader>
+        {agentName && !agentPrivate && (
+          <p className="text-sm">{t.inputBox.agentFile.hint(agentName)}</p>
         )}
-      </span>
-    </Tooltip>
+        <div>
+          <ConversationActionRow
+            icon={<PaperclipIcon />}
+            detail={
+              uploadLimits
+                ? t.composer.limits(
+                    uploadLimits.max_files,
+                    composerUploadSize(uploadLimits.max_file_size, locale),
+                    composerUploadSize(uploadLimits.max_total_size, locale),
+                  )
+                : undefined
+            }
+            onClick={() => {
+              setOpen(false);
+              attachments.openFileDialog();
+            }}
+          >
+            {t.composer.device}
+          </ConversationActionRow>
+          {openPicker && (
+            <ConversationActionRow
+              icon={<FolderOpenIcon />}
+              disabled={pickerFull}
+              onClick={() => {
+                setOpen(false);
+                openPicker();
+              }}
+            >
+              {t.inputBox.conversationFile.menu}
+            </ConversationActionRow>
+          )}
+        </div>
+      </DialogContent>
+    </Dialog>
   );
 }

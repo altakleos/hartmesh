@@ -1398,6 +1398,14 @@ export function MessageList({
                                 : undefined
                             }
                           />
+                          {msg.type === "human" &&
+                            msg.additional_kwargs?.run_input_id &&
+                            msg.additional_kwargs?.run_input_source ===
+                              "user" && (
+                              <p className="text-muted-foreground mt-1 text-right text-xs">
+                                {t.composer.applied}
+                              </p>
+                            )}
                           {msg.id &&
                             msg.id === copiedTurns.last &&
                             copiedTurns.line}

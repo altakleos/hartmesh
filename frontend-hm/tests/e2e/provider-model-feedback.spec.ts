@@ -80,7 +80,7 @@ for (const scenario of [
       });
     });
     await page.goto("/workspace/agents/catalog-agent/chats/new");
-    const input = page.getByPlaceholder(/how can i assist you/i);
+    const input = page.getByPlaceholder("Type your message");
     await expect(input).toBeVisible();
     await input.fill("Use the currently available model");
     if (scenario.saved === "removed") {
@@ -149,7 +149,7 @@ test("preserves an empty-catalog draft and sends it after a key save refreshes m
     return route.fulfill({ json: { provider: status().providers[0] } });
   });
   await page.goto("/workspace/chats/new");
-  const input = page.getByPlaceholder(/how can i assist you/i);
+  const input = page.getByPlaceholder("Type your message");
   await expect(page.getByTestId("model-availability")).toContainText(
     "No models are available",
   );
@@ -195,7 +195,7 @@ test("distinguishes a failed catalog from empty and keeps the draft through retr
     ),
   );
   await page.goto("/workspace/chats/new");
-  const input = page.getByPlaceholder(/how can i assist you/i);
+  const input = page.getByPlaceholder("Type your message");
   await input.fill("Retain on failed model load");
   await expect(page.getByTestId("model-availability")).toContainText(
     "Models could not be loaded",
@@ -239,7 +239,7 @@ test("allows goal status and clear with no models but preserves a new goal draft
   await expect(page.getByTestId("model-availability")).toContainText(
     "No models are available",
   );
-  const input = page.getByPlaceholder(/how can i assist you/i);
+  const input = page.getByPlaceholder("Type your message");
   await input.fill("/goal");
   await input.press("Escape");
   await input.press("Enter");

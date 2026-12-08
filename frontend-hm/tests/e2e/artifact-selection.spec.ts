@@ -130,7 +130,7 @@ test("artifact quotes retain the selected source line in the conversation", asyn
     .getByTestId("artifact-selection-toolbar")
     .getByRole("button", { name: "Add to conversation" })
     .click();
-  const composer = page.getByPlaceholder(/How can I assist you/i);
+  const composer = page.getByPlaceholder("Type your message");
   const form = composer.locator("xpath=ancestor::form");
   await expect(form).toContainText("selected text fragment");
   let submitted: unknown;

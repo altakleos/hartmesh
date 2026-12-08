@@ -36,6 +36,7 @@ export function ConversationAttachmentChips({
           <Button
             type="button"
             variant="outline"
+            aria-label={t.composer.remove(file.filename)}
             onClick={() => files.removeRestored(file.path)}
           >
             {t.agentInstances.remove}

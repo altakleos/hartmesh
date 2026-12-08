@@ -813,7 +813,7 @@ test.describe("Telegram bots", () => {
     await page.goto("/workspace/chats/new");
     const card = page.getByTestId("telegram-welcome-card");
     await expect(card).toBeVisible();
-    const composer = page.getByPlaceholder(enUS.inputBox.placeholder);
+    const composer = page.getByPlaceholder(enUS.composer.placeholder);
     await expect(composer).toBeInViewport();
     await composer.click();
     await composer.fill("Draft a message");

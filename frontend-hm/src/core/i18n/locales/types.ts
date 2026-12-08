@@ -1725,6 +1725,55 @@ export interface Translations {
   };
 
   // Conversation
+  composer: {
+    message: string;
+    placeholder: string;
+    attach: string;
+    attachTitle: string;
+    device: string;
+    speak: string;
+    options: string;
+    care: string;
+    quick: string;
+    quickHelp: string;
+    careful: string;
+    carefulHelp: string;
+    thorough: string;
+    thoroughHelp: string;
+    advanced: string;
+    polish: string;
+    polishHelp: string;
+    stop: string;
+    timing: string;
+    queue: string;
+    queueHelp: string;
+    steer: string;
+    steerHelp: string;
+    queued: string;
+    steering: string;
+    applied: string;
+    unapplied: string;
+    notSent: string;
+    signedOut: string;
+    signIn: string;
+    retry: string;
+    longTitle: string;
+    longDetail: string;
+    model: string;
+    failed: string;
+    answering: (setting: string) => string;
+    attachFor: (name: string) => string;
+    limits: (count: number, single: string, total: string) => string;
+    remove: (name: string) => string;
+    stillWriting: (product: string) => string;
+    offline: (product: string) => string;
+    notAdded: (name: string) => string;
+    notAddedCount: (count: number) => string;
+    oneLimit: (size: string) => string;
+    countLimit: (count: number) => string;
+    totalLimit: (size: string) => string;
+  };
+
   chatHeader: {
     downloadFile: (name: string) => string;
     closeBrowser: string;

@@ -73,7 +73,7 @@ async function openSharedFiles(page: Page) {
 
 async function importFromLinkedConversation(page: Page, sourceUrl: string) {
   await page.goto("/workspace/chats/new");
-  const input = page.getByPlaceholder(/how can i assist you/i);
+  const input = page.getByPlaceholder("Type your message");
   await expect(input).toBeVisible();
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"], {
     origin: new URL(sourceUrl).origin,
@@ -128,7 +128,7 @@ async function importFromLinkedConversation(page: Page, sourceUrl: string) {
 async function attachFromFirstConversation(page: Page, sourceThread: string) {
   await page.goto("/workspace/chats/new");
   await page.getByTestId("add-attachments-button").click();
-  const fromConversation = page.getByRole("menuitem", {
+  const fromConversation = page.getByRole("button", {
     name: "From a conversation",
   });
   await expect(fromConversation).toBeVisible();
@@ -176,7 +176,7 @@ async function attachFromFirstConversation(page: Page, sourceThread: string) {
     mimeType: "text/plain",
     buffer: Buffer.from("Local attachment.\n"),
   });
-  const input = page.getByPlaceholder(/how can i assist you/i);
+  const input = page.getByPlaceholder("Type your message");
   await input.fill("acceptance:attachments — read both attachments.");
   const sent = page.waitForRequest(
     (request) =>
@@ -252,7 +252,7 @@ test("production Docker login, upload, streamed tools, files, history and confir
   await page.getByLabel("Email", { exact: true }).fill(email);
   await page.getByLabel("Password", { exact: true }).fill(password);
   await page.getByRole("button", { name: "Sign In", exact: true }).click();
-  const input = page.getByPlaceholder(/how can i assist you/i);
+  const input = page.getByPlaceholder("Type your message");
   await expect(input).toBeVisible();
   const cookies = await context.cookies();
   expect(

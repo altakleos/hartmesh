@@ -63,7 +63,7 @@ async function heldChat(
     `/workspace/${agent ? "agents/test-agent/" : ""}chats/${MOCK_THREAD_ID}`,
     { waitUntil: "domcontentloaded" },
   );
-  const composer = page.getByPlaceholder(/how can i assist you/i);
+  const composer = page.getByPlaceholder("Type your message");
   const row = page
     .getByText(text, { exact: true })
     .locator("xpath=ancestor::*[@data-message-group-index][1]");
@@ -302,7 +302,7 @@ for (const holdJournal of [false, true]) {
         await page.goto("/workspace/chats/new", {
           waitUntil: "domcontentloaded",
         });
-        const composer = page.getByPlaceholder(/how can i assist you/i);
+        const composer = page.getByPlaceholder("Type your message");
         await composer.fill(sent);
         await composer.press("Enter");
         const viewport = page

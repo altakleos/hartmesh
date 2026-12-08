@@ -20,7 +20,7 @@ type SubmittedInput = {
  * targets the run then active, under a new request ID.
  */
 for (const mode of ["queue", "steer"] as const) {
-  test(`${mode} keeps a rejected draft and sends it to the next active run`, async ({
+  test(`@phone ${mode} keeps a rejected draft and sends it to the next active run`, async ({
     page,
   }) => {
     let activeRunId = RUN_A;
@@ -120,15 +120,16 @@ for (const mode of ["queue", "steer"] as const) {
     try {
       await page.goto(`/workspace/chats/${MOCK_THREAD_ID}`);
       await expect.poll(() => streams.has(RUN_A)).toBe(true);
-      const textarea = page.getByPlaceholder(/how can i assist you/i);
-      const send = page.getByRole("button", { name: "Send update" });
+      const textarea = page.getByPlaceholder("Type your message");
+      const send = page.getByRole("button", { name: "Send", exact: true });
       await expect(
-        page.getByRole("button", { name: "Stop current task" }),
+        page.getByRole("button", { name: "Stop", exact: true }),
       ).toBeVisible();
       await textarea.fill(INPUT_TEXT);
       if (mode === "steer") {
-        await page.getByRole("button", { name: "Send while working" }).click();
-        await page.getByRole("menuitem", { name: /^Steer/ }).click();
+        await page
+          .getByRole("radio", { name: /^Use it in this reply/ })
+          .check();
       }
       await send.click();
       await expect(
@@ -159,6 +160,14 @@ for (const mode of ["queue", "steer"] as const) {
       await expect(
         page.getByTestId("run-inputs").getByText(INPUT_TEXT),
       ).toBeVisible();
+      const row = page.getByTestId("run-input-item").filter({ hasText: INPUT_TEXT });
+      await expect(row).toContainText(mode === "queue"
+        ? "Waiting. It is sent when this reply is finished."
+        : "Waiting to be used in this reply.");
+      if (mode === "steer" && acceptedInput) {
+        acceptedInput = { ...acceptedInput, status: "applied" };
+        await expect(row).toContainText("Used in the reply above.", { timeout: 7000 });
+      }
     } finally {
       await Promise.all([...streams.keys()].map(finishStream));
     }
@@ -166,7 +175,7 @@ for (const mode of ["queue", "steer"] as const) {
 }
 
 for (const kind of ["ordinary", "synth"] as const) {
-  test(`${kind} composer queues two same-named files with their own messages`, async ({
+  test(`@phone ${kind} composer queues two same-named files with their own messages`, async ({
     page,
   }) => {
     const synth = kind === "synth";
@@ -303,15 +312,18 @@ for (const kind of ["ordinary", "synth"] as const) {
     try {
       await page.goto(`/workspace/chats/${MOCK_THREAD_ID}`);
       await expect.poll(() => stream !== undefined).toBe(true);
-      const textarea = page.getByPlaceholder(/how can i assist you/i);
-      const send = page.getByRole("button", { name: "Send update" });
-      const mode = page.getByRole("button", { name: "Send while working" });
+      const textarea = page.getByPlaceholder("Type your message");
+      const send = page.getByRole("button", { name: "Send", exact: true });
+      const mode = page.getByRole("radio", { name: /^Use it in this reply/ });
       const attach = page.getByTestId("add-attachments-button");
       const draft = page.locator("form").getByText(name, { exact: true });
       const pick = async (content: string) => {
         await expect(attach).toBeEnabled();
         const chooser = page.waitForEvent("filechooser");
         await attach.click();
+        await page
+          .getByRole("button", { name: /^Choose a file or take a photo/ })
+          .click();
         await (
           await chooser
         ).setFiles({
@@ -327,11 +339,10 @@ for (const kind of ["ordinary", "synth"] as const) {
       if (synth) {
         await expect(mode).toHaveCount(0);
         await expect(
-          page.locator("form").getByText("Queue", { exact: true }),
+          page.getByRole("radio", { name: /^Send after this reply/ }),
         ).toBeVisible();
       } else {
-        await mode.click();
-        await page.getByRole("menuitem", { name: /^Steer/ }).click();
+        await mode.check();
         await expect(attach).toBeDisabled();
         await expect(send).toBeDisabled();
         await expect(
@@ -340,8 +351,9 @@ for (const kind of ["ordinary", "synth"] as const) {
             .getByText("Steer accepts text only. Use Queue to send files."),
         ).toBeVisible();
         await expect(draft).toHaveCount(1);
-        await mode.click();
-        await page.getByRole("menuitem", { name: /^Queue/ }).click();
+        await page
+          .getByRole("radio", { name: /^Send after this reply/ })
+          .check();
       }
 
       await send.click();
@@ -454,7 +466,7 @@ test("Stop current task cancels a run the chat followed", async ({ page }) => {
   try {
     await page.goto(`/workspace/chats/${MOCK_THREAD_ID}`);
     await expect.poll(() => streams.has(RUN_A)).toBe(true);
-    await page.getByRole("button", { name: "Stop current task" }).click();
+    await page.getByRole("button", { name: "Stop", exact: true }).click();
     await expect.poll(() => cancelled).toContain(RUN_A);
   } finally {
     for (const route of streams.values())
@@ -490,22 +502,19 @@ test("without run_inputs the composer keeps waiting while a run streams", async 
   });
   try {
     await page.goto(`/workspace/chats/${MOCK_THREAD_ID}`);
-    const textarea = page.getByPlaceholder(/how can i assist you/i);
+    const textarea = page.getByPlaceholder("Type your message");
     await textarea.fill("First question");
     await textarea.press("Enter");
     await expect.poll(() => held !== undefined).toBe(true);
 
     await textarea.fill("A follow-up while it runs");
     await textarea.press("Enter");
-    await expect(
-      page.getByText("Please wait for the current response to finish."),
-    ).toBeVisible();
     await expect(textarea).toHaveValue("A follow-up while it runs");
-    await expect(page.getByRole("button", { name: "Send update" })).toHaveCount(
-      0,
-    );
     await expect(
-      page.getByRole("button", { name: "Send while working" }),
+      page.getByRole("button", { name: "Send", exact: true }),
+    ).toBeDisabled();
+    await expect(
+      page.getByRole("group", { name: "When to send your next message" }),
     ).toHaveCount(0);
     expect(inputReads).toBe(0);
   } finally {

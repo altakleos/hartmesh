@@ -30,7 +30,18 @@ export default defineConfig({
   projects: [
     {
       name: "chromium",
+      testIgnore: "**/message-draft-recovery.spec.ts",
       use: { ...devices["Desktop Chrome"] },
+    },
+    {
+      name: "chromium-phone",
+      testMatch: "**/message-draft-recovery.spec.ts",
+      use: {
+        ...devices["Desktop Chrome"],
+        viewport: { width: 360, height: 640 },
+        hasTouch: true,
+        isMobile: true,
+      },
     },
   ],
 

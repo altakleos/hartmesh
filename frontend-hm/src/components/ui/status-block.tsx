@@ -14,12 +14,14 @@ export function StatusBlock({
   title,
   children,
   action,
+  inlineTitle = false,
   className,
   ...props
 }: Omit<React.ComponentProps<"div">, "title"> & {
   kind: keyof typeof states;
   title: ReactNode;
   action?: ReactNode;
+  inlineTitle?: boolean;
 }) {
   const { Icon, color } = states[kind];
 
@@ -35,8 +37,16 @@ export function StatusBlock({
       <div className="flex min-w-0 items-start gap-2">
         <Icon aria-hidden="true" className="mt-0.5 size-5 shrink-0" />
         <div className="min-w-0 wrap-anywhere">
-          <p className="font-semibold">{title}</p>
-          {children}
+          {inlineTitle ? (
+            <p>
+              <strong>{title}</strong> {children}
+            </p>
+          ) : (
+            <>
+              <p className="font-semibold">{title}</p>
+              {children}
+            </>
+          )}
         </div>
       </div>
       {action && <div className="mt-2 ml-7">{action}</div>}

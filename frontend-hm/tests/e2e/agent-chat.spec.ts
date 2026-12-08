@@ -41,7 +41,7 @@ test.describe("Agent chat", () => {
     await page.goto("/workspace/agents/test-agent/chats/new");
 
     // The prompt input textarea should be visible
-    const textarea = page.getByPlaceholder(/how can i assist you/i);
+    const textarea = page.getByPlaceholder("Type your message");
     await expect(textarea).toBeVisible({ timeout: 15_000 });
     await expect(
       page.getByText("HartMesh is AI and can make mistakes", { exact: true }),
@@ -101,17 +101,17 @@ test.describe("Agent chat", () => {
     mockLangGraphAPI(page, { agents: MOCK_AGENTS });
 
     await page.goto("/workspace/agents/test-agent/chats/new");
-    const firstAgentInput = page.getByPlaceholder(/how can i assist you/i);
+    const firstAgentInput = page.getByPlaceholder("Type your message");
     await expect(firstAgentInput).toBeVisible({ timeout: 15_000 });
     await firstAgentInput.fill("Draft for the first agent");
 
     await page.goto("/workspace/agents/second-agent/chats/new");
-    const secondAgentInput = page.getByPlaceholder(/how can i assist you/i);
+    const secondAgentInput = page.getByPlaceholder("Type your message");
     await expect(secondAgentInput).toHaveValue("");
     await secondAgentInput.fill("Draft for the second agent");
 
     await page.goto("/workspace/agents/test-agent/chats/new");
-    await expect(page.getByPlaceholder(/how can i assist you/i)).toHaveValue(
+    await expect(page.getByPlaceholder("Type your message")).toHaveValue(
       "Draft for the first agent",
     );
   });
@@ -244,7 +244,7 @@ test.describe("Agent chat", () => {
     });
 
     await page.goto("/workspace/agents/browser-agent/chats/new");
-    await expect(page.getByPlaceholder(/how can i assist you/i)).toBeVisible({
+    await expect(page.getByPlaceholder("Type your message")).toBeVisible({
       timeout: 15_000,
     });
     await expect(page.getByTestId("browser-trigger")).toHaveCount(0);
@@ -576,13 +576,13 @@ test("a refused first send with a saved conversation attachment preserves the cu
   const input = page.locator('textarea[name="message"]');
   await input.fill("Review these notes");
   await page.getByTestId("add-attachments-button").click();
-  await page.getByRole("menuitem", { name: "From a conversation" }).click();
+  await page.getByRole("button", { name: "From a conversation" }).click();
   await page.getByRole("button", { name: "Planning" }).click();
   await page.getByRole("button", { name: /notes.txt/ }).click();
   await expect(page.locator("form").getByText("From Planning")).toBeVisible();
   await input.press("Enter");
   await expect.poll(() => sends).toBe(1);
-  await expect(page.locator("[data-sonner-toast]").first()).toBeVisible();
+  await expect(page.getByTestId("composer-status")).toContainText("Not sent.");
   expect(imports).toBe(1);
   expect(JSON.stringify(submitted)).toContain(
     "/mnt/user-data/uploads/notes.txt",
@@ -669,7 +669,7 @@ test("a personal chat can attach a file from a conversation with a synth that a 
   });
   await page.goto("/workspace/chats/new");
   await page.getByTestId("add-attachments-button").click();
-  await page.getByRole("menuitem", { name: "From a conversation" }).click();
+  await page.getByRole("button", { name: "From a conversation" }).click();
   const dialog = page.getByRole("dialog");
   await expect(
     dialog.getByRole("button", { name: "Team minutes" }),

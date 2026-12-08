@@ -64,7 +64,7 @@ test("first-message thread creation refusal restores the draft without a new sid
       : route.fallback(),
   );
   await page.goto("/workspace/chats/new");
-  const input = page.getByPlaceholder(/how can i assist you/i);
+  const input = page.getByPlaceholder("Type your message");
   await input.fill("Do not lose this first draft");
   await input.press("Enter");
   await expect(page.getByText(enUS.chat.filesFull("Acme"))).toBeVisible();
@@ -114,7 +114,7 @@ test("a person whose files are full reads the full sentences and no size", async
     }),
   );
   await page.goto("/workspace/chats/new");
-  const input = page.getByPlaceholder(/how can i assist you/i);
+  const input = page.getByPlaceholder("Type your message");
   await input.fill("Please keep this draft");
   await input.press("Enter");
   await expect(page.getByText(enUS.chat.filesFull("Acme"))).toBeVisible({
@@ -190,7 +190,7 @@ test("files that are being prepared, an account without a seat and files that di
     await page.goto("/workspace/chats/new");
     await expect(page.getByText(sentence)).toBeVisible();
     await expect(page.getByTestId("add-attachments-button")).toBeDisabled();
-    await expect(page.getByPlaceholder(/how can i assist you/i)).toBeEnabled();
+    await expect(page.getByPlaceholder("Type your message")).toBeEnabled();
     await page.goto("/workspace/files");
     await expect(page.getByText(sentence)).toBeVisible();
     await page.getByRole("button", { name: "Locations", exact: true }).click();
@@ -369,7 +369,7 @@ test("a preparing send refusal retires when the personal files become ready", as
     });
   });
   await page.goto("/workspace/chats/new");
-  const input = page.getByPlaceholder(/how can i assist you/i);
+  const input = page.getByPlaceholder("Type your message");
   await input.fill("Keep this text while preparing files");
   await input.press("Enter");
   await expect(page.getByText(enUS.chat.filesPreparing("Acme"))).toBeVisible();
@@ -414,7 +414,7 @@ test("held admission preserves a later draft and attachment through a blocked su
     await handleRunStream(route);
   });
   await page.goto("/workspace/chats/new");
-  const input = page.getByPlaceholder(/how can i assist you/i);
+  const input = page.getByPlaceholder("Type your message");
   await input.fill("First message awaiting admission");
   await input.press("Enter");
   await admitted;

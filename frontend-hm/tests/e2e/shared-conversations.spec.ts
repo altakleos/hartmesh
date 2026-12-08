@@ -498,7 +498,7 @@ test("Continue retries the same operation, preserves returned leaf and shows a s
       r.method() === "POST" &&
       new URL(r.url()).pathname.endsWith("/runs/stream"),
   );
-  const composer = page.getByPlaceholder(/how can i assist you/i);
+  const composer = page.getByPlaceholder("Type your message");
   await composer.fill("Please check the saved report.");
   await composer.press("Enter");
   const body = (await firstRun).postDataJSON();
@@ -885,7 +885,7 @@ test("same-agent Continue replays one request and sends the returned Home filena
   const request = page.waitForRequest(
     (r) => r.method() === "POST" && r.url().endsWith("/runs/stream"),
   );
-  const input = page.getByPlaceholder(/how can i assist you/i);
+  const input = page.getByPlaceholder("Type your message");
   await input.fill("Read the copied report.");
   await input.press("Enter");
   const body = (await request).postDataJSON();

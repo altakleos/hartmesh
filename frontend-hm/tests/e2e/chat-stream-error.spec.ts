@@ -7,12 +7,12 @@ for (const { status, body, message } of [
     status: 502,
     body: '{"detail":"upstream failed"}',
     message:
-      "The service is temporarily unavailable (HTTP 502). Please try again.",
+      "cannot reach its server.",
   },
   {
     status: 409,
     body: '{"detail":"Another run is active"}',
-    message: 'HTTP 409: {"detail":"Another run is active"}',
+    message: "is still writing a reply in this conversation.",
   },
 ]) {
   test(`shows the expected chat error for HTTP ${status}`, async ({ page }) => {
@@ -27,12 +27,12 @@ for (const { status, body, message } of [
 
     await page.goto("/workspace/chats/new");
     const composer = page.getByRole("textbox", {
-      name: /how can i assist you/i,
+      name: "Message",
     });
     await composer.fill("Send a message");
     await composer.press("Enter");
 
-    await expect(page.locator("[data-sonner-toast]").last()).toHaveText(
+    await expect(page.getByTestId("composer-status")).toContainText(
       message,
       // The real SDK exhausts its bounded HTTP retries before reporting 5xx.
       { timeout: status >= 500 ? 70_000 : 5_000 },
@@ -124,7 +124,7 @@ test("shows the answer of a run that ends after rejoining it failed", async ({
   // No stream reports this end, so the chat must notice it on its own.
   await expect(page.getByText(answer.content)).toBeVisible({ timeout: 10_000 });
   await expect(
-    page.getByRole("button", { name: "Stop current task" }),
+    page.getByRole("button", { name: "Stop", exact: true }),
   ).toHaveCount(0);
   expect(joins).toBeGreaterThan(0);
 });

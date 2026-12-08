@@ -97,7 +97,7 @@ for (const [name, feature] of [
       if (r.url().endsWith("/voice-input/transcribe")) uploads++;
     });
     await page.goto("/workspace/chats/new");
-    const input = page.getByPlaceholder(/how can i assist you/i);
+    const input = page.getByPlaceholder("Type your message");
     await input.fill("Draft");
     await input.press("Control+m");
     await expect(page.getByTestId("voice-transcription-button")).toHaveCount(0);
@@ -127,11 +127,11 @@ test("feature request failure keeps browser dictation", async ({ page }) => {
     route.fulfill({ status: 503, json: {} }),
   );
   await page.goto("/workspace/chats/new");
-  await expect(page.getByPlaceholder(/how can i assist you/i)).toBeVisible();
+  await expect(page.getByPlaceholder("Type your message")).toBeVisible();
   await expect(page.getByTestId("voice-transcription-button")).toHaveCount(0);
 });
 
-test("records beside Send, uploads real audio once, then polishes the transcript", async ({
+test("records from the composer, uploads real audio once, then polishes the transcript", async ({
   page,
 }, testInfo) => {
   await configure(page);
@@ -159,7 +159,7 @@ test("records beside Send, uploads real audio once, then polishes the transcript
     });
   });
   await page.goto("/workspace/chats/new");
-  const input = page.getByPlaceholder(/how can i assist you/i);
+  const input = page.getByPlaceholder("Type your message");
   await input.fill("Task:");
   await expect(page.getByTestId("voice-transcription-button")).toBeEnabled();
   await page.screenshot({ path: testInfo.outputPath("voice-input-entry.png") });
@@ -176,7 +176,7 @@ test("records beside Send, uploads real audio once, then polishes the transcript
     contentType: "image/png",
   });
   await expect(input).toHaveValue("Task:");
-  await expect(page.getByTestId("polish-input-button")).toBeDisabled();
+  await expect(page.getByTestId("composer-options")).toBeDisabled();
   await expect(
     page.getByRole("button", { name: "Send", exact: true }),
   ).toBeDisabled();
@@ -185,11 +185,13 @@ test("records beside Send, uploads real audio once, then polishes the transcript
   expect(uploads).toBe(1);
   expect(audioBytes).toBeGreaterThan(100);
   expect(audioType).toContain("audio/webm");
+  await page.getByTestId("composer-options").click();
   await page.getByTestId("polish-input-button").click();
   await expect.poll(() => polishedText).toBe("Task: research energy storage");
   await expect(input).toHaveValue(
     "Please research energy storage and provide a structured report.",
   );
+  await page.getByTestId("composer-options").click();
   await page.getByTestId("polish-input-button").click();
   await expect(input).toHaveValue("Task: research energy storage");
   const micBox = (await page
@@ -199,7 +201,7 @@ test("records beside Send, uploads real audio once, then polishes the transcript
     .getByRole("button", { name: "Send", exact: true })
     .boundingBox())!;
   expect(micBox.x + micBox.width).toBeLessThanOrEqual(sendBox.x);
-  expect(sendBox.x - micBox.x).toBeLessThan(65);
+  expect(Math.abs(sendBox.y - micBox.y)).toBeLessThanOrEqual(2);
 });
 
 test("cancel releases the microphone and preserves the draft without upload", async ({
@@ -211,7 +213,7 @@ test("cancel releases the microphone and preserves the draft without upload", as
     if (r.url().endsWith("/voice-input/transcribe")) uploads++;
   });
   await page.goto("/workspace/chats/new");
-  const input = page.getByPlaceholder(/how can i assist you/i);
+  const input = page.getByPlaceholder("Type your message");
   await input.fill("Keep my draft");
   await startRecording(page);
   await input.press("Escape");
@@ -231,7 +233,7 @@ test("transcription failure preserves the draft and allows retry", async ({
     route.fulfill({ status: 502, json: { detail: "unavailable" } }),
   );
   await page.goto("/workspace/chats/new");
-  const input = page.getByPlaceholder(/how can i assist you/i);
+  const input = page.getByPlaceholder("Type your message");
   await input.fill("Original");
   await startRecording(page);
   await input.press("Control+m");
@@ -259,7 +261,7 @@ for (const action of ["edit", "navigate"] as const) {
         .catch(() => undefined);
     });
     await page.goto("/workspace/chats/new");
-    const input = page.getByPlaceholder(/how can i assist you/i);
+    const input = page.getByPlaceholder("Type your message");
     await input.fill("Draft");
     await startRecording(page);
     await input.press("Enter");
@@ -292,7 +294,7 @@ test("recording stops automatically at the configured duration", async ({
   );
   await page.goto("/workspace/chats/new");
   await startRecording(page);
-  await expect(page.getByPlaceholder(/how can i assist you/i)).toHaveValue(
+  await expect(page.getByPlaceholder("Type your message")).toHaveValue(
     "Automatic stop",
   );
 });
