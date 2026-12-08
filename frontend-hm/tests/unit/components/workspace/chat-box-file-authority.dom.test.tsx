@@ -59,11 +59,11 @@ rs.mock("@/components/workspace/messages/context", () => ({
 }));
 
 import { ChatBox } from "@/components/workspace/chats/chat-box";
-import { I18nProvider } from "@/core/i18n/context";
 import {
   ConversationFilesContext,
   type ConversationFilesState,
 } from "@/components/workspace/chats/conversation-files";
+import { I18nProvider } from "@/core/i18n/context";
 
 beforeEach(() => {
   state.open = true;

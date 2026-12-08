@@ -84,11 +84,6 @@ async function widenPanel(handle: Locator, distance: number): Promise<void> {
   await dragPanel(handle, -distance);
 }
 
-/** Drag the divider right by `distance` px, narrowing the right panel. */
-async function narrowPanel(handle: Locator, distance: number): Promise<void> {
-  await dragPanel(handle, distance);
-}
-
 async function revealArtifactStep(page: Page): Promise<void> {
   const steps = page.getByRole("button", {
     name: /Show the steps|Hide the steps/,
