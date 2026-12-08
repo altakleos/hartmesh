@@ -236,23 +236,25 @@ test("@phone the shared synth privacy line remains clear of the composer", async
   for (const width of [360, 375, 1280]) {
     await page.setViewportSize({ width, height: 640 });
     await expect(privacy).toBeVisible();
-    expect(
-      await privacy.evaluate((element) => {
-        const box = element.getBoundingClientRect();
-        return [0.1, 0.3, 0.5, 0.7, 0.9]
-          .flatMap((x) =>
-            [0.15, 0.5, 0.85].map((y) =>
-              element.contains(
-                document.elementFromPoint(
-                  box.left + x * box.width,
-                  box.top + y * box.height,
+    await expect
+      .poll(() =>
+        privacy.evaluate((element) => {
+          const box = element.getBoundingClientRect();
+          return [0.1, 0.3, 0.5, 0.7, 0.9]
+            .flatMap((x) =>
+              [0.15, 0.5, 0.85].map((y) =>
+                element.contains(
+                  document.elementFromPoint(
+                    box.left + x * box.width,
+                    box.top + y * box.height,
+                  ),
                 ),
               ),
-            ),
-          )
-          .filter(Boolean).length;
-      }),
-    ).toBe(15);
+            )
+            .filter(Boolean).length;
+        }),
+      )
+      .toBe(15);
   }
 });
 

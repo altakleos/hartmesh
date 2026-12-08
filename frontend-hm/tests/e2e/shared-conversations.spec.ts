@@ -404,6 +404,9 @@ for (const hasUndo of [true, false]) {
       }
       const send = page.getByRole("button", { name: "Send", exact: true });
       const composer = page.locator("form").filter({ has: send });
+      await composer
+        .getByRole("textbox", { name: "Message" })
+        .fill("Check the inventory before sending.");
       await expect
         .poll(async () => {
           const [form, toast] = await Promise.all([
