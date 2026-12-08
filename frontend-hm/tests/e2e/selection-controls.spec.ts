@@ -334,6 +334,22 @@ for (const width of [360, 1280]) {
             ).toISOString(),
           }));
           mockLangGraphAPI(page, { threads });
+          let releaseOlderPage: (() => void) | undefined;
+          if (count === 120) {
+            const allowOlderPage = new Promise<void>((resolve) => {
+              releaseOlderPage = resolve;
+            });
+            await page.route(
+              "**/api/langgraph/threads/search",
+              async (route) => {
+                const { offset } = route.request().postDataJSON() as {
+                  offset?: number;
+                };
+                if (offset) await allowOlderPage;
+                await route.fallback();
+              },
+            );
+          }
           await page.goto(
             count
               ? `/workspace/chats/${MOCK_THREAD_ID}`
@@ -374,9 +390,7 @@ for (const width of [360, 1280]) {
           expect(violations).toEqual([]);
 
           if (count === 120) {
-            const older = page.getByRole("button", {
-              name: "Load older chats",
-            });
+            const older = page.getByTestId("recent-chat-list-load-more");
             await expect(older).toBeAttached();
             await expect(
               list.getByRole("button", { name: "Load older chats" }),
@@ -390,6 +404,7 @@ for (const width of [360, 1280]) {
             if (!touch) await page.keyboard.press("Tab");
             await expect(older).toBeFocused();
             await older.press("Enter");
+            releaseOlderPage?.();
             await expect(list.locator("li[data-index]").first()).toBeAttached();
             const scrollArea = page.locator('[data-sidebar="content"]:visible');
             await scrollArea.evaluate((element) => {
