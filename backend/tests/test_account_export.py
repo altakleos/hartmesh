@@ -1732,14 +1732,15 @@ async def test_project_export_includes_owned_active_and_archived_work_but_no_tra
 async def test_project_export_definitions_and_preferences_need_no_user_directory(project_export):
     fixture = project_export
     project = await fixture.projects.create(name="Unstarted project", user_id=A_ID)
-    await fixture.preferences.patch(A_ID, {"notification_enabled": False, "model_name": "chosen-model", "mode": "pro", "reasoning_effort": None, "operator_secret": SENTINEL})
+    preferences = {"notification_enabled": False, "model_name": "chosen-model", "mode": "pro", "reasoning_effort": None, "first_reply_completed": True}
+    await fixture.preferences.patch(A_ID, {**preferences, "operator_secret": SENTINEL})
     await fixture.preferences.patch(B_ID, {"model_name": B_MARKER})
     assert not fixture.deployment.paths.user_dir(A_ID).exists()
 
     job = await fixture.deployment.export(PERSON_A)
     assert job.state == "ready"
     entries = _archive(job)
-    assert json.loads(entries["preferences.json"]) == {"notification_enabled": False, "model_name": "chosen-model", "mode": "pro", "reasoning_effort": None}
+    assert json.loads(entries["preferences.json"]) == preferences
     assert json.loads(entries["projects.json"])[0]["id"] == project["id"]
     assert not _anywhere(entries, SENTINEL)
     assert not _anywhere(entries, B_MARKER)
