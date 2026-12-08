@@ -168,8 +168,10 @@ test("a person whose files are full reads the full sentences and no size", async
     .getByRole("button", { name: "Save to My files", exact: true })
     .click();
   await expect(page.getByText(enUS.files.saveFull("Acme"))).toBeVisible();
+  await page.getByRole("button", { name: "More for this file" }).click();
   await page
-    .getByRole("button", { name: "Share with everyone", exact: true })
+    .getByRole("dialog")
+    .getByRole("button", { name: /^Share with everyone/ })
     .click();
   await expect(page.getByText(enUS.shared.full("Acme"))).toBeVisible();
   await expect(page.getByText("INTERNAL_CAPACITY")).toHaveCount(0);
