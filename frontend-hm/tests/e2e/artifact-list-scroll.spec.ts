@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 
+import { openConversationMenu } from "./utils/conversation-menu";
 import { mockLangGraphAPI } from "./utils/mock-api";
 
 const THREAD_ID = "00000000-0000-0000-0000-000000002074";
@@ -41,12 +42,22 @@ for (const viewport of [
               route.fulfill({ contentType: "text/plain", body: content }),
           );
           await page.goto(`/workspace/chats/${THREAD_ID}`);
-          await page.getByTestId("artifact-trigger").click();
+          if (viewport.name === "desktop")
+            await page.getByTestId("artifact-trigger").click();
+          else {
+            await openConversationMenu(page);
+            await page
+              .getByRole("button", { name: /Files in this conversation/ })
+              .click();
+          }
 
           const panel =
             viewport.name === "desktop"
               ? page.locator("#artifacts")
-              : page.getByRole("dialog", { name: "Artifacts", exact: true });
+              : page.getByRole("dialog", {
+                  name: "Files in this conversation",
+                  exact: true,
+                });
           const firstFile = panel.getByText("report-1.txt", { exact: true });
           const lastFile = panel.getByText(`report-${count}.txt`, {
             exact: true,
@@ -91,7 +102,13 @@ for (const viewport of [
             await expect(lastFile).toBeInViewport({ ratio: 1 });
             await expect(
               panel
-                .getByRole("heading", { name: "Artifacts", exact: true })
+                .getByRole("heading", {
+                  name:
+                    viewport.name === "desktop"
+                      ? "Artifacts"
+                      : "Files in this conversation",
+                  exact: true,
+                })
                 .last(),
             ).toBeInViewport({ ratio: 1 });
           } finally {
@@ -105,7 +122,7 @@ for (const viewport of [
             });
           }
           await lastFile.click();
-          await expect(panel.locator(".cm-content")).toHaveText(content);
+          await expect(page.locator(".cm-content")).toHaveText(content);
         },
       );
     }

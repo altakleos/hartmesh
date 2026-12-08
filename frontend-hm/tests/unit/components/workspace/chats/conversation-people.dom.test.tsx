@@ -87,10 +87,9 @@ function open({
       people={people}
       changed={changed}
       removed={removed}
+      close={() => undefined}
     />,
   );
-  const line = screen.queryByRole("button", { name: copy.panelTitle });
-  if (line) fireEvent.click(line);
   return view;
 }
 const dialog = () => within(screen.getAllByRole("dialog").at(-1)!);
@@ -143,7 +142,10 @@ test("lists who is in the conversation, the reader first, with who added them an
     dialog()
       .getAllByRole("listitem")
       .map((row) => row.textContent),
-  ).toEqual([`You${copy.started}`, `Ben${copy.addedBy("You", "Nov 2, 2026")}`]);
+  ).toEqual([
+    `You (you)${copy.started}`,
+    `Ben${copy.addedBy("You", "Nov 2, 2026")}`,
+  ]);
 });
 test("names the reader and distinguishes people with the same name by address", () => {
   auth.name = "Ana Reed";
@@ -169,7 +171,7 @@ test("names the reader and distinguishes people with the same name by address", 
   open({
     people: [ana, ben, { ...ben, user_id: "kim" }, { ...ben, user_id: "lee" }],
   });
-  expect(dialog().getByText("Ana Reed", { exact: true })).toBeTruthy();
+  expect(dialog().getByText("Ana Reed (you)", { exact: true })).toBeTruthy();
   expect(dialog().getByText(auth.email, { exact: true })).toBeTruthy();
   for (const email of ["ben@example.test", "kim@example.test"]) {
     const row = dialog().getByText(email, { exact: true }).closest("li")!;

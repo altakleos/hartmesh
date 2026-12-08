@@ -4,6 +4,7 @@ import type { SynthDetail } from "../../src/core/agent-instances/synths";
 import { refreshAccount } from "../e2e-real-backend/utils/compose-agents";
 import { workInstance } from "../fixtures/agent-work";
 
+import { openConversationMenu } from "./utils/conversation-menu";
 import {
   mockLangGraphAPI,
   MOCK_THREAD_ID,
@@ -360,8 +361,9 @@ for (const hasUndo of [true, false]) {
       },
     );
     await page.goto("/workspace/chats/" + MOCK_THREAD_ID);
+    await openConversationMenu(page);
     await page
-      .getByRole("button", { name: "Share conversation with everyone" })
+      .getByRole("button", { name: /Share conversation with everyone…/ })
       .click();
     const dialog = page.getByRole("dialog", {
       name: "Share conversation with everyone",
@@ -378,7 +380,7 @@ for (const hasUndo of [true, false]) {
     ).toBeVisible();
     await expect(dialog).not.toContainText("Example Services Co.");
     await expect(dialog).toContainText("2 messages");
-    await expect(dialog).toContainText(/outside.*Export/);
+    await expect(dialog).toContainText(/outside.*Download this conversation/);
     await expect(dialog).toContainText("17 byte");
     await expect(dialog).toContainText("Also named other/report.pdf");
     await dialog.getByRole("button", { name: "Share", exact: true }).click();
@@ -1005,8 +1007,9 @@ test("share dialog names the limit blocking the draft", async ({ page }) => {
     route.fulfill({ status: 413, json: { detail: { code } } }),
   );
   await page.goto("/workspace/chats/" + MOCK_THREAD_ID);
+  await openConversationMenu(page);
   await page
-    .getByRole("button", { name: "Share conversation with everyone" })
+    .getByRole("button", { name: /Share conversation with everyone…/ })
     .click();
   const alert = page.getByRole("dialog").getByRole("alert");
   for (const [next, message] of cases) {
@@ -1069,8 +1072,9 @@ test("empty conversation offers no outside-recipient export hint", async ({
     }),
   );
   await page.goto("/workspace/chats/" + MOCK_THREAD_ID);
+  await openConversationMenu(page);
   await page
-    .getByRole("button", { name: "Share conversation with everyone" })
+    .getByRole("button", { name: /Share conversation with everyone…/ })
     .click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByRole("alert")).toContainText("no messages");
@@ -1104,8 +1108,9 @@ for (const { width, height } of [
         }),
       );
       await page.goto(`/workspace/chats/${MOCK_THREAD_ID}`);
+      await openConversationMenu(page);
       const trigger = page.getByRole("button", {
-        name: "Share conversation with everyone",
+        name: /Share conversation with everyone…/,
       });
       await trigger.focus();
       await page.keyboard.press("Enter");
@@ -1130,14 +1135,15 @@ for (const { width, height } of [
       await expect(confirm).toBeInViewport({ ratio: 1 });
 
       await page.keyboard.press("Escape");
-      await expect(trigger).toBeFocused();
+      await expect(page.getByTestId("conversation-more")).toBeFocused();
       if (
         width === 360 &&
         (await page.evaluate(() => navigator.maxTouchPoints > 0))
       ) {
+        await openConversationMenu(page);
         await trigger.tap();
         await dialog.getByRole("button", { name: "Close", exact: true }).tap();
-        await expect(trigger).toBeFocused();
+        await expect(page.getByTestId("conversation-more")).toBeFocused();
       }
     },
   );

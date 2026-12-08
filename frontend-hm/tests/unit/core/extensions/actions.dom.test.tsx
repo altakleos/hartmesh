@@ -8,8 +8,7 @@ import {
 } from "@testing-library/react";
 import type { ReactNode } from "react";
 
-import { TooltipProvider } from "@/components/ui/tooltip";
-import { ConversationExtensionActions } from "@/components/workspace/conversation-extension-actions";
+import { useConversationExtensionActions } from "@/components/workspace/conversation-extension-actions";
 import type { ConversationActionGroup } from "@/core/extensions/contracts";
 import type { LoadedContribution } from "@/core/extensions/registry";
 import { FileActionLifetimeProvider } from "@/core/file-areas/file-action-lifetime";
@@ -18,6 +17,23 @@ import type { AgentThread } from "@/core/threads/types";
 
 function render(children: ReactNode) {
   return renderComponent(children, { wrapper: FileActionLifetimeProvider });
+}
+
+function ConversationExtensionActions({
+  context,
+}: {
+  context: { thread: AgentThread };
+}) {
+  const { groups } = useConversationExtensionActions(context);
+  return groups.map((group) => (
+    <section key={group.id} aria-label={group.label}>
+      {group.actions.map((action) => (
+        <button key={action.id} onClick={action.execute}>
+          {action.label}
+        </button>
+      ))}
+    </section>
+  ));
 }
 
 const messages = rs.hoisted(() => ({
@@ -78,17 +94,11 @@ test("retiring a mounted conversation action aborts host services and suppresses
     entry("healthy", () => ({ ...group, actions: [{ ...action, execute }] })),
   ];
   const { unmount } = render(
-    <TooltipProvider>
-      <ConversationExtensionActions
-        context={{ thread: { thread_id: "test" } as AgentThread }}
-      />
-    </TooltipProvider>,
+    <ConversationExtensionActions
+      context={{ thread: { thread_id: "test" } as AgentThread }}
+    />,
   );
-  fireEvent.pointerDown(
-    screen.getByRole("button", { name: "Healthy actions" }),
-    { button: 0, ctrlKey: false },
-  );
-  fireEvent.click(await screen.findByRole("menuitem", { name: "Save" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Save" }));
   expect(execute).toHaveBeenCalledTimes(1);
   unmount();
   expect(() => bound.showMessage("late private message")).toThrow();
@@ -151,17 +161,17 @@ for (const [name, factory] of invalid) {
   test(`contains ${name} without losing the other plugin or conversation`, () => {
     state.entries = [entry("broken", factory), entry("healthy", () => group)];
     render(
-      <TooltipProvider>
+      <>
         <p>Conversation remains usable</p>
         <ConversationExtensionActions
           context={{ thread: { thread_id: "test" } as AgentThread }}
         />
-      </TooltipProvider>,
+      </>,
     );
     expect(screen.getByText("Conversation remains usable")).toBeDefined();
     expect(screen.getAllByRole("button")).toHaveLength(1);
     expect(
-      screen.getByRole("button", { name: "Healthy actions" }),
+      screen.getByRole("region", { name: "Healthy actions" }),
     ).toBeDefined();
   });
 }
@@ -177,11 +187,9 @@ test("empty, hidden and absent action groups leave healthy actions available", (
     entry("healthy", () => group),
   ];
   render(
-    <TooltipProvider>
-      <ConversationExtensionActions
-        context={{ thread: { thread_id: "test" } as AgentThread }}
-      />
-    </TooltipProvider>,
+    <ConversationExtensionActions
+      context={{ thread: { thread_id: "test" } as AgentThread }}
+    />,
   );
   expect(screen.getAllByRole("button")).toHaveLength(1);
   expect(console.warn).not.toHaveBeenCalled();
@@ -199,13 +207,11 @@ test("render uses validated label snapshots instead of rereading plugin getters"
     })),
   ];
   render(
-    <TooltipProvider>
-      <ConversationExtensionActions
-        context={{ thread: { thread_id: "test" } as AgentThread }}
-      />
-    </TooltipProvider>,
+    <ConversationExtensionActions
+      context={{ thread: { thread_id: "test" } as AgentThread }}
+    />,
   );
-  expect(screen.getByRole("button", { name: "Healthy actions" })).toBeDefined();
+  expect(screen.getByRole("region", { name: "Healthy actions" })).toBeDefined();
   expect(reads).toBe(1);
 });
 
@@ -218,11 +224,9 @@ test("unknown icon names including prototype properties use the fallback icon", 
     })),
   ];
   render(
-    <TooltipProvider>
-      <ConversationExtensionActions
-        context={{ thread: { thread_id: "test" } as AgentThread }}
-      />
-    </TooltipProvider>,
+    <ConversationExtensionActions
+      context={{ thread: { thread_id: "test" } as AgentThread }}
+    />,
   );
-  expect(screen.getByRole("button", { name: "Healthy actions" })).toBeDefined();
+  expect(screen.getByRole("region", { name: "Healthy actions" })).toBeDefined();
 });

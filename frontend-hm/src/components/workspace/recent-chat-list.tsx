@@ -459,7 +459,6 @@ export function RecentChatList() {
                               </DropdownMenuSub>
                               <ConversationExtensionActions
                                 context={{ thread }}
-                                placement="menu"
                               />
                               <DropdownMenuSeparator />
                               <DropdownMenuItem

@@ -1,9 +1,5 @@
 "use client";
 
-import { FolderOpenIcon } from "lucide-react";
-import { useState } from "react";
-
-import { Button } from "@/components/ui/button";
 import {
   Sheet,
   SheetContent,
@@ -22,54 +18,46 @@ export function ConversationFilesPanel({
   threadId,
   reader,
   changed,
+  open,
+  setOpen,
 }: {
   synth: SynthDetail;
   threadId: string;
   reader: RefusalReader;
   changed?: () => void;
+  open: boolean;
+  setOpen: (open: boolean) => void;
 }) {
   const { t } = useI18n();
   const copy = t.synths.files;
-  const [open, setOpen] = useState(false);
   return (
-    <>
-      <Button
-        type="button"
-        variant="ghost"
-        size="sm"
-        onClick={() => setOpen(true)}
-      >
-        <FolderOpenIcon aria-hidden />
-        {t.agentInstances.tabs.files}
-      </Button>
-      <Sheet open={open} onOpenChange={setOpen}>
-        <SheetContent className="w-full overflow-y-auto sm:max-w-lg">
-          <SheetHeader>
-            <SheetTitle>{copy.conversationTitle}</SheetTitle>
-            <SheetDescription>
-              {synth.sharing === "shared"
-                ? copy.conversationNote(synth.name)
-                : ""}
-            </SheetDescription>
-          </SheetHeader>
-          <div className="px-4 pb-6">
-            {open && (
-              <AreaFiles
-                key={threadId}
-                synth={synth}
-                area={{
-                  kind: "conversation",
-                  instance: synth.id,
-                  thread: threadId,
-                }}
-                reader={reader}
-                empty={copy.conversationEmpty(synth.name)}
-                changed={changed}
-              />
-            )}
-          </div>
-        </SheetContent>
-      </Sheet>
-    </>
+    <Sheet open={open} onOpenChange={setOpen}>
+      <SheetContent className="w-full overflow-y-auto sm:max-w-lg">
+        <SheetHeader>
+          <SheetTitle>{copy.conversationTitle}</SheetTitle>
+          <SheetDescription>
+            {synth.sharing === "shared"
+              ? copy.conversationNote(synth.name)
+              : ""}
+          </SheetDescription>
+        </SheetHeader>
+        <div className="px-4 pb-6">
+          {open && (
+            <AreaFiles
+              key={threadId}
+              synth={synth}
+              area={{
+                kind: "conversation",
+                instance: synth.id,
+                thread: threadId,
+              }}
+              reader={reader}
+              empty={copy.conversationEmpty(synth.name)}
+              changed={changed}
+            />
+          )}
+        </div>
+      </SheetContent>
+    </Sheet>
   );
 }

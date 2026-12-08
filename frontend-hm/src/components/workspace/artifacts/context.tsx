@@ -34,7 +34,7 @@ export interface ArtifactsContextType {
   open: boolean;
   autoOpen: boolean;
   setOpen: (open: boolean) => void;
-  openPreviewFrom: (artifact: string, trigger: HTMLButtonElement) => void;
+  openPreviewFrom: (artifact: string, trigger: HTMLElement) => void;
 
   drafts: ArtifactDrafts;
   setDrafts: Dispatch<SetStateAction<ArtifactDrafts>>;
@@ -132,7 +132,7 @@ export function ArtifactsProvider({ children }: ArtifactsProviderProps) {
   const pathname = usePathname();
   const key = user && pathname ? storageKey(user.id, pathname) : null;
   const hydratedKeyRef = useRef<string | null>(null);
-  const previewTrigger = useRef<HTMLButtonElement | null>(null);
+  const previewTrigger = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     previewTrigger.current = null;
@@ -189,7 +189,7 @@ export function ArtifactsProvider({ children }: ArtifactsProviderProps) {
   );
 
   const openPreviewFrom = useCallback(
-    (artifact: string, trigger: HTMLButtonElement) => {
+    (artifact: string, trigger: HTMLElement) => {
       previewTrigger.current = trigger;
       trigger.focus({ preventScroll: true });
       select(artifact);

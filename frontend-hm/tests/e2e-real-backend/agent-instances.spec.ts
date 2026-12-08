@@ -1,6 +1,8 @@
 /** Real product rendering with deterministic APIs; SQL/native gates own authority. */
 import { expect, test } from "@playwright/test";
 
+import { openConversationMenu } from "../e2e/utils/conversation-menu";
+
 import {
   AGENT_ID,
   assignment,
@@ -41,15 +43,20 @@ test("bound chat uses canonical identity and audited attachments while hiding br
   await setupAgents(page);
   await page.goto(`/workspace/chats/${MOCK_THREAD_ID}`);
   await expect(
-    page.getByRole("link", { name: "Researcher", exact: true }).first(),
-  ).toHaveAttribute("href", `/workspace/instances?instance=${AGENT_ID}`);
+    page
+      .getByTestId("conversation-header")
+      .getByText("Researcher", { exact: true }),
+  ).toBeVisible();
   await expect(
     page.getByRole("button", {
-      name: "People in this conversation",
-      exact: true,
+      name: /^People in this conversation: \d+$/,
     }),
   ).toBeVisible();
   await expect(page.getByTestId("add-attachments-button")).toBeVisible();
+  await openConversationMenu(page);
+  await expect(
+    page.getByRole("button", { name: "Open Researcher's page" }),
+  ).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Share conversation with everyone" }),
   ).toHaveCount(0);
@@ -98,11 +105,15 @@ for (const outcome of ["bound", "failed", "unbound"] as const) {
     await expect(page.getByTestId("browser-trigger")).toHaveCount(0);
     await expect(page.getByTestId("add-attachments-button")).toHaveCount(0);
     release();
-    if (outcome === "unbound")
+    if (outcome === "unbound") {
+      await openConversationMenu(page);
       await expect(page.getByTestId("browser-trigger")).toBeVisible();
-    else if (outcome === "bound")
+      await page.keyboard.press("Escape");
+    } else if (outcome === "bound")
       await expect(
-        page.getByRole("link", { name: "Researcher", exact: true }).first(),
+        page
+          .getByTestId("conversation-header")
+          .getByText("Researcher", { exact: true }),
       ).toBeVisible();
     else await expect(page.getByRole("textbox").first()).toBeDisabled();
     if (outcome !== "failed")

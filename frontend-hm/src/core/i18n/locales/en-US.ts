@@ -2180,6 +2180,43 @@ export function createEnUS(product: string): Translations {
     },
 
     // Conversation
+    chatHeader: {
+      downloadFile: (name) => `Download ${name}`,
+      closeBrowser: "Close browser panel",
+      more: "More for this conversation",
+      files: "Files",
+      filesTitle: "Files in this conversation",
+      fileCount: (n) => (n === 1 ? "1 file" : `${n} files`),
+      noFiles: "No files in this conversation yet.",
+      download: "Download this conversation",
+      markdown: "As text (Markdown)",
+      json: "As data (JSON)",
+      scheduled: "Scheduled tasks from this conversation",
+      active: "Running",
+      activeCount: (n) =>
+        n === 1 ? "1 task is running" : `${n} tasks are running`,
+      rename: "Rename this conversation",
+      name: "Name",
+      emptyName: "Type a name for this conversation.",
+      delete: "Delete conversation…",
+      deleteConfirm: (title) => `Delete “${title}”? This cannot be undone.`,
+      deleted: "Conversation deleted.",
+      share: "Share conversation with everyone…",
+      shareHint: "Everyone at the company can read a copy",
+      stopShare: "Stop sharing this conversation",
+      sharedHint: "Shared with everyone at the company",
+      shared: "Shared with everyone at the company, in Conversations.",
+      unshared: "No longer shared.",
+      outside:
+        "For someone outside the company, use “Download this conversation” in this conversation's menu to download the transcript.",
+      peopleControl: (n) => `People in this conversation: ${n}`,
+      peopleCount: (n) => (n === 1 ? "1 person" : `${n} people`),
+      openSynth: (name) => `Open ${name}'s page`,
+      synthFiles: "This conversation's files",
+      leave: "Remove from my list…",
+      you: "(you)",
+    },
+
     conversation: {
       noMessages: "No messages yet",
       startConversation: "Start a conversation to see messages here",

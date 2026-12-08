@@ -31,7 +31,6 @@ import { useI18n } from "@/core/i18n/hooks";
 import { usePeople } from "@/core/people/hooks";
 import { useSpaceActionSignal } from "@/core/spaces/lifetime";
 
-import { PeopleLine } from "./people-line";
 import {
   mayRemoveConversation,
   RemoveConversationDialog,
@@ -47,30 +46,7 @@ interface Props {
   removed: () => void;
 }
 
-/** The people line of the header; it opens the panel with who is in the conversation. */
-export function ConversationPeople(props: Props) {
-  const { t } = useI18n();
-  const [open, setOpen] = useState(false);
-  if (props.kind === "assignment") return null;
-  return (
-    <>
-      <button
-        type="button"
-        className="min-w-0 text-left [overflow-wrap:anywhere] underline underline-offset-2"
-        aria-label={t.synths.people.panelTitle}
-        onClick={() => setOpen(true)}
-      >
-        <PeopleLine
-          ids={props.people.map((person) => person.user_id)}
-          count={props.people.length}
-        />
-      </button>
-      {open && <PeoplePanel {...props} close={() => setOpen(false)} />}
-    </>
-  );
-}
-
-function PeoplePanel({
+export function ConversationPeople({
   synth,
   threadId,
   kind,
@@ -79,7 +55,11 @@ function PeoplePanel({
   changed,
   removed,
   close,
-}: Props & { close: () => void }) {
+  returnFocus,
+}: Props & {
+  close: () => void;
+  returnFocus?: React.RefObject<HTMLElement | null>;
+}) {
   const { user } = useAuth();
   const { t, locale } = useI18n();
   const copy = t.synths.people;
@@ -101,6 +81,7 @@ function PeoplePanel({
     hasCeiling(user?.permissions, "agents:write") &&
     kind === "conversation" &&
     synth.sharing === "shared";
+  if (kind === "assignment") return null;
   return (
     <Dialog
       open
@@ -109,16 +90,20 @@ function PeoplePanel({
       }}
     >
       <DialogContent
-        className="max-h-[90dvh] overflow-y-auto"
+        returnFocus={returnFocus}
+        className="overflow-y-auto"
         aria-describedby={undefined}
       >
-        <DialogTitle>{copy.panelTitle}</DialogTitle>
+        <DialogTitle className="text-base">{copy.panelTitle}</DialogTitle>
         <ul className="space-y-2">
           {ordered.map((person) => (
             <li key={person.user_id} className="rounded border p-2">
               <PersonIdentityById
                 id={person.user_id}
                 fallback={nameOf(person.user_id)}
+                suffix={
+                  person.user_id === user?.id ? t.chatHeader.you : undefined
+                }
               />
               <p className="text-muted-foreground text-sm">
                 {person.user_id === requesterId
@@ -145,16 +130,7 @@ function PeoplePanel({
             }}
           />
         )}
-        <DialogFooter>
-          {mayAdd && !adding && (
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => setAdding(true)}
-            >
-              {copy.add}
-            </Button>
-          )}
+        <DialogFooter className="flex-col md:flex-row">
           {mayRemoveConversation(
             user?.permissions,
             kind === "telegram" ||
@@ -166,6 +142,11 @@ function PeoplePanel({
               onClick={() => setRemoving(true)}
             >
               {t.synths.conversation.removeFromList}
+            </Button>
+          )}
+          {mayAdd && !adding && (
+            <Button type="button" onClick={() => setAdding(true)}>
+              {copy.add}
             </Button>
           )}
         </DialogFooter>

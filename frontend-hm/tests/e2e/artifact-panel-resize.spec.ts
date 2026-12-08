@@ -1,5 +1,6 @@
 import { type Locator, type Page, expect, test } from "@playwright/test";
 
+import { openConversationMenu } from "./utils/conversation-menu";
 import { mockLangGraphAPI } from "./utils/mock-api";
 
 const REPORT_BASENAME =
@@ -329,8 +330,19 @@ async function openSavedReport(page: Page, panel: Locator, filename: string) {
       route.fulfill({ contentType: "text/markdown", body: "# AI 新闻简报" }),
   );
   await page.goto(`/workspace/chats/${THREAD_ID}`);
-  await page.getByTestId("artifact-trigger").click();
-  await panel.getByText(filename, { exact: true }).click();
+  if ((page.viewportSize()?.width ?? 0) < 1024) {
+    await openConversationMenu(page);
+    await page
+      .getByRole("button", { name: /Files in this conversation/ })
+      .click();
+    await page
+      .getByRole("dialog", { name: "Files in this conversation" })
+      .getByText(filename, { exact: true })
+      .click();
+  } else {
+    await page.getByTestId("artifact-trigger").click();
+    await panel.getByText(filename, { exact: true }).click();
+  }
 }
 
 test(

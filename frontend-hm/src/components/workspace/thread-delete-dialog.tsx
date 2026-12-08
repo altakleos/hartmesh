@@ -10,6 +10,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -30,6 +31,8 @@ import { pathOfThread, titleOfThread } from "@/core/threads/utils";
 type DeleteRequest = {
   thread: AgentThread;
   recentThreadId?: string | undefined;
+  hasSideChat?: boolean;
+  returnFocus?: React.RefObject<HTMLElement | null>;
 };
 type DeleteTarget = {
   id: string;
@@ -37,6 +40,8 @@ type DeleteTarget = {
   path: string;
   newPath: string;
   wasCurrentNew: boolean;
+  hasSideChat: boolean;
+  returnFocus?: React.RefObject<HTMLElement | null>;
 };
 const ThreadDeleteContext = createContext<
   ((request: DeleteRequest) => void) | null
@@ -78,7 +83,12 @@ export function ThreadDeleteDialogProvider({
   }, [error, isPending]);
 
   const requestDelete = useCallback(
-    ({ thread, recentThreadId }: DeleteRequest) => {
+    ({
+      thread,
+      recentThreadId,
+      hasSideChat = true,
+      returnFocus,
+    }: DeleteRequest) => {
       if (inFlight.current || !lifetime.active) return;
       const currentPath =
         typeof window === "undefined"
@@ -93,6 +103,8 @@ export function ThreadDeleteDialogProvider({
         title: titleOfThread(thread),
         path: pathOfThread(thread),
         newPath,
+        hasSideChat,
+        returnFocus,
         wasCurrentNew:
           currentPath === newPath && recentThreadId === thread.thread_id,
       });
@@ -109,6 +121,7 @@ export function ThreadDeleteDialogProvider({
         threadId: target.id,
         onRemoteDeleted: () => {
           if (!mounted.current || !lifetime.active) return;
+          lifetime.toasts.add(toast.success(t.chatHeader.deleted));
           // Navigation can change while the server is deleting. Never reset a
           // different conversation based on the route captured on first click.
           const currentPath =
@@ -146,7 +159,14 @@ export function ThreadDeleteDialogProvider({
     } finally {
       inFlight.current = false;
     }
-  }, [deleteThread, lifetime, router, t.chats.deleteFailed, target]);
+  }, [
+    deleteThread,
+    lifetime,
+    router,
+    t.chats.deleteFailed,
+    t.chatHeader.deleted,
+    target,
+  ]);
 
   return (
     <ThreadDeleteContext.Provider value={requestDelete}>
@@ -159,6 +179,7 @@ export function ThreadDeleteDialogProvider({
       >
         <DialogContent
           role="alertdialog"
+          returnFocus={target?.returnFocus}
           showCloseButton={!isPending}
           onOpenAutoFocus={(event) => {
             event.preventDefault();
@@ -170,9 +191,14 @@ export function ThreadDeleteDialogProvider({
           onInteractOutside={(event) => event.preventDefault()}
         >
           <DialogHeader>
-            <DialogTitle>{t.chats.deleteChat}</DialogTitle>
+            <DialogTitle className="text-base">
+              {t.chats.deleteChat}
+            </DialogTitle>
             <DialogDescription className="break-words">
-              {target && t.chats.deleteConfirm(target.title)}
+              {target &&
+                (target.hasSideChat
+                  ? t.chats.deleteConfirm(target.title)
+                  : t.chatHeader.deleteConfirm(target.title))}
             </DialogDescription>
           </DialogHeader>
           {error && (
@@ -180,7 +206,7 @@ export function ThreadDeleteDialogProvider({
               {error}
             </p>
           )}
-          <DialogFooter>
+          <DialogFooter className="grid grid-cols-2 md:flex">
             <Button
               ref={cancelButton}
               variant="outline"

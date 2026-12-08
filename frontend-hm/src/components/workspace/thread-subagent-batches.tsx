@@ -40,40 +40,70 @@ import {
   useSubagentBatches,
 } from "@/core/subagent-batches";
 
-export function ThreadSubagentBatches({
-  threadId,
-  accountId,
-  noticeContainer,
+export function useConversationJobs(
+  threadId: string,
+  enabled = true,
   hideWhenEmpty = false,
-}: {
-  threadId: string;
-  accountId?: string;
-  noticeContainer?: HTMLElement | null;
-  hideWhenEmpty?: boolean;
-}) {
-  const [sheetOpen, setSheetOpen] = useState(false);
-  const { t } = useI18n();
+) {
   const { repositoryAvailable, workerRunning } = useSubagentBatchesCapability();
   const batchesQuery = useSubagentBatches(threadId, {
-    enabled: repositoryAvailable,
+    enabled: enabled && repositoryAvailable,
     polling: workerRunning,
   });
-  const control = useControlSubagentBatch(threadId);
   const batches = batchesQuery.isError ? [] : (batchesQuery.data ?? []);
   const newest = batches[0];
   const activeCount = batches.filter(isActiveSubagentBatch).length;
   const activeJob =
     newest?.follow_up?.state === "waiting" ||
     newest?.follow_up?.state === "working";
-
-  const hasVisibleSurface =
+  const visible =
+    enabled &&
     repositoryAvailable &&
     (workerRunning ||
       batchesQuery.isLoading ||
       batchesQuery.isError ||
-      batches.length > 0);
+      batches.length > 0) &&
+    (!hideWhenEmpty || batches.length > 0);
 
-  if (!hasVisibleSurface || (hideWhenEmpty && !batches.length)) return null;
+  return {
+    batchesQuery,
+    batches,
+    newest,
+    activeCount,
+    activeJob,
+    visible,
+    workerRunning,
+  };
+}
+
+export function ThreadSubagentBatches({
+  threadId,
+  accountId,
+  noticeContainer,
+  hideWhenEmpty = false,
+  panel,
+}: {
+  threadId: string;
+  accountId?: string;
+  noticeContainer?: HTMLElement | null;
+  hideWhenEmpty?: boolean;
+  panel?: { open: boolean; setOpen: (open: boolean) => void };
+}) {
+  const [localOpen, setLocalOpen] = useState(false);
+  const sheetOpen = panel?.open ?? localOpen;
+  const setSheetOpen = panel?.setOpen ?? setLocalOpen;
+  const { t } = useI18n();
+  const {
+    batchesQuery,
+    batches,
+    newest,
+    activeCount,
+    activeJob,
+    visible,
+    workerRunning,
+  } = useConversationJobs(threadId, true, hideWhenEmpty);
+  const control = useControlSubagentBatch(threadId);
+  if (!visible) return null;
 
   return (
     <Sheet open={sheetOpen} onOpenChange={setSheetOpen}>
@@ -107,24 +137,26 @@ export function ThreadSubagentBatches({
           />,
           noticeContainer,
         )}
-      <SheetTrigger asChild>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          className="relative"
-          aria-label={t.subagentBatches.label}
-          data-testid="subagent-batches-trigger"
-        >
-          <Layers3Icon />
-          <span className="hidden xl:inline">{t.subagentBatches.label}</span>
-          {activeCount > 0 && (
-            <span className="bg-primary text-primary-foreground grid size-4 place-items-center rounded-full text-[10px] font-semibold">
-              {activeCount > 9 ? "9+" : activeCount}
-            </span>
-          )}
-        </Button>
-      </SheetTrigger>
+      {!panel && (
+        <SheetTrigger asChild>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="relative"
+            aria-label={t.subagentBatches.label}
+            data-testid="subagent-batches-trigger"
+          >
+            <Layers3Icon />
+            <span className="hidden xl:inline">{t.subagentBatches.label}</span>
+            {activeCount > 0 && (
+              <span className="bg-primary text-primary-foreground grid size-4 place-items-center rounded-full text-[10px] font-semibold">
+                {activeCount > 9 ? "9+" : activeCount}
+              </span>
+            )}
+          </Button>
+        </SheetTrigger>
+      )}
       <SheetContent className="w-[min(94vw,520px)] gap-0 p-0 sm:max-w-[520px]">
         <SheetHeader className="border-border border-b px-5 py-4">
           <SheetTitle className="flex items-center gap-2">

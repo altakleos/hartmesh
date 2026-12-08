@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 
+import { chooseConversationAction } from "./utils/conversation-menu";
 import {
   handleRunStream,
   mockLangGraphAPI,
@@ -295,7 +296,7 @@ test("preserves a side-chat draft with no models and submits its resolved fallba
     ),
   );
   await page.goto(`/workspace/chats/${MOCK_THREAD_ID}`);
-  await page.getByTestId("sidecar-header-trigger").click();
+  await chooseConversationAction(page, "sidecar-header-trigger");
   const panel = page.getByTestId("sidecar-panel");
   const input = page.getByPlaceholder(/deeper follow-up/i);
   await expect(panel.getByTestId("sidecar-model-availability")).toContainText(

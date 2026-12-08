@@ -83,8 +83,8 @@ test.describe("Workspace smoke", { tag: "@workspace-smoke" }, () => {
     await page.goto(chat);
     await expect(
       page
-        .locator("header")
-        .getByRole("link", { name: synth.name, exact: true }),
+        .getByTestId("conversation-header")
+        .getByText(synth.name, { exact: true }),
     ).toBeVisible();
     await expectComposerPressable(page);
   });
@@ -127,7 +127,10 @@ test.describe("Workspace smoke", { tag: "@workspace-smoke" }, () => {
     const copy = enUS.synths.people;
     await page.goto(chat);
     await page
-      .getByRole("button", { name: copy.panelTitle, exact: true })
+      .getByRole("button", {
+        name: enUS.chatHeader.peopleControl(1),
+        exact: true,
+      })
       .click();
     const dialog = page.getByRole("dialog", { name: copy.panelTitle });
     await expect(dialog.getByRole("listitem")).toContainText(copy.started);

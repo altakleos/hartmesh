@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 
+import { openConversationMenu } from "./utils/conversation-menu";
 import { MOCK_THREAD_ID, mockLangGraphAPI } from "./utils/mock-api";
 
 test.describe("UI polish mobile regressions", () => {
@@ -46,10 +47,13 @@ test.describe("UI polish mobile regressions", () => {
       });
 
       await page.goto(`/workspace/chats/${MOCK_THREAD_ID}`);
-      await page.getByTestId("artifact-trigger").click();
+      await openConversationMenu(page);
+      await page
+        .getByRole("button", { name: /Files in this conversation/ })
+        .click();
 
       await expect(
-        page.getByRole("dialog", { name: /artifacts/i }),
+        page.getByRole("dialog", { name: "Files in this conversation" }),
       ).toBeVisible();
       await expect(page.getByText("mobile-summary.md")).toBeVisible();
       await expect

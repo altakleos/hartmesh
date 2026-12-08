@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 
+import { openConversationMenu } from "./utils/conversation-menu";
 import {
   handleRunStream,
   mockLangGraphAPI,
@@ -115,15 +116,17 @@ test.describe("Agent chat", () => {
     );
   });
 
-  test("agent chat page shows agent badge", async ({ page }) => {
+  test("a new custom agent chat shows the product name in the bar", async ({
+    page,
+  }) => {
     mockLangGraphAPI(page, { agents: MOCK_AGENTS });
 
     await page.goto("/workspace/agents/test-agent/chats/new");
 
-    // The agent badge should display in the header (scoped to header to avoid
-    // matching the welcome area which also shows the agent name)
     await expect(
-      page.locator("header span", { hasText: "test-agent" }),
+      page
+        .getByTestId("conversation-header")
+        .getByText("HartMesh", { exact: true }),
     ).toBeVisible({ timeout: 15_000 });
   });
 
@@ -202,7 +205,9 @@ test.describe("Agent chat", () => {
       await featuresLoaded;
       if (mock) {
         await expect(
-          page.locator("header span", { hasText: agent.name }),
+          page
+            .getByTestId("conversation-header")
+            .getByText(agent.name, { exact: true }),
         ).toBeVisible({ timeout: 15_000 });
       } else {
         await expect(page.getByText("Ready to browse")).toBeVisible({
@@ -210,6 +215,7 @@ test.describe("Agent chat", () => {
         });
       }
 
+      await openConversationMenu(page);
       const browserTrigger = page.getByTestId("browser-trigger");
       if (expectedVisible) {
         await expect(browserTrigger).toBeVisible();

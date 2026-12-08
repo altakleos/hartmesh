@@ -1,9 +1,8 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
-import { Share2Icon } from "lucide-react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -14,12 +13,12 @@ import {
   DialogTitle,
   DialogDescription,
   DialogFooter,
-  DialogTrigger,
 } from "@/components/ui/dialog";
 import { useFileActionLifetime } from "@/core/file-areas/file-action-lifetime";
 import { useI18n } from "@/core/i18n/hooks";
 import {
   publishSnapshot,
+  removeSnapshot,
   snapshotDraft,
   snapshotHref,
   undoSnapshot,
@@ -32,36 +31,46 @@ import { useSpaceActionSignal } from "@/core/spaces/lifetime";
 
 import { useSnapshotCopy } from "./copy";
 
-/** An ordinary chat only; a conversation with a synth is not published. */
-export function ShareConversationTrigger({
-  thread,
-  canExport,
-}: {
-  thread: string;
-  canExport: boolean;
-}) {
+/** The published copy and the draft use the same thread- and account-scoped query. */
+export function useConversationSharing(
+  thread: string,
+  enabled: boolean,
+  inspect: boolean,
+) {
   const access = useSharing();
-  if (!access.can("publish")) return null;
-  return (
-    <ShareDialog
-      key={JSON.stringify([access.scope, thread])}
-      thread={thread}
-      canExport={canExport}
-      scope={access.scope}
-      canUndo={access.canUndo}
-    />
-  );
+  const allowed = enabled && access.can("publish");
+  const queryKey = [
+    "shared-conversations",
+    access.scope,
+    "draft",
+    thread,
+  ] as const;
+  const draft = useQuery({
+    queryKey,
+    queryFn: ({ signal }) => snapshotDraft(thread, signal),
+    enabled: allowed && inspect,
+    retry: false,
+    gcTime: 0,
+  });
+  return { allowed, canUndo: access.canUndo, draft, queryKey };
 }
-function ShareDialog({
+
+export function ConversationShareDialog({
   thread,
   canExport,
-  scope,
-  canUndo,
+  open,
+  removing,
+  close,
+  sharing,
+  returnFocus,
 }: {
   thread: string;
   canExport: boolean;
-  scope: string;
-  canUndo: boolean;
+  open: boolean;
+  removing: boolean;
+  close: () => void;
+  sharing: ReturnType<typeof useConversationSharing>;
+  returnFocus: React.RefObject<HTMLElement | null>;
 }) {
   const w = useSnapshotCopy(),
     router = useRouter(),
@@ -69,26 +78,54 @@ function ShareDialog({
     capture = useSpaceActionSignal(thread),
     refresh = useRefreshShared();
   const { t } = useI18n();
-  const [open, setOpen] = useState(false),
-    [pending, setPending] = useState(false),
-    [failure, setFailure] = useState<string | null>(null);
-  const draft = useQuery({
-    queryKey: ["shared-conversations", scope, "draft", thread],
-    queryFn: ({ signal }) => snapshotDraft(thread, signal),
-    enabled: open,
-    retry: false,
-    gcTime: 0,
-  });
+  const client = useQueryClient();
+  const [pending, setPending] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+  const inFlight = useRef(false);
+  const { canUndo, draft, queryKey } = sharing;
+  function recordPublication(publication: string | null) {
+    client.setQueryData(
+      queryKey,
+      (current: typeof draft.data) =>
+        current && {
+          ...current,
+          already_shared: publication !== null,
+          publication_id: publication,
+        },
+    );
+  }
+  async function stopSharing() {
+    if (!data?.publication_id || inFlight.current) return;
+    const signal = capture();
+    inFlight.current = true;
+    setPending(true);
+    try {
+      await removeSnapshot(data.publication_id, signal);
+      if (signal.aborted) return;
+      recordPublication(null);
+      lifetime.toasts.add(toast.success(t.chatHeader.unshared));
+    } catch (error) {
+      if (!signal.aborted) lifetime.toasts.add(toast.error(w.error(error)));
+    } finally {
+      inFlight.current = false;
+      if (!signal.aborted) {
+        setPending(false);
+        void refresh();
+      }
+    }
+  }
   const data = draft.data;
   async function publish() {
-    if (!data || pending || draft.isFetching || draft.isError) return;
+    if (!data || inFlight.current || draft.isFetching || draft.isError) return;
     const signal = capture();
+    inFlight.current = true;
     setPending(true);
     setFailure(null);
     try {
       const result = await publishSnapshot(thread, data.snapshot, signal);
       if (signal.aborted) return;
-      setOpen(false);
+      recordPublication(result.publication_id);
+      close();
       void refresh();
       const receipt = result.undo_receipt;
       const undo = async () => {
@@ -100,7 +137,10 @@ function ShareDialog({
             receipt,
             lifetime.signal,
           );
-          if (lifetime.active) lifetime.toasts.add(toast.success(w.removed));
+          if (lifetime.active) {
+            recordPublication(null);
+            lifetime.toasts.add(toast.success(t.chatHeader.unshared));
+          }
         } catch (e) {
           if (lifetime.active) lifetime.toasts.add(toast.error(w.error(e)));
         } finally {
@@ -108,7 +148,7 @@ function ShareDialog({
         }
       };
       lifetime.toasts.add(
-        toast.success(result.already_shared ? w.already : w.shared, {
+        toast.success(result.already_shared ? w.already : t.chatHeader.shared, {
           duration: Infinity,
           action:
             canUndo && !!receipt && result.created_publication_ids.length
@@ -129,39 +169,70 @@ function ShareDialog({
         void refresh();
       }
     } finally {
+      inFlight.current = false;
       if (!signal.aborted) setPending(false);
     }
+  }
+  if (removing && canUndo) {
+    return (
+      <Dialog
+        open={open}
+        onOpenChange={(next) => {
+          if (!next && !pending) close();
+        }}
+      >
+        <DialogContent
+          role="alertdialog"
+          returnFocus={returnFocus}
+          showCloseButton={!pending}
+        >
+          <DialogHeader>
+            <DialogTitle className="text-base">
+              {t.chatHeader.stopShare}
+            </DialogTitle>
+            <DialogDescription>{data?.title ?? w.untitled}</DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="grid grid-cols-2 md:flex">
+            <Button variant="outline" disabled={pending} onClick={close}>
+              {w.cancel}
+            </Button>
+            <Button
+              variant="destructive"
+              disabled={pending || !data?.publication_id}
+              onClick={() => {
+                void stopSharing().then(close);
+              }}
+            >
+              {t.chatHeader.stopShare}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    );
   }
   return (
     <Dialog
       open={open}
       onOpenChange={(next) => {
-        if (!pending) {
+        if (!next && !pending) {
           setFailure(null);
-          setOpen(next);
+          close();
         }
       }}
     >
-      <DialogTrigger asChild>
-        <Button
-          size="sm"
-          variant="ghost"
-          aria-label={w.shareConversation}
-          title={w.shareConversation}
-          className="max-w-full gap-1 whitespace-normal"
-        >
-          <Share2Icon />
-          <span>{t.common.share}</span>
-        </Button>
-      </DialogTrigger>
-      <DialogContent>
+      <DialogContent returnFocus={returnFocus} className="gap-3 text-sm">
         <DialogHeader>
-          <DialogTitle>{w.shareConversation}</DialogTitle>
+          <DialogTitle className="text-base">{w.shareConversation}</DialogTitle>
           <DialogDescription>{w.audience}</DialogDescription>
         </DialogHeader>
+        {data && (
+          <p className="font-semibold [overflow-wrap:anywhere]">
+            {data.title || w.untitled}
+          </p>
+        )}
         <p>{w.after}</p>
         <p>{w.freeze}</p>
-        {canExport && <p>{w.outside}</p>}
+        {canExport && <p>{t.chatHeader.outside}</p>}
         {draft.isFetching ? (
           <p role="status">{w.loading}</p>
         ) : draft.isError ? (
@@ -177,9 +248,8 @@ function ShareDialog({
               tabIndex={0}
               role="region"
               aria-label={t.common.dialogContents}
-              className="max-h-60 overflow-auto"
+              className="max-h-60 overflow-auto [overflow-wrap:anywhere]"
             >
-              <h3 className="font-medium">{data.title || w.untitled}</h3>
               <p>{w.count(data.message_count)}</p>
               <ul>
                 {data.files.map((f) => (
@@ -201,12 +271,8 @@ function ShareDialog({
           )
         )}
         {failure && <p role="alert">{failure}</p>}
-        <DialogFooter>
-          <Button
-            disabled={pending}
-            variant="outline"
-            onClick={() => setOpen(false)}
-          >
+        <DialogFooter className="grid grid-cols-2 md:flex">
+          <Button disabled={pending} variant="outline" onClick={close}>
             {w.cancel}
           </Button>
           {data?.already_shared &&
