@@ -128,7 +128,7 @@ test("keeps artifact trigger after stream values omit artifacts", async ({
 
   await page.goto(`/workspace/chats/${THREAD_ID}`);
 
-  const artifactTrigger = page.getByRole("button", { name: /artifacts/i });
+  const artifactTrigger = page.getByRole("button", { name: "Files 1" });
   await expect(artifactTrigger).toBeVisible({ timeout: 15_000 });
 
   const textarea = page.getByPlaceholder("Type your message");

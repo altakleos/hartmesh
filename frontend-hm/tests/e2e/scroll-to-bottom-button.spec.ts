@@ -104,7 +104,10 @@ test.describe("Scroll-to-bottom button", () => {
     // until one round completes end to end. 160px clears the 70px near-bottom band and lands a card box
     // across the button's slot.
     const scroller = page.getByRole("log").locator("> div");
-    const button = page.getByRole("button", { name: "Scroll to bottom" });
+    const button = page.getByRole("button", {
+      name: "Scroll to bottom",
+      exact: true,
+    });
     await expect(async () => {
       await scroller.evaluate((el) => {
         el.scrollTop = el.scrollHeight;

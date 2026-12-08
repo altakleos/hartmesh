@@ -29,10 +29,10 @@ test("badge, names and people appear in Recent chats, the header, Assignments an
   await page.goto(`/workspace/chats/${MOCK_THREAD_ID}`);
   await expect(page.getByText("AI", { exact: true }).first()).toBeVisible();
   const people = page.getByRole("button", {
-    name: enUS.synths.people.panelTitle,
+    name: enUS.chatHeader.peopleControl(2),
     exact: true,
   });
-  await expect(people).toHaveText("You and Alex Rivera");
+  await expect(people).toHaveText("2");
   await people.click();
   await expect(page.getByRole("dialog")).toContainText("Alex Rivera");
   await page.keyboard.press("Escape");
