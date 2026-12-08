@@ -498,8 +498,10 @@ export function RecentChatList() {
                     variant="ghost"
                     size="sm"
                     className="mx-2 my-1 w-[calc(100%-1rem)] justify-center text-xs"
-                    onClick={() => void fetchNextPage()}
-                    disabled={isFetchingNextPage}
+                    onClick={() => {
+                      if (!isFetchingNextPage) void fetchNextPage();
+                    }}
+                    aria-disabled={isFetchingNextPage}
                     data-testid="recent-chat-list-load-more"
                   >
                     {isFetchingNextPage
