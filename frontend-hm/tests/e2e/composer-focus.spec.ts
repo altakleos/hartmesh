@@ -8,12 +8,12 @@ import {
 
 import { agent, setupAgents } from "../e2e-real-backend/utils/compose-agents";
 
-import { expectPressableTarget } from "./utils/pressable-target";
 import {
   mockLangGraphAPI,
   MOCK_RUN_ID,
   MOCK_THREAD_ID,
 } from "./utils/mock-api";
+import { expectPressableTarget } from "./utils/pressable-target";
 
 const chatPath = `/workspace/chats/${MOCK_THREAD_ID}`;
 const newChatPath = "/workspace/chats/new";
@@ -99,7 +99,7 @@ async function fieldOn(page: Page, route: string, writing = false) {
     );
     await page.route(
       `**/api/langgraph/threads/${MOCK_THREAD_ID}/runs/${MOCK_RUN_ID}/stream*`,
-      () => {},
+      () => undefined,
     );
   }
   await page.goto(route);
@@ -263,7 +263,7 @@ async function selection(field: Locator) {
       start,
       end: start + text.length,
       text,
-      length: element.textContent!.length,
+      length: element.textContent.length,
     };
   });
 }
@@ -386,7 +386,7 @@ for (const path of [chatPath, newChatPath]) {
       const errors: string[] = [];
       page.on("pageerror", (error) => errors.push(error.message));
       const field = await fieldOn(page, path);
-      await page.route("**/api/input-polish", () => {});
+      await page.route("**/api/input-polish", () => undefined);
       await field.fill("Review the delivery schedule.");
       await page.getByTestId("composer-options").click();
       await page.getByTestId("polish-input-button").click();
@@ -448,7 +448,7 @@ test(
     const field = await fieldOn(page, chatPath, true);
     await page.route(
       `**/api/threads/${MOCK_THREAD_ID}/runs/*/inputs`,
-      () => {},
+      () => undefined,
     );
     await field.fill("Also check Thursday's delivery.");
     await page.getByRole("button", { name: "Send", exact: true }).click();
