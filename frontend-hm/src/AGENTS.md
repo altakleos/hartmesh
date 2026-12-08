@@ -149,7 +149,12 @@ to the current route. Retain the draft until admission and send only through
 the same form on retry. Attachment limits use the existing validator and the
 configured limits in the visible explanation.
 
-Composer drafts are tab-scoped browser state. `core/threads/composer-draft.ts` stores only text plus the selected slash-skill name in `sessionStorage`, keyed by user, agent, and logical conversation scope. New-chat pages pass the stable scope `"new"` because their runtime `threadId` is a fresh UUID on every reload; established conversations use their real thread ID. `InputBox` waits for enabled skills before restoring a skill chip, degrades a missing/disabled skill back to editable slash text, and clears the stored draft through `SendMessageOptions.onSent` only after the send passes the in-flight guard. Attachments, sidecar quotes, voice state, and polish undo state are not persisted.
+Composer drafts live in tab-scoped sessionStorage. The draft key includes the
+user, agent and conversation. Use stable scope "new" before admission and the
+real thread ID afterwards. Restore draft text and the slash skill, waiting for
+the skill list. Missing skills become editable text. Clear only on admission
+through onSent. Attachments, sidecar quotes, voice state and polish undo are
+transient.
 
 Auth UI note: the login page's "keep me signed in" option submits only `remember_me` to the Gateway and may persist only the email address through `core/auth/remember-login.ts`. Passwords and tokens must never be stored in frontend storage; the `HttpOnly access_token` and readable `csrf_token` cookies remain Gateway-owned.
 
