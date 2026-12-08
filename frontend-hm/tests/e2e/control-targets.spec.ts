@@ -201,7 +201,24 @@ for (const { width, touch, minimum } of [
           exact: true,
         });
         await expect(attach).toBeEnabled();
-        const composer = page.getByRole("textbox").first();
+        const composer = page.getByRole("textbox", { name: "Message" });
+        const area = page.locator("[data-composer-field-area]");
+        await expectPressableTarget(area, minimum);
+        const fieldArea = (await area.boundingBox())!;
+        for (const dx of [-minimum / 2 + 1, minimum / 2 - 1]) {
+          for (const dy of [-minimum / 2 + 1, minimum / 2 - 1]) {
+            await composer.evaluate((field) => field.blur());
+            const x = fieldArea.x + fieldArea.width / 2 + dx;
+            const y = fieldArea.y + fieldArea.height / 2 + dy;
+            if (touch) await page.touchscreen.tap(x, y);
+            else await page.mouse.click(x, y);
+            expect(
+              await composer.evaluate(
+                (field) => field === document.activeElement,
+              ),
+            ).toBe(true);
+          }
+        }
         await composer.fill(
           "A first line\nA second line\nA third line\nA fourth line",
         );

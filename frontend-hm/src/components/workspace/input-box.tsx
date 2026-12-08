@@ -17,6 +17,7 @@ import {
 import {
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -184,6 +185,8 @@ import {
 type InputMode = "flash" | "thinking" | "pro" | "ultra";
 
 const COMPOSER_DRAFT_SAVE_DELAY_MS = 300;
+const COMPOSER_PRESS_CONTROLS =
+  "a[href], button, input, select, textarea, label, [contenteditable], [role=button], [role=combobox], [role=menuitem], [data-composer-chip]";
 
 function focusContentEditableEnd(element: HTMLElement | null) {
   if (!element) {
@@ -578,6 +581,7 @@ export function InputBox({
   );
   const promptRootRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const textareaId = useId();
   // Keep the server-rendered textarea mounted while its handlers become ready.
   const preserveNativeText = useRef(earlyComposer).current;
   const newChatAttachmentStarter = useRef<HTMLElement>(null);
@@ -2807,6 +2811,7 @@ export function InputBox({
       <PromptInput
         className={cn(
           "bg-surface relative z-10 rounded-[var(--composer-radius)] transition-all duration-300 ease-out *:data-[slot='input-group']:rounded-[var(--composer-radius)]",
+          !composerLocked && "cursor-text",
           polishingInput &&
             "shadow-primary/10 ring-primary/25 shadow-lg ring-1",
           className,
@@ -2854,6 +2859,51 @@ export function InputBox({
         multiple
         onSubmit={handleSubmit}
         {...props}
+        onPointerDown={(event) => {
+          props.onPointerDown?.(event);
+          const { currentTarget, target, clientX, clientY } = event;
+          if (
+            event.defaultPrevented ||
+            earlyComposer ||
+            event.button !== 0 ||
+            !event.isPrimary ||
+            !(target instanceof Element) ||
+            !currentTarget.contains(target) ||
+            target.closest(COMPOSER_PRESS_CONTROLS)
+          ) {
+            return;
+          }
+          // Disabled buttons can be transparent to hit testing. Their space
+          // still belongs to the button.
+          const pressedDisabledButton = Array.from(
+            currentTarget.querySelectorAll("button:disabled"),
+          ).some((button) => {
+            const { left, top, right, bottom } = button.getBoundingClientRect();
+            return (
+              clientX >= left &&
+              clientX < right &&
+              clientY >= top &&
+              clientY < bottom
+            );
+          });
+          if (pressedDisabledButton) return;
+          if (composerLocked) {
+            event.preventDefault();
+            return;
+          }
+
+          // Focus within the gesture. Presses that begin in an editor keep
+          // the browser's native caret, word selection and drag behavior.
+          const field = textareaRef.current;
+          if (!field && !inlineSkillTextRef.current) return;
+          event.preventDefault();
+          if (inlineSkillTextRef.current) {
+            focusContentEditableEnd(inlineSkillTextRef.current);
+          } else if (field) {
+            field.focus();
+            field.setSelectionRange(field.value.length, field.value.length);
+          }
+        }}
         onKeyDownCapture={(event) => {
           props.onKeyDownCapture?.(event);
           if (
@@ -2916,7 +2966,8 @@ export function InputBox({
             return (
               <span
                 key={reference.id}
-                className="bg-muted inline-flex max-w-full items-center gap-1 rounded-md px-2 text-sm"
+                className="bg-muted inline-flex max-w-full cursor-auto items-center gap-1 rounded-md px-2 text-sm"
+                data-composer-chip
               >
                 <span className="truncate">
                   {t.inputBox.conversationReference.label(title)}
@@ -2962,7 +3013,8 @@ export function InputBox({
           {imports.chips.map((chip) => (
             <div
               key={chip.file.path}
-              className="flex max-w-72 items-center gap-2 rounded border px-2 py-1 text-sm"
+              className="flex max-w-72 cursor-auto items-center gap-2 rounded border px-2 py-1 text-sm"
+              data-composer-chip
             >
               <div className="min-w-0">
                 <div className="truncate">{chip.file.filename}</div>
@@ -2981,7 +3033,11 @@ export function InputBox({
               </Button>
             </div>
           ))}
-          {agentFiles?.content}
+          {agentFiles?.content && (
+            <div className="contents cursor-auto" data-composer-chip>
+              {agentFiles.content}
+            </div>
+          )}
           <PromptInputAttachments className="contents p-0">
             {(attachment) =>
               (!agentFiles ||
@@ -2989,6 +3045,8 @@ export function InputBox({
                 <div className="max-w-60">
                   <PromptInputAttachment
                     data={attachment}
+                    className="cursor-auto"
+                    data-composer-chip
                     removeLabel={t.composer.remove(
                       attachment.filename ?? t.composer.attach,
                     )}
@@ -3032,23 +3090,29 @@ export function InputBox({
             </div>
           )}
           {sidecar && sidecar.conversationQuotes.length > 0 && (
-            <ReferenceAttachmentSummary
-              references={sidecar.conversationQuotes}
-              testId="conversation-quote-attachment"
-              onClear={() => sidecar.clearConversationQuotes()}
-            />
+            <div className="contents cursor-auto" data-composer-chip>
+              <ReferenceAttachmentSummary
+                references={sidecar.conversationQuotes}
+                testId="conversation-quote-attachment"
+                onClear={() => sidecar.clearConversationQuotes()}
+              />
+            </div>
           )}
         </PromptInputHeader>
-        <div className="min-h-16 w-full min-w-0 px-3 py-3">
+        <div
+          className="relative min-h-16 w-full min-w-0 px-3 py-3"
+          data-composer-field-area
+        >
+          {/* The native label also works before the composer scripts arrive. */}
+          {earlyComposer && (
+            <label
+              aria-hidden="true"
+              className="absolute inset-0 cursor-text"
+              htmlFor={textareaId}
+            />
+          )}
           {selectedSlashSkill ? (
-            <div
-              className="max-h-48 min-h-6 w-full min-w-0 cursor-text overflow-y-auto text-base leading-6 break-all whitespace-pre-wrap md:text-sm"
-              onClick={(event) => {
-                if (event.target === event.currentTarget) {
-                  focusContentEditableEnd(inlineSkillTextRef.current);
-                }
-              }}
-            >
+            <div className="max-h-48 min-h-6 w-full min-w-0 cursor-text overflow-y-auto text-base leading-6 break-all whitespace-pre-wrap md:text-sm">
               <SlashSkillChip
                 name={selectedSlashSkill.name}
                 className="mr-2 max-w-[min(11rem,45%)] align-top"
@@ -3089,7 +3153,11 @@ export function InputBox({
           ) : (
             <PromptInputTextarea
               data-message-box
-              className="min-h-6! w-full min-w-0 p-0! leading-6!"
+              className={cn(
+                "min-h-6! w-full min-w-0 p-0! leading-6!",
+                earlyComposer && "relative",
+              )}
+              id={textareaId}
               disabled={!earlyComposer && composerLocked}
               preserveNativeText={preserveNativeText}
               aria-label={t.composer.message}
